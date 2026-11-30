@@ -92,7 +92,7 @@ mod tests {
         assert!(presets.iter().any(|p| p.id == "browser-research"));
 
         let mut cfg = store.get_config().expect("get default config");
-        assert!((cfg.balance_usd - 15.0).abs() < 1e-9);
+        assert!((cfg.balance_usd - 0.0).abs() < 1e-9);
 
         cfg.gateway_base_url = "https://gateway.prism.local/v1///".to_string();
         cfg.api_key = "sk-test-12345".to_string();

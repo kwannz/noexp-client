@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
   Check,
   ChevronDown,
   Command,
@@ -13,7 +12,6 @@ import {
   Sparkles,
   Sun,
   Terminal,
-  Wallet,
 } from "lucide-react";
 import type {
   GlobalConfig,
@@ -28,12 +26,12 @@ import {
   translateSshStatus,
   useI18n,
 } from "@/lib/i18n";
+import { extractGatewayHost } from "@/lib/models";
 import {
   cn,
   formatContextWindow,
   formatMultiplier,
   formatTokens,
-  formatUsd,
 } from "@/lib/utils";
 import {
   Badge,
@@ -131,9 +129,9 @@ export function TopNav({
         ? "text-accent-warm"
         : "text-accent-emerald";
 
-  const balanceUsd = config?.balanceUsd ?? 0;
-  const lowBalance = config !== null && balanceUsd < 1.0;
-  const balanceDigits = balanceUsd > 0 && balanceUsd < 0.1 ? 4 : 2;
+  const gatewayHost = config?.gatewayBaseUrl
+    ? extractGatewayHost(config.gatewayBaseUrl)
+    : t("common.live");
 
   const sshActive =
     activeSshProfile !== null &&
@@ -356,16 +354,14 @@ export function TopNav({
           />
         </div>
 
-        {/* Live Gateway Status / Balance Capsule */}
+        {/* Live Gateway Status Capsule */}
         <Tooltip
           label={
             !gatewayConnected
               ? t("nav.gatewayNotConfigured")
-              : lowBalance
-                ? t("nav.lowBalance")
-                : t("nav.gatewayConnected", {
-                    host: config?.gatewayBaseUrl || t("common.live"),
-                  })
+              : t("nav.gatewayConnected", {
+                  host: config?.gatewayBaseUrl || t("common.live"),
+                })
           }
           align="end"
         >
@@ -376,9 +372,7 @@ export function TopNav({
               "hidden md:flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
               !gatewayConnected
                 ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
-                : lowBalance
-                  ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
-                  : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
+                : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
             )}
           >
             {!gatewayConnected ? (
@@ -391,13 +385,8 @@ export function TopNav({
             ) : (
               <>
                 <span className="h-1.5 w-1.5 rounded-full bg-accent-emerald shrink-0" />
-                {lowBalance ? (
-                  <AlertTriangle className="h-3.5 w-3.5 text-accent-warm animate-pulse" />
-                ) : (
-                  <Wallet className="h-3.5 w-3.5 text-accent-warm" />
-                )}
-                <span className="font-mono text-[12px] font-medium tabular-nums">
-                  {formatUsd(balanceUsd, balanceDigits)}
+                <span className="font-mono text-[11.5px] font-medium truncate max-w-[130px]">
+                  {gatewayHost}
                 </span>
               </>
             )}

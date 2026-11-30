@@ -21,7 +21,8 @@ import {
 import type { GlobalConfig, ModelSpec } from "@/types/ipc";
 import type { ThemePreference } from "@/lib/theme";
 import { isTauriRuntime, type GatewayTestResult } from "@/lib/tauri";
-import { cn, copyToClipboard, formatUsd } from "@/lib/utils";
+import { extractGatewayHost } from "@/lib/models";
+import { cn, copyToClipboard } from "@/lib/utils";
 import {
   Badge,
   Button,
@@ -184,19 +185,21 @@ export function SettingsDrawer({
           />
         </div>
 
-        {/* Transport & Live Balance Card */}
+        {/* Transport & Gateway Connection Card */}
         <div className="rounded-xl bg-elevated/70 border border-hairline p-4 flex items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-[11px] uppercase tracking-wider text-ink-muted">
-                Gateway Balance
+                Gateway Connection
               </span>
               <Badge variant="cool" className="text-[9.5px] font-mono">
                 {isNativeTauri ? "Tauri Native" : "Live Web Proxy"}
               </Badge>
             </div>
-            <div className="font-mono text-[24px] font-semibold tabular-nums text-accent-warm mt-0.5">
-              {formatUsd(liveBalanceUsd, 4)}
+            <div className="font-mono text-[13px] font-medium text-ink-primary truncate mt-1">
+              {draft.gatewayBaseUrl.trim()
+                ? extractGatewayHost(draft.gatewayBaseUrl)
+                : "Not configured"}
             </div>
           </div>
           <Button

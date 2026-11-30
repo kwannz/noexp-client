@@ -136,7 +136,7 @@ impl Default for GlobalConfig {
             gateway_base_url: DEFAULT_GATEWAY_URL.to_string(),
             api_key: String::new(),
             global_user_rules: String::new(),
-            balance_usd: 15.0,
+            balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(),
             max_self_heal_retries: 2,
         }

@@ -236,7 +236,7 @@ function defaultWebConfig(): GlobalConfig {
     gatewayBaseUrl: "https://api.openai.com/v1",
     apiKey: "",
     globalUserRules: "",
-    balanceUsd: 15.0,
+    balanceUsd: 0,
     defaultModel: "gpt-4.1",
     maxSelfHealRetries: 2,
   };
