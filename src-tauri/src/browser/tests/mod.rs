@@ -1,3 +1,5 @@
+pub(crate) mod mock;
+
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -5,10 +7,9 @@ use std::time::Duration;
 
 use tempfile::tempdir;
 
-use crate::browser::ego_lite::{
-    EgoLiteConfig, EgoLiteDriver, MockBrowserDriver, DEFAULT_SCRIPT_TIMEOUT_MS,
-};
+use crate::browser::ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
 use crate::browser::script::{build_compound_script, clean_and_truncate_snapshot};
+use crate::browser::tests::mock::MockBrowserDriver;
 use crate::browser::BrowserDriver;
 use crate::error::AppError;
 use crate::models::{BrowserAction, BrowserSpaceStatus};

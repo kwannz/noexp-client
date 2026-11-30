@@ -1,4 +1,5 @@
 mod agentic;
+mod e2e_scenarios;
 mod streaming;
 mod unit;
 

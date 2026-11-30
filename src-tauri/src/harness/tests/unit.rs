@@ -490,3 +490,18 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
         "Failed phase must be the final event emitted for the spawned run"
     );
 }
+
+#[test]
+fn a05_production_driver_and_runner_sources_contain_no_mock_structs() {
+    for (name, src) in [
+        ("browser/ego_lite.rs", include_str!("../../browser/ego_lite.rs")),
+        ("ssh/client.rs", include_str!("../../ssh/client.rs")),
+        ("harness/runner.rs", include_str!("../runner.rs")),
+    ] {
+        assert!(
+            !src.contains("struct Mock"),
+            "{name} must not define Mock* structs in production source [A-05]"
+        );
+    }
+}
+

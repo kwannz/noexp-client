@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::browser::{BrowserDriver, MockBrowserDriver};
+use crate::browser::BrowserDriver;
+#[cfg(test)]
+use crate::browser::MockBrowserDriver;
 use crate::context::TreeEngine;
 use crate::error::{AppError, AppResult};
 use crate::harness::catalog::{compute_token_usage, derive_conversation_title, synthesize_model_spec};
@@ -38,7 +40,9 @@ use crate::models::{
     SendMessageRequest, SshStatus, TokenUsage, DEFAULT_CONTEXT_WINDOW,
 };
 use crate::prompt::{compile_prompt_with_rag, CompiledPrompt};
-use crate::ssh::{MockSshExecutor, SshManager};
+#[cfg(test)]
+use crate::ssh::MockSshExecutor;
+use crate::ssh::SshManager;
 use crate::storage::SqliteStore;
 
 const AUTO_COMPACT_UTILIZATION_THRESHOLD: f64 = 75.0;
@@ -93,6 +97,7 @@ pub struct HarnessRunner {
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
 }
 
+#[cfg(test)]
 impl HarnessRunner {
     pub fn new(store: Arc<SqliteStore>, tree: Arc<TreeEngine>) -> Self {
         let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
@@ -117,7 +122,9 @@ impl HarnessRunner {
         ));
         Self::with_client_and_tools(client, store, tree, browser, approvals, ssh)
     }
+}
 
+impl HarnessRunner {
     pub fn with_tools(
         store: Arc<SqliteStore>,
         tree: Arc<TreeEngine>,

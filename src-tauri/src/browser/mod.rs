@@ -8,13 +8,13 @@ use async_trait::async_trait;
 use crate::error::AppError;
 use crate::models::{BrowserAction, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus};
 
-pub use ego_lite::{
-    EgoLiteConfig, EgoLiteDriver, MockBrowserDriver, DEFAULT_SCRIPT_TIMEOUT_MS,
-};
+pub use ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
 pub use script::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
     DEFAULT_MAX_SNAPSHOT_CHARS,
 };
+#[cfg(test)]
+pub use tests::mock::MockBrowserDriver;
 
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {

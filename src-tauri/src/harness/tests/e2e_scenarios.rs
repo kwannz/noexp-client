@@ -1,13 +1,13 @@
-//! Stage 0 end-to-end scenario safety net.
-//!
-//! Drives the real `HarnessRunner`, `TreeEngine`, `SqliteStore`, `ApprovalGate`,
-//! `SshManager`, and `BrowserDriver` against a local scripted fake HTTP gateway.
-//! Covers the 5 core scenarios required before any Stage 1-7 refactoring:
-//! 1. Conversation (multi-turn streaming, think tags, tree persistence)
-//! 2. Retry (transient 500 self-heal retry + sibling model retry branch)
-//! 3. Cancellation (mid-stream cancel persists partial text and emits terminal event)
-//! 4. Approval (high-risk action approved -> executes; rejected -> halts without executing)
-//! 5. Tool calling (multi-step browser + SSH agentic loop feeding outputs back to model)
+// Stage 0 end-to-end scenario safety net.
+//
+// Drives the real `HarnessRunner`, `TreeEngine`, `SqliteStore`, `ApprovalGate`,
+// `SshManager`, and `BrowserDriver` against a local scripted fake HTTP gateway.
+// Covers the 5 core scenarios required before any Stage 1-7 refactoring:
+// 1. Conversation (multi-turn streaming, think tags, tree persistence)
+// 2. Retry (transient 500 self-heal retry + sibling model retry branch)
+// 3. Cancellation (mid-stream cancel persists partial text and emits terminal event)
+// 4. Approval (high-risk action approved -> executes; rejected -> halts without executing)
+// 5. Tool calling (multi-step browser + SSH agentic loop feeding outputs back to model)
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -16,17 +16,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
-use prism_ai_workspace_lib::browser::{BrowserDriver, MockBrowserDriver};
-use prism_ai_workspace_lib::context::TreeEngine;
-use prism_ai_workspace_lib::error::AppError;
-use prism_ai_workspace_lib::harness::guardrails::ApprovalGate;
-use prism_ai_workspace_lib::harness::{EventSink, HarnessEvent, HarnessRunner};
-use prism_ai_workspace_lib::models::{
+use crate::browser::{BrowserDriver, MockBrowserDriver};
+use crate::context::TreeEngine;
+use crate::error::AppError;
+use crate::harness::guardrails::ApprovalGate;
+use crate::harness::{EventSink, HarnessEvent, HarnessRunner};
+use crate::models::{
     GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest, SshProfile,
     SshStatus,
 };
-use prism_ai_workspace_lib::ssh::{MockSshExecutor, SshExecutor, SshManager, SshRawOutput};
-use prism_ai_workspace_lib::storage::SqliteStore;
+use crate::ssh::{MockSshExecutor, SshExecutor, SshManager, SshRawOutput};
+use crate::storage::SqliteStore;
 
 #[derive(Debug, Clone)]
 struct CapturedRequest {
