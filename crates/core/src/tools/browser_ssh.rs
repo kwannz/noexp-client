@@ -86,36 +86,52 @@ impl<'a> ToolExecContext<'a> {
                 Vec::new()
             }
         };
-        let (space_id, current_url) = match args.space_id.as_deref().filter(|s| !s.trim().is_empty())
-        {
-            Some(id) => {
-                if let Some(found) = existing_spaces.iter().find(|s| s.space_id == id) {
-                    (found.space_id.clone(), Some(found.url.clone()))
-                } else {
-                    let allocated = self
-                        .browser
-                        .allocate_space(Some(self.conversation_id.to_string()))
-                        .await?;
-                    sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
-                    (allocated.space_id, Some(allocated.url))
+        let (space_id, current_url, current_snapshot) =
+            match args.space_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(id) => {
+                    if let Some(found) = existing_spaces.iter().find(|s| s.space_id == id) {
+                        (
+                            found.space_id.clone(),
+                            Some(found.url.clone()),
+                            found.last_snapshot_summary.clone(),
+                        )
+                    } else {
+                        let allocated = self
+                            .browser
+                            .allocate_space(Some(self.conversation_id.to_string()))
+                            .await?;
+                        sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
+                        (
+                            allocated.space_id,
+                            Some(allocated.url),
+                            allocated.last_snapshot_summary,
+                        )
+                    }
                 }
-            }
-            None => {
-                if let Some(existing) = existing_spaces
-                    .iter()
-                    .find(|s| s.conversation_id.as_deref() == Some(self.conversation_id))
-                {
-                    (existing.space_id.clone(), Some(existing.url.clone()))
-                } else {
-                    let allocated = self
-                        .browser
-                        .allocate_space(Some(self.conversation_id.to_string()))
-                        .await?;
-                    sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
-                    (allocated.space_id, Some(allocated.url))
+                None => {
+                    if let Some(existing) = existing_spaces
+                        .iter()
+                        .find(|s| s.conversation_id.as_deref() == Some(self.conversation_id))
+                    {
+                        (
+                            existing.space_id.clone(),
+                            Some(existing.url.clone()),
+                            existing.last_snapshot_summary.clone(),
+                        )
+                    } else {
+                        let allocated = self
+                            .browser
+                            .allocate_space(Some(self.conversation_id.to_string()))
+                            .await?;
+                        sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
+                        (
+                            allocated.space_id,
+                            Some(allocated.url),
+                            allocated.last_snapshot_summary,
+                        )
+                    }
                 }
-            }
-        };
+            };
 
         let outcome = review::run_guarded_browser_actions(
             self.store,
@@ -126,6 +142,7 @@ impl<'a> ToolExecContext<'a> {
             self.message_id,
             &space_id,
             current_url.as_deref(),
+            current_snapshot.as_deref(),
             &args.actions,
             args.task_done_cleanup,
             false,

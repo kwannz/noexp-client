@@ -12,7 +12,7 @@ use kernel::{
 use crate::guard::{
     assess_browser_actions, build_site_access_ask_request, check_post_action_navigation,
     collect_unpermitted_origins, summarize_actions_for_log, validate_navigation_url, ApprovalGate,
-    AskOutcome, PostNavReview,
+    AskOutcome, PostNavReview, RiskFinding,
 };
 
 pub const TAB_URL_LOG_PREFIX: &str = "tab_url: ";
@@ -38,6 +38,46 @@ pub fn extract_tab_urls_from_step_logs(step_logs: &[String]) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
         .collect()
+}
+
+/// Splits a compound browser action sequence around `Navigate` -> interactive (`Click`/`Fill`)
+/// boundaries so that navigation always completes and enters `Reviewing` first, giving the
+/// guardrail the **fresh destination URL and full new page snapshot** before any `Click`/`Fill`
+/// runs on that page (`S-09`).
+pub fn split_actions_around_navigation(actions: &[BrowserAction]) -> Vec<Vec<BrowserAction>> {
+    let mut batches: Vec<Vec<BrowserAction>> = Vec::new();
+    let mut current: Vec<BrowserAction> = Vec::new();
+    let mut seen_navigate = false;
+    let mut seen_interactive = false;
+
+    for action in actions {
+        match action {
+            BrowserAction::Navigate { .. } => {
+                if seen_interactive && !current.is_empty() {
+                    batches.push(std::mem::take(&mut current));
+                    seen_interactive = false;
+                }
+                seen_navigate = true;
+                current.push(action.clone());
+            }
+            BrowserAction::Click { .. } | BrowserAction::Fill { .. } => {
+                if seen_navigate && !current.is_empty() {
+                    batches.push(std::mem::take(&mut current));
+                    seen_navigate = false;
+                }
+                seen_interactive = true;
+                current.push(action.clone());
+            }
+            BrowserAction::Wait { .. } | BrowserAction::Snapshot { .. } => {
+                current.push(action.clone());
+            }
+        }
+    }
+
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    batches
 }
 
 /// Detects whether a fresh post-navigation page snapshot represents a login / CAPTCHA / 2FA
@@ -124,16 +164,84 @@ async fn wait_cancelled(cancel_rx: &mut watch::Receiver<bool>) {
     }
 }
 
+enum GateResolution {
+    Proceed,
+    Cancelled,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_guardrail_finding(
+    finding: RiskFinding,
+    browser: &dyn BrowserDriver,
+    approvals: &ApprovalGate,
+    run_id: &str,
+    conversation_id: &str,
+    message_id: &str,
+    space_id: &str,
+    resume_detail: &str,
+    cancel_rx: &mut watch::Receiver<bool>,
+    sink: &dyn EventSink,
+) -> AppResult<GateResolution> {
+    if finding.denied_by_policy {
+        return Err(AppError::ApprovalRejected(finding.summary));
+    }
+
+    set_space_status_logged(browser, space_id, BrowserSpaceStatus::AwaitingApproval).await;
+    emit_space_snapshot(browser, space_id, sink).await;
+    emit_phase(
+        sink,
+        run_id,
+        conversation_id,
+        message_id,
+        HarnessPhase::AwaitingApproval,
+        Some(finding.summary.clone()),
+    );
+
+    let approval_req =
+        finding.into_approval_request(conversation_id.to_string(), Some(space_id.to_string()));
+    match approvals
+        .ask_and_wait(Some(run_id), approval_req, Some(cancel_rx), sink)
+        .await
+    {
+        AskOutcome::Approved { .. } => {
+            set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+            emit_space_snapshot(browser, space_id, sink).await;
+            emit_phase(
+                sink,
+                run_id,
+                conversation_id,
+                message_id,
+                HarnessPhase::ExecutingTool,
+                Some(resume_detail.to_string()),
+            );
+            Ok(GateResolution::Proceed)
+        }
+        AskOutcome::Cancelled => {
+            set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+            emit_space_snapshot(browser, space_id, sink).await;
+            Ok(GateResolution::Cancelled)
+        }
+        AskOutcome::Denied { error, .. } => {
+            set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+            emit_space_snapshot(browser, space_id, sink).await;
+            Err(error)
+        }
+    }
+}
+
 /// Full Section 6.7 guarded browser execution pipeline:
 /// 1. Validates all `Navigate` URLs against SSRF / private-network rules (`S-10`).
 /// 2. When `require_site_access_ask == true`, merges unpermitted new origins into ONE
 ///    `AskGate(AskKind::SiteAccess)` prompt and persists granted origins on the conversation.
-/// 3. Runs pre-action redline guardrails.
-/// 4. Executes compound actions with live `cancel_rx` -> `browser.cancel_active()` propagation (`U-16`).
-/// 5. Enters `Reviewing` state: checks final top-level URL + all open `tab_urls` for unpermitted
-///    redirects or SSRF (`S-09` / `S-10`) and re-runs guardrails on the **NEW page URL & snapshot**!
-/// 6. If the new page requires login / CAPTCHA / 2FA, calls `browser.hand_off_space()` (never
-///    `finish`), marks `BrowserControlState::HandedOff`, and returns `HandedOff` so the run ends (`R-09`).
+/// 3. Splits `Navigate` -> interactive (`Click`/`Fill`) segments so interactive actions are
+///    NEVER executed before the landing page enters `Reviewing` (`S-09`).
+/// 4. Runs deterministic pre-batch guardrails using the active page URL + active snapshot
+///    (cross-turn `current_snapshot` or the freshly captured post-navigation snapshot).
+/// 5. Executes each batch with live `cancel_rx` -> `browser.cancel_active()` propagation (`U-16`).
+/// 6. Enters `Reviewing` after each batch: checks final top-level URL + all `tab_url:` entries
+///    against SSRF & permitted origins (`S-09` / `S-10`), detects login/CAPTCHA for `HandOff`
+///    (`R-09`), and re-runs `assess_browser_actions` on the NEW URL & NEW snapshot so redirected
+///    payment/policy pages are gated before exposing their snapshot.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_guarded_browser_actions(
     store: &dyn Store,
@@ -144,6 +252,7 @@ pub async fn run_guarded_browser_actions(
     message_id: &str,
     space_id: &str,
     current_url: Option<&str>,
+    current_snapshot: Option<&str>,
     actions: &[BrowserAction],
     task_done_cleanup: bool,
     require_site_access_ask: bool,
@@ -186,7 +295,10 @@ pub async fn run_guarded_browser_actions(
                 conversation_id,
                 message_id,
                 HarnessPhase::AwaitingApproval,
-                Some(format!("Awaiting site access approval for {}", unpermitted.join(", "))),
+                Some(format!(
+                    "Awaiting site access approval for {}",
+                    unpermitted.join(", ")
+                )),
             );
 
             let site_req = build_site_access_ask_request(
@@ -226,8 +338,8 @@ pub async fn run_guarded_browser_actions(
             }
         }
     } else {
-        // In non-strict compatibility mode, treat explicitly requested public origins (and
-        // current origin) as permitted baseline so unexpected cross-origin redirects are STILL caught!
+        // Compatibility mode for pre-5C E2E tests: treat explicitly requested public origins
+        // as permitted baseline so unexpected cross-origin redirects are STILL caught.
         for origin in &requested_origins {
             permitted_origins.insert(origin.clone());
         }
@@ -238,175 +350,222 @@ pub async fn run_guarded_browser_actions(
         }
     }
 
-    tracing::info!(
-        module = "TOL",
-        run_id = %run_id,
-        space_id = %space_id,
-        actions = ?summarize_actions_for_log(actions),
-        "Executing guarded browser compound actions"
-    );
+    let batches = split_actions_around_navigation(actions);
+    if batches.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Browser action list cannot be empty".to_string(),
+        ));
+    }
 
-    // 3. Pre-action deterministic guardrail check.
-    if let Some(finding) = assess_browser_actions(actions, current_url, None) {
-        if finding.denied_by_policy {
-            return Err(AppError::ApprovalRejected(finding.summary));
-        }
-        set_space_status_logged(browser, space_id, BrowserSpaceStatus::AwaitingApproval).await;
-        emit_space_snapshot(browser, space_id, sink).await;
-        emit_phase(
-            sink,
-            run_id,
-            conversation_id,
-            message_id,
-            HarnessPhase::AwaitingApproval,
-            Some(finding.summary.clone()),
+    let mut active_url = current_url.map(ToString::to_string);
+    let mut active_snapshot = current_snapshot.map(ToString::to_string);
+    let mut combined_logs: Vec<String> = Vec::new();
+    let mut final_result: Option<BrowserExecResult> = None;
+
+    for (batch_idx, batch) in batches.iter().enumerate() {
+        let has_more_batches = batch_idx + 1 < batches.len();
+        let batch_cleanup = if has_more_batches {
+            false
+        } else {
+            task_done_cleanup
+        };
+
+        tracing::info!(
+            module = "TOL",
+            run_id = %run_id,
+            space_id = %space_id,
+            batch = batch_idx + 1,
+            total_batches = batches.len(),
+            actions = ?summarize_actions_for_log(batch),
+            "Executing guarded browser action batch"
         );
 
-        let approval_req =
-            finding.into_approval_request(conversation_id.to_string(), Some(space_id.to_string()));
-        match approvals
-            .ask_and_wait(Some(run_id), approval_req, Some(cancel_rx), sink)
-            .await
+        // 3. Pre-batch deterministic guardrail check using current/fresh URL + snapshot (S-09).
+        if let Some(finding) =
+            assess_browser_actions(batch, active_url.as_deref(), active_snapshot.as_deref())
         {
-            AskOutcome::Approved { .. } => {
+            match resolve_guardrail_finding(
+                finding,
+                browser,
+                approvals,
+                run_id,
+                conversation_id,
+                message_id,
+                space_id,
+                "Approval granted; executing ego_browser_run",
+                cancel_rx,
+                sink,
+            )
+            .await?
+            {
+                GateResolution::Proceed => {}
+                GateResolution::Cancelled => return Ok(BrowserGuardOutcome::Cancelled(None)),
+            }
+        }
+
+        // 4. Execute batch with live cancellation propagation into the ego subprocess (U-16).
+        let exec_res = {
+            let mut cancel_watch = cancel_rx.clone();
+            tokio::select! {
+                biased;
+                _ = wait_cancelled(&mut cancel_watch) => {
+                    if let Err(err) = browser.cancel_active(space_id).await {
+                        tracing::debug!(
+                            module = "BRW",
+                            space_id = %space_id,
+                            error = %err,
+                            "cancel_active returned error during browser cancellation"
+                        );
+                    }
+                    set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+                    emit_space_snapshot(browser, space_id, sink).await;
+                    return Ok(BrowserGuardOutcome::Cancelled(None));
+                }
+                res = browser.execute_compound_actions(space_id, batch, batch_cleanup) => {
+                    match res {
+                        Ok(out) => out,
+                        Err(AppError::Cancelled(msg)) => {
+                            set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+                            emit_space_snapshot(browser, space_id, sink).await;
+                            return Ok(BrowserGuardOutcome::Cancelled(Some(msg)));
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+        };
+        emit_space_snapshot(browser, space_id, sink).await;
+
+        // 5. Post-action `Reviewing`: verify final top-level URL + all open tab URLs (S-09 / S-10).
+        let tab_urls = extract_tab_urls_from_step_logs(&exec_res.step_logs);
+        match check_post_action_navigation(&exec_res.url, &tab_urls, &permitted_origins) {
+            PostNavReview::Allowed => {}
+            PostNavReview::SsrfBlocked { url, reason } => {
+                return Err(AppError::coded(
+                    "BRW-021",
+                    kernel::ErrorClass::UserFixable,
+                    format!(
+                        "Reviewing blocked redirect to internal/forbidden target '{url}': {reason}"
+                    ),
+                ));
+            }
+            PostNavReview::UnpermittedRedirect {
+                unpermitted_origins,
+                ..
+            } => {
+                set_space_status_logged(browser, space_id, BrowserSpaceStatus::AwaitingApproval)
+                    .await;
+                emit_space_snapshot(browser, space_id, sink).await;
                 emit_phase(
                     sink,
                     run_id,
                     conversation_id,
                     message_id,
-                    HarnessPhase::ExecutingTool,
-                    Some("Approval granted; executing ego_browser_run".to_string()),
+                    HarnessPhase::AwaitingApproval,
+                    Some(format!(
+                        "Reviewing redirect to unpermitted site(s): {}",
+                        unpermitted_origins.join(", ")
+                    )),
                 );
-            }
-            AskOutcome::Cancelled => {
-                set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
-                emit_space_snapshot(browser, space_id, sink).await;
-                return Ok(BrowserGuardOutcome::Cancelled(None));
-            }
-            AskOutcome::Denied { error, .. } => {
-                set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
-                emit_space_snapshot(browser, space_id, sink).await;
-                return Err(error);
-            }
-        }
-    }
 
-    // 4. Execute compound actions with live cancellation propagation into the ego subprocess (U-16).
-    let exec_res = {
-        let mut cancel_watch = cancel_rx.clone();
-        tokio::select! {
-            biased;
-            _ = wait_cancelled(&mut cancel_watch) => {
-                if let Err(err) = browser.cancel_active(space_id).await {
-                    tracing::debug!(
-                        module = "BRW",
-                        space_id = %space_id,
-                        error = %err,
-                        "cancel_active returned error during browser cancellation"
-                    );
-                }
-                set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
-                emit_space_snapshot(browser, space_id, sink).await;
-                return Ok(BrowserGuardOutcome::Cancelled(None));
-            }
-            res = browser.execute_compound_actions(space_id, actions, task_done_cleanup) => {
-                match res {
-                    Ok(out) => out,
-                    Err(AppError::Cancelled(msg)) => {
+                let redirect_req = build_site_access_ask_request(
+                    conversation_id,
+                    Some(space_id.to_string()),
+                    &unpermitted_origins,
+                    true,
+                );
+                match approvals
+                    .ask_and_wait(Some(run_id), redirect_req, Some(cancel_rx), sink)
+                    .await
+                {
+                    AskOutcome::Approved { .. } => {
+                        for origin in &unpermitted_origins {
+                            store.grant_site_permission(conversation_id, origin)?;
+                            permitted_origins.insert(origin.clone());
+                        }
                         set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
                         emit_space_snapshot(browser, space_id, sink).await;
-                        return Ok(BrowserGuardOutcome::Cancelled(Some(msg)));
                     }
-                    Err(err) => return Err(err),
+                    AskOutcome::Cancelled => {
+                        set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+                        emit_space_snapshot(browser, space_id, sink).await;
+                        return Ok(BrowserGuardOutcome::Cancelled(None));
+                    }
+                    AskOutcome::Denied { error, .. } => {
+                        set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
+                        emit_space_snapshot(browser, space_id, sink).await;
+                        // Do NOT expose the unpermitted page snapshot to the model!
+                        return Err(error);
+                    }
                 }
             }
         }
-    };
-    emit_space_snapshot(browser, space_id, sink).await;
 
-    // 5. Post-action `Reviewing` state: compare final top-level URL + all tabs against permitted origins (S-09 / S-10).
-    let tab_urls = extract_tab_urls_from_step_logs(&exec_res.step_logs);
-    match check_post_action_navigation(&exec_res.url, &tab_urls, &permitted_origins) {
-        PostNavReview::Allowed => {}
-        PostNavReview::SsrfBlocked { url, reason } => {
-            return Err(AppError::coded(
-                "BRW-021",
-                kernel::ErrorClass::UserFixable,
-                format!("Reviewing blocked redirect to internal/forbidden target '{url}': {reason}"),
-            ));
-        }
-        PostNavReview::UnpermittedRedirect {
-            unpermitted_origins,
-            ..
-        } => {
-            set_space_status_logged(browser, space_id, BrowserSpaceStatus::AwaitingApproval).await;
+        // 6a. Fresh-page login / CAPTCHA / 2FA challenge -> HandOff immediately without `finish()` (R-09).
+        if let Some(reason) = detect_handoff_challenge(&exec_res.url, &exec_res.semantic_snapshot) {
+            let handoff = browser.hand_off_space(space_id, &reason).await?;
+            if let Err(err) = store.update_conversation_browser_state(
+                conversation_id,
+                None,
+                Some(BrowserControlState::HandedOff),
+            ) {
+                tracing::warn!(
+                    module = "BRW",
+                    code = "BRW-013",
+                    conversation_id = %conversation_id,
+                    error = %err,
+                    "Failed to persist HandedOff browser control state on conversation"
+                );
+            }
             emit_space_snapshot(browser, space_id, sink).await;
-            emit_phase(
-                sink,
-                run_id,
-                conversation_id,
-                message_id,
-                HarnessPhase::AwaitingApproval,
-                Some(format!(
-                    "Reviewing redirect to unpermitted site(s): {}",
-                    unpermitted_origins.join(", ")
-                )),
-            );
+            return Ok(BrowserGuardOutcome::HandedOff(handoff));
+        }
 
-            let redirect_req = build_site_access_ask_request(
-                conversation_id,
-                Some(space_id.to_string()),
-                &unpermitted_origins,
-                true,
-            );
-            match approvals
-                .ask_and_wait(Some(run_id), redirect_req, Some(cancel_rx), sink)
-                .await
-            {
-                AskOutcome::Approved { .. } => {
-                    for origin in &unpermitted_origins {
-                        store.grant_site_permission(conversation_id, origin)?;
-                        permitted_origins.insert(origin.clone());
-                    }
-                    set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
-                    emit_space_snapshot(browser, space_id, sink).await;
-                }
-                AskOutcome::Cancelled => {
-                    set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
-                    emit_space_snapshot(browser, space_id, sink).await;
-                    return Ok(BrowserGuardOutcome::Cancelled(None));
-                }
-                AskOutcome::Denied { error, .. } => {
-                    set_space_status_logged(browser, space_id, BrowserSpaceStatus::Idle).await;
-                    emit_space_snapshot(browser, space_id, sink).await;
-                    // Do NOT expose the unpermitted page snapshot to the model!
-                    return Err(error);
+        // 6b. Fresh-page guardrail review on NEW URL & NEW snapshot (S-09).
+        // Blocks `Deny` rules immediately; for `Ask` findings on the final batch (e.g. a
+        // short-link redirect straight onto a checkout page), gates returning the snapshot.
+        // When another interactive batch immediately follows, that batch's pre-action check
+        // receives the exact fresh `active_url` & `active_snapshot` so the user gets ONE card.
+        if let Some(finding) = assess_browser_actions(
+            &[BrowserAction::Snapshot { max_chars: None }],
+            Some(&exec_res.url),
+            Some(&exec_res.semantic_snapshot),
+        ) {
+            if finding.denied_by_policy {
+                return Err(AppError::ApprovalRejected(finding.summary));
+            }
+            if !has_more_batches && finding.category != RiskCategory::CaptchaOr2fa {
+                match resolve_guardrail_finding(
+                    finding,
+                    browser,
+                    approvals,
+                    run_id,
+                    conversation_id,
+                    message_id,
+                    space_id,
+                    "Post-navigation review approved; returning page snapshot",
+                    cancel_rx,
+                    sink,
+                )
+                .await?
+                {
+                    GateResolution::Proceed => {}
+                    GateResolution::Cancelled => return Ok(BrowserGuardOutcome::Cancelled(None)),
                 }
             }
         }
+
+        active_url = Some(exec_res.url.clone());
+        active_snapshot = Some(exec_res.semantic_snapshot.clone());
+        combined_logs.extend(exec_res.step_logs.iter().cloned());
+        final_result = Some(exec_res);
     }
 
-    // 6. Fresh-page guardrail & HandOff review using the NEW page's URL & NEW text snapshot (S-09 / R-09).
-    if let Some(reason) = detect_handoff_challenge(&exec_res.url, &exec_res.semantic_snapshot) {
-        let handoff = browser.hand_off_space(space_id, &reason).await?;
-        if let Err(err) = store.update_conversation_browser_state(
-            conversation_id,
-            None,
-            Some(BrowserControlState::HandedOff),
-        ) {
-            tracing::warn!(
-                module = "BRW",
-                code = "BRW-013",
-                conversation_id = %conversation_id,
-                error = %err,
-                "Failed to persist HandedOff browser control state on conversation"
-            );
-        }
-        emit_space_snapshot(browser, space_id, sink).await;
-        return Ok(BrowserGuardOutcome::HandedOff(handoff));
-    }
-
-    Ok(BrowserGuardOutcome::Completed(exec_res))
+    let mut out = final_result.ok_or_else(|| {
+        AppError::Internal("Guarded browser pipeline produced no execution result".to_string())
+    })?;
+    out.step_logs = combined_logs;
+    Ok(BrowserGuardOutcome::Completed(out))
 }
 
 /// Formats a `BrowserHandOffInfo` into a structured tool payload instructing the model
@@ -424,313 +583,5 @@ pub fn format_handoff_tool_payload(info: &BrowserHandOffInfo) -> AppResult<Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    use async_trait::async_trait;
-    use kernel::{ApprovalDecision, BrowserSpaceState};
-    use store::SqliteStore;
-
-    use super::*;
-
-    struct ScenarioBrowserDriver {
-        next_result: Mutex<Option<BrowserExecResult>>,
-        hand_off_calls: Mutex<Vec<String>>,
-        finish_calls: Mutex<Vec<String>>,
-        take_over_calls: Mutex<Vec<String>>,
-    }
-
-    impl ScenarioBrowserDriver {
-        fn with_result(res: BrowserExecResult) -> Self {
-            Self {
-                next_result: Mutex::new(Some(res)),
-                hand_off_calls: Mutex::new(Vec::new()),
-                finish_calls: Mutex::new(Vec::new()),
-                take_over_calls: Mutex::new(Vec::new()),
-            }
-        }
-    }
-
-    #[async_trait]
-    impl BrowserDriver for ScenarioBrowserDriver {
-        async fn allocate_space(
-            &self,
-            conversation_id: Option<String>,
-        ) -> Result<BrowserSpaceState, AppError> {
-            Ok(BrowserSpaceState {
-                space_id: "sp-1".to_string(),
-                conversation_id,
-                url: "about:blank".to_string(),
-                title: "Space".to_string(),
-                status: BrowserSpaceStatus::Idle,
-                last_snapshot_summary: None,
-                screenshot_base64: None,
-                updated_at: String::new(),
-            })
-        }
-
-        async fn release_space(&self, space_id: &str) -> Result<bool, AppError> {
-            self.finish_calls.lock().unwrap().push(space_id.to_string());
-            Ok(true)
-        }
-
-        async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError> {
-            Ok(Vec::new())
-        }
-
-        async fn execute_compound_actions(
-            &self,
-            _space_id: &str,
-            _actions: &[BrowserAction],
-            _task_done_cleanup: bool,
-        ) -> Result<BrowserExecResult, AppError> {
-            Ok(self
-                .next_result
-                .lock()
-                .unwrap()
-                .clone()
-                .expect("configured mock result"))
-        }
-
-        async fn hand_off_space(
-            &self,
-            space_id: &str,
-            reason: &str,
-        ) -> AppResult<BrowserHandOffInfo> {
-            self.hand_off_calls
-                .lock()
-                .unwrap()
-                .push(format!("{space_id}:{reason}"));
-            Ok(BrowserHandOffInfo {
-                space_id: space_id.to_string(),
-                reason: reason.to_string(),
-                url: self
-                    .next_result
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|r| r.url.clone())
-                    .unwrap_or_else(String::new),
-                instructions: "Finish verification in ego lite, then reply.".to_string(),
-            })
-        }
-
-        async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> {
-            self.take_over_calls
-                .lock()
-                .unwrap()
-                .push(space_id.to_string());
-            self.allocate_space(None).await
-        }
-    }
-
-    #[tokio::test]
-    async fn s10_ssrf_navigation_is_rejected_before_browser_runs() {
-        let store = SqliteStore::open_in_memory().expect("store");
-        let conv = store.create_conversation(None, None, None).expect("conv");
-        let browser = ScenarioBrowserDriver::with_result(BrowserExecResult {
-            space_id: "sp-1".to_string(),
-            url: "http://127.0.0.1:1421/api/command".to_string(),
-            title: "Should Not Run".to_string(),
-            semantic_snapshot: "secret".to_string(),
-            screenshot_base64: None,
-            cleaned_up: false,
-            step_logs: Vec::new(),
-        });
-        let gate = ApprovalGate::new();
-        let (_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
-
-        let err = run_guarded_browser_actions(
-            &store,
-            &browser,
-            &gate,
-            "run-ssrf",
-            &conv.id,
-            "msg-1",
-            "sp-1",
-            None,
-            &[BrowserAction::Navigate {
-                url: "http://169.254.169.254/latest/meta-data/".to_string(),
-            }],
-            false,
-            true,
-            &mut cancel_rx,
-            sink.as_ref(),
-        )
-        .await
-        .expect_err("SSRF URL must be rejected");
-        assert_eq!(err.code(), "BRW-021");
-    }
-
-    #[tokio::test]
-    async fn s09_unpermitted_redirect_pauses_in_reviewing_and_denial_hides_snapshot() {
-        let store = SqliteStore::open_in_memory().expect("store");
-        let conv = store.create_conversation(None, None, None).expect("conv");
-        store
-            .grant_site_permission(&conv.id, "https://allowed.example.com")
-            .expect("grant allowed origin");
-
-        let browser = ScenarioBrowserDriver::with_result(BrowserExecResult {
-            space_id: "sp-1".to_string(),
-            url: "https://evil-redirect.example.org/phish".to_string(),
-            title: "Redirected".to_string(),
-            semantic_snapshot: "Injected secret content".to_string(),
-            screenshot_base64: None,
-            cleaned_up: false,
-            step_logs: vec!["tab_url: https://evil-redirect.example.org/phish".to_string()],
-        });
-        let gate = ApprovalGate::new();
-        let (_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
-
-        // 1. Denying the redirected site hides the snapshot and returns ApprovalRejected.
-        let gate_deny = gate.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            let pending = gate_deny.list_pending();
-            assert_eq!(pending.len(), 1);
-            assert_eq!(pending[0].kind, kernel::AskKind::SiteAccess);
-            assert!(pending[0]
-                .merged_items
-                .contains(&"https://evil-redirect.example.org".to_string()));
-            gate_deny
-                .resolve_with_decision(
-                    &pending[0].request_id,
-                    ApprovalDecision::Deny {
-                        note: Some("Unexpected redirect".to_string()),
-                    },
-                )
-                .expect("deny redirect");
-        });
-
-        let err = run_guarded_browser_actions(
-            &store,
-            &browser,
-            &gate,
-            "run-redir-deny",
-            &conv.id,
-            "msg-1",
-            "sp-1",
-            Some("https://allowed.example.com"),
-            &[BrowserAction::Click {
-                selector: "a.external-link".to_string(),
-            }],
-            false,
-            true,
-            &mut cancel_rx,
-            sink.as_ref(),
-        )
-        .await
-        .expect_err("denied redirect must reject");
-        assert!(matches!(err, AppError::ApprovalRejected(_)));
-        assert!(
-            !err.to_string().contains("Injected secret content"),
-            "denied redirect must not leak unpermitted page content"
-        );
-
-        // 2. Approving the redirect persists the new site permission and returns Completed.
-        let gate_allow = gate.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            let pending = gate_allow.list_pending();
-            assert_eq!(pending.len(), 1);
-            gate_allow
-                .resolve_with_decision(&pending[0].request_id, ApprovalDecision::ApproveOnce)
-                .expect("approve redirect");
-        });
-
-        let outcome = run_guarded_browser_actions(
-            &store,
-            &browser,
-            &gate,
-            "run-redir-ok",
-            &conv.id,
-            "msg-2",
-            "sp-1",
-            Some("https://allowed.example.com"),
-            &[BrowserAction::Click {
-                selector: "a.external-link".to_string(),
-            }],
-            false,
-            true,
-            &mut cancel_rx,
-            sink.as_ref(),
-        )
-        .await
-        .expect("approved redirect succeeds");
-        assert!(matches!(outcome, BrowserGuardOutcome::Completed(_)));
-        let perms = store.list_site_permissions(&conv.id).expect("list perms");
-        assert!(perms
-            .iter()
-            .any(|p| p.origin == "https://evil-redirect.example.org"));
-    }
-
-    #[tokio::test]
-    async fn r09_fresh_page_captcha_triggers_handoff_without_finish_and_records_conversation_state()
-    {
-        let store = SqliteStore::open_in_memory().expect("store");
-        let conv = store.create_conversation(None, None, None).expect("conv");
-        store
-            .grant_site_permission(&conv.id, "https://portal.example.com")
-            .expect("grant portal");
-
-        let browser = ScenarioBrowserDriver::with_result(BrowserExecResult {
-            space_id: "sp-1".to_string(),
-            url: "https://portal.example.com/challenge".to_string(),
-            title: "Human Verification".to_string(),
-            semantic_snapshot: "Cloudflare Turnstile: Please verify you are human to continue."
-                .to_string(),
-            screenshot_base64: None,
-            cleaned_up: false,
-            step_logs: vec!["navigate: https://portal.example.com/challenge".to_string()],
-        });
-        let gate = ApprovalGate::new();
-        let (_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
-
-        let outcome = run_guarded_browser_actions(
-            &store,
-            &browser,
-            &gate,
-            "run-captcha",
-            &conv.id,
-            "msg-1",
-            "sp-1",
-            Some("https://portal.example.com"),
-            &[BrowserAction::Navigate {
-                url: "https://portal.example.com/challenge".to_string(),
-            }],
-            false,
-            true,
-            &mut cancel_rx,
-            sink.as_ref(),
-        )
-        .await
-        .expect("handoff returns Ok(HandedOff)");
-
-        match outcome {
-            BrowserGuardOutcome::HandedOff(info) => {
-                assert_eq!(info.space_id, "sp-1");
-                assert_eq!(info.url, "https://portal.example.com/challenge");
-            }
-            other => panic!("expected HandedOff, got: {other:?}"),
-        }
-        assert_eq!(browser.hand_off_calls.lock().unwrap().len(), 1);
-        assert!(
-            browser.finish_calls.lock().unwrap().is_empty(),
-            "R-09: handOff must NEVER call finish()"
-        );
-        let updated_conv = store.get_conversation(&conv.id).expect("conv");
-        assert_eq!(
-            updated_conv.browser_control_state,
-            BrowserControlState::HandedOff
-        );
-
-        // Next turn: reclaiming control calls take_over_space.
-        let taken = browser.take_over_space("sp-1").await.expect("take over");
-        assert_eq!(taken.space_id, "sp-1");
-        assert_eq!(browser.take_over_calls.lock().unwrap().len(), 1);
-    }
-}
+#[path = "browser_review_tests.rs"]
+mod tests;
