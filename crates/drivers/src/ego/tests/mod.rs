@@ -180,7 +180,7 @@ mod ego_unit_tests {
       exit 0
     fi
     echo "[ego-browser:notice] optional notice line"
-    printf '%s\n' '__PRISM_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"https://example.com/docs","title":"Example Docs","snapshot":"heading \"Example Docs\"\n\n\nlink \"API\"","screenshotBase64":null,"stepLogs":["navigate: https://example.com/docs","snapshot: captured"],"requestedMaxChars":200}}'
+    printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"https://example.com/docs","title":"Example Docs","snapshot":"heading \"Example Docs\"\n\n\nlink \"API\"","screenshotBase64":null,"stepLogs":["navigate: https://example.com/docs","snapshot: captured"],"requestedMaxChars":200}}'
     "#,
             log = log_file.display()
         );
@@ -191,7 +191,7 @@ mod ego_unit_tests {
 
         let driver = EgoLiteDriver::new(EgoLiteConfig {
             binary_path: Some(fake_bin),
-            server_name: Some("prism-test".to_string()),
+            server_name: Some("noexp-test".to_string()),
             ..EgoLiteConfig::default()
         });
 
@@ -230,7 +230,7 @@ mod ego_unit_tests {
         assert!(driver.release_space(&space.space_id).await.expect("release"));
 
         let log_contents = fs::read_to_string(&log_file).expect("read log");
-        assert!(log_contents.contains("--ego-server-name=prism-test nodejs"));
+        assert!(log_contents.contains("--ego-server-name=noexp-test nodejs"));
         assert!(log_contents.contains("FINISHED"));
     }
 
@@ -243,7 +243,7 @@ mod ego_unit_tests {
 
         let script = build_compound_script(
             None,
-            "prism-test",
+            "noexp-test",
             "p1",
             &[
                 BrowserAction::Navigate {
@@ -277,7 +277,7 @@ mod ego_unit_tests {
       exit 0
     fi
     cat >/dev/null
-    printf '%s\n' '__PRISM_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"https://example.com","title":"Example","snapshot":"heading \"Example\"","screenshotBase64":"aW1hZ2UtZGF0YQ==","stepLogs":["navigate: https://example.com"],"requestedMaxChars":null}'
+    printf '%s\n' '__NOEXP_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"https://example.com","title":"Example","snapshot":"heading \"Example\"","screenshotBase64":"aW1hZ2UtZGF0YQ==","stepLogs":["navigate: https://example.com"],"requestedMaxChars":null}'
     "#;
         fs::write(&fake_bin, script).expect("write fake bin");
         let mut perms = fs::metadata(&fake_bin).expect("meta").permissions();

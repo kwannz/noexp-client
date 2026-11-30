@@ -30,7 +30,7 @@ pub const PREVIEW_SANDBOX_HTML: &str = r#"<!doctype html>
       window.addEventListener("message", onMessage);
       try {
         window.parent.postMessage({ type: "noexp-preview-ready" }, "*");
-        window.parent.postMessage({ __prismSandbox: true, type: "sandbox-ready" }, "*");
+        window.parent.postMessage({ __noexpPreviewHost: true, type: "ready" }, "*");
       } catch (_) {}
     })();
   </script>

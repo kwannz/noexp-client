@@ -3,7 +3,7 @@ pub mod preview;
 
 use tauri::Manager;
 
-use app::{AppContext, InstanceLock};
+use app::{AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -15,7 +15,9 @@ pub fn run() {
             let data_dir = app_handle.path().app_data_dir()?;
             let instance_lock = InstanceLock::acquire_in_dir(&data_dir)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
-            let db_path = data_dir.join("prism_workspace.db");
+            let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(&data_dir)
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            let db_path = data_dir.join(DEFAULT_DB_FILE_NAME);
             let ctx = AppContext::open(db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             app_handle.manage(instance_lock);

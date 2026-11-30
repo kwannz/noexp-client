@@ -323,7 +323,7 @@ pub fn enhance_prompt_local(
             "Operating under the \"{}\" scenario ({}).",
             p.title, p.subtitle
         ),
-        None => "Operating inside Prism AI Workspace as a precision engineering and analysis task."
+        None => "Operating inside noexp as a precision engineering and analysis task."
             .to_string(),
     };
 

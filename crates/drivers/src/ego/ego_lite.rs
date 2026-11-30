@@ -351,7 +351,7 @@ impl BrowserDriver for EgoLiteDriver {
                 ManagedSpace {
                     state: state.clone(),
                     ego_task_space_id: None,
-                    ego_space_name: format!("prism-{space_id}"),
+                    ego_space_name: format!("noexp-{space_id}"),
                     page_label: "p1".to_string(),
                     last_activity: Instant::now(),
                     exec_lock: Arc::new(Mutex::new(())),

@@ -8,7 +8,7 @@ use crate::error::AppError;
 pub const DEFAULT_MODEL_ID: &str = "claude-sonnet-4";
 pub const DEFAULT_GATEWAY_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
-pub const DEFAULT_SYSTEM_PROTOCOL: &str = "You are Prism AI Workspace, a precise, helpful AI assistant. \
+pub const DEFAULT_SYSTEM_PROTOCOL: &str = "You are noexp, a precise, helpful AI assistant. \
 Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
 and use fenced code blocks with explicit language tags when outputting code or previewable artifacts.";
 

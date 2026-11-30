@@ -339,7 +339,7 @@ pub fn build_structured_rolling_summary(
             .iter()
             .find(|m| m.role == MessageRole::User && !m.content.trim().is_empty())
             .map(|m| clip_chars(&m.content, 260))
-            .unwrap_or_else(|| "Ongoing Prism AI Workspace session.".to_string())
+            .unwrap_or_else(|| "Ongoing noexp session.".to_string())
     };
 
     let mut confirmed_facts: Vec<String> = Vec::new();

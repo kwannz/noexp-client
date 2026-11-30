@@ -6,7 +6,7 @@ pub mod routes;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use app::{AppContext, InstanceLock};
+use app::{AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
 use kernel::{AppError, AppResult};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -100,6 +100,11 @@ pub fn init_context(db_path: impl AsRef<Path>) -> AppResult<AppContext> {
 /// binds strictly to loopback (`127.0.0.1:<port>`), and starts serving.
 pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
     let instance_lock = InstanceLock::acquire_for_db(&config.db_path)?;
+    if config.db_path.file_name().and_then(|s| s.to_str()) == Some(DEFAULT_DB_FILE_NAME) {
+        if let Some(parent) = config.db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(parent)?;
+        }
+    }
     let ctx = AppContext::open(&config.db_path)?;
     start_server_with_context(ctx, config.dist_dir, config.port, Some(instance_lock)).await
 }

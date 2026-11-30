@@ -9,7 +9,7 @@ pub mod sqlite;
 mod store_impl;
 pub mod tree;
 
-pub use instance_lock::InstanceLock;
+pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use presets::default_presets;
 pub use secrets::{KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend};
 pub use sqlite::SqliteStore;

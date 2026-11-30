@@ -68,7 +68,7 @@ impl SshDriver for SystemSshExecutor {
         let out = self
             .run_command(
                 profile,
-                "echo prism_ssh_ok",
+                "echo noexp_ssh_ok",
                 Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
             )
             .await?;
