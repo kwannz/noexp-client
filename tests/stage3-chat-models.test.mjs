@@ -125,3 +125,56 @@ test("[U-08] sidebar shortcut hint uses platform-aware formatShortcut instead of
     }
   }
 });
+
+test("[D-14] export filename preserves CJK/Unicode titles and strips only unsafe path characters", async () => {
+  const { sanitizeFilename, buildExportFilename } = await loadTsModule(
+    "src/ui/download.ts",
+    "download.mjs",
+  );
+
+  // Two different Chinese titles must produce distinct non-empty filenames
+  const f1 = buildExportFilename("架构评审记录", "md", {
+    fallback: "noexp-conversation",
+    uniqueSuffix: "1111aaaa",
+  });
+  const f2 = buildExportFilename("用户访谈总结", "md", {
+    fallback: "noexp-conversation",
+    uniqueSuffix: "2222bbbb",
+  });
+  assert.equal(f1, "架构评审记录.md");
+  assert.equal(f2, "用户访谈总结.md");
+  assert.notEqual(f1, f2);
+
+  // Path-illegal characters are replaced, Unicode letters/numbers preserved
+  assert.equal(
+    sanitizeFilename("项目/计划:2026?*<v2>"),
+    "项目-计划-2026-v2",
+  );
+  // Path traversal stripped safely
+  assert.equal(sanitizeFilename("../../etc/passwd"), "etc-passwd");
+  // Pure punctuation falls back cleanly with unique suffix to avoid collisions
+  assert.equal(
+    buildExportFilename("???///***", "md", {
+      fallback: "noexp-conversation",
+      uniqueSuffix: "abcd1234",
+    }),
+    "noexp-conversation-abcd1234.md",
+  );
+  // Windows reserved device names fall back safely
+  assert.equal(sanitizeFilename("CON", "noexp-export"), "noexp-export");
+
+  // Both useWorkspaceActions and MarkdownMessage reuse shared download helper (Rule 5)
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  const mdSrc = await readFile(
+    path.join(rootDir, "src/features/chat/MarkdownMessage.tsx"),
+    "utf8",
+  );
+  assert.match(actionsSrc, /from\s+"@\/ui\/download"/);
+  assert.doesNotMatch(actionsSrc, /prism-chat/);
+  assert.doesNotMatch(actionsSrc, /replace\(\/\[\^a-z0-9\]/);
+  assert.match(mdSrc, /from\s+"@\/ui\/download"/);
+  assert.doesNotMatch(mdSrc, /replace\(\/\[\^a-z0-9\]/);
+});

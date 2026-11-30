@@ -8,6 +8,7 @@ import {
   extractPreviewableArtifacts,
   isPreviewableLanguage,
 } from "@/core/markdown";
+import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { copyToClipboard } from "@/ui/utils";
 import { Button, Tooltip } from "@/ui/primitives";
 
@@ -50,17 +51,10 @@ function CodeBlockView({
         : language === "tsx" || language === "jsx"
           ? language
           : "html";
-    const safeName = (artifactTitle || "artifact")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${safeName || "artifact"}.${ext}`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const filename = buildExportFilename(artifactTitle, ext, {
+      fallback: "artifact",
+    });
+    triggerTextDownload(code, filename, "text/plain;charset=utf-8");
   };
 
   if (previewable) {

@@ -23,6 +23,7 @@ import type {
 import type { ArtifactPreview } from "@/core/artifacts";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
+import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
 
 interface UseWorkspaceActionsParams {
@@ -352,20 +353,16 @@ export function useWorkspaceActions({
           ``,
         );
       }
-      const blob = new Blob([mdLines.join("\n")], {
-        type: "text/markdown;charset=utf-8",
+      const filename = buildExportFilename(view.conversation.title, "md", {
+        fallback: "noexp-conversation",
+        uniqueSuffix: view.conversation.id.slice(0, 8),
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const safe = view.conversation.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "");
-      a.href = url;
-      a.download = `${safe || "prism-chat"}.md`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("Exported thread as Markdown");
+      triggerTextDownload(
+        mdLines.join("\n"),
+        filename,
+        "text/markdown;charset=utf-8",
+      );
+      showToast("Exported conversation as Markdown");
     } catch (err) {
       showToast(extractErrorMessage(err), "error");
     }
