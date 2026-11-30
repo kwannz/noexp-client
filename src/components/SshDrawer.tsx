@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   FileText,
@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { OffloadedRef, SshExecResult, SshProfile } from "@/types/ipc";
-import { isImeComposing } from "@/lib/ime";
+import { isImeComposing, type KeyboardEventLike } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 import { Badge, Button, Drawer, Switch } from "@/components/ui/primitives";
 
@@ -61,6 +61,32 @@ export function createEmptySshProfileDraft(
   };
 }
 
+export function shouldTriggerSshCommandOnKeyDown(
+  event: KeyboardEventLike & { key: string; repeat?: boolean },
+  isBusy: boolean,
+): boolean {
+  if (isImeComposing(event)) return false;
+  if (event.key !== "Enter") return false;
+  if (event.repeat || isBusy) return false;
+  return true;
+}
+
+export async function executeWithInFlightLock<T>(
+  lockRef: { current: boolean },
+  fn: () => Promise<T>,
+): Promise<{ skipped: true } | { skipped: false; value: T }> {
+  if (lockRef.current) {
+    return { skipped: true };
+  }
+  lockRef.current = true;
+  try {
+    const value = await fn();
+    return { skipped: false, value };
+  } finally {
+    lockRef.current = false;
+  }
+}
+
 export function SshDrawer({
   open,
   onClose,
@@ -81,6 +107,7 @@ export function SshDrawer({
   const [draft, setDraft] = useState<SshProfile | null>(null);
   const [command, setCommand] = useState("uptime && df -h");
   const [busy, setBusy] = useState(false);
+  const runLockRef = useRef(false);
   const [lastResult, setLastResult] = useState<SshExecResult | null>(null);
   const [expandedRef, setExpandedRef] = useState<OffloadedRef | null>(null);
   const [loadingRef, setLoadingRef] = useState(false);
@@ -119,18 +146,20 @@ export function SshDrawer({
   };
 
   const handleRun = async (overrideCmd?: string) => {
-    if (!selected) return;
+    if (!selected || runLockRef.current) return;
     const cmd = (overrideCmd ?? command).trim();
     if (!cmd) return;
-    setCommand(cmd);
-    setBusy(true);
-    setExpandedRef(null);
-    try {
-      const res = await onExecuteCommand(selected.id, cmd);
-      if (res) setLastResult(res);
-    } finally {
-      setBusy(false);
-    }
+    await executeWithInFlightLock(runLockRef, async () => {
+      setCommand(cmd);
+      setBusy(true);
+      setExpandedRef(null);
+      try {
+        const res = await onExecuteCommand(selected.id, cmd);
+        if (res) setLastResult(res);
+      } finally {
+        setBusy(false);
+      }
+    });
   };
 
   const handleLoadRef = async (refId: string) => {
@@ -448,12 +477,20 @@ export function SshDrawer({
                 <input
                   value={command}
                   onChange={(e) => setCommand(e.target.value)}
+                  disabled={busy}
                   onKeyDown={(e) => {
-                    if (isImeComposing(e)) return;
-                    if (e.key === "Enter") void handleRun();
+                    if (
+                      shouldTriggerSshCommandOnKeyDown(
+                        e,
+                        busy || runLockRef.current,
+                      )
+                    ) {
+                      e.preventDefault();
+                      void handleRun();
+                    }
                   }}
                   placeholder="uptime && df -h"
-                  className="flex-1 h-8 px-2.5 rounded-lg bg-elevated border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
+                  className="flex-1 h-8 px-2.5 rounded-lg bg-elevated border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 disabled:opacity-60"
                 />
                 <Button
                   variant="accent"
