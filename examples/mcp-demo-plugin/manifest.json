@@ -1,0 +1,12 @@
+{
+  "id": "mcp-demo",
+  "name": "MCP Demo Plugin",
+  "version": "0.1.0",
+  "description": "Cross-platform example MCP stdio plugin providing echo_text and sum_numbers tools.",
+  "command": "node",
+  "args": ["examples/mcp-demo-plugin/server.mjs"],
+  "entryPath": "examples/mcp-demo-plugin/server.mjs",
+  "envAllowlist": ["DEMO_ALLOWED_VAR"],
+  "manifestHash": "",
+  "entryHash": ""
+}
