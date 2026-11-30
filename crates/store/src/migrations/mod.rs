@@ -1,0 +1,164 @@
+use chrono::Utc;
+use rusqlite::{params, Connection, Transaction};
+
+use crate::DbResultExt;
+use kernel::AppResult;
+
+mod v001_initial;
+mod v002_run_trace;
+
+pub struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub apply: fn(&Transaction<'_>) -> AppResult<()>,
+}
+
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_schema",
+        apply: v001_initial::apply,
+    },
+    Migration {
+        version: 2,
+        name: "run_trace",
+        apply: v002_run_trace::apply,
+    },
+];
+
+pub const LATEST_SCHEMA_VERSION: u32 = 2;
+
+/// Ensures `schema_migrations` exists and applies all pending migrations in ascending
+/// version order inside individual transactions. Returns the final schema version.
+pub fn run_migrations(conn: &mut Connection) -> AppResult<u32> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+        );",
+    )
+    .db()?;
+
+    let mut current = current_schema_version(conn)?;
+    for migration in MIGRATIONS {
+        if migration.version <= current {
+            continue;
+        }
+        let tx = conn.transaction().db()?;
+        (migration.apply)(&tx)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![migration.version, migration.name, Utc::now().to_rfc3339()],
+        )
+        .db()?;
+        tx.commit().db()?;
+        current = migration.version;
+    }
+
+    Ok(current)
+}
+
+pub fn current_schema_version(conn: &Connection) -> AppResult<u32> {
+    let version: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .db()?;
+    Ok(u32::try_from(version.max(0)).unwrap_or(0))
+}
+
+pub(crate) fn table_has_column(
+    conn: &Connection,
+    table: &str,
+    column_name: &str,
+) -> AppResult<bool> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql).db()?;
+    let cols = stmt.query_map([], |row| row.get::<_, String>(1)).db()?;
+    for col in cols {
+        if col.db()? == column_name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::SqliteStore;
+
+    #[test]
+    fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("legacy.db");
+
+        // Simulate a legacy pre-A-09 database without `schema_migrations`,
+        // without `reasoning_duration_ms`, and without `run_trace`.
+        {
+            let conn = Connection::open(&db_path).expect("open raw legacy db");
+            conn.execute_batch(
+                "
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    active_model TEXT NOT NULL,
+                    preset_id TEXT,
+                    root_message_id TEXT,
+                    rolling_summary TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE message_nodes (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL,
+                    parent_id TEXT,
+                    children_ids_json TEXT NOT NULL DEFAULT '[]',
+                    active_child_id TEXT,
+                    role TEXT NOT NULL,
+                    model TEXT,
+                    content TEXT NOT NULL,
+                    reasoning TEXT,
+                    muted_from_context INTEGER NOT NULL DEFAULT 0,
+                    attachments_json TEXT NOT NULL DEFAULT '[]',
+                    token_usage_json TEXT,
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO conversations (id, title, active_model, created_at, updated_at)
+                VALUES ('c-legacy', 'Old Chat', 'gpt-4.1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                INSERT INTO message_nodes (id, conversation_id, role, content, created_at)
+                VALUES ('m-legacy', 'c-legacy', 'user', 'preserved legacy prompt', '2026-01-01T00:00:00Z');
+                ",
+            )
+            .expect("seed legacy schema");
+        }
+
+        let store = SqliteStore::open(&db_path).expect("upgrade legacy db");
+        assert_eq!(
+            store.schema_version().expect("schema version"),
+            LATEST_SCHEMA_VERSION
+        );
+
+        let conv = store.get_conversation("c-legacy").expect("legacy conv preserved");
+        assert_eq!(conv.title, "Old Chat");
+        let node = store.get_message_node("m-legacy").expect("legacy msg preserved");
+        assert_eq!(node.content, "preserved legacy prompt");
+        assert_eq!(node.reasoning_duration_ms, None);
+
+        // Re-opening must be idempotent.
+        drop(store);
+        let reopened = SqliteStore::open(&db_path).expect("reopen upgraded db");
+        assert_eq!(
+            reopened.schema_version().expect("reopened version"),
+            LATEST_SCHEMA_VERSION
+        );
+        let applied = reopened.applied_migrations().expect("applied list");
+        assert_eq!(applied.len(), MIGRATIONS.len());
+    }
+}

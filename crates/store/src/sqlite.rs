@@ -56,105 +56,8 @@ impl SqliteStore {
     }
 
     pub fn init_schema(&self) -> AppResult<()> {
-        let conn = self.lock_conn()?;
-        conn.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS conversations (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                active_model TEXT NOT NULL,
-                preset_id TEXT,
-                root_message_id TEXT,
-                rolling_summary TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS message_nodes (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL,
-                parent_id TEXT,
-                children_ids_json TEXT NOT NULL DEFAULT '[]',
-                active_child_id TEXT,
-                role TEXT NOT NULL,
-                model TEXT,
-                content TEXT NOT NULL,
-                reasoning TEXT,
-                reasoning_duration_ms INTEGER,
-                muted_from_context INTEGER NOT NULL DEFAULT 0,
-                attachments_json TEXT NOT NULL DEFAULT '[]',
-                token_usage_json TEXT,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_message_nodes_conversation_id
-                ON message_nodes(conversation_id);
-
-            CREATE TABLE IF NOT EXISTS global_config (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                gateway_base_url TEXT NOT NULL,
-                api_key TEXT NOT NULL,
-                global_user_rules TEXT NOT NULL,
-                balance_usd REAL NOT NULL,
-                default_model TEXT NOT NULL,
-                max_self_heal_retries INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS scenario_presets (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                subtitle TEXT NOT NULL,
-                icon TEXT NOT NULL,
-                system_prompt TEXT NOT NULL,
-                enabled_tools_json TEXT NOT NULL,
-                default_model TEXT NOT NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS offloaded_refs (
-                ref_id TEXT PRIMARY KEY,
-                source TEXT NOT NULL,
-                preview TEXT NOT NULL,
-                content TEXT NOT NULL,
-                total_chars INTEGER NOT NULL,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS ssh_profiles (
-                id TEXT PRIMARY KEY,
-                label TEXT NOT NULL,
-                host TEXT NOT NULL,
-                port INTEGER NOT NULL DEFAULT 22,
-                username TEXT NOT NULL,
-                identity_file TEXT,
-                read_only_mode INTEGER NOT NULL DEFAULT 1,
-                status TEXT NOT NULL DEFAULT 'disconnected',
-                last_error TEXT,
-                updated_at TEXT NOT NULL
-            );
-            ",
-        ).db()?;
-
-        // Safe migration for pre-existing databases lacking reasoning_duration_ms.
-        let has_duration_col: bool = {
-            let mut stmt = conn.prepare("PRAGMA table_info(message_nodes)").db()?;
-            let cols = stmt.query_map([], |row| row.get::<_, String>(1)).db()?;
-            let mut found = false;
-            for col in cols {
-                if col.db()? == "reasoning_duration_ms" {
-                    found = true;
-                    break;
-                }
-            }
-            found
-        };
-        if !has_duration_col {
-            conn.execute(
-                "ALTER TABLE message_nodes ADD COLUMN reasoning_duration_ms INTEGER",
-                [],
-            ).db()?;
-        }
+        let mut conn = self.lock_conn()?;
+        crate::migrations::run_migrations(&mut conn)?;
 
         let config_exists: i64 = conn.query_row(
             "SELECT COUNT(*) FROM global_config WHERE id = 1",
@@ -204,6 +107,26 @@ impl SqliteStore {
         }
 
         Ok(())
+    }
+
+    pub fn schema_version(&self) -> AppResult<u32> {
+        let conn = self.lock_conn()?;
+        crate::migrations::current_schema_version(&conn)
+    }
+
+    pub fn applied_migrations(&self) -> AppResult<Vec<(u32, String)>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT version, name FROM schema_migrations ORDER BY version ASC")
+            .db()?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?)))
+            .db()?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.db()?);
+        }
+        Ok(out)
     }
 
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
