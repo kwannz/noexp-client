@@ -1,0 +1,406 @@
+use std::any::Any;
+use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+
+use serde_json::{json, Value};
+
+use kernel::{
+    AppError, AppResult, EventSink, GatewayReportedUsage, GlobalConfig, HarnessDonePayload,
+    HarnessEvent, HarnessPhase, ModelSpec, ToolCallRequest,
+};
+
+use crate::prompt::CompiledPrompt;
+use crate::run::events::{
+    combine_turn_text, emit_error, emit_phase, ReasoningTimer, RunTraceRecorder,
+};
+use crate::run::protocol_helpers::compute_token_usage;
+use crate::run::runner::{HarnessRunner, PreparedRun, RunOutcome};
+
+/// Shared partial output buffer allowing the outer panic recovery handler (H1/H2)
+/// to persist any already-generated text/reasoning even if an unexpected panic unwinds.
+#[derive(Clone, Default)]
+pub(crate) struct PartialOutputBuffer {
+    inner: Arc<Mutex<(String, String)>>,
+}
+
+impl PartialOutputBuffer {
+    pub(crate) fn set(&self, content: &str, reasoning: &str) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.0.clear();
+            guard.0.push_str(content);
+            guard.1.clear();
+            guard.1.push_str(reasoning);
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> (String, String) {
+        match self.inner.lock() {
+            Ok(guard) => (guard.0.clone(), guard.1.clone()),
+            Err(poisoned) => {
+                let guard = poisoned.into_inner();
+                (guard.0.clone(), guard.1.clone())
+            }
+        }
+    }
+}
+
+/// Polls an inner future inside `std::panic::catch_unwind` so unexpected panics inside
+/// run execution never abort silently without recording a trace and terminal failure (H1).
+pub(crate) struct CatchUnwindFuture<F> {
+    inner: F,
+}
+
+impl<F> CatchUnwindFuture<F> {
+    pub(crate) fn new(inner: F) -> Self {
+        Self { inner }
+    }
+}
+
+impl<F: Future> Future for CatchUnwindFuture<F> {
+    type Output = Result<F::Output, String>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `CatchUnwindFuture` only projects pin structurally to `self.inner`.
+        let inner = unsafe { self.map_unchecked_mut(|s| &mut s.inner) };
+        match catch_unwind(AssertUnwindSafe(|| inner.poll(cx))) {
+            Ok(Poll::Ready(val)) => Poll::Ready(Ok(val)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(payload) => Poll::Ready(Err(extract_panic_message(payload))),
+        }
+    }
+}
+
+fn extract_panic_message(payload: Box<dyn Any + Send>) -> String {
+    if let Some(msg) = payload.downcast_ref::<&str>() {
+        (*msg).to_string()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        "Unknown panic payload".to_string()
+    }
+}
+
+impl HarnessRunner {
+    pub(crate) fn persist_partial_output(
+        &self,
+        run_id: &str,
+        assistant_message_id: &str,
+        content: &str,
+        reasoning: &str,
+        context_label: &str,
+    ) {
+        if content.is_empty() && reasoning.is_empty() {
+            return;
+        }
+        let reasoning_opt = (!reasoning.is_empty()).then_some(reasoning);
+        if let Err(save_err) = self.store.update_message_content_and_usage(
+            assistant_message_id,
+            content,
+            reasoning_opt,
+            None,
+        ) {
+            tracing::warn!(
+                code = "RUN-012",
+                run_id = %run_id,
+                context = %context_label,
+                error = %save_err,
+                "Failed to persist partial assistant output"
+            );
+        }
+    }
+
+    pub(crate) fn finalize_cancelled(
+        &self,
+        prepared: &PreparedRun,
+        partial_content: &str,
+        partial_reasoning: &str,
+        reasoning_duration_ms: Option<u64>,
+        trace: &RunTraceRecorder<'_>,
+        sink: &dyn EventSink,
+    ) -> AppResult<RunOutcome> {
+        let reasoning_opt = (!partial_reasoning.is_empty()).then_some(partial_reasoning);
+        self.store.update_message_content_and_usage(
+            &prepared.assistant_message_id,
+            partial_content,
+            reasoning_opt,
+            None,
+        )?;
+        if reasoning_duration_ms.is_some() {
+            self.store.update_message_reasoning_duration(
+                &prepared.assistant_message_id,
+                reasoning_duration_ms,
+            )?;
+        }
+        let balance_usd = self.store.get_config()?.balance_usd;
+        trace.record(
+            HarnessPhase::Cancelled,
+            0,
+            0,
+            0,
+            "run_cancelled",
+            None,
+            "Generation cancelled by user",
+        );
+        emit_phase(
+            sink,
+            prepared,
+            HarnessPhase::Cancelled,
+            Some("Generation cancelled by user".to_string()),
+        );
+        Ok(RunOutcome {
+            run_id: prepared.run_id.clone(),
+            conversation_id: prepared.conversation_id.clone(),
+            message_id: prepared.assistant_message_id.clone(),
+            content: partial_content.to_string(),
+            reasoning: reasoning_opt.map(ToString::to_string),
+            reasoning_duration_ms,
+            cancelled: true,
+            usage: None,
+            balance_usd,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finalize_completed(
+        &self,
+        prepared: &PreparedRun,
+        compiled: &CompiledPrompt,
+        model_spec: Option<&ModelSpec>,
+        content: String,
+        reasoning: String,
+        reasoning_duration_ms: Option<u64>,
+        reported_usage: GatewayReportedUsage,
+        trace: &RunTraceRecorder<'_>,
+        sink: &dyn EventSink,
+    ) -> AppResult<RunOutcome> {
+        let usage = compute_token_usage(
+            compiled.budget.total_context_tokens,
+            &content,
+            &reasoning,
+            reported_usage,
+            model_spec,
+        );
+        let reasoning_opt = (!reasoning.is_empty()).then_some(reasoning.as_str());
+
+        self.store.update_message_content_and_usage(
+            &prepared.assistant_message_id,
+            &content,
+            reasoning_opt,
+            Some(&usage),
+        )?;
+        if reasoning_duration_ms.is_some() {
+            self.store.update_message_reasoning_duration(
+                &prepared.assistant_message_id,
+                reasoning_duration_ms,
+            )?;
+        }
+        let balance_usd = self.store.deduct_balance(usage.cost_usd)?;
+        let budget = self.store.get_token_budget(&prepared.conversation_id)?;
+
+        trace.record(
+            HarnessPhase::Completed,
+            0,
+            0,
+            0,
+            "run_completed",
+            None,
+            format!(
+                "prompt_tokens={} completion_tokens={} total_tokens={}",
+                usage.prompt_tokens, usage.completion_tokens, usage.total_tokens
+            ),
+        );
+        emit_phase(sink, prepared, HarnessPhase::Completed, None);
+        sink.emit(HarnessEvent::Done(HarnessDonePayload {
+            run_id: prepared.run_id.clone(),
+            conversation_id: prepared.conversation_id.clone(),
+            message_id: prepared.assistant_message_id.clone(),
+            usage: usage.clone(),
+            balance_usd,
+            budget,
+            reasoning_duration_ms,
+        }));
+
+        Ok(RunOutcome {
+            run_id: prepared.run_id.clone(),
+            conversation_id: prepared.conversation_id.clone(),
+            message_id: prepared.assistant_message_id.clone(),
+            content,
+            reasoning: reasoning_opt.map(ToString::to_string),
+            reasoning_duration_ms,
+            cancelled: false,
+            usage: Some(usage),
+            balance_usd,
+        })
+    }
+
+    /// Handles `AppError::LoopBroken` (max steps, repeat signature, or max duration) by
+    /// persisting all accumulated progress and performing one tool-less wrap-up call so
+    /// the model can summarize verified results and explain the limit reached (R-02).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn run_loop_limit_wrap_up(
+        &self,
+        loop_err: AppError,
+        turn: u32,
+        step: u32,
+        is_claude: bool,
+        config: &GlobalConfig,
+        compiled: &CompiledPrompt,
+        model_spec: &ModelSpec,
+        openai_messages: &mut Vec<Value>,
+        claude_system: &str,
+        claude_messages: &mut Vec<Value>,
+        claude_tool_results: &mut Vec<Value>,
+        remaining_tool_calls: &[ToolCallRequest],
+        mut total_content: String,
+        mut total_reasoning: String,
+        mut total_reported_usage: GatewayReportedUsage,
+        prepared: &mut PreparedRun,
+        reasoning_timer: &mut ReasoningTimer,
+        partial_buf: &PartialOutputBuffer,
+        trace: &RunTraceRecorder<'_>,
+        sink: &dyn EventSink,
+    ) -> AppResult<RunOutcome> {
+        let reason = loop_err.to_string();
+        self.persist_partial_output(
+            &prepared.run_id,
+            &prepared.assistant_message_id,
+            &total_content,
+            &total_reasoning,
+            "loop_limit_before_wrap_up",
+        );
+        partial_buf.set(&total_content, &total_reasoning);
+
+        trace.record(
+            HarnessPhase::Streaming,
+            turn,
+            0,
+            step,
+            "loop_limit_wrap_up",
+            Some(loop_err.code()),
+            format!("Entering tool-less wrap-up: {reason}"),
+        );
+
+        let notice = format!("Tool execution stopped because the run limit was reached: {reason}");
+        for tc in remaining_tool_calls {
+            if is_claude {
+                claude_tool_results.push(json!({
+                    "type": "tool_result",
+                    "tool_use_id": tc.id,
+                    "content": notice,
+                    "is_error": true,
+                }));
+            } else {
+                openai_messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": notice,
+                }));
+            }
+        }
+
+        let wrap_up_instruction = format!(
+            "[SYSTEM NOTICE] {reason}. Tool calls are now disabled for this run. \
+Provide a concise final wrap-up summarizing what was verified so far, explicitly stating that the execution limit was reached, and suggesting concrete next steps."
+        );
+        if is_claude {
+            claude_tool_results.push(json!({
+                "type": "text",
+                "text": wrap_up_instruction,
+            }));
+            claude_messages.push(json!({
+                "role": "user",
+                "content": std::mem::take(claude_tool_results),
+            }));
+        } else {
+            openai_messages.push(json!({
+                "role": "user",
+                "content": wrap_up_instruction,
+            }));
+        }
+
+        let wrap_up_turn = turn.saturating_add(1);
+        match self
+            .stream_turn_with_retry(
+                wrap_up_turn,
+                is_claude,
+                config,
+                openai_messages,
+                &[],
+                claude_system,
+                claude_messages,
+                &[],
+                0,
+                prepared,
+                reasoning_timer,
+                trace,
+                sink,
+            )
+            .await
+        {
+            Ok(out) => {
+                total_reported_usage.accumulate(out.reported_usage);
+                if !out.reasoning.is_empty() {
+                    total_reasoning.push_str(&out.reasoning);
+                }
+                if !out.content.is_empty() {
+                    if !total_content.is_empty() && !total_content.ends_with('\n') {
+                        total_content.push_str("\n\n");
+                    }
+                    total_content.push_str(&out.content);
+                }
+                partial_buf.set(&total_content, &total_reasoning);
+
+                if out.cancelled {
+                    let dur = reasoning_timer.finish();
+                    return self.finalize_cancelled(
+                        prepared,
+                        &total_content,
+                        &total_reasoning,
+                        dur,
+                        trace,
+                        sink,
+                    );
+                }
+
+                let dur = reasoning_timer.finish();
+                self.finalize_completed(
+                    prepared,
+                    compiled,
+                    Some(model_spec),
+                    total_content,
+                    total_reasoning,
+                    dur,
+                    total_reported_usage,
+                    trace,
+                    sink,
+                )
+            }
+            Err((_wrap_err, partial_content, partial_reasoning)) => {
+                let combined_content = combine_turn_text(&total_content, &partial_content);
+                let combined_reasoning = combine_turn_text(&total_reasoning, &partial_reasoning);
+                self.persist_partial_output(
+                    &prepared.run_id,
+                    &prepared.assistant_message_id,
+                    &combined_content,
+                    &combined_reasoning,
+                    "loop_limit_wrap_up_failed",
+                );
+                trace.record(
+                    HarnessPhase::Failed,
+                    wrap_up_turn,
+                    0,
+                    step,
+                    "loop_broken",
+                    Some(loop_err.code()),
+                    reason.clone(),
+                );
+                emit_error(sink, prepared, &reason, None, true);
+                emit_phase(sink, prepared, HarnessPhase::Failed, Some(reason));
+                Err(loop_err)
+            }
+        }
+    }
+}

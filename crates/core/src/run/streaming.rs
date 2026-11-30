@@ -101,7 +101,6 @@ impl HarnessRunner {
                     prepared.model_id
                 )
             };
-            emit_phase(sink, prepared, HarnessPhase::Streaming, Some(detail.clone()));
             trace.record(
                 HarnessPhase::Streaming,
                 turn,
@@ -109,8 +108,9 @@ impl HarnessRunner {
                 0,
                 "attempt_start",
                 None,
-                detail,
+                detail.clone(),
             );
+            emit_phase(sink, prepared, HarnessPhase::Streaming, Some(detail));
 
             let req = ModelStreamRequest {
                 is_claude,

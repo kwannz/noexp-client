@@ -9,25 +9,26 @@ use uuid::Uuid;
 
 use kernel::{
     run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
-    BrowserDriver, EventSink, GatewayReportedUsage, HarnessDonePayload, HarnessEvent,
-    HarnessPhase, MessageRole, ModelClient, ModelSpec, RetryMessageRequest, RunStartedResponse,
-    SendMessageRequest, SshHostState, Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
+    BrowserDriver, EventSink, GatewayReportedUsage, HarnessPhase, MessageRole, ModelClient,
+    RetryMessageRequest, RunStartedResponse, SendMessageRequest, SshHostState, Store, TokenUsage,
+    DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::guard::ApprovalGate;
-use crate::prompt::{compile_prompt_with_rag, CompiledPrompt};
+use crate::prompt::compile_prompt_with_rag;
 use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
     ReasoningTimer, RunIdentity, RunTraceRecorder, TerminalTrackingSink,
 };
+use crate::run::finalize::{CatchUnwindFuture, PartialOutputBuffer};
 use crate::run::limits::{
-    DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES,
-    SPAWN_START_DEFER_MS,
+    DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, DEFAULT_LOOP_MAX_STEPS, DEFAULT_RETRY_BASE_BACKOFF,
+    DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES, SPAWN_START_DEFER_MS,
 };
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
     build_claude_tools, build_initial_claude_messages, build_initial_openai_messages,
-    build_openai_tools, compute_token_usage, derive_conversation_title, is_browser_tool_enabled,
+    build_openai_tools, derive_conversation_title, is_browser_tool_enabled,
     slice_history_before_assistant,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
@@ -377,12 +378,49 @@ impl HarnessRunner {
         };
         let tracked_sink = Arc::new(TerminalTrackingSink::new(sink));
         let sink_trait: Arc<dyn EventSink> = tracked_sink.clone();
+        let partial_buf = PartialOutputBuffer::default();
         let span = run_span(&identity.run_id, None, &identity.conversation_id);
         let started_at = Instant::now();
-        let result = self
-            .execute_run_inner(prepared, sink_trait)
-            .instrument(span.clone())
-            .await;
+        let guarded = CatchUnwindFuture::new(
+            self.execute_run_inner(prepared, sink_trait, partial_buf.clone())
+                .instrument(span.clone()),
+        )
+        .await;
+        let result = match guarded {
+            Ok(inner_res) => inner_res,
+            Err(panic_msg) => {
+                let (saved_content, saved_reasoning) = partial_buf.snapshot();
+                self.persist_partial_output(
+                    &identity.run_id,
+                    &identity.assistant_message_id,
+                    &saved_content,
+                    &saved_reasoning,
+                    "panic_recovery",
+                );
+                let bug_err = AppError::bug(
+                    "RUN-900",
+                    format!("Unexpected panic during run execution: {panic_msg}"),
+                    file!(),
+                    line!(),
+                )
+                .with_run_id(&identity.run_id);
+                let trace = RunTraceRecorder::new(
+                    self.store.as_ref(),
+                    &identity.run_id,
+                    &identity.conversation_id,
+                );
+                trace.record(
+                    HarnessPhase::Failed,
+                    0,
+                    0,
+                    0,
+                    "run_panic_recovered",
+                    Some(bug_err.code()),
+                    bug_err.to_string(),
+                );
+                Err(bug_err)
+            }
+        };
         span.record("duration_ms", started_at.elapsed().as_millis() as u64);
         if let Err(ref err) = result {
             span.record("error_code", err.code());
@@ -426,17 +464,12 @@ impl HarnessRunner {
         &self,
         mut prepared: PreparedRun,
         sink: Arc<dyn EventSink>,
+        partial_buf: PartialOutputBuffer,
     ) -> AppResult<RunOutcome> {
         let trace = RunTraceRecorder::new(
             self.store.as_ref(),
             &prepared.run_id,
             &prepared.conversation_id,
-        );
-        emit_phase(
-            sink.as_ref(),
-            &prepared,
-            HarnessPhase::CompilingPrompt,
-            Some("Compiling 4-layer prompt and context budget".to_string()),
         );
         trace.record(
             HarnessPhase::CompilingPrompt,
@@ -446,6 +479,12 @@ impl HarnessRunner {
             "run_start",
             None,
             format!("model={}", prepared.model_id),
+        );
+        emit_phase(
+            sink.as_ref(),
+            &prepared,
+            HarnessPhase::CompilingPrompt,
+            Some("Compiling 4-layer prompt and context budget".to_string()),
         );
 
         let config = self.store.get_config()?;
@@ -554,7 +593,11 @@ impl HarnessRunner {
         let mut openai_messages = build_initial_openai_messages(&compiled);
         let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
 
-        let mut loop_guard = LoopGuard::default();
+        let mut loop_guard = LoopGuard::with_duration(
+            DEFAULT_LOOP_MAX_STEPS,
+            DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
+            self.max_run_duration,
+        );
         let mut total_content = String::new();
         let mut total_reasoning = String::new();
         let mut total_reported_usage = GatewayReportedUsage::default();
@@ -592,23 +635,14 @@ impl HarnessRunner {
                     let combined_content = combine_turn_text(&total_content, &partial_content);
                     let combined_reasoning =
                         combine_turn_text(&total_reasoning, &partial_reasoning);
-                    if !combined_content.is_empty() || !combined_reasoning.is_empty() {
-                        let reasoning_opt = (!combined_reasoning.is_empty())
-                            .then_some(combined_reasoning.as_str());
-                        if let Err(save_err) = self.store.update_message_content_and_usage(
-                            &prepared.assistant_message_id,
-                            &combined_content,
-                            reasoning_opt,
-                            None,
-                        ) {
-                            tracing::warn!(
-                                code = "RUN-012",
-                                run_id = %prepared.run_id,
-                                error = %save_err,
-                                "Failed to persist partial output after streaming error"
-                            );
-                        }
-                    }
+                    partial_buf.set(&combined_content, &combined_reasoning);
+                    self.persist_partial_output(
+                        &prepared.run_id,
+                        &prepared.assistant_message_id,
+                        &combined_content,
+                        &combined_reasoning,
+                        "streaming_error",
+                    );
                     return Err(err);
                 }
             };
@@ -620,6 +654,7 @@ impl HarnessRunner {
             if !output.content.is_empty() {
                 total_content.push_str(&output.content);
             }
+            partial_buf.set(&total_content, &total_reasoning);
 
             if output.cancelled {
                 let dur = reasoning_timer.finish();
@@ -702,7 +737,7 @@ impl HarnessRunner {
 
             let mut claude_tool_results: Vec<Value> = Vec::new();
 
-            for tc in &output.tool_calls {
+            for (tc_idx, tc) in output.tool_calls.iter().enumerate() {
                 if *prepared.cancel_rx.borrow() {
                     let dur = reasoning_timer.finish();
                     return self.finalize_cancelled(
@@ -716,32 +751,33 @@ impl HarnessRunner {
                 }
 
                 if let Err(loop_err) = loop_guard.record_step(&tc.name, &tc.arguments) {
-                    trace.record(
-                        HarnessPhase::Failed,
-                        turn,
-                        0,
-                        loop_guard.step,
-                        "loop_broken",
-                        Some(loop_err.code()),
-                        loop_err.to_string(),
-                    );
-                    emit_error(sink.as_ref(), &prepared, &loop_err.to_string(), None, true);
-                    emit_phase(
-                        sink.as_ref(),
-                        &prepared,
-                        HarnessPhase::Failed,
-                        Some(loop_err.to_string()),
-                    );
-                    return Err(loop_err);
+                    return self
+                        .run_loop_limit_wrap_up(
+                            loop_err,
+                            turn,
+                            loop_guard.step,
+                            is_claude,
+                            &config,
+                            &compiled,
+                            &model_spec,
+                            &mut openai_messages,
+                            &claude_system,
+                            &mut claude_messages,
+                            &mut claude_tool_results,
+                            &output.tool_calls[tc_idx..],
+                            total_content,
+                            total_reasoning,
+                            total_reported_usage,
+                            &mut prepared,
+                            &mut reasoning_timer,
+                            &partial_buf,
+                            &trace,
+                            sink.as_ref(),
+                        )
+                        .await;
                 }
 
                 let step = loop_guard.step;
-                emit_phase(
-                    sink.as_ref(),
-                    &prepared,
-                    HarnessPhase::ExecutingTool,
-                    Some(format!("Executing tool {}", tc.name)),
-                );
                 trace.record(
                     HarnessPhase::ExecutingTool,
                     turn,
@@ -750,6 +786,12 @@ impl HarnessRunner {
                     "tool_start",
                     None,
                     format!("tool={}", tc.name),
+                );
+                emit_phase(
+                    sink.as_ref(),
+                    &prepared,
+                    HarnessPhase::ExecutingTool,
+                    Some(format!("Executing tool {}", tc.name)),
                 );
 
                 let mut tool_ctx = ToolExecContext {
@@ -797,6 +839,13 @@ impl HarnessRunner {
                     }
                     Err(err @ AppError::ApprovalRejected(_)) => {
                         tl_span.record("error_code", err.code());
+                        self.persist_partial_output(
+                            &prepared.run_id,
+                            &prepared.assistant_message_id,
+                            &total_content,
+                            &total_reasoning,
+                            "approval_rejected",
+                        );
                         trace.record(
                             HarnessPhase::Failed,
                             turn,
@@ -859,129 +908,4 @@ impl HarnessRunner {
             }
         }
     }
-
-    fn finalize_cancelled(
-        &self,
-        prepared: &PreparedRun,
-        partial_content: &str,
-        partial_reasoning: &str,
-        reasoning_duration_ms: Option<u64>,
-        trace: &RunTraceRecorder<'_>,
-        sink: &dyn EventSink,
-    ) -> AppResult<RunOutcome> {
-        let reasoning_opt = (!partial_reasoning.is_empty()).then_some(partial_reasoning);
-        self.store.update_message_content_and_usage(
-            &prepared.assistant_message_id,
-            partial_content,
-            reasoning_opt,
-            None,
-        )?;
-        if reasoning_duration_ms.is_some() {
-            self.store.update_message_reasoning_duration(
-                &prepared.assistant_message_id,
-                reasoning_duration_ms,
-            )?;
-        }
-        let balance_usd = self.store.get_config()?.balance_usd;
-        trace.record(
-            HarnessPhase::Cancelled,
-            0,
-            0,
-            0,
-            "run_cancelled",
-            None,
-            "Generation cancelled by user",
-        );
-        emit_phase(
-            sink,
-            prepared,
-            HarnessPhase::Cancelled,
-            Some("Generation cancelled by user".to_string()),
-        );
-        Ok(RunOutcome {
-            run_id: prepared.run_id.clone(),
-            conversation_id: prepared.conversation_id.clone(),
-            message_id: prepared.assistant_message_id.clone(),
-            content: partial_content.to_string(),
-            reasoning: reasoning_opt.map(ToString::to_string),
-            reasoning_duration_ms,
-            cancelled: true,
-            usage: None,
-            balance_usd,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn finalize_completed(
-        &self,
-        prepared: &PreparedRun,
-        compiled: &CompiledPrompt,
-        model_spec: Option<&ModelSpec>,
-        content: String,
-        reasoning: String,
-        reasoning_duration_ms: Option<u64>,
-        reported_usage: GatewayReportedUsage,
-        trace: &RunTraceRecorder<'_>,
-        sink: &dyn EventSink,
-    ) -> AppResult<RunOutcome> {
-        let usage = compute_token_usage(
-            compiled.budget.total_context_tokens,
-            &content,
-            &reasoning,
-            reported_usage,
-            model_spec,
-        );
-        let reasoning_opt = (!reasoning.is_empty()).then_some(reasoning.as_str());
-
-        self.store.update_message_content_and_usage(
-            &prepared.assistant_message_id,
-            &content,
-            reasoning_opt,
-            Some(&usage),
-        )?;
-        if reasoning_duration_ms.is_some() {
-            self.store.update_message_reasoning_duration(
-                &prepared.assistant_message_id,
-                reasoning_duration_ms,
-            )?;
-        }
-        let balance_usd = self.store.deduct_balance(usage.cost_usd)?;
-        let budget = self.store.get_token_budget(&prepared.conversation_id)?;
-
-        trace.record(
-            HarnessPhase::Completed,
-            0,
-            0,
-            0,
-            "run_completed",
-            None,
-            format!(
-                "prompt_tokens={} completion_tokens={} total_tokens={}",
-                usage.prompt_tokens, usage.completion_tokens, usage.total_tokens
-            ),
-        );
-        emit_phase(sink, prepared, HarnessPhase::Completed, None);
-        sink.emit(HarnessEvent::Done(HarnessDonePayload {
-            run_id: prepared.run_id.clone(),
-            conversation_id: prepared.conversation_id.clone(),
-            message_id: prepared.assistant_message_id.clone(),
-            usage: usage.clone(),
-            balance_usd,
-            budget,
-            reasoning_duration_ms,
-        }));
-
-        Ok(RunOutcome {
-            run_id: prepared.run_id.clone(),
-            conversation_id: prepared.conversation_id.clone(),
-            message_id: prepared.assistant_message_id.clone(),
-            content,
-            reasoning: reasoning_opt.map(ToString::to_string),
-            reasoning_duration_ms,
-            cancelled: false,
-            usage: Some(usage),
-            balance_usd,
-        })
-    }
-
 }

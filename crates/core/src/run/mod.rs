@@ -1,4 +1,5 @@
 pub mod events;
+pub mod finalize;
 pub mod limits;
 pub mod loop_guard;
 pub mod protocol_helpers;
@@ -12,3 +13,6 @@ pub use limits::{
 };
 pub use loop_guard::LoopGuard;
 pub use runner::{HarnessRunner, PreparedRun, RunOutcome};
+
+#[cfg(test)]
+mod tests_stage4;
