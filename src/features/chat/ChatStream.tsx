@@ -3,7 +3,10 @@ import {
   ArrowDown,
   Box,
   Brain,
+  ChevronDown,
+  ChevronRight,
   Code2,
+  GitBranch,
   KeyRound,
   Layers,
   RotateCcw,
@@ -19,9 +22,16 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { useStage6I18n } from "@/core/i18n/stage6Keys";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
+import { DelegateCard } from "@/features/chat/DelegateCard";
+import {
+  extractDelegateCardsFromContent,
+  extractDelegateCardsFromTraceEvents,
+  type ParsedDelegateResult,
+} from "@/features/chat/delegateEvidence";
 import {
   resolveQuickPromptClick,
   useChatStore,
@@ -105,6 +115,7 @@ export function ChatStream({
   onQuickPrompt,
 }: ChatStreamProps) {
   const { t } = useI18n();
+  const { ts } = useStage6I18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -112,6 +123,13 @@ export function ChatStream({
   const [rememberedEntries, setRememberedEntries] = useState<MemoryEntry[]>([]);
   const [undoingMemoryId, setUndoingMemoryId] = useState<string | null>(null);
   const [undoMemoryError, setUndoMemoryError] = useState<string | null>(null);
+  const [traceDelegateCards, setTraceDelegateCards] = useState<
+    ParsedDelegateResult[]
+  >([]);
+  const [delegatesExpanded, setDelegatesExpanded] = useState(true);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<
+    string | null
+  >(null);
   const [pendingStarter, setPendingStarter] = useState<{
     title: string;
     prompt: string;
@@ -212,7 +230,69 @@ export function ChatStream({
     setScrollTop(0);
     setRememberedEntries([]);
     setUndoMemoryError(null);
+    setTraceDelegateCards([]);
+    setHighlightedMessageId(null);
   }, [conversationId]);
+
+  // Load delegated sub-run summaries from run_trace for this conversation (6.3)
+  useEffect(() => {
+    if (!conversationId || streamingMessageId) return;
+    let active = true;
+    void ipc
+      .getRunTrace({ conversationId, limit: 200 })
+      .then((events) => {
+        if (!active) return;
+        setTraceDelegateCards(extractDelegateCardsFromTraceEvents(events));
+      })
+      .catch((err) => {
+        console.warn("[chat] failed to load delegated sub-run trace:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [conversationId, streamingMessageId, activePath.length]);
+
+  const locatableMessageIds = useMemo(
+    () => new Set(activePath.map((m) => m.id)),
+    [activePath],
+  );
+
+  const inlineDelegateRunIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const msg of activePath) {
+      if (msg.role === "user") continue;
+      const { cards } = extractDelegateCardsFromContent(msg.content, msg.id);
+      for (const c of cards) {
+        if (c.runId) ids.add(c.runId);
+      }
+    }
+    return ids;
+  }, [activePath]);
+
+  const visibleTraceDelegates = useMemo(
+    () =>
+      traceDelegateCards.filter(
+        (card) => !card.runId || !inlineDelegateRunIds.has(card.runId),
+      ),
+    [traceDelegateCards, inlineDelegateRunIds],
+  );
+
+  const handleLocateMessage = useCallback((targetMessageId: string) => {
+    setAutoFollow(false);
+    setHighlightedMessageId(targetMessageId);
+    const container = scrollContainerRef.current;
+    if (container) {
+      const targetEl = container.querySelector<HTMLElement>(
+        `[data-message-id="${targetMessageId.replace(/"/g, '\\"')}"]`,
+      );
+      targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    window.setTimeout(() => {
+      setHighlightedMessageId((curr) =>
+        curr === targetMessageId ? null : curr,
+      );
+    }, 2000);
+  }, []);
 
   // Listen for memory:remembered events to display "Remembered + 1-click Undo" banner (6.6)
   useEffect(() => {
@@ -534,12 +614,15 @@ export function ChatStream({
                   harnessPhase={isStreamingThis ? harnessPhase : "idle"}
                   isRetryOpen={openRetryMsgId === msg.id}
                   models={models}
+                  highlighted={highlightedMessageId === msg.id}
+                  locatableMessageIds={locatableMessageIds}
                   onSwitchBranch={handleSwitchBranch}
                   onRetryWithModel={handleRetryWithModel}
                   onRetryOpenChange={handleRetryOpenChange}
                   onForkFromMessage={handleForkFromMessage}
                   onToggleMute={handleToggleMute}
                   onPreviewArtifact={handlePreviewArtifact}
+                  onLocateMessage={handleLocateMessage}
                   onMeasureHeight={handleMeasureHeight}
                 />
               );
@@ -551,6 +634,45 @@ export function ChatStream({
               aria-hidden="true"
               style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
             />
+          )}
+
+          {/* Delegated Sub-Run & Evidence Cards from run_trace (6.3) */}
+          {visibleTraceDelegates.length > 0 && (
+            <div className="mt-4 rounded-2xl border border-hairline bg-subtle/40 px-3.5 py-2.5">
+              <button
+                type="button"
+                aria-expanded={delegatesExpanded}
+                onClick={() => setDelegatesExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left text-[12px] font-medium text-ink-primary"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {delegatesExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
+                  )}
+                  <GitBranch className="h-3.5 w-3.5 text-accent-cool" />
+                  <span>
+                    {ts("delegate.liveDelegations", {
+                      count: visibleTraceDelegates.length,
+                    })}
+                  </span>
+                </span>
+              </button>
+              {delegatesExpanded && (
+                <div className="mt-2">
+                  {visibleTraceDelegates.map((card) => (
+                    <DelegateCard
+                      key={card.id}
+                      result={card}
+                      locatableMessageIds={locatableMessageIds}
+                      onPreviewArtifact={handlePreviewArtifact}
+                      onLocateMessage={handleLocateMessage}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Remembered Memory + 1-Click Undo Banners (6.6) */}

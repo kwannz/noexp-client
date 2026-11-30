@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -11,8 +11,11 @@ import {
 import type { HarnessPhase, MessageNode, ModelSpec } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
+import { useStage6I18n } from "@/core/i18n/stage6Keys";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
+import { DelegateCard } from "@/features/chat/DelegateCard";
+import { extractDelegateCardsFromContent } from "@/features/chat/delegateEvidence";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
 import {
   LiveAgentTrace,
@@ -72,12 +75,15 @@ export interface ChatMessageItemProps {
   harnessPhase: HarnessPhase;
   isRetryOpen: boolean;
   models: ModelSpec[];
+  highlighted?: boolean;
+  locatableMessageIds?: ReadonlySet<string>;
   onSwitchBranch: (parentId: string, childId: string, dir: -1 | 1) => void;
   onRetryWithModel: (assistantMessageId: string, modelId: string) => void;
   onRetryOpenChange: (messageId: string, open: boolean) => void;
   onForkFromMessage: (messageId: string) => void;
   onToggleMute: (messageId: string, muted: boolean) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
+  onLocateMessage?: (messageId: string) => void;
   onMeasureHeight: (messageId: string, height: number) => void;
 }
 
@@ -92,17 +98,28 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   harnessPhase,
   isRetryOpen,
   models,
+  highlighted = false,
+  locatableMessageIds,
   onSwitchBranch,
   onRetryWithModel,
   onRetryOpenChange,
   onForkFromMessage,
   onToggleMute,
   onPreviewArtifact,
+  onLocateMessage,
   onMeasureHeight,
 }: ChatMessageItemProps) {
   const { t } = useI18n();
+  const { ts } = useStage6I18n();
   const articleRef = useRef<HTMLElement | null>(null);
   const keepActionsVisible = msg.mutedFromContext || isRetryOpen;
+  const extractedDelegates = useMemo(
+    () =>
+      msg.role === "user"
+        ? { cards: [], remainingText: msg.content }
+        : extractDelegateCardsFromContent(msg.content, msg.id),
+    [msg.role, msg.content, msg.id],
+  );
 
   useEffect(() => {
     const el = articleRef.current;
@@ -133,10 +150,11 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       ref={articleRef}
       data-message-id={msg.id}
       className={cn(
-        "group relative transition-[opacity,border-color] duration-200",
+        "group relative transition-[opacity,border-color] duration-200 rounded-2xl",
         msg.mutedFromContext && "opacity-50 hover:opacity-80",
         branchDir === -1 && "animate-branch-left",
         branchDir === 1 && "animate-branch-right",
+        highlighted && "ring-2 ring-accent-warm/50 bg-[var(--accent-warm-soft)]/25 p-2 -mx-2",
       )}
     >
       {/* Role Header + Excluded Badge + Sibling Switcher */}
@@ -150,7 +168,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           <span className="text-[11.5px] font-medium text-ink-muted">
             {msg.role === "user"
               ? t("common.you")
-              : msg.model ?? t("common.assistant")}
+              : msg.role === "tool"
+                ? ts("delegate.toolRoleLabel")
+                : msg.model ?? t("common.assistant")}
           </span>
           {msg.mutedFromContext && (
             <Badge variant="neutral" className="text-[10px]">
@@ -247,17 +267,28 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             />
           )}
 
+          {extractedDelegates.cards.map((card) => (
+            <DelegateCard
+              key={card.id}
+              result={card}
+              messageId={msg.id}
+              locatableMessageIds={locatableMessageIds}
+              onPreviewArtifact={onPreviewArtifact}
+              onLocateMessage={onLocateMessage}
+            />
+          ))}
+
           {!msg.content && isStreamingThis ? null : !msg.content ? (
             <div className="py-1.5 text-[12.5px] text-ink-muted italic">
               {t("chat.noResponse")}
             </div>
-          ) : (
+          ) : extractedDelegates.remainingText ? (
             <MarkdownMessage
-              content={msg.content}
+              content={extractedDelegates.remainingText}
               messageId={msg.id}
               onPreviewArtifact={onPreviewArtifact}
             />
-          )}
+          ) : null}
         </div>
       )}
 
