@@ -11,8 +11,10 @@ import {
 } from "lucide-react";
 import type { MessageNode, TokenBudget } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import { useStage4I18n } from "@/core/i18n/stage4Keys";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 import { Badge, Button, Drawer } from "@/ui/primitives";
+import { resolveBudgetWindowDisplay } from "@/features/context/contextLogic";
 
 interface TokenBudgetDrawerProps {
   open: boolean;
@@ -34,11 +36,12 @@ export function TokenBudgetDrawer({
   onCompactHistory,
 }: TokenBudgetDrawerProps) {
   const { t } = useI18n();
+  const { t4 } = useStage4I18n();
   const [compacting, setCompacting] = useState(false);
 
-  const total = budget?.totalContextTokens ?? 0;
-  const ctxWindow = budget?.contextWindow ?? 200000;
-  const pct = budget?.utilizationPct ?? 0;
+  const budgetDisplay = resolveBudgetWindowDisplay(budget);
+  const total = budgetDisplay.totalTokens;
+  const pct = budgetDisplay.utilizationPct;
 
   const layers = [
     {
@@ -110,24 +113,58 @@ export function TokenBudgetDrawer({
       <div className="rounded-xl bg-elevated/75 border border-hairline p-4 space-y-3">
         <div className="flex items-baseline justify-between gap-2">
           <div>
-            <div className="text-[11px] uppercase tracking-wider text-ink-muted">
-              {t("budget.activeContext")}
+            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-ink-muted">
+              <span>{t("budget.activeContext")}</span>
+              {budgetDisplay.isEstimated && (
+                <Badge variant="warm" className="text-[9.5px] normal-case">
+                  {t4("budget.windowEstimated")}
+                </Badge>
+              )}
             </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="font-mono text-[22px] font-semibold tabular-nums text-ink-primary">
-                {formatTokens(total)}
-              </span>
-              <span className="font-mono text-[12px] tabular-nums text-ink-muted">
-                / {formatTokens(ctxWindow)} tok
-              </span>
-            </div>
+            {budgetDisplay.available && budgetDisplay.windowTokens !== null ? (
+              <div className="flex items-baseline gap-2 mt-1 flex-wrap">
+                <span className="font-mono text-[22px] font-semibold tabular-nums text-ink-primary">
+                  {formatTokens(total)}
+                </span>
+                <span className="font-mono text-[12px] tabular-nums text-ink-muted">
+                  / {budgetDisplay.isEstimated ? "~" : ""}
+                  {formatTokens(budgetDisplay.windowTokens)} tok
+                </span>
+                {budgetDisplay.calibrationLabel && (
+                  <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
+                    ·{" "}
+                    {t4("budget.calibration", {
+                      factor: budgetDisplay.calibrationLabel,
+                    })}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="mt-1 space-y-0.5">
+                <div className="text-[13.5px] font-medium text-ink-secondary">
+                  {t4("budget.unavailable")}
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  {t4("budget.unavailableHint")}
+                </div>
+              </div>
+            )}
           </div>
-          <Badge
-            variant={pct >= 80 ? "danger" : pct >= 50 ? "warm" : "emerald"}
-            className="font-mono text-[11.5px] tabular-nums px-2 py-1"
-          >
-            {pct.toFixed(1)}%
-          </Badge>
+          {pct !== null ? (
+            <Badge
+              variant={pct >= 80 ? "danger" : pct >= 50 ? "warm" : "emerald"}
+              className="font-mono text-[11.5px] tabular-nums px-2 py-1 shrink-0"
+            >
+              {pct.toFixed(1)}%
+            </Badge>
+          ) : (
+            <Badge
+              variant="neutral"
+              className="font-mono text-[11px] tabular-nums px-2 py-1 shrink-0"
+            >
+              —
+            </Badge>
+          )}
         </div>
 
         {/* Layered Stacked Bar with spring animation */}
@@ -254,9 +291,11 @@ export function TokenBudgetDrawer({
           <div className="space-y-2">
             {activePath.map((msg, idx) => {
               const est =
-                estimateTokens(msg.content) +
-                4 +
-                (msg.attachments.length > 0 ? msg.attachments.length * 256 : 0);
+                msg.tokenCount > 0
+                  ? msg.tokenCount
+                  : estimateTokens(msg.content) +
+                    4 +
+                    (msg.attachments.length > 0 ? msg.attachments.length * 256 : 0);
               const included = !msg.mutedFromContext;
               return (
                 <label

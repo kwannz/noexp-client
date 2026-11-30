@@ -141,3 +141,53 @@ test("[C-04] virtualized chat window bounds mounted DOM nodes for 1,000+ message
   assert.match(itemSrc, /memo\s*\(/);
   assert.match(mdSrc, /memo\s*\(/);
 });
+
+test("[C-01] context drawer never fabricates a 200k window when budget is unavailable and flags estimated windows", async () => {
+  const { resolveBudgetWindowDisplay } = await loadTsModule(
+    "src/features/context/contextLogic.ts",
+    "contextLogicC01.mjs",
+  );
+
+  // Null budget -> unavailable (no fabricated 200,000 window)
+  const missing = resolveBudgetWindowDisplay(null);
+  assert.equal(missing.available, false);
+  assert.equal(missing.windowTokens, null);
+  assert.equal(missing.utilizationPct, null);
+
+  // Zero-window budget -> unavailable
+  const zeroWin = resolveBudgetWindowDisplay({
+    totalContextTokens: 1200,
+    contextWindow: 0,
+    utilizationPct: 0,
+    windowIsEstimated: false,
+    calibrationFactor: 1.0,
+  });
+  assert.equal(zeroWin.available, false);
+  assert.equal(zeroWin.windowTokens, null);
+
+  // Real gateway window with estimated flag
+  const estimated = resolveBudgetWindowDisplay({
+    totalContextTokens: 50000,
+    contextWindow: 128000,
+    utilizationPct: 39.1,
+    windowIsEstimated: true,
+    calibrationFactor: 1.12,
+  });
+  assert.equal(estimated.available, true);
+  assert.equal(estimated.windowTokens, 128000);
+  assert.equal(estimated.isEstimated, true);
+  assert.equal(estimated.calibrationLabel, "1.12");
+
+  // Verify TokenBudgetDrawer removes hardcoded 200000 fallback
+  const drawerSrc = await readFile(
+    path.join(rootDir, "src/features/context/TokenBudgetDrawer.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    drawerSrc,
+    /contextWindow\s*\?\?\s*200000/,
+    "TokenBudgetDrawer must never hardcode a 200,000 context window fallback",
+  );
+  assert.match(drawerSrc, /resolveBudgetWindowDisplay\s*\(/);
+  assert.match(drawerSrc, /windowIsEstimated|budgetDisplay\.isEstimated/);
+});
