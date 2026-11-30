@@ -514,3 +514,34 @@ test("[U-07] handleNewChat reuses an already-empty active conversation with matc
   );
   assert.match(actionsSrc, /shouldReuseEmptyConversation\s*\(/);
 });
+
+test("[D-02] handleSend clears prompt and attachments only after ipc.sendMessage succeeds", async () => {
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  const sendBlock = actionsSrc.match(
+    /const handleSend = async[\s\S]*?\n  \};/,
+  );
+  assert.ok(sendBlock, "handleSend must exist in useWorkspaceActions.ts");
+
+  const body = sendBlock[0];
+  const sendIpcIdx = body.indexOf("await ipc.sendMessage(");
+  const clearPromptIdx = body.indexOf('setPrompt("")');
+  const clearAttachmentsIdx = body.indexOf("setAttachments([])");
+
+  assert.ok(sendIpcIdx > 0, "handleSend must call await ipc.sendMessage(...)");
+  assert.ok(clearPromptIdx > 0, "handleSend must clear prompt on success");
+  assert.ok(
+    clearAttachmentsIdx > 0,
+    "handleSend must clear attachments on success",
+  );
+  assert.ok(
+    clearPromptIdx > sendIpcIdx,
+    "setPrompt('') must happen AFTER await ipc.sendMessage succeeds so failed sends never lose draft",
+  );
+  assert.ok(
+    clearAttachmentsIdx > sendIpcIdx,
+    "setAttachments([]) must happen AFTER await ipc.sendMessage succeeds so failed sends never lose attachments",
+  );
+});

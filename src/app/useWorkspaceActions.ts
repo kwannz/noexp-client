@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useRef,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -130,6 +131,8 @@ export function useWorkspaceActions({
   focusComposer,
   showToast,
 }: UseWorkspaceActionsParams) {
+  const sendingRef = useRef(false);
+
   const refreshConversations = useCallback(
     async (query: string = "") => {
       try {
@@ -457,8 +460,12 @@ export function useWorkspaceActions({
   };
 
   const handleSend = async (overrideText?: string) => {
+    const isOverrideSend = overrideText !== undefined;
     const content = (overrideText ?? prompt).trim();
-    if (!content && attachments.length === 0) return;
+    const sentAttachments = isOverrideSend ? [] : [...attachments];
+    if (!content && sentAttachments.length === 0) return;
+    if (sendingRef.current) return;
+    sendingRef.current = true;
 
     try {
       let convId = activeConvId;
@@ -476,9 +483,6 @@ export function useWorkspaceActions({
       const parentId =
         activePath.length > 0 ? activePath[activePath.length - 1].id : null;
 
-      setPrompt("");
-      const sentAttachments = [...attachments];
-      setAttachments([]);
       setHarnessPhase("compiling_prompt");
       setScrollSignal((n) => n + 1);
 
@@ -493,6 +497,13 @@ export function useWorkspaceActions({
         enableBrowser,
       });
 
+      // Only clear the user's draft & attachments AFTER IPC send succeeds (D-02)
+      // and never wipe the draft when sending a quick-starter override prompt (D-03).
+      if (!isOverrideSend) {
+        setPrompt("");
+        setAttachments([]);
+      }
+
       setActiveRunId(started.runId);
       setStreamingMessageId(started.assistantMessageId);
 
@@ -504,6 +515,8 @@ export function useWorkspaceActions({
       setStreamingMessageId(null);
       setHarnessPhase("failed");
       showToast(extractErrorMessage(err), "error");
+    } finally {
+      sendingRef.current = false;
     }
   };
 
