@@ -147,6 +147,8 @@ export function Composer({
   const gatewayConfigured = useChatStore((s) => s.gatewayConfigured);
   const stashedDraft = useChatStore((s) => s.stashedDraft);
   const clearStashedDraft = useChatStore((s) => s.clearStashedDraft);
+  const enhancedSnapshot = useChatStore((s) => s.enhancedSnapshot);
+  const setEnhancedSnapshot = useChatStore((s) => s.setEnhancedSnapshot);
 
   useEffect(() => {
     useChatStore.getState().setCurrentDraft(value);
@@ -459,6 +461,46 @@ export function Composer({
                 type="button"
                 onClick={clearStashedDraft}
                 aria-label="Dismiss saved draft notice"
+                className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Undo Prompt Enhancement Banner (D-08) */}
+        {enhancedSnapshot && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-surface border border-accent-warm/40 px-3 py-1.5 text-[11.5px] shadow-sm animate-surface-enter"
+          >
+            <span className="inline-flex items-center gap-1.5 text-ink-secondary truncate">
+              <Wand2 className="h-3.5 w-3.5 text-accent-warm shrink-0" />
+              <span className="truncate">
+                {enhancedSnapshot.usedGateway
+                  ? "Prompt enhanced via gateway"
+                  : "Prompt structured"}
+              </span>
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(enhancedSnapshot.originalPrompt);
+                  setEnhancedSnapshot(null);
+                  requestAnimationFrame(() => resolvedRef.current?.focus());
+                }}
+                className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Undo enhance</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnhancedSnapshot(null)}
+                aria-label="Keep enhanced prompt"
                 className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
               >
                 <X className="h-3.5 w-3.5" />

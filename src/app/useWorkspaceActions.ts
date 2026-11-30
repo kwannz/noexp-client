@@ -522,6 +522,7 @@ export function useWorkspaceActions({
       if (!isOverrideSend) {
         setPrompt("");
         setAttachments([]);
+        useChatStore.getState().setEnhancedSnapshot(null);
       }
 
       setActiveRunId(started.runId);
@@ -644,13 +645,21 @@ export function useWorkspaceActions({
 
   const handleEnhancePrompt = async () => {
     if (!prompt.trim() || isEnhancing) return;
+    const rawPrompt = prompt;
     setIsEnhancing(true);
     try {
       const res = await ipc.enhancePrompt({
-        rawPrompt: prompt,
+        rawPrompt,
         presetId: selectedPresetId,
         modelId: selectedModelId,
       });
+      if (res.enhancedPrompt !== rawPrompt) {
+        useChatStore.getState().setEnhancedSnapshot({
+          originalPrompt: rawPrompt,
+          enhancedPrompt: res.enhancedPrompt,
+          usedGateway: res.usedGateway,
+        });
+      }
       setPrompt(res.enhancedPrompt);
       showToast(
         res.usedGateway ? "Prompt polished via gateway" : "Prompt structured",

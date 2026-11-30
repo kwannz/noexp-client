@@ -653,3 +653,34 @@ test("[D-03] clicking a quick starter prompt protects in-progress composer draft
   assert.match(composerSrc, /stashedDraft/);
   assert.match(composerSrc, /Restore draft/);
 });
+
+test("[D-08] enhancing a prompt stores original draft for 1-click undo", async () => {
+  const { useChatStore } = await loadTsModule(
+    "src/features/chat/store.ts",
+    "chatStoreD08.mjs",
+  );
+
+  useChatStore.getState().setEnhancedSnapshot({
+    originalPrompt: "fix login bug",
+    enhancedPrompt: "Please investigate and fix the authentication bug in login.",
+    usedGateway: true,
+  });
+  assert.equal(
+    useChatStore.getState().enhancedSnapshot?.originalPrompt,
+    "fix login bug",
+  );
+  useChatStore.getState().setEnhancedSnapshot(null);
+  assert.equal(useChatStore.getState().enhancedSnapshot, null);
+
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  const composerSrc = await readFile(
+    path.join(rootDir, "src/features/chat/Composer.tsx"),
+    "utf8",
+  );
+  assert.match(actionsSrc, /setEnhancedSnapshot\s*\(/);
+  assert.match(composerSrc, /enhancedSnapshot/);
+  assert.match(composerSrc, /Undo enhance/);
+});
