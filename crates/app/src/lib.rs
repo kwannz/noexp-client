@@ -1,3 +1,4 @@
+pub mod code_metrics;
 pub mod diagnose;
 pub mod dispatch;
 pub mod dispatch_monitor;

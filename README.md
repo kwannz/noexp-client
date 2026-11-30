@@ -71,7 +71,7 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm test:rust` | Run all Rust workspace tests (`cargo test --workspace`) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
 | `pnpm check` | Run all 8 enforced architecture, isolation, and code-hygiene gates (`scripts/check.mjs`) |
-| `node scripts/metrics.mjs` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`pnpm run metrics`) |
+| `pnpm metrics` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`node scripts/metrics.mjs`) |
 | `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
 | `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
 | `pnpm tauri:dev` | Launch the Tauri desktop app in development mode |

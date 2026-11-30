@@ -13,9 +13,6 @@
 //! 5. TodoList + parent/child `WorkTaskItem` dual-shell parity + real pure-fs `code_metrics`
 //!    workspace scanner verification (zero `std::process::Command`, zero fabricated numbers).
 
-#[path = "../../app/src/code_metrics.rs"]
-mod code_metrics;
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -23,11 +20,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use app::code_metrics;
 use app::AppContext;
 use kernel::{
-    Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig, MonitorDashboardSnapshot,
-    OffloadedRef, RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord,
-    ScheduleTrigger, SendMessageRequest, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
+    CodeMetricsSnapshot, Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig,
+    MonitorDashboardSnapshot, OffloadedRef, RunStartedResponse, RunTraceEvent, ScheduleJob,
+    ScheduleRunRecord, ScheduleTrigger, SendMessageRequest, TodoItem, TodoPriority,
+    VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 use serde_json::{json, Value};
 use server::{start_server_with_context, ServerConfig};
@@ -541,6 +540,35 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert_eq!(direct_snap.total_files, snap.total_files);
     assert_eq!(direct_snap.total_loc, snap.total_loc);
     assert_eq!(direct_snap.completeness_pct, snap.completeness_pct);
+
+    // Dual-shell HTTP Command::GetCodeMetrics & Command::ListVersionMilestones parity
+    let http_metrics_resp = post_cmd(port, &auth_headers, &Command::GetCodeMetrics).await;
+    assert_eq!(http_metrics_resp.status, 200, "HTTP get_code_metrics failed: {}", http_metrics_resp.body);
+    let http_metrics: CodeMetricsSnapshot =
+        serde_json::from_str(&http_metrics_resp.body).expect("parse HTTP CodeMetricsSnapshot");
+    let desktop_metrics = desktop_ctx.get_code_metrics().expect("desktop get_code_metrics");
+    assert_eq!(http_metrics.total_loc, desktop_metrics.total_loc);
+    assert_eq!(http_metrics.total_files, desktop_metrics.total_files);
+    assert_eq!(http_metrics.kernel_loc, 1_416);
+    assert!(http_metrics.total_loc > 10_000);
+    assert!(!http_metrics.top_reused.is_empty());
+
+    let http_milestones_resp =
+        post_cmd(port, &auth_headers, &Command::ListVersionMilestones).await;
+    assert_eq!(http_milestones_resp.status, 200);
+    let http_milestones: Vec<VersionMilestone> =
+        serde_json::from_str(&http_milestones_resp.body).expect("parse HTTP milestones");
+    let desktop_milestones = desktop_ctx
+        .list_version_milestones()
+        .expect("desktop list_version_milestones");
+    assert_eq!(http_milestones.len(), 3);
+    assert_eq!(http_milestones, desktop_milestones);
+    for expected_tag in ["v0.1.0", "v0.2.0", "v0.3.0"] {
+        assert!(
+            http_milestones.iter().any(|m| m.tag == expected_tag),
+            "missing seeded milestone {expected_tag}"
+        );
+    }
 
     srv.shutdown().await.expect("shutdown server");
 }

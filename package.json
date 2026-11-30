@@ -1,7 +1,7 @@
 {
   "name": "noexp",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,7 @@
     "test:rust": "cargo test --workspace",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
     "check": "node scripts/check.mjs",
+    "metrics": "node scripts/metrics.mjs",
     "gen:bindings": "node scripts/gen-bindings.mjs",
     "tauri": "cd crates/desktop && tauri",
     "tauri:dev": "cd crates/desktop && tauri dev",

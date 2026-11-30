@@ -278,38 +278,11 @@ impl AppContext {
     }
 
     pub fn get_code_metrics(&self) -> AppResult<CodeMetricsSnapshot> {
-        Ok(CodeMetricsSnapshot {
-            total_files: 0,
-            total_loc: 0,
-            rust_loc: 0,
-            ts_loc: 0,
-            test_loc: 0,
-            kernel_loc: 0,
-            max_file_loc: 0,
-            max_file_path: String::new(),
-            completeness_pct: 100,
-            top_reused: Vec::new(),
-            generated_at: Utc::now().to_rfc3339(),
-        })
+        let root = crate::code_metrics::resolve_workspace_root();
+        crate::code_metrics::collect_workspace_metrics(&root, self.store.as_ref())
     }
 
     pub fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> {
-        let stored = self.store.list_version_milestones()?;
-        if !stored.is_empty() {
-            return Ok(stored);
-        }
-        Ok(vec![VersionMilestone {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            tag: format!("v{}", env!("CARGO_PKG_VERSION")),
-            title: "noexp Initial Baseline".to_string(),
-            summary: "8-crate workspace, dual desktop/HTTP shells, 86/86 repair ledger closed."
-                .to_string(),
-            released_at: Utc::now().to_rfc3339(),
-            changes: vec![
-                "8-crate clean architecture with ts-rs generated bindings".to_string(),
-                "MCP stdio plugin host, user guard rules, custom roles, telemetry & 7-probe diagnose"
-                    .to_string(),
-            ],
-        }])
+        self.list_seeded_version_milestones()
     }
 }
