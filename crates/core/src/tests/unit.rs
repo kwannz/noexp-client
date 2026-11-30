@@ -214,7 +214,17 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         events_clone.lock().unwrap().push(ev);
     };
 
-    let res = runner.run_browser_tool(&tc, &mut prepared, &sink).await;
+    let mut tool_ctx = crate::tools::browser_ssh::ToolExecContext {
+        store: runner.store.as_ref(),
+        browser: runner.browser.as_ref(),
+        approvals: runner.approvals.as_ref(),
+        ssh: runner.ssh.as_ref(),
+        run_id: &prepared.run_id,
+        conversation_id: &prepared.conversation_id,
+        message_id: &prepared.assistant_message_id,
+        cancel_rx: &mut prepared.cancel_rx,
+    };
+    let res = tool_ctx.run_browser_tool(&tc, &sink).await;
     match res {
         Err(AppError::InvalidInput(_)) => {}
         Err(other) => panic!("expected AppError::InvalidInput, got {other:?}"),

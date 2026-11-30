@@ -493,3 +493,164 @@ impl AppContext {
         Ok(val)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use kernel::{Command, Conversation, ConversationTreeView, GlobalConfig, HarnessEvent, ModelSpec, SshProfile, SshStatus};
+
+    use crate::wiring::AppContext;
+
+    #[test]
+    fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime");
+        rt.block_on(async {
+        let ctx = AppContext::open_in_memory().expect("open in-memory app context");
+        let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_clone = Arc::clone(&events);
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: HarnessEvent| {
+            events_clone.lock().unwrap().push(ev);
+        });
+
+        // 1. Config & Models & Presets
+        let cfg_val = ctx
+            .dispatch(Command::GetConfig, Arc::clone(&sink))
+            .await
+            .expect("get_config");
+        let mut cfg: GlobalConfig = serde_json::from_value(cfg_val).expect("parse GlobalConfig");
+        assert_eq!(cfg.balance_usd, 0.0);
+
+        cfg.global_user_rules = "Be concise".to_string();
+        let saved_val = ctx
+            .dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
+            .await
+            .expect("save_config");
+        let saved: GlobalConfig = serde_json::from_value(saved_val).expect("parse saved config");
+        assert_eq!(saved.global_user_rules, "Be concise");
+
+        let models_val = ctx
+            .dispatch(Command::ListModels, Arc::clone(&sink))
+            .await
+            .expect("list_models");
+        let models: Vec<ModelSpec> = serde_json::from_value(models_val).expect("parse models");
+        assert!(!models.is_empty());
+
+        let presets_val = ctx
+            .dispatch(Command::ListPresets, Arc::clone(&sink))
+            .await
+            .expect("list_presets");
+        assert!(presets_val.as_array().is_some_and(|a| !a.is_empty()));
+
+        // 2. Conversation lifecycle via dispatch
+        let conv_val = ctx
+            .dispatch(
+                Command::CreateConversation {
+                    title: Some("Dispatch Test".to_string()),
+                    active_model: Some("gpt-4.1".to_string()),
+                    preset_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create_conversation");
+        let conv: Conversation = serde_json::from_value(conv_val).expect("parse Conversation");
+        assert_eq!(conv.title, "Dispatch Test");
+
+        let renamed_val = ctx
+            .dispatch(
+                Command::RenameConversation {
+                    conversation_id: conv.id.clone(),
+                    title: "Renamed Dispatch".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("rename_conversation");
+        let renamed: Conversation = serde_json::from_value(renamed_val).expect("parse renamed");
+        assert_eq!(renamed.title, "Renamed Dispatch");
+
+        let tree_val = ctx
+            .dispatch(
+                Command::GetConversationTree {
+                    conversation_id: conv.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("get_conversation_tree");
+        let tree: ConversationTreeView = serde_json::from_value(tree_val).expect("parse tree");
+        assert_eq!(tree.conversation.id, conv.id);
+
+        // 3. SSH profile save & event emission + delete
+        let profile = SshProfile {
+            id: "ssh-dispatch-1".to_string(),
+            label: "Staging".to_string(),
+            host: "10.0.0.5".to_string(),
+            port: 22,
+            username: "ops".to_string(),
+            identity_file: None,
+            read_only_mode: true,
+            status: SshStatus::Disconnected,
+            last_error: None,
+            updated_at: String::new(),
+        };
+        let saved_ssh = ctx
+            .dispatch(Command::SaveSshProfile { profile }, Arc::clone(&sink))
+            .await
+            .expect("save_ssh_profile");
+        assert_eq!(saved_ssh["id"], "ssh-dispatch-1");
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|ev| matches!(ev, HarnessEvent::SshStatusUpdated(p) if p.id == "ssh-dispatch-1")),
+            "save_ssh_profile dispatch must emit SshStatusUpdated"
+        );
+
+        let deleted_ssh = ctx
+            .dispatch(
+                Command::DeleteSshProfile {
+                    profile_id: "ssh-dispatch-1".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("delete_ssh_profile");
+        assert_eq!(deleted_ssh, serde_json::Value::Bool(true));
+
+        // 4. Pending approvals + cancel_run (non-existent run returns false)
+        let pending = ctx
+            .dispatch(Command::ListPendingApprovals, Arc::clone(&sink))
+            .await
+            .expect("list_pending_approvals");
+        assert_eq!(pending.as_array().map(Vec::len), Some(0));
+
+        let cancelled = ctx
+            .dispatch(
+                Command::CancelRun {
+                    run_id: "nonexistent".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cancel_run");
+        assert_eq!(cancelled, serde_json::Value::Bool(false));
+
+        let deleted_conv = ctx
+            .dispatch(
+                Command::DeleteConversation {
+                    conversation_id: conv.id,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("delete_conversation");
+        assert_eq!(deleted_conv, serde_json::Value::Bool(true));
+        });
+    }
+}

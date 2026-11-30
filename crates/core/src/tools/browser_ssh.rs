@@ -6,27 +6,49 @@ use serde_json::json;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use kernel::{offload_large_output, DEFAULT_OFFLOAD_INLINE_CHARS};
-use kernel::{AppError, AppResult};
-use kernel::{EventSink, HarnessEvent, HitlApprovalResolvedPayload};
-use crate::run::events::emit_phase;
-use crate::guard::guardrails::{assess_browser_actions, assess_ssh_command};
-use kernel::ToolCallRequest;
-use crate::run::runner::{HarnessRunner, PreparedRun};
-use kernel::{BrowserAction, BrowserSpaceStatus, HarnessPhase, OffloadedRef};
+use kernel::{
+    offload_large_output, AppError, AppResult, BrowserAction, BrowserDriver, BrowserSpaceStatus,
+    EventSink, HarnessEvent, HarnessPhase, HarnessPhasePayload, HitlApprovalResolvedPayload,
+    OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
+};
+
+use crate::guard::guardrails::{
+    assess_browser_actions, assess_ssh_command, ApprovalDecision, ApprovalGate,
+};
+use crate::tools::SshManager;
 
 const APPROVAL_WAIT_TIMEOUT_SECS: u64 = 300;
 
-impl HarnessRunner {
+pub(crate) struct ToolExecContext<'a> {
+    pub store: &'a dyn Store,
+    pub browser: &'a dyn BrowserDriver,
+    pub approvals: &'a ApprovalGate,
+    pub ssh: &'a SshManager,
+    pub run_id: &'a str,
+    pub conversation_id: &'a str,
+    pub message_id: &'a str,
+    pub cancel_rx: &'a mut watch::Receiver<bool>,
+}
+
+impl<'a> ToolExecContext<'a> {
+    fn emit_phase(&self, sink: &dyn EventSink, phase: HarnessPhase, detail: Option<String>) {
+        sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+            run_id: self.run_id.to_string(),
+            conversation_id: self.conversation_id.to_string(),
+            message_id: self.message_id.to_string(),
+            phase,
+            detail,
+        }));
+    }
+
     pub(crate) async fn execute_agent_tool(
-        &self,
+        &mut self,
         tc: &ToolCallRequest,
-        prepared: &mut PreparedRun,
         sink: &dyn EventSink,
     ) -> AppResult<ToolExecOutcome> {
         match tc.name.as_str() {
-            "ego_browser_run" => self.run_browser_tool(tc, prepared, sink).await,
-            "ssh_exec" => self.run_ssh_tool(tc, prepared, sink).await,
+            "ego_browser_run" => self.run_browser_tool(tc, sink).await,
+            "ssh_exec" => self.run_ssh_tool(tc, sink).await,
             "fetch_ref" => self.run_fetch_ref_tool(tc),
             other => Ok(ToolExecOutcome::Output(format!(
                 "Unknown tool '{other}'. Available tools: ego_browser_run, ssh_exec, fetch_ref."
@@ -35,9 +57,8 @@ impl HarnessRunner {
     }
 
     pub(crate) async fn run_browser_tool(
-        &self,
+        &mut self,
         tc: &ToolCallRequest,
-        prepared: &mut PreparedRun,
         sink: &dyn EventSink,
     ) -> AppResult<ToolExecOutcome> {
         #[derive(Deserialize)]
@@ -62,7 +83,7 @@ impl HarnessRunner {
                 } else {
                     let allocated = self
                         .browser
-                        .allocate_space(Some(prepared.conversation_id.clone()))
+                        .allocate_space(Some(self.conversation_id.to_string()))
                         .await?;
                     sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
                     (allocated.space_id, Some(allocated.url))
@@ -71,13 +92,13 @@ impl HarnessRunner {
             None => {
                 if let Some(existing) = existing_spaces
                     .iter()
-                    .find(|s| s.conversation_id.as_deref() == Some(prepared.conversation_id.as_str()))
+                    .find(|s| s.conversation_id.as_deref() == Some(self.conversation_id))
                 {
                     (existing.space_id.clone(), Some(existing.url.clone()))
                 } else {
                     let allocated = self
                         .browser
-                        .allocate_space(Some(prepared.conversation_id.clone()))
+                        .allocate_space(Some(self.conversation_id.to_string()))
                         .await?;
                     sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
                     (allocated.space_id, Some(allocated.url))
@@ -92,22 +113,24 @@ impl HarnessRunner {
                 .await;
             self.emit_space_state(&space_id, sink).await;
 
-            emit_phase(
+            self.emit_phase(
                 sink,
-                prepared,
                 HarnessPhase::AwaitingApproval,
                 Some(finding.summary.clone()),
             );
 
             let approval_req =
-                finding.into_approval_request(prepared.conversation_id.clone(), Some(space_id.clone()));
+                finding.into_approval_request(self.conversation_id.to_string(), Some(space_id.clone()));
             let req_id = approval_req.request_id.clone();
             let (registered, rx) = self.approvals.request_approval(approval_req);
             sink.emit(HarnessEvent::ApprovalRequired(registered));
 
-            let decision_outcome =
-                await_approval_or_cancel(rx, &mut prepared.cancel_rx, Duration::from_secs(APPROVAL_WAIT_TIMEOUT_SECS))
-                    .await;
+            let decision_outcome = await_approval_or_cancel(
+                rx,
+                self.cancel_rx,
+                Duration::from_secs(APPROVAL_WAIT_TIMEOUT_SECS),
+            )
+            .await;
 
             match decision_outcome {
                 ApprovalOutcome::Cancelled => {
@@ -141,9 +164,8 @@ impl HarnessRunner {
                 }
             }
 
-            emit_phase(
+            self.emit_phase(
                 sink,
-                prepared,
                 HarnessPhase::ExecutingTool,
                 Some("Approval granted; executing ego_browser_run".to_string()),
             );
@@ -167,9 +189,8 @@ impl HarnessRunner {
     }
 
     async fn run_ssh_tool(
-        &self,
+        &mut self,
         tc: &ToolCallRequest,
-        prepared: &mut PreparedRun,
         sink: &dyn EventSink,
     ) -> AppResult<ToolExecOutcome> {
         #[derive(Deserialize)]
@@ -186,22 +207,21 @@ impl HarnessRunner {
         if let Some(finding) =
             assess_ssh_command(&profile.host, &args.command, profile.read_only_mode)
         {
-            emit_phase(
+            self.emit_phase(
                 sink,
-                prepared,
                 HarnessPhase::AwaitingApproval,
                 Some(finding.summary.clone()),
             );
 
             let approval_req =
-                finding.into_approval_request(prepared.conversation_id.clone(), None);
+                finding.into_approval_request(self.conversation_id.to_string(), None);
             let req_id = approval_req.request_id.clone();
             let (registered, rx) = self.approvals.request_approval(approval_req);
             sink.emit(HarnessEvent::ApprovalRequired(registered));
 
             let decision_outcome = await_approval_or_cancel(
                 rx,
-                &mut prepared.cancel_rx,
+                self.cancel_rx,
                 Duration::from_secs(APPROVAL_WAIT_TIMEOUT_SECS),
             )
             .await;
@@ -228,9 +248,8 @@ impl HarnessRunner {
                 }
             }
 
-            emit_phase(
+            self.emit_phase(
                 sink,
-                prepared,
                 HarnessPhase::ExecutingTool,
                 Some(format!("Approval granted; executing ssh_exec on {}", profile.host)),
             );
@@ -321,7 +340,7 @@ enum ApprovalOutcome {
 }
 
 async fn await_approval_or_cancel(
-    rx: tokio::sync::oneshot::Receiver<crate::guard::guardrails::ApprovalDecision>,
+    rx: tokio::sync::oneshot::Receiver<ApprovalDecision>,
     cancel_rx: &mut watch::Receiver<bool>,
     timeout: Duration,
 ) -> ApprovalOutcome {
@@ -341,7 +360,6 @@ async fn await_approval_or_cancel(
                     return ApprovalOutcome::Cancelled;
                 }
                 if changed.is_err() {
-                    // Sender dropped; continue waiting for approval or timeout.
                     match tokio::time::timeout(timeout, &mut rx).await {
                         Ok(Ok(decision)) if decision.approved => {
                             return ApprovalOutcome::Approved(decision.note);

@@ -26,7 +26,7 @@ use crate::run::protocol_helpers::{
     slice_history_before_assistant,
 };
 use crate::run::streaming::MAX_SELF_HEAL_RETRIES;
-use crate::tools::browser_ssh::ToolExecOutcome;
+use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::SshManager;
 
 const AUTO_COMPACT_UTILIZATION_THRESHOLD: f64 = 75.0;
@@ -644,9 +644,17 @@ impl HarnessRunner {
                     Some(format!("Executing tool {}", tc.name)),
                 );
 
-                let exec_res = self
-                    .execute_agent_tool(tc, &mut prepared, sink.as_ref())
-                    .await;
+                let mut tool_ctx = ToolExecContext {
+                    store: self.store.as_ref(),
+                    browser: self.browser.as_ref(),
+                    approvals: self.approvals.as_ref(),
+                    ssh: self.ssh.as_ref(),
+                    run_id: &prepared.run_id,
+                    conversation_id: &prepared.conversation_id,
+                    message_id: &prepared.assistant_message_id,
+                    cancel_rx: &mut prepared.cancel_rx,
+                };
+                let exec_res = tool_ctx.execute_agent_tool(tc, sink.as_ref()).await;
 
                 let tool_text = match exec_res {
                     Ok(ToolExecOutcome::Cancelled) => {
@@ -660,7 +668,7 @@ impl HarnessRunner {
                         );
                     }
                     Ok(ToolExecOutcome::Output(raw)) => {
-                        self.maybe_offload_tool_output(&tc.name, raw)?
+                        tool_ctx.maybe_offload_tool_output(&tc.name, raw)?
                     }
                     Err(err @ AppError::ApprovalRejected(_)) => {
                         emit_error(sink.as_ref(), &prepared, &err.to_string(), None, true);
