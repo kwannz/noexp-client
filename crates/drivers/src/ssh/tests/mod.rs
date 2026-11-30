@@ -211,4 +211,68 @@ exit 0
         let log_content = fs::read_to_string(&log_file).expect("read log");
         assert!(log_content.contains("-O exit"), "expected ssh -O exit in log: {log_content}");
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn s07_scans_fingerprint_without_touching_known_hosts_and_appends_only_when_explicitly_called() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::ssh::{
+            append_trusted_host_key, is_unknown_host_key_error, scan_host_key_with_binaries,
+        };
+
+        assert!(is_unknown_host_key_error("Host key verification failed."));
+        assert!(is_unknown_host_key_error("No ED25519 host key is known for 10.0.1.20"));
+        assert!(!is_unknown_host_key_error("Permission denied (publickey)."));
+
+        let dir = tempdir().expect("tempdir");
+        let fake_keyscan = dir.path().join("fake_keyscan.sh");
+        let fake_keygen = dir.path().join("fake_keygen.sh");
+        let known_hosts = dir.path().join(".ssh").join("known_hosts");
+
+        fs::write(
+            &fake_keyscan,
+            "#!/bin/sh\necho '# 10.0.1.20:22 SSH-2.0-OpenSSH_9.6'\necho '10.0.1.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyMaterial'\n",
+        )
+        .expect("write fake keyscan");
+        fs::write(
+            &fake_keygen,
+            "#!/bin/sh\ncat > /dev/null\necho '256 SHA256:TestScannedFingerprint98765 10.0.1.20 (ED25519)'\n",
+        )
+        .expect("write fake keygen");
+        fs::set_permissions(&fake_keyscan, fs::Permissions::from_mode(0o755)).expect("chmod");
+        fs::set_permissions(&fake_keygen, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let scanned = scan_host_key_with_binaries(
+            &fake_keyscan.to_string_lossy(),
+            &fake_keygen.to_string_lossy(),
+            "10.0.1.20",
+            22,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("scan host key");
+
+        assert_eq!(scanned.key_type, "ssh-ed25519");
+        assert_eq!(scanned.fingerprint, "SHA256:TestScannedFingerprint98765");
+        assert!(
+            !known_hosts.exists(),
+            "S-07: scanning fingerprint MUST NOT modify known_hosts"
+        );
+
+        // Only after explicit user approval do we persist to known_hosts with 0600 permissions.
+        append_trusted_host_key(&known_hosts, &scanned).expect("append trusted host key");
+        append_trusted_host_key(&known_hosts, &scanned).expect("idempotent second append");
+
+        let content = fs::read_to_string(&known_hosts).expect("read known_hosts");
+        assert_eq!(content.lines().count(), 1, "append must be idempotent");
+        assert!(content.contains("AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyMaterial"));
+
+        let mode = fs::metadata(&known_hosts)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "known_hosts must enforce 0600 permissions");
+    }
 }
