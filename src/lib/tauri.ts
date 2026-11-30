@@ -19,7 +19,6 @@ import type {
   MessageNode,
   ModelSpec,
   OffloadedRef,
-  RagDoc,
   RetryMessageRequest,
   RiskCategory,
   RunStartedResponse,
@@ -1097,39 +1096,6 @@ export const ipc = {
     const found = st.offloadedRefs[refId];
     if (!found) throw new Error(`Offloaded ref ${refId} not found`);
     return { ...found };
-  },
-
-  async ragFuseAndSelect(params: {
-    lists: RagDoc[][];
-    lambda: number;
-    budgetTokens: number;
-    limit: number;
-  }): Promise<RagDoc[]> {
-    if (isTauriRuntime()) {
-      return invoke<RagDoc[]>("rag_fuse_and_select", params);
-    }
-    const scores = new Map<string, { doc: RagDoc; score: number }>();
-    const k = 60;
-    for (const list of params.lists) {
-      list.forEach((doc, idx) => {
-        const prev = scores.get(doc.id);
-        const add = 1 / (k + idx + 1);
-        if (prev) prev.score += add;
-        else scores.set(doc.id, { doc, score: add });
-      });
-    }
-    const ranked = Array.from(scores.values())
-      .sort((a, b) => b.score - a.score)
-      .slice(0, params.limit);
-    const out: RagDoc[] = [];
-    let used = 0;
-    for (const item of ranked) {
-      if (used + item.doc.tokens <= params.budgetTokens) {
-        out.push({ ...item.doc, score: item.score });
-        used += item.doc.tokens;
-      }
-    }
-    return out;
   },
 
   async getConversationTree(

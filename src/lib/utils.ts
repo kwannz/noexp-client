@@ -40,25 +40,6 @@ export function formatMultiplier(mult: number): string {
   return `${mult.toFixed(1)}x`;
 }
 
-export function formatRelativeTime(iso: string): string {
-  const ts = new Date(iso).getTime();
-  if (!Number.isFinite(ts)) return "just now";
-  const diffMs = Date.now() - ts;
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
-
-export function maskApiKey(key: string): string {
-  if (!key) return "Not configured";
-  if (key.length <= 12) return "••••••••";
-  return `${key.slice(0, 7)}••••••${key.slice(-4)}`;
-}
-
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (
     typeof navigator !== "undefined" &&

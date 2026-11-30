@@ -8,11 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type {
-  BrowserSpaceState,
-  ScenarioPreset,
-  SshProfile,
-} from "@/types/ipc";
+import type { ScenarioPreset, SshProfile } from "@/types/ipc";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
@@ -42,8 +38,6 @@ const TRANSLATIONS: Record<Locale, Dictionary> = {
   "zh-CN": zhCN,
   "zh-TW": zhTW,
 };
-
-export const TRANSLATION_KEY_COUNT = Object.keys(en).length;
 
 function isLocale(value: unknown): value is Locale {
   return value === "en" || value === "zh-CN" || value === "zh-TW";
@@ -239,21 +233,6 @@ export function translateSshStatus(
     case "disconnected":
     default:
       return t("ssh.status.disconnected");
-  }
-}
-
-export function translateBrowserStatus(
-  status: BrowserSpaceState["status"],
-  t: TranslateFn,
-): string {
-  switch (status) {
-    case "busy":
-      return t("browser.status.busy");
-    case "awaiting_approval":
-      return t("browser.status.awaiting_approval");
-    case "idle":
-    default:
-      return t("browser.status.idle");
   }
 }
 

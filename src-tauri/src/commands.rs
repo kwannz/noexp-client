@@ -5,16 +5,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::browser::{BrowserDriver, EgoLiteDriver};
-use crate::context::{
-    mmr_select, rrf_fuse, TreeEngine, DEFAULT_OFFLOAD_INLINE_CHARS, DEFAULT_RRF_K,
-};
+use crate::context::{TreeEngine, DEFAULT_OFFLOAD_INLINE_CHARS};
 use crate::error::AppResult;
 use crate::harness::guardrails::{assess_browser_actions, assess_ssh_command, ApprovalGate};
 use crate::harness::{sync_gateway_models as fetch_gateway_models, EventSink, HarnessEvent, HarnessRunner};
 use crate::models::{
     default_models, ApprovalRequest, BrowserExecRequest, BrowserExecResult, BrowserSpaceState,
     BrowserSpaceStatus, Conversation, ConversationTreeView, EnhancePromptResponse, GlobalConfig,
-    ModelSpec, OffloadedRef, RagDoc, RetryMessageRequest, RunStartedResponse, ScenarioPreset,
+    ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, ScenarioPreset,
     SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
 };
 use crate::prompt::enhance_prompt_via_gateway;
@@ -234,18 +232,6 @@ pub fn fetch_offloaded_ref(state: State<'_, AppState>, ref_id: String) -> AppRes
     state.store.get_offloaded_ref(&ref_id)
 }
 
-#[tauri::command]
-pub fn rag_fuse_and_select(
-    lists: Vec<Vec<RagDoc>>,
-    lambda: f32,
-    budget_tokens: usize,
-    limit: usize,
-) -> AppResult<Vec<RagDoc>> {
-    let fused = rrf_fuse(&lists, DEFAULT_RRF_K, limit.max(1));
-    let selected = mmr_select(&fused, lambda, budget_tokens);
-    Ok(selected)
-}
-
 // --- Sprint 2: Prompt Enhancer & Streaming Harness ---
 
 #[tauri::command]
@@ -296,11 +282,6 @@ pub async fn cancel_run(state: State<'_, AppState>, run_id: String) -> AppResult
 #[tauri::command]
 pub async fn list_browser_spaces(state: State<'_, AppState>) -> AppResult<Vec<BrowserSpaceState>> {
     state.browser.list_spaces().await
-}
-
-#[tauri::command]
-pub async fn check_browser_health(state: State<'_, AppState>) -> AppResult<String> {
-    state.browser.health_check().await
 }
 
 #[tauri::command]
