@@ -205,7 +205,9 @@ export function parseDelegateResultObject(
     asNonEmptyString(rec.runId) ??
     asNonEmptyString(rec.run_id) ??
     asNonEmptyString(rec.childRunId) ??
-    asNonEmptyString(rec.child_run_id);
+    asNonEmptyString(rec.child_run_id) ??
+    asNonEmptyString(rec.subRunId) ??
+    asNonEmptyString(rec.sub_run_id);
 
   const explicitMissing =
     rec.missingEvidence === true ||
@@ -334,14 +336,48 @@ export function extractDelegateCardsFromContent(
   };
 }
 
+const SUB_RUN_SIGNAL_EVENTS = new Set([
+  "sub_run_start",
+  "sub_tool_done",
+  "sub_run_done",
+  "sub_run_cancelled",
+  "sub_run_loop_limit",
+]);
+
 /**
  * Extract delegate result cards from conversation `run_trace` events
- * so delegated sub-runs with structured summaries or evidence references
- * remain inspectable from the chat stream.
+ * (both root-run `delegate_*` JSON summaries and child `sub_run_*` runs),
+ * deduplicating by `runId` and avoiding duplicate standalone cards for internal
+ * `verifier` helper sub-runs that carry no explicit delegate payload.
  */
 export function extractDelegateCardsFromTraceEvents(
   events: RunTraceEvent[],
 ): ParsedDelegateResult[] {
+  const results: ParsedDelegateResult[] = [];
+  const seenRunIds = new Set<string>();
+
+  // Pass 1: extract canonical JSON DelegateToolPayload summaries recorded on root runs
+  // (e.g. `delegate_completed` / `delegate_result` / `tool_done` with delegate JSON).
+  for (const ev of events) {
+    if (ev.parentRunId) continue;
+    const evLower = ev.event.toLowerCase();
+    if (!evLower.includes("delegate") && !ev.summary.includes("{")) continue;
+    const extracted = extractDelegateCardsFromContent(
+      ev.summary,
+      `${ev.runId}-${ev.seq}`,
+    );
+    for (const card of extracted.cards) {
+      const dedupeKey = card.runId ?? card.id;
+      if (seenRunIds.has(dedupeKey)) continue;
+      seenRunIds.add(dedupeKey);
+      results.push({
+        ...card,
+        id: dedupeKey,
+      });
+    }
+  }
+
+  // Pass 2: inspect child sub-runs (`parentRunId !== null`)
   const byRun = new Map<string, RunTraceEvent[]>();
   for (const ev of events) {
     if (!ev.parentRunId) continue;
@@ -353,11 +389,11 @@ export function extractDelegateCardsFromTraceEvents(
     }
   }
 
-  const results: ParsedDelegateResult[] = [];
   for (const [runId, runEvents] of byRun.entries()) {
+    if (seenRunIds.has(runId)) continue;
     runEvents.sort((a, b) => a.seq - b.seq);
 
-    // Prefer an explicit JSON delegate payload inside any event summary
+    // Prefer an explicit JSON delegate payload inside any child event summary
     let foundJson: ParsedDelegateResult | null = null;
     for (let i = runEvents.length - 1; i >= 0; i -= 1) {
       const extracted = extractDelegateCardsFromContent(
@@ -379,18 +415,32 @@ export function extractDelegateCardsFromTraceEvents(
     }
 
     if (foundJson) {
+      seenRunIds.add(runId);
       results.push(foundJson);
       continue;
     }
 
-    // Fallback: synthesize a compact card only if events carry explicit delegate/evidence metadata
+    // Fallback: synthesize a compact card for child sub-runs emitting `sub_run_*` / `delegate*` / `ref_*`
     const last = runEvents[runEvents.length - 1];
-    const hasDelegateSignal = runEvents.some(
-      (ev) =>
-        ev.event.toLowerCase().includes("delegate") ||
-        ev.event.toLowerCase().includes("verifier") ||
-        /\bref_[a-zA-Z0-9_-]+\b/.test(ev.summary),
+    const normalizedRole = normalizeDelegateRole(
+      runEvents.find((e) => e.role)?.role ?? last.role,
+      false,
     );
+
+    // Do not fabricate a duplicate standalone delegate card for internal `verifier` helper sub-runs
+    // unless they explicitly emitted a structured DelegateToolPayload JSON above.
+    if (normalizedRole === "verifier") continue;
+
+    const hasDelegateSignal = runEvents.some((ev) => {
+      const evLower = ev.event.toLowerCase();
+      return (
+        SUB_RUN_SIGNAL_EVENTS.has(evLower) ||
+        evLower.startsWith("sub_run_") ||
+        evLower.startsWith("sub_tool_") ||
+        evLower.includes("delegate") ||
+        /\bref_[a-zA-Z0-9_-]+\b/.test(ev.summary)
+      );
+    });
     if (!hasDelegateSignal) continue;
 
     const evidenceIds = Array.from(
@@ -403,7 +453,14 @@ export function extractDelegateCardsFromTraceEvents(
     const hasError = runEvents.some(
       (ev) => Boolean(ev.errorCode) || ev.phase.toLowerCase() === "failed",
     );
-    const isCancelled = last.phase.toLowerCase() === "cancelled";
+    const isCancelled = runEvents.some(
+      (ev) =>
+        ev.phase.toLowerCase() === "cancelled" ||
+        ev.event.toLowerCase() === "sub_run_cancelled",
+    );
+    const isLoopLimit = runEvents.some(
+      (ev) => ev.event.toLowerCase() === "sub_run_loop_limit",
+    );
     const reworkCount = runEvents.reduce((acc, ev) => {
       const m = `${ev.event} ${ev.summary}`.match(/rework[\s_:=#-]*(\d+)/i);
       if (m) return Math.max(acc, Number.parseInt(m[1], 10));
@@ -417,13 +474,16 @@ export function extractDelegateCardsFromTraceEvents(
       ? "cancelled"
       : hasError
         ? "failed"
-        : evidenceIds.length > 0
-          ? "completed"
-          : "incomplete";
+        : isLoopLimit
+          ? "incomplete"
+          : evidenceIds.length > 0
+            ? "completed"
+            : "incomplete";
 
+    seenRunIds.add(runId);
     results.push({
       id: runId,
-      role: normalizeDelegateRole(last.role, false),
+      role: normalizedRole,
       status,
       conclusion: last.summary,
       evidence: evidenceIds.map((refId) => ({
@@ -443,7 +503,7 @@ export function extractDelegateCardsFromTraceEvents(
       verifierNote: null,
       runId,
       missingEvidenceDowngraded:
-        !hasError && !isCancelled && evidenceIds.length === 0,
+        !hasError && !isCancelled && !isLoopLimit && evidenceIds.length === 0,
     });
   }
 

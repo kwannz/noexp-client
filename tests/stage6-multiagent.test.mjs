@@ -384,6 +384,20 @@ test("[6.3] delegate parser strips untrusted_tool_output, handles camelCase/snak
   assert.equal(rustWire.verificationStatus, "reworked_passed");
   assert.equal(rustWire.verifierNote, "All criteria met on rework pass.");
 
+  // 2c. sub_run_id / subRunId alias compatibility
+  const subRunWire = parseDelegateResultObject(
+    {
+      status: "completed",
+      conclusion: "Completed with sub_run_id alias.",
+      evidence: ["ref_sub_77"],
+      role: "researcher",
+      sub_run_id: "run-sub-alias-77",
+    },
+    "msg-sub",
+  );
+  assert.ok(subRunWire);
+  assert.equal(subRunWire.runId, "run-sub-alias-77");
+
   // 3. Mixed markdown + fenced JSON delegate card preserves surrounding prose
   const mixed = `Here is the summary:\n\n\`\`\`json\n{"role":"operator","status":"completed","conclusion":"Service restarted cleanly.","evidence":["ref_ssh_1"]}\n\`\`\`\n\nAll set.`;
   const mixedRes = extractDelegateCardsFromContent(mixed, "msg-3");
@@ -392,31 +406,213 @@ test("[6.3] delegate parser strips untrusted_tool_output, handles camelCase/snak
   assert.match(mixedRes.remainingText, /Here is the summary:/);
   assert.match(mixedRes.remainingText, /All set\./);
 
-  // 4. Trace events fallback extracts delegate card with ref_ evidence IDs
+  // 4. Real Track 2 run_trace events: root-run delegate JSON (deduped with child),
+  // child sub_run_start/sub_tool_done/sub_run_done/sub_run_cancelled, and exclusion of internal verifier helper sub-runs
   const traceCards = extractDelegateCardsFromTraceEvents([
+    // Root-run delegate_completed JSON summary referencing run-sub-1
     {
-      runId: "run-child-9",
+      runId: "run-root-9",
+      parentRunId: null,
+      conversationId: "conv-9",
+      seq: 10,
+      ts: "2026-12-01T05:10:05Z",
+      phase: "completed",
+      turn: 1,
+      attempt: 1,
+      step: 2,
+      role: "assistant",
+      event: "delegate_completed",
+      errorCode: null,
+      summary: JSON.stringify({
+        status: "completed",
+        conclusion: "Canonical delegate result from root trace.",
+        evidence: ["ref_sub_9001"],
+        role: "builder",
+        sub_run_id: "run-sub-1",
+        rework_attempts: 1,
+        verified: true,
+      }),
+    },
+    // Same child run-sub-1 events (must dedupe against root JSON card above)
+    {
+      runId: "run-sub-1",
       parentRunId: "run-root-9",
       conversationId: "conv-9",
       seq: 1,
       ts: "2026-12-01T05:10:00Z",
+      phase: "executing",
+      turn: 1,
+      attempt: 1,
+      step: 0,
+      role: "builder",
+      event: "sub_run_start",
+      errorCode: null,
+      summary: "Sub-run started",
+    },
+    {
+      runId: "run-sub-1",
+      parentRunId: "run-root-9",
+      conversationId: "conv-9",
+      seq: 2,
+      ts: "2026-12-01T05:10:02Z",
+      phase: "completed",
+      turn: 1,
+      attempt: 1,
+      step: 1,
+      role: "builder",
+      event: "sub_run_done",
+      errorCode: null,
+      summary: "Sub-run done ref_sub_9001",
+    },
+    // Internal verifier helper sub-run (NO standalone JSON -> must NOT fabricate a duplicate card)
+    {
+      runId: "run-verify-internal",
+      parentRunId: "run-root-9",
+      conversationId: "conv-9",
+      seq: 1,
+      ts: "2026-12-01T05:10:03Z",
       phase: "completed",
       turn: 1,
       attempt: 1,
       step: 1,
       role: "verifier",
-      event: "verifier_passed",
+      event: "sub_run_done",
       errorCode: null,
-      summary: "Verified build output ref_build_9001",
+      summary: "Internal verifier check passed",
+    },
+    // Second child sub-run emitting Track 2 sub_run_start + sub_tool_done + sub_run_done (without root JSON)
+    {
+      runId: "run-sub-2",
+      parentRunId: "run-root-9",
+      conversationId: "conv-9",
+      seq: 1,
+      ts: "2026-12-01T05:10:06Z",
+      phase: "executing",
+      turn: 1,
+      attempt: 1,
+      step: 0,
+      role: "researcher",
+      event: "sub_run_start",
+      errorCode: null,
+      summary: "Research started",
+    },
+    {
+      runId: "run-sub-2",
+      parentRunId: "run-root-9",
+      conversationId: "conv-9",
+      seq: 2,
+      ts: "2026-12-01T05:10:07Z",
+      phase: "executing",
+      turn: 1,
+      attempt: 1,
+      step: 1,
+      role: "researcher",
+      event: "sub_tool_done",
+      errorCode: null,
+      summary: "Stored tool result ref_sub_doc_2",
+    },
+    {
+      runId: "run-sub-2",
+      parentRunId: "run-root-9",
+      conversationId: "conv-9",
+      seq: 3,
+      ts: "2026-12-01T05:10:08Z",
+      phase: "completed",
+      turn: 1,
+      attempt: 1,
+      step: 2,
+      role: "researcher",
+      event: "sub_run_done",
+      errorCode: null,
+      summary: "Summarized findings",
+    },
+    // Cancelled child sub-run emitting sub_run_cancelled
+    {
+      runId: "run-sub-3",
+      parentRunId: "run-root-9",
+      conversationId: "conv-9",
+      seq: 1,
+      ts: "2026-12-01T05:10:09Z",
+      phase: "cancelled",
+      turn: 1,
+      attempt: 1,
+      step: 1,
+      role: "operator",
+      event: "sub_run_cancelled",
+      errorCode: null,
+      summary: "Cancelled by parent",
     },
   ]);
-  assert.equal(traceCards.length, 1);
-  assert.equal(traceCards[0].role, "verifier");
-  assert.equal(traceCards[0].status, "completed");
-  assert.deepEqual(
-    traceCards[0].evidence.map((e) => e.refId),
-    ["ref_build_9001"],
+
+  assert.equal(
+    traceCards.length,
+    3,
+    "Should produce root-deduped run-sub-1, fallback run-sub-2, and cancelled run-sub-3 while excluding internal verifier helper",
   );
+  assert.equal(traceCards[0].runId, "run-sub-1");
+  assert.equal(traceCards[0].reworkCount, 1);
+  assert.equal(traceCards[0].verificationStatus, "reworked_passed");
+
+  assert.equal(traceCards[1].runId, "run-sub-2");
+  assert.equal(traceCards[1].role, "researcher");
+  assert.equal(traceCards[1].status, "completed");
+  assert.deepEqual(
+    traceCards[1].evidence.map((e) => e.refId),
+    ["ref_sub_doc_2"],
+  );
+
+  assert.equal(traceCards[2].runId, "run-sub-3");
+  assert.equal(traceCards[2].status, "cancelled");
+});
+
+test("[6.3][C-04] locating an off-screen message computes exact virtual scroll offset and pins highlightedMessageId", async () => {
+  const {
+    computeItemScrollOffset,
+    computeVirtualWindow,
+    DEFAULT_MESSAGE_GAP_PX,
+  } = await loadTsModule("src/features/chat/virtualList.ts", "virtualList.mjs");
+
+  const itemIds = Array.from({ length: 40 }, (_, i) => `msg-${i}`);
+  const estimatedHeights = Array.from({ length: 40 }, () => 120);
+  const measuredHeights = new Map([
+    ["msg-0", 150],
+    ["msg-1", 200],
+  ]);
+
+  // Offset of msg-2 = (150 + 24) + (200 + 24) = 398
+  const offset2 = computeItemScrollOffset({
+    itemIds,
+    estimatedHeights,
+    measuredHeights,
+    targetIndex: 2,
+    gapPx: DEFAULT_MESSAGE_GAP_PX,
+  });
+  assert.equal(offset2, 398);
+
+  // Pinning off-screen index 2 while scrolled to bottom forces msg-2 into visibleIndices
+  const win = computeVirtualWindow({
+    itemIds,
+    estimatedHeights,
+    measuredHeights,
+    scrollTop: 5000,
+    viewportHeight: 600,
+    stickyBottom: true,
+    pinnedIndex: 2,
+  });
+  assert.ok(
+    win.visibleIndices.includes(2),
+    "Pinned off-screen highlighted message must stay mounted in DOM for scrollIntoView",
+  );
+
+  const chatStreamSrc = await readFile(
+    path.join(rootDir, "src/features/chat/ChatStream.tsx"),
+    "utf8",
+  );
+  assert.match(chatStreamSrc, /openRetryMsgId \?\? highlightedMessageId/);
+  assert.match(chatStreamSrc, /computeItemScrollOffset\(/);
+  assert.match(chatStreamSrc, /requestAnimationFrame\(/);
+  assert.match(chatStreamSrc, /highlightTimerRef/);
+  assert.match(chatStreamSrc, /clearTimeout\(highlightTimerRef\.current\)/);
 });
 
 test("[6.3] 5 built-in roles, STAGE6_I18N trilingual parity, Rule 4 isolation, and 8/8 ENFORCED gates pass", async () => {

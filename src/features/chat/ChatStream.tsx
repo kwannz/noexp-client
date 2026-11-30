@@ -37,6 +37,7 @@ import {
   useChatStore,
 } from "@/features/chat/store";
 import {
+  computeItemScrollOffset,
   computeVirtualWindow,
   DEFAULT_MESSAGE_GAP_PX,
   DEFAULT_OVERSCAN_ITEMS,
@@ -130,6 +131,8 @@ export function ChatStream({
   const [highlightedMessageId, setHighlightedMessageId] = useState<
     string | null
   >(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const locateRafRef = useRef<number | null>(null);
   const [pendingStarter, setPendingStarter] = useState<{
     title: string;
     prompt: string;
@@ -277,22 +280,78 @@ export function ChatStream({
     [traceDelegateCards, inlineDelegateRunIds],
   );
 
-  const handleLocateMessage = useCallback((targetMessageId: string) => {
-    setAutoFollow(false);
-    setHighlightedMessageId(targetMessageId);
-    const container = scrollContainerRef.current;
-    if (container) {
-      const targetEl = container.querySelector<HTMLElement>(
-        `[data-message-id="${targetMessageId.replace(/"/g, '\\"')}"]`,
-      );
-      targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-    window.setTimeout(() => {
-      setHighlightedMessageId((curr) =>
-        curr === targetMessageId ? null : curr,
-      );
-    }, 2000);
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      if (locateRafRef.current !== null) {
+        window.cancelAnimationFrame(locateRafRef.current);
+      }
+    };
   }, []);
+
+  const itemIds = useMemo(() => activePath.map((m) => m.id), [activePath]);
+  const estimatedHeights = useMemo(
+    () => activePath.map((m) => estimateMessageHeight(m)),
+    [activePath],
+  );
+
+  const handleLocateMessage = useCallback(
+    (targetMessageId: string) => {
+      setAutoFollow(false);
+      setHighlightedMessageId(targetMessageId);
+
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      if (locateRafRef.current !== null) {
+        window.cancelAnimationFrame(locateRafRef.current);
+        locateRafRef.current = null;
+      }
+
+      const selector = `[data-message-id="${targetMessageId.replace(/"/g, '\\"')}"]`;
+      const container = scrollContainerRef.current;
+      if (container) {
+        const targetEl = container.querySelector<HTMLElement>(selector);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        } else {
+          const targetIdx = itemIds.indexOf(targetMessageId);
+          if (targetIdx >= 0) {
+            const offset = computeItemScrollOffset({
+              itemIds,
+              estimatedHeights,
+              measuredHeights: measuredHeightsRef.current,
+              targetIndex: targetIdx,
+              gapPx: DEFAULT_MESSAGE_GAP_PX,
+            });
+            container.scrollTop = offset;
+            setScrollTop(offset);
+            locateRafRef.current = window.requestAnimationFrame(() => {
+              locateRafRef.current = null;
+              const mountedEl =
+                scrollContainerRef.current?.querySelector<HTMLElement>(
+                  selector,
+                );
+              mountedEl?.scrollIntoView({
+                behavior: "smooth",
+                block: "center",
+              });
+            });
+          }
+        }
+      }
+
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedMessageId((curr) =>
+          curr === targetMessageId ? null : curr,
+        );
+      }, 2000);
+    },
+    [itemIds, estimatedHeights],
+  );
 
   // Listen for memory:remembered events to display "Remembered + 1-click Undo" banner (6.6)
   useEffect(() => {
@@ -359,16 +418,12 @@ export function ChatStream({
     return () => observer.disconnect();
   }, [activePath.length === 0]);
 
-  const itemIds = useMemo(() => activePath.map((m) => m.id), [activePath]);
-  const estimatedHeights = useMemo(
-    () => activePath.map((m) => estimateMessageHeight(m)),
-    [activePath],
-  );
   const pinnedIndex = useMemo(() => {
-    if (!openRetryMsgId) return null;
-    const idx = itemIds.indexOf(openRetryMsgId);
+    const pinnedMsgId = openRetryMsgId ?? highlightedMessageId;
+    if (!pinnedMsgId) return null;
+    const idx = itemIds.indexOf(pinnedMsgId);
     return idx >= 0 ? idx : null;
-  }, [itemIds, openRetryMsgId]);
+  }, [itemIds, openRetryMsgId, highlightedMessageId]);
 
   const virtualWindow = useMemo(
     () =>

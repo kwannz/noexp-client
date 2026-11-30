@@ -156,3 +156,33 @@ export function computeVirtualWindow({
     totalHeight,
   };
 }
+
+/**
+ * Computes the vertical scroll offset (px) to the top of `targetIndex`
+ * using the same measured/estimated height model as `computeVirtualWindow`.
+ */
+export function computeItemScrollOffset({
+  itemIds,
+  estimatedHeights,
+  measuredHeights,
+  targetIndex,
+  gapPx = DEFAULT_MESSAGE_GAP_PX,
+}: {
+  itemIds: ReadonlyArray<string>;
+  estimatedHeights: ReadonlyArray<number>;
+  measuredHeights: ReadonlyMap<string, number>;
+  targetIndex: number;
+  gapPx?: number;
+}): number {
+  const clamped = Math.max(0, Math.min(targetIndex, itemIds.length - 1));
+  let offset = 0;
+  for (let i = 0; i < clamped; i++) {
+    const measured = measuredHeights.get(itemIds[i]);
+    const rawH =
+      typeof measured === "number" && measured > 0
+        ? measured
+        : (estimatedHeights[i] ?? DEFAULT_MIN_MESSAGE_HEIGHT_PX);
+    offset += Math.max(40, rawH) + gapPx;
+  }
+  return offset;
+}
