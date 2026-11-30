@@ -193,13 +193,30 @@ fn split_keyword_value(line: &str) -> Option<(&str, &str)> {
     Some((key, rest.trim()))
 }
 
-fn resolve_include_targets(ssh_dir: &Path, raw_pattern: &str) -> Vec<PathBuf> {
-    let expanded = if let Some(rest) = raw_pattern.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-            PathBuf::from(home).join(rest)
-        } else {
-            ssh_dir.join(raw_pattern)
+/// Expands leading `~/` (Unix) or `~\` (Windows) against `home_dir` cleanly on all platforms.
+pub fn expand_tilde_include(raw_pattern: &str, home_dir: Option<&str>) -> Option<PathBuf> {
+    let rest = raw_pattern
+        .strip_prefix("~/")
+        .or_else(|| raw_pattern.strip_prefix("~\\"))?;
+    let home = home_dir?.trim();
+    if home.is_empty() {
+        return None;
+    }
+    let mut path = PathBuf::from(home);
+    for segment in rest.split(['/', '\\']) {
+        if !segment.is_empty() {
+            path.push(segment);
         }
+    }
+    Some(path)
+}
+
+fn resolve_include_targets(ssh_dir: &Path, raw_pattern: &str) -> Vec<PathBuf> {
+    let home = std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok());
+    let expanded = if let Some(tilde_path) = expand_tilde_include(raw_pattern, home.as_deref()) {
+        tilde_path
     } else {
         let p = PathBuf::from(raw_pattern);
         if p.is_absolute() {
@@ -238,4 +255,28 @@ fn resolve_include_targets(ssh_dir: &Path, raw_pattern: &str) -> Vec<PathBuf> {
     }
     matched.sort();
     matched
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_tilde_include_supports_unix_and_windows_separators() {
+        let unix = expand_tilde_include("~/.ssh/config.d/work.conf", Some("/Users/dev"))
+            .expect("expand unix tilde");
+        assert_eq!(unix, PathBuf::from("/Users/dev").join(".ssh").join("config.d").join("work.conf"));
+
+        let win = expand_tilde_include(r"~\.ssh\config.d\prod.conf", Some(r"C:\Users\dev"))
+            .expect("expand windows tilde");
+        assert_eq!(
+            win,
+            PathBuf::from(r"C:\Users\dev")
+                .join(".ssh")
+                .join("config.d")
+                .join("prod.conf")
+        );
+
+        assert_eq!(expand_tilde_include("/etc/ssh/ssh_config", Some("/Users/dev")), None);
+    }
 }

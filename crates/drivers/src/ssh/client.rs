@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use tokio::process::Command;
 use tokio::sync::watch;
 
+use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
 use kernel::{
     AppError, AppResult, ErrorClass, SshConfigAlias, SshDriver, SshHostConfig, SshHostState,
@@ -24,18 +25,27 @@ pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
 pub const SSH_CANCELLED_REMOTE_WARNING: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
 
-/// Returns a per-user isolated socket directory under `/tmp` (`/tmp/noexp-ssh-<hash8>`)
-/// so multi-user machines never collide while keeping full ControlPath well under 104 bytes.
+/// Returns a per-user isolated socket directory:
+/// - Unix: `/tmp/noexp-ssh-<hash8>` (keeps full ControlPath well under macOS 104-byte sun_path limit)
+/// - Windows: `<temp_dir>/noexp-ssh-<hash8>`
 pub fn default_ssh_socket_dir() -> PathBuf {
     let identity = std::env::var("USER")
         .ok()
         .or_else(|| std::env::var("LOGNAME").ok())
         .or_else(|| std::env::var("USERNAME").ok())
         .or_else(|| std::env::var("HOME").ok())
+        .or_else(|| std::env::var("USERPROFILE").ok())
         .unwrap_or_else(|| "local".to_string());
     let hash = fnv1a_64(identity.trim().as_bytes());
     let short_hex = format!("{hash:016x}");
-    PathBuf::from(format!("{DEFAULT_SSH_SOCKET_DIR}-{}", &short_hex[..8]))
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join(format!("noexp-ssh-{}", &short_hex[..8]))
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(format!("{DEFAULT_SSH_SOCKET_DIR}-{}", &short_hex[..8]))
+    }
 }
 
 /// Returns `true` on platforms where OpenSSH supports Unix domain socket ControlMaster multiplexing.
@@ -155,11 +165,7 @@ pub struct SystemSshExecutor {
 
 impl Default for SystemSshExecutor {
     fn default() -> Self {
-        let binary = if cfg!(windows) {
-            "ssh.exe".to_string()
-        } else {
-            "/usr/bin/ssh".to_string()
-        };
+        let binary = resolve_ssh_binary("ssh");
         let socket_dir = default_ssh_socket_dir();
         Self::new(binary, 8, socket_dir, default_ssh_config_path())
     }

@@ -350,15 +350,41 @@ impl SecretBackend for KeyringSecretStore {
     }
 }
 
+/// Strips Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`) so
+/// `fs::canonicalize` paths hash identically across platforms and first/second launches.
+pub fn normalize_path_for_account_hash(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(unc_rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc_rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    trimmed.to_string()
+}
+
 fn derive_account_name(data_dir: &Path) -> String {
     let default_dir = InstanceLock::default_data_dir();
     if data_dir == default_dir {
         return DEFAULT_KEYRING_ACCOUNT.to_string();
     }
-    let normalized = fs::canonicalize(data_dir)
+    // Create the directory before canonicalize so first-launch (dir missing) and second-launch
+    // (dir present) resolve to the exact same canonical path and never drift keychain account IDs.
+    if !data_dir.exists() {
+        if let Err(err) = fs::create_dir_all(data_dir) {
+            tracing::debug!(
+                code = "STO-015",
+                dir = %data_dir.display(),
+                error = %err,
+                "Best-effort data_dir creation before keychain account canonicalization failed"
+            );
+        }
+    }
+    let canonical = fs::canonicalize(data_dir)
         .unwrap_or_else(|_| data_dir.to_path_buf())
         .to_string_lossy()
         .to_string();
+    let normalized = normalize_path_for_account_hash(&canonical);
     let hash = fnv1a_64(normalized.as_bytes());
     format!("{DEFAULT_KEYRING_ACCOUNT}:{hash:016x}")
 }
@@ -370,4 +396,39 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn keychain_account_hash_is_stable_across_first_launch_and_strips_windows_verbatim_prefix() {
+        let root = tempdir().expect("tempdir");
+        let fresh_dir = root.path().join("first-launch-nested").join("workspace");
+        assert!(!fresh_dir.exists());
+
+        // First call (before dir existed) creates dir and derives canonical hash.
+        let first_account = derive_account_name(&fresh_dir);
+        assert!(fresh_dir.exists());
+
+        // Second call (after dir already exists) must produce the exact same account ID.
+        let second_account = derive_account_name(&fresh_dir);
+        assert_eq!(first_account, second_account);
+
+        // Windows verbatim `\\?\` prefix stripping keeps hash identical to standard path.
+        assert_eq!(
+            normalize_path_for_account_hash(r"\\?\C:\Users\Alice\noexp"),
+            r"C:\Users\Alice\noexp"
+        );
+        assert_eq!(
+            normalize_path_for_account_hash(r"\\?\UNC\fileserver\share\noexp"),
+            r"\\fileserver\share\noexp"
+        );
+        assert_eq!(
+            fnv1a_64(normalize_path_for_account_hash(r"\\?\C:\Users\Alice\noexp").as_bytes()),
+            fnv1a_64(r"C:\Users\Alice\noexp".as_bytes())
+        );
+    }
 }

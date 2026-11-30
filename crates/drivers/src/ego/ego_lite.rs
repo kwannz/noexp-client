@@ -141,6 +141,82 @@ impl Drop for EgoCleanupGuard {
     }
 }
 
+/// Builds ordered platform-aware candidate paths for `ego-browser` (macOS, Linux, Windows).
+pub fn candidate_ego_binary_paths(
+    is_windows: bool,
+    home: Option<&std::ffi::OsStr>,
+    local_app_data: Option<&std::ffi::OsStr>,
+    path_var: Option<&std::ffi::OsStr>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let bin_names: &[&str] = if is_windows {
+        &["ego-browser.exe", "ego-browser.cmd", "ego-browser"]
+    } else {
+        &["ego-browser"]
+    };
+
+    if let Some(h) = home.filter(|v| !v.is_empty()) {
+        let base = PathBuf::from(h).join(".local").join("bin");
+        for name in bin_names {
+            candidates.push(base.join(name));
+        }
+    }
+
+    if is_windows {
+        if let Some(lad) = local_app_data.filter(|v| !v.is_empty()) {
+            let base = PathBuf::from(lad);
+            for sub in ["ego-browser", "Programs/ego-browser"] {
+                let dir = base.join(sub);
+                for name in bin_names {
+                    candidates.push(dir.join(name));
+                }
+            }
+        }
+    }
+
+    if let Some(pv) = path_var {
+        for dir in std::env::split_paths(pv) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            for name in bin_names {
+                candidates.push(dir.join(name));
+            }
+        }
+    }
+
+    if !is_windows {
+        candidates.push(PathBuf::from("/opt/homebrew/bin/ego-browser"));
+        candidates.push(PathBuf::from("/usr/local/bin/ego-browser"));
+    }
+
+    candidates
+}
+
+#[cfg(test)]
+mod cross_platform_tests {
+    use std::ffi::OsStr;
+    use super::candidate_ego_binary_paths;
+
+    #[test]
+    fn ego_binary_candidates_include_windows_userprofile_localappdata_exe_and_cmd() {
+        let win_paths = candidate_ego_binary_paths(
+            true,
+            Some(OsStr::new(r"C:\Users\Alice")),
+            Some(OsStr::new(r"C:\Users\Alice\AppData\Local")),
+            Some(OsStr::new("/mock-tools-dir")),
+        );
+        let rendered: Vec<String> = win_paths
+            .iter()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert!(rendered.iter().any(|p| p.ends_with(".local/bin/ego-browser.exe")));
+        assert!(rendered.iter().any(|p| p.ends_with(".local/bin/ego-browser.cmd")));
+        assert!(rendered.iter().any(|p| p.contains("AppData/Local") && p.ends_with("ego-browser.exe")));
+        assert!(rendered.iter().any(|p| p.ends_with("/mock-tools-dir/ego-browser.exe")));
+    }
+}
+
 fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError> {
     if let Some(explicit) = &config.binary_path {
         if explicit.is_file() {
@@ -159,34 +235,23 @@ fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError
         }
     }
 
-    if let Some(home) = std::env::var_os("HOME") {
-        let local_bin = PathBuf::from(home).join(".local/bin/ego-browser");
-        if local_bin.is_file() {
-            return Ok(local_bin);
-        }
-    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let local_app_data = std::env::var_os("LOCALAPPDATA");
+    let path_var = std::env::var_os("PATH");
 
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join("ego-browser");
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-
-    for fallback in [
-        "/opt/homebrew/bin/ego-browser",
-        "/usr/local/bin/ego-browser",
-    ] {
-        let candidate = PathBuf::from(fallback);
+    for candidate in candidate_ego_binary_paths(
+        cfg!(windows),
+        home.as_deref(),
+        local_app_data.as_deref(),
+        path_var.as_deref(),
+    ) {
         if candidate.is_file() {
             return Ok(candidate);
         }
     }
 
     Err(AppError::Browser(
-        "ego-browser binary not found (checked EGO_BROWSER_BIN, ~/.local/bin/ego-browser, PATH, /opt/homebrew/bin, and /usr/local/bin)"
+        "ego-browser binary not found (checked EGO_BROWSER_BIN, HOME/USERPROFILE/.local/bin, LOCALAPPDATA, PATH, /opt/homebrew/bin, and /usr/local/bin)"
             .to_string(),
     ))
 }

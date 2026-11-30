@@ -11,7 +11,7 @@ pub use plugin_host::{
     sha256_file, sha256_hex, stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
     McpStdioPluginHost, DEFAULT_PLUGIN_RPC_TIMEOUT_MS, MAX_PLUGIN_TOOL_DESCRIPTION_CHARS,
 };
-pub use ssh::{SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
+pub use ssh::{resolve_ssh_binary, SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
 
 #[cfg(any(test, feature = "test-mocks"))]
 pub use ego::tests::mock::MockBrowserDriver;

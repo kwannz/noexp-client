@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::validate_ssh_alias;
 use kernel::{AppError, AppResult, ErrorClass};
 
@@ -42,17 +43,9 @@ pub fn default_known_hosts_path() -> Option<PathBuf> {
 
 /// Scans an SSH host's public key and computes its SHA256 fingerprint without modifying `known_hosts`.
 pub async fn scan_host_key(host: &str, port: u16) -> AppResult<ScannedHostKey> {
-    let keyscan_bin = if cfg!(windows) {
-        "ssh-keyscan.exe"
-    } else {
-        "/usr/bin/ssh-keyscan"
-    };
-    let keygen_bin = if cfg!(windows) {
-        "ssh-keygen.exe"
-    } else {
-        "/usr/bin/ssh-keygen"
-    };
-    scan_host_key_with_binaries(keyscan_bin, keygen_bin, host, port, Duration::from_secs(8)).await
+    let keyscan_bin = resolve_ssh_binary("ssh-keyscan");
+    let keygen_bin = resolve_ssh_binary("ssh-keygen");
+    scan_host_key_with_binaries(&keyscan_bin, &keygen_bin, host, port, Duration::from_secs(8)).await
 }
 
 /// Testable host key scanner accepting explicit `ssh-keyscan` and `ssh-keygen` binary paths.

@@ -59,6 +59,25 @@ fn sha256_matches_nist_fips_180_4_vectors_and_sanitizes_tool_descriptions() {
     assert!(!safe.contains("<system>"));
     assert!(!safe.contains("</system>"));
     assert!(safe.chars().count() <= MAX_PLUGIN_TOOL_DESCRIPTION_CHARS);
+
+    let win_env = super::host::baseline_env_keys_for_platform(true);
+    for required in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "COMSPEC",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "APPDATA",
+        "LOCALAPPDATA",
+    ] {
+        assert!(
+            win_env.contains(&required),
+            "Windows env_clear baseline must include {required}"
+        );
+    }
 }
 
 /// Covers all 4 Stage 7 §6.9 acceptance criteria end-to-end against the real Node MCP demo plugin:

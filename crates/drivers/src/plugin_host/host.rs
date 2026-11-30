@@ -201,9 +201,31 @@ impl RunningPlugin {
     }
 }
 
+/// Returns baseline environment variable names preserved after `env_clear()` per platform.
+/// Windows requires `PATHEXT`, `TEMP`, `TMP`, `APPDATA`, and `LOCALAPPDATA` alongside
+/// `PATH`, `HOME`, `USERPROFILE`, `SYSTEMROOT`, and `COMSPEC` so Node/Python/CLI plugins start cleanly.
+pub const fn baseline_env_keys_for_platform(is_windows: bool) -> &'static [&'static str] {
+    if is_windows {
+        &[
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "SYSTEMROOT",
+            "COMSPEC",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ]
+    } else {
+        &["PATH", "HOME"]
+    }
+}
+
 /// Builds the strictly allowlisted environment map for a plugin child process (Section 6.9 #3).
-/// Always starts from `env_clear()`, forwarding only baseline `PATH`/`HOME` (plus required
-/// Windows system vars) and the exact variable names declared in `manifest.env_allowlist`.
+/// Always starts from `env_clear()`, forwarding only baseline OS vars and the exact variable
+/// names declared in `manifest.env_allowlist`.
 pub fn build_plugin_env(
     manifest: &PluginManifest,
     env_overrides: &HashMap<String, String>,
@@ -211,10 +233,7 @@ pub fn build_plugin_env(
     let mut allowed_keys: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    #[cfg(windows)]
-    let baseline: &[&str] = &["PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "COMSPEC"];
-    #[cfg(not(windows))]
-    let baseline: &[&str] = &["PATH", "HOME"];
+    let baseline = baseline_env_keys_for_platform(cfg!(windows));
 
     for key in baseline {
         let owned = (*key).to_string();
