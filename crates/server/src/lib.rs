@@ -6,8 +6,12 @@ pub mod routes_monitor;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use app::{init_logging, AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
+use app::{
+    init_logging, AppContext, InstanceLock, SchedulerHandle, DEFAULT_DB_FILE_NAME,
+    DEFAULT_SCHEDULER_POLL_SECS,
+};
 use kernel::{AppError, AppResult};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -95,6 +99,7 @@ pub struct StartedServer {
     access_code: String,
     shutdown_tx: watch::Sender<bool>,
     join_handle: Option<JoinHandle<AppResult<()>>>,
+    scheduler: Option<SchedulerHandle>,
     _instance_lock: Option<InstanceLock>,
 }
 
@@ -132,6 +137,9 @@ impl StartedServer {
 
     pub async fn shutdown(mut self) -> AppResult<()> {
         self.shutdown_tx.send_replace(true);
+        if let Some(scheduler) = self.scheduler.take() {
+            scheduler.shutdown().await;
+        }
         let outcome = match self.join_handle.take() {
             Some(handle) => handle
                 .await
@@ -196,6 +204,7 @@ pub async fn start_server_with_context(
     let access_code = auth.access_code().to_string();
     let policy = HostOriginPolicy::for_loopback_port(actual_addr.port());
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let scheduler = ctx.start_scheduler(Duration::from_secs(DEFAULT_SCHEDULER_POLL_SECS));
     let state = ServerState {
         ctx,
         auth,
@@ -223,6 +232,7 @@ pub async fn start_server_with_context(
         access_code,
         shutdown_tx,
         join_handle: Some(join_handle),
+        scheduler: Some(scheduler),
         _instance_lock: instance_lock,
     })
 }

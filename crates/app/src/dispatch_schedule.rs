@@ -89,8 +89,23 @@ impl AppContext {
 
     pub fn save_schedule_job(&self, mut job: ScheduleJob) -> AppResult<ScheduleJob> {
         let computed_next = compute_next_run_at(&job.trigger, Utc::now())?;
+        let trigger_changed = if !job.id.trim().is_empty() {
+            self.store
+                .get_schedule_job(job.id.trim())
+                .map(|existing| existing.trigger != job.trigger)
+                .unwrap_or(false)
+        } else {
+            false
+        };
         if job.enabled {
-            if job.next_run_at.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            if trigger_changed
+                || job
+                    .next_run_at
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+            {
                 job.next_run_at = computed_next;
             }
         } else {

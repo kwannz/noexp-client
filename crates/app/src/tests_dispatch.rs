@@ -835,8 +835,8 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .expect("list roles");
         let roles: Vec<kernel::AgentRoleInfo> =
             serde_json::from_value(roles_val).expect("parse roles");
-        assert_eq!(roles.len(), 6);
-        assert_eq!(roles.iter().filter(|r| r.is_builtin).count(), 5);
+        assert_eq!(roles.len(), 9);
+        assert_eq!(roles.iter().filter(|r| r.is_builtin).count(), 8);
 
         // 4. Telemetry defaults to Off & configurable endpoint + preview
         let tel_val = ctx

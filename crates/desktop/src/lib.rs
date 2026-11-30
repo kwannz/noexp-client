@@ -4,7 +4,9 @@ pub mod preview;
 
 use tauri::Manager;
 
-use app::{init_logging, AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
+use app::{
+    init_logging, AppContext, InstanceLock, DEFAULT_DB_FILE_NAME, DEFAULT_SCHEDULER_POLL_SECS,
+};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -28,7 +30,11 @@ pub fn run() {
             let db_path = data_dir.join(DEFAULT_DB_FILE_NAME);
             let ctx = AppContext::open(db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            let scheduler = tauri::async_runtime::handle().block_on(async {
+                ctx.start_scheduler(std::time::Duration::from_secs(DEFAULT_SCHEDULER_POLL_SECS))
+            });
             app_handle.manage(instance_lock);
+            app_handle.manage(scheduler);
             app_handle.manage(ctx);
             Ok(())
         })

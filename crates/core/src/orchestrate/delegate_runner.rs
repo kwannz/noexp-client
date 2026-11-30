@@ -242,7 +242,13 @@ impl DefaultDelegateExecutor {
         let (parsed, custom_role) = self.parse_with_custom_role(&req.raw_arguments)?;
         let task = parsed.task;
         let role = parsed.role;
-        let criteria = parsed.acceptance_criteria;
+        let criteria = parsed.acceptance_criteria.or_else(|| {
+            if custom_role.is_none() {
+                role.default_acceptance_criteria().map(ToString::to_string)
+            } else {
+                None
+            }
+        });
 
         let parent_trace = RunTraceRecorder::with_parent_and_role(
             self.sub_runner.store.as_ref(),

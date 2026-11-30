@@ -8,14 +8,15 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use chrono::{DateTime, Utc};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
+use core::orchestrate::cron::compute_next_trigger_rfc3339;
 use core::prompt::skill_and_role::compose_skill_and_role_prompt;
 use kernel::{
-    AppError, AppResult, ErrorClass, EventSink, HarnessEvent, HarnessPhase, RunTraceEvent,
-    ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
+    AppResult, ErrorClass, EventSink, HarnessEvent, HarnessPhase, RunTraceEvent, ScheduleJob,
+    ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
 };
 
 use crate::wiring::AppContext;
@@ -24,60 +25,12 @@ pub const DEFAULT_SCHEDULER_POLL_SECS: u64 = 15;
 const SCHEDULE_RUN_TIMEOUT_SECS: u64 = 300;
 const MAX_TRANSIENT_JOB_RETRIES: u32 = 1;
 
-/// Validates a `ScheduleTrigger` and computes the next RFC3339 fire timestamp.
-///
-/// Note: Phase 2B replaces the provisional Cron arm with
-/// `core::orchestrate::cron::compute_next_trigger` once Track 1 merges (zero duplication).
+/// Single source of truth for `ScheduleTrigger` validation & next RFC3339 fire time (Rule 5).
 pub fn compute_next_run_at(
     trigger: &ScheduleTrigger,
     now: DateTime<Utc>,
 ) -> AppResult<Option<String>> {
-    match trigger {
-        ScheduleTrigger::Interval { secs } => {
-            if *secs == 0 {
-                return Err(AppError::coded(
-                    "APP-400",
-                    ErrorClass::UserFixable,
-                    "Schedule interval secs must be at least 1",
-                ));
-            }
-            let next = now + ChronoDuration::seconds(i64::from(*secs));
-            Ok(Some(next.to_rfc3339()))
-        }
-        ScheduleTrigger::Once { run_at } => {
-            let trimmed = run_at.trim();
-            let parsed = DateTime::parse_from_rfc3339(trimmed).map_err(|err| {
-                AppError::coded(
-                    "APP-400",
-                    ErrorClass::UserFixable,
-                    format!("Invalid RFC3339 timestamp for Once trigger '{trimmed}': {err}"),
-                )
-            })?;
-            let utc = parsed.with_timezone(&Utc);
-            if utc > now {
-                Ok(Some(utc.to_rfc3339()))
-            } else {
-                Ok(None)
-            }
-        }
-        ScheduleTrigger::Cron { expr } => {
-            let fields: Vec<&str> = expr.split_whitespace().collect();
-            if fields.len() != 5 {
-                return Err(AppError::coded(
-                    "APP-400",
-                    ErrorClass::UserFixable,
-                    format!(
-                        "Cron expression must have 5 space-separated fields, got {}: '{}'",
-                        fields.len(),
-                        expr.trim()
-                    ),
-                ));
-            }
-            // Provisional minute boundary for 2A; replaced by full 5-field cron evaluator in 2B.
-            let next = now + ChronoDuration::seconds(60);
-            Ok(Some(next.to_rfc3339()))
-        }
-    }
+    compute_next_trigger_rfc3339(trigger, now.timestamp())
 }
 
 fn is_job_due(job: &ScheduleJob, now: DateTime<Utc>) -> bool {
