@@ -29,6 +29,7 @@ import {
   resolvePostDeleteAction,
   useSidebarStore,
 } from "@/features/sidebar/store";
+import { shouldReuseEmptyConversation } from "@/features/chat/store";
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
@@ -180,6 +181,10 @@ export function useWorkspaceActions({
 
   const handleNewChat = useCallback(
     async (presetId: string | null = null) => {
+      if (shouldReuseEmptyConversation(treeView, presetId)) {
+        focusComposer();
+        return;
+      }
       try {
         const preset = presets.find((p) => p.id === presetId) ?? null;
         const presetModelAvailable =
@@ -223,6 +228,7 @@ export function useWorkspaceActions({
       setEnableBrowser,
       setSelectedPresetId,
       showToast,
+      treeView,
     ],
   );
 

@@ -474,3 +474,43 @@ test("[U-02] retry action provides 1-click same-model retry alongside model-swit
     "Model switcher chevron must be a distinct secondary button",
   );
 });
+
+test("[U-07] handleNewChat reuses an already-empty active conversation with matching preset", async () => {
+  const { shouldReuseEmptyConversation } = await loadTsModule(
+    "src/features/chat/store.ts",
+    "chatStoreU07.mjs",
+  );
+
+  const emptyTree = {
+    conversation: { id: "c1", presetId: null },
+    activePath: [],
+    nodes: {},
+  };
+  const nonEmptyTree = {
+    conversation: { id: "c2", presetId: null },
+    activePath: [{ id: "m1" }],
+    nodes: { m1: { id: "m1" } },
+  };
+  const presetTree = {
+    conversation: { id: "c3", presetId: "coder" },
+    activePath: [],
+    nodes: {},
+  };
+
+  // Already on an empty default chat -> reuse instead of creating a duplicate
+  assert.equal(shouldReuseEmptyConversation(emptyTree, null), true);
+  // Switching to a specific preset -> create/start fresh with that preset
+  assert.equal(shouldReuseEmptyConversation(emptyTree, "coder"), false);
+  // Already on empty chat with same preset -> reuse
+  assert.equal(shouldReuseEmptyConversation(presetTree, "coder"), true);
+  // Active chat has messages -> must create a new chat
+  assert.equal(shouldReuseEmptyConversation(nonEmptyTree, null), false);
+  // No active chat -> must create
+  assert.equal(shouldReuseEmptyConversation(null, null), false);
+
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  assert.match(actionsSrc, /shouldReuseEmptyConversation\s*\(/);
+});
