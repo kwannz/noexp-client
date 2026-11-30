@@ -25,7 +25,10 @@ import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
-import { resolvePostDeleteAction } from "@/features/sidebar/store";
+import {
+  resolvePostDeleteAction,
+  useSidebarStore,
+} from "@/features/sidebar/store";
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
@@ -300,32 +303,90 @@ export function useWorkspaceActions({
   };
 
   const handleDeleteConversation = async (id: string) => {
-    try {
-      await ipc.deleteConversation(id);
-      const remaining = await refreshConversations(searchQuery);
-      const remainingUnfiltered =
-        activeConvId === id && remaining.length === 0 && searchQuery.trim()
-          ? await ipc.listConversations(null)
-          : undefined;
-      const action = resolvePostDeleteAction({
-        deletedId: id,
-        activeConvId,
-        searchQuery,
-        remainingInCurrentView: remaining,
-        remainingUnfiltered,
-      });
-      if (action.type === "select") {
-        await loadConversationTree(action.conversationId);
-      } else if (action.type === "clear-active") {
+    const store = useSidebarStore.getState();
+    const title =
+      store.titleHints[id] ??
+      (treeView?.conversation.id === id ? treeView.conversation.title : null) ??
+      "Conversation";
+    const wasActive = activeConvId === id;
+    const queryAtDelete = searchQuery;
+
+    // Optimistically hide deleted conversation during the undo window
+    let remainingSnapshot: Conversation[] = [];
+    setConversations((prev) => {
+      remainingSnapshot = prev.filter((c) => c.id !== id);
+      return remainingSnapshot;
+    });
+
+    if (wasActive) {
+      if (remainingSnapshot.length > 0) {
+        await loadConversationTree(remainingSnapshot[0].id);
+      } else if (queryAtDelete.trim()) {
+        try {
+          const all = (await ipc.listConversations(null)).filter(
+            (c) => c.id !== id,
+          );
+          const action = resolvePostDeleteAction({
+            deletedId: id,
+            activeConvId,
+            searchQuery: queryAtDelete,
+            remainingInCurrentView: [],
+            remainingUnfiltered: all,
+          });
+          if (action.type === "select") {
+            await loadConversationTree(action.conversationId);
+          } else {
+            setActiveConvId(null);
+            setTreeView(null);
+            setArtifact(null);
+          }
+        } catch (err) {
+          showToast(extractErrorMessage(err), "error");
+        }
+      } else {
         setActiveConvId(null);
         setTreeView(null);
         setArtifact(null);
-      } else if (action.type === "create-new") {
-        await handleNewChat(null);
       }
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error");
     }
+
+    store.stageDelete({
+      id,
+      title,
+      wasActive,
+      onRestore: async () => {
+        await refreshConversations(queryAtDelete);
+        if (wasActive) {
+          await loadConversationTree(id);
+        }
+        showToast("Conversation restored");
+      },
+      onCommit: async () => {
+        try {
+          await ipc.deleteConversation(id);
+          const remaining = await refreshConversations(queryAtDelete);
+          if (wasActive) {
+            const remainingUnfiltered =
+              remaining.length === 0 && queryAtDelete.trim()
+                ? await ipc.listConversations(null)
+                : undefined;
+            const action = resolvePostDeleteAction({
+              deletedId: id,
+              activeConvId: id,
+              searchQuery: queryAtDelete,
+              remainingInCurrentView: remaining,
+              remainingUnfiltered,
+            });
+            if (action.type === "create-new") {
+              await handleNewChat(null);
+            }
+          }
+        } catch (err) {
+          showToast(extractErrorMessage(err), "error");
+          await refreshConversations(queryAtDelete);
+        }
+      },
+    });
   };
 
   const handleRenameConversation = async (id: string, title: string) => {

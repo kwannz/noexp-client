@@ -238,3 +238,80 @@ test("[D-06] deleting last search match does not create a spurious new conversat
   );
   assert.match(actionsSrc, /resolvePostDeleteAction\s*\(/);
 });
+
+test("[D-05] conversation deletion is staged with an undo window before committing IPC delete", async () => {
+  const { useSidebarStore } = await loadTsModule(
+    "src/features/sidebar/store.ts",
+    "sidebarStoreD05.mjs",
+  );
+
+  let committedIds = [];
+  let restoredIds = [];
+
+  // 1. Stage delete and Undo before timer fires -> IPC commit MUST NOT run, restore MUST run
+  useSidebarStore.getState().stageDelete({
+    id: "conv-undo",
+    title: "Important Thread",
+    wasActive: true,
+    delayMs: 5000,
+    onCommit: async () => {
+      committedIds.push("conv-undo");
+    },
+    onRestore: async () => {
+      restoredIds.push("conv-undo");
+    },
+  });
+
+  assert.equal(useSidebarStore.getState().pendingDelete?.id, "conv-undo");
+  assert.equal(committedIds.length, 0);
+
+  const undone = await useSidebarStore.getState().undoDelete();
+  assert.equal(undone, true);
+  assert.equal(useSidebarStore.getState().pendingDelete, null);
+  assert.deepEqual(committedIds, []);
+  assert.deepEqual(restoredIds, ["conv-undo"]);
+
+  // 2. Stage delete A, then immediately stage delete B -> A commits immediately, B stays undoable
+  useSidebarStore.getState().stageDelete({
+    id: "conv-a",
+    title: "Thread A",
+    wasActive: false,
+    delayMs: 5000,
+    onCommit: async () => {
+      committedIds.push("conv-a");
+    },
+    onRestore: async () => {
+      restoredIds.push("conv-a");
+    },
+  });
+  useSidebarStore.getState().stageDelete({
+    id: "conv-b",
+    title: "Thread B",
+    wasActive: false,
+    delayMs: 30,
+    onCommit: async () => {
+      committedIds.push("conv-b");
+    },
+    onRestore: async () => {
+      restoredIds.push("conv-b");
+    },
+  });
+
+  // Wait briefly for conv-b's 30ms timer to expire
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(committedIds, ["conv-a", "conv-b"]);
+  assert.equal(useSidebarStore.getState().pendingDelete, null);
+
+  // Verify Sidebar renders undo banner and useWorkspaceActions stages delete
+  const sidebarSrc = await readFile(
+    path.join(rootDir, "src/features/sidebar/Sidebar.tsx"),
+    "utf8",
+  );
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  assert.match(sidebarSrc, /useSidebarStore/);
+  assert.match(sidebarSrc, /undoDelete/);
+  assert.match(actionsSrc, /stageDelete/);
+});

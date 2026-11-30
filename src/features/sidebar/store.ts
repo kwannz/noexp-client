@@ -1,3 +1,7 @@
+import { create } from "zustand";
+
+export const UNDO_DELETE_DELAY_MS = 5000;
+
 export type PostDeleteAction =
   | { type: "keep-active" }
   | { type: "select"; conversationId: string }
@@ -36,3 +40,109 @@ export function resolvePostDeleteAction(params: {
   }
   return { type: "create-new" };
 }
+
+export interface PendingDeleteInfo {
+  id: string;
+  title: string;
+  wasActive: boolean;
+}
+
+export interface StageDeleteOptions {
+  id: string;
+  title: string;
+  wasActive: boolean;
+  delayMs?: number;
+  onCommit: () => Promise<void> | void;
+  onRestore: () => Promise<void> | void;
+}
+
+interface ActivePendingDelete {
+  info: PendingDeleteInfo;
+  timerId: ReturnType<typeof setTimeout> | null;
+  onCommit: () => Promise<void> | void;
+  onRestore: () => Promise<void> | void;
+}
+
+interface SidebarStoreState {
+  pendingDelete: PendingDeleteInfo | null;
+  titleHints: Record<string, string>;
+  rememberTitle: (id: string, title: string) => void;
+  stageDelete: (options: StageDeleteOptions) => void;
+  undoDelete: () => Promise<boolean>;
+  commitPendingDelete: () => Promise<boolean>;
+}
+
+let activePending: ActivePendingDelete | null = null;
+
+function clearActiveTimer(): void {
+  if (activePending?.timerId !== null && activePending?.timerId !== undefined) {
+    clearTimeout(activePending.timerId);
+    activePending.timerId = null;
+  }
+}
+
+export const useSidebarStore = create<SidebarStoreState>((set, get) => ({
+  pendingDelete: null,
+  titleHints: {},
+
+  rememberTitle: (id, title) => {
+    set((state) => ({
+      titleHints: { ...state.titleHints, [id]: title },
+    }));
+  },
+
+  stageDelete: (options) => {
+    // If another conversation is already waiting for delayed delete, commit it immediately.
+    if (activePending && activePending.info.id !== options.id) {
+      const previous = activePending;
+      clearActiveTimer();
+      activePending = null;
+      Promise.resolve(previous.onCommit()).catch((err) => {
+        console.warn("[sidebar] failed to commit prior pending delete:", err);
+      });
+    } else if (activePending && activePending.info.id === options.id) {
+      clearActiveTimer();
+      activePending = null;
+    }
+
+    const delayMs = options.delayMs ?? UNDO_DELETE_DELAY_MS;
+    const info: PendingDeleteInfo = {
+      id: options.id,
+      title: options.title,
+      wasActive: options.wasActive,
+    };
+
+    const timerId = setTimeout(() => {
+      void get().commitPendingDelete();
+    }, delayMs);
+
+    activePending = {
+      info,
+      timerId,
+      onCommit: options.onCommit,
+      onRestore: options.onRestore,
+    };
+
+    set({ pendingDelete: info });
+  },
+
+  undoDelete: async () => {
+    if (!activePending) return false;
+    const current = activePending;
+    clearActiveTimer();
+    activePending = null;
+    set({ pendingDelete: null });
+    await current.onRestore();
+    return true;
+  },
+
+  commitPendingDelete: async () => {
+    if (!activePending) return false;
+    const current = activePending;
+    clearActiveTimer();
+    activePending = null;
+    set({ pendingDelete: null });
+    await current.onCommit();
+    return true;
+  },
+}));

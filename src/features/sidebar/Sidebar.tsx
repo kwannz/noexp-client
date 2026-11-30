@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -25,6 +26,7 @@ import { isImeComposing } from "@/ui/ime";
 import { formatShortcut } from "@/ui/platform";
 import { cn } from "@/ui/utils";
 import { createRenameGuard } from "@/features/sidebar/renameGuard";
+import { useSidebarStore } from "@/features/sidebar/store";
 
 interface SidebarProps {
   open: boolean;
@@ -81,6 +83,13 @@ export function Sidebar({
   onClearPreset,
 }: SidebarProps) {
   const { t } = useI18n();
+  const pendingDelete = useSidebarStore((s) => s.pendingDelete);
+  const rememberTitle = useSidebarStore((s) => s.rememberTitle);
+  const undoDelete = useSidebarStore((s) => s.undoDelete);
+  const commitPendingDelete = useSidebarStore((s) => s.commitPendingDelete);
+  const visibleConversations = pendingDelete
+    ? conversations.filter((c) => c.id !== pendingDelete.id)
+    : conversations;
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -185,18 +194,18 @@ export function Sidebar({
             {t("sidebar.threads")}
           </span>
           <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-            {conversations.length}
+            {visibleConversations.length}
           </span>
         </div>
 
-        {conversations.length === 0 ? (
+        {visibleConversations.length === 0 ? (
           <div className="px-3 py-8 text-center text-[12px] text-ink-muted">
             {searchQuery.trim()
               ? t("sidebar.noMatchingThreads")
               : t("sidebar.noThreadsYet")}
           </div>
         ) : (
-          conversations.map((conv) => {
+          visibleConversations.map((conv) => {
             const isActive = conv.id === activeConversationId;
             const isConfirming = confirmDeleteId === conv.id;
             const isEditing = editingId === conv.id;
@@ -278,6 +287,7 @@ export function Sidebar({
                         type="button"
                         onClick={() => {
                           setConfirmDeleteId(null);
+                          rememberTitle(conv.id, conv.title);
                           onDeleteConversation(conv.id);
                         }}
                         title={t("sidebar.confirmDelete")}
@@ -335,6 +345,37 @@ export function Sidebar({
           })
         )}
       </div>
+
+      {/* Undoable Pending Conversation Delete Banner (D-05) */}
+      {pendingDelete && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mx-2 mb-2 px-2.5 py-2 rounded-xl bg-elevated border border-accent-warm/40 flex items-center justify-between gap-2 text-[11.5px] shadow-sm animate-surface-enter"
+        >
+          <span className="text-ink-primary truncate min-w-0">
+            Deleted &ldquo;{pendingDelete.title}&rdquo;
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => void undoDelete()}
+              className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void commitPendingDelete()}
+              aria-label="Dismiss undo delete"
+              className="p-1 rounded text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Bottom 2x2 Skills / Scenario Presets */}
       <div className="p-3 border-t border-hairline bg-surface">
