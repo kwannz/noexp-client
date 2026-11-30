@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use chrono::Utc;
 use kernel::{
-    AppError, EventSink, HarnessDeltaPayload, HarnessErrorPayload, HarnessEvent,
-    HarnessPhase, HarnessPhasePayload, RunTraceEvent, Store,
+    AppError, EventSink, HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessErrorPayload,
+    HarnessEvent, HarnessPhase, HarnessPhasePayload, RunTraceEvent, Store,
 };
 
 use crate::run::runner::PreparedRun;
@@ -189,6 +189,21 @@ pub(crate) fn emit_error(
         message: message.to_string(),
         retry_attempt,
         terminal,
+    }));
+}
+
+pub(crate) fn emit_attempt_reset(
+    sink: &dyn EventSink,
+    prepared: &PreparedRun,
+    turn: u32,
+    attempt: u32,
+) {
+    sink.emit(HarnessEvent::AttemptReset(HarnessAttemptResetPayload {
+        run_id: prepared.run_id.clone(),
+        conversation_id: prepared.conversation_id.clone(),
+        message_id: prepared.assistant_message_id.clone(),
+        turn,
+        attempt,
     }));
 }
 

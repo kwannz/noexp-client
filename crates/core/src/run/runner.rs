@@ -20,18 +20,20 @@ use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
     ReasoningTimer, RunIdentity, RunTraceRecorder, TerminalTrackingSink,
 };
+use crate::run::limits::{
+    DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES,
+    SPAWN_START_DEFER_MS,
+};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
     build_claude_tools, build_initial_claude_messages, build_initial_openai_messages,
     build_openai_tools, compute_token_usage, derive_conversation_title, is_browser_tool_enabled,
     slice_history_before_assistant,
 };
-use crate::run::streaming::MAX_SELF_HEAL_RETRIES;
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::SshManager;
 
 const AUTO_COMPACT_UTILIZATION_THRESHOLD: f64 = 75.0;
-const SPAWN_START_DEFER_MS: u64 = 15;
 
 #[derive(Debug, Clone)]
 pub struct PreparedRun {
@@ -79,6 +81,8 @@ pub struct HarnessRunner {
     pub(crate) approvals: Arc<ApprovalGate>,
     pub(crate) ssh: Arc<SshManager>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    pub(crate) retry_base_backoff: Duration,
+    pub(crate) max_run_duration: Duration,
 }
 
 impl HarnessRunner {
@@ -96,7 +100,19 @@ impl HarnessRunner {
             approvals,
             ssh,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
+            retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
+            max_run_duration: DEFAULT_RUN_MAX_DURATION,
         }
+    }
+
+    pub fn with_retry_base_backoff(mut self, base: Duration) -> Self {
+        self.retry_base_backoff = base;
+        self
+    }
+
+    pub fn with_max_run_duration(mut self, max_duration: Duration) -> Self {
+        self.max_run_duration = max_duration;
+        self
     }
 
     pub fn model_client(&self) -> &Arc<dyn ModelClient> {

@@ -49,8 +49,14 @@ pub fn process_openai_sse_line(
         return Ok(Some(true));
     }
 
-    let value: Value = serde_json::from_str(payload)
-        .map_err(|e| AppError::Gateway(format!("Invalid OpenAI SSE JSON chunk: {e}")))?;
+    let value: Value = serde_json::from_str(payload).map_err(|e| {
+        AppError::bug(
+            "NET-020",
+            format!("Invalid OpenAI SSE JSON chunk: {e}"),
+            file!(),
+            line!(),
+        )
+    })?;
 
     if let Some(err_msg) = value
         .pointer("/error/message")
@@ -130,8 +136,14 @@ pub fn process_claude_sse_line(
         return Ok(None);
     }
 
-    let value: Value = serde_json::from_str(payload)
-        .map_err(|e| AppError::Gateway(format!("Invalid Claude SSE JSON chunk: {e}")))?;
+    let value: Value = serde_json::from_str(payload).map_err(|e| {
+        AppError::bug(
+            "NET-021",
+            format!("Invalid Claude SSE JSON chunk: {e}"),
+            file!(),
+            line!(),
+        )
+    })?;
 
     let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
     match event_type {

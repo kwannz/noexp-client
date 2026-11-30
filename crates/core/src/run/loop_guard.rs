@@ -1,19 +1,24 @@
 use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use kernel::{AppError, AppResult};
 
-pub const DEFAULT_LOOP_MAX_STEPS: u32 = 8;
-pub const DEFAULT_LOOP_MAX_REPEAT_SIGNATURE: usize = 2;
+pub use crate::run::limits::{
+    DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, DEFAULT_LOOP_MAX_STEPS, DEFAULT_RUN_MAX_DURATION,
+};
 
 /// Deterministic circuit breaker preventing runaway agentic tool loops.
-/// Triggers `AppError::LoopBroken` when total tool steps exceed `max_steps` or when
-/// identical `(tool_name, normalized_args)` calls exceed `max_repeat_signature`.
+/// Triggers `AppError::LoopBroken` when total tool steps exceed `max_steps`,
+/// identical `(tool_name, normalized_args)` calls exceed `max_repeat_signature`,
+/// or wall-clock run duration exceeds `max_duration`.
 #[derive(Debug, Clone)]
 pub struct LoopGuard {
     pub max_steps: u32,
     pub max_repeat_signature: usize,
+    pub max_duration: Duration,
+    pub started_at: Instant,
     pub step: u32,
     pub repeat_counts: HashMap<String, usize>,
 }
@@ -26,15 +31,36 @@ impl Default for LoopGuard {
 
 impl LoopGuard {
     pub fn new(max_steps: u32, max_repeat_signature: usize) -> Self {
+        Self::with_duration(max_steps, max_repeat_signature, DEFAULT_RUN_MAX_DURATION)
+    }
+
+    pub fn with_duration(
+        max_steps: u32,
+        max_repeat_signature: usize,
+        max_duration: Duration,
+    ) -> Self {
         Self {
             max_steps: max_steps.max(1),
             max_repeat_signature: max_repeat_signature.max(1),
+            max_duration,
+            started_at: Instant::now(),
             step: 0,
             repeat_counts: HashMap::new(),
         }
     }
 
+    pub fn check_duration(&self) -> AppResult<()> {
+        if self.started_at.elapsed() > self.max_duration {
+            return Err(AppError::LoopBroken(format!(
+                "Agentic run exceeded maximum duration ({}s)",
+                self.max_duration.as_secs().max(1)
+            )));
+        }
+        Ok(())
+    }
+
     pub fn record_step(&mut self, tool_name: &str, raw_args: &str) -> AppResult<()> {
+        self.check_duration()?;
         self.step = self.step.saturating_add(1);
         if self.step > self.max_steps {
             return Err(AppError::LoopBroken(format!(

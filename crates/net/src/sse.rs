@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -22,6 +22,132 @@ use crate::protocol::{
 use crate::think_tags::{ParsedChunk, ThinkStreamParser};
 
 const MAX_NON_SSE_BODY_BYTES: usize = 65_536;
+pub const DEFAULT_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const MAX_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(180);
+pub const DEFAULT_CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+const MAX_RETRY_AFTER_SECS: u64 = 120;
+
+/// Classifies errors raised while parsing an SSE line (R-05).
+/// Deterministic JSON/protocol corruption (`AppError::Bug`) and non-transient in-stream
+/// gateway errors (invalid model, quota, auth, bad request) are NEVER retried.
+pub fn is_protocol_error_retryable(err: &AppError) -> bool {
+    match err {
+        AppError::Bug { .. } | AppError::InvalidInput(_) | AppError::Cancelled(_) => false,
+        AppError::Gateway(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            lower.contains("rate_limit")
+                || lower.contains("rate limit")
+                || lower.contains("too many requests")
+                || lower.contains("overloaded")
+                || lower.contains("temporarily unavailable")
+                || lower.contains("server_error")
+                || lower.contains("internal_error")
+                || lower.contains("timeout")
+                || lower.contains("502")
+                || lower.contains("503")
+                || lower.contains("504")
+        }
+        _ => false,
+    }
+}
+
+/// Parses an HTTP `Retry-After` header value as either delta-seconds (`"5"`, `"0.25"`)
+/// or an IMF-fixdate HTTP-date (`"Wed, 21 Oct 2026 07:28:00 GMT"`).
+pub fn parse_retry_after_header(raw: &str) -> Option<Duration> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(secs) = trimmed.parse::<u64>() {
+        return Some(Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS)));
+    }
+    if let Ok(secs_f) = trimmed.parse::<f64>() {
+        if secs_f.is_finite() && secs_f >= 0.0 {
+            let clamped = secs_f.min(MAX_RETRY_AFTER_SECS as f64);
+            return Some(Duration::from_millis((clamped * 1000.0).round() as u64));
+        }
+    }
+    parse_http_date_delta(trimmed)
+}
+
+fn parse_http_date_delta(raw: &str) -> Option<Duration> {
+    // IMF-fixdate: "Sun, 06 Nov 1994 08:49:37 GMT"
+    let after_comma = raw.split_once(',').map(|(_, rest)| rest.trim()).unwrap_or(raw);
+    let parts: Vec<&str> = after_comma.split_whitespace().collect();
+    if parts.len() < 5 || !parts[4].eq_ignore_ascii_case("GMT") {
+        return None;
+    }
+    let day: i64 = parts[0].parse().ok()?;
+    let month: i64 = match parts[1] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts[2].parse().ok()?;
+    let hms: Vec<&str> = parts[3].split(':').collect();
+    if hms.len() != 3 {
+        return None;
+    }
+    let hour: i64 = hms[0].parse().ok()?;
+    let min: i64 = hms[1].parse().ok()?;
+    let sec: i64 = hms[2].parse().ok()?;
+    if !(1..=31).contains(&day) || !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+        return None;
+    }
+    let target_secs = civil_to_unix_secs(year, month, day, hour, min, sec)?;
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    let delta = target_secs.saturating_sub(now_secs).max(0) as u64;
+    Some(Duration::from_secs(delta.min(MAX_RETRY_AFTER_SECS)))
+}
+
+fn civil_to_unix_secs(year: i64, month: i64, day: i64, hour: i64, min: i64, sec: i64) -> Option<i64> {
+    if year < 1970 {
+        return None;
+    }
+    // Howard Hinnant's days-from-civil algorithm.
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m_adj = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m_adj + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3_600 + min * 60 + sec)
+}
+
+/// Scales the first-byte timeout smoothly for large prompts (e.g. 200k-1M tokens),
+/// while keeping small test timeout overrides untouched.
+pub fn effective_first_byte_timeout(base: Duration, payload_bytes: usize) -> Duration {
+    if base < Duration::from_secs(10) {
+        return base;
+    }
+    // ~32 KB (~8k tokens) adds +1s, capped at MAX_FIRST_BYTE_TIMEOUT (180s).
+    let extra_secs = (payload_bytes / 32_768) as u64;
+    base.saturating_add(Duration::from_secs(extra_secs))
+        .min(MAX_FIRST_BYTE_TIMEOUT)
+}
+
+fn format_retry_after_tag(retry_after: Duration) -> String {
+    let ms = retry_after.as_millis();
+    if ms > 0 && ms % 1000 == 0 {
+        format!(" (retry-after: {}s)", ms / 1000)
+    } else {
+        format!(" (retry-after: {ms}ms)")
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StreamProtocol {
@@ -199,6 +325,8 @@ fn handle_non_sse_json_body(
 #[derive(Clone)]
 pub struct HttpModelClient {
     client: reqwest::Client,
+    first_byte_timeout: Duration,
+    chunk_idle_timeout: Duration,
 }
 
 impl Default for HttpModelClient {
@@ -207,13 +335,45 @@ impl Default for HttpModelClient {
             .connect_timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { client }
+        Self {
+            client,
+            first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
+            chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
+        }
     }
 }
 
 impl HttpModelClient {
     pub fn new(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
+            chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
+        }
+    }
+
+    pub fn with_timeouts(
+        client: reqwest::Client,
+        first_byte_timeout: Duration,
+        chunk_idle_timeout: Duration,
+    ) -> Self {
+        Self {
+            client,
+            first_byte_timeout,
+            chunk_idle_timeout,
+        }
+    }
+
+    pub fn with_default_client_timeouts(
+        first_byte_timeout: Duration,
+        chunk_idle_timeout: Duration,
+    ) -> Self {
+        let base = Self::default();
+        Self {
+            client: base.client,
+            first_byte_timeout,
+            chunk_idle_timeout,
+        }
     }
 
     pub fn client(&self) -> &reqwest::Client {
@@ -224,6 +384,7 @@ impl HttpModelClient {
         &self,
         protocol: StreamProtocol,
         response: reqwest::Response,
+        first_byte_deadline: Instant,
         cancel_rx: &mut watch::Receiver<bool>,
         on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
     ) -> Result<StreamAttemptOutput, StreamAttemptError> {
@@ -237,28 +398,64 @@ impl HttpModelClient {
         let mut cancelled = false;
         let mut saw_done = false;
         let mut saw_sse_data = false;
+        let mut received_any_chunk = false;
         let mut non_sse_body = String::new();
 
         loop {
-            let next_item = tokio::select! {
-                biased;
-                changed = cancel_rx.changed() => {
-                    if changed.is_ok() && *cancel_rx.borrow() {
-                        cancelled = true;
-                        break;
-                    }
-                    if changed.is_err() {
-                        match byte_stream.next().await {
-                            Some(item) => Some(item),
-                            None => None,
+            let wait_limit = if received_any_chunk {
+                self.chunk_idle_timeout
+            } else {
+                first_byte_deadline.saturating_duration_since(Instant::now())
+            };
+            let timeout_kind = if received_any_chunk {
+                "stream idle"
+            } else {
+                "first-byte"
+            };
+            let sleep_fut = tokio::time::sleep(wait_limit);
+            tokio::pin!(sleep_fut);
+
+            let next_item = loop {
+                tokio::select! {
+                    biased;
+                    changed = cancel_rx.changed() => {
+                        if changed.is_ok() && *cancel_rx.borrow() {
+                            cancelled = true;
+                            break Ok(None);
                         }
-                    } else {
-                        continue;
+                        if changed.is_err() {
+                            match tokio::time::timeout(wait_limit, byte_stream.next()).await {
+                                Ok(item) => break Ok(item),
+                                Err(_) => break Err(timeout_kind),
+                            }
+                        }
                     }
+                    () = &mut sleep_fut => {
+                        break Err(timeout_kind);
+                    }
+                    chunk = byte_stream.next() => break Ok(chunk),
                 }
-                chunk = byte_stream.next() => chunk,
             };
 
+            let next_item = match next_item {
+                Ok(item) => item,
+                Err(kind) => {
+                    return Err(StreamAttemptError {
+                        error: AppError::Gateway(format!(
+                            "{} gateway {kind} timeout after {}ms",
+                            protocol.label(),
+                            wait_limit.as_millis()
+                        )),
+                        retryable: true,
+                        partial_content: content_buf,
+                        partial_reasoning: reasoning_buf,
+                    });
+                }
+            };
+
+            if cancelled {
+                break;
+            }
             let Some(chunk_res) = next_item else {
                 break;
             };
@@ -271,6 +468,9 @@ impl HttpModelClient {
                 partial_content: content_buf.clone(),
                 partial_reasoning: reasoning_buf.clone(),
             })?;
+            if !bytes.is_empty() {
+                received_any_chunk = true;
+            }
             byte_buf.extend_from_slice(&bytes);
 
             while let Some(newline_pos) = byte_buf.iter().position(|&b| b == b'\n') {
@@ -288,11 +488,14 @@ impl HttpModelClient {
                     &mut reported_usage,
                     on_parsed,
                 )
-                .map_err(|err| StreamAttemptError {
-                    error: err,
-                    retryable: true,
-                    partial_content: content_buf.clone(),
-                    partial_reasoning: reasoning_buf.clone(),
+                .map_err(|err| {
+                    let retryable = is_protocol_error_retryable(&err);
+                    StreamAttemptError {
+                        error: err,
+                        retryable,
+                        partial_content: content_buf.clone(),
+                        partial_reasoning: reasoning_buf.clone(),
+                    }
                 })? {
                     if done {
                         saw_done = true;
@@ -319,11 +522,14 @@ impl HttpModelClient {
                 &mut reported_usage,
                 on_parsed,
             )
-            .map_err(|err| StreamAttemptError {
-                error: err,
-                retryable: true,
-                partial_content: content_buf.clone(),
-                partial_reasoning: reasoning_buf.clone(),
+            .map_err(|err| {
+                let retryable = is_protocol_error_retryable(&err);
+                StreamAttemptError {
+                    error: err,
+                    retryable,
+                    partial_content: content_buf.clone(),
+                    partial_reasoning: reasoning_buf.clone(),
+                }
             })? {
                 if done {
                     saw_done = true;
@@ -385,6 +591,10 @@ impl HttpModelClient {
                 obj.insert("tools".to_string(), Value::Array(req.openai_tools.to_vec()));
             }
         }
+        let payload_bytes = serde_json::to_vec(&body).map(|v| v.len()).unwrap_or(0);
+        let first_byte_timeout =
+            effective_first_byte_timeout(self.first_byte_timeout, payload_bytes);
+        let first_byte_deadline = Instant::now() + first_byte_timeout;
 
         let response = match self
             .send_gateway_request(
@@ -393,6 +603,7 @@ impl HttpModelClient {
                     .bearer_auth(req.config.api_key.trim())
                     .header("Accept", "text/event-stream")
                     .json(&body),
+                first_byte_timeout,
                 cancel_rx,
             )
             .await
@@ -408,6 +619,7 @@ impl HttpModelClient {
                         .bearer_auth(req.config.api_key.trim())
                         .header("Accept", "text/event-stream")
                         .json(&body),
+                    first_byte_timeout,
                     cancel_rx,
                 )
                 .await?
@@ -425,8 +637,14 @@ impl HttpModelClient {
             });
         };
 
-        self.read_sse_or_json_stream(StreamProtocol::OpenAi, response, cancel_rx, on_parsed)
-            .await
+        self.read_sse_or_json_stream(
+            StreamProtocol::OpenAi,
+            response,
+            first_byte_deadline,
+            cancel_rx,
+            on_parsed,
+        )
+        .await
     }
 
     async fn stream_claude(
@@ -456,6 +674,10 @@ impl HttpModelClient {
                 obj.insert("tools".to_string(), Value::Array(req.claude_tools.to_vec()));
             }
         }
+        let payload_bytes = serde_json::to_vec(&body).map(|v| v.len()).unwrap_or(0);
+        let first_byte_timeout =
+            effective_first_byte_timeout(self.first_byte_timeout, payload_bytes);
+        let first_byte_deadline = Instant::now() + first_byte_timeout;
 
         let response = self
             .send_gateway_request(
@@ -465,6 +687,7 @@ impl HttpModelClient {
                     .header("anthropic-version", ANTHROPIC_VERSION)
                     .header("Accept", "text/event-stream")
                     .json(&body),
+                first_byte_timeout,
                 cancel_rx,
             )
             .await?;
@@ -479,13 +702,20 @@ impl HttpModelClient {
             });
         };
 
-        self.read_sse_or_json_stream(StreamProtocol::Claude, response, cancel_rx, on_parsed)
-            .await
+        self.read_sse_or_json_stream(
+            StreamProtocol::Claude,
+            response,
+            first_byte_deadline,
+            cancel_rx,
+            on_parsed,
+        )
+        .await
     }
 
     async fn send_gateway_request(
         &self,
         req: reqwest::RequestBuilder,
+        first_byte_timeout: Duration,
         cancel_rx: &mut watch::Receiver<bool>,
     ) -> Result<Option<reqwest::Response>, StreamAttemptError> {
         if *cancel_rx.borrow() {
@@ -493,6 +723,8 @@ impl HttpModelClient {
         }
         let send_fut = req.send();
         tokio::pin!(send_fut);
+        let sleep_fut = tokio::time::sleep(first_byte_timeout);
+        tokio::pin!(sleep_fut);
 
         let send_result = loop {
             tokio::select! {
@@ -502,10 +734,29 @@ impl HttpModelClient {
                         return Ok(None);
                     }
                     if changed.is_err() {
-                        break send_fut.await;
+                        match tokio::time::timeout(first_byte_timeout, &mut send_fut).await {
+                            Ok(res) => break Ok(res),
+                            Err(_) => break Err(()),
+                        }
                     }
                 }
-                res = &mut send_fut => break res,
+                () = &mut sleep_fut => break Err(()),
+                res = &mut send_fut => break Ok(res),
+            }
+        };
+
+        let send_result = match send_result {
+            Ok(res) => res,
+            Err(()) => {
+                return Err(StreamAttemptError {
+                    error: AppError::Gateway(format!(
+                        "Gateway first-byte timeout after {}ms",
+                        first_byte_timeout.as_millis()
+                    )),
+                    retryable: true,
+                    partial_content: String::new(),
+                    partial_reasoning: String::new(),
+                });
             }
         };
 
@@ -519,6 +770,11 @@ impl HttpModelClient {
         let status = response.status();
         if !status.is_success() {
             let status_code = status.as_u16();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_retry_after_header);
             let body_text = match response.text().await {
                 Ok(text) => text,
                 Err(err) => {
@@ -532,11 +788,15 @@ impl HttpModelClient {
                 }
             };
             let retryable = matches!(status_code, 408 | 429 | 500..=599);
+            let retry_tag = match retry_after {
+                Some(duration) => format_retry_after_tag(duration),
+                None => String::new(),
+            };
             let snippet: String = body_text.trim().chars().take(240).collect();
             let detail = if snippet.is_empty() {
-                format!("Gateway returned HTTP {status_code}")
+                format!("Gateway returned HTTP {status_code}{retry_tag}")
             } else {
-                format!("Gateway returned HTTP {status_code}: {snippet}")
+                format!("Gateway returned HTTP {status_code}{retry_tag}: {snippet}")
             };
             return Err(StreamAttemptError {
                 error: AppError::Gateway(detail),

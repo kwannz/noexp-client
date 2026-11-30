@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::Value;
 use tracing::Instrument;
@@ -10,11 +10,16 @@ use kernel::{
 };
 
 use crate::run::events::{
-    emit_delta_pair, emit_error, emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder,
+    emit_attempt_reset, emit_delta_pair, emit_error, emit_phase, log_app_error, ReasoningTimer,
+    RunTraceRecorder,
+};
+use crate::run::limits::{
+    compute_retry_backoff, extract_retry_after_duration, runtime_jitter_seed,
+    DEFAULT_RETRY_MAX_BACKOFF,
 };
 use crate::run::runner::{HarnessRunner, PreparedRun};
 
-pub const MAX_SELF_HEAL_RETRIES: u32 = 3;
+pub use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 
 impl HarnessRunner {
     #[allow(clippy::too_many_arguments)]
@@ -164,15 +169,18 @@ impl HarnessRunner {
 
                     if attempt_err.retryable && attempt < max_retries {
                         let next_attempt = attempt + 1;
-                        let heal_summary = format!(
-                            "Transient gateway error ({}); retrying {next_attempt}/{max_retries}",
-                            attempt_err.error
+                        let retry_after = extract_retry_after_duration(&attempt_err.error);
+                        let backoff = compute_retry_backoff(
+                            next_attempt,
+                            retry_after,
+                            self.retry_base_backoff,
+                            DEFAULT_RETRY_MAX_BACKOFF,
+                            runtime_jitter_seed(&prepared.run_id, turn, next_attempt),
                         );
-                        emit_phase(
-                            sink,
-                            prepared,
-                            HarnessPhase::SelfHealing,
-                            Some(heal_summary.clone()),
+                        let heal_summary = format!(
+                            "Transient gateway error ({}); retrying {next_attempt}/{max_retries} in {}ms",
+                            attempt_err.error,
+                            backoff.as_millis()
                         );
                         trace.record(
                             HarnessPhase::SelfHealing,
@@ -181,7 +189,14 @@ impl HarnessRunner {
                             0,
                             "attempt_retry",
                             Some(&err_code),
-                            heal_summary,
+                            heal_summary.clone(),
+                        );
+                        emit_attempt_reset(sink, prepared, turn, next_attempt);
+                        emit_phase(
+                            sink,
+                            prepared,
+                            HarnessPhase::SelfHealing,
+                            Some(heal_summary),
                         );
                         emit_error(
                             sink,
@@ -191,7 +206,6 @@ impl HarnessRunner {
                             false,
                         );
 
-                        let backoff = Duration::from_millis(50 * u64::from(next_attempt));
                         tokio::select! {
                             biased;
                             _ = prepared.cancel_rx.changed() => {
