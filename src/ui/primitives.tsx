@@ -331,19 +331,93 @@ function useAnimatedMount(open: boolean, exitMs: number) {
   return { mounted, visible };
 }
 
+// --- Focus Trap & Restore Hook (U-12: accessible Dialog & Drawer focus management) ---
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function useFocusTrap(
+  open: boolean,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  onClose: () => void,
+) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const prevFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const raf = requestAnimationFrame(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      if (container.contains(document.activeElement)) return;
+      const first = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      (first ?? container).focus({ preventScroll: true });
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const nodes = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (nodes.length === 0) {
+        e.preventDefault();
+        container.focus({ preventScroll: true });
+        return;
+      }
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !container.contains(active)) {
+          e.preventDefault();
+          last.focus({ preventScroll: true });
+        }
+      } else if (!active || active === last || !container.contains(active)) {
+        e.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("keydown", onKeyDown, true);
+      if (prevFocused && typeof prevFocused.focus === "function") {
+        prevFocused.focus({ preventScroll: true });
+      }
+    };
+  }, [open, containerRef]);
+}
+
 // --- Dialog / Modal (z-[60], above TopNav) ---
 export function Dialog({
   open,
   onClose,
   children,
   className,
+  ariaLabel,
 }: {
   open: boolean;
   onClose: () => void;
   children: React.ReactNode;
   className?: string;
+  ariaLabel?: string;
 }) {
   const { mounted, visible } = useAnimatedMount(open, 200);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(open, dialogRef, onClose);
 
   if (!mounted) return null;
 
@@ -358,10 +432,13 @@ export function Dialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
+        aria-label={ariaLabel}
         className={cn(
-          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-[220ms] ease-spring",
+          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-[220ms] ease-spring focus:outline-none",
           visible
             ? "opacity-100 translate-y-0 scale-100"
             : "opacity-0 translate-y-1.5 scale-[0.97]",
@@ -392,6 +469,8 @@ export function Drawer({
 }) {
   const { t } = useI18n();
   const { mounted, visible } = useAnimatedMount(open, 240);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(open, drawerRef, onClose);
 
   if (!mounted) return null;
 
@@ -406,11 +485,13 @@ export function Drawer({
       }}
     >
       <div
+        ref={drawerRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[240ms] ease-spring",
+          "flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[240ms] ease-spring focus:outline-none",
           visible ? "translate-x-0" : "translate-x-full",
           widthClass,
         )}
