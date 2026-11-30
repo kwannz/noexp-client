@@ -46,6 +46,26 @@ test("S-01: preview panel never opens model HTML in a same-origin tab and keeps 
     !sandboxTokens.includes("allow-popups"),
     "Preview iframe sandbox must never include allow-popups",
   );
+  assert.deepEqual(
+    sandboxTokens,
+    ["allow-scripts"],
+    "Preview iframe sandbox must be restricted to allow-scripts only",
+  );
+  assert.doesNotMatch(
+    source,
+    /\bsrcDoc=/,
+    "Preview iframe must load the isolated sandbox host URL instead of about:srcdoc",
+  );
+  assert.match(
+    source,
+    /getPreviewSandboxUrl/,
+    "Preview iframe must resolve its isolated sandbox host via getPreviewSandboxUrl()",
+  );
+  assert.match(
+    source,
+    /noexp-preview-render/,
+    "Preview pane must deliver compiled HTML via noexp-preview-render postMessage",
+  );
 });
 
 test("S-02: Tauri config defines a strict non-null CSP without unsafe script execution", () => {

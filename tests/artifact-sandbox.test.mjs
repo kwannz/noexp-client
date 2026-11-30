@@ -311,3 +311,14 @@ test("[A-08] frontend removes duplicate model catalog and heuristic spec synthes
   assert.equal(custom.provider, "claude");
   assert.deepEqual(custom.tags, ["Custom"]);
 });
+
+test("LiveStudioPane builds noexp-preview-render postMessage payload for isolated sandbox host", async () => {
+  const pane = await buildAndImport(
+    "src/components/workspace/LiveStudioPane.tsx",
+    "LiveStudioPane.mjs",
+  );
+  assert.deepEqual(pane.createPreviewRenderMessage("<h1>Hi</h1>"), {
+    type: "noexp-preview-render",
+    html: "<h1>Hi</h1>",
+  });
+});

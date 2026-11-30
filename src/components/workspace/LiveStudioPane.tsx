@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -14,6 +14,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { getPreviewSandboxUrl } from "@/core/transport";
 import type { ResolvedTheme } from "@/lib/theme";
 import { buildArtifactSrcDoc } from "@/lib/markdown";
 import { cn, copyToClipboard } from "@/lib/utils";
@@ -23,6 +24,10 @@ import {
   SegmentedControl,
   Tooltip,
 } from "@/components/ui/primitives";
+
+export function createPreviewRenderMessage(html: string) {
+  return { type: "noexp-preview-render" as const, html };
+}
 
 interface SandboxConsoleEntry {
   id: number;
@@ -69,12 +74,17 @@ export function LiveStudioPane({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const initialThemeRef = useRef<ResolvedTheme>(resolvedTheme);
   initialThemeRef.current = resolvedTheme;
+  const sandboxReadyRef = useRef(false);
+  const lastDeliveredKeyRef = useRef("");
+  const sandboxUrl = useMemo(() => getPreviewSandboxUrl(), []);
 
   // Reset to live preview + clear runtime console whenever artifact changes (including to null)
   useEffect(() => {
     setPreviewMode("preview");
     setConsoleLogs([]);
     setConsoleOpen(false);
+    sandboxReadyRef.current = false;
+    lastDeliveredKeyRef.current = "";
   }, [artifact?.id, reloadNonce]);
 
   const errorCount = consoleLogs.filter((l) => l.level === "error").length;
@@ -83,7 +93,7 @@ export function LiveStudioPane({
     onErrorCountChange(errorCount);
   }, [errorCount, onErrorCountChange]);
 
-  // Build srcDoc ONLY when artifact changes — NEVER rebuild on theme toggle!
+  // Build standalone HTML document ONLY when artifact changes — NEVER rebuild on theme toggle!
   // Theme updates are synced live via postMessage so WebGL/Three.js contexts stay alive.
   const artifactSrcDoc = useMemo(
     () =>
@@ -98,14 +108,41 @@ export function LiveStudioPane({
     [artifact?.id, artifact?.code, artifact?.language],
   );
 
+  const latestDocRef = useRef(artifactSrcDoc);
+  latestDocRef.current = artifactSrcDoc;
+
+  const deliverArtifactToSandbox = useCallback(
+    (force = false) => {
+      const html = latestDocRef.current;
+      const win = iframeRef.current?.contentWindow;
+      if (!win || !html) return;
+      const renderKey = `${artifact?.id ?? ""}:${reloadNonce}:${html}`;
+      if (!force && lastDeliveredKeyRef.current === renderKey) return;
+      lastDeliveredKeyRef.current = renderKey;
+      try {
+        win.postMessage(createPreviewRenderMessage(html), "*");
+      } catch (err) {
+        console.error("[noexp/preview] failed to deliver HTML to sandbox:", err);
+      }
+    },
+    [artifact?.id, reloadNonce],
+  );
+
+  // Deliver updated HTML whenever artifact source changes on an already-loaded sandbox host
+  useEffect(() => {
+    if (sandboxReadyRef.current && artifactSrcDoc) {
+      deliverArtifactToSandbox();
+    }
+  }, [artifactSrcDoc, deliverArtifactToSandbox]);
+
   // Sync theme live to the mounted iframe without destroying WebGL/JS state
   useEffect(() => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     try {
       win.postMessage({ type: "prism:theme", theme: resolvedTheme }, "*");
-    } catch {
-      // ignore cross-origin postMessage errors
+    } catch (err) {
+      console.error("[noexp/preview] failed to sync theme to sandbox:", err);
     }
   }, [resolvedTheme]);
 
@@ -118,8 +155,8 @@ export function LiveStudioPane({
           { type: "prism:resize" },
           "*",
         );
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error("[noexp/preview] failed to notify sandbox resize:", err);
       }
     };
     const raf = requestAnimationFrame(notifyResize);
@@ -138,17 +175,29 @@ export function LiveStudioPane({
     artifact?.id,
   ]);
 
-  // Listen for runtime console messages & ready pings from the sandboxed iframe
+  // Listen for sandbox host ready handshake, runtime console messages, and inner bridge ready pings
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
       const data = ev.data as {
         __prismSandbox?: boolean;
+        __noexpPreviewHost?: boolean;
         type?: string;
         level?: "error" | "warn";
         message?: string;
       } | null;
-      if (!data || !data.__prismSandbox) return;
+      if (!data || typeof data !== "object") return;
+
+      if (
+        data.type === "noexp-preview-ready" ||
+        (data.__noexpPreviewHost && data.type === "ready")
+      ) {
+        sandboxReadyRef.current = true;
+        deliverArtifactToSandbox();
+        return;
+      }
+
+      if (!data.__prismSandbox) return;
       if (data.type === "console" && data.message) {
         const level = data.level === "warn" ? "warn" : "error";
         setConsoleLogs((prev) => [
@@ -165,14 +214,14 @@ export function LiveStudioPane({
             { type: "prism:theme", theme: resolvedTheme },
             "*",
           );
-        } catch {
-          // ignore
+        } catch (err) {
+          console.error("[noexp/preview] failed to reply with theme:", err);
         }
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [resolvedTheme]);
+  }, [deliverArtifactToSandbox, resolvedTheme]);
 
   const handleCopyArtifactDoc = async () => {
     if (!artifactSrcDoc) return;
@@ -378,8 +427,12 @@ export function LiveStudioPane({
                 ref={iframeRef}
                 key={`${artifact.id}-${reloadNonce}`}
                 title={artifact.title}
-                srcDoc={artifactSrcDoc}
-                sandbox="allow-scripts allow-forms allow-pointer-lock allow-downloads allow-modals"
+                src={sandboxUrl}
+                sandbox="allow-scripts"
+                onLoad={() => {
+                  sandboxReadyRef.current = true;
+                  deliverArtifactToSandbox();
+                }}
                 className={cn(
                   "h-full border-0 bg-canvas transition-[width] duration-[200ms] ease-spring",
                   iframeWidthClass,
