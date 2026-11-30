@@ -1,0 +1,527 @@
+//! Persistent Tokio background scheduler loop (`crates/app/src/scheduler.rs`).
+//!
+//! Periodically scans enabled `ScheduleJob` records in SQLite, wakes `HarnessRunner`
+//! for every due job, records `schedule_runs` + `run_trace`, updates `next_run_at`,
+//! and supports graceful cancellation on shutdown.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+
+use core::prompt::skill_and_role::compose_skill_and_role_prompt;
+use kernel::{
+    AppError, AppResult, ErrorClass, EventSink, HarnessEvent, HarnessPhase, RunTraceEvent,
+    ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
+};
+
+use crate::wiring::AppContext;
+
+pub const DEFAULT_SCHEDULER_POLL_SECS: u64 = 15;
+const SCHEDULE_RUN_TIMEOUT_SECS: u64 = 300;
+const MAX_TRANSIENT_JOB_RETRIES: u32 = 1;
+
+/// Validates a `ScheduleTrigger` and computes the next RFC3339 fire timestamp.
+///
+/// Note: Phase 2B replaces the provisional Cron arm with
+/// `core::orchestrate::cron::compute_next_trigger` once Track 1 merges (zero duplication).
+pub fn compute_next_run_at(
+    trigger: &ScheduleTrigger,
+    now: DateTime<Utc>,
+) -> AppResult<Option<String>> {
+    match trigger {
+        ScheduleTrigger::Interval { secs } => {
+            if *secs == 0 {
+                return Err(AppError::coded(
+                    "APP-400",
+                    ErrorClass::UserFixable,
+                    "Schedule interval secs must be at least 1",
+                ));
+            }
+            let next = now + ChronoDuration::seconds(i64::from(*secs));
+            Ok(Some(next.to_rfc3339()))
+        }
+        ScheduleTrigger::Once { run_at } => {
+            let trimmed = run_at.trim();
+            let parsed = DateTime::parse_from_rfc3339(trimmed).map_err(|err| {
+                AppError::coded(
+                    "APP-400",
+                    ErrorClass::UserFixable,
+                    format!("Invalid RFC3339 timestamp for Once trigger '{trimmed}': {err}"),
+                )
+            })?;
+            let utc = parsed.with_timezone(&Utc);
+            if utc > now {
+                Ok(Some(utc.to_rfc3339()))
+            } else {
+                Ok(None)
+            }
+        }
+        ScheduleTrigger::Cron { expr } => {
+            let fields: Vec<&str> = expr.split_whitespace().collect();
+            if fields.len() != 5 {
+                return Err(AppError::coded(
+                    "APP-400",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Cron expression must have 5 space-separated fields, got {}: '{}'",
+                        fields.len(),
+                        expr.trim()
+                    ),
+                ));
+            }
+            // Provisional minute boundary for 2A; replaced by full 5-field cron evaluator in 2B.
+            let next = now + ChronoDuration::seconds(60);
+            Ok(Some(next.to_rfc3339()))
+        }
+    }
+}
+
+fn is_job_due(job: &ScheduleJob, now: DateTime<Utc>) -> bool {
+    if !job.enabled {
+        return false;
+    }
+    let Some(ref raw_next) = job.next_run_at else {
+        return false;
+    };
+    match DateTime::parse_from_rfc3339(raw_next.trim()) {
+        Ok(ts) => ts.with_timezone(&Utc) <= now,
+        Err(err) => {
+            tracing::warn!(
+                code = "SCH-002",
+                job_id = %job.id,
+                next_run_at = %raw_next,
+                error = %err,
+                "Unparseable next_run_at timestamp on schedule job"
+            );
+            false
+        }
+    }
+}
+
+struct CompletionCaptureSink {
+    broadcast: Arc<dyn EventSink>,
+    outcome: Mutex<Option<oneshot::Sender<RunOutcome>>>,
+    last_delta: Mutex<String>,
+}
+
+enum RunOutcome {
+    Completed(String),
+    Failed { message: String, error_code: Option<String> },
+    Cancelled,
+}
+
+impl EventSink for CompletionCaptureSink {
+    fn emit(&self, event: HarnessEvent) {
+        match &event {
+            HarnessEvent::Delta(d) => {
+                if let Ok(mut buf) = self.last_delta.lock() {
+                    buf.push_str(&d.delta);
+                }
+            }
+            HarnessEvent::Done(_) => {
+                let text = self
+                    .last_delta
+                    .lock()
+                    .map(|s| s.clone())
+                    .unwrap_or_else(|p| p.into_inner().clone());
+                if let Ok(mut tx) = self.outcome.lock() {
+                    if let Some(sender) = tx.take() {
+                        let _delivered = sender.send(RunOutcome::Completed(text));
+                    }
+                }
+            }
+            HarnessEvent::Error(e) if e.terminal => {
+                if let Ok(mut tx) = self.outcome.lock() {
+                    if let Some(sender) = tx.take() {
+                        let _delivered = sender.send(RunOutcome::Failed {
+                            message: e.message.clone(),
+                            error_code: e.error_code.clone(),
+                        });
+                    }
+                }
+            }
+            HarnessEvent::Phase(p) if p.phase == HarnessPhase::Cancelled => {
+                if let Ok(mut tx) = self.outcome.lock() {
+                    if let Some(sender) = tx.take() {
+                        let _delivered = sender.send(RunOutcome::Cancelled);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.broadcast.emit(event);
+    }
+}
+
+/// Executes a persisted `ScheduleJob` once by waking `HarnessRunner`, waiting for terminal
+/// completion (with bounded transient retry), persisting `schedule_runs` & `run_trace`,
+/// and advancing the job's `next_run_at` / `last_status` / `run_count`.
+pub async fn execute_schedule_job(
+    ctx: &AppContext,
+    job_id: &str,
+    trigger_source: &str,
+) -> AppResult<ScheduleRunRecord> {
+    let mut job = ctx.store.get_schedule_job(job_id)?;
+    let started_at = Utc::now();
+    let started_iso = started_at.to_rfc3339();
+    let timer = Instant::now();
+
+    // Load optional Skill preset and increment usage count.
+    let skill = match job.skill_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(skill_id) => {
+            if let Err(err) = ctx.store.increment_preset_usage(skill_id) {
+                tracing::warn!(
+                    code = "SCH-003",
+                    job_id = %job.id,
+                    skill_id = %skill_id,
+                    error = %err,
+                    "Failed to increment Skill usage_count for scheduled job"
+                );
+            }
+            ctx.store.get_preset(skill_id)?
+        }
+        None => None,
+    };
+
+    // Resolve or auto-create target conversation.
+    let conversation_id = match job
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(cid) => match ctx.store.get_conversation(cid) {
+            Ok(conv) => conv.id,
+            Err(_) => create_scheduled_conversation(ctx, &job, skill.as_ref())?,
+        },
+        None => create_scheduled_conversation(ctx, &job, skill.as_ref())?,
+    };
+    if job.conversation_id.as_deref() != Some(conversation_id.as_str()) {
+        job.conversation_id = Some(conversation_id.clone());
+    }
+
+    // Build effective user prompt preserving L1 primacy (Skill/Role instructions sit at L3).
+    let l3_context = compose_skill_and_role_prompt(skill.as_ref(), job.role_id.as_deref(), &[]);
+    let effective_prompt = if l3_context.is_empty() {
+        job.prompt.clone()
+    } else {
+        format!("{l3_context}\n\n[SCHEDULED TASK PROMPT]\n{}", job.prompt)
+    };
+
+    let mut last_run_id: Option<String> = None;
+    let mut final_status = "failed".to_string();
+    let mut final_summary = String::new();
+    let mut final_error_code: Option<String> = None;
+
+    for attempt in 0..=MAX_TRANSIENT_JOB_RETRIES {
+        let (tx, rx) = oneshot::channel();
+        let capture_sink: Arc<dyn EventSink> = Arc::new(CompletionCaptureSink {
+            broadcast: ctx.broadcast_sink(),
+            outcome: Mutex::new(Some(tx)),
+            last_delta: Mutex::new(String::new()),
+        });
+
+        let req = SendMessageRequest {
+            conversation_id: conversation_id.clone(),
+            parent_id: None,
+            content: effective_prompt.clone(),
+            model: job.model.clone(),
+            preset_id: job.skill_id.clone(),
+            attachments: Vec::new(),
+            enable_thinking: false,
+            enable_browser: false,
+        };
+
+        let started_run = match ctx.runner.spawn_send_message(req, capture_sink) {
+            Ok(started) => started,
+            Err(err) => {
+                final_status = "failed".to_string();
+                final_summary = err.to_string();
+                final_error_code = Some(err.code().to_string());
+                tracing::error!(
+                    module = "SCH",
+                    code = %err.code(),
+                    job_id = %job.id,
+                    attempt,
+                    "Scheduled job failed to start HarnessRunner: {err}"
+                );
+                if attempt < MAX_TRANSIENT_JOB_RETRIES && err.class() == ErrorClass::Transient {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    continue;
+                }
+                break;
+            }
+        };
+        last_run_id = Some(started_run.run_id.clone());
+
+        let outcome = tokio::time::timeout(Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS), rx).await;
+        match outcome {
+            Ok(Ok(RunOutcome::Completed(text))) => {
+                final_status = "completed".to_string();
+                let preview: String = text.trim().chars().take(240).collect();
+                final_summary = if preview.is_empty() {
+                    format!("Scheduled job '{}' completed ({trigger_source})", job.name)
+                } else {
+                    preview
+                };
+                final_error_code = None;
+                break;
+            }
+            Ok(Ok(RunOutcome::Cancelled)) => {
+                final_status = "cancelled".to_string();
+                final_summary = format!("Scheduled job '{}' was cancelled", job.name);
+                final_error_code = Some("RUN-499".to_string());
+                break;
+            }
+            Ok(Ok(RunOutcome::Failed { message, error_code })) => {
+                final_status = "failed".to_string();
+                final_summary = message;
+                final_error_code = error_code;
+                let is_retryable = final_error_code
+                    .as_deref()
+                    .is_some_and(|c| c == "NET-001" || c == "NET-429" || c == "NET-503");
+                if attempt < MAX_TRANSIENT_JOB_RETRIES && is_retryable {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+                break;
+            }
+            Ok(Err(_)) => {
+                final_status = "failed".to_string();
+                final_summary = "Scheduled run event channel dropped before completion".to_string();
+                final_error_code = Some("SCH-010".to_string());
+                break;
+            }
+            Err(_) => {
+                final_status = "failed".to_string();
+                final_summary = format!(
+                    "Scheduled job '{}' timed out after {}s",
+                    job.name, SCHEDULE_RUN_TIMEOUT_SECS
+                );
+                final_error_code = Some("SCH-011".to_string());
+                break;
+            }
+        }
+    }
+
+    let finished_at = Utc::now();
+    let duration_ms = u32::try_from(timer.elapsed().as_millis()).unwrap_or(u32::MAX);
+
+    let saved_run = ctx.store.save_schedule_run(&ScheduleRunRecord {
+        id: String::new(),
+        job_id: job.id.clone(),
+        run_id: last_run_id.clone(),
+        status: final_status.clone(),
+        summary: final_summary.clone(),
+        error_code: final_error_code.clone(),
+        started_at: started_iso.clone(),
+        finished_at: Some(finished_at.to_rfc3339()),
+        duration_ms,
+    })?;
+
+    // Advance job scheduling state.
+    job.last_run_at = Some(finished_at.to_rfc3339());
+    job.last_status = Some(final_status.clone());
+    job.run_count = job.run_count.saturating_add(1);
+    match &job.trigger {
+        ScheduleTrigger::Once { .. } => {
+            job.enabled = false;
+            job.next_run_at = None;
+        }
+        other => {
+            job.next_run_at = if job.enabled {
+                compute_next_run_at(other, finished_at)?
+            } else {
+                None
+            };
+        }
+    }
+    ctx.store.save_schedule_job(&job)?;
+
+    // Record trace entry linked to the run (or job) for Diagnostics visibility.
+    let trace_run_id = last_run_id
+        .clone()
+        .unwrap_or_else(|| format!("schedule-{}", saved_run.id));
+    let existing_traces = ctx
+        .store
+        .list_run_trace(Some(&trace_run_id), None, 200)
+        .unwrap_or_else(|_| Vec::new());
+    let next_seq = existing_traces
+        .last()
+        .map(|e| e.seq.saturating_add(1))
+        .unwrap_or(1);
+    if let Err(err) = ctx.store.append_run_trace(&RunTraceEvent {
+        run_id: trace_run_id,
+        parent_run_id: None,
+        conversation_id,
+        seq: next_seq,
+        ts: finished_at.to_rfc3339(),
+        phase: if final_status == "completed" {
+            "completed".to_string()
+        } else {
+            "failed".to_string()
+        },
+        turn: 0,
+        attempt: 0,
+        step: 0,
+        role: job.role_id.clone().or_else(|| Some("scheduler".to_string())),
+        event: "schedule_job_finished".to_string(),
+        error_code: final_error_code.clone(),
+        summary: format!(
+            "job={} trigger={} status={} duration_ms={duration_ms} {}",
+            job.id, trigger_source, final_status, final_summary
+        ),
+    }) {
+        tracing::warn!(
+            code = "SCH-004",
+            job_id = %job.id,
+            error = %err,
+            "Failed to append schedule_job_finished trace"
+        );
+    }
+
+    tracing::info!(
+        module = "SCH",
+        job_id = %job.id,
+        trigger_source,
+        status = %final_status,
+        duration_ms,
+        "Completed scheduled job execution"
+    );
+    Ok(saved_run)
+}
+
+fn create_scheduled_conversation(
+    ctx: &AppContext,
+    job: &ScheduleJob,
+    skill: Option<&kernel::ScenarioPreset>,
+) -> AppResult<String> {
+    let model = job
+        .model
+        .clone()
+        .or_else(|| skill.map(|s| s.default_model.clone()));
+    let conv = ctx.store.create_conversation(
+        Some(format!("[Scheduled] {}", job.name)),
+        model,
+        job.skill_id.clone(),
+    )?;
+    let mut tags = job.tags.clone();
+    if !tags.iter().any(|t| t.eq_ignore_ascii_case("scheduled")) {
+        tags.push("scheduled".to_string());
+    }
+    if let Err(err) = ctx.store.update_conversation_tags(&conv.id, &tags) {
+        tracing::warn!(
+            code = "SCH-005",
+            conversation_id = %conv.id,
+            error = %err,
+            "Failed to apply scheduled tags to new conversation"
+        );
+    }
+    Ok(conv.id)
+}
+
+/// Scans SQLite for enabled jobs whose `next_run_at <= now` and executes each once.
+pub async fn tick_due_jobs(
+    ctx: &AppContext,
+    now: DateTime<Utc>,
+    in_flight: &Arc<Mutex<HashSet<String>>>,
+) -> AppResult<Vec<ScheduleRunRecord>> {
+    let jobs = ctx.store.list_schedule_jobs()?;
+    let mut records = Vec::new();
+    for job in jobs {
+        if !is_job_due(&job, now) {
+            continue;
+        }
+        let acquired = in_flight
+            .lock()
+            .map(|mut set| set.insert(job.id.clone()))
+            .unwrap_or(false);
+        if !acquired {
+            continue;
+        }
+        let result = execute_schedule_job(ctx, &job.id, "scheduled").await;
+        if let Ok(mut set) = in_flight.lock() {
+            set.remove(&job.id);
+        }
+        match result {
+            Ok(rec) => records.push(rec),
+            Err(err) => {
+                tracing::error!(
+                    module = "SCH",
+                    code = %err.code(),
+                    job_id = %job.id,
+                    "Scheduled job tick failed: {err}"
+                );
+            }
+        }
+    }
+    Ok(records)
+}
+
+/// Handle controlling the background Tokio scheduler loop.
+/// Calling `shutdown().await` or dropping the handle cancels the loop cleanly.
+pub struct SchedulerHandle {
+    shutdown_tx: watch::Sender<bool>,
+    join_handle: Option<JoinHandle<()>>,
+}
+
+impl SchedulerHandle {
+    pub async fn shutdown(mut self) {
+        self.shutdown_tx.send_replace(true);
+        if let Some(handle) = self.join_handle.take() {
+            if let Err(err) = handle.await {
+                tracing::warn!(code = "SCH-009", error = %err, "Scheduler background task join error");
+            }
+        }
+    }
+}
+
+impl Drop for SchedulerHandle {
+    fn drop(&mut self) {
+        self.shutdown_tx.send_replace(true);
+    }
+}
+
+/// Spawns the persistent background Tokio scheduler loop on the current runtime.
+pub fn spawn_scheduler_loop(ctx: AppContext, poll_interval: Duration) -> SchedulerHandle {
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let in_flight: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let period = poll_interval.max(Duration::from_millis(25));
+
+    let join_handle = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(period);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                _ = ticker.tick() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                    if let Err(err) = tick_due_jobs(&ctx, Utc::now(), &in_flight).await {
+                        tracing::error!(
+                            module = "SCH",
+                            code = %err.code(),
+                            "Scheduler tick scan failed: {err}"
+                        );
+                    }
+                }
+            }
+        }
+        tracing::info!(module = "SCH", "Background scheduler loop stopped cleanly");
+    });
+
+    SchedulerHandle {
+        shutdown_tx,
+        join_handle: Some(join_handle),
+    }
+}

@@ -7,6 +7,7 @@ pub mod dispatch_tasks;
 pub mod logging;
 pub mod memory_router;
 pub mod preview;
+pub mod scheduler;
 pub mod stage5_commands;
 pub mod wiring;
 
@@ -16,5 +17,6 @@ mod tests_dispatch;
 pub use logging::{enforce_log_retention, init_logging, TracingLogSink};
 pub use net::report::sanitize_log_line;
 pub use preview::{PREVIEW_SANDBOX_CSP, PREVIEW_SANDBOX_HTML};
+pub use scheduler::{spawn_scheduler_loop, SchedulerHandle, DEFAULT_SCHEDULER_POLL_SECS};
 pub use store::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use wiring::AppContext;

@@ -159,4 +159,12 @@ impl AppContext {
             }
         })
     }
+
+    /// Starts the persistent background Tokio scheduler loop for this `AppContext`.
+    pub fn start_scheduler(
+        &self,
+        poll_interval: std::time::Duration,
+    ) -> crate::scheduler::SchedulerHandle {
+        crate::scheduler::spawn_scheduler_loop(self.clone(), poll_interval)
+    }
 }

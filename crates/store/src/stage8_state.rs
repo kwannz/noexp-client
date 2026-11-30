@@ -11,7 +11,7 @@ use kernel::{
     MonitorDashboardSnapshot, ScenarioPreset, SkillCategory, VersionMilestone,
 };
 
-fn category_str(cat: SkillCategory) -> &'static str {
+pub(crate) fn category_str(cat: SkillCategory) -> &'static str {
     match cat {
         SkillCategory::General => "general",
         SkillCategory::Research => "research",

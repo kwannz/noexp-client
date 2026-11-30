@@ -122,6 +122,10 @@ impl SqliteStore {
 
         for (idx, preset) in default_presets().iter().enumerate() {
             let tools_json = serde_json::to_string(&preset.enabled_tools)?;
+            let tags_json = serde_json::to_string(&preset.tags)?;
+            let allowed_json = serde_json::to_string(&preset.allowed_tools)?;
+            let checklist_json = serde_json::to_string(&preset.checklist)?;
+            let cat_str = crate::stage8_state::category_str(preset.category);
             let existing: Option<(i64, i64)> = conn
                 .query_row(
                     "SELECT builtin_version, is_custom FROM scenario_presets WHERE id = ?1",
@@ -137,8 +141,10 @@ impl SqliteStore {
                         "INSERT INTO scenario_presets (
                             id, title, subtitle, icon, system_prompt,
                             enabled_tools_json, default_model, sort_order,
-                            builtin_version, is_custom
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
+                            builtin_version, is_custom,
+                            category, tags_json, version, recommended_role,
+                            allowed_tools_json, checklist_json
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, ?12, ?13, ?14, ?15)",
                         params![
                             preset.id,
                             preset.title,
@@ -149,6 +155,12 @@ impl SqliteStore {
                             preset.default_model,
                             idx as i64,
                             BUILTIN_PRESETS_VERSION,
+                            cat_str,
+                            tags_json,
+                            preset.version,
+                            preset.recommended_role.as_deref(),
+                            allowed_json,
+                            checklist_json,
                         ],
                     )
                     .db()?;
@@ -163,7 +175,13 @@ impl SqliteStore {
                              enabled_tools_json = ?6,
                              default_model = ?7,
                              sort_order = ?8,
-                             builtin_version = ?9
+                             builtin_version = ?9,
+                             category = ?10,
+                             tags_json = ?11,
+                             version = ?12,
+                             recommended_role = ?13,
+                             allowed_tools_json = ?14,
+                             checklist_json = ?15
                          WHERE id = ?1 AND is_custom = 0",
                         params![
                             preset.id,
@@ -175,6 +193,12 @@ impl SqliteStore {
                             preset.default_model,
                             idx as i64,
                             BUILTIN_PRESETS_VERSION,
+                            cat_str,
+                            tags_json,
+                            preset.version,
+                            preset.recommended_role.as_deref(),
+                            allowed_json,
+                            checklist_json,
                         ],
                     )
                     .db()?;

@@ -12,9 +12,11 @@ fn schema_init_config_balance_and_presets() {
     let store = SqliteStore::open(&db_path).expect("open sqlite store");
 
     let presets = store.list_presets().expect("list presets");
-    assert_eq!(presets.len(), 4);
+    assert_eq!(presets.len(), 8);
     assert!(presets.iter().any(|p| p.id == "code-review"));
     assert!(presets.iter().any(|p| p.id == "browser-research"));
+    assert!(presets.iter().any(|p| p.id == "literature-hypothesis"));
+    assert!(presets.iter().any(|p| p.id == "ops-health-audit"));
 
     let mut cfg = store.get_config().expect("get default config");
     assert!((cfg.balance_usd - 0.0).abs() < 1e-9);

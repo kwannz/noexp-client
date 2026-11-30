@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use kernel::{AppResult, Command, Conversation, ScenarioPreset, ScheduleJob, ScheduleRunRecord};
 
+use crate::scheduler::{compute_next_run_at, execute_schedule_job};
 use crate::wiring::AppContext;
 
 impl AppContext {
@@ -86,7 +87,15 @@ impl AppContext {
         self.store.list_schedule_jobs()
     }
 
-    pub fn save_schedule_job(&self, job: ScheduleJob) -> AppResult<ScheduleJob> {
+    pub fn save_schedule_job(&self, mut job: ScheduleJob) -> AppResult<ScheduleJob> {
+        let computed_next = compute_next_run_at(&job.trigger, Utc::now())?;
+        if job.enabled {
+            if job.next_run_at.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                job.next_run_at = computed_next;
+            }
+        } else {
+            job.next_run_at = None;
+        }
         self.store.save_schedule_job(&job)
     }
 
@@ -97,28 +106,16 @@ impl AppContext {
     pub fn toggle_schedule_job(&self, job_id: &str, enabled: bool) -> AppResult<ScheduleJob> {
         let mut job = self.store.get_schedule_job(job_id)?;
         job.enabled = enabled;
+        job.next_run_at = if enabled {
+            compute_next_run_at(&job.trigger, Utc::now())?
+        } else {
+            None
+        };
         self.store.save_schedule_job(&job)
     }
 
     pub async fn run_schedule_job_now(&self, job_id: &str) -> AppResult<ScheduleRunRecord> {
-        let mut job = self.store.get_schedule_job(job_id)?;
-        let now = Utc::now().to_rfc3339();
-        let record = self.store.save_schedule_run(&ScheduleRunRecord {
-            id: String::new(),
-            job_id: job.id.clone(),
-            run_id: None,
-            status: "queued".to_string(),
-            summary: format!("Scheduled job '{}' queued for execution", job.name),
-            error_code: None,
-            started_at: now.clone(),
-            finished_at: None,
-            duration_ms: 0,
-        })?;
-        job.last_run_at = Some(now);
-        job.last_status = Some("queued".to_string());
-        job.run_count = job.run_count.saturating_add(1);
-        self.store.save_schedule_job(&job)?;
-        Ok(record)
+        execute_schedule_job(self, job_id, "manual").await
     }
 
     pub fn list_schedule_runs(
