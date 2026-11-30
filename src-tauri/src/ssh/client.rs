@@ -51,13 +51,6 @@ impl Default for SystemSshExecutor {
 }
 
 impl SystemSshExecutor {
-    pub fn with_binary(binary: impl Into<String>, connect_timeout_secs: u64) -> Self {
-        Self {
-            binary: binary.into(),
-            connect_timeout_secs: connect_timeout_secs.max(1),
-        }
-    }
-
     fn build_args(&self, profile: &SshProfile, command: &str) -> Vec<String> {
         let mut args = vec![
             "-o".to_string(),

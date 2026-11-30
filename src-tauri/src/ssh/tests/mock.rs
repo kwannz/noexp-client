@@ -15,7 +15,6 @@ pub struct MockSshExecutor {
 
 #[derive(Default)]
 struct MockSshState {
-    probe_error: Option<String>,
     next_output: Option<SshRawOutput>,
     recorded_commands: Vec<(String, String)>,
 }
@@ -23,12 +22,6 @@ struct MockSshState {
 impl MockSshExecutor {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn set_probe_error(&self, err: Option<String>) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.probe_error = err;
-        }
     }
 
     pub fn set_next_output(&self, output: SshRawOutput) {
@@ -47,20 +40,8 @@ impl MockSshExecutor {
 
 #[async_trait]
 impl SshExecutor for MockSshExecutor {
-    async fn test_connection(&self, profile: &SshProfile) -> AppResult<()> {
-        let probe_error = self
-            .state
-            .lock()
-            .map_err(|e| AppError::Ssh(format!("Mock SSH lock poisoned: {e}")))?
-            .probe_error
-            .clone();
-        match probe_error {
-            Some(msg) => Err(AppError::Ssh(format!(
-                "Mock SSH connection error for {}: {msg}",
-                profile.host
-            ))),
-            None => Ok(()),
-        }
+    async fn test_connection(&self, _profile: &SshProfile) -> AppResult<()> {
+        Ok(())
     }
 
     async fn run_command(

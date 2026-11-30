@@ -108,20 +108,6 @@ impl HarnessRunner {
         ));
         Self::with_tools(store, tree, browser, approvals, ssh)
     }
-
-    pub fn with_client(
-        client: reqwest::Client,
-        store: Arc<SqliteStore>,
-        tree: Arc<TreeEngine>,
-    ) -> Self {
-        let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-        let approvals = Arc::new(ApprovalGate::new());
-        let ssh = Arc::new(SshManager::new(
-            Arc::clone(&store),
-            Arc::new(MockSshExecutor::new()),
-        ));
-        Self::with_client_and_tools(client, store, tree, browser, approvals, ssh)
-    }
 }
 
 impl HarnessRunner {

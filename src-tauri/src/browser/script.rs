@@ -176,19 +176,6 @@ if (existing) {{
     )
 }
 
-pub(crate) fn build_handoff_script(ego_space_id: i64) -> String {
-    format!(
-        r#"const existing = (await listTaskSpaces()).find((s) => s.id === {ego_space_id});
-if (existing && existing.ownership !== "agentDelegatedToUser") {{
-  const task = existing.ownership === "user"
-    ? await claimTaskSpace({ego_space_id})
-    : await taskSpace({ego_space_id});
-  await task.handOff();
-}}
-"#
-    )
-}
-
 pub(crate) fn parse_ego_script_output(stdout: &str) -> Result<EgoScriptOutput, AppError> {
     let payload = stdout
         .lines()

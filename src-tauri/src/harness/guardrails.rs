@@ -529,20 +529,6 @@ impl ApprovalGate {
             ))),
         }
     }
-
-    /// Convenience wrapper around `await_decision` that also cleans up the pending entry if timed out.
-    pub async fn await_request(
-        &self,
-        request_id: &str,
-        rx: oneshot::Receiver<ApprovalDecision>,
-        timeout: Duration,
-    ) -> Result<(), AppError> {
-        let result = Self::await_decision(rx, timeout).await;
-        if result.is_err() {
-            self.cancel_pending(request_id);
-        }
-        result
-    }
 }
 
 #[cfg(test)]
@@ -760,7 +746,7 @@ mod tests {
             .resolve_approval("unknown-id", true, None)
             .expect("unknown id"));
 
-        // Timeout flow cleans up pending entry via await_request
+        // Timeout flow + explicit pending cleanup via cancel_pending
         let req2 = ApprovalRequest {
             request_id: "req-timeout".to_string(),
             conversation_id: "conv-3".to_string(),
@@ -774,11 +760,11 @@ mod tests {
         let (req2, rx2) = gate.request_approval(req2);
         assert_eq!(gate.list_pending().len(), 1);
 
-        let timeout_err = gate
-            .await_request(&req2.request_id, rx2, Duration::from_millis(25))
+        let timeout_err = ApprovalGate::await_decision(rx2, Duration::from_millis(25))
             .await
             .expect_err("must time out");
         assert!(matches!(timeout_err, AppError::ApprovalRejected(_)));
+        assert!(gate.cancel_pending(&req2.request_id));
         assert!(gate.list_pending().is_empty());
     }
 

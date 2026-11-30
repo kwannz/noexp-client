@@ -505,3 +505,22 @@ fn a05_production_driver_and_runner_sources_contain_no_mock_structs() {
     }
 }
 
+#[test]
+fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
+    let checks = [
+        ("harness/runner.rs", include_str!("../runner.rs"), "fn with_client("),
+        ("browser/ego_lite.rs", include_str!("../../browser/ego_lite.rs"), "fn hand_off_space("),
+        ("browser/script.rs", include_str!("../../browser/script.rs"), "fn build_handoff_script("),
+        ("ssh/client.rs", include_str!("../../ssh/client.rs"), "fn with_binary("),
+        ("harness/guardrails.rs", include_str!("../guardrails.rs"), "fn await_request("),
+        ("browser/tests/mock.rs", include_str!("../../browser/tests/mock.rs"), "fn fail_next_with("),
+        ("ssh/tests/mock.rs", include_str!("../../ssh/tests/mock.rs"), "fn set_probe_error("),
+    ];
+    for (file, src, needle) in checks {
+        assert!(
+            !src.contains(needle),
+            "{file} must not retain dead function `{needle}` [A-06]"
+        );
+    }
+}
+

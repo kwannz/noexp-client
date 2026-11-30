@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::browser::script::{
@@ -29,7 +29,6 @@ pub struct MockBrowserDriver {
     stale_ttl: Duration,
     max_spaces: usize,
     spaces: Arc<RwLock<HashMap<String, MockSpace>>>,
-    next_error: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for MockBrowserDriver {
@@ -44,13 +43,7 @@ impl MockBrowserDriver {
             stale_ttl,
             max_spaces: max_spaces.max(1),
             spaces: Arc::new(RwLock::new(HashMap::new())),
-            next_error: Arc::new(Mutex::new(None)),
         }
-    }
-
-    pub async fn fail_next_with(&self, message: impl Into<String>) {
-        let mut guard = self.next_error.lock().await;
-        *guard = Some(message.into());
     }
 
     pub async fn reclaim_stale_spaces(&self) -> usize {
@@ -175,10 +168,6 @@ impl BrowserDriver for MockBrowserDriver {
             return Err(AppError::InvalidInput(
                 "Browser action list cannot be empty".to_string(),
             ));
-        }
-
-        if let Some(err_msg) = self.next_error.lock().await.take() {
-            return Err(AppError::Browser(err_msg));
         }
 
         let mut guard = self.spaces.write().await;

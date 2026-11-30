@@ -12,8 +12,8 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::browser::script::{
-    build_finish_script, build_handoff_script, last_requested_snapshot_limit,
-    parse_ego_script_output, DEFAULT_SUMMARY_CHARS,
+    build_finish_script, last_requested_snapshot_limit, parse_ego_script_output,
+    DEFAULT_SUMMARY_CHARS,
 };
 pub use crate::browser::script::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
@@ -170,27 +170,6 @@ impl EgoLiteDriver {
         }
 
         stale_ids.len()
-    }
-
-    /// Hands off an active Ego Lite TaskSpace to the user (e.g., for CAPTCHA/2FA/login)
-    /// and marks the space as `AwaitingApproval`.
-    pub async fn hand_off_space(&self, space_id: &str) -> Result<(), AppError> {
-        let ego_id = {
-            let mut guard = self.spaces.write().await;
-            let space = guard
-                .get_mut(space_id)
-                .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
-            space.state.status = BrowserSpaceStatus::AwaitingApproval;
-            space.state.updated_at = Utc::now().to_rfc3339();
-            space.last_activity = Instant::now();
-            space.ego_task_space_id
-        };
-
-        if let Some(id) = ego_id {
-            let script = build_handoff_script(id);
-            self.run_node_script(&script).await?;
-        }
-        Ok(())
     }
 
     /// Probes the local `ego-browser --version` binary to verify availability and runtime version.
