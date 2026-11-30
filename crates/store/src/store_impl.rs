@@ -217,6 +217,13 @@ impl Store for SqliteStore {
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
         SqliteStore::save_offloaded_ref(self, entry)
     }
+    fn save_offloaded_ref_for_conversation(
+        &self,
+        conversation_id: Option<&str>,
+        entry: &OffloadedRef,
+    ) -> AppResult<OffloadedRef> {
+        SqliteStore::save_offloaded_ref_for_conversation(self, conversation_id, entry)
+    }
 
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
         SqliteStore::get_offloaded_ref(self, ref_id)

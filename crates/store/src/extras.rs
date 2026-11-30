@@ -11,6 +11,14 @@ impl SqliteStore {
     // --- Offloaded Refs Store ---
 
     pub fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
+        self.save_offloaded_ref_for_conversation(None, entry)
+    }
+
+    pub fn save_offloaded_ref_for_conversation(
+        &self,
+        conversation_id: Option<&str>,
+        entry: &OffloadedRef,
+    ) -> AppResult<OffloadedRef> {
         if entry.ref_id.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "OffloadedRef ref_id cannot be empty".to_string(),
@@ -34,11 +42,14 @@ impl SqliteStore {
             total_chars,
             created_at,
         };
+        let conv_id = conversation_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT OR REPLACE INTO offloaded_refs (
-                ref_id, source, preview, content, total_chars, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                ref_id, source, preview, content, total_chars, created_at, conversation_id
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 saved.ref_id,
                 saved.source,
@@ -46,8 +57,10 @@ impl SqliteStore {
                 saved.content,
                 saved.total_chars as i64,
                 saved.created_at,
+                conv_id,
             ],
-        ).db()?;
+        )
+        .db()?;
         Ok(saved)
     }
 

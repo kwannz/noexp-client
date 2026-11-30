@@ -218,11 +218,20 @@ impl SqliteStore {
     }
 
     pub fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
-        let conn = self.lock_conn()?;
-        let affected = conn.execute(
-            "DELETE FROM conversations WHERE id = ?1",
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+        tx.execute(
+            "DELETE FROM offloaded_refs WHERE conversation_id = ?1",
             params![conversation_id],
-        ).db()?;
+        )
+        .db()?;
+        let affected = tx
+            .execute(
+                "DELETE FROM conversations WHERE id = ?1",
+                params![conversation_id],
+            )
+            .db()?;
+        tx.commit().db()?;
         Ok(affected > 0)
     }
 }

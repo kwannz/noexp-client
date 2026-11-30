@@ -89,6 +89,17 @@ impl SshManager {
         command: &str,
         max_inline_chars: usize,
     ) -> AppResult<SshExecResult> {
+        self.execute_command_for_conversation(None, profile_id, command, max_inline_chars)
+            .await
+    }
+
+    pub async fn execute_command_for_conversation(
+        &self,
+        conversation_id: Option<&str>,
+        profile_id: &str,
+        command: &str,
+        max_inline_chars: usize,
+    ) -> AppResult<SshExecResult> {
         let clean_cmd = command.trim();
         if clean_cmd.is_empty() {
             return Err(AppError::InvalidInput(
@@ -145,7 +156,8 @@ impl SshManager {
                     total_chars,
                     created_at: Utc::now().to_rfc3339(),
                 };
-                let _ = self.store.save_offloaded_ref(&entry)?;
+                self.store
+                    .save_offloaded_ref_for_conversation(conversation_id, &entry)?;
                 (inline_stdout, inline_stderr, Some(ref_id))
             } else {
                 (raw.stdout, raw.stderr, None)

@@ -6,6 +6,7 @@ use kernel::AppResult;
 
 mod v001_initial;
 mod v002_run_trace;
+mod v003_offloaded_refs_conversation;
 
 pub struct Migration {
     pub version: u32,
@@ -24,9 +25,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_trace",
         apply: v002_run_trace::apply,
     },
+    Migration {
+        version: 3,
+        name: "offloaded_refs_conversation",
+        apply: v003_offloaded_refs_conversation::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.

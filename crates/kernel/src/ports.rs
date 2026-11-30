@@ -75,6 +75,13 @@ pub trait Store: Send + Sync {
     fn compact_conversation(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
 
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef>;
+    fn save_offloaded_ref_for_conversation(
+        &self,
+        _conversation_id: Option<&str>,
+        entry: &OffloadedRef,
+    ) -> AppResult<OffloadedRef> {
+        self.save_offloaded_ref(entry)
+    }
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef>;
     fn count_offloaded_refs(&self) -> AppResult<usize>;
 

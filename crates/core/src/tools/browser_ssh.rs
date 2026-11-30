@@ -257,7 +257,12 @@ impl<'a> ToolExecContext<'a> {
 
         let exec_res = self
             .ssh
-            .execute_command(&profile.id, &args.command, DEFAULT_OFFLOAD_INLINE_CHARS)
+            .execute_command_for_conversation(
+                Some(self.conversation_id),
+                &profile.id,
+                &args.command,
+                DEFAULT_OFFLOAD_INLINE_CHARS,
+            )
             .await?;
 
         let payload = json!({
@@ -315,7 +320,8 @@ impl<'a> ToolExecContext<'a> {
             total_chars: raw.chars().count(),
             created_at: Utc::now().to_rfc3339(),
         };
-        let _ = self.store.save_offloaded_ref(&entry)?;
+        self.store
+            .save_offloaded_ref_for_conversation(Some(self.conversation_id), &entry)?;
         Ok(inline_text)
     }
 

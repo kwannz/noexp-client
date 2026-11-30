@@ -345,7 +345,12 @@ impl AppContext {
         }
 
         self.ssh
-            .execute_command(&req.profile_id, &req.command, DEFAULT_OFFLOAD_INLINE_CHARS)
+            .execute_command_for_conversation(
+                req.conversation_id.as_deref(),
+                &req.profile_id,
+                &req.command,
+                DEFAULT_OFFLOAD_INLINE_CHARS,
+            )
             .await
     }
 

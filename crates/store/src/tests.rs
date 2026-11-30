@@ -399,3 +399,50 @@ fn t02_fresh_storage_seeds_no_ssh_profiles() {
     );
 }
 
+#[test]
+fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_conversations() {
+    let store = SqliteStore::open_in_memory().expect("in-memory store");
+    let conv_a = store
+        .create_conversation(Some("Conv A".to_string()), None, None)
+        .expect("conv A");
+    let conv_b = store
+        .create_conversation(Some("Conv B".to_string()), None, None)
+        .expect("conv B");
+
+    let ref_a = kernel::OffloadedRef {
+        ref_id: "ref_tool_conv_a".to_string(),
+        source: "tool:ego_browser_run".to_string(),
+        preview: "preview A".to_string(),
+        content: "full output A".to_string(),
+        total_chars: 13,
+        created_at: String::new(),
+    };
+    let ref_b = kernel::OffloadedRef {
+        ref_id: "ref_tool_conv_b".to_string(),
+        source: "tool:ssh_exec".to_string(),
+        preview: "preview B".to_string(),
+        content: "full output B".to_string(),
+        total_chars: 13,
+        created_at: String::new(),
+    };
+
+    store
+        .save_offloaded_ref_for_conversation(Some(&conv_a.id), &ref_a)
+        .expect("save ref A");
+    store
+        .save_offloaded_ref_for_conversation(Some(&conv_b.id), &ref_b)
+        .expect("save ref B");
+    assert_eq!(store.count_offloaded_refs().expect("count before"), 2);
+
+    assert!(store.delete_conversation(&conv_a.id).expect("delete conv A"));
+    assert_eq!(store.count_offloaded_refs().expect("count after"), 1);
+    assert!(
+        matches!(store.get_offloaded_ref("ref_tool_conv_a"), Err(kernel::AppError::NotFound(_))),
+        "ref belonging to deleted conversation must be removed"
+    );
+    assert_eq!(
+        store.get_offloaded_ref("ref_tool_conv_b").expect("ref B kept").content,
+        "full output B"
+    );
+}
+
