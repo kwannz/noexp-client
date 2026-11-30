@@ -223,12 +223,20 @@ pub fn sanitize_log_line(raw: &str) -> String {
         "apiKey=",
         "api_key:",
         "apiKey:",
+        "\"api_key\":",
+        "\"apiKey\":",
         "x-api-key:",
         "x-api-key=",
         "authorization:",
         "password=",
+        "\"password\":",
+        "password:",
         "token=",
+        "\"token\":",
+        "token:",
         "secret=",
+        "\"secret\":",
+        "secret:",
     ] {
         s = redact_kv_secret(&s, marker);
     }

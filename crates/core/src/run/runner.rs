@@ -8,8 +8,8 @@ use tracing::Instrument;
 
 use kernel::{
     run_span, should_use_native_claude_api, turn_span, AppError, AppResult, BrowserDriver,
-    Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore, ModelClient, Store,
-    TokenUsage, DEFAULT_CONTEXT_WINDOW,
+    Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore, ModelClient, PluginHost,
+    Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::context::maybe_compact_context;
@@ -38,6 +38,7 @@ use crate::run::stage5_hooks::{
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::tools::browser_ssh::ToolExecOutcome;
+use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
 use crate::tools::SshManager;
 
@@ -98,6 +99,7 @@ pub struct HarnessRunner {
     pub(crate) ssh: Arc<SshManager>,
     pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
+    pub(crate) plugin_host: Option<Arc<dyn PluginHost>>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
@@ -122,6 +124,7 @@ impl HarnessRunner {
             ssh,
             memory_store: None,
             embedder: None,
+            plugin_host: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
             resource_locks: Arc::new(KeyedResourceLocks::new()),
             delegate_executor: None,
@@ -138,6 +141,11 @@ impl HarnessRunner {
 
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
         self.embedder = Some(embedder);
+        self
+    }
+
+    pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self {
+        self.plugin_host = Some(plugin_host);
         self
     }
 
@@ -523,9 +531,14 @@ impl HarnessRunner {
         )
         .await;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
+        let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
         let initial_specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
         let mut openai_tools = to_openai_tools(&initial_specs);
         let mut claude_tools = to_claude_tools(&initial_specs);
+        if self.plugin_host.is_some() && !plugin_snapshot.is_empty() {
+            openai_tools.extend(plugin_snapshot.to_openai_tools());
+            claude_tools.extend(plugin_snapshot.to_claude_tools());
+        }
 
         let mut openai_messages = build_initial_openai_messages(&compiled);
         let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
@@ -705,6 +718,7 @@ impl HarnessRunner {
                     &prepared,
                     &mounted_palace_ids,
                     &keyword_only_palaces,
+                    Arc::clone(&plugin_snapshot),
                     tainted_by_untrusted,
                     &trace,
                     Arc::clone(&sink),
@@ -908,6 +922,10 @@ impl HarnessRunner {
                 let specs = active_tool_specs_for_run(refreshed, allow_delegate, None);
                 openai_tools = to_openai_tools(&specs);
                 claude_tools = to_claude_tools(&specs);
+                if self.plugin_host.is_some() && !plugin_snapshot.is_empty() {
+                    openai_tools.extend(plugin_snapshot.to_openai_tools());
+                    claude_tools.extend(plugin_snapshot.to_claude_tools());
+                }
             }
 
             if is_claude {

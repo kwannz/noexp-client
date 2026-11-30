@@ -225,6 +225,8 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         ssh: runner.ssh.as_ref(),
         memory_store: None,
         embedder: None,
+        plugin_host: None,
+        plugin_snapshot: None,
         mounted_palace_ids: &empty_palaces,
         keyword_only_palaces: &empty_kw,
         tainted_by_untrusted: false,

@@ -14,6 +14,9 @@ use core::guard::user_rules::{
 };
 use core::run::stage7_hooks::{list_all_agent_roles, validate_and_save_custom_role};
 use core::tools::delegate::BuiltInRole;
+use drivers::plugin_host::{
+    stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
+};
 use kernel::{
     AgentRoleInfo, AppError, AppResult, Command, CustomRoleConfig, DiagnoseReport, ErrorClass,
     GuardRuleException, GuardRulesSnapshot, PluginManifest, PluginRecord, PluginStatus,
@@ -97,18 +100,60 @@ impl AppContext {
         Ok(val)
     }
 
-    // --- Section 6.9 MCP Plugin lifecycle (delegates to `plugin_host` when wired in 7C) ---
+    // --- Section 6.9 MCP Plugin lifecycle (wired to `McpStdioPluginHost`) ---
 
     pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
-        self.store.list_plugins()
+        let mut records = self.store.list_plugins()?;
+        for record in &mut records {
+            if record.manifest.manifest_hash.trim().is_empty()
+                || record.manifest.entry_hash.trim().is_empty()
+            {
+                continue;
+            }
+            if let Ok(IntegrityCheck::Tampered { reason }) =
+                verify_manifest_integrity(&record.manifest)
+            {
+                record.status = PluginStatus::Tampered;
+                for tool in &mut record.tools {
+                    tool.auto_approve = false;
+                }
+                record.last_error = Some(reason);
+                if let Err(err) = self.store.upsert_plugin(record) {
+                    tracing::warn!(
+                        module = "PLG",
+                        code = %err.code(),
+                        plugin_id = %record.manifest.id,
+                        error = %err,
+                        "Failed to persist tampered plugin status during list_plugins"
+                    );
+                }
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let host = std::sync::Arc::clone(&self.mcp_plugin_host);
+                    let id = record.manifest.id.clone();
+                    handle.spawn(async move {
+                        if let Err(err) = kernel::PluginHost::stop_plugin(host.as_ref(), &id).await {
+                            tracing::warn!(
+                                module = "PLG",
+                                code = %err.code(),
+                                plugin_id = %id,
+                                error = %err,
+                                "Failed to stop tampered plugin process"
+                            );
+                        }
+                    });
+                }
+            }
+        }
+        Ok(records)
     }
 
-    pub fn register_plugin_manifest(&self, manifest: PluginManifest) -> AppResult<PluginRecord> {
+    pub fn register_plugin_manifest(&self, mut manifest: PluginManifest) -> AppResult<PluginRecord> {
         if manifest.id.trim().is_empty() || manifest.command.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "Plugin manifest requires non-empty id and command".to_string(),
             ));
         }
+        stamp_manifest_hashes(&mut manifest)?;
         let record = PluginRecord {
             manifest,
             status: PluginStatus::ManifestPending,
@@ -121,6 +166,20 @@ impl AppContext {
 
     pub async fn approve_plugin_start(&self, plugin_id: &str) -> AppResult<PluginRecord> {
         let mut record = self.store.get_plugin(plugin_id)?;
+        if self
+            .mcp_plugin_host
+            .verify_and_enforce_record(&mut record)
+            .await?
+        {
+            self.store.upsert_plugin(&record)?;
+            return Err(AppError::coded(
+                "PLG-010",
+                ErrorClass::UserFixable,
+                record.last_error.unwrap_or_else(|| {
+                    "Plugin manifest or entry file changed since registration.".to_string()
+                }),
+            ));
+        }
         if let Some(ref host) = self.plugin_host {
             let discovered = host.start_and_discover(&record.manifest).await?;
             record.tools = discovered;
@@ -132,6 +191,15 @@ impl AppContext {
 
     pub fn enable_plugin_tools(&self, plugin_id: &str) -> AppResult<PluginRecord> {
         let mut record = self.store.get_plugin(plugin_id)?;
+        if let IntegrityCheck::Tampered { reason } = verify_manifest_integrity(&record.manifest)? {
+            record.status = PluginStatus::Tampered;
+            for tool in &mut record.tools {
+                tool.auto_approve = false;
+            }
+            record.last_error = Some(reason.clone());
+            self.store.upsert_plugin(&record)?;
+            return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
+        }
         if record.status == PluginStatus::Tampered {
             return Err(AppError::coded(
                 "PLG-010",

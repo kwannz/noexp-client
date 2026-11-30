@@ -658,7 +658,14 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
         let ctx = AppContext::open_in_memory().expect("in-memory ctx");
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
 
-        // 1. Plugin two-step registration lifecycle
+        // 1. Plugin two-step registration lifecycle backed by real Node MCP demo plugin
+        let demo_server = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("examples")
+            .join("mcp-demo-plugin")
+            .join("server.mjs");
+        let demo_path_str = demo_server.to_string_lossy().to_string();
         let reg_val = ctx
             .dispatch(
                 Command::RegisterPluginManifest {
@@ -668,11 +675,11 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
                         version: "0.1.0".to_string(),
                         description: "Sample stdio MCP plugin".to_string(),
                         command: "node".to_string(),
-                        args: vec!["server.mjs".to_string()],
-                        entry_path: "/tmp/server.mjs".to_string(),
+                        args: vec![demo_path_str.clone()],
+                        entry_path: demo_path_str,
                         env_allowlist: vec!["PATH".to_string()],
-                        manifest_hash: "sha256:111".to_string(),
-                        entry_hash: "sha256:222".to_string(),
+                        manifest_hash: String::new(),
+                        entry_hash: String::new(),
                     },
                 },
                 Arc::clone(&sink),
@@ -681,6 +688,8 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .expect("register plugin");
         let reg: kernel::PluginRecord = serde_json::from_value(reg_val).expect("parse plugin");
         assert_eq!(reg.status, kernel::PluginStatus::ManifestPending);
+        assert_eq!(reg.manifest.manifest_hash.len(), 64);
+        assert_eq!(reg.manifest.entry_hash.len(), 64);
 
         let started_val = ctx
             .dispatch(
@@ -694,6 +703,10 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
         let started: kernel::PluginRecord =
             serde_json::from_value(started_val).expect("parse started");
         assert_eq!(started.status, kernel::PluginStatus::ToolsPending);
+        assert!(
+            started.tools.iter().any(|t| t.name == "echo_text"),
+            "approve_plugin_start must discover real MCP demo plugin tools"
+        );
 
         let enabled_val = ctx
             .dispatch(
@@ -874,5 +887,19 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             .expect("rule traces");
         assert!(rule_traces.iter().any(|t| t.event == "guard_rule_saved"));
         assert!(rule_traces.iter().any(|t| t.event == "guard_rules_reset"));
+
+        // Cleanly disable the demo MCP plugin child process.
+        let disabled_val = ctx
+            .dispatch(
+                Command::DisablePlugin {
+                    plugin_id: "sample-mcp".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("disable plugin");
+        let disabled: kernel::PluginRecord =
+            serde_json::from_value(disabled_val).expect("parse disabled");
+        assert_eq!(disabled.status, kernel::PluginStatus::Disabled);
     });
 }

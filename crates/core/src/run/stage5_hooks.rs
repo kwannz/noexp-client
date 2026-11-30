@@ -24,10 +24,12 @@ use crate::tools::spec::ActiveToolFlags;
 use crate::tools::SshManager;
 
 /// Returns true for tools whose output comes from untrusted external sources (browser pages,
-/// remote SSH hosts, or stored external tool outputs). Executing any of these marks the
-/// current run as `tainted_by_untrusted = true` so subsequent `remember` calls require `AskGate`.
+/// remote SSH hosts, stored external tool outputs, or third-party MCP plugins). Executing any of
+/// these marks the current run as `tainted_by_untrusted = true` so subsequent `remember` calls
+/// require `AskGate`.
 pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
     matches!(tool_name, "ego_browser_run" | "ssh_exec" | "fetch_ref")
+        || tool_name.starts_with("plugin.")
 }
 
 /// Resolves mounted palaces for a conversation and identifies which ones are `keyword_only`.

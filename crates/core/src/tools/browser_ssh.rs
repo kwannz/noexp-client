@@ -14,11 +14,14 @@ use crate::context::recall::DEFAULT_RECALL_BUDGET_TOKENS;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind,
     Embedder, EventSink, HarnessEvent, HarnessPhase, HarnessPhasePayload, MemoryStore,
-    OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
+    OffloadedRef, PluginHost, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 use crate::guard::guardrails::{assess_ssh_command_with_policy, ApprovalGate, AskOutcome};
 use crate::guard::user_rules::load_guard_policy_for_target;
+use crate::tools::plugin_tool::{
+    execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
+};
 use crate::tools::remember::{execute_remember_tool, RememberToolContext, RememberToolInput};
 use crate::tools::request_capability::{
     execute_request_capability_json, REQUEST_CAPABILITY_TOOL_NAME,
@@ -33,6 +36,8 @@ pub(crate) struct ToolExecContext<'a> {
     pub ssh: &'a SshManager,
     pub memory_store: Option<&'a dyn MemoryStore>,
     pub embedder: Option<&'a dyn Embedder>,
+    pub plugin_host: Option<&'a dyn PluginHost>,
+    pub plugin_snapshot: Option<&'a PluginToolSnapshot>,
     pub mounted_palace_ids: &'a [String],
     pub keyword_only_palaces: &'a HashSet<String>,
     pub tainted_by_untrusted: bool,
@@ -68,9 +73,44 @@ impl<'a> ToolExecContext<'a> {
             REQUEST_CAPABILITY_TOOL_NAME => self.run_request_capability_tool(tc, sink).await,
             "retrieve" => self.run_retrieve_tool(tc).await,
             "remember" => self.run_remember_tool(tc, sink).await,
+            name if name.starts_with(PLUGIN_TOOL_PREFIX) => self.run_plugin_tool(tc, sink).await,
             other => Ok(ToolExecOutcome::Output(format!(
-                "Unknown tool '{other}'. Available tools: ego_browser_run, ssh_exec, fetch_ref, retrieve, remember, request_capability."
+                "Unknown tool '{other}'. Available tools: ego_browser_run, ssh_exec, fetch_ref, retrieve, remember, request_capability, plugin.*."
             ))),
+        }
+    }
+
+    async fn run_plugin_tool(
+        &mut self,
+        tc: &ToolCallRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<ToolExecOutcome> {
+        let Some(host) = self.plugin_host else {
+            return Err(AppError::InvalidInput(format!(
+                "Plugin host is not configured for '{}'",
+                tc.name
+            )));
+        };
+        let empty = PluginToolSnapshot::default();
+        let snapshot = self.plugin_snapshot.unwrap_or(&empty);
+        let policy = load_guard_policy_for_target(self.store, "plugin");
+        match execute_plugin_tool(
+            self.store,
+            host,
+            self.approvals,
+            &policy,
+            snapshot,
+            self.run_id,
+            self.conversation_id,
+            &tc.name,
+            &tc.arguments,
+            self.cancel_rx,
+            sink,
+        )
+        .await?
+        {
+            PluginToolOutcome::Output(out) => Ok(ToolExecOutcome::Output(out)),
+            PluginToolOutcome::Cancelled => Ok(ToolExecOutcome::Cancelled(None)),
         }
     }
 
@@ -567,6 +607,8 @@ mod tests {
             ssh: &ssh,
             memory_store: None,
             embedder: None,
+            plugin_host: None,
+            plugin_snapshot: None,
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
@@ -613,6 +655,8 @@ mod tests {
             ssh: &ssh,
             memory_store: None,
             embedder: None,
+            plugin_host: None,
+            plugin_snapshot: None,
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,

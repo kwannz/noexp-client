@@ -69,6 +69,7 @@ export function useLayoutOverlays({
   const [sshDrawerOpen, setSshDrawerOpen] = useState(false);
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
   const [rolesDrawerOpen, setRolesDrawerOpen] = useState(false);
+  const [pluginsDrawerOpen, setPluginsDrawerOpen] = useState(false);
 
   const closeAllOverlays = useCallback(() => {
     setModelPaletteOpen(false);
@@ -78,6 +79,7 @@ export function useLayoutOverlays({
     setSettingsDrawerOpen(false);
     setRulesDrawerOpen(false);
     setRolesDrawerOpen(false);
+    setPluginsDrawerOpen(false);
     closeDiagnostics();
   }, [closeDiagnostics]);
 
@@ -98,6 +100,12 @@ export function useLayoutOverlays({
     closeAllOverlays();
     collapseCompactChrome();
     setRolesDrawerOpen(true);
+  }, [closeAllOverlays, collapseCompactChrome]);
+
+  const openPluginsDrawer = useCallback(() => {
+    closeAllOverlays();
+    collapseCompactChrome();
+    setPluginsDrawerOpen(true);
   }, [closeAllOverlays, collapseCompactChrome]);
 
   const toggleDiagnosticsDrawer = useCallback(() => {
@@ -153,6 +161,10 @@ export function useLayoutOverlays({
   const toggleSettingsDrawer = useCallback(
     () => makeExclusiveToggle(settingsDrawerOpen, setSettingsDrawerOpen, true),
     [makeExclusiveToggle, settingsDrawerOpen],
+  );
+  const togglePluginsDrawer = useCallback(
+    () => makeExclusiveToggle(pluginsDrawerOpen, setPluginsDrawerOpen, true),
+    [makeExclusiveToggle, pluginsDrawerOpen],
   );
 
   const toggleSidebar = useCallback(() => {
@@ -232,7 +244,8 @@ export function useLayoutOverlays({
     memoryDrawerOpen ||
     settingsDrawerOpen ||
     rulesDrawerOpen ||
-    rolesDrawerOpen;
+    rolesDrawerOpen ||
+    pluginsDrawerOpen;
 
   return {
     isCompactViewport,
@@ -260,10 +273,13 @@ export function useLayoutOverlays({
     setRulesDrawerOpen,
     rolesDrawerOpen,
     setRolesDrawerOpen,
+    pluginsDrawerOpen,
+    setPluginsDrawerOpen,
     anyDrawerOpen,
     closeAllOverlays,
     openRulesDrawer,
     openRolesDrawer,
+    openPluginsDrawer,
     toggleDiagnosticsDrawer,
     toggleMemoryDrawer,
     toggleModelPalette,
@@ -271,5 +287,6 @@ export function useLayoutOverlays({
     toggleBudgetDrawer,
     toggleSshDrawer,
     toggleSettingsDrawer,
+    togglePluginsDrawer,
   };
 }

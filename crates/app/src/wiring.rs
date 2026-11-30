@@ -5,7 +5,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
-use drivers::{EgoLiteDriver, SystemSshExecutor};
+use drivers::{EgoLiteDriver, McpStdioPluginHost, SystemSshExecutor};
 use kernel::{
     AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
     SshDriver, Store,
@@ -27,6 +27,7 @@ pub struct AppContext {
     pub memory: Arc<RoutedMemoryStore>,
     pub runner: HarnessRunner,
     pub data_dir: PathBuf,
+    pub mcp_plugin_host: Arc<McpStdioPluginHost>,
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     events_tx: broadcast::Sender<HarnessEvent>,
 }
@@ -105,6 +106,9 @@ impl AppContext {
             palaces_dir,
             secrets_dir,
         )?);
+        let mcp_plugin_host = Arc::new(McpStdioPluginHost::new());
+        let plugin_host_dyn: Arc<dyn PluginHost> =
+            Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
         let runner = core::orchestrate::wire_orchestrator(
             HarnessRunner::new(
                 Arc::clone(&model_client),
@@ -114,7 +118,8 @@ impl AppContext {
                 Arc::clone(&ssh),
             )
             .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
-            .with_embedder(memory.embedder_arc()),
+            .with_embedder(memory.embedder_arc())
+            .with_plugin_host(Arc::clone(&plugin_host_dyn)),
         );
         let (events_tx, _) = broadcast::channel(512);
         Ok(Self {
@@ -126,12 +131,14 @@ impl AppContext {
             memory,
             runner,
             data_dir,
-            plugin_host: None,
+            mcp_plugin_host,
+            plugin_host: Some(plugin_host_dyn),
             events_tx,
         })
     }
 
     pub fn with_plugin_host(mut self, host: Arc<dyn PluginHost>) -> Self {
+        self.runner = self.runner.with_plugin_host(Arc::clone(&host));
         self.plugin_host = Some(host);
         self
     }

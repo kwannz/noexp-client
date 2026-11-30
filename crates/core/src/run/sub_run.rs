@@ -39,6 +39,7 @@ use crate::run::stage5_hooks::{
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
+use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
 
 /// Isolated sub-run specification constructed by Layer 3 `orchestrate`.
@@ -269,8 +270,17 @@ impl HarnessRunner {
         } else {
             active_tool_specs_for_run(base_flags, false, Some(spec.role))
         };
-        let openai_tools = to_openai_tools(&filtered_specs);
-        let claude_tools = to_claude_tools(&filtered_specs);
+        let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
+        let mut openai_tools = to_openai_tools(&filtered_specs);
+        let mut claude_tools = to_claude_tools(&filtered_specs);
+        if self.plugin_host.is_some() && custom_allowlist.is_some() && !plugin_snapshot.is_empty() {
+            for pspec in plugin_snapshot.to_specs() {
+                if allows_tool_name(&pspec.name) {
+                    openai_tools.push(pspec.to_openai_value());
+                    claude_tools.push(pspec.to_claude_value());
+                }
+            }
+        }
 
         let is_claude = should_use_native_claude_api(
             &config.gateway_base_url,
@@ -508,6 +518,7 @@ impl HarnessRunner {
             let runner_c = self.clone();
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
             let kw_arc = Arc::new(keyword_only_palaces.clone());
+            let plugin_snap_arc = Arc::clone(&plugin_snapshot);
             let role = spec.role;
             let custom_allow_arc = Arc::new(custom_allowlist.clone());
             let role_name_arc = Arc::new(role_name.clone());
@@ -525,6 +536,7 @@ impl HarnessRunner {
                     let runner = runner_c.clone();
                     let mounted = Arc::clone(&mounted_arc);
                     let kw = Arc::clone(&kw_arc);
+                    let plugin_snap = Arc::clone(&plugin_snap_arc);
                     let custom_allow = Arc::clone(&custom_allow_arc);
                     let role_label = Arc::clone(&role_name_arc);
                     let run_id = Arc::clone(&sub_run_id_arc);
@@ -560,6 +572,8 @@ impl HarnessRunner {
                             ssh: runner.ssh.as_ref(),
                             memory_store: runner.memory_store.as_deref(),
                             embedder: runner.embedder.as_deref(),
+                            plugin_host: runner.plugin_host.as_deref(),
+                            plugin_snapshot: Some(plugin_snap.as_ref()),
                             mounted_palace_ids: mounted.as_slice(),
                             keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,

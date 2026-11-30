@@ -100,10 +100,13 @@ export function App() {
     setRulesDrawerOpen,
     rolesDrawerOpen,
     setRolesDrawerOpen,
+    pluginsDrawerOpen,
+    setPluginsDrawerOpen,
     anyDrawerOpen,
     closeAllOverlays,
     openRulesDrawer,
     openRolesDrawer,
+    openPluginsDrawer,
     toggleDiagnosticsDrawer,
     toggleMemoryDrawer,
     toggleModelPalette,
@@ -111,6 +114,7 @@ export function App() {
     toggleBudgetDrawer,
     toggleSshDrawer,
     toggleSettingsDrawer,
+    togglePluginsDrawer,
   } = useLayoutOverlays({
     diagnosticsOpen,
     openDiagnosticsForRun,
@@ -504,6 +508,8 @@ export function App() {
         onToggleBudgetDrawer={toggleBudgetDrawer}
         memoryOpen={memoryDrawerOpen}
         onToggleMemoryDrawer={toggleMemoryDrawer}
+        pluginsOpen={pluginsDrawerOpen}
+        onTogglePluginsDrawer={togglePluginsDrawer}
         diagnosticsOpen={diagnosticsOpen}
         onToggleDiagnostics={toggleDiagnosticsDrawer}
         activeSshProfile={activeSshProfile}
@@ -736,6 +742,9 @@ export function App() {
         rolesDrawerOpen={rolesDrawerOpen}
         onOpenRolesDrawer={openRolesDrawer}
         onCloseRolesDrawer={() => setRolesDrawerOpen(false)}
+        pluginsDrawerOpen={pluginsDrawerOpen}
+        onOpenPluginsDrawer={openPluginsDrawer}
+        onClosePluginsDrawer={() => setPluginsDrawerOpen(false)}
         showToast={showToast}
         toast={toast}
         onDismissToast={() => setToast(null)}

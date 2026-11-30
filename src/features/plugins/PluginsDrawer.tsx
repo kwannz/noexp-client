@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { PluginRecord, PluginStatus } from "@/core/bindings";
-import { useStage7PluginsI18n } from "@/core/i18n/stage7PluginsKeys";
+import { useI18n, type TranslationKey, type TranslationParams } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
 import { cn, extractErrorMessage } from "@/ui/utils";
@@ -52,8 +52,15 @@ function statusBadgeVariant(
   }
 }
 
+type PluginKeySuffix = Extract<TranslationKey, `plugins.${string}`> extends `plugins.${infer K}` ? K : never;
+
 export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
-  const t7 = useStage7PluginsI18n();
+  const { t } = useI18n();
+  const t7 = useCallback(
+    (key: PluginKeySuffix, params?: TranslationParams) =>
+      t(`plugins.${key}` as TranslationKey, params),
+    [t],
+  );
   const [plugins, setPlugins] = useState<PluginRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);

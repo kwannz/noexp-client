@@ -20,6 +20,7 @@ import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
 import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import { RulesDrawer } from "@/features/rules/RulesDrawer";
 import { RolesDrawer } from "@/features/roles/RolesDrawer";
+import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
 
 export interface AppDrawersProps {
   modelPaletteOpen: boolean;
@@ -84,6 +85,10 @@ export interface AppDrawersProps {
   rolesDrawerOpen: boolean;
   onOpenRolesDrawer: () => void;
   onCloseRolesDrawer: () => void;
+
+  pluginsDrawerOpen: boolean;
+  onOpenPluginsDrawer: () => void;
+  onClosePluginsDrawer: () => void;
 
   showToast: (text: string) => void;
   toast: ToastMessage | null;
@@ -153,6 +158,7 @@ export function AppDrawers(props: AppDrawersProps) {
         isSyncingModels={props.isSyncingModels}
         onOpenRules={props.onOpenRulesDrawer}
         onOpenRoles={props.onOpenRolesDrawer}
+        onOpenPlugins={props.onOpenPluginsDrawer}
       />
 
       <MemoryPalaceDrawer
@@ -171,6 +177,12 @@ export function AppDrawers(props: AppDrawersProps) {
       <RolesDrawer
         open={props.rolesDrawerOpen}
         onClose={props.onCloseRolesDrawer}
+        onNotice={props.showToast}
+      />
+
+      <PluginsDrawer
+        open={props.pluginsDrawerOpen}
+        onClose={props.onClosePluginsDrawer}
         onNotice={props.showToast}
       />
 

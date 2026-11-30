@@ -10,12 +10,11 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, AskKind, ErrorClass, GuardRuleException, GuardRuleSummary,
-    GuardRulesSnapshot, RiskCategory, RuleLayer, RunTraceEvent, Store, UserGuardRule,
-    UserRuleAction,
+    AppError, AppResult, ErrorClass, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
+    RiskCategory, RuleLayer, RunTraceEvent, Store, UserGuardRule,
 };
 
-use crate::guard::rules::{GuardPolicy, RiskFinding, UserRule, DEFAULT_RULE_IDS, FIXED_RULE_IDS};
+use crate::guard::rules::{GuardPolicy, UserRule, DEFAULT_RULE_IDS, FIXED_RULE_IDS};
 
 pub const GUARD_RULES_TRACE_RUN_ID: &str = "guard-rules";
 pub const GUARD_RULES_TRACE_CONV_ID: &str = "system";
@@ -111,53 +110,6 @@ pub fn load_guard_policy_for_target(store: &dyn Store, target: &str) -> GuardPol
     }
 
     policy
-}
-
-/// Evaluates persisted user rules (and fixed safety checks) against a plugin tool invocation
-/// (`plugin.<plugin_id>.<tool_name>`, Section 6.9 #5 / 6.10).
-pub fn assess_plugin_tool_with_store(
-    store: &dyn Store,
-    plugin_id: &str,
-    tool_name: &str,
-    args_json: &str,
-) -> Option<RiskFinding> {
-    let policy = load_guard_policy_for_target(store, "plugin");
-    let haystack = format!("plugin.{plugin_id}.{tool_name} {args_json}").to_ascii_lowercase();
-    for rule in &policy.user_rules {
-        let needle = rule.pattern.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            continue;
-        }
-        if haystack.contains(&needle) {
-            let denied = rule.action == UserRuleAction::Deny;
-            return Some(RiskFinding {
-                category: RiskCategory::ExternalSubmit,
-                kind: AskKind::GuardAction,
-                matched_rule: rule.id.clone(),
-                rule_layer: RuleLayer::Custom,
-                denied_by_policy: denied,
-                summary: if denied {
-                    format!(
-                        "Blocked plugin tool 'plugin.{plugin_id}.{tool_name}' by user rule '{}'",
-                        rule.description
-                    )
-                } else {
-                    format!(
-                        "User rule '{}' requires confirmation before running 'plugin.{plugin_id}.{tool_name}'",
-                        rule.description
-                    )
-                },
-                why_asked: format!(
-                    "Matched custom user rule '{}' (action: {:?}).",
-                    rule.id, rule.action
-                ),
-                matched_snippet: Some(rule.pattern.clone()),
-                target_url: Some(format!("plugin://{plugin_id}/{tool_name}")),
-                actions_preview: vec![format!("plugin.{plugin_id}.{tool_name}")],
-            });
-        }
-    }
-    None
 }
 
 /// Records every guardrail rule change or reset into `run_trace` (Section 7.4 L675).
@@ -315,7 +267,7 @@ pub fn reset_guard_rules_with_audit(store: &dyn Store) -> AppResult<GuardRulesSn
 
 #[cfg(test)]
 mod tests {
-    use kernel::BrowserAction;
+    use kernel::{BrowserAction, UserRuleAction};
     use store::SqliteStore;
 
     use super::*;
@@ -389,14 +341,11 @@ mod tests {
         assert!(ssh_hit.denied_by_policy);
         assert_eq!(ssh_hit.rule_layer, RuleLayer::Custom);
 
-        let plugin_hit = assess_plugin_tool_with_store(
-            &store,
-            "db-mcp",
-            "run_sql",
-            r#"{"sql":"drop_all_tables"}"#,
-        )
-        .expect("user deny rule must match plugin tool");
-        assert!(plugin_hit.denied_by_policy);
+        let plugin_policy = load_guard_policy_for_target(&store, "plugin");
+        assert!(
+            plugin_policy.user_rules.iter().any(|r| r.id == "deny-drop"),
+            "user deny rule must be loaded into live plugin GuardPolicy"
+        );
 
         // 4. Factory reset clears custom rules & records audit events in run_trace
         let reset = reset_guard_rules_with_audit(&store).expect("reset");

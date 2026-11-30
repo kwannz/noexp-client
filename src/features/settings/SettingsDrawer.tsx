@@ -46,6 +46,7 @@ interface SettingsDrawerProps {
   isSyncingModels: boolean;
   onOpenRules?: () => void;
   onOpenRoles?: () => void;
+  onOpenPlugins?: () => void;
 }
 
 const PROVIDER_QUICK_PRESETS = [
@@ -83,6 +84,7 @@ export function SettingsDrawer({
   isSyncingModels,
   onOpenRules,
   onOpenRoles,
+  onOpenPlugins,
 }: SettingsDrawerProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<GlobalConfig | null>(config);
@@ -532,8 +534,8 @@ export function SettingsDrawer({
           />
         </div>
 
-        {/* Governance quick launchers (Safety Rules & Agent Roles, Section 6.10) */}
-        {(onOpenRules || onOpenRoles) && (
+        {/* Governance quick launchers (Safety Rules, Agent Roles & MCP Plugins, Sections 6.9-6.10) */}
+        {(onOpenRules || onOpenRoles || onOpenPlugins) && (
           <div className="rounded-xl bg-elevated/50 border border-hairline p-3 space-y-2">
             <div className="text-[12px] font-medium text-ink-primary">
               {t("settings.governanceTitle")}
@@ -549,6 +551,12 @@ export function SettingsDrawer({
                 <Button size="xs" variant="outline" onClick={onOpenRoles}>
                   <Server className="h-3 w-3 text-accent-cool" />
                   {t("settings.openRoles")}
+                </Button>
+              )}
+              {onOpenPlugins && (
+                <Button size="xs" variant="outline" onClick={onOpenPlugins}>
+                  <Wifi className="h-3 w-3 text-accent-warm" />
+                  {t("settings.openPlugins")}
                 </Button>
               )}
             </div>

@@ -119,20 +119,42 @@ test("[6.9] pluginLogic validates manifests, parses JSON drafts, and drives two-
   );
 });
 
-test("[6.9] stage7PluginsKeys trilingual dictionary enforces honest trust disclosure and zero deprecated terms", async () => {
-  const { STAGE7_PLUGINS_I18N, translateStage7Plugins } = await loadTsModule(
-    "src/core/i18n/stage7PluginsKeys.ts",
-    "stage7PluginsKeys.mjs",
+test("[6.9] merged plugins.* trilingual dictionary enforces honest trust disclosure and deletes temp stage7PluginsKeys.ts", async () => {
+  let tempExists = true;
+  try {
+    await readFile(path.resolve("src/core/i18n/stage7PluginsKeys.ts"), "utf8");
+  } catch {
+    tempExists = false;
+  }
+  assert.equal(tempExists, false, "Temporary stage7PluginsKeys.ts must be deleted after merge");
+
+  const [{ en }, { zhCN }, { zhTW }] = await Promise.all([
+    loadTsModule("src/core/i18n/en.ts", "i18nEnPlugins.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "i18nZhCnPlugins.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "i18nZhTwPlugins.mjs"),
+  ]);
+
+  const pluginKeys = Object.keys(en)
+    .filter((k) => k.startsWith("plugins."))
+    .sort();
+  assert.ok(pluginKeys.length >= 45, "Expected merged plugins.* keys");
+  assert.deepEqual(
+    Object.keys(zhCN).filter((k) => k.startsWith("plugins.")).sort(),
+    pluginKeys,
+  );
+  assert.deepEqual(
+    Object.keys(zhTW).filter((k) => k.startsWith("plugins.")).sort(),
+    pluginKeys,
   );
 
-  const enKeys = Object.keys(STAGE7_PLUGINS_I18N.en).sort();
-  assert.deepEqual(Object.keys(STAGE7_PLUGINS_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(STAGE7_PLUGINS_I18N["zh-TW"]).sort(), enKeys);
-
   const forbidden = /\b(harness|hitl|offload|prism)\b/i;
-  for (const locale of ["en", "zh-CN", "zh-TW"]) {
-    for (const key of enKeys) {
-      const val = STAGE7_PLUGINS_I18N[locale][key];
+  for (const [locale, dict] of [
+    ["en", en],
+    ["zh-CN", zhCN],
+    ["zh-TW", zhTW],
+  ]) {
+    for (const key of pluginKeys) {
+      const val = dict[key];
       assert.equal(typeof val, "string");
       assert.ok(val.trim().length > 0, `${locale}.${key} must be non-empty`);
       assert.equal(
@@ -145,22 +167,16 @@ test("[6.9] stage7PluginsKeys trilingual dictionary enforces honest trust disclo
 
   // Honest §6.9 trust disclosure in all 3 locales (never claims OS sandbox)
   assert.ok(
-    STAGE7_PLUGINS_I18N.en.trustWarningTitle
-      .toLowerCase()
-      .includes("trusting its author"),
+    en["plugins.trustWarningTitle"].toLowerCase().includes("trusting its author"),
   );
   assert.ok(
-    STAGE7_PLUGINS_I18N["zh-CN"].trustWarningTitle.includes(
-      "启用一个插件等于信任它的作者",
-    ),
+    zhCN["plugins.trustWarningTitle"].includes("启用一个插件等于信任它的作者"),
   );
   assert.ok(
-    STAGE7_PLUGINS_I18N["zh-TW"].trustWarningTitle.includes(
-      "啟用一個外掛等於信任它的作者",
-    ),
+    zhTW["plugins.trustWarningTitle"].includes("啟用一個外掛等於信任它的作者"),
   );
   assert.equal(
-    translateStage7Plugins("zh-CN", "discoveredToolsTitle", { count: 2 }),
+    zhCN["plugins.discoveredToolsTitle"].replace("{count}", "2"),
     "提供的工具（2）",
   );
 });

@@ -9,6 +9,7 @@ import {
   Languages,
   Moon,
   PanelLeft,
+  Plug,
   Settings2,
   Sparkles,
   Sun,
@@ -54,6 +55,8 @@ interface TopNavProps {
   onToggleBudgetDrawer: () => void;
   memoryOpen?: boolean;
   onToggleMemoryDrawer?: () => void;
+  pluginsOpen?: boolean;
+  onTogglePluginsDrawer?: () => void;
   diagnosticsOpen?: boolean;
   onToggleDiagnostics?: () => void;
   activeSshProfile: SshHostSummary | null;
@@ -84,6 +87,8 @@ export function TopNav({
   onToggleBudgetDrawer,
   memoryOpen = false,
   onToggleMemoryDrawer,
+  pluginsOpen = false,
+  onTogglePluginsDrawer,
   diagnosticsOpen = false,
   onToggleDiagnostics,
   activeSshProfile,
@@ -330,6 +335,21 @@ export function TopNav({
               aria-label={t("nav.toggleMemoryAria")}
             >
               <Brain className="h-4 w-4 text-accent-warm" />
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* MCP Plugins Drawer Toggle (Section 6.9) */}
+        {onTogglePluginsDrawer && (
+          <Tooltip label={t("nav.pluginsTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onTogglePluginsDrawer}
+              className={cn(pluginsOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.togglePluginsAria")}
+            >
+              <Plug className="h-4 w-4 text-accent-emerald" />
             </Button>
           </Tooltip>
         )}

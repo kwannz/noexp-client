@@ -20,6 +20,7 @@ use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{HarnessRunner, PreparedRun};
 use crate::run::stage5_hooks::is_untrusted_tool;
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::plugin_tool::PluginToolSnapshot;
 
 pub(crate) struct ExecutedToolCall {
     pub(crate) tc: ToolCallRequest,
@@ -52,6 +53,7 @@ impl HarnessRunner {
         prepared: &PreparedRun,
         mounted_palace_ids: &[String],
         keyword_only_palaces: &HashSet<String>,
+        plugin_snapshot: Arc<PluginToolSnapshot>,
         tainted_by_untrusted: bool,
         trace: &RunTraceRecorder<'_>,
         sink: Arc<dyn EventSink>,
@@ -135,6 +137,7 @@ impl HarnessRunner {
                 let runner = runner_c.clone();
                 let mounted = Arc::clone(&mounted_arc);
                 let kw = Arc::clone(&kw_arc);
+                let plugin_snap = Arc::clone(&plugin_snapshot);
                 let run_id = Arc::clone(&run_id_arc);
                 let conv_id = Arc::clone(&conv_id_arc);
                 let msg_id = Arc::clone(&msg_id_arc);
@@ -180,6 +183,8 @@ impl HarnessRunner {
                             ssh: runner.ssh.as_ref(),
                             memory_store: runner.memory_store.as_deref(),
                             embedder: runner.embedder.as_deref(),
+                            plugin_host: runner.plugin_host.as_deref(),
+                            plugin_snapshot: Some(plugin_snap.as_ref()),
                             mounted_palace_ids: mounted.as_slice(),
                             keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,

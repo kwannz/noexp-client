@@ -256,6 +256,7 @@ impl HealthProbe for SshHealthProbe {
 
 struct PluginsHealthProbe {
     store: Arc<dyn Store>,
+    mcp_plugin_host: Arc<drivers::McpStdioPluginHost>,
     plugin_host: Option<Arc<dyn PluginHost>>,
 }
 
@@ -272,12 +273,19 @@ impl HealthProbe for PluginsHealthProbe {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let plugins = self.store.list_plugins()?;
-            let tampered: Vec<String> = plugins
-                .iter()
-                .filter(|p| p.status == PluginStatus::Tampered)
-                .map(|p| p.manifest.id.clone())
-                .collect();
+            let mut plugins = self.store.list_plugins()?;
+            let mut tampered: Vec<String> = Vec::new();
+            for rec in &mut plugins {
+                if !rec.manifest.manifest_hash.trim().is_empty()
+                    && !rec.manifest.entry_hash.trim().is_empty()
+                    && self.mcp_plugin_host.verify_and_enforce_record(rec).await?
+                {
+                    self.store.upsert_plugin(rec)?;
+                }
+                if rec.status == PluginStatus::Tampered {
+                    tampered.push(rec.manifest.id.clone());
+                }
+            }
             if !tampered.is_empty() {
                 return Err(AppError::coded(
                     "PLG-050",
@@ -300,20 +308,17 @@ impl HealthProbe for PluginsHealthProbe {
                 ));
             }
             if let Some(ref host) = self.plugin_host {
-                let mut not_running = Vec::new();
-                for id in &enabled {
-                    if !host.is_running(id).await {
-                        not_running.push(id.clone());
-                    }
-                }
-                if !not_running.is_empty() {
+                let items = host.health_check_plugins(&enabled).await?;
+                let unhealthy: Vec<String> = items
+                    .into_iter()
+                    .filter(|item| item.status != HealthCheckStatus::Ok)
+                    .map(|item| format!("{}: {}", item.subsystem, item.message))
+                    .collect();
+                if !unhealthy.is_empty() {
                     return Err(AppError::coded(
                         "PLG-051",
                         ErrorClass::Transient,
-                        format!(
-                            "Enabled plugin process(es) not running: {}",
-                            not_running.join(", ")
-                        ),
+                        unhealthy.join("; "),
                     ));
                 }
             }
@@ -347,6 +352,7 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
         }),
         Box::new(PluginsHealthProbe {
             store: Arc::clone(&ctx.store),
+            mcp_plugin_host: Arc::clone(&ctx.mcp_plugin_host),
             plugin_host: ctx.plugin_host.clone(),
         }),
     ];
