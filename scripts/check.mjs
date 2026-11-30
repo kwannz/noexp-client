@@ -2,9 +2,11 @@
 /**
  * Unified repository static check script (`pnpm check`).
  *
- * Stage 0 runs in warning mode (exits 0 while listing all violations).
- * Later stages flip individual checks to "error" mode as milestones complete.
- * Pass `--strict` to exit non-zero when any warning/violation is present.
+ * Stage 1 enforces blocking `error` gates for:
+ *   - File size limit (>1000 lines, Rule 10; temporary Stage-2 deletion exemptions for tauri.ts & gateway.ts)
+ *   - Production mock structs (`struct Mock*` outside `#[cfg(test)]` / `/tests/`, Rule 18 / A-05)
+ * Remaining checks stay in `warn` mode until their target stages land.
+ * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
  */
 
@@ -14,6 +16,15 @@ import { fileURLToPath } from "node:url";
 
 const MAX_FILE_LINES = 1000;
 
+/**
+ * Temporary Stage 1 exemptions: browser-backend files scheduled for full deletion in Stage 2
+ * (per docs/repair-plan.md Section 4).
+ */
+export const STAGE1_FILE_SIZE_TEMP_EXEMPT = new Set([
+  "src/lib/tauri.ts",
+  "src/lib/gateway.ts",
+]);
+
 const SOURCE_EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".css"]);
 const SKIP_DIRS = new Set([
   "node_modules",
@@ -22,6 +33,7 @@ const SKIP_DIRS = new Set([
   ".git",
   ".test-cache",
   ".claude",
+  ".worktrees",
   "gen",
 ]);
 
@@ -128,11 +140,12 @@ export function stripRustTestModules(content) {
 }
 
 /**
- * 1. File size check (>1000 lines, Rule 10).
+ * 1. File size check (>1000 lines, Rule 10) — enforced (blocking) from Stage 1.
  */
 export async function checkFileLineLimits(rootDir) {
-  const roots = ["src", "src-tauri/src", "crates", "tests", "scripts"];
+  const roots = ["src", "src-tauri/src", "src-tauri/tests", "crates", "tests", "scripts"];
   const findings = [];
+  const exempted = [];
 
   for (const sub of roots) {
     const files = await walkFiles(path.join(rootDir, sub));
@@ -142,18 +155,28 @@ export async function checkFileLineLimits(rootDir) {
       const text = await readFile(file, "utf8");
       const lineCount = text.length === 0 ? 0 : text.split("\n").length;
       if (lineCount > MAX_FILE_LINES) {
-        findings.push({
+        const relPath = rel(rootDir, file);
+        const item = {
           rule: "file-size",
-          file: rel(rootDir, file),
+          file: relPath,
           line: lineCount,
           message: `${lineCount} lines (limit ${MAX_FILE_LINES})`,
-        });
+        };
+        if (STAGE1_FILE_SIZE_TEMP_EXEMPT.has(relPath)) {
+          exempted.push({
+            ...item,
+            message: `${lineCount} lines (temporary Stage 2 deletion exemption)`,
+          });
+        } else {
+          findings.push(item);
+        }
       }
     }
   }
 
   findings.sort((a, b) => b.line - a.line);
-  return { status: "active", findings };
+  exempted.sort((a, b) => b.line - a.line);
+  return { status: "active", severity: "error", findings, exempted };
 }
 
 /**
@@ -205,7 +228,7 @@ export async function checkCrateDependencies(rootDir) {
     }
   }
 
-  return { status: "active", findings };
+  return { status: "active", severity: "warn", findings };
 }
 
 function parseCargoDependencies(tomlText) {
@@ -272,7 +295,7 @@ export async function checkFrontendFeatureIsolation(rootDir) {
     }
   }
 
-  return { status: "active", findings };
+  return { status: "active", severity: "warn", findings };
 }
 
 function resolveImportedFeature(fromFile, specifier, featuresDir) {
@@ -342,14 +365,6 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
             message: `debug stdout/stderr macro in production code`,
           });
         }
-        if (/\bstruct\s+Mock[A-Z]\w*/.test(line)) {
-          findings.push({
-            rule: "swallow-or-placeholder",
-            file: rel(rootDir, file),
-            line: i + 1,
-            message: `mock implementation compiled into production code (${trimmed})`,
-          });
-        }
       }
     }
   }
@@ -406,11 +421,45 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
     }
   }
 
-  return { status: "active", findings };
+  return { status: "active", severity: "warn", findings };
 }
 
 /**
- * 5. UI internal / deprecated terms scan (Section 3: harness, HITL, offload, Prism).
+ * 5. Production mock implementation scan (Rule 18 / A-05) — enforced (blocking) from Stage 1.
+ */
+export async function checkProdMocks(rootDir) {
+  const findings = [];
+
+  for (const rustRoot of ["src-tauri/src", "crates"]) {
+    const files = await walkFiles(path.join(rootDir, rustRoot));
+    for (const file of files) {
+      if (path.extname(file) !== ".rs") continue;
+      if (rel(rootDir, file).includes("/tests/")) continue;
+      const raw = await readFile(file, "utf8");
+      const lines = stripRustTestModules(raw);
+
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("//")) continue;
+
+        if (/\bstruct\s+Mock[A-Z]\w*/.test(line)) {
+          findings.push({
+            rule: "prod-mocks",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `mock implementation compiled into production code (${trimmed})`,
+          });
+        }
+      }
+    }
+  }
+
+  return { status: "active", severity: "error", findings };
+}
+
+/**
+ * 6. UI internal / deprecated terms scan (Section 3: harness, HITL, offload, Prism).
  */
 export async function checkUiInternalTerms(rootDir) {
   const findings = [];
@@ -496,36 +545,51 @@ export async function checkUiInternalTerms(rootDir) {
     }
   }
 
-  return { status: "active", findings };
+  return { status: "active", severity: "warn", findings };
 }
 
 export async function runAllChecks(rootDir) {
   const results = {
     "file-size": await checkFileLineLimits(rootDir),
+    "prod-mocks": await checkProdMocks(rootDir),
     "crate-deps": await checkCrateDependencies(rootDir),
     "feature-isolation": await checkFrontendFeatureIsolation(rootDir),
     "swallow-or-placeholder": await checkErrorSwallowingAndPlaceholders(rootDir),
     "ui-internal-terms": await checkUiInternalTerms(rootDir),
   };
 
-  let totalFindings = 0;
+  let totalErrors = 0;
+  let totalWarnings = 0;
   for (const check of Object.values(results)) {
-    totalFindings += check.findings.length;
+    if (check.status !== "active") continue;
+    if (check.severity === "error") {
+      totalErrors += check.findings.length;
+    } else {
+      totalWarnings += check.findings.length;
+    }
   }
 
-  return { mode: "warn", totalFindings, checks: results };
+  return {
+    stage: 1,
+    mode: "stage1-enforced",
+    totalErrors,
+    totalWarnings,
+    totalFindings: totalErrors + totalWarnings,
+    checks: results,
+  };
 }
 
 function printReport(report) {
   const labels = {
-    "file-size": "1. File size limit (>1000 lines, Rule 10)",
-    "crate-deps": "2. Crate dependency allowlist (Rules 1 & 2)",
-    "feature-isolation": "3. Frontend features/ cross-imports (Rule 4)",
-    "swallow-or-placeholder": "4. Error swallowing, placeholders & debug output (Rules 13/14/18)",
-    "ui-internal-terms": "5. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
+    "file-size": "1. File size limit (>1000 lines, Rule 10) [ENFORCED]",
+    "prod-mocks": "2. Production mock implementations (Rule 18 / A-05) [ENFORCED]",
+    "crate-deps": "3. Crate dependency allowlist (Rules 1 & 2)",
+    "feature-isolation": "4. Frontend features/ cross-imports (Rule 4)",
+    "swallow-or-placeholder": "5. Error swallowing, placeholders & debug output (Rules 13/14/18)",
+    "ui-internal-terms": "6. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
   };
 
-  console.log(`=== noexp pnpm check (Stage 0 mode: ${report.mode.toUpperCase()}) ===\n`);
+  console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);
   for (const [key, result] of Object.entries(report.checks)) {
     const title = labels[key] ?? key;
     if (result.status === "reserved") {
@@ -533,16 +597,22 @@ function printReport(report) {
       continue;
     }
     const count = result.findings.length;
-    const tag = count === 0 ? "OK" : `WARN (${count})`;
+    const isError = result.severity === "error";
+    const tag = count === 0 ? "OK" : `${isError ? "FAIL" : "WARN"} (${count})`;
     console.log(`[${tag}] ${title}`);
     for (const f of result.findings) {
       console.log(`  - ${f.file}:${f.line}  ${f.message}`);
+    }
+    if (Array.isArray(result.exempted) && result.exempted.length > 0) {
+      for (const ex of result.exempted) {
+        console.log(`  - [EXEMPT] ${ex.file}:${ex.line}  ${ex.message}`);
+      }
     }
     console.log("");
   }
 
   console.log(
-    `Summary: ${report.totalFindings} warning(s) across ${Object.keys(report.checks).length} checks (Stage 0 non-blocking).`
+    `Summary: ${report.totalErrors} error(s), ${report.totalWarnings} warning(s) across ${Object.keys(report.checks).length} checks.`
   );
 }
 
@@ -557,7 +627,7 @@ async function main() {
     printReport(report);
   }
 
-  if (args.has("--strict") && report.totalFindings > 0) {
+  if (report.totalErrors > 0 || (args.has("--strict") && report.totalFindings > 0)) {
     process.exitCode = 1;
   }
 }
