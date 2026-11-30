@@ -275,4 +275,52 @@ exit 0
             & 0o777;
         assert_eq!(mode, 0o600, "known_hosts must enforce 0600 permissions");
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn r03_cancelling_running_sleep_ssh_subprocess_returns_under_one_second() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Instant;
+
+        use kernel::AppError;
+        use tokio::sync::watch;
+
+        let dir = tempdir().expect("tempdir");
+        let sock_dir = dir.path().join("socks");
+        let fake_ssh = dir.path().join("slow_ssh.sh");
+
+        fs::write(&fake_ssh, "#!/bin/sh\nexec sleep 30\n").expect("write slow ssh");
+        fs::set_permissions(&fake_ssh, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+
+        let exec = SystemSshExecutor::new(
+            fake_ssh.to_string_lossy().into_owned(),
+            5,
+            sock_dir,
+            None,
+        );
+        let host = sample_host("slow-box");
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            cancel_tx.send(true).expect("trigger cancel");
+        });
+
+        let started = Instant::now();
+        let err = exec
+            .run_command(&host, "sleep 30", Duration::from_secs(30), Some(cancel_rx))
+            .await
+            .expect_err("cancelled sleep command must return Err(Cancelled)");
+        let elapsed = started.elapsed();
+
+        assert!(
+            matches!(err, AppError::Cancelled(_)),
+            "expected AppError::Cancelled, got: {err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "R-03: cancelling running SSH subprocess took {:?} (must be < 1s)",
+            elapsed
+        );
+    }
 }

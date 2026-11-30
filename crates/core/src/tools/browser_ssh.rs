@@ -43,6 +43,9 @@ impl<'a> ToolExecContext<'a> {
         tc: &ToolCallRequest,
         sink: &dyn EventSink,
     ) -> AppResult<ToolExecOutcome> {
+        if *self.cancel_rx.borrow() {
+            return Ok(ToolExecOutcome::Cancelled);
+        }
         match tc.name.as_str() {
             "ego_browser_run" => self.run_browser_tool(tc, sink).await,
             "ssh_exec" => self.run_ssh_tool(tc, sink).await,
@@ -196,10 +199,33 @@ impl<'a> ToolExecContext<'a> {
             );
         }
 
-        let exec_res = self
-            .browser
-            .execute_compound_actions(&space_id, &args.actions, args.task_done_cleanup)
-            .await?;
+        let exec_res = {
+            let mut cancel_watch = self.cancel_rx.clone();
+            tokio::select! {
+                biased;
+                _ = wait_until_cancelled(&mut cancel_watch) => {
+                    if let Err(err) = self
+                        .browser
+                        .set_space_status(&space_id, BrowserSpaceStatus::Idle)
+                        .await
+                    {
+                        tracing::warn!(
+                            code = "BRW-011",
+                            space_id = %space_id,
+                            error = %err,
+                            "Failed to reset browser space to Idle after tool cancellation"
+                        );
+                    }
+                    self.emit_space_state(&space_id, sink).await;
+                    return Ok(ToolExecOutcome::Cancelled);
+                }
+                res = self
+                    .browser
+                    .execute_compound_actions(&space_id, &args.actions, args.task_done_cleanup) => {
+                    res?
+                }
+            }
+        };
         self.emit_space_state(&space_id, sink).await;
 
         let payload = json!({
@@ -266,7 +292,7 @@ impl<'a> ToolExecContext<'a> {
             );
         }
 
-        let exec_res = self
+        let exec_res = match self
             .ssh
             .execute_command_for_conversation(
                 Some(self.conversation_id),
@@ -275,7 +301,15 @@ impl<'a> ToolExecContext<'a> {
                 DEFAULT_OFFLOAD_INLINE_CHARS,
                 Some(self.cancel_rx.clone()),
             )
-            .await?;
+            .await
+        {
+            Ok(res) => res,
+            Err(AppError::Cancelled(msg)) => {
+                self.emit_phase(sink, HarnessPhase::Cancelled, Some(msg));
+                return Ok(ToolExecOutcome::Cancelled);
+            }
+            Err(err) => return Err(err),
+        };
 
         let payload = json!({
             "profileId": exec_res.profile_id,
@@ -349,4 +383,180 @@ impl<'a> ToolExecContext<'a> {
 pub(crate) enum ToolExecOutcome {
     Output(String),
     Cancelled,
+}
+
+async fn wait_until_cancelled(cancel_rx: &mut watch::Receiver<bool>) {
+    while !*cancel_rx.borrow() {
+        if cancel_rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use async_trait::async_trait;
+    use kernel::{
+        AppError, BrowserAction, BrowserDriver, BrowserExecResult, BrowserSpaceState,
+        BrowserSpaceStatus, EventSink, HarnessEvent, SshDriver, SshHostConfig, SshHostState,
+        SshRawOutput, ToolCallRequest,
+    };
+    use store::SqliteStore;
+    use tokio::sync::watch;
+
+    use crate::guard::ApprovalGate;
+    use crate::tools::SshManager;
+
+    use super::*;
+
+    struct SlowBrowserDriver;
+
+    #[async_trait]
+    impl BrowserDriver for SlowBrowserDriver {
+        async fn allocate_space(
+            &self,
+            conversation_id: Option<String>,
+        ) -> Result<BrowserSpaceState, AppError> {
+            Ok(BrowserSpaceState {
+                space_id: "space-slow".to_string(),
+                conversation_id,
+                url: "https://example.com".to_string(),
+                title: "Slow".to_string(),
+                status: BrowserSpaceStatus::Idle,
+                last_snapshot_summary: None,
+                screenshot_base64: None,
+                updated_at: String::new(),
+            })
+        }
+
+        async fn release_space(&self, _space_id: &str) -> Result<bool, AppError> {
+            Ok(true)
+        }
+
+        async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError> {
+            Ok(Vec::new())
+        }
+
+        async fn execute_compound_actions(
+            &self,
+            _space_id: &str,
+            _actions: &[BrowserAction],
+            _task_done_cleanup: bool,
+        ) -> Result<BrowserExecResult, AppError> {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            unreachable!("slow browser call must be cancelled before completing");
+        }
+    }
+
+    struct IdleSshDriver;
+
+    #[async_trait]
+    impl SshDriver for IdleSshDriver {
+        async fn check_state(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
+            Ok(SshHostState::Disconnected)
+        }
+
+        async fn connect(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
+            Ok(SshHostState::Connected)
+        }
+
+        async fn disconnect(&self, _host: &SshHostConfig) -> AppResult<()> {
+            Ok(())
+        }
+
+        async fn run_command(
+            &self,
+            _host: &SshHostConfig,
+            _command: &str,
+            _timeout: Duration,
+            _cancel_rx: Option<watch::Receiver<bool>>,
+        ) -> AppResult<SshRawOutput> {
+            Ok(SshRawOutput {
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+                duration_ms: 0,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn r03_cancelling_in_flight_browser_tool_returns_within_one_second() {
+        let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
+        let browser = SlowBrowserDriver;
+        let approvals = ApprovalGate::new();
+        let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            cancel_tx.send(true).expect("send cancel");
+        });
+
+        let started = Instant::now();
+        let mut ctx = ToolExecContext {
+            store: store.as_ref(),
+            browser: &browser,
+            approvals: &approvals,
+            ssh: &ssh,
+            run_id: "run-cancel-tool",
+            conversation_id: "conv-1",
+            message_id: "msg-1",
+            cancel_rx: &mut cancel_rx,
+        };
+        let tc = ToolCallRequest {
+            id: "tc-1".to_string(),
+            name: "ego_browser_run".to_string(),
+            arguments: r#"{"actions":[{"type":"navigate","url":"https://example.com"}]}"#
+                .to_string(),
+        };
+
+        let outcome = ctx
+            .execute_agent_tool(&tc, sink.as_ref())
+            .await
+            .expect("cancel must return Ok(Cancelled)");
+        let elapsed = started.elapsed();
+        assert!(matches!(outcome, ToolExecOutcome::Cancelled));
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "R-03: browser tool cancellation took {:?} (must be < 1s)",
+            elapsed
+        );
+    }
+
+    #[tokio::test]
+    async fn s06_ssh_tool_rejects_model_supplied_alias_or_extra_ssh_options() {
+        let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
+        let browser = SlowBrowserDriver;
+        let approvals = ApprovalGate::new();
+        let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
+        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+
+        let mut ctx = ToolExecContext {
+            store: store.as_ref(),
+            browser: &browser,
+            approvals: &approvals,
+            ssh: &ssh,
+            run_id: "run-ssh-guard",
+            conversation_id: "conv-1",
+            message_id: "msg-1",
+            cancel_rx: &mut cancel_rx,
+        };
+        let tc = ToolCallRequest {
+            id: "tc-bad".to_string(),
+            name: "ssh_exec".to_string(),
+            arguments: r#"{"profile_id":"h1","command":"uptime","alias":"evil","ssh_options":["-oProxyCommand=id"]}"#
+                .to_string(),
+        };
+        let err = match ctx.execute_agent_tool(&tc, sink.as_ref()).await {
+            Ok(_) => panic!("model-supplied alias/options must be rejected"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, AppError::InvalidInput(_)));
+    }
 }
