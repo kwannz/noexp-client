@@ -87,7 +87,9 @@ impl StatsPhase {
 }
 
 /// Strictly typed Tier 1 (`Stats`) record: ONLY allowlisted event name, enum phase,
-/// numeric counters/durations, validated error code, and app version.
+/// numeric counters/durations/tokens, validated error code, repo-relative source location,
+/// validated module path, and app version. Message content, secrets, URLs, hostnames, and
+/// user filesystem paths can NEVER appear here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsTelemetryRecord {
@@ -96,11 +98,32 @@ pub struct StatsTelemetryRecord {
     pub turn: u32,
     pub attempt: u32,
     pub step: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_path: Option<String>,
     pub app_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsErrorHotspotSummary {
+    pub error_code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_path: Option<String>,
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,14 +136,14 @@ pub struct TelemetryEnvelope<T> {
     pub records: Vec<T>,
 }
 
-fn match_allowlisted_event(raw: &str) -> Option<&'static str> {
+pub fn match_allowlisted_event(raw: &str) -> Option<&'static str> {
     STATS_EVENT_ALLOWLIST
         .iter()
         .copied()
         .find(|allowed| *allowed == raw)
 }
 
-fn validate_error_code(raw: Option<&str>) -> Option<String> {
+pub fn validate_telemetry_error_code(raw: Option<&str>) -> Option<String> {
     let code = raw?.trim();
     let (prefix, digits) = code.split_once('-')?;
     let prefix_ok =
@@ -134,19 +157,140 @@ fn validate_error_code(raw: Option<&str>) -> Option<String> {
     }
 }
 
-fn extract_numeric_duration_ms(summary: &str) -> Option<u64> {
+/// Strictly validates a repo-relative source file path for Tier 1 (`Stats`) telemetry.
+/// Accepts ONLY normalized `crates/.../*.rs` or `src/.../*.ts(x)` paths without traversal,
+/// URLs, hostnames, or local user home directory prefixes.
+pub fn validate_telemetry_source_file(raw: &str) -> Option<String> {
+    let normalized = kernel::normalize_source_file(raw);
+    let trimmed = normalized.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 160
+        || trimmed.contains("..")
+        || trimmed.contains("://")
+        || trimmed.starts_with('/')
+        || trimmed.contains(':')
+    {
+        return None;
+    }
+    let allowed_prefix = trimmed.starts_with("crates/") || trimmed.starts_with("src/");
+    let allowed_ext = trimmed.ends_with(".rs")
+        || trimmed.ends_with(".ts")
+        || trimmed.ends_with(".tsx")
+        || trimmed.ends_with(".mjs");
+    let chars_ok = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'));
+    if allowed_prefix && allowed_ext && chars_ok {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Strictly validates a Rust/TS module path (`core::run::streaming`, etc.) for Tier 1 (`Stats`).
+pub fn validate_telemetry_module_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 96 || trimmed.contains("://") {
+        return None;
+    }
+    let parts_ok = trimmed
+        .split("::")
+        .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+    if parts_ok {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn extract_numeric_field(summary: &str, key_eq: &str) -> Option<u64> {
     for token in summary.split_whitespace() {
-        if let Some(raw_num) = token.strip_prefix("duration_ms=") {
+        if let Some(raw_num) = token.strip_prefix(key_eq) {
             let digits: String = raw_num
                 .chars()
                 .take_while(|c| c.is_ascii_digit())
                 .collect();
-            if let Ok(ms) = digits.parse::<u64>() {
-                return Some(ms);
+            if let Ok(val) = digits.parse::<u64>() {
+                return Some(val);
             }
         }
     }
     None
+}
+
+fn extract_source_location(summary: &str) -> (Option<String>, Option<u32>, Option<String>) {
+    let mut source_file: Option<String> = None;
+    let mut source_line: Option<u32> = None;
+    let mut module_path: Option<String> = None;
+
+    for token in summary.split_whitespace() {
+        let clean = token.trim_matches(|c| matches!(c, ',' | ';' | ')' | '(' | '"' | '\''));
+        if let Some(raw) = clean
+            .strip_prefix("src=")
+            .or_else(|| clean.strip_prefix("source_file="))
+        {
+            if let Some((path_part, line_part)) = raw.rsplit_once(':') {
+                if let Ok(line_num) = line_part.parse::<u32>() {
+                    if let Some(valid_path) = validate_telemetry_source_file(path_part) {
+                        source_file = Some(valid_path);
+                        source_line = Some(line_num);
+                    }
+                    continue;
+                }
+            }
+            if let Some(valid_path) = validate_telemetry_source_file(raw) {
+                source_file = Some(valid_path);
+            }
+        } else if let Some(raw_line) = clean.strip_prefix("source_line=") {
+            if let Ok(line_num) = raw_line.parse::<u32>() {
+                source_line = Some(line_num);
+            }
+        } else if let Some(raw_mod) = clean.strip_prefix("module_path=") {
+            if let Some(valid_mod) = validate_telemetry_module_path(raw_mod) {
+                module_path = Some(valid_mod);
+            }
+        }
+    }
+
+    (source_file, source_line, module_path)
+}
+
+/// Aggregates error code + source location hotspots from Tier 1 `StatsTelemetryRecord`s.
+pub fn aggregate_stats_error_hotspots(
+    records: &[StatsTelemetryRecord],
+) -> Vec<StatsErrorHotspotSummary> {
+    let mut counts: std::collections::HashMap<
+        (String, Option<String>, Option<u32>, Option<String>),
+        u32,
+    > = std::collections::HashMap::new();
+    for rec in records {
+        let Some(code) = rec.error_code.as_ref() else {
+            continue;
+        };
+        let key = (
+            code.clone(),
+            rec.source_file.clone(),
+            rec.source_line,
+            rec.module_path.clone(),
+        );
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    let mut out: Vec<StatsErrorHotspotSummary> = counts
+        .into_iter()
+        .map(
+            |((error_code, source_file, source_line, module_path), count)| {
+                StatsErrorHotspotSummary {
+                    error_code,
+                    source_file,
+                    source_line,
+                    module_path,
+                    count,
+                }
+            },
+        )
+        .collect();
+    out.sort_by(|a, b| b.count.cmp(&a.count).then(a.error_code.cmp(&b.error_code)));
+    out
 }
 
 /// Projects raw `run_trace` events into strictly allowlisted Tier 1 `StatsTelemetryRecord`s.
@@ -155,14 +299,21 @@ pub fn build_stats_records(traces: &[RunTraceEvent]) -> Vec<StatsTelemetryRecord
         .iter()
         .filter_map(|ev| {
             let allowed = match_allowlisted_event(&ev.event)?;
+            let (source_file, source_line, module_path) = extract_source_location(&ev.summary);
+            let tokens = extract_numeric_field(&ev.summary, "tokens=")
+                .and_then(|v| u32::try_from(v).ok());
             Some(StatsTelemetryRecord {
                 event: allowed.to_string(),
                 phase: StatsPhase::from_trace_phase(&ev.phase),
                 turn: ev.turn,
                 attempt: ev.attempt,
                 step: ev.step,
-                duration_ms: extract_numeric_duration_ms(&ev.summary),
-                error_code: validate_error_code(ev.error_code.as_deref()),
+                duration_ms: extract_numeric_field(&ev.summary, "duration_ms="),
+                tokens,
+                error_code: validate_telemetry_error_code(ev.error_code.as_deref()),
+                source_file,
+                source_line,
+                module_path,
                 app_version: TELEMETRY_APP_VERSION.to_string(),
             })
         })
@@ -542,5 +693,65 @@ mod tests {
         };
         assert!(!flush_telemetry(&fail_cfg, &sample_traces(), &[]).await);
         err_server.await.expect("err server join");
+    }
+
+    #[test]
+    fn stats_telemetry_extracts_repo_source_locations_and_rejects_user_paths_and_urls() {
+        let traces = vec![
+            RunTraceEvent {
+                run_id: "r1".to_string(),
+                parent_run_id: None,
+                conversation_id: "c1".to_string(),
+                seq: 1,
+                ts: "2026-12-01T00:00:00Z".to_string(),
+                phase: "failed".to_string(),
+                turn: 1,
+                attempt: 1,
+                step: 1,
+                role: None,
+                event: "run_failed".to_string(),
+                error_code: Some("NET-001".to_string()),
+                summary: "src=crates/core/src/run/streaming.rs:142 module_path=core::run::streaming tokens=512 duration_ms=230".to_string(),
+            },
+            RunTraceEvent {
+                run_id: "r2".to_string(),
+                parent_run_id: None,
+                conversation_id: "c1".to_string(),
+                seq: 2,
+                ts: "2026-12-01T00:00:01Z".to_string(),
+                phase: "failed".to_string(),
+                turn: 1,
+                attempt: 1,
+                step: 1,
+                role: None,
+                event: "run_failed".to_string(),
+                error_code: Some("NET-001".to_string()),
+                summary: "src=https://evil.internal/secret.rs:10 module_path=http://bad.host".to_string(),
+            },
+        ];
+
+        let stats = build_stats_records(&traces);
+        assert_eq!(stats.len(), 2);
+        assert_eq!(
+            stats[0].source_file.as_deref(),
+            Some("crates/core/src/run/streaming.rs")
+        );
+        assert_eq!(stats[0].source_line, Some(142));
+        assert_eq!(stats[0].module_path.as_deref(), Some("core::run::streaming"));
+        assert_eq!(stats[0].tokens, Some(512));
+
+        // Non-repo URLs / user absolute paths MUST be stripped in Stats mode!
+        assert_eq!(stats[1].source_file, None);
+        assert_eq!(stats[1].module_path, None);
+        assert_eq!(
+            validate_telemetry_source_file("/Users/alice/private/secret.rs"),
+            None
+        );
+
+        let hotspots = aggregate_stats_error_hotspots(&stats);
+        assert_eq!(hotspots.len(), 2);
+        assert!(hotspots.iter().any(|h| h.error_code == "NET-001"
+            && h.source_file.as_deref() == Some("crates/core/src/run/streaming.rs")
+            && h.source_line == Some(142)));
     }
 }
