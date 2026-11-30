@@ -1,8 +1,13 @@
 pub mod browser_ssh;
+pub mod spec;
 pub mod ssh_manager;
 pub mod ssh_trust;
 
-pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS};
+pub use spec::{
+    active_tool_specs, build_claude_tools, build_openai_tools, to_claude_tools, to_openai_tools,
+    ToolSpec,
+};
+pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
     build_trust_host_ask_request, request_trust_host_and_persist, HostKeyChallenge,
 };
