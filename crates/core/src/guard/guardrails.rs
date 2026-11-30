@@ -1,14 +1,4 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use chrono::Utc;
-use serde::{Deserialize, Serialize};
-use tokio::sync::oneshot;
-use uuid::Uuid;
-
-use kernel::{AppError, ApprovalRequest};
-
+pub use crate::guard::ask_gate::{ApprovalDecision, AskGate, AskOutcome, PendingAskGuard};
 pub use crate::guard::rules::{
     assess_browser_actions, assess_ssh_command, assess_ssh_command_with_policy,
     evaluate_browser_risk, evaluate_browser_risk_with_policy, format_action_log_safe,
@@ -16,149 +6,15 @@ pub use crate::guard::rules::{
     UserRuleAction, DEFAULT_RULE_IDS, FIXED_RULE_IDS,
 };
 
-// --- Human-in-the-Loop Approval Gate ---
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovalDecision {
-    pub request_id: String,
-    pub approved: bool,
-    pub note: Option<String>,
-    pub resolved_at: String,
-}
-
-struct PendingApproval {
-    request: ApprovalRequest,
-    responder: oneshot::Sender<ApprovalDecision>,
-}
-
-/// Thread-safe async HITL gate pausing sensitive agent actions until the user
-/// explicitly approves or rejects them (or the timeout expires).
-#[derive(Clone, Default)]
-pub struct ApprovalGate {
-    pending: Arc<Mutex<HashMap<String, PendingApproval>>>,
-}
-
-impl ApprovalGate {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Registers a pending approval request and returns `(ApprovalRequest, Receiver)` for awaiting the decision.
-    pub fn request_approval(
-        &self,
-        mut req: ApprovalRequest,
-    ) -> (ApprovalRequest, oneshot::Receiver<ApprovalDecision>) {
-        if req.request_id.trim().is_empty() {
-            req.request_id = Uuid::new_v4().to_string();
-        }
-        if req.created_at.trim().is_empty() {
-            req.created_at = Utc::now().to_rfc3339();
-        }
-
-        let (tx, rx) = oneshot::channel();
-        let mut guard = self
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.insert(
-            req.request_id.clone(),
-            PendingApproval {
-                request: req.clone(),
-                responder: tx,
-            },
-        );
-        (req, rx)
-    }
-
-    /// Resolves a pending approval request, waking the awaiting harness task.
-    /// Returns `Ok(true)` if the pending request existed and received the decision, `Ok(false)` otherwise.
-    pub fn resolve_approval(
-        &self,
-        request_id: &str,
-        approved: bool,
-        note: Option<String>,
-    ) -> Result<bool, AppError> {
-        let entry = {
-            let mut guard = self
-                .pending
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.remove(request_id)
-        };
-
-        let Some(pending) = entry else {
-            return Ok(false);
-        };
-
-        let decision = ApprovalDecision {
-            request_id: request_id.to_string(),
-            approved,
-            note,
-            resolved_at: Utc::now().to_rfc3339(),
-        };
-
-        Ok(pending.responder.send(decision).is_ok())
-    }
-
-    /// Returns all currently pending approval requests ordered deterministically by creation time.
-    pub fn list_pending(&self) -> Vec<ApprovalRequest> {
-        let guard = self
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut items: Vec<ApprovalRequest> =
-            guard.values().map(|entry| entry.request.clone()).collect();
-        items.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then(a.request_id.cmp(&b.request_id))
-        });
-        items
-    }
-
-    /// Removes a pending approval without resolving it (e.g. on run cancellation or timeout cleanup).
-    pub fn cancel_pending(&self, request_id: &str) -> bool {
-        let mut guard = self
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.remove(request_id).is_some()
-    }
-
-    /// Awaits a user decision with timeout:
-    /// - `Ok(())` when approved
-    /// - `Err(AppError::ApprovalRejected(...))` when rejected, channel closed, or timed out.
-    pub async fn await_decision(
-        rx: oneshot::Receiver<ApprovalDecision>,
-        timeout: Duration,
-    ) -> Result<(), AppError> {
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(decision)) if decision.approved => Ok(()),
-            Ok(Ok(decision)) => {
-                let reason = decision
-                    .note
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| "Rejected by user".to_string());
-                Err(AppError::ApprovalRejected(format!(
-                    "Approval request {} rejected: {reason}",
-                    decision.request_id
-                )))
-            }
-            Ok(Err(_)) => Err(AppError::ApprovalRejected(
-                "Approval request was cancelled before a decision was made".to_string(),
-            )),
-            Err(_) => Err(AppError::ApprovalRejected(format!(
-                "Approval request timed out after {}s",
-                timeout.as_secs()
-            ))),
-        }
-    }
-}
+/// Unified alias pointing at Section 6.2 `AskGate`.
+pub type ApprovalGate = AskGate;
 
 #[cfg(test)]
 mod tests {
-    use kernel::{AskKind, BrowserAction, RiskCategory, RuleLayer};
+    use std::time::Duration;
+
+    use chrono::Utc;
+    use kernel::{AppError, ApprovalRequest, AskKind, BrowserAction, RiskCategory, RuleLayer};
 
     use super::*;
     use crate::guard::rules::catalog;

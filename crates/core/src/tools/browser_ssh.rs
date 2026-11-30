@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
@@ -8,17 +6,15 @@ use uuid::Uuid;
 
 use crate::context::offload_large_output;
 use kernel::{
-    AppError, AppResult, BrowserAction, BrowserDriver, BrowserSpaceStatus,
-    EventSink, HarnessEvent, HarnessPhase, HarnessPhasePayload, HitlApprovalResolvedPayload,
-    OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppError, AppResult, BrowserAction, BrowserDriver, BrowserSpaceStatus, EventSink,
+    HarnessEvent, HarnessPhase, HarnessPhasePayload, OffloadedRef, Store, ToolCallRequest,
+    DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 use crate::guard::guardrails::{
-    assess_browser_actions, assess_ssh_command, ApprovalDecision, ApprovalGate,
+    assess_browser_actions, assess_ssh_command, ApprovalGate, AskOutcome,
 };
 use crate::tools::SshManager;
-
-const APPROVAL_WAIT_TIMEOUT_SECS: u64 = 300;
 
 pub(crate) struct ToolExecContext<'a> {
     pub store: &'a dyn Store,
@@ -127,6 +123,9 @@ impl<'a> ToolExecContext<'a> {
         );
 
         if let Some(finding) = assess_browser_actions(&args.actions, current_url.as_deref(), None) {
+            if finding.denied_by_policy {
+                return Err(AppError::ApprovalRejected(finding.summary));
+            }
             if let Err(err) = self
                 .browser
                 .set_space_status(&space_id, BrowserSpaceStatus::AwaitingApproval)
@@ -149,20 +148,13 @@ impl<'a> ToolExecContext<'a> {
 
             let approval_req =
                 finding.into_approval_request(self.conversation_id.to_string(), Some(space_id.clone()));
-            let req_id = approval_req.request_id.clone();
-            let (registered, rx) = self.approvals.request_approval(approval_req);
-            sink.emit(HarnessEvent::ApprovalRequired(registered));
-
-            let decision_outcome = await_approval_or_cancel(
-                rx,
-                self.cancel_rx,
-                Duration::from_secs(APPROVAL_WAIT_TIMEOUT_SECS),
-            )
-            .await;
+            let decision_outcome = self
+                .approvals
+                .ask_and_wait(Some(self.run_id), approval_req, Some(self.cancel_rx), sink)
+                .await;
 
             match decision_outcome {
-                ApprovalOutcome::Cancelled => {
-                    self.approvals.cancel_pending(&req_id);
+                AskOutcome::Cancelled => {
                     if let Err(err) = self
                         .browser
                         .set_space_status(&space_id, BrowserSpaceStatus::Idle)
@@ -178,19 +170,8 @@ impl<'a> ToolExecContext<'a> {
                     self.emit_space_state(&space_id, sink).await;
                     return Ok(ToolExecOutcome::Cancelled);
                 }
-                ApprovalOutcome::Approved(note) => {
-                    sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
-                        request_id: req_id,
-                        approved: true,
-                        note,
-                    }));
-                }
-                ApprovalOutcome::Rejected(err, note) => {
-                    sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
-                        request_id: req_id,
-                        approved: false,
-                        note,
-                    }));
+                AskOutcome::Approved { .. } => {}
+                AskOutcome::Denied { error, .. } => {
                     if let Err(status_err) = self
                         .browser
                         .set_space_status(&space_id, BrowserSpaceStatus::Idle)
@@ -204,7 +185,7 @@ impl<'a> ToolExecContext<'a> {
                         );
                     }
                     self.emit_space_state(&space_id, sink).await;
-                    return Err(err);
+                    return Err(error);
                 }
             }
 
@@ -251,6 +232,9 @@ impl<'a> ToolExecContext<'a> {
         if let Some(finding) =
             assess_ssh_command(&profile.alias, &args.command, profile.read_only_mode)
         {
+            if finding.denied_by_policy {
+                return Err(AppError::ApprovalRejected(finding.summary));
+            }
             self.emit_phase(
                 sink,
                 HarnessPhase::AwaitingApproval,
@@ -259,36 +243,18 @@ impl<'a> ToolExecContext<'a> {
 
             let approval_req =
                 finding.into_approval_request(self.conversation_id.to_string(), None);
-            let req_id = approval_req.request_id.clone();
-            let (registered, rx) = self.approvals.request_approval(approval_req);
-            sink.emit(HarnessEvent::ApprovalRequired(registered));
-
-            let decision_outcome = await_approval_or_cancel(
-                rx,
-                self.cancel_rx,
-                Duration::from_secs(APPROVAL_WAIT_TIMEOUT_SECS),
-            )
-            .await;
+            let decision_outcome = self
+                .approvals
+                .ask_and_wait(Some(self.run_id), approval_req, Some(self.cancel_rx), sink)
+                .await;
 
             match decision_outcome {
-                ApprovalOutcome::Cancelled => {
-                    self.approvals.cancel_pending(&req_id);
+                AskOutcome::Cancelled => {
                     return Ok(ToolExecOutcome::Cancelled);
                 }
-                ApprovalOutcome::Approved(note) => {
-                    sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
-                        request_id: req_id,
-                        approved: true,
-                        note,
-                    }));
-                }
-                ApprovalOutcome::Rejected(err, note) => {
-                    sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
-                        request_id: req_id,
-                        approved: false,
-                        note,
-                    }));
-                    return Err(err);
+                AskOutcome::Approved { .. } => {}
+                AskOutcome::Denied { error, .. } => {
+                    return Err(error);
                 }
             }
 
@@ -382,108 +348,4 @@ impl<'a> ToolExecContext<'a> {
 pub(crate) enum ToolExecOutcome {
     Output(String),
     Cancelled,
-}
-
-enum ApprovalOutcome {
-    Approved(Option<String>),
-    Rejected(AppError, Option<String>),
-    Cancelled,
-}
-
-async fn await_approval_or_cancel(
-    rx: tokio::sync::oneshot::Receiver<ApprovalDecision>,
-    cancel_rx: &mut watch::Receiver<bool>,
-    timeout: Duration,
-) -> ApprovalOutcome {
-    if *cancel_rx.borrow() {
-        return ApprovalOutcome::Cancelled;
-    }
-
-    let sleep = tokio::time::sleep(timeout);
-    tokio::pin!(sleep);
-    tokio::pin!(rx);
-
-    loop {
-        tokio::select! {
-            biased;
-            changed = cancel_rx.changed() => {
-                if changed.is_ok() && *cancel_rx.borrow() {
-                    return ApprovalOutcome::Cancelled;
-                }
-                if changed.is_err() {
-                    match tokio::time::timeout(timeout, &mut rx).await {
-                        Ok(Ok(decision)) if decision.approved => {
-                            return ApprovalOutcome::Approved(decision.note);
-                        }
-                        Ok(Ok(decision)) => {
-                            let reason = decision
-                                .note
-                                .clone()
-                                .filter(|n| !n.trim().is_empty())
-                                .unwrap_or_else(|| "Rejected by user".to_string());
-                            return ApprovalOutcome::Rejected(
-                                AppError::ApprovalRejected(format!(
-                                    "Approval request {} rejected: {reason}",
-                                    decision.request_id
-                                )),
-                                decision.note,
-                            );
-                        }
-                        Ok(Err(_)) => {
-                            return ApprovalOutcome::Rejected(
-                                AppError::ApprovalRejected(
-                                    "Approval request cancelled before a decision was received"
-                                        .to_string(),
-                                ),
-                                None,
-                            );
-                        }
-                        Err(_) => {
-                            return ApprovalOutcome::Rejected(
-                                AppError::ApprovalRejected(format!(
-                                    "Approval timed out after {}s without human decision",
-                                    timeout.as_secs()
-                                )),
-                                None,
-                            );
-                        }
-                    }
-                }
-            }
-            res = &mut rx => {
-                return match res {
-                    Ok(decision) if decision.approved => ApprovalOutcome::Approved(decision.note),
-                    Ok(decision) => {
-                        let reason = decision
-                            .note
-                            .clone()
-                            .filter(|n| !n.trim().is_empty())
-                            .unwrap_or_else(|| "Rejected by user".to_string());
-                        ApprovalOutcome::Rejected(
-                            AppError::ApprovalRejected(format!(
-                                "Approval request {} rejected: {reason}",
-                                decision.request_id
-                            )),
-                            decision.note,
-                        )
-                    }
-                    Err(_) => ApprovalOutcome::Rejected(
-                        AppError::ApprovalRejected(
-                            "Approval request cancelled before a decision was received".to_string(),
-                        ),
-                        None,
-                    ),
-                };
-            }
-            () = &mut sleep => {
-                return ApprovalOutcome::Rejected(
-                    AppError::ApprovalRejected(format!(
-                        "Approval timed out after {}s without human decision",
-                        timeout.as_secs()
-                    )),
-                    None,
-                );
-            }
-        }
-    }
 }

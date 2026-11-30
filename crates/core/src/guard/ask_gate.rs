@@ -1,0 +1,614 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{oneshot, watch};
+use uuid::Uuid;
+
+use kernel::{
+    AppError, ApprovalDecision as KernelDecision, ApprovalRequest, AskKind, EventSink,
+    HarnessEvent, HitlApprovalResolvedPayload, RiskCategory, RuleLayer,
+};
+
+/// Wire-compatible resolution payload delivered to an awaiting caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalDecision {
+    pub request_id: String,
+    pub approved: bool,
+    pub decision: KernelDecision,
+    pub note: Option<String>,
+    pub resolved_at: String,
+}
+
+/// Outcome returned by `AskGate::ask_and_wait`.
+#[derive(Debug)]
+pub enum AskOutcome {
+    Approved {
+        decision: KernelDecision,
+        note: Option<String>,
+    },
+    Denied {
+        error: AppError,
+        note: Option<String>,
+    },
+    Cancelled,
+}
+
+struct PendingAsk {
+    request: ApprovalRequest,
+    run_id: Option<String>,
+    merge_key: Option<(String, AskKind, RiskCategory)>,
+    waiters: Vec<(u64, oneshot::Sender<ApprovalDecision>)>,
+}
+
+#[derive(Default)]
+struct AskGateState {
+    pending: HashMap<String, PendingAsk>,
+    approved_for_run: HashSet<(String, &'static str, String)>,
+    next_waiter_id: u64,
+}
+
+fn ask_kind_key(kind: AskKind) -> &'static str {
+    match kind {
+        AskKind::GuardAction => "guard_action",
+        AskKind::SiteAccess => "site_access",
+        AskKind::EnableCapability => "enable_capability",
+        AskKind::TrustHost => "trust_host",
+    }
+}
+
+/// RAII guard that deterministically removes a pending waiter (and its queue entry
+/// when no waiters remain) on drop — guaranteeing zero leaked pending asks on
+/// cancellation, error, early return, future drop, or panic (Section 6.2 / R-08).
+pub struct PendingAskGuard {
+    state: Arc<Mutex<AskGateState>>,
+    request_id: String,
+    waiter_id: u64,
+    armed: bool,
+}
+
+impl PendingAskGuard {
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingAskGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let remove_entry = if let Some(entry) = guard.pending.get_mut(&self.request_id) {
+            entry.waiters.retain(|(id, _)| *id != self.waiter_id);
+            entry.waiters.is_empty()
+        } else {
+            false
+        };
+        if remove_entry {
+            guard.pending.remove(&self.request_id);
+        }
+    }
+}
+
+/// Unified "Ask User" gate (Section 6.2 / R-08 / A-07):
+/// - One queue and one `ask_and_wait` entrypoint for guardrail confirmations, site access,
+///   capability enablement, and SSH host trust (`AskKind`).
+/// - No artificial timeout; waits until user decides or `cancel_rx` cancels.
+/// - RAII `PendingAskGuard` cleans up pending entries on every exit path.
+/// - Coalesces concurrent same-run same-kind requests into one card via `merged_items`.
+#[derive(Clone, Default)]
+pub struct AskGate {
+    state: Arc<Mutex<AskGateState>>,
+}
+
+impl AskGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a pending request with RAII cleanup guard and optional same-run coalescing.
+    pub fn register_guarded(
+        &self,
+        run_id: Option<&str>,
+        mut req: ApprovalRequest,
+    ) -> (ApprovalRequest, oneshot::Receiver<ApprovalDecision>, PendingAskGuard) {
+        if req.request_id.trim().is_empty() {
+            req.request_id = Uuid::new_v4().to_string();
+        }
+        if req.created_at.trim().is_empty() {
+            req.created_at = Utc::now().to_rfc3339();
+        }
+        if req.why_asked.trim().is_empty() {
+            req.why_asked = req.summary.clone();
+        }
+
+        let (tx, rx) = oneshot::channel();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.next_waiter_id = state.next_waiter_id.saturating_add(1);
+        let waiter_id = state.next_waiter_id;
+
+        let merge_key = run_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|rid| (rid.to_string(), req.kind, req.category));
+
+        // Coalesce concurrent same-run same-kind requests into a single card (Section 6.2).
+        if let Some(ref key) = merge_key {
+            if let Some((existing_id, existing)) = state
+                .pending
+                .iter_mut()
+                .find(|(_, entry)| entry.merge_key.as_ref() == Some(key))
+            {
+                let item_label = req
+                    .actions_preview
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| req.summary.clone());
+                if existing.request.merged_items.is_empty() {
+                    if let Some(first) = existing.request.actions_preview.first().cloned() {
+                        existing.request.merged_items.push(first);
+                    }
+                }
+                if !existing.request.merged_items.contains(&item_label) {
+                    existing.request.merged_items.push(item_label);
+                }
+                for preview in &req.actions_preview {
+                    if !existing.request.actions_preview.contains(preview) {
+                        existing.request.actions_preview.push(preview.clone());
+                    }
+                }
+                existing.waiters.push((waiter_id, tx));
+                let merged_req = existing.request.clone();
+                let guard = PendingAskGuard {
+                    state: Arc::clone(&self.state),
+                    request_id: existing_id.clone(),
+                    waiter_id,
+                    armed: true,
+                };
+                return (merged_req, rx, guard);
+            }
+        }
+
+        let request_id = req.request_id.clone();
+        state.pending.insert(
+            request_id.clone(),
+            PendingAsk {
+                request: req.clone(),
+                run_id: run_id.map(ToString::to_string),
+                merge_key,
+                waiters: vec![(waiter_id, tx)],
+            },
+        );
+        let guard = PendingAskGuard {
+            state: Arc::clone(&self.state),
+            request_id,
+            waiter_id,
+            armed: true,
+        };
+        (req, rx, guard)
+    }
+
+    /// Backwards-compatible registration helper returning `(ApprovalRequest, Receiver)`.
+    pub fn request_approval(
+        &self,
+        req: ApprovalRequest,
+    ) -> (ApprovalRequest, oneshot::Receiver<ApprovalDecision>) {
+        let (registered, rx, mut guard) = self.register_guarded(None, req);
+        // Legacy callers manage cleanup via `cancel_pending`; disarm so drop does not remove early.
+        guard.disarm();
+        (registered, rx)
+    }
+
+    /// Unified waiting entrypoint (Section 6.2 / R-08):
+    /// - Reuses `ApproveForRun` grants for non-Fixed rules within the same run.
+    /// - Emits `HarnessEvent::ApprovalRequired` and waits without timeout until user decides or `cancel_rx` cancels.
+    /// - Automatically cleans up via `PendingAskGuard` on every exit path (cancel, drop, panic).
+    pub async fn ask_and_wait(
+        &self,
+        run_id: Option<&str>,
+        req: ApprovalRequest,
+        mut cancel_rx: Option<&mut watch::Receiver<bool>>,
+        sink: &dyn EventSink,
+    ) -> AskOutcome {
+        if let Some(rx) = cancel_rx.as_ref() {
+            if *rx.borrow() {
+                return AskOutcome::Cancelled;
+            }
+        }
+
+        // Honor existing `ApproveForRun` grant for non-Fixed rules in the same run.
+        if let (Some(rid), Some(rule_id)) = (
+            run_id.map(str::trim).filter(|s| !s.is_empty()),
+            req.rule_id.as_deref().filter(|s| !s.is_empty()),
+        ) {
+            if req.rule_layer != Some(RuleLayer::Fixed) {
+                let state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if state
+                    .approved_for_run
+                    .contains(&(rid.to_string(), ask_kind_key(req.kind), rule_id.to_string()))
+                {
+                    return AskOutcome::Approved {
+                        decision: KernelDecision::ApproveForRun,
+                        note: None,
+                    };
+                }
+            }
+        }
+
+        let (registered, mut rx, mut guard) = self.register_guarded(run_id, req);
+        let req_id = registered.request_id.clone();
+        sink.emit(HarnessEvent::ApprovalRequired(registered));
+
+        let wait_result = if let Some(cancel) = cancel_rx.as_mut() {
+            loop {
+                tokio::select! {
+                    biased;
+                    changed = cancel.changed() => {
+                        if changed.is_ok() && *cancel.borrow() {
+                            // `guard` drops immediately here, cleaning up pending queue entry.
+                            return AskOutcome::Cancelled;
+                        }
+                        if changed.is_err() {
+                            // Sender dropped without cancelling; continue waiting for user decision.
+                            break rx.await;
+                        }
+                    }
+                    decision = &mut rx => {
+                        break decision;
+                    }
+                }
+            }
+        } else {
+            rx.await
+        };
+
+        guard.disarm();
+        match wait_result {
+            Ok(res) if res.approved => {
+                sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
+                    request_id: req_id,
+                    approved: true,
+                    note: res.note.clone(),
+                }));
+                AskOutcome::Approved {
+                    decision: res.decision,
+                    note: res.note,
+                }
+            }
+            Ok(res) => {
+                let reason = res
+                    .note
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| "Rejected by user".to_string());
+                sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
+                    request_id: req_id.clone(),
+                    approved: false,
+                    note: res.note.clone(),
+                }));
+                AskOutcome::Denied {
+                    error: AppError::ApprovalRejected(format!(
+                        "Approval request {req_id} rejected: {reason}"
+                    )),
+                    note: res.note,
+                }
+            }
+            Err(_) => AskOutcome::Cancelled,
+        }
+    }
+
+    /// Resolves a pending request with a rich Section 6.2 `ApprovalDecision`
+    /// (`ApproveOnce` | `ApproveForRun` | `Deny { note }`).
+    pub fn resolve_with_decision(
+        &self,
+        request_id: &str,
+        decision: KernelDecision,
+    ) -> Result<bool, AppError> {
+        let entry = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let removed = state.pending.remove(request_id);
+            if let Some(ref pending) = removed {
+                if matches!(decision, KernelDecision::ApproveForRun)
+                    && pending.request.rule_layer != Some(RuleLayer::Fixed)
+                {
+                    if let (Some(ref rid), Some(ref rule_id)) =
+                        (&pending.run_id, &pending.request.rule_id)
+                    {
+                        state.approved_for_run.insert((
+                            rid.clone(),
+                            ask_kind_key(pending.request.kind),
+                            rule_id.clone(),
+                        ));
+                    }
+                }
+            }
+            removed
+        };
+
+        let Some(pending) = entry else {
+            return Ok(false);
+        };
+
+        let (approved, note) = match &decision {
+            KernelDecision::ApproveOnce | KernelDecision::ApproveForRun => (true, None),
+            KernelDecision::Deny { note } => (false, note.clone()),
+        };
+
+        let resolved_at = Utc::now().to_rfc3339();
+        let mut delivered = false;
+        for (_, sender) in pending.waiters {
+            let payload = ApprovalDecision {
+                request_id: request_id.to_string(),
+                approved,
+                decision: decision.clone(),
+                note: note.clone(),
+                resolved_at: resolved_at.clone(),
+            };
+            if sender.send(payload).is_ok() {
+                delivered = true;
+            }
+        }
+        Ok(delivered)
+    }
+
+    /// Backwards-compatible resolver (`approved: bool, note: Option<String>`).
+    pub fn resolve_approval(
+        &self,
+        request_id: &str,
+        approved: bool,
+        note: Option<String>,
+    ) -> Result<bool, AppError> {
+        let decision = if approved {
+            KernelDecision::ApproveOnce
+        } else {
+            KernelDecision::Deny { note: note.clone() }
+        };
+        let entry = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.pending.remove(request_id)
+        };
+        let Some(pending) = entry else {
+            return Ok(false);
+        };
+        let resolved_at = Utc::now().to_rfc3339();
+        let mut delivered = false;
+        for (_, sender) in pending.waiters {
+            let payload = ApprovalDecision {
+                request_id: request_id.to_string(),
+                approved,
+                decision: decision.clone(),
+                note: note.clone(),
+                resolved_at: resolved_at.clone(),
+            };
+            if sender.send(payload).is_ok() {
+                delivered = true;
+            }
+        }
+        Ok(delivered)
+    }
+
+    /// Returns all currently pending confirmation requests ordered deterministically.
+    pub fn list_pending(&self) -> Vec<ApprovalRequest> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut items: Vec<ApprovalRequest> = state
+            .pending
+            .values()
+            .map(|entry| entry.request.clone())
+            .collect();
+        items.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then(a.request_id.cmp(&b.request_id))
+        });
+        items
+    }
+
+    /// Removes a pending request without resolving it.
+    pub fn cancel_pending(&self, request_id: &str) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.pending.remove(request_id).is_some()
+    }
+
+    /// Releases any `ApproveForRun` grants once a run finishes.
+    pub fn clear_run_grants(&self, run_id: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.approved_for_run.retain(|(rid, _, _)| rid != run_id);
+    }
+
+    /// Legacy timeout-based helper kept for `crates/app` compatibility until 4C unification.
+    pub async fn await_decision(
+        rx: oneshot::Receiver<ApprovalDecision>,
+        timeout: Duration,
+    ) -> Result<(), AppError> {
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(decision)) if decision.approved => Ok(()),
+            Ok(Ok(decision)) => {
+                let reason = decision
+                    .note
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| "Rejected by user".to_string());
+                Err(AppError::ApprovalRejected(format!(
+                    "Approval request {} rejected: {reason}",
+                    decision.request_id
+                )))
+            }
+            Ok(Err(_)) => Err(AppError::ApprovalRejected(
+                "Approval request was cancelled before a decision was made".to_string(),
+            )),
+            Err(_) => Err(AppError::ApprovalRejected(format!(
+                "Approval request timed out after {}s",
+                timeout.as_secs()
+            ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_req(conv: &str, preview: &str, rule_layer: RuleLayer) -> ApprovalRequest {
+        ApprovalRequest {
+            request_id: String::new(),
+            conversation_id: conv.to_string(),
+            space_id: None,
+            kind: AskKind::GuardAction,
+            category: RiskCategory::ExternalSubmit,
+            summary: format!("Confirm: {preview}"),
+            why_asked: "External form submit requires confirmation".to_string(),
+            rule_id: Some("default_external_submit_keyword".to_string()),
+            rule_layer: Some(rule_layer),
+            matched_snippet: Some(preview.to_string()),
+            merged_items: Vec::new(),
+            target_url: Some("https://app.example.com".to_string()),
+            actions_preview: vec![preview.to_string()],
+            created_at: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn r08_raii_guard_cleans_up_pending_on_cancel_and_future_drop() {
+        let gate = AskGate::new();
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+
+        // 1. Cancellation via watch channel cleans up pending queue immediately.
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let gate_c = gate.clone();
+        let sink_c = Arc::clone(&sink);
+        let handle = tokio::spawn(async move {
+            gate_c
+                .ask_and_wait(
+                    Some("run-cancel"),
+                    sample_req("conv-1", "click -> button.submit", RuleLayer::Default),
+                    Some(&mut cancel_rx),
+                    sink_c.as_ref(),
+                )
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(gate.list_pending().len(), 1);
+        cancel_tx.send(true).expect("send cancel");
+
+        let outcome = handle.await.expect("join cancelled ask");
+        assert!(matches!(outcome, AskOutcome::Cancelled));
+        assert!(
+            gate.list_pending().is_empty(),
+            "R-08: cancelled ask must be cleaned up immediately by RAII guard"
+        );
+
+        // 2. Dropping an in-flight ask future (e.g., outer select / abort) cleans up pending entry.
+        let (_req, _rx, guard) = gate.register_guarded(
+            Some("run-drop"),
+            sample_req("conv-1", "click -> button.publish", RuleLayer::Default),
+        );
+        assert_eq!(gate.list_pending().len(), 1);
+        drop(guard);
+        assert!(
+            gate.list_pending().is_empty(),
+            "R-08: dropping PendingAskGuard must remove pending entry deterministically"
+        );
+    }
+
+    #[tokio::test]
+    async fn r08_merges_concurrent_same_run_same_kind_asks_and_honors_approve_for_run() {
+        let gate = AskGate::new();
+        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events_c = Arc::clone(&events);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+            events_c.lock().unwrap().push(ev);
+        });
+
+        let g1 = gate.clone();
+        let s1 = Arc::clone(&sink);
+        let t1 = tokio::spawn(async move {
+            g1.ask_and_wait(
+                Some("run-merge"),
+                sample_req("conv-1", "click -> button#post-1", RuleLayer::Default),
+                None,
+                s1.as_ref(),
+            )
+            .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        let g2 = gate.clone();
+        let s2 = Arc::clone(&sink);
+        let t2 = tokio::spawn(async move {
+            g2.ask_and_wait(
+                Some("run-merge"),
+                sample_req("conv-1", "click -> button#post-2", RuleLayer::Default),
+                None,
+                s2.as_ref(),
+            )
+            .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let pending = gate.list_pending();
+        assert_eq!(pending.len(), 1, "same-run same-kind asks must merge into one pending card");
+        assert_eq!(pending[0].merged_items.len(), 2);
+        assert!(pending[0].merged_items.iter().any(|s| s.contains("post-1")));
+        assert!(pending[0].merged_items.iter().any(|s| s.contains("post-2")));
+
+        let req_id = pending[0].request_id.clone();
+        assert!(gate
+            .resolve_with_decision(&req_id, KernelDecision::ApproveForRun)
+            .expect("resolve ApproveForRun"));
+
+        let o1 = t1.await.expect("join t1");
+        let o2 = t2.await.expect("join t2");
+        assert!(matches!(o1, AskOutcome::Approved { .. }));
+        assert!(matches!(o2, AskOutcome::Approved { .. }));
+        assert!(gate.list_pending().is_empty());
+
+        // Subsequent same-run Default ask reuses ApproveForRun without blocking!
+        let o3 = gate
+            .ask_and_wait(
+                Some("run-merge"),
+                sample_req("conv-1", "click -> button#post-3", RuleLayer::Default),
+                None,
+                sink.as_ref(),
+            )
+            .await;
+        assert!(matches!(
+            o3,
+            AskOutcome::Approved {
+                decision: KernelDecision::ApproveForRun,
+                ..
+            }
+        ));
+    }
+}
