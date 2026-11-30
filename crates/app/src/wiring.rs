@@ -1,13 +1,18 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
 use drivers::{EgoLiteDriver, SystemSshExecutor};
-use kernel::{AppResult, BrowserDriver, EventSink, HarnessEvent, ModelClient, SshDriver, Store};
+use kernel::{
+    AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, SshDriver, Store,
+};
 use net::HttpModelClient;
 use store::SqliteStore;
+
+use crate::memory_router::RoutedMemoryStore;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
 /// for both `desktop` (Tauri) and `server` (HTTP) shells.
@@ -18,14 +23,37 @@ pub struct AppContext {
     pub browser: Arc<dyn BrowserDriver>,
     pub approval_gate: Arc<ApprovalGate>,
     pub ssh: Arc<SshManager>,
+    pub memory: Arc<RoutedMemoryStore>,
     pub runner: HarnessRunner,
     events_tx: broadcast::Sender<HarnessEvent>,
 }
 
+fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("noexp-mem-{}", Uuid::new_v4()));
+    (base.join("palaces"), base.join("secrets"))
+}
+
 impl AppContext {
     pub fn open(db_path: impl AsRef<Path>) -> AppResult<Self> {
-        let sqlite = SqliteStore::open(db_path)?;
-        Ok(Self::from_store(Arc::new(sqlite)))
+        let db_path_ref = db_path.as_ref();
+        let data_dir = db_path_ref
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let sqlite = SqliteStore::open(db_path_ref)?;
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
+        let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
+        let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
+        Self::with_ports_and_dirs(
+            store,
+            model_client,
+            browser,
+            ssh_driver,
+            data_dir.join("palaces"),
+            data_dir,
+        )
     }
 
     pub fn open_in_memory() -> AppResult<Self> {
@@ -46,25 +74,53 @@ impl AppContext {
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
     ) -> Self {
+        let (palaces_dir, secrets_dir) = default_ephemeral_memory_dirs();
+        Self::with_ports_and_dirs(
+            store,
+            model_client,
+            browser,
+            ssh_driver,
+            palaces_dir,
+            secrets_dir,
+        )
+        .expect("ephemeral temp memory router initialization")
+    }
+
+    pub fn with_ports_and_dirs(
+        store: Arc<dyn Store>,
+        model_client: Arc<dyn ModelClient>,
+        browser: Arc<dyn BrowserDriver>,
+        ssh_driver: Arc<dyn SshDriver>,
+        palaces_dir: impl AsRef<Path>,
+        secrets_dir: impl AsRef<Path>,
+    ) -> AppResult<Self> {
         let approval_gate = Arc::new(ApprovalGate::new());
         let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
+        let memory = Arc::new(RoutedMemoryStore::open(
+            Arc::clone(&store),
+            palaces_dir,
+            secrets_dir,
+        )?);
         let runner = HarnessRunner::new(
             Arc::clone(&model_client),
             Arc::clone(&store),
             Arc::clone(&browser),
             Arc::clone(&approval_gate),
             Arc::clone(&ssh),
-        );
+        )
+        .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
+        .with_embedder(memory.embedder_arc());
         let (events_tx, _) = broadcast::channel(512);
-        Self {
+        Ok(Self {
             store,
             model_client,
             browser,
             approval_gate,
             ssh,
+            memory,
             runner,
             events_tx,
-        }
+        })
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HarnessEvent> {

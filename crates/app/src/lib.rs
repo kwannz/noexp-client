@@ -1,6 +1,8 @@
 pub mod dispatch;
 pub mod logging;
+pub mod memory_router;
 pub mod preview;
+pub mod stage5_commands;
 pub mod wiring;
 
 #[cfg(test)]

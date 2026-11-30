@@ -72,6 +72,23 @@ pub fn run() {
             bridge::execute_ssh_command,
             bridge::get_run_trace,
             bridge::report_client_log,
+            bridge::list_palaces,
+            bridge::save_palace,
+            bridge::delete_palace,
+            bridge::mount_palaces,
+            bridge::list_mounted_palaces,
+            bridge::list_memories,
+            bridge::remember_entry,
+            bridge::delete_memory,
+            bridge::export_palace,
+            bridge::import_palace,
+            bridge::rebuild_palace_index,
+            bridge::list_browser_profiles,
+            bridge::cancel_browser_exec,
+            bridge::list_site_permissions,
+            bridge::revoke_site_permission,
+            bridge::list_conversation_capabilities,
+            bridge::revoke_conversation_capability,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

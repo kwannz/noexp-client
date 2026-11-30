@@ -1,16 +1,18 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use tokio::sync::watch;
 
+use core::tools::browser_ssh::review::{run_guarded_browser_actions, BrowserGuardOutcome};
 use core::{
-    assess_browser_actions, assess_ssh_command, enhance_prompt_via_gateway,
-    request_trust_host_and_persist, AskOutcome, HostKeyChallenge,
+    assess_ssh_command, enhance_prompt_via_gateway, request_trust_host_and_persist, AskOutcome,
+    HostKeyChallenge,
 };
 use kernel::{
     AppError, AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
-    BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry, Command, CompactionSegment,
-    Conversation, ConversationTreeView, ErrorClass, EventSink, GlobalConfig, HarnessEvent,
-    HitlApprovalResolvedPayload, ModelSpec, OffloadedRef, PromptEnhanceResult, RetryMessageRequest,
+    BrowserSpaceState, ClientLogEntry, Command, CompactionSegment, Conversation,
+    ConversationTreeView, EventSink, GlobalConfig, HarnessEvent, HitlApprovalResolvedPayload,
+    MemoryStore, ModelSpec, OffloadedRef, PromptEnhanceResult, RetryMessageRequest,
     RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest, SshConfigAlias,
     SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
     DEFAULT_OFFLOAD_INLINE_CHARS,
@@ -116,7 +118,35 @@ impl AppContext {
             .await
     }
 
-    pub fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
+    pub async fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
+        if let Err(err) = self
+            .memory
+            .delete_auto_for_conversation(conversation_id)
+            .await
+        {
+            tracing::warn!(
+                code = "MEM-034",
+                conversation_id = %conversation_id,
+                error = %err,
+                "Failed to cascade AutoDistill memory cleanup on conversation delete"
+            );
+        }
+        if let Ok(spaces) = self.browser.list_spaces().await {
+            for space in spaces
+                .into_iter()
+                .filter(|s| s.conversation_id.as_deref() == Some(conversation_id))
+            {
+                if let Err(err) = self.browser.release_space(&space.space_id).await {
+                    tracing::warn!(
+                        code = "BRW-038",
+                        conversation_id = %conversation_id,
+                        space_id = %space.space_id,
+                        error = %err,
+                        "Failed to release conversation browser space on conversation delete"
+                    );
+                }
+            }
+        }
         self.store.delete_conversation(conversation_id)
     }
 
@@ -268,87 +298,66 @@ impl AppContext {
         req: BrowserExecRequest,
         sink: &dyn EventSink,
     ) -> AppResult<BrowserExecResult> {
-        let current_url = self
-            .browser
-            .list_spaces()
-            .await
-            .ok()
-            .and_then(|spaces| {
-                spaces
-                    .into_iter()
-                    .find(|s| s.space_id == req.space_id)
-                    .map(|s| s.url)
-            });
-
-        if let Some(finding) = assess_browser_actions(&req.actions, current_url.as_deref(), None) {
-            if finding.denied_by_policy {
-                return Err(AppError::ApprovalRejected(finding.summary));
-            }
-            if let Err(err) = self
-                .browser
-                .set_space_status(&req.space_id, BrowserSpaceStatus::AwaitingApproval)
-                .await
-            {
+        let (current_url, current_snapshot) = match self.browser.list_spaces().await {
+            Ok(spaces) => spaces
+                .into_iter()
+                .find(|s| s.space_id == req.space_id)
+                .map(|s| (Some(s.url), s.last_snapshot_summary))
+                .unwrap_or((None, None)),
+            Err(err) => {
                 tracing::warn!(
-                    code = "BRW-011",
+                    code = "BRW-012",
                     space_id = %req.space_id,
                     error = %err,
-                    "Failed to mark browser space as awaiting approval"
+                    "Failed to read current browser space snapshot before manual execution"
                 );
+                (None, None)
             }
-            self.emit_space_snapshot(sink, &req.space_id).await;
+        };
 
-            let conv_id = req.conversation_id.clone().unwrap_or_else(String::new);
-            let approval = finding.into_approval_request(conv_id, Some(req.space_id.clone()));
-            let outcome = self
-                .approval_gate
-                .ask_and_wait(None, approval, None, sink)
-                .await;
-            match outcome {
-                AskOutcome::Approved { .. } => {}
-                AskOutcome::Denied { error, .. } => {
-                    if let Err(status_err) = self
-                        .browser
-                        .set_space_status(&req.space_id, BrowserSpaceStatus::Idle)
-                        .await
-                    {
-                        tracing::warn!(
-                            code = "BRW-011",
-                            space_id = %req.space_id,
-                            error = %status_err,
-                            "Failed to reset browser space to Idle after approval rejection"
-                        );
-                    }
-                    self.emit_space_snapshot(sink, &req.space_id).await;
-                    return Err(error);
-                }
-                AskOutcome::Cancelled => {
-                    if let Err(status_err) = self
-                        .browser
-                        .set_space_status(&req.space_id, BrowserSpaceStatus::Idle)
-                        .await
-                    {
-                        tracing::warn!(
-                            code = "BRW-011",
-                            space_id = %req.space_id,
-                            error = %status_err,
-                            "Failed to reset browser space to Idle after approval cancellation"
-                        );
-                    }
-                    self.emit_space_snapshot(sink, &req.space_id).await;
-                    return Err(AppError::Cancelled(
-                        "Browser action confirmation cancelled".to_string(),
-                    ));
-                }
-            }
-        }
+        let clean_conv = req
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let conv_id = clean_conv.unwrap_or("");
+        let require_site_access_ask = clean_conv.is_some();
+        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
 
-        let exec_result = self
-            .browser
-            .execute_compound_actions(&req.space_id, &req.actions, req.task_done_cleanup)
-            .await;
+        let outcome = run_guarded_browser_actions(
+            self.store.as_ref(),
+            self.browser.as_ref(),
+            self.approval_gate.as_ref(),
+            "manual_browser_exec",
+            conv_id,
+            "",
+            &req.space_id,
+            current_url.as_deref(),
+            current_snapshot.as_deref(),
+            &req.actions,
+            req.task_done_cleanup,
+            require_site_access_ask,
+            &mut cancel_rx,
+            sink,
+        )
+        .await?;
+
         self.emit_space_snapshot(sink, &req.space_id).await;
-        exec_result
+        match outcome {
+            BrowserGuardOutcome::Completed(exec_result) => Ok(exec_result),
+            BrowserGuardOutcome::HandedOff(info) => Ok(BrowserExecResult {
+                space_id: info.space_id,
+                url: info.url,
+                title: "Handed off to ego lite".to_string(),
+                semantic_snapshot: info.instructions,
+                screenshot_base64: None,
+                step_logs: vec![format!("handoff: {}", info.reason)],
+                cleaned_up: false,
+            }),
+            BrowserGuardOutcome::Cancelled(reason) => Err(AppError::Cancelled(
+                reason.unwrap_or_else(|| "Browser action cancelled".to_string()),
+            )),
+        }
     }
 
     pub fn resolve_approval(
@@ -700,7 +709,7 @@ impl AppContext {
                 serde_json::to_value(self.compact_conversation(&conversation_id).await?)?
             }
             Command::DeleteConversation { conversation_id } => {
-                serde_json::to_value(self.delete_conversation(&conversation_id)?)?
+                serde_json::to_value(self.delete_conversation(&conversation_id).await?)?
             }
             Command::GetConversationTree { conversation_id } => {
                 serde_json::to_value(self.get_conversation_tree(&conversation_id)?)?
@@ -830,59 +839,80 @@ impl AppContext {
             Command::ReportClientLog { entry } => {
                 serde_json::to_value(self.report_client_log(&entry)?)?
             }
-            Command::ListPalaces => serde_json::to_value(self.store.list_palaces()?)?,
-            Command::SavePalace { palace } => serde_json::to_value(self.store.save_palace(&palace)?)?,
+            Command::ListPalaces => serde_json::to_value(self.list_palaces()?)?,
+            Command::SavePalace { palace } => serde_json::to_value(self.save_palace(&palace)?)?,
             Command::DeletePalace { palace_id } => {
-                serde_json::to_value(self.store.delete_palace(&palace_id)?)?
+                serde_json::to_value(self.delete_palace(&palace_id)?)?
             }
             Command::MountPalaces {
                 conversation_id,
                 palace_ids,
+            } => serde_json::to_value(self.mount_palaces(&conversation_id, &palace_ids)?)?,
+            Command::ListMountedPalaces { conversation_id } => {
+                serde_json::to_value(self.list_mounted_palaces(&conversation_id)?)?
+            }
+            Command::ListMemories {
+                palace_id,
+                room,
+                query,
+                limit,
             } => serde_json::to_value(
-                self.store
-                    .set_conversation_palaces(&conversation_id, &palace_ids)?,
+                self.list_memories(&palace_id, room.as_deref(), query.as_deref(), limit)
+                    .await?,
             )?,
-            Command::ListMountedPalaces { conversation_id } => serde_json::to_value(
-                self.store.list_conversation_palaces(&conversation_id)?,
+            Command::RememberEntry {
+                palace_id,
+                room,
+                content,
+                conversation_id,
+                message_id,
+                source,
+            } => serde_json::to_value(
+                self.remember_entry(
+                    &palace_id,
+                    &room,
+                    &content,
+                    conversation_id,
+                    message_id,
+                    source,
+                    sink.as_ref(),
+                )
+                .await?,
             )?,
-            Command::ListMemories { .. }
-            | Command::RememberEntry { .. }
-            | Command::DeleteMemory { .. }
-            | Command::ExportPalace { .. }
-            | Command::ImportPalace { .. }
-            | Command::RebuildPalaceIndex { .. } => {
-                return Err(AppError::coded(
-                    "MEM-501",
-                    ErrorClass::UserFixable,
-                    "Memory palace backend is wired in Stage 5B/5C",
-                ));
+            Command::DeleteMemory {
+                palace_id,
+                entry_id,
+            } => serde_json::to_value(self.delete_memory(&palace_id, &entry_id).await?)?,
+            Command::ExportPalace { palace_id } => {
+                serde_json::to_value(self.export_palace(&palace_id).await?)?
+            }
+            Command::ImportPalace { palace_id, entries } => {
+                serde_json::to_value(self.import_palace(&palace_id, &entries).await?)?
+            }
+            Command::RebuildPalaceIndex { palace_id } => {
+                serde_json::to_value(self.rebuild_palace_index(&palace_id).await?)?
             }
             Command::ListBrowserProfiles => {
-                serde_json::to_value(self.browser.list_profiles().await?)?
+                serde_json::to_value(self.list_browser_profiles().await?)?
             }
             Command::CancelBrowserExec { space_id } => {
-                serde_json::to_value(self.browser.cancel_active(&space_id).await?)?
+                serde_json::to_value(self.cancel_browser_exec(&space_id).await?)?
             }
             Command::ListSitePermissions { conversation_id } => {
-                serde_json::to_value(self.store.list_site_permissions(&conversation_id)?)?
+                serde_json::to_value(self.list_site_permissions(&conversation_id)?)?
             }
             Command::RevokeSitePermission {
                 conversation_id,
                 origin,
-            } => serde_json::to_value(
-                self.store
-                    .revoke_site_permission(&conversation_id, &origin)?,
-            )?,
-            Command::ListConversationCapabilities { conversation_id } => serde_json::to_value(
-                self.store
-                    .list_conversation_capabilities(&conversation_id)?,
-            )?,
+            } => serde_json::to_value(self.revoke_site_permission(&conversation_id, &origin)?)?,
+            Command::ListConversationCapabilities { conversation_id } => {
+                serde_json::to_value(self.list_conversation_capabilities(&conversation_id)?)?
+            }
             Command::RevokeConversationCapability {
                 conversation_id,
                 capability,
             } => serde_json::to_value(
-                self.store
-                    .revoke_conversation_capability(&conversation_id, capability)?,
+                self.revoke_conversation_capability(&conversation_id, capability)?,
             )?,
         };
         Ok(val)

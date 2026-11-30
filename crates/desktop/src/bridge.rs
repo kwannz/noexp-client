@@ -5,10 +5,12 @@ use tauri::{AppHandle, Emitter, State};
 use app::AppContext;
 use kernel::{
     AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
-    BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation, ConversationTreeView,
-    EventSink, GlobalConfig, HarnessEvent, ModelSpec, OffloadedRef, PromptEnhanceResult,
-    RetryMessageRequest, RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest,
-    SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
+    BrowserProfileInfo, BrowserSpaceState, CapabilityKind, ClientLogEntry, CompactionSegment,
+    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
+    EventSink, GlobalConfig, HarnessEvent, MemoryEntry, MemorySource, ModelSpec, OffloadedRef,
+    PalaceConfig, PromptEnhanceResult, RetryMessageRequest, RunStartedResponse, RunTraceEvent,
+    ScenarioPreset, SendMessageRequest, SitePermission, SshConfigAlias, SshExecRequest,
+    SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
 };
 
 fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
@@ -124,11 +126,11 @@ pub async fn compact_conversation(
 }
 
 #[tauri::command]
-pub fn delete_conversation(
+pub async fn delete_conversation(
     state: State<'_, AppContext>,
     conversation_id: String,
 ) -> AppResult<bool> {
-    state.delete_conversation(&conversation_id)
+    state.delete_conversation(&conversation_id).await
 }
 
 #[tauri::command]
@@ -226,10 +228,11 @@ pub async fn allocate_browser_space(
     app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: Option<String>,
+    profile_id: Option<String>,
 ) -> AppResult<BrowserSpaceState> {
     let sink = make_tauri_event_sink(app);
     state
-        .allocate_browser_space(conversation_id, sink.as_ref())
+        .allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref())
         .await
 }
 
@@ -364,4 +367,157 @@ pub fn report_client_log(
     entry: ClientLogEntry,
 ) -> AppResult<bool> {
     state.report_client_log(&entry)
+}
+
+#[tauri::command]
+pub fn list_palaces(state: State<'_, AppContext>) -> AppResult<Vec<PalaceConfig>> {
+    state.list_palaces()
+}
+
+#[tauri::command]
+pub fn save_palace(state: State<'_, AppContext>, palace: PalaceConfig) -> AppResult<PalaceConfig> {
+    state.save_palace(&palace)
+}
+
+#[tauri::command]
+pub fn delete_palace(state: State<'_, AppContext>, palace_id: String) -> AppResult<bool> {
+    state.delete_palace(&palace_id)
+}
+
+#[tauri::command]
+pub fn mount_palaces(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    palace_ids: Vec<String>,
+) -> AppResult<Vec<ConversationPalaceMount>> {
+    state.mount_palaces(&conversation_id, &palace_ids)
+}
+
+#[tauri::command]
+pub fn list_mounted_palaces(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<Vec<ConversationPalaceMount>> {
+    state.list_mounted_palaces(&conversation_id)
+}
+
+#[tauri::command]
+pub async fn list_memories(
+    state: State<'_, AppContext>,
+    palace_id: String,
+    room: Option<String>,
+    query: Option<String>,
+    limit: Option<u32>,
+) -> AppResult<Vec<MemoryEntry>> {
+    state
+        .list_memories(&palace_id, room.as_deref(), query.as_deref(), limit)
+        .await
+}
+
+#[tauri::command]
+pub async fn remember_entry(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    palace_id: String,
+    room: String,
+    content: String,
+    conversation_id: Option<String>,
+    message_id: Option<String>,
+    source: Option<MemorySource>,
+) -> AppResult<MemoryEntry> {
+    let sink = make_tauri_event_sink(app);
+    state
+        .remember_entry(
+            &palace_id,
+            &room,
+            &content,
+            conversation_id,
+            message_id,
+            source.unwrap_or(MemorySource::ExplicitUser),
+            sink.as_ref(),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn delete_memory(
+    state: State<'_, AppContext>,
+    palace_id: String,
+    entry_id: String,
+) -> AppResult<bool> {
+    state.delete_memory(&palace_id, &entry_id).await
+}
+
+#[tauri::command]
+pub async fn export_palace(
+    state: State<'_, AppContext>,
+    palace_id: String,
+) -> AppResult<Vec<MemoryEntry>> {
+    state.export_palace(&palace_id).await
+}
+
+#[tauri::command]
+pub async fn import_palace(
+    state: State<'_, AppContext>,
+    palace_id: String,
+    entries: Vec<MemoryEntry>,
+) -> AppResult<usize> {
+    state.import_palace(&palace_id, &entries).await
+}
+
+#[tauri::command]
+pub async fn rebuild_palace_index(
+    state: State<'_, AppContext>,
+    palace_id: String,
+) -> AppResult<usize> {
+    state.rebuild_palace_index(&palace_id).await
+}
+
+#[tauri::command]
+pub async fn list_browser_profiles(
+    state: State<'_, AppContext>,
+) -> AppResult<Vec<BrowserProfileInfo>> {
+    state.list_browser_profiles().await
+}
+
+#[tauri::command]
+pub async fn cancel_browser_exec(
+    state: State<'_, AppContext>,
+    space_id: String,
+) -> AppResult<bool> {
+    state.cancel_browser_exec(&space_id).await
+}
+
+#[tauri::command]
+pub fn list_site_permissions(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<Vec<SitePermission>> {
+    state.list_site_permissions(&conversation_id)
+}
+
+#[tauri::command]
+pub fn revoke_site_permission(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    origin: String,
+) -> AppResult<bool> {
+    state.revoke_site_permission(&conversation_id, &origin)
+}
+
+#[tauri::command]
+pub fn list_conversation_capabilities(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<Vec<ConversationCapability>> {
+    state.list_conversation_capabilities(&conversation_id)
+}
+
+#[tauri::command]
+pub fn revoke_conversation_capability(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    capability: CapabilityKind,
+) -> AppResult<bool> {
+    state.revoke_conversation_capability(&conversation_id, capability)
 }

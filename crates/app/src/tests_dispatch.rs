@@ -475,3 +475,175 @@ fn s06_socket_dir_is_user_isolated_and_rejects_symlinks() {
     );
     std::fs::remove_dir_all(&tmp).expect("cleanup symlink temp dir");
 }
+
+#[test]
+fn stage5_dispatch_palace_secrets_crud_auto_cascade_and_manual_browser_ssrf_guard() {
+    use kernel::{
+        BrowserAction, BrowserExecRequest, EventSink, MemoryBackendKind, MemoryEntry, MemorySource,
+        PalaceConfig,
+    };
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+    rt.block_on(async {
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("noexp.db");
+    let ctx = AppContext::open(&db_path).expect("open app ctx");
+    let events = Arc::new(std::sync::Mutex::new(Vec::<HarnessEvent>::new()));
+    let events_c = Arc::clone(&events);
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        events_c.lock().expect("lock").push(ev);
+    });
+
+    // 1. Save palace with external_api_key -> stored in secret store, redacted on read.
+    let saved_val = ctx
+        .dispatch(
+            Command::SavePalace {
+                palace: PalaceConfig {
+                    id: "p-main".to_string(),
+                    name: "Main Palace".to_string(),
+                    backend: MemoryBackendKind::EmbeddedSqlite,
+                    external_url: None,
+                    external_api_key: Some("qdrant-secret-999".to_string()),
+                    has_external_api_key: false,
+                    embedding_model: "text-embedding-3-small".to_string(),
+                    embedding_dim: 1536,
+                    chunk_size: 800,
+                    chunk_overlap: 120,
+                    keyword_only: true,
+                    updated_at: String::new(),
+                },
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("save palace");
+    let saved: PalaceConfig = serde_json::from_value(saved_val).expect("parse saved palace");
+    assert_eq!(saved.id, "p-main");
+    assert!(saved.external_api_key.is_none());
+    assert!(saved.has_external_api_key);
+
+    // 2. Mount palace & verify ListMountedPalaces
+    let conv = ctx
+        .create_conversation(Some("Stage5 App".to_string()), Some("gpt-4.1".to_string()), None)
+        .expect("conv");
+    let _mounted = ctx
+        .dispatch(
+            Command::MountPalaces {
+                conversation_id: conv.id.clone(),
+                palace_ids: vec!["p-main".to_string()],
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("mount");
+    let listed_mounts_val = ctx
+        .dispatch(
+            Command::ListMountedPalaces {
+                conversation_id: conv.id.clone(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("list mounted");
+    let listed_mounts: Vec<kernel::ConversationPalaceMount> =
+        serde_json::from_value(listed_mounts_val).expect("parse mounts");
+    assert_eq!(listed_mounts.len(), 1);
+    assert_eq!(listed_mounts[0].palace_id, "p-main");
+
+    // 3. Remember explicit + auto-distilled entries, export/rebuild, then delete conversation
+    let explicit_val = ctx
+        .dispatch(
+            Command::RememberEntry {
+                palace_id: "p-main".to_string(),
+                room: "prefs".to_string(),
+                content: "Always write Rust unit tests".to_string(),
+                conversation_id: Some(conv.id.clone()),
+                message_id: None,
+                source: MemorySource::ExplicitUser,
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("remember explicit");
+    let explicit: MemoryEntry = serde_json::from_value(explicit_val).expect("parse explicit");
+
+    let _auto_val = ctx
+        .dispatch(
+            Command::RememberEntry {
+                palace_id: "p-main".to_string(),
+                room: "prefs".to_string(),
+                content: "Temporary auto distilled preference".to_string(),
+                conversation_id: Some(conv.id.clone()),
+                message_id: None,
+                source: MemorySource::AutoDistill,
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("remember auto");
+
+    let rebuilt = ctx
+        .dispatch(
+            Command::RebuildPalaceIndex {
+                palace_id: "p-main".to_string(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("rebuild");
+    assert_eq!(rebuilt.as_u64(), Some(2));
+
+    // Delete conversation -> AutoDistill deleted, ExplicitUser preserved!
+    let _deleted = ctx
+        .dispatch(
+            Command::DeleteConversation {
+                conversation_id: conv.id.clone(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("delete conv");
+    let exported_val = ctx
+        .dispatch(
+            Command::ExportPalace {
+                palace_id: "p-main".to_string(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("export");
+    let exported: Vec<MemoryEntry> = serde_json::from_value(exported_val).expect("parse exported");
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported[0].id, explicit.id);
+
+    // 4. Manual execute_browser_script routes through run_guarded_browser_actions and blocks SSRF (S-09/S-10)
+    let space = ctx
+        .allocate_browser_space_with_profile(None, None, sink.as_ref())
+        .await
+        .expect("allocate space");
+    let ssrf_err = ctx
+        .dispatch(
+            Command::ExecuteBrowserScript {
+                req: BrowserExecRequest {
+                    space_id: space.space_id,
+                    conversation_id: None,
+                    actions: vec![BrowserAction::Navigate {
+                        url: "http://127.0.0.1:8080/admin".to_string(),
+                    }],
+                    task_done_cleanup: false,
+                },
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect_err("manual execute_browser_script must block loopback SSRF");
+    assert!(
+        ssrf_err.to_string().contains("BRW-020") || ssrf_err.to_string().to_lowercase().contains("private"),
+        "expected SSRF error, got: {ssrf_err}"
+    );
+    });
+}
