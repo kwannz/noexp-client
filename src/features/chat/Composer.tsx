@@ -170,8 +170,8 @@ export function Composer({
     return () => {
       try {
         recognitionRef.current?.stop();
-      } catch {
-        // ignore
+      } catch (err) {
+        console.warn("[voice] failed to stop speech recognition on unmount:", err);
       }
     };
   }, []);
@@ -271,8 +271,8 @@ export function Composer({
     if (isListening) {
       try {
         recognitionRef.current?.stop();
-      } catch {
-        // ignore
+      } catch (err) {
+        console.warn("[voice] failed to stop speech recognition:", err);
       }
       setIsListening(false);
       return;
@@ -306,7 +306,8 @@ export function Composer({
     try {
       rec.start();
       setIsListening(true);
-    } catch {
+    } catch (err) {
+      console.warn("[voice] failed to start speech recognition:", err);
       setIsListening(false);
     }
   };
@@ -646,7 +647,7 @@ export function Composer({
             }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
-            placeholder="Ask Prism to build, analyze, or render live… (Type @ for skills, drop files or paste images)"
+            placeholder="Ask noexp to build, analyze, or render live… (Type @ for skills, drop files or paste images)"
             className="w-full max-h-48 min-h-[56px] overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
           />
 

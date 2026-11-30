@@ -378,7 +378,7 @@ export function ChatStream({
                     {msg.mutedFromContext && (
                       <Badge variant="neutral" className="text-[10px]">
                         <EyeOff className="h-2.5 w-2.5" />
-                        Muted from context
+                        Excluded from context
                       </Badge>
                     )}
                   </div>
@@ -556,12 +556,12 @@ export function ChatStream({
                         {msg.mutedFromContext ? (
                           <>
                             <Eye className="h-3 w-3" />
-                            <span>Unmute</span>
+                            <span>Include</span>
                           </>
                         ) : (
                           <>
                             <EyeOff className="h-3 w-3" />
-                            <span>Mute</span>
+                            <span>Exclude</span>
                           </>
                         )}
                       </button>

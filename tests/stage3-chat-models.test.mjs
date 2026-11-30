@@ -862,3 +862,58 @@ test("[U-05] streaming phase labels come from single src/ui/phase.ts source with
   assert.doesNotMatch(streamSrc, /Connecting to gateway…/);
   assert.doesNotMatch(streamSrc, /Retrying automatically…/);
 });
+
+test("[R-11] exclusive Stage 3B files have zero error-swallowing or forbidden UI-term warnings and complete i18n keys", async () => {
+  const { runAllChecks } = await import("../scripts/check.mjs");
+  const report = await runAllChecks(rootDir);
+
+  const ownedPrefixes = [
+    "src/features/chat/",
+    "src/features/sidebar/",
+    "src/features/models/",
+    "src/app/useWorkspaceActions.ts",
+    "src/app/useModelCatalog.ts",
+    "src/ui/ime.ts",
+    "src/ui/format.ts",
+    "src/ui/clipboard.ts",
+    "src/ui/platform.ts",
+    "src/ui/utils.ts",
+    "src/ui/download.ts",
+    "src/ui/phase.ts",
+    "src/index.css",
+    "src/core/i18n/chatModelsKeys.ts",
+  ];
+  const isOwned = (file) =>
+    ownedPrefixes.some((p) => file === p || file.startsWith(p));
+
+  const swallowHits = (
+    report.checks["swallow-or-placeholder"]?.findings ?? []
+  ).filter((f) => isOwned(f.file));
+  assert.deepEqual(
+    swallowHits,
+    [],
+    "Owned Stage 3B files must have zero empty catch / error-swallowing findings",
+  );
+
+  const termHits = (
+    report.checks["ui-internal-terms"]?.findings ?? []
+  ).filter((f) => isOwned(f.file));
+  assert.deepEqual(
+    termHits,
+    [],
+    "Owned Stage 3B files must have zero forbidden UI terms (Prism/HITL/harness/offload)",
+  );
+
+  const isolationHits = report.checks["feature-isolation"]?.findings ?? [];
+  assert.deepEqual(isolationHits, [], "Feature isolation must remain 0 errors");
+
+  // Verify standalone Stage 3B i18n keys have identical keys across en / zh-CN / zh-TW
+  const { CHAT_MODELS_I18N } = await loadTsModule(
+    "src/core/i18n/chatModelsKeys.ts",
+    "chatModelsKeys.mjs",
+  );
+  const enKeys = Object.keys(CHAT_MODELS_I18N.en).sort();
+  assert.ok(enKeys.length >= 15, "chatModelsKeys must cover new Stage 3B UI copy");
+  assert.deepEqual(Object.keys(CHAT_MODELS_I18N["zh-CN"]).sort(), enKeys);
+  assert.deepEqual(Object.keys(CHAT_MODELS_I18N["zh-TW"]).sort(), enKeys);
+});
