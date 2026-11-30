@@ -5,6 +5,16 @@ import path from "node:path";
 import { build } from "vite";
 
 const rootDir = path.resolve(".");
+
+async function readAllI18nSources() {
+  const parts = await Promise.all([
+    readFile(path.join(rootDir, "src/lib/i18n/index.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/lib/i18n/en.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/lib/i18n/zh-CN.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/lib/i18n/zh-TW.ts"), "utf8"),
+  ]);
+  return parts.join("\n");
+}
 const outDir = path.resolve(".test-cache-ui-truthfulness");
 
 async function loadTauriModule() {
@@ -41,7 +51,7 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
   const [settingsSrc, topNavSrc, i18nSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/components/SettingsDrawer.tsx"), "utf8"),
     readFile(path.join(rootDir, "src/components/TopNav.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/i18n.ts"), "utf8"),
+    readAllI18nSources(),
   ]);
 
   assert.doesNotMatch(
@@ -136,7 +146,7 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
 test("[T-04] browser panel removes user-facing Test HITL debug button and i18n keys", async () => {
   const [splitSrc, i18nSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/i18n.ts"), "utf8"),
+    readAllI18nSources(),
   ]);
 
   assert.doesNotMatch(

@@ -416,7 +416,7 @@ export async function checkUiInternalTerms(rootDir) {
   const findings = [];
   const uiFiles = [];
 
-  for (const sub of ["src/components", "src/features", "src/app"]) {
+  for (const sub of ["src/components", "src/features", "src/app", "src/lib/i18n"]) {
     uiFiles.push(...(await walkFiles(path.join(rootDir, sub))));
   }
   for (const single of ["src/App.tsx", "src/lib/i18n.ts", "index.html"]) {
@@ -438,7 +438,8 @@ export async function checkUiInternalTerms(rootDir) {
     const ext = path.extname(file);
     if (![".ts", ".tsx", ".html"].includes(ext)) continue;
     const relPath = rel(rootDir, file);
-    const isI18nDict = relPath === "src/lib/i18n.ts";
+    const isI18nDict =
+      relPath === "src/lib/i18n.ts" || relPath.startsWith("src/lib/i18n/");
     const lines = (await readFile(file, "utf8")).split("\n");
 
     for (let i = 0; i < lines.length; i += 1) {
