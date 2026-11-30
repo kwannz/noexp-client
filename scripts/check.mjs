@@ -1,0 +1,571 @@
+#!/usr/bin/env node
+/**
+ * Unified repository static check script (`pnpm check`).
+ *
+ * Stage 0 runs in warning mode (exits 0 while listing all violations).
+ * Later stages flip individual checks to "error" mode as milestones complete.
+ * Pass `--strict` to exit non-zero when any warning/violation is present.
+ * Pass `--json` to print machine-readable JSON output.
+ */
+
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MAX_FILE_LINES = 1000;
+
+const SOURCE_EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".css"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "target",
+  ".git",
+  ".test-cache",
+  ".claude",
+  "gen",
+]);
+
+/**
+ * Planned workspace crate dependency allowlists (Rules 1 & 2).
+ */
+export const CRATE_INTERNAL_ALLOWLIST = {
+  kernel: [],
+  store: ["kernel"],
+  net: ["kernel"],
+  drivers: ["kernel"],
+  core: ["kernel"],
+  app: ["kernel", "store", "net", "drivers", "core"],
+  desktop: ["kernel", "app"],
+  server: ["kernel", "app"],
+};
+
+export const CRATE_CAPABILITY_RULES = [
+  { capability: "database", crates: ["rusqlite", "sqlx", "diesel"], allowedIn: ["store"] },
+  { capability: "network", crates: ["reqwest", "hyper", "axum", "tonic"], allowedIn: ["net", "server"] },
+  { capability: "tauri-shell", crates: ["tauri"], allowedIn: ["desktop"] },
+];
+
+async function pathExists(p) {
+  try {
+    await stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function walkFiles(dir, results = []) {
+  if (!(await pathExists(dir))) return results;
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await walkFiles(full, results);
+    } else if (entry.isFile()) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function rel(rootDir, filePath) {
+  return path.relative(rootDir, filePath).split(path.sep).join("/");
+}
+
+/**
+ * Strip `#[cfg(test)]` tail module from Rust source so test-only helpers
+ * do not trigger production code warnings.
+ */
+export function stripRustTestModules(content) {
+  const lines = content.split("\n");
+  const kept = [];
+  let inCfgTestAttr = false;
+  let skippingDepth = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (skippingDepth !== null) {
+      for (const ch of line) {
+        if (ch === "{") skippingDepth += 1;
+        else if (ch === "}") skippingDepth -= 1;
+      }
+      kept.push("");
+      if (skippingDepth <= 0) {
+        skippingDepth = null;
+      }
+      continue;
+    }
+
+    if (/^#\[cfg\(test\)\]/.test(trimmed)) {
+      inCfgTestAttr = true;
+      kept.push("");
+      continue;
+    }
+
+    if (inCfgTestAttr) {
+      inCfgTestAttr = false;
+      if (trimmed.includes("{")) {
+        let depth = 0;
+        for (const ch of line) {
+          if (ch === "{") depth += 1;
+          else if (ch === "}") depth -= 1;
+        }
+        kept.push("");
+        skippingDepth = depth > 0 ? depth : null;
+        continue;
+      }
+      // Single-line item like `mod tests;`
+      kept.push("");
+      continue;
+    }
+
+    kept.push(line);
+  }
+  return kept;
+}
+
+/**
+ * 1. File size check (>1000 lines, Rule 10).
+ */
+export async function checkFileLineLimits(rootDir) {
+  const roots = ["src", "src-tauri/src", "crates", "tests", "scripts"];
+  const findings = [];
+
+  for (const sub of roots) {
+    const files = await walkFiles(path.join(rootDir, sub));
+    for (const file of files) {
+      const ext = path.extname(file);
+      if (!SOURCE_EXTENSIONS.has(ext)) continue;
+      const text = await readFile(file, "utf8");
+      const lineCount = text.length === 0 ? 0 : text.split("\n").length;
+      if (lineCount > MAX_FILE_LINES) {
+        findings.push({
+          rule: "file-size",
+          file: rel(rootDir, file),
+          line: lineCount,
+          message: `${lineCount} lines (limit ${MAX_FILE_LINES})`,
+        });
+      }
+    }
+  }
+
+  findings.sort((a, b) => b.line - a.line);
+  return { status: "active", findings };
+}
+
+/**
+ * 2. Crate dependency allowlist check (Rules 1 & 2, reserved until `crates/` exists).
+ */
+export async function checkCrateDependencies(rootDir) {
+  const cratesDir = path.join(rootDir, "crates");
+  if (!(await pathExists(cratesDir))) {
+    return {
+      status: "reserved",
+      note: "crates/ workspace not created yet (activated in Stage 2)",
+      findings: [],
+    };
+  }
+
+  const findings = [];
+  const entries = await readdir(cratesDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const crateName = entry.name;
+    const cargoPath = path.join(cratesDir, crateName, "Cargo.toml");
+    if (!(await pathExists(cargoPath))) continue;
+
+    const text = await readFile(cargoPath, "utf8");
+    const deps = parseCargoDependencies(text);
+    const allowedInternal = CRATE_INTERNAL_ALLOWLIST[crateName];
+
+    for (const dep of deps) {
+      if (allowedInternal && Object.hasOwn(CRATE_INTERNAL_ALLOWLIST, dep.name)) {
+        if (!allowedInternal.includes(dep.name)) {
+          findings.push({
+            rule: "crate-deps",
+            file: rel(rootDir, cargoPath),
+            line: dep.line,
+            message: `crate '${crateName}' is not allowed to depend on internal crate '${dep.name}'`,
+          });
+        }
+      }
+      for (const cap of CRATE_CAPABILITY_RULES) {
+        if (cap.crates.includes(dep.name) && !cap.allowedIn.includes(crateName)) {
+          findings.push({
+            rule: "crate-deps",
+            file: rel(rootDir, cargoPath),
+            line: dep.line,
+            message: `capability '${cap.capability}' ('${dep.name}') is only allowed in [${cap.allowedIn.join(", ")}], found in '${crateName}'`,
+          });
+        }
+      }
+    }
+  }
+
+  return { status: "active", findings };
+}
+
+function parseCargoDependencies(tomlText) {
+  const lines = tomlText.split("\n");
+  const deps = [];
+  let inDeps = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (trimmed.startsWith("[")) {
+      inDeps = trimmed === "[dependencies]";
+      continue;
+    }
+    if (!inDeps) continue;
+    const match = /^([A-Za-z0-9_-]+)\s*=/.exec(trimmed);
+    if (match) {
+      deps.push({ name: match[1], line: i + 1 });
+    }
+  }
+  return deps;
+}
+
+/**
+ * 3. Frontend `features/` cross-import check (Rule 4, reserved until `src/features/` exists).
+ */
+export async function checkFrontendFeatureIsolation(rootDir) {
+  const featuresDir = path.join(rootDir, "src", "features");
+  if (!(await pathExists(featuresDir))) {
+    return {
+      status: "reserved",
+      note: "src/features/ not created yet (activated in Stage 3)",
+      findings: [],
+    };
+  }
+
+  const findings = [];
+  const entries = await readdir(featuresDir, { withFileTypes: true });
+  const importRe = /(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\))/g;
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const ownFeature = entry.name;
+    const files = await walkFiles(path.join(featuresDir, ownFeature));
+
+    for (const file of files) {
+      if (![".ts", ".tsx", ".js", ".mjs"].includes(path.extname(file))) continue;
+      const lines = (await readFile(file, "utf8")).split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        let match;
+        importRe.lastIndex = 0;
+        while ((match = importRe.exec(lines[i])) !== null) {
+          const specifier = match[1] ?? match[2];
+          const targetFeature = resolveImportedFeature(file, specifier, featuresDir);
+          if (targetFeature && targetFeature !== ownFeature) {
+            findings.push({
+              rule: "feature-isolation",
+              file: rel(rootDir, file),
+              line: i + 1,
+              message: `feature '${ownFeature}' imports from sibling feature '${targetFeature}' (${specifier})`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { status: "active", findings };
+}
+
+function resolveImportedFeature(fromFile, specifier, featuresDir) {
+  const aliasMatch = /^@\/features\/([^/]+)/.exec(specifier);
+  if (aliasMatch) return aliasMatch[1];
+
+  if (specifier.startsWith(".")) {
+    const resolved = path.resolve(path.dirname(fromFile), specifier);
+    const relativeToFeatures = path.relative(featuresDir, resolved);
+    if (!relativeToFeatures.startsWith("..") && !path.isAbsolute(relativeToFeatures)) {
+      const [featureName] = relativeToFeatures.split(path.sep);
+      return featureName || null;
+    }
+  }
+  return null;
+}
+
+/**
+ * 4. Error swallowing, placeholder implementations, mocks in prod, debug output (Rules 13, 14, 18).
+ */
+export async function checkErrorSwallowingAndPlaceholders(rootDir) {
+  const findings = [];
+
+  // Scan Rust production code
+  for (const rustRoot of ["src-tauri/src", "crates"]) {
+    const files = await walkFiles(path.join(rootDir, rustRoot));
+    for (const file of files) {
+      if (path.extname(file) !== ".rs") continue;
+      if (rel(rootDir, file).includes("/tests/")) continue;
+      const raw = await readFile(file, "utf8");
+      const lines = stripRustTestModules(raw);
+
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("//")) continue;
+
+        if (/\blet\s+_\s*=/.test(line)) {
+          findings.push({
+            rule: "swallow-or-placeholder",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `discarded return value ('let _ = ...')`,
+          });
+        }
+        if (/\.unwrap_or_default\s*\(/.test(line)) {
+          findings.push({
+            rule: "swallow-or-placeholder",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `fallback default may swallow error ('.unwrap_or_default()')`,
+          });
+        }
+        if (/\b(todo|unimplemented)!\s*\(/.test(line)) {
+          findings.push({
+            rule: "swallow-or-placeholder",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `placeholder macro ('todo!' / 'unimplemented!')`,
+          });
+        }
+        if (/\b(println|eprintln|dbg)!\s*\(/.test(line)) {
+          findings.push({
+            rule: "swallow-or-placeholder",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `debug stdout/stderr macro in production code`,
+          });
+        }
+        if (/\bstruct\s+Mock[A-Z]\w*/.test(line)) {
+          findings.push({
+            rule: "swallow-or-placeholder",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `mock implementation compiled into production code (${trimmed})`,
+          });
+        }
+      }
+    }
+  }
+
+  // Scan TypeScript/TSX production code
+  const tsFiles = await walkFiles(path.join(rootDir, "src"));
+  for (const file of tsFiles) {
+    if (![".ts", ".tsx"].includes(path.extname(file))) continue;
+    const text = await readFile(file, "utf8");
+    const lines = text.split("\n");
+
+    // Multi-line empty catch detection
+    const emptyCatchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*\n\s*)*\}/g;
+    let match;
+    while ((match = emptyCatchRe.exec(text)) !== null) {
+      const lineNum = text.slice(0, match.index).split("\n").length;
+      findings.push({
+        rule: "swallow-or-placeholder",
+        file: rel(rootDir, file),
+        line: lineNum,
+        message: `empty catch block swallows error`,
+      });
+    }
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+
+      if (/\bconsole\.(log|debug)\s*\(/.test(line)) {
+        findings.push({
+          rule: "swallow-or-placeholder",
+          file: rel(rootDir, file),
+          line: i + 1,
+          message: `debug console output ('console.log' / 'console.debug')`,
+        });
+      }
+      if (/\bdebugger\b/.test(line)) {
+        findings.push({
+          rule: "swallow-or-placeholder",
+          file: rel(rootDir, file),
+          line: i + 1,
+          message: `debugger statement`,
+        });
+      }
+      if (/\.catch\s*\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null|void\s+0)\s*\)/.test(line)) {
+        findings.push({
+          rule: "swallow-or-placeholder",
+          file: rel(rootDir, file),
+          line: i + 1,
+          message: `no-op promise '.catch(() => ...)' swallows rejection`,
+        });
+      }
+    }
+  }
+
+  return { status: "active", findings };
+}
+
+/**
+ * 5. UI internal / deprecated terms scan (Section 3: harness, HITL, offload, Prism).
+ */
+export async function checkUiInternalTerms(rootDir) {
+  const findings = [];
+  const uiFiles = [];
+
+  for (const sub of ["src/components", "src/features", "src/app"]) {
+    uiFiles.push(...(await walkFiles(path.join(rootDir, sub))));
+  }
+  for (const single of ["src/App.tsx", "src/lib/i18n.ts", "index.html"]) {
+    const p = path.join(rootDir, single);
+    if (await pathExists(p)) uiFiles.push(p);
+  }
+
+  const termPatterns = [
+    { term: "harness", re: /\bharness\b/i },
+    { term: "HITL", re: /\bHITL\b/i },
+    { term: "offload", re: /\boffload(?:ed|ing|s)?\b/i },
+    { term: "Prism", re: /\bPrism\b/ },
+  ];
+
+  // Match string literals or JSX text nodes that contain internal jargon
+  const stringOrTextRe = /(["'`])((?:\\.|(?!\1).)*)\1|>([^<>{}]+)</g;
+
+  for (const file of uiFiles) {
+    const ext = path.extname(file);
+    if (![".ts", ".tsx", ".html"].includes(ext)) continue;
+    const relPath = rel(rootDir, file);
+    const isI18nDict = relPath === "src/lib/i18n.ts";
+    const lines = (await readFile(file, "utf8")).split("\n");
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("import ")) continue;
+
+      // In i18n dictionaries, inspect only the translation value (after `:`), not the key.
+      const scanLine =
+        isI18nDict && /^\s*["'][^"']+["']\s*:/.test(line)
+          ? line.slice(line.indexOf(":") + 1)
+          : line;
+
+      const snippets = [];
+      let match;
+      stringOrTextRe.lastIndex = 0;
+      while ((match = stringOrTextRe.exec(scanLine)) !== null) {
+        const snippet = (match[2] ?? match[3] ?? "").trim();
+        if (snippet) snippets.push(snippet);
+      }
+
+      // Also catch standalone multiline JSX text lines (e.g. `  Test HITL`)
+      if (
+        ext === ".tsx" &&
+        snippets.length === 0 &&
+        !/^[/*<>{}()[\];.,]/.test(trimmed) &&
+        !/[=<>{};()]/.test(trimmed)
+      ) {
+        snippets.push(trimmed);
+      }
+
+      if (snippets.length === 0) continue;
+
+      const seenTermsOnLine = new Set();
+      for (const snippet of snippets) {
+        // Ignore pure CSS variable names, IPC event channels, or dotted i18n keys
+        if (/^--[a-z0-9-]+$/i.test(snippet)) continue;
+        if (/^(?:harness|hitl):[a-z0-9_:-]+$/i.test(snippet)) continue;
+        if (/^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+$/i.test(snippet)) continue;
+        for (const { term, re } of termPatterns) {
+          if (seenTermsOnLine.has(term)) continue;
+          if (re.test(snippet)) {
+            seenTermsOnLine.add(term);
+            const preview = snippet.length > 60 ? `${snippet.slice(0, 57)}...` : snippet;
+            findings.push({
+              rule: "ui-internal-terms",
+              file: relPath,
+              line: i + 1,
+              message: `UI text contains forbidden/deprecated term '${term}': "${preview}"`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { status: "active", findings };
+}
+
+export async function runAllChecks(rootDir) {
+  const results = {
+    "file-size": await checkFileLineLimits(rootDir),
+    "crate-deps": await checkCrateDependencies(rootDir),
+    "feature-isolation": await checkFrontendFeatureIsolation(rootDir),
+    "swallow-or-placeholder": await checkErrorSwallowingAndPlaceholders(rootDir),
+    "ui-internal-terms": await checkUiInternalTerms(rootDir),
+  };
+
+  let totalFindings = 0;
+  for (const check of Object.values(results)) {
+    totalFindings += check.findings.length;
+  }
+
+  return { mode: "warn", totalFindings, checks: results };
+}
+
+function printReport(report) {
+  const labels = {
+    "file-size": "1. File size limit (>1000 lines, Rule 10)",
+    "crate-deps": "2. Crate dependency allowlist (Rules 1 & 2)",
+    "feature-isolation": "3. Frontend features/ cross-imports (Rule 4)",
+    "swallow-or-placeholder": "4. Error swallowing, placeholders & debug output (Rules 13/14/18)",
+    "ui-internal-terms": "5. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
+  };
+
+  console.log(`=== noexp pnpm check (Stage 0 mode: ${report.mode.toUpperCase()}) ===\n`);
+  for (const [key, result] of Object.entries(report.checks)) {
+    const title = labels[key] ?? key;
+    if (result.status === "reserved") {
+      console.log(`[RESERVED] ${title}\n  -> ${result.note}\n`);
+      continue;
+    }
+    const count = result.findings.length;
+    const tag = count === 0 ? "OK" : `WARN (${count})`;
+    console.log(`[${tag}] ${title}`);
+    for (const f of result.findings) {
+      console.log(`  - ${f.file}:${f.line}  ${f.message}`);
+    }
+    console.log("");
+  }
+
+  console.log(
+    `Summary: ${report.totalFindings} warning(s) across ${Object.keys(report.checks).length} checks (Stage 0 non-blocking).`
+  );
+}
+
+async function main() {
+  const args = new Set(process.argv.slice(2));
+  const rootDir = path.resolve(".");
+  const report = await runAllChecks(rootDir);
+
+  if (args.has("--json")) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    printReport(report);
+  }
+
+  if (args.has("--strict") && report.totalFindings > 0) {
+    process.exitCode = 1;
+  }
+}
+
+const isCliEntry =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isCliEntry) {
+  main().catch((err) => {
+    console.error("pnpm check failed unexpectedly:", err);
+    process.exitCode = 1;
+  });
+}

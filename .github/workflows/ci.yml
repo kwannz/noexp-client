@@ -30,6 +30,9 @@ jobs:
       - name: Node tests
         run: pnpm test:ts
 
+      - name: Static checks (Stage 0 warning mode)
+        run: pnpm check
+
       - name: Production build
         run: pnpm build
 

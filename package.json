@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test:ts": "node --test tests",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust"
+    "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
