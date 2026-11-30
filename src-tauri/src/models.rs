@@ -421,21 +421,6 @@ pub struct SshExecResult {
     pub duration_ms: u64,
 }
 
-pub fn default_ssh_profiles() -> Vec<SshProfile> {
-    vec![SshProfile {
-        id: "prod-app-01".to_string(),
-        label: "prod-app-01".to_string(),
-        host: "10.0.1.42".to_string(),
-        port: 22,
-        username: "ops".to_string(),
-        identity_file: Some("~/.ssh/id_ed25519".to_string()),
-        read_only_mode: true,
-        status: SshStatus::Disconnected,
-        last_error: None,
-        updated_at: String::new(),
-    }]
-}
-
 pub fn default_models() -> Vec<ModelSpec> {
     vec![
         ModelSpec {

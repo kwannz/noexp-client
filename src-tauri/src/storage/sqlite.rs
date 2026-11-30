@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    default_presets, default_ssh_profiles, Attachment, Conversation, GlobalConfig, MessageNode,
-    MessageRole, OffloadedRef, ScenarioPreset, SshProfile, SshStatus, TokenUsage,
+    default_presets, Attachment, Conversation, GlobalConfig, MessageNode, MessageRole,
+    OffloadedRef, ScenarioPreset, SshProfile, SshStatus, TokenUsage,
 };
 
 #[derive(Clone)]
@@ -202,32 +202,6 @@ impl SqliteStore {
                         tools_json,
                         preset.default_model,
                         idx as i64,
-                    ],
-                )?;
-            }
-        }
-
-        let ssh_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM ssh_profiles", [], |row| row.get(0))?;
-        if ssh_count == 0 {
-            let now = Utc::now().to_rfc3339();
-            for profile in default_ssh_profiles() {
-                conn.execute(
-                    "INSERT INTO ssh_profiles (
-                        id, label, host, port, username, identity_file,
-                        read_only_mode, status, last_error, updated_at
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                    params![
-                        profile.id,
-                        profile.label,
-                        profile.host,
-                        i64::from(profile.port),
-                        profile.username,
-                        profile.identity_file,
-                        if profile.read_only_mode { 1_i64 } else { 0_i64 },
-                        profile.status.as_str(),
-                        profile.last_error,
-                        now,
                     ],
                 )?;
             }

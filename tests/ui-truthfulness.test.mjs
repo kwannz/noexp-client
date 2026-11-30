@@ -70,3 +70,13 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
     "i18n must not keep fabricated balance warning keys",
   );
 });
+
+test("[T-02] fresh workspace does not seed any fake SSH host profiles", async () => {
+  const tauri = await loadTauriModule();
+  const profiles = await tauri.ipc.listSshProfiles();
+  assert.deepEqual(
+    profiles,
+    [],
+    "fresh workspace must start with zero SSH host profiles",
+  );
+});

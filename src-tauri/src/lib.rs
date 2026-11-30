@@ -565,15 +565,30 @@ mod tests {
     #[tokio::test]
     async fn ssh_manager_crud_connect_and_auto_offload() {
         use std::sync::Arc;
-        use crate::models::SshStatus;
+        use crate::models::{SshProfile, SshStatus};
         use crate::ssh::{MockSshExecutor, SshManager, SshRawOutput};
 
         let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
         let mock = Arc::new(MockSshExecutor::new());
         let mgr = SshManager::new(Arc::clone(&store), mock.clone());
 
-        // Seeded default profile exists
-        let profiles = mgr.list_profiles().expect("list seeded profiles");
+        // Fresh storage must start with zero SSH hosts ([T-02]); create test fixture explicitly.
+        assert!(mgr.list_profiles().expect("list initial profiles").is_empty());
+        mgr.save_profile(&SshProfile {
+            id: "prod-app-01".to_string(),
+            label: "prod-app-01".to_string(),
+            host: "10.0.1.42".to_string(),
+            port: 22,
+            username: "ops".to_string(),
+            identity_file: None,
+            read_only_mode: true,
+            status: SshStatus::Disconnected,
+            last_error: None,
+            updated_at: String::new(),
+        })
+        .expect("save test ssh profile");
+
+        let profiles = mgr.list_profiles().expect("list profiles");
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].id, "prod-app-01");
         assert_eq!(profiles[0].status, SshStatus::Disconnected);
@@ -614,5 +629,15 @@ mod tests {
             .disconnect_profile("prod-app-01")
             .expect("disconnect");
         assert_eq!(disconnected.status, SshStatus::Disconnected);
+    }
+
+    #[test]
+    fn t02_fresh_storage_seeds_no_ssh_profiles() {
+        let store = SqliteStore::open_in_memory().expect("in-memory store");
+        let profiles = store.list_ssh_profiles().expect("list ssh profiles");
+        assert!(
+            profiles.is_empty(),
+            "fresh SQLite store must not seed example SSH hosts, got: {profiles:?}"
+        );
     }
 }

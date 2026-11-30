@@ -320,20 +320,7 @@ function createFreshWorkspaceData(): PersistedWebData {
         updatedAt: now,
       },
     ],
-    sshProfiles: [
-      {
-        id: "ssh-prod-app-01",
-        label: "prod-app-01",
-        host: "10.0.14.22",
-        port: 22,
-        username: "ops",
-        identityFile: "~/.ssh/id_ed25519",
-        readOnlyMode: true,
-        status: "disconnected",
-        lastError: null,
-        updatedAt: now,
-      },
-    ],
+    sshProfiles: [],
   };
 }
 

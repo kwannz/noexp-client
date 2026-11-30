@@ -3750,6 +3750,21 @@ mod tests {
             Arc::clone(&store),
             mock_ssh.clone() as Arc<dyn crate::ssh::SshExecutor>,
         ));
+        // Explicitly seed test fixture profile (fresh DB no longer seeds example SSH hosts [T-02]).
+        store
+            .save_ssh_profile(&crate::models::SshProfile {
+                id: "prod-app-01".to_string(),
+                label: "prod-app-01".to_string(),
+                host: "10.0.1.10".to_string(),
+                port: 22,
+                username: "ops".to_string(),
+                identity_file: None,
+                read_only_mode: true,
+                status: SshStatus::Disconnected,
+                last_error: None,
+                updated_at: String::new(),
+            })
+            .expect("save test ssh fixture");
         // Connect prod-app-01 so ssh_tool_enabled activates for connected/readonly profiles.
         ssh.connect_profile("prod-app-01", true)
             .await
