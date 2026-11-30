@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Code2,
@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -22,6 +23,11 @@ import {
   translatePreset,
   useI18n,
 } from "@/core/i18n";
+import {
+  normalizeEntityTag,
+  useGoalP2I18n,
+} from "@/core/i18n/locales/goalP2Keys";
+import { ipc } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { formatShortcut } from "@/ui/platform";
 import { cn } from "@/ui/utils";
@@ -41,6 +47,8 @@ interface SidebarProps {
   onRenameConversation: (id: string, title: string) => void;
   onExportConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
+  onUpdateConversationTags?: (id: string, tags: string[]) => Promise<void> | void;
+  onOpenSkillsDrawer?: () => void;
   presets: ScenarioPreset[];
   activePresetId: string | null;
   onSelectPreset: (preset: ScenarioPreset) => void;
@@ -77,19 +85,78 @@ export function Sidebar({
   onRenameConversation,
   onExportConversation,
   onDeleteConversation,
+  onUpdateConversationTags,
+  onOpenSkillsDrawer,
   presets,
   activePresetId,
   onSelectPreset,
   onClearPreset,
 }: SidebarProps) {
   const { t } = useI18n();
+  const { tp } = useGoalP2I18n();
   const pendingDelete = useSidebarStore((s) => s.pendingDelete);
   const rememberTitle = useSidebarStore((s) => s.rememberTitle);
   const undoDelete = useSidebarStore((s) => s.undoDelete);
   const commitPendingDelete = useSidebarStore((s) => s.commitPendingDelete);
-  const visibleConversations = pendingDelete
-    ? conversations.filter((c) => c.id !== pendingDelete.id)
-    : conversations;
+  const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
+  const [editingTagsId, setEditingTagsId] = useState<string | null>(null);
+  const [tagInput, setTagInput] = useState("");
+  const [tagOverrides, setTagOverrides] = useState<Record<string, string[]>>(
+    {},
+  );
+  const getTagsForConv = (conv: Conversation): string[] =>
+    tagOverrides[conv.id] ?? conv.tags ?? [];
+
+  const allConversationTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of conversations) {
+      for (const tag of tagOverrides[c.id] ?? c.tags ?? []) {
+        const norm = normalizeEntityTag(tag);
+        if (norm) set.add(norm);
+      }
+    }
+    return Array.from(set).sort();
+  }, [conversations, tagOverrides]);
+
+  const visibleConversations = useMemo(() => {
+    let list = pendingDelete
+      ? conversations.filter((c) => c.id !== pendingDelete.id)
+      : conversations;
+    if (activeTagFilter) {
+      list = list.filter((c) =>
+        (tagOverrides[c.id] ?? c.tags ?? []).includes(activeTagFilter),
+      );
+    }
+    return list;
+  }, [conversations, pendingDelete, activeTagFilter, tagOverrides]);
+
+  const persistConvTags = async (convId: string, nextTags: string[]) => {
+    setTagOverrides((prev) => ({ ...prev, [convId]: nextTags }));
+    if (onUpdateConversationTags) {
+      await onUpdateConversationTags(convId, nextTags);
+    } else {
+      try {
+        await ipc.updateConversationTags(convId, nextTags);
+      } catch (err) {
+        console.warn("[sidebar] failed to update conversation tags:", err);
+      }
+    }
+  };
+
+  const handleAddConvTag = (conv: Conversation) => {
+    const norm = normalizeEntityTag(tagInput);
+    if (!norm) return;
+    const current = getTagsForConv(conv);
+    if (!current.includes(norm)) {
+      void persistConvTags(conv.id, [...current, norm]);
+    }
+    setTagInput("");
+  };
+
+  const handleRemoveConvTag = (conv: Conversation, tag: string) => {
+    const next = getTagsForConv(conv).filter((x) => x !== tag);
+    void persistConvTags(conv.id, next);
+  };
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -185,6 +252,41 @@ export function Sidebar({
             </button>
           )}
         </div>
+
+        {/* Conversation Multi-Tag Filter Bar */}
+        {allConversationTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveTagFilter(null)}
+              className={cn(
+                "rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                activeTagFilter === null
+                  ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-accent-warm"
+                  : "border-hairline bg-canvas text-ink-muted hover:text-ink-primary",
+              )}
+            >
+              {tp("sidebarTags.allTags")}
+            </button>
+            {allConversationTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() =>
+                  setActiveTagFilter(activeTagFilter === tag ? null : tag)
+                }
+                className={cn(
+                  "rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                  activeTagFilter === tag
+                    ? "border-accent-cool/50 bg-[var(--accent-cool-soft)] text-accent-cool"
+                    : "border-hairline bg-canvas text-ink-muted hover:text-ink-primary",
+                )}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Conversation History List */}
@@ -200,15 +302,19 @@ export function Sidebar({
 
         {visibleConversations.length === 0 ? (
           <div className="px-3 py-8 text-center text-[12px] text-ink-muted">
-            {searchQuery.trim()
-              ? t("sidebar.noMatchingThreads")
-              : t("sidebar.noThreadsYet")}
+            {activeTagFilter
+              ? tp("sidebarTags.noTaggedThreads", { tag: activeTagFilter })
+              : searchQuery.trim()
+                ? t("sidebar.noMatchingThreads")
+                : t("sidebar.noThreadsYet")}
           </div>
         ) : (
           visibleConversations.map((conv) => {
             const isActive = conv.id === activeConversationId;
             const isConfirming = confirmDeleteId === conv.id;
             const isEditing = editingId === conv.id;
+            const convTags = getTagsForConv(conv);
+            const isEditingTags = editingTagsId === conv.id;
             return (
               <div
                 key={conv.id}
@@ -274,6 +380,51 @@ export function Sidebar({
                       {formatRelativeTimeLocalized(conv.updatedAt, t)}
                     </span>
                   </div>
+                  {(convTags.length > 0 || isEditingTags) && (
+                    <div
+                      className="mt-1 pl-5 flex flex-wrap items-center gap-1"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {convTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-0.5 rounded bg-subtle border border-hairline px-1 py-0.2 font-mono text-[9.5px] text-ink-secondary"
+                        >
+                          <span>#{tag}</span>
+                          {isEditingTags && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveConvTag(conv, tag)}
+                              className="hover:text-accent-rose"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                      {isEditingTags && (
+                        <input
+                          autoFocus
+                          value={tagInput}
+                          onChange={(e) => setTagInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (isImeComposing(e)) return;
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleAddConvTag(conv);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditingTagsId(null);
+                              setTagInput("");
+                            }
+                          }}
+                          placeholder={tp("sidebarTags.addPlaceholder")}
+                          className="h-5 w-24 rounded border border-accent-cool/50 bg-canvas px-1.5 text-[10px] text-ink-primary focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Inline Rename / Export / Two-Click Delete */}
@@ -311,6 +462,18 @@ export function Sidebar({
                       className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTagsId(isEditingTags ? null : conv.id);
+                          setTagInput("");
+                        }}
+                        title={tp("sidebarTags.manageAria")}
+                        className="p-1 rounded hover:bg-subtle text-ink-muted hover:text-accent-cool transition-colors"
+                        aria-label={tp("sidebarTags.manageAria")}
+                      >
+                        <Tag className="h-3 w-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => startRename(conv.id, conv.title)}
@@ -380,9 +543,13 @@ export function Sidebar({
       {/* Bottom 2x2 Skills / Scenario Presets */}
       <div className="p-3 border-t border-hairline bg-surface">
         <div className="flex items-center justify-between mb-2 px-0.5">
-          <span className="text-[10.5px] font-medium uppercase tracking-wider text-ink-muted">
+          <button
+            type="button"
+            onClick={() => onOpenSkillsDrawer?.()}
+            className="text-[10.5px] font-medium uppercase tracking-wider text-ink-muted hover:text-ink-primary transition-colors"
+          >
             {t("sidebar.skillsPresets")}
-          </span>
+          </button>
           {activePresetId && (
             <button
               type="button"

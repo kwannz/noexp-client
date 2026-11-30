@@ -25,6 +25,10 @@ import type {
   ScenarioPreset,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import {
+  mergeSkillIntoDraft,
+  useGoalP2I18n,
+} from "@/core/i18n/locales/goalP2Keys";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
@@ -56,6 +60,7 @@ interface ComposerProps {
   activePreset: ScenarioPreset | null;
   onSelectPreset: (preset: ScenarioPreset) => void;
   onClearPreset: () => void;
+  onOpenSkillsDrawer?: () => void;
   onSelectSpace?: (spaceId: string) => void;
   isStreaming: boolean;
   isEnhancing: boolean;
@@ -111,6 +116,7 @@ export function Composer({
   activePreset,
   onSelectPreset,
   onClearPreset,
+  onOpenSkillsDrawer,
   onSelectSpace,
   isStreaming,
   isEnhancing,
@@ -121,6 +127,7 @@ export function Composer({
   onCancel,
 }: ComposerProps) {
   const { t } = useI18n();
+  const { tp } = useGoalP2I18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
@@ -139,6 +146,37 @@ export function Composer({
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [showEnhanceDiff, setShowEnhanceDiff] = useState(true);
+  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
+  const [skillFilter, setSkillFilter] = useState("");
+  const [skillInjectNotice, setSkillInjectNotice] = useState<string | null>(
+    null,
+  );
+
+  const filteredQuickSkills = useMemo(() => {
+    const q = skillFilter.trim().toLowerCase();
+    if (!q) return presets;
+    return presets.filter((p) =>
+      [p.title, p.subtitle, p.category, ...p.tags].some((s) =>
+        s.toLowerCase().includes(q),
+      ),
+    );
+  }, [presets, skillFilter]);
+
+  const handleQuickInjectSkill = (skill: ScenarioPreset, inject: boolean) => {
+    onSelectPreset(skill);
+    if (inject) {
+      const merged = mergeSkillIntoDraft(value, skill);
+      onChange(merged.nextDraft);
+      setSkillInjectNotice(
+        merged.mode === "appended"
+          ? tp("composerSkill.appendedNotice", { title: skill.title })
+          : tp("composerSkill.populatedNotice", { title: skill.title }),
+      );
+    }
+    setSkillPickerOpen(false);
+    setSkillFilter("");
+    resolvedRef.current?.focus();
+  };
 
   // Voice dictation state (CREAO-style mic + live timer)
   const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
@@ -728,25 +766,85 @@ export function Composer({
                 </button>
               </Tooltip>
 
-              {/* Active Scenario Preset Badge */}
-              {activePreset && (
-                <Badge
-                  variant="warm"
-                  className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span className="truncate max-w-[120px]">
-                    {activePreset.title}
-                  </span>
+              {/* Quick Skill Picker (Goal Phase 2A) */}
+              {presets.length > 0 && (
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={onClearPreset}
-                    className="hover:opacity-75"
-                    aria-label={t("composer.removePresetAria")}
+                    aria-expanded={skillPickerOpen}
+                    onClick={() => setSkillPickerOpen((v) => !v)}
+                    className={cn(
+                      "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] font-medium border transition-colors",
+                      skillPickerOpen
+                        ? "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40"
+                        : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
+                    )}
                   >
+                    <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
+                    <span className="hidden min-[440px]:inline">{tp("composerSkill.button")}</span>
+                  </button>
+                  {skillPickerOpen && (
+                    <div data-testid="composer-skill-picker" className="absolute bottom-9 left-0 z-30 w-72 rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5 px-1">
+                        <span className="text-[11px] font-semibold text-ink-primary">{tp("composerSkill.title")}</span>
+                        {onOpenSkillsDrawer && (
+                          <button type="button" onClick={() => { setSkillPickerOpen(false); onOpenSkillsDrawer(); }} className="text-[10.5px] text-accent-cool hover:underline">
+                            {tp("skills.title")}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={skillFilter}
+                        onChange={(e) => setSkillFilter(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape" && !isImeComposing(e)) { e.stopPropagation(); setSkillPickerOpen(false); }
+                        }}
+                        placeholder={tp("composerSkill.searchPlaceholder")}
+                        className="h-7 w-full rounded-lg border border-hairline bg-elevated px-2 text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
+                      />
+                      <div className="max-h-48 overflow-y-auto space-y-1">
+                        {filteredQuickSkills.length === 0 ? (
+                          <div className="py-2 text-center text-[11px] text-ink-muted">{tp("composerSkill.empty")}</div>
+                        ) : (
+                          filteredQuickSkills.map((skill) => (
+                            <div key={skill.id} className="rounded-lg border border-hairline bg-elevated/50 p-1.5 text-[11px] space-y-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-medium text-ink-primary truncate">{skill.title}</span>
+                                <span className="font-mono text-[9.5px] text-ink-muted shrink-0">v{skill.version}</span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button type="button" onClick={() => handleQuickInjectSkill(skill, true)} className="rounded bg-[var(--accent-warm-soft)] px-1.5 py-0.5 text-[10px] font-medium text-accent-warm hover:opacity-90">
+                                  {tp("composerSkill.applyAndInject")}
+                                </button>
+                                <button type="button" onClick={() => handleQuickInjectSkill(skill, false)} className="rounded border border-hairline px-1.5 py-0.5 text-[10px] text-ink-secondary hover:text-ink-primary">
+                                  {tp("composerSkill.mountOnly")}
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Active Scenario Preset Badge */}
+              {activePreset && (
+                <Badge variant="warm" className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter">
+                  <Sparkles className="h-3 w-3" />
+                  <span className="truncate max-w-[120px]">{activePreset.title}</span>
+                  <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
                     <X className="h-3 w-3" />
                   </button>
                 </Badge>
+              )}
+              {skillInjectNotice && (
+                <span className="inline-flex items-center gap-1 text-[10.5px] text-accent-emerald">
+                  <span className="truncate max-w-[200px]">{skillInjectNotice}</span>
+                  <button type="button" onClick={() => setSkillInjectNotice(null)} aria-label={t("common.close")}><X className="h-2.5 w-2.5" /></button>
+                </span>
               )}
             </div>
 
