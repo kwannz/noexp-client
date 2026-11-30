@@ -186,7 +186,7 @@ pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
 pub fn delegate_tool_spec() -> ToolSpec {
     ToolSpec {
         name: DELEGATE_TOOL_NAME,
-        description: "Delegate a self-contained subtask to an isolated child run using a built-in role ('researcher', 'operator', 'builder', 'verifier', or 'general'). When acceptance_criteria are provided, an independent verifier automatically checks the deliverable and triggers up to 1 rework pass if unmet.",
+        description: "Delegate a self-contained subtask to an isolated child run using a built-in role ('researcher', 'operator', 'builder', 'verifier', 'general', 'research_scientist', 'software_engineer', or 'operations_specialist'). When acceptance_criteria are provided, an independent verifier automatically checks the deliverable and triggers up to 1 rework pass if unmet.",
         parameters: delegate_schema(),
     }
 }
@@ -435,6 +435,32 @@ mod tests {
         assert_eq!(
             researcher_names,
             vec!["ego_browser_run", "fetch_ref", "retrieve"]
+        );
+
+        // Specialist roles: ResearchScientist is read-only; SoftwareEngineer & OperationsSpecialist
+        // have SSH + memory without recursive delegate or request_capability.
+        let scientist_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::ResearchScientist))
+            .iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(scientist_names, vec!["ego_browser_run", "fetch_ref", "retrieve"]);
+
+        let engineer_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::SoftwareEngineer))
+            .iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            engineer_names,
+            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember"]
+        );
+
+        let ops_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::OperationsSpecialist))
+            .iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            ops_names,
+            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember"]
         );
     }
 }

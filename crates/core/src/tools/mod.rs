@@ -5,6 +5,7 @@ pub mod remember;
 pub mod request_capability;
 pub mod retrieve;
 pub mod spec;
+pub mod specialist_roles;
 pub mod ssh_manager;
 pub mod ssh_trust;
 
@@ -35,6 +36,13 @@ pub use spec::{
     active_tool_specs, active_tool_specs_for_run, active_tool_specs_with_flags,
     all_canonical_tool_specs, build_claude_tools, build_openai_tools, delegate_tool_spec,
     filter_tool_specs_for_role, to_claude_tools, to_openai_tools, ActiveToolFlags, ToolSpec,
+};
+pub use specialist_roles::{
+    SpecialistRoleProfile, OPERATIONS_SPECIALIST_ALLOWED_TOOLS, OPERATIONS_SPECIALIST_LIMITS,
+    OPERATIONS_SPECIALIST_PROFILE, OPERATIONS_SPECIALIST_ROLE_TEMPLATE,
+    RESEARCH_SCIENTIST_ALLOWED_TOOLS, RESEARCH_SCIENTIST_LIMITS, RESEARCH_SCIENTIST_PROFILE,
+    RESEARCH_SCIENTIST_ROLE_TEMPLATE, SOFTWARE_ENGINEER_ALLOWED_TOOLS, SOFTWARE_ENGINEER_LIMITS,
+    SOFTWARE_ENGINEER_PROFILE, SOFTWARE_ENGINEER_ROLE_TEMPLATE, SPECIALIST_ROLE_PROFILES,
 };
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{

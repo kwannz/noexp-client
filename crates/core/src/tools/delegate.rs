@@ -10,6 +10,9 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::specialist_roles::{
+    OPERATIONS_SPECIALIST_PROFILE, RESEARCH_SCIENTIST_PROFILE, SOFTWARE_ENGINEER_PROFILE,
+};
 use kernel::{AppError, AppResult, Store};
 
 pub const DELEGATE_TOOL_NAME: &str = "delegate";
@@ -70,7 +73,8 @@ pub struct RoleLimits {
     pub max_duration_secs: u64,
 }
 
-/// Five built-in read-only roles defined in Section 6.3.
+/// Built-in read-only roles defined in Section 6.3 (5 core roles + 3 domain specialist roles:
+/// Research Scientist / 科研, Software Engineer / 开发, Operations Specialist / 运营).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuiltInRole {
@@ -84,15 +88,24 @@ pub enum BuiltInRole {
     Verifier,
     #[serde(alias = "通用")]
     General,
+    #[serde(alias = "科研", alias = "research")]
+    ResearchScientist,
+    #[serde(alias = "开发", alias = "engineering", alias = "engineer")]
+    SoftwareEngineer,
+    #[serde(alias = "运营", alias = "operations", alias = "ops")]
+    OperationsSpecialist,
 }
 
 impl BuiltInRole {
-    pub const ALL: [BuiltInRole; 5] = [
+    pub const ALL: [BuiltInRole; 8] = [
         BuiltInRole::Researcher,
         BuiltInRole::Operator,
         BuiltInRole::Builder,
         BuiltInRole::Verifier,
         BuiltInRole::General,
+        BuiltInRole::ResearchScientist,
+        BuiltInRole::SoftwareEngineer,
+        BuiltInRole::OperationsSpecialist,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -102,6 +115,9 @@ impl BuiltInRole {
             BuiltInRole::Builder => "builder",
             BuiltInRole::Verifier => "verifier",
             BuiltInRole::General => "general",
+            BuiltInRole::ResearchScientist => RESEARCH_SCIENTIST_PROFILE.id,
+            BuiltInRole::SoftwareEngineer => SOFTWARE_ENGINEER_PROFILE.id,
+            BuiltInRole::OperationsSpecialist => OPERATIONS_SPECIALIST_PROFILE.id,
         }
     }
 
@@ -112,6 +128,9 @@ impl BuiltInRole {
             BuiltInRole::Builder => "Builder",
             BuiltInRole::Verifier => "Verifier",
             BuiltInRole::General => "General",
+            BuiltInRole::ResearchScientist => RESEARCH_SCIENTIST_PROFILE.display_name,
+            BuiltInRole::SoftwareEngineer => SOFTWARE_ENGINEER_PROFILE.display_name,
+            BuiltInRole::OperationsSpecialist => OPERATIONS_SPECIALIST_PROFILE.display_name,
         }
     }
 
@@ -122,6 +141,13 @@ impl BuiltInRole {
             "builder" | "构建" => Some(BuiltInRole::Builder),
             "verifier" | "验收" => Some(BuiltInRole::Verifier),
             "general" | "通用" => Some(BuiltInRole::General),
+            "research_scientist" | "research" | "科研" => Some(BuiltInRole::ResearchScientist),
+            "software_engineer" | "engineering" | "engineer" | "开发" => {
+                Some(BuiltInRole::SoftwareEngineer)
+            }
+            "operations_specialist" | "operations" | "ops" | "运营" => {
+                Some(BuiltInRole::OperationsSpecialist)
+            }
             _ => None,
         }
     }
@@ -138,6 +164,9 @@ impl BuiltInRole {
             BuiltInRole::Builder => BUILDER_ROLE_TEMPLATE,
             BuiltInRole::Verifier => VERIFIER_ROLE_TEMPLATE,
             BuiltInRole::General => GENERAL_ROLE_TEMPLATE,
+            BuiltInRole::ResearchScientist => RESEARCH_SCIENTIST_PROFILE.template,
+            BuiltInRole::SoftwareEngineer => SOFTWARE_ENGINEER_PROFILE.template,
+            BuiltInRole::OperationsSpecialist => OPERATIONS_SPECIALIST_PROFILE.template,
         }
     }
 
@@ -149,6 +178,9 @@ impl BuiltInRole {
             BuiltInRole::Builder => BUILDER_ALLOWED_TOOLS,
             BuiltInRole::Verifier => VERIFIER_ALLOWED_TOOLS,
             BuiltInRole::General => GENERAL_ALLOWED_TOOLS,
+            BuiltInRole::ResearchScientist => RESEARCH_SCIENTIST_PROFILE.allowed_tools,
+            BuiltInRole::SoftwareEngineer => SOFTWARE_ENGINEER_PROFILE.allowed_tools,
+            BuiltInRole::OperationsSpecialist => OPERATIONS_SPECIALIST_PROFILE.allowed_tools,
         }
     }
 
@@ -179,6 +211,25 @@ impl BuiltInRole {
                 max_tool_steps: 10,
                 max_duration_secs: 120,
             },
+            BuiltInRole::ResearchScientist => RESEARCH_SCIENTIST_PROFILE.default_limits,
+            BuiltInRole::SoftwareEngineer => SOFTWARE_ENGINEER_PROFILE.default_limits,
+            BuiltInRole::OperationsSpecialist => OPERATIONS_SPECIALIST_PROFILE.default_limits,
+        }
+    }
+
+    /// Default domain acceptance criteria guidance for specialist roles (used when callers omit explicit criteria).
+    pub fn default_acceptance_criteria(&self) -> Option<&'static str> {
+        match self {
+            BuiltInRole::ResearchScientist => {
+                Some(RESEARCH_SCIENTIST_PROFILE.default_acceptance_criteria)
+            }
+            BuiltInRole::SoftwareEngineer => {
+                Some(SOFTWARE_ENGINEER_PROFILE.default_acceptance_criteria)
+            }
+            BuiltInRole::OperationsSpecialist => {
+                Some(OPERATIONS_SPECIALIST_PROFILE.default_acceptance_criteria)
+            }
+            _ => None,
         }
     }
 
@@ -280,7 +331,16 @@ pub fn delegate_schema() -> Value {
             },
             "role": {
                 "type": "string",
-                "enum": ["researcher", "operator", "builder", "verifier", "general"],
+                "enum": [
+                    "researcher",
+                    "operator",
+                    "builder",
+                    "verifier",
+                    "general",
+                    "research_scientist",
+                    "software_engineer",
+                    "operations_specialist"
+                ],
                 "description": "Built-in role defining the child run's read-only template, allowed toolset, and default limits."
             },
             "acceptance_criteria": {
@@ -470,7 +530,7 @@ mod tests {
             (BuiltInRole::General, 743, 0x5def_e3c5_64c3_1237),
         ];
 
-        assert_eq!(BuiltInRole::ALL.len(), 5);
+        assert_eq!(BuiltInRole::ALL.len(), 8);
         for (role, expected_len, expected_hash) in expected {
             assert_eq!(role.template_version(), "v1");
             let tpl = role.prompt_template();
