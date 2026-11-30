@@ -39,7 +39,7 @@ interface SplitWorkspaceProps {
   spaces: BrowserSpaceState[];
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
-  onAllocateSpace: () => Promise<void>;
+  onAllocateSpace: (profileId?: string | null) => Promise<void>;
   onReleaseSpace: (spaceId: string) => Promise<void>;
   onRunBrowserActions: (
     spaceId: string,

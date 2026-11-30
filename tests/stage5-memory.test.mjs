@@ -152,18 +152,24 @@ test("[6.6] ChatStream listens to memory:remembered with 1-click Undo delete, tr
     "Rule 4: features/chat must never import from sibling features/memory",
   );
 
-  const { STAGE5_MEMORY_I18N, translateStage5Memory } = await loadTsModule(
-    "src/core/i18n/stage5MemoryKeys.ts",
-    "stage5MemoryKeys.mjs",
+  const { en } = await loadTsModule("src/core/i18n/en.ts", "i18n-en-mem.mjs");
+  const { zhCN } = await loadTsModule(
+    "src/core/i18n/zh-CN.ts",
+    "i18n-zhcn-mem.mjs",
   );
-  const enKeys = Object.keys(STAGE5_MEMORY_I18N.en).sort();
-  assert.ok(enKeys.length >= 35);
-  assert.deepEqual(Object.keys(STAGE5_MEMORY_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(STAGE5_MEMORY_I18N["zh-TW"]).sort(), enKeys);
-  assert.equal(
-    translateStage5Memory("zh-CN", "memory.undoRemember"),
-    "撤销",
+  const { zhTW } = await loadTsModule(
+    "src/core/i18n/zh-TW.ts",
+    "i18n-zhtw-mem.mjs",
   );
+  const memKeys = Object.keys(en)
+    .filter((k) => k.startsWith("memory."))
+    .sort();
+  assert.ok(memKeys.length >= 35);
+  for (const key of memKeys) {
+    assert.ok(typeof zhCN[key] === "string" && zhCN[key].trim().length > 0);
+    assert.ok(typeof zhTW[key] === "string" && zhTW[key].trim().length > 0);
+  }
+  assert.equal(zhCN["memory.undoRemember"], "撤销");
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);

@@ -260,9 +260,13 @@ export function useWorkspaceActions({
   const handleNewChatRef = useRef(handleNewChat);
   handleNewChatRef.current = handleNewChat;
 
-  const handleAllocateSpace = useCallback(async () => {
-    try {
-      const created = await ipc.allocateBrowserSpace(activeConvId);
+  const handleAllocateSpace = useCallback(
+    async (profileId?: string | null) => {
+      try {
+        const created = await ipc.allocateBrowserSpace(
+          activeConvId,
+          profileId ?? null,
+        );
       setSpaces((prev) =>
         prev.some((s) => s.spaceId === created.spaceId)
           ? prev

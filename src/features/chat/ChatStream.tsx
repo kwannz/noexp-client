@@ -19,7 +19,6 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { useStage5MemoryI18n } from "@/core/i18n/stage5MemoryKeys";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
@@ -106,7 +105,6 @@ export function ChatStream({
   onQuickPrompt,
 }: ChatStreamProps) {
   const { t } = useI18n();
-  const { tm } = useStage5MemoryI18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -576,7 +574,7 @@ export function ChatStream({
                   <div className="flex items-center gap-2 min-w-0">
                     <Brain className="h-3.5 w-3.5 text-accent-warm shrink-0" />
                     <span className="font-medium text-ink-primary shrink-0">
-                      {tm("memory.rememberedLabel", { room: entry.room })}
+                      {t("memory.rememberedLabel", { room: entry.room })}
                     </span>
                     <span className="text-ink-secondary truncate">
                       {entry.content}
@@ -590,7 +588,7 @@ export function ChatStream({
                       className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      <span>{tm("memory.undoRemember")}</span>
+                      <span>{t("memory.undoRemember")}</span>
                     </button>
                     <button
                       type="button"
@@ -599,7 +597,7 @@ export function ChatStream({
                           prev.filter((e) => e.id !== entry.id),
                         )
                       }
-                      aria-label={tm("memory.undoDismiss")}
+                      aria-label={t("memory.undoDismiss")}
                       className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
                     >
                       <X className="h-3.5 w-3.5" />

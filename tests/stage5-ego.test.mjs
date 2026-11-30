@@ -178,24 +178,31 @@ test("[U-16] ego lite unavailability detector, profile selector helpers, and sit
   );
 });
 
-test("[U-16] stage5EgoKeys trilingual dictionary has complete parity and zero deprecated internal terms", async () => {
-  const { STAGE5_EGO_I18N, translateStage5Ego } = await loadTsModule(
-    "src/core/i18n/stage5EgoKeys.ts",
-    "stage5EgoKeys.mjs",
+test("[U-16] merged browser.ego.* trilingual dictionary has complete parity and zero deprecated internal terms", async () => {
+  const { en } = await loadTsModule("src/core/i18n/en.ts", "i18n-en-ego.mjs");
+  const { zhCN } = await loadTsModule(
+    "src/core/i18n/zh-CN.ts",
+    "i18n-zhcn-ego.mjs",
+  );
+  const { zhTW } = await loadTsModule(
+    "src/core/i18n/zh-TW.ts",
+    "i18n-zhtw-ego.mjs",
   );
 
-  const enKeys = Object.keys(STAGE5_EGO_I18N.en).sort();
-  const zhCnKeys = Object.keys(STAGE5_EGO_I18N["zh-CN"]).sort();
-  const zhTwKeys = Object.keys(STAGE5_EGO_I18N["zh-TW"]).sort();
-
-  assert.deepEqual(zhCnKeys, enKeys);
-  assert.deepEqual(zhTwKeys, enKeys);
+  const egoKeys = Object.keys(en)
+    .filter((k) => k.startsWith("browser.ego."))
+    .sort();
+  assert.ok(egoKeys.length >= 18);
 
   const forbidden = /\b(harness|hitl|offload|prism)\b/i;
-  for (const locale of ["en", "zh-CN", "zh-TW"]) {
-    for (const key of enKeys) {
-      const value = STAGE5_EGO_I18N[locale][key];
-      assert.equal(typeof value, "string");
+  for (const [locale, dict] of [
+    ["en", en],
+    ["zh-CN", zhCN],
+    ["zh-TW", zhTW],
+  ]) {
+    for (const key of egoKeys) {
+      const value = dict[key];
+      assert.equal(typeof value, "string", `${locale}.${key} must exist`);
       assert.ok(value.trim().length > 0, `${locale}.${key} must be non-empty`);
       assert.equal(
         forbidden.test(value),
@@ -206,7 +213,7 @@ test("[U-16] stage5EgoKeys trilingual dictionary has complete parity and zero de
   }
 
   assert.equal(
-    translateStage5Ego("zh-CN", "sitePermissionsTitle", { count: 2 }),
+    zhCN["browser.ego.sitePermissionsTitle"].replace("{count}", "2"),
     "已允许访问的站点（2）",
   );
 });

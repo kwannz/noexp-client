@@ -49,8 +49,6 @@ interface ComposerProps {
   attachments: Attachment[];
   onAddAttachments: (files: Attachment[]) => void;
   onRemoveAttachment: (id: string) => void;
-  enableThinking?: boolean;
-  onToggleThinking?: () => void;
   enableBrowser: boolean;
   onToggleBrowser: () => void;
   presets: ScenarioPreset[];

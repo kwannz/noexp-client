@@ -22,8 +22,7 @@ import type {
   BrowserSpaceState,
   SitePermission,
 } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
-import { useStage5EgoI18n } from "@/core/i18n/stage5EgoKeys";
+import { useI18n, type TranslationKey, type TranslationParams } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
@@ -89,7 +88,32 @@ export function BrowserPane({
   lastExecResult,
 }: BrowserPaneProps) {
   const { t } = useI18n();
-  const t5 = useStage5EgoI18n();
+  const t5 = useCallback(
+    (
+      key:
+        | "stopAction"
+        | "stoppingAction"
+        | "stopActionTitle"
+        | "profileLabel"
+        | "profileDefault"
+        | "profileDefaultFallback"
+        | "profileIsolationHint"
+        | "sitePermissionsTitle"
+        | "sitePermissionsEmpty"
+        | "revokeSite"
+        | "handOffTitle"
+        | "handOffDescription"
+        | "installTitle"
+        | "installDescription"
+        | "installCommandHint"
+        | "installRetry"
+        | "installChecking"
+        | "cancelFailed"
+        | "actionError",
+      params?: TranslationParams,
+    ) => t(`browser.ego.${key}` as TranslationKey, params),
+    [t],
+  );
   const activeSpace = useMemo(
     () => spaces.find((s) => s.spaceId === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],

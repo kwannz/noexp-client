@@ -34,6 +34,7 @@ import { Composer } from "@/features/chat/Composer";
 import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
 import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
 import { SshDrawer } from "@/features/ssh/SshDrawer";
+import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
 import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import {
@@ -103,7 +104,6 @@ export function App() {
   // Composer state
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [enableThinking, setEnableThinking] = useState(true);
   const [enableBrowser, setEnableBrowser] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [scrollSignal, setScrollSignal] = useState(0);
@@ -131,6 +131,7 @@ export function App() {
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [modelPaletteOpen, setModelPaletteOpen] = useState(false);
   const [budgetDrawerOpen, setBudgetDrawerOpen] = useState(false);
+  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [sshDrawerOpen, setSshDrawerOpen] = useState(false);
 
@@ -186,6 +187,7 @@ export function App() {
   const closeAllOverlays = useCallback(() => {
     setModelPaletteOpen(false);
     setBudgetDrawerOpen(false);
+    setMemoryDrawerOpen(false);
     setSshDrawerOpen(false);
     setSettingsDrawerOpen(false);
     closeDiagnostics();
@@ -198,6 +200,7 @@ export function App() {
     }
     setModelPaletteOpen(false);
     setBudgetDrawerOpen(false);
+    setMemoryDrawerOpen(false);
     setSshDrawerOpen(false);
     setSettingsDrawerOpen(false);
     if (isCompactViewport) {
@@ -207,11 +210,30 @@ export function App() {
     void openDiagnosticsForRun(activeRunIdRef.current);
   }, [closeDiagnostics, diagnosticsOpen, isCompactViewport, openDiagnosticsForRun]);
 
+  const toggleMemoryDrawer = useCallback(() => {
+    setMemoryDrawerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setModelPaletteOpen(false);
+        setBudgetDrawerOpen(false);
+        setSshDrawerOpen(false);
+        setSettingsDrawerOpen(false);
+        closeDiagnostics();
+        if (isCompactViewport) {
+          setSidebarOpen(false);
+          setSplitOpen(false);
+        }
+      }
+      return next;
+    });
+  }, [closeDiagnostics, isCompactViewport]);
+
   const toggleModelPalette = useCallback(() => {
     setModelPaletteOpen((prev) => {
       const next = !prev;
       if (next) {
         setBudgetDrawerOpen(false);
+        setMemoryDrawerOpen(false);
         setSshDrawerOpen(false);
         setSettingsDrawerOpen(false);
       }
@@ -226,6 +248,7 @@ export function App() {
         setSplitOpen(false);
         setModelPaletteOpen(false);
         setBudgetDrawerOpen(false);
+        setMemoryDrawerOpen(false);
         setSshDrawerOpen(false);
         setSettingsDrawerOpen(false);
       }
@@ -238,6 +261,7 @@ export function App() {
       const next = !prev;
       if (next) {
         setModelPaletteOpen(false);
+        setMemoryDrawerOpen(false);
         setSshDrawerOpen(false);
         setSettingsDrawerOpen(false);
         if (isCompactViewport) {
@@ -255,6 +279,7 @@ export function App() {
       if (next) {
         setModelPaletteOpen(false);
         setBudgetDrawerOpen(false);
+        setMemoryDrawerOpen(false);
         setSettingsDrawerOpen(false);
         if (isCompactViewport) {
           setSidebarOpen(false);
@@ -271,6 +296,7 @@ export function App() {
       if (next) {
         setModelPaletteOpen(false);
         setBudgetDrawerOpen(false);
+        setMemoryDrawerOpen(false);
         setSshDrawerOpen(false);
         if (isCompactViewport) {
           setSidebarOpen(false);
@@ -370,6 +396,10 @@ export function App() {
     focusComposer,
     showToast,
   });
+
+  // Reasoning models auto-enable deep thinking without a manual composer switch (Section 6.4).
+  const enableThinking =
+    activeModel?.tags.some((tag) => tag.toLowerCase() === "reasoning") ?? false;
 
   const {
     refreshConversations,
@@ -598,7 +628,7 @@ export function App() {
   );
   const isStreaming = activeRunId !== null;
   const anyDrawerOpen =
-    sshDrawerOpen || budgetDrawerOpen || settingsDrawerOpen;
+    sshDrawerOpen || budgetDrawerOpen || memoryDrawerOpen || settingsDrawerOpen;
 
   const gatewayConnected = useMemo(() => {
     if (!config) return false;
@@ -678,6 +708,8 @@ export function App() {
         hasMessages={(treeView?.activePath.length ?? 0) > 0}
         budgetOpen={budgetDrawerOpen}
         onToggleBudgetDrawer={toggleBudgetDrawer}
+        memoryOpen={memoryDrawerOpen}
+        onToggleMemoryDrawer={toggleMemoryDrawer}
         diagnosticsOpen={diagnosticsOpen}
         onToggleDiagnostics={toggleDiagnosticsDrawer}
         activeSshProfile={activeSshProfile}
@@ -771,8 +803,6 @@ export function App() {
             onRemoveAttachment={(id) =>
               setAttachments((prev) => prev.filter((a) => a.id !== id))
             }
-            enableThinking={enableThinking}
-            onToggleThinking={() => setEnableThinking((v) => !v)}
             enableBrowser={enableBrowser}
             onToggleBrowser={() => setEnableBrowser((v) => !v)}
             activePreset={activePreset}
@@ -922,6 +952,13 @@ export function App() {
         onSyncModels={() => handleSyncModels(false)}
         onTestConnection={handleTestConnection}
         isSyncingModels={isSyncingModels}
+      />
+
+      <MemoryPalaceDrawer
+        open={memoryDrawerOpen}
+        onClose={() => setMemoryDrawerOpen(false)}
+        conversationId={activeConvId}
+        onNotice={showToast}
       />
 
       <DiagnosticsDrawer />

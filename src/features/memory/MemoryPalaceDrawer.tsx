@@ -21,11 +21,7 @@ import type {
   MemorySource,
   PalaceConfig,
 } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
-import {
-  useStage5MemoryI18n,
-  type Stage5MemoryKey,
-} from "@/core/i18n/stage5MemoryKeys";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { cn, extractErrorMessage } from "@/ui/utils";
@@ -35,7 +31,6 @@ import {
   createEmptyPalaceDraft,
   parsePalaceImportJson,
   validatePalaceDraft,
-  type PalaceDraftConfig,
 } from "@/features/memory/memoryLogic";
 import { useMemoryStore } from "@/features/memory/store";
 
@@ -46,7 +41,7 @@ interface MemoryPalaceDrawerProps {
   onNotice?: (text: string, kind?: "info" | "error") => void;
 }
 
-const SOURCE_KEYS: Record<MemorySource, Stage5MemoryKey> = {
+const SOURCE_KEYS: Record<MemorySource, TranslationKey> = {
   auto_distill: "memory.source.auto_distill",
   explicit_user: "memory.source.explicit_user",
   explicit_model: "memory.source.explicit_model",
@@ -60,7 +55,6 @@ export function MemoryPalaceDrawer({
   onNotice,
 }: MemoryPalaceDrawerProps) {
   const { t } = useI18n();
-  const { tm } = useStage5MemoryI18n();
 
   const palaces = useMemoryStore((s) => s.palaces);
   const activePalaceId = useMemoryStore((s) => s.activePalaceId);
@@ -87,7 +81,7 @@ export function MemoryPalaceDrawer({
     : [];
 
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<PalaceDraftConfig | null>(null);
+  const [draft, setDraft] = useState<PalaceConfig | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadingEntries, setLoadingEntries] = useState(false);
@@ -139,7 +133,25 @@ export function MemoryPalaceDrawer({
   useEffect(() => {
     if (!open) return;
     void refreshPalaces();
-  }, [open, refreshPalaces]);
+    if (!conversationId) return;
+    let cancelled = false;
+    void ipc
+      .listMountedPalaces(conversationId)
+      .then((mounts) => {
+        if (!cancelled) {
+          setMountedForConversation(
+            conversationId,
+            mounts.map((m) => m.palaceId),
+          );
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) notify(extractErrorMessage(err), "error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, conversationId, refreshPalaces, setMountedForConversation, notify]);
 
   useEffect(() => {
     if (!open || !selectedPalace) {
@@ -159,11 +171,9 @@ export function MemoryPalaceDrawer({
   };
 
   const startEdit = (palace: PalaceConfig) => {
-    const adapter = palace as PalaceDraftConfig;
     setDraft({
       ...palace,
       externalApiKey: "",
-      hasExternalApiKey: Boolean(adapter.hasExternalApiKey),
     });
     setFormError(null);
     setEditing(true);
@@ -179,13 +189,16 @@ export function MemoryPalaceDrawer({
     setBusy(true);
     setFormError(null);
     try {
-      const payload: PalaceDraftConfig = {
+      const cleanKey = draft.externalApiKey?.trim();
+      const payload: PalaceConfig = {
         ...draft,
         name: draft.name.trim(),
         externalUrl:
           draft.backend === "qdrant"
             ? draft.externalUrl?.trim() || null
             : null,
+        externalApiKey:
+          draft.backend === "qdrant" && cleanKey ? cleanKey : null,
         embeddingModel: draft.embeddingModel.trim() || "text-embedding-3-small",
       };
       const saved = await ipc.savePalace(payload);
@@ -304,14 +317,14 @@ export function MemoryPalaceDrawer({
       const rawText = await file.text();
       const parsed = parsePalaceImportJson(rawText, selectedPalace.id);
       if (!parsed) {
-        notify(tm("memory.importInvalid"), "error");
+        notify(t("memory.importInvalid"), "error");
         return;
       }
       const imported = await ipc.importPalace({
         palaceId: selectedPalace.id,
         entries: parsed,
       });
-      notify(tm("memory.importSuccess", { count: imported }), "info");
+      notify(t("memory.importSuccess", { count: imported }), "info");
       await refreshEntries(selectedPalace.id);
     } catch (err) {
       notify(extractErrorMessage(err), "error");
@@ -325,7 +338,7 @@ export function MemoryPalaceDrawer({
     setBusy(true);
     try {
       const count = await ipc.rebuildPalaceIndex(selectedPalace.id);
-      notify(tm("memory.rebuildSuccess", { count }), "info");
+      notify(t("memory.rebuildSuccess", { count }), "info");
     } catch (err) {
       notify(extractErrorMessage(err), "error");
     } finally {
@@ -337,8 +350,8 @@ export function MemoryPalaceDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title={tm("memory.title")}
-      subtitle={tm("memory.subtitle")}
+      title={t("memory.title")}
+      subtitle={t("memory.subtitle")}
       widthClass="w-full sm:w-[490px]"
     >
       <div className="space-y-4">
@@ -405,7 +418,7 @@ export function MemoryPalaceDrawer({
             </div>
             <Button variant="outline" size="xs" onClick={startCreate}>
               <Plus className="h-3 w-3" />
-              {tm("memory.newPalace")}
+              {t("memory.newPalace")}
             </Button>
           </div>
         )}
@@ -414,7 +427,7 @@ export function MemoryPalaceDrawer({
         {editing && draft ? (
           <div className="rounded-xl bg-elevated/80 border border-hairline p-4 space-y-3 animate-surface-enter">
             <div className="text-[12.5px] font-medium text-ink-primary">
-              {draft.id ? tm("memory.editPalace") : tm("memory.newPalace")}
+              {draft.id ? t("memory.editPalace") : t("memory.newPalace")}
             </div>
 
             {formError && (
@@ -428,19 +441,19 @@ export function MemoryPalaceDrawer({
 
             <div className="space-y-1">
               <label className="text-[11px] text-ink-secondary">
-                {tm("memory.palaceName")}
+                {t("memory.palaceName")}
               </label>
               <input
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                placeholder={tm("memory.palaceNamePlaceholder")}
+                placeholder={t("memory.palaceNamePlaceholder")}
                 className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
               />
             </div>
 
             <div className="space-y-1">
               <label className="text-[11px] text-ink-secondary">
-                {tm("memory.backend")}
+                {t("memory.backend")}
               </label>
               <select
                 value={draft.backend}
@@ -453,9 +466,9 @@ export function MemoryPalaceDrawer({
                 className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
               >
                 <option value="embedded_sqlite">
-                  {tm("memory.backend.embedded")}
+                  {t("memory.backend.embedded")}
                 </option>
-                <option value="qdrant">{tm("memory.backend.qdrant")}</option>
+                <option value="qdrant">{t("memory.backend.qdrant")}</option>
               </select>
             </div>
 
@@ -463,25 +476,25 @@ export function MemoryPalaceDrawer({
               <div className="space-y-2.5 rounded-lg bg-canvas/70 border border-hairline p-2.5">
                 <div className="space-y-1">
                   <label className="text-[11px] text-ink-secondary">
-                    {tm("memory.externalUrl")}
+                    {t("memory.externalUrl")}
                   </label>
                   <input
                     value={draft.externalUrl ?? ""}
                     onChange={(e) =>
                       setDraft({ ...draft, externalUrl: e.target.value })
                     }
-                    placeholder={tm("memory.externalUrlPlaceholder")}
+                    placeholder={t("memory.externalUrlPlaceholder")}
                     className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                   />
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] text-ink-secondary">
-                      {tm("memory.externalApiKey")}
+                      {t("memory.externalApiKey")}
                     </label>
                     {draft.hasExternalApiKey && (
                       <Badge variant="emerald" className="text-[9.5px]">
-                        {tm("memory.externalApiKeySaved")}
+                        {t("memory.externalApiKeySaved")}
                       </Badge>
                     )}
                   </div>
@@ -491,7 +504,7 @@ export function MemoryPalaceDrawer({
                     onChange={(e) =>
                       setDraft({ ...draft, externalApiKey: e.target.value })
                     }
-                    placeholder={tm("memory.externalApiKeyPlaceholder")}
+                    placeholder={t("memory.externalApiKeyPlaceholder")}
                     className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                   />
                 </div>
@@ -501,10 +514,10 @@ export function MemoryPalaceDrawer({
             <div className="flex items-center justify-between pt-1">
               <div className="pr-3">
                 <div className="text-[12px] text-ink-primary">
-                  {tm("memory.keywordOnly")}
+                  {t("memory.keywordOnly")}
                 </div>
                 <div className="text-[11px] text-ink-muted">
-                  {tm("memory.keywordOnlyHint")}
+                  {t("memory.keywordOnlyHint")}
                 </div>
               </div>
               <Switch
@@ -512,7 +525,7 @@ export function MemoryPalaceDrawer({
                 onCheckedChange={(checked) =>
                   setDraft({ ...draft, keywordOnly: checked })
                 }
-                label={tm("memory.keywordOnly")}
+                label={t("memory.keywordOnly")}
               />
             </div>
 
@@ -520,7 +533,7 @@ export function MemoryPalaceDrawer({
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-[11px] text-ink-secondary">
-                    {tm("memory.embeddingModel")}
+                    {t("memory.embeddingModel")}
                   </label>
                   <input
                     value={draft.embeddingModel}
@@ -532,7 +545,7 @@ export function MemoryPalaceDrawer({
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] text-ink-secondary">
-                    {tm("memory.embeddingDim")}
+                    {t("memory.embeddingDim")}
                   </label>
                   <input
                     type="number"
@@ -565,7 +578,7 @@ export function MemoryPalaceDrawer({
                 onClick={() => void handleSavePalace()}
               >
                 <Save className="h-3.5 w-3.5" />
-                {tm("memory.savePalace")}
+                {t("memory.savePalace")}
               </Button>
             </div>
           </div>
@@ -587,7 +600,7 @@ export function MemoryPalaceDrawer({
                     </Badge>
                     {selectedPalace.keywordOnly && (
                       <Badge variant="cool" className="text-[9.5px]">
-                        {tm("memory.keywordOnly")}
+                        {t("memory.keywordOnly")}
                       </Badge>
                     )}
                   </div>
@@ -604,7 +617,7 @@ export function MemoryPalaceDrawer({
                     size="icon"
                     className="h-6 w-6"
                     onClick={() => startEdit(selectedPalace)}
-                    aria-label={tm("memory.editPalace")}
+                    aria-label={t("memory.editPalace")}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
@@ -615,7 +628,7 @@ export function MemoryPalaceDrawer({
                         size="icon"
                         className="h-6 w-6"
                         onClick={() => void handleDeletePalace(selectedPalace.id)}
-                        aria-label={tm("memory.deletePalace")}
+                        aria-label={t("memory.deletePalace")}
                       >
                         <Check className="h-3.5 w-3.5" />
                       </Button>
@@ -635,7 +648,7 @@ export function MemoryPalaceDrawer({
                       size="icon"
                       className="h-6 w-6 text-ink-muted hover:text-accent-rose"
                       onClick={() => setConfirmDeleteId(selectedPalace.id)}
-                      aria-label={tm("memory.deletePalace")}
+                      aria-label={t("memory.deletePalace")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -648,7 +661,7 @@ export function MemoryPalaceDrawer({
                 <div className="pt-2 border-t border-hairline space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-ink-secondary">
-                      {tm("memory.mountSection")}
+                      {t("memory.mountSection")}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <Button
@@ -661,13 +674,13 @@ export function MemoryPalaceDrawer({
                         onClick={() => void handleToggleMount(selectedPalace.id)}
                       >
                         {mountedIds.includes(selectedPalace.id)
-                          ? tm("memory.mountedRead")
-                          : tm("memory.notMounted")}
+                          ? t("memory.mountedRead")
+                          : t("memory.notMounted")}
                       </Button>
                       {mountedIds[0] === selectedPalace.id ? (
                         <Badge variant="warm" className="text-[10px]">
                           <Star className="h-2.5 w-2.5 fill-current" />
-                          {tm("memory.defaultWrite")}
+                          {t("memory.defaultWrite")}
                         </Badge>
                       ) : (
                         <Button
@@ -677,13 +690,13 @@ export function MemoryPalaceDrawer({
                             void handleSetWritable(selectedPalace.id)
                           }
                         >
-                          {tm("memory.setDefaultWrite")}
+                          {t("memory.setDefaultWrite")}
                         </Button>
                       )}
                     </div>
                   </div>
                   <p className="text-[10.5px] text-ink-muted leading-snug">
-                    {tm("memory.mountHint")}
+                    {t("memory.mountHint")}
                   </p>
                 </div>
               )}
@@ -697,7 +710,7 @@ export function MemoryPalaceDrawer({
                   onClick={() => void handleExport()}
                 >
                   <Download className="h-3 w-3" />
-                  {tm("memory.exportJson")}
+                  {t("memory.exportJson")}
                 </Button>
                 <Button
                   variant="outline"
@@ -706,7 +719,7 @@ export function MemoryPalaceDrawer({
                   onClick={() => importInputRef.current?.click()}
                 >
                   <Upload className="h-3 w-3" />
-                  {tm("memory.importJson")}
+                  {t("memory.importJson")}
                 </Button>
                 <Button
                   variant="outline"
@@ -715,7 +728,7 @@ export function MemoryPalaceDrawer({
                   onClick={() => void handleRebuildIndex()}
                 >
                   <RefreshCw className="h-3 w-3" />
-                  {tm("memory.rebuildIndex")}
+                  {t("memory.rebuildIndex")}
                 </Button>
               </div>
             </div>
@@ -726,13 +739,13 @@ export function MemoryPalaceDrawer({
                 <input
                   value={newRoom}
                   onChange={(e) => setNewRoom(e.target.value)}
-                  placeholder={tm("memory.addEntryRoom")}
+                  placeholder={t("memory.addEntryRoom")}
                   className="w-28 h-8 px-2 rounded-lg bg-elevated border border-hairline font-mono text-[11.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
                 />
                 <input
                   value={newContent}
                   onChange={(e) => setNewContent(e.target.value)}
-                  placeholder={tm("memory.addEntryPlaceholder")}
+                  placeholder={t("memory.addEntryPlaceholder")}
                   className="flex-1 h-8 px-2.5 rounded-lg bg-elevated border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
                 <Button
@@ -742,7 +755,7 @@ export function MemoryPalaceDrawer({
                   disabled={busy || !newContent.trim()}
                   onClick={() => void handleRememberManual()}
                 >
-                  {tm("memory.addEntryButton")}
+                  {t("memory.addEntryButton")}
                 </Button>
               </div>
             </div>
@@ -751,7 +764,7 @@ export function MemoryPalaceDrawer({
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-medium text-ink-primary">
-                  {tm("memory.entriesTitle", { count: entries.length })}
+                  {t("memory.entriesTitle", { count: entries.length })}
                 </span>
                 {loadingEntries && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" />
@@ -764,21 +777,21 @@ export function MemoryPalaceDrawer({
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={tm("memory.searchEntries")}
+                    placeholder={t("memory.searchEntries")}
                     className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong"
                   />
                 </div>
                 <input
                   value={roomFilter}
                   onChange={(e) => setRoomFilter(e.target.value)}
-                  placeholder={tm("memory.roomFilterPlaceholder")}
+                  placeholder={t("memory.roomFilterPlaceholder")}
                   className="w-32 h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong"
                 />
               </div>
 
               {entries.length === 0 ? (
                 <div className="rounded-xl bg-canvas border border-hairline py-8 text-center text-[12px] text-ink-muted">
-                  {tm("memory.emptyEntries")}
+                  {t("memory.emptyEntries")}
                 </div>
               ) : (
                 <div className="space-y-2 max-h-[300px] overflow-y-auto pr-0.5">
@@ -798,13 +811,13 @@ export function MemoryPalaceDrawer({
                             }
                             className="text-[9.5px]"
                           >
-                            {tm(SOURCE_KEYS[entry.source])}
+                            {t(SOURCE_KEYS[entry.source])}
                           </Badge>
                         </div>
                         <button
                           type="button"
                           onClick={() => void handleDeleteEntry(entry)}
-                          aria-label={tm("memory.deleteEntry")}
+                          aria-label={t("memory.deleteEntry")}
                           className="p-1 rounded text-ink-muted hover:text-accent-rose hover:bg-[var(--accent-rose-soft)] transition-colors"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -826,15 +839,15 @@ export function MemoryPalaceDrawer({
             </div>
             <div className="space-y-1">
               <div className="text-[13.5px] font-medium text-ink-primary">
-                {tm("memory.emptyPalacesTitle")}
+                {t("memory.emptyPalacesTitle")}
               </div>
               <p className="text-[12px] text-ink-muted max-w-[280px]">
-                {tm("memory.emptyPalacesDesc")}
+                {t("memory.emptyPalacesDesc")}
               </p>
             </div>
             <Button variant="accent" size="sm" onClick={startCreate}>
               <Plus className="h-3.5 w-3.5" />
-              {tm("memory.createPalace")}
+              {t("memory.createPalace")}
             </Button>
           </div>
         )}

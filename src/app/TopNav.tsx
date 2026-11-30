@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  Brain,
   Check,
   ChevronDown,
   Gauge,
@@ -51,6 +52,8 @@ interface TopNavProps {
   hasMessages?: boolean;
   budgetOpen: boolean;
   onToggleBudgetDrawer: () => void;
+  memoryOpen?: boolean;
+  onToggleMemoryDrawer?: () => void;
   diagnosticsOpen?: boolean;
   onToggleDiagnostics?: () => void;
   activeSshProfile: SshHostSummary | null;
@@ -79,6 +82,8 @@ export function TopNav({
   hasMessages = false,
   budgetOpen,
   onToggleBudgetDrawer,
+  memoryOpen = false,
+  onToggleMemoryDrawer,
   diagnosticsOpen = false,
   onToggleDiagnostics,
   activeSshProfile,
@@ -311,6 +316,21 @@ export function TopNav({
                 </span>
               )}
             </button>
+          </Tooltip>
+        )}
+
+        {/* Memory Palaces Drawer Toggle (Section 6.6) */}
+        {onToggleMemoryDrawer && (
+          <Tooltip label={t("nav.memoryTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleMemoryDrawer}
+              className={cn(memoryOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleMemoryAria")}
+            >
+              <Brain className="h-4 w-4 text-accent-warm" />
+            </Button>
           </Tooltip>
         )}
 

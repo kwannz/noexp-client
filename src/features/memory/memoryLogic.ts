@@ -4,16 +4,7 @@ import type {
   PalaceConfig,
 } from "@/core/bindings";
 
-/**
- * Local adapter type reserving external Qdrant keychain credential fields
- * ahead of Stage 5C `PalaceConfig` contract expansion (#92 / #94).
- */
-export interface PalaceDraftConfig extends PalaceConfig {
-  externalApiKey?: string;
-  hasExternalApiKey?: boolean;
-}
-
-export function createEmptyPalaceDraft(): PalaceDraftConfig {
+export function createEmptyPalaceDraft(): PalaceConfig {
   return {
     id: "",
     name: "",
@@ -33,7 +24,7 @@ export function createEmptyPalaceDraft(): PalaceDraftConfig {
 /**
  * Validates a palace draft before saving.
  */
-export function validatePalaceDraft(draft: PalaceDraftConfig): string | null {
+export function validatePalaceDraft(draft: PalaceConfig): string | null {
   if (!draft.name.trim()) {
     return "Palace name is required.";
   }

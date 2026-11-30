@@ -30,7 +30,7 @@
 | T-05 | **已修。** 浏览器面板写死一个默认网址，输入为空时点运行会去那里 | 浏览器面板 | 实测 | 0 |
 | T-06 | **已修。** 浏览器模式下执行 SSH 命令返回编造的成功结果（浏览器版后端 `src/lib/tauri.ts` 已整删，统一走 Rust 后端） | 浏览器版后端 | 实测 | 2，随删除消失 |
 | T-07 | **已修。** "压缩对话"实际是按字符截断，没有调用模型；自动压缩与手动按钮都是（`crates/core/src/context/compactor.rs` 落地多级自动压缩与 `compact_conversation_with_model`，`AppContext::compact_conversation` 与 `desktop/bridge.rs` 双路接通真实模型摘要并删除旧同步字符截断入口，附 ~900k 假网关实测） | 消息树、运行器 | 实测 | 4 |
-| T-08 | 增强提示词失败时悄悄套本地模板并提示成功 | 提示词 | 阅读 | 5 |
+| T-08 | **已修。** 增强提示词失败时悄悄套本地模板并提示成功（彻底删除 `enhance_prompt_local` 与 `enhancer.rs` 全部 `.ok()?` 吞错，改返回带错误码的显式 `AppError` 并兼容本地回环免密网关；`Composer.tsx` 升级前后对比预览与一键撤销并移除手动思考开关） | 提示词 | 实测 | 5 |
 | T-09 | **已修。** 模型的价格、上下文长度、标签靠子串猜，不标注是估算（`ModelSpec.is_estimated` 区分 curated 与动态合成模型，顶栏/模型面板/设置抽屉显式标注估算） | 模型目录 | 实测 | 3 |
 
 ## D 丢东西与误操作
@@ -65,9 +65,9 @@
 | S-05 | **已修。** 开发服务器带一个不校验来源、可转发任意地址的代理（已整删 `vite.config.ts` 中 `/api/gateway-proxy`，并收紧绑定 `127.0.0.1`） | vite 配置 | 实测 | 2，随删除消失 |
 | S-06 | **已修。** SSH 可在未连接的主机上执行；前端可直接把状态写成已连接（全面切换 OpenSSH `~/.ssh/config` 别名配置、Unix 按用户隔离 `/tmp/noexp-ssh-<hash8>` 防符号链接 `0700` 控制套接字与 `ssh -O check/exit` 实时探态及 Drop 清理，Windows 如实显示 `DirectAvailable`） | SSH 管理、存储 | 实测 | 4，随 OpenSSH 改造消失 |
 | S-07 | **已修。** 首次连接静默信任主机密钥（恒定强制 `StrictHostKeyChecking=yes`，未知主机经 `ssh-keyscan` + `ssh-keygen -lf` 展示 SHA256 指纹并走 `AskGate(AskKind::TrustHost, RuleLayer::Fixed)` 确认后才 `0600` 写入 `known_hosts` 并重试，拒绝绝不写盘） | SSH 执行器 | 实测 | 4 |
-| S-08 | 检索资料和摘要以 system 角色注入；工具输出被写进"已确认事实" | 提示词、摘要 | 阅读 | 5 |
-| S-09 | 护栏看到的是跳转之前的页面 | 运行器、命令层 | 审核 | 5 |
-| S-10 | 带登录状态的浏览器没有读取与外泄控制 | ego lite 驱动、护栏 | 审核 | 5 |
+| S-08 | **已修。** 检索资料和摘要以 system 角色注入；工具输出被写进"已确认事实"（L1 外置为版本化模板 `l1_protocol_v1.md` 附字节快照测试；L4 摘要/L5 记忆宫殿改用非 system 的 `user` 角色并包入 `<untrusted_summary>`/`<untrusted_memory>`，L7 工具输出包入 `<untrusted_tool_output>` 并转义伪造闭合标签；`compactor.rs` 禁止工具输出进入 `Confirmed Facts`；第 4 级自动沉淀仅提取纯净 `User` 原话且受污 `remember` 强制 `AskGate`） | 提示词、摘要 | 实测 | 5 |
+| S-09 | **已修。** 护栏看到的是跳转之前的页面（`browser_review.rs` 在 `Navigate` 与 `Click`/`Fill` 间切分执行，先完成 `Reviewing` 复查重定向与多标签再把落地页新 URL 与完整快照交给护栏与 `AskGate`，拒绝绝不执行交互或泄露快照；`runner` 与 `dispatch.rs::execute_browser_script` 统一走 `run_guarded_browser_actions`） | 运行器、命令层 | 实测 | 5 |
+| S-10 | **已修。** 带登录状态的浏览器没有读取与外泄控制（`site_policy.rs` 拦截非 HTTP/HTTPS 与本机/内网/云元数据 SSRF，`AskKind::SiteAccess` 合并首次访问站点授权并按对话持久化可撤销，跨未授权站点重定向在 `Reviewing` 暂停并隐藏快照；`BrowserPane` 贯通独立 Profile 选择） | ego lite 驱动、护栏 | 实测 | 5 |
 | S-11 | **已修。** 表单填入值的前若干字符出现在事件和日志里（`guardrails.rs` 对敏感字段预览掩码 `[REDACTED]`，`summarize_actions_for_log` 在日志与轨迹中无条件剥离所有填表值） | 护栏预览 | 实测 | 3 |
 
 ## R 运行可靠性
@@ -82,7 +82,7 @@
 | R-06 | **已修。** 重试退避只有 50 到 150 毫秒，不看服务端给的等待时间（解析 HTTP 429/503 `Retry-After` 秒数/HTTP-date，`limits.rs` 实现指数退避 + ±20% 有界抖动并遵循 `Retry-After` 下限） | 运行器 | 实测 | 4 |
 | R-07 | **已修。** 模型请求没有读取超时和空闲超时（`HttpModelClient` 增加按大请求动态缩放的 60s–180s 首包超时与 90s 分块间空闲超时，附真实本地 TCP 超时单测） | 运行器 | 实测 | 4 |
 | R-08 | **已修。** 审批超时后待审批项不清理（`AskGate` 移除 300s 静默超时、改用 `PendingAskGuard` RAII `Drop` 100% 清理待决项并支持同 run 合并与非固定规则 `ApproveForRun`） | 运行器 | 实测 | 4 |
-| R-09 | 验证码与登录的"交给用户"没有实现，相关函数是死代码 | ego lite 驱动 | 审核 | 5 |
+| R-09 | **已修。** 验证码与登录的"交给用户"没有实现，相关函数是死代码（`EgoLiteDriver` 落地 `Idle/Agent/HandedOff/User` 状态机、`handOff()`/`takeOverTaskSpace()`、`BRW-030`/`BRW-031` 用户接管停手与防抢回；`runner.rs` 遇 `HandedOff` 代码级直接结束本轮且绝不 `finish_space`，下轮自动 `take_over_space`，正常结束统一 `finish_space`） | ego lite 驱动 | 实测 | 5 |
 | R-10 | **已修。** 护栏误报：中文关键词子串匹配；只读命令里的重定向被判成写操作（拆分为固定/默认/用户三层规则 `rules.rs`，修正中文「提交记录/发布时间」误报并放行 `/dev/null` 重定向同时拦截真实写文件） | 护栏 | 实测 | 4 |
 | R-11 | **已修。** 吞错误：丢弃返回的错误、用默认值顶替失败、空的异常处理（清零全仓前后端 40+ 处吞错与调试输出，补齐结构化 `tracing` 按天日志、`run_trace` 持久化与 `DiagnosticsDrawer`，并将 `pnpm check` 全部 8 项升为阻断级 `ENFORCED` 达成 0 error / 0 warning） | 消息树、驱动、存储、前端桥接层 | 实测 | 3 |
 | R-12 | **已修。** 失败的回复文本被当作历史再次发给模型（浏览器版后端 `src/lib/tauri.ts` / `gateway.ts` 已整删，统一走 Rust 后端） | 浏览器版后端 | 实测 | 2，随删除消失 |
@@ -107,7 +107,7 @@
 | U-13 | **已修。** 倍率和价格没有单位与说明（顶栏倍率 tooltip、估算 `~` 前缀及设置抽屉单位说明） | 顶栏、模型面板 | 实测 | 3 |
 | U-14 | **已修。** 同一个概念多个名字（统一按方案第 3 节清理 `Prism`/`Live Studio`/`Space`/`Mute`/`Preset`/`Token Budget`，`ui-internal-terms` 升为阻断级且 0 命中） | 全部界面文案 | 实测 | 3 |
 | U-15 | **已修。** 模型面板过滤后光标不归位；行内按钮的回车冒泡成"选中"（查询/过滤变更光标归零，行内 Pin/Copy/Remove 按钮阻断 Enter/Space 冒泡） | 模型面板 | 实测 | 3 |
-| U-16 | 浏览器动作运行中无法取消 | 浏览器面板 | 阅读 | 5 |
+| U-16 | **已修。** 浏览器动作运行中无法取消（`BrowserDriver::cancel_active` + `Command::CancelBrowserExec` + `BrowserPane` 运行中切换可点击停止按钮 1 秒内中断子进程，并补齐 Profile 选择器、已授权站点撤销与缺失 `ego-browser` 安装指引） | 浏览器面板 | 实测 | 5 |
 | U-17 | **已修。** 深色模式下删除按钮的背景色声明写法非法，整条失效（`src/index.css` 补全 `rgba(244, 120, 124, 0.15)` 漏逗号） | 样式表 | 实测 | 3 |
 | U-18 | **已修。** 侧栏重命名时按 Esc 可能变成保存（`createRenameGuard` 在 Esc 取消后阻断后续 `onBlur` 提交） | 侧栏 | 实测 | 3 |
 | U-19 | **已修。** 界面一半中文一半英文：顶栏和侧栏已接入翻译，对话区、输入框、各抽屉还是写死的英文（全部 16 个功能面板与公共壳层均接入 `useI18n()` 与三语完整词典） | 对话区、输入框、抽屉 | 实测 | 3 |
@@ -144,7 +144,7 @@
 
 由脚本从上面的表里数出来的。
 
-共 86 条，已修 78 条：T 9 条，D 16 条，S 11 条，R 13 条，U 19 条，C 5 条，A 13 条。
+共 86 条，已修 84 条：T 9 条，D 16 条，S 11 条，R 13 条，U 19 条，C 5 条，A 13 条。
 
 | 阶段 | 0 | 1 | 2 | 3 | 4 | 5 | 7 |
 |---|---|---|---|---|---|---|---|
@@ -152,6 +152,6 @@
 
 | 依据 | 实测 | 审核 | 阅读 |
 |---|---|---|---|
-| 条数 | 75 | 8 | 3 |
+| 条数 | 81 | 5 | 0 |
 
-依据为"阅读"的 3 条（`T-08`、`S-08`、`U-16`），开工前必须先复核。
+所有"阅读"条目已全部在代码与实测中复核关闭，仅余阶段 7 收尾条目（`A-10`、`A-11`）。
