@@ -178,3 +178,63 @@ test("[D-14] export filename preserves CJK/Unicode titles and strips only unsafe
   assert.match(mdSrc, /from\s+"@\/ui\/download"/);
   assert.doesNotMatch(mdSrc, /replace\(\/\[\^a-z0-9\]/);
 });
+
+test("[D-06] deleting last search match does not create a spurious new conversation", async () => {
+  const { resolvePostDeleteAction } = await loadTsModule(
+    "src/features/sidebar/store.ts",
+    "sidebarStore.mjs",
+  );
+
+  // Deleting last matching item under active search with other conversations in DB -> select existing, never create
+  assert.deepEqual(
+    resolvePostDeleteAction({
+      deletedId: "c-match",
+      activeConvId: "c-match",
+      searchQuery: "invoice",
+      remainingInCurrentView: [],
+      remainingUnfiltered: [{ id: "c-other" }],
+    }),
+    { type: "select", conversationId: "c-other" },
+  );
+
+  // Deleting last matching item under active search even if DB empty -> clear active, never auto-create while searching
+  assert.deepEqual(
+    resolvePostDeleteAction({
+      deletedId: "c-match",
+      activeConvId: "c-match",
+      searchQuery: "invoice",
+      remainingInCurrentView: [],
+      remainingUnfiltered: [],
+    }),
+    { type: "clear-active" },
+  );
+
+  // Outside search, deleting the very last conversation -> create-new
+  assert.deepEqual(
+    resolvePostDeleteAction({
+      deletedId: "c-only",
+      activeConvId: "c-only",
+      searchQuery: "   ",
+      remainingInCurrentView: [],
+      remainingUnfiltered: [],
+    }),
+    { type: "create-new" },
+  );
+
+  // Deleting a non-active conversation -> keep-active
+  assert.deepEqual(
+    resolvePostDeleteAction({
+      deletedId: "c-bg",
+      activeConvId: "c-active",
+      searchQuery: "invoice",
+      remainingInCurrentView: [],
+    }),
+    { type: "keep-active" },
+  );
+
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  assert.match(actionsSrc, /resolvePostDeleteAction\s*\(/);
+});

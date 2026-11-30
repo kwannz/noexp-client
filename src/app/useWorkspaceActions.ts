@@ -25,6 +25,7 @@ import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
+import { resolvePostDeleteAction } from "@/features/sidebar/store";
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
@@ -302,12 +303,25 @@ export function useWorkspaceActions({
     try {
       await ipc.deleteConversation(id);
       const remaining = await refreshConversations(searchQuery);
-      if (activeConvId === id) {
-        if (remaining.length > 0) {
-          await loadConversationTree(remaining[0].id);
-        } else {
-          await handleNewChat(null);
-        }
+      const remainingUnfiltered =
+        activeConvId === id && remaining.length === 0 && searchQuery.trim()
+          ? await ipc.listConversations(null)
+          : undefined;
+      const action = resolvePostDeleteAction({
+        deletedId: id,
+        activeConvId,
+        searchQuery,
+        remainingInCurrentView: remaining,
+        remainingUnfiltered,
+      });
+      if (action.type === "select") {
+        await loadConversationTree(action.conversationId);
+      } else if (action.type === "clear-active") {
+        setActiveConvId(null);
+        setTreeView(null);
+        setArtifact(null);
+      } else if (action.type === "create-new") {
+        await handleNewChat(null);
       }
     } catch (err) {
       showToast(extractErrorMessage(err), "error");
