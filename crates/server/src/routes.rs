@@ -1,0 +1,295 @@
+use std::convert::Infallible;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::State;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream;
+use kernel::{AppError, Command};
+use serde_json::json;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
+
+use app::AppContext;
+
+use crate::auth::{exchange_handler, session_handler, AuthManager};
+use crate::middleware::{host_and_origin_guard, HostOriginPolicy};
+use crate::preview::preview_sandbox_handler;
+
+const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const EVENT_KEEPALIVE_SECS: u64 = 15;
+
+#[derive(Clone)]
+pub struct ServerState {
+    pub ctx: AppContext,
+    pub auth: AuthManager,
+    pub dist_dir: PathBuf,
+    pub shutdown_rx: watch::Receiver<bool>,
+}
+
+pub fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
+    Router::new()
+        .route("/api/auth/exchange", post(exchange_handler))
+        .route("/api/auth/session", get(session_handler))
+        .route("/api/command", post(command_handler))
+        .route("/api/events", get(events_handler))
+        .route("/__preview_sandbox", get(preview_sandbox_handler))
+        .fallback(get(static_dist_handler))
+        .with_state(state)
+        .layer(middleware::from_fn_with_state(policy, host_and_origin_guard))
+}
+
+async fn command_handler(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    payload: Result<Json<Command>, JsonRejection>,
+) -> Response {
+    if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
+        return auth_err.into_response();
+    }
+
+    let Json(cmd) = match payload {
+        Ok(parsed) => parsed,
+        Err(rejection) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "code": "invalid_input",
+                    "message": format!("Invalid command payload: {}", rejection.body_text())
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let sink = state.ctx.broadcast_sink();
+    match state.ctx.dispatch(cmd, sink).await {
+        Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+        Err(err) => app_error_response(err),
+    }
+}
+
+async fn events_handler(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
+        return auth_err.into_response();
+    }
+
+    let rx = state.ctx.subscribe_events();
+    let shutdown_rx = state.shutdown_rx.clone();
+    let keepalive = tokio::time::interval(Duration::from_secs(EVENT_KEEPALIVE_SECS));
+
+    let event_stream = stream::unfold(
+        (true, rx, shutdown_rx, keepalive),
+        |(send_connected, mut rx, mut shutdown_rx, mut keepalive)| async move {
+            if *shutdown_rx.borrow() {
+                return None;
+            }
+            if send_connected {
+                // Flush headers immediately so `fetch()` resolves without waiting for the first run event.
+                keepalive.tick().await;
+                return Some((
+                    Ok::<String, Infallible>(": connected\n\n".to_string()),
+                    (false, rx, shutdown_rx, keepalive),
+                ));
+            }
+
+            loop {
+                tokio::select! {
+                    biased;
+                    changed = shutdown_rx.changed() => {
+                        if changed.is_err() || *shutdown_rx.borrow() {
+                            return None;
+                        }
+                    }
+                    recv_res = rx.recv() => {
+                        match recv_res {
+                            Ok(event) => {
+                                match serde_json::to_string(&event) {
+                                    Ok(json_line) => {
+                                        return Some((
+                                            Ok::<String, Infallible>(format!("data: {json_line}\n\n")),
+                                            (false, rx, shutdown_rx, keepalive),
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        return Some((
+                                            Ok::<String, Infallible>(format!(": serialize_error {err}\n\n")),
+                                            (false, rx, shutdown_rx, keepalive),
+                                        ));
+                                    }
+                                }
+                            }
+                            Err(RecvError::Lagged(skipped)) => {
+                                return Some((
+                                    Ok::<String, Infallible>(format!(": lagged {skipped}\n\n")),
+                                    (false, rx, shutdown_rx, keepalive),
+                                ));
+                            }
+                            Err(RecvError::Closed) => return None,
+                        }
+                    }
+                    _ = keepalive.tick() => {
+                        return Some((
+                            Ok::<String, Infallible>(": keepalive\n\n".to_string()),
+                            (false, rx, shutdown_rx, keepalive),
+                        ));
+                    }
+                }
+            }
+        },
+    );
+
+    let mut resp = Response::new(Body::from_stream(event_stream));
+    *resp.status_mut() = StatusCode::OK;
+    let resp_headers = resp.headers_mut();
+    resp_headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    resp_headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-store"),
+    );
+    resp_headers.insert(
+        axum::http::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    resp
+}
+
+async fn static_dist_handler(State(state): State<ServerState>, uri: Uri) -> Response {
+    let raw_path = uri.path();
+    if raw_path == "/api" || raw_path.starts_with("/api/") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "code": "not_found",
+                "message": format!("Unknown API route: {raw_path}")
+            })),
+        )
+            .into_response();
+    }
+
+    let Ok(canonical_root) = tokio::fs::canonicalize(&state.dist_dir).await else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "code": "not_found",
+                "message": "Frontend dist directory is not built"
+            })),
+        )
+            .into_response();
+    };
+
+    let rel = raw_path.trim_start_matches('/');
+    let target = if rel.is_empty() {
+        canonical_root.join("index.html")
+    } else {
+        let Some(safe_rel) = sanitize_relative_path(rel) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "code": "invalid_input", "message": "Invalid asset path" })),
+            )
+                .into_response();
+        };
+        let candidate = canonical_root.join(&safe_rel);
+        if candidate.is_file() {
+            candidate
+        } else if Path::new(rel).extension().is_none() {
+            canonical_root.join("index.html")
+        } else {
+            return (StatusCode::NOT_FOUND, "Not Found").into_response();
+        }
+    };
+
+    let Ok(canonical_target) = tokio::fs::canonicalize(&target).await else {
+        return (StatusCode::NOT_FOUND, "Not Found").into_response();
+    };
+    if !canonical_target.starts_with(&canonical_root) {
+        return (StatusCode::FORBIDDEN, "Forbidden").into_response();
+    }
+
+    let Ok(bytes) = tokio::fs::read(&canonical_target).await else {
+        return (StatusCode::NOT_FOUND, "Not Found").into_response();
+    };
+
+    let mime = content_type_for_path(&canonical_target);
+    let mut resp = (StatusCode::OK, bytes).into_response();
+    resp.headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp.headers_mut()
+        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if mime.starts_with("text/html") {
+        resp.headers_mut().insert(
+            CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(APP_SHELL_CSP),
+        );
+        resp.headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    resp
+}
+
+fn sanitize_relative_path(rel: &str) -> Option<PathBuf> {
+    if rel.contains('\0') || rel.contains('\\') {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for component in Path::new(rel).components() {
+        match component {
+            Component::Normal(seg) => out.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(out)
+}
+
+fn content_type_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html") | Some("htm") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn app_error_response(err: AppError) -> Response {
+    let status = match &err {
+        AppError::NotFound(_) => StatusCode::NOT_FOUND,
+        AppError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+        AppError::ApprovalRejected(_) => StatusCode::FORBIDDEN,
+        AppError::Cancelled(_) => StatusCode::CONFLICT,
+        AppError::Gateway(_) | AppError::Browser(_) | AppError::Ssh(_) => StatusCode::BAD_GATEWAY,
+        AppError::Storage(_) | AppError::LoopBroken(_) | AppError::Internal(_) => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    };
+    (status, Json(err)).into_response()
+}

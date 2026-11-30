@@ -1,9 +1,24 @@
-use std::path::PathBuf;
+pub mod auth;
+pub mod middleware;
+pub mod preview;
+pub mod routes;
 
-use app::AppContext;
-use kernel::AppResult;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
-/// Configuration for the local HTTP shell (full axum router/auth/sandbox implemented in Stage 2B).
+use app::{AppContext, InstanceLock};
+use kernel::{AppError, AppResult};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::auth::AuthManager;
+use crate::middleware::HostOriginPolicy;
+use crate::routes::{build_router, ServerState};
+
+pub const DEFAULT_SERVER_PORT: u16 = 1421;
+
+/// Configuration for the local loopback HTTP shell.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub db_path: PathBuf,
@@ -11,6 +26,130 @@ pub struct ServerConfig {
     pub port: u16,
 }
 
-pub fn init_context(db_path: impl AsRef<std::path::Path>) -> AppResult<AppContext> {
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            db_path: PathBuf::from("prism_workspace.db"),
+            dist_dir: PathBuf::from("dist"),
+            port: DEFAULT_SERVER_PORT,
+        }
+    }
+}
+
+/// Running local HTTP shell handle. Dropping or calling `shutdown()` stops the server
+/// and releases the exclusive `InstanceLock`.
+pub struct StartedServer {
+    addr: SocketAddr,
+    bootstrap_token: String,
+    shutdown_tx: watch::Sender<bool>,
+    join_handle: Option<JoinHandle<AppResult<()>>>,
+    _instance_lock: Option<InstanceLock>,
+}
+
+impl StartedServer {
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn port(&self) -> u16 {
+        self.addr.port()
+    }
+
+    pub fn bootstrap_token(&self) -> &str {
+        &self.bootstrap_token
+    }
+
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.addr.port())
+    }
+
+    /// Launch URL carrying the single-use bootstrap token in the URL fragment so
+    /// it is never sent in HTTP `Referer` headers or server access logs.
+    pub fn bootstrap_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/#token={}",
+            self.addr.port(),
+            self.bootstrap_token
+        )
+    }
+
+    pub async fn shutdown(mut self) -> AppResult<()> {
+        self.shutdown_tx.send_replace(true);
+        let outcome = match self.join_handle.take() {
+            Some(handle) => handle
+                .await
+                .map_err(|err| AppError::Internal(format!("HTTP shell task join failed: {err}")))?,
+            None => Ok(()),
+        };
+        self._instance_lock = None;
+        outcome
+    }
+}
+
+impl Drop for StartedServer {
+    fn drop(&mut self) {
+        self.shutdown_tx.send_replace(true);
+    }
+}
+
+pub fn init_context(db_path: impl AsRef<Path>) -> AppResult<AppContext> {
     AppContext::open(db_path)
+}
+
+/// Acquires the single-instance lock for `config.db_path`, opens `AppContext`,
+/// binds strictly to loopback (`127.0.0.1:<port>`), and starts serving.
+pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
+    let instance_lock = InstanceLock::acquire_for_db(&config.db_path)?;
+    let ctx = AppContext::open(&config.db_path)?;
+    start_server_with_context(ctx, config.dist_dir, config.port, Some(instance_lock)).await
+}
+
+/// Starts the HTTP shell with an externally constructed `AppContext` (used by tests).
+pub async fn start_server_with_context(
+    ctx: AppContext,
+    dist_dir: PathBuf,
+    port: u16,
+    instance_lock: Option<InstanceLock>,
+) -> AppResult<StartedServer> {
+    let bind_addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = TcpListener::bind(bind_addr).await.map_err(|err| {
+        AppError::Internal(format!(
+            "Failed to bind noexp HTTP shell on {bind_addr}: {err}"
+        ))
+    })?;
+    let actual_addr = listener
+        .local_addr()
+        .map_err(|err| AppError::Internal(format!("Failed to read bound address: {err}")))?;
+
+    let (auth, bootstrap_token) = AuthManager::new();
+    let policy = HostOriginPolicy::for_loopback_port(actual_addr.port());
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let state = ServerState {
+        ctx,
+        auth,
+        dist_dir,
+        shutdown_rx: shutdown_rx.clone(),
+    };
+    let router = build_router(state, policy);
+
+    let join_handle = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                while !*shutdown_rx.borrow() {
+                    if shutdown_rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await
+            .map_err(|err| AppError::Internal(format!("HTTP shell serve error: {err}")))
+    });
+
+    Ok(StartedServer {
+        addr: actual_addr,
+        bootstrap_token,
+        shutdown_tx,
+        join_handle: Some(join_handle),
+        _instance_lock: instance_lock,
+    })
 }
