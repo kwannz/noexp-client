@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { ModelSpec } from "@/types/ipc";
+import { isImeComposing } from "@/lib/ime";
 import { extractGatewayHost, synthesizeModelSpec } from "@/lib/models";
 import {
   cn,
@@ -180,6 +181,7 @@ export function ModelCommandPalette({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setCursor((c) => (totalSelectable ? (c + 1) % totalSelectable : 0));

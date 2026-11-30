@@ -21,6 +21,7 @@ import {
   translatePreset,
   useI18n,
 } from "@/lib/i18n";
+import { isImeComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
 interface SidebarProps {
@@ -214,6 +215,7 @@ export function Sidebar({
                       onBlur={() => commitRename(conv.id)}
                       onKeyDown={(e) => {
                         e.stopPropagation();
+                        if (isImeComposing(e)) return;
                         if (e.key === "Enter") commitRename(conv.id);
                         if (e.key === "Escape") setEditingId(null);
                       }}

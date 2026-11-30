@@ -22,6 +22,7 @@ import type {
   ModelSpec,
   ScenarioPreset,
 } from "@/types/ipc";
+import { isImeComposing } from "@/lib/ime";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/lib/utils";
 import { Badge, Tooltip } from "@/components/ui/primitives";
 
@@ -333,6 +334,7 @@ export function Composer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
     if (mentionQuery !== null && mentionItems.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();

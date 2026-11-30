@@ -30,6 +30,7 @@ import type {
   ModelSpec,
   ScenarioPreset,
 } from "@/types/ipc";
+import { isImeComposing } from "@/lib/ime";
 import {
   extractArtifactTitle,
   extractPreviewableArtifacts,
@@ -499,6 +500,7 @@ function RetryModelPopover({
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   if (trimmed && !hasExact) {

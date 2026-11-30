@@ -38,6 +38,7 @@ import type {
   RiskCategory,
 } from "@/types/ipc";
 import type { ResolvedTheme } from "@/lib/theme";
+import { isImeComposing } from "@/lib/ime";
 import { buildArtifactSrcDoc } from "@/lib/markdown";
 import { cn, copyToClipboard } from "@/lib/utils";
 import {
@@ -614,6 +615,7 @@ export function SplitWorkspace({
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
                   if (e.key === "Enter") void handleNavigateRun();
                 }}
                 placeholder="https://…"

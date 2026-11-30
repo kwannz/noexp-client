@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { OffloadedRef, SshExecResult, SshProfile } from "@/types/ipc";
+import { isImeComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 import { Badge, Button, Drawer, Switch } from "@/components/ui/primitives";
 
@@ -448,6 +449,7 @@ export function SshDrawer({
                   value={command}
                   onChange={(e) => setCommand(e.target.value)}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
                     if (e.key === "Enter") void handleRun();
                   }}
                   placeholder="uptime && df -h"
