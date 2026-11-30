@@ -135,8 +135,8 @@
 | A-07 | **已修。** 两段流式读取、两份工具声明、三处审批流程是复制粘贴（统一 `read_sse_or_json_stream`、单一 `ToolSpec` 声明表 `tools/spec.rs` 由 `protocol_helpers.rs` 委托调用、以及代理循环/手动浏览器/手动 SSH 三处审批全部收口至 `AskGate::ask_and_wait`） | 实测 | 4 |
 | A-08 | **已修。** 三份模型目录；两个同名但签名不同的规格合成函数（已收口为后端 `crates/kernel` + `crates/net/src/catalog.rs` 唯一目录与合成逻辑，整删前端重复目录与猜测函数） | 实测 | 2 |
 | A-09 | **已修。** 数据库迁移没有版本号（新增 `crates/store/src/migrations/` 版本化迁移目录 v001–v004 与 `schema_migrations` 表，旧库无损升级） | 实测 | 3 |
-| A-10 | 没有 README 和词汇表 | 实测 | 7 |
-| A-11 | 没有打包工具，出不了安装包 | 审核 | 7 |
+| A-10 | **已修。** 没有 README 和词汇表（新增零起步 `README.md` 与 29 条术语 / 15 类错误码前缀 `docs/glossary.md`，附双向脚本一致回归测试 `tests/stage7-packaging-and-docs.test.mjs`） | 实测 | 7 |
+| A-11 | **已修。** 没有打包工具，出不了安装包（接入并锁版 `@tauri-apps/cli@2.13.0`、`tauri`/`tauri:dev`/`tauri:build` 脚本、三平台 PNG/ICNS/ICO 图标、`.github/workflows/release.yml` 三平台打包与冒烟流水线，并在本机实测 `pnpm tauri:build --bundles app` 成功产出 `noexp.app` 22.34 MiB 及 release HTTP 壳启动冒烟通过） | 实测 | 7 |
 | A-12 | **已修。** 系统改名 noexp：窗口标题、应用标识 `ai.noexp.workspace`、数据库文件名 `noexp_workspace.db`、本地存储键名 `noexp-*`、ego lite 结果标记与前端全部文案已改名 `noexp`，并带旧 `ai.prism.workspace/prism_workspace.db` 与 `prism-*` localStorage 自动迁移 | 实测 | 3 |
 | A-13 | **已修。** 基线提交抓到的是另一个写入方改到一半的状态：`gateway.ts` 里留着三个没有调用者的函数，类型检查因此失败；`guardrails.rs` 里有两处未使用的导入。已删除，共减少 103 行 | 实测 | 0 |
 
@@ -144,7 +144,7 @@
 
 由脚本从上面的表里数出来的。
 
-共 86 条，已修 84 条：T 9 条，D 16 条，S 11 条，R 13 条，U 19 条，C 5 条，A 13 条。
+共 86 条，已修 86 条（100% 闭环）：T 9 条，D 16 条，S 11 条，R 13 条，U 19 条，C 5 条，A 13 条。
 
 | 阶段 | 0 | 1 | 2 | 3 | 4 | 5 | 7 |
 |---|---|---|---|---|---|---|---|
@@ -152,6 +152,6 @@
 
 | 依据 | 实测 | 审核 | 阅读 |
 |---|---|---|---|
-| 条数 | 81 | 5 | 0 |
+| 条数 | 82 | 4 | 0 |
 
-所有"阅读"条目已全部在代码与实测中复核关闭，仅余阶段 7 收尾条目（`A-10`、`A-11`）。
+全部 86 条台账问题（含全部“阅读”条目）已逐条在代码、测试与实测中复核关闭，无剩余未修项。
