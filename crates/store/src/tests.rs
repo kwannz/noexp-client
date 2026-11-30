@@ -380,24 +380,40 @@ fn compact_conversation_and_preset_update() {
     }
 
     let before = tree.get_tree_view(&conv.id).expect("before compact");
-    assert!(before.conversation.rolling_summary.is_none());
+    assert_eq!(before.budget.active_compactions_count, 0);
 
-    let after = tree.compact_conversation(&conv.id).expect("compact");
-    let summary = after
-        .conversation
-        .rolling_summary
-        .as_deref()
-        .expect("rolling summary generated");
-    assert!(summary.contains("## Goal & Constraints"));
-    assert!(summary.contains("## Confirmed Facts"));
-    assert!(summary.contains("## Key State / Refs"));
-    assert!(summary.contains("## Open Questions"));
-    // Oldest 2 turns compacted & muted, latest 4 kept active
-    assert!(after.active_path[0].muted_from_context);
-    assert!(after.active_path[1].muted_from_context);
-    assert!(!after.active_path[5].muted_from_context);
-    assert!(after.budget.summary_tokens > 0);
-    assert!(after.budget.muted_saved_tokens > 0);
+    let seg = kernel::CompactionSegment {
+        id: "seg-test-1".to_string(),
+        conversation_id: conv.id.clone(),
+        level: kernel::CompactionLevel::SegmentSummary,
+        start_message_id: before.active_path[0].id.clone(),
+        end_message_id: before.active_path[1].id.clone(),
+        message_count: 2,
+        original_tokens: before.active_path[0].token_count + before.active_path[1].token_count,
+        compacted_tokens: 18,
+        saved_tokens: (before.active_path[0].token_count + before.active_path[1].token_count)
+            .saturating_sub(18),
+        summary_text: "## Goal & Constraints\n- Investigate high CPU on prod-app-01.".to_string(),
+        restored: false,
+        created_at: String::new(),
+    };
+    store.save_compaction_segment(&seg).expect("save segment");
+
+    let after = tree.get_tree_view(&conv.id).expect("after compact");
+    assert!(!after.active_path[0].muted_from_context);
+    assert!(!after.active_path[1].muted_from_context);
+    assert_eq!(after.budget.active_compactions_count, 1);
+    assert!(after.budget.compacted_saved_tokens > 0);
+    assert!(after.budget.summary_tokens >= 18);
+    assert!(after.budget.history_tokens < before.budget.history_tokens);
+
+    store
+        .set_compaction_segment_restored(&conv.id, "seg-test-1", true)
+        .expect("restore segment");
+    let restored = tree.get_tree_view(&conv.id).expect("after restore");
+    assert_eq!(restored.budget.active_compactions_count, 0);
+    assert_eq!(restored.budget.compacted_saved_tokens, 0);
+    assert_eq!(restored.budget.history_tokens, before.budget.history_tokens);
 }
 
 #[test]

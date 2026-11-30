@@ -44,7 +44,7 @@ impl<'a> ToolExecContext<'a> {
         sink: &dyn EventSink,
     ) -> AppResult<ToolExecOutcome> {
         if *self.cancel_rx.borrow() {
-            return Ok(ToolExecOutcome::Cancelled);
+            return Ok(ToolExecOutcome::Cancelled(None));
         }
         match tc.name.as_str() {
             "ego_browser_run" => self.run_browser_tool(tc, sink).await,
@@ -171,7 +171,7 @@ impl<'a> ToolExecContext<'a> {
                         );
                     }
                     self.emit_space_state(&space_id, sink).await;
-                    return Ok(ToolExecOutcome::Cancelled);
+                    return Ok(ToolExecOutcome::Cancelled(None));
                 }
                 AskOutcome::Approved { .. } => {}
                 AskOutcome::Denied { error, .. } => {
@@ -217,7 +217,7 @@ impl<'a> ToolExecContext<'a> {
                         );
                     }
                     self.emit_space_state(&space_id, sink).await;
-                    return Ok(ToolExecOutcome::Cancelled);
+                    return Ok(ToolExecOutcome::Cancelled(None));
                 }
                 res = self
                     .browser
@@ -277,7 +277,7 @@ impl<'a> ToolExecContext<'a> {
 
             match decision_outcome {
                 AskOutcome::Cancelled => {
-                    return Ok(ToolExecOutcome::Cancelled);
+                    return Ok(ToolExecOutcome::Cancelled(None));
                 }
                 AskOutcome::Approved { .. } => {}
                 AskOutcome::Denied { error, .. } => {
@@ -305,8 +305,7 @@ impl<'a> ToolExecContext<'a> {
         {
             Ok(res) => res,
             Err(AppError::Cancelled(msg)) => {
-                self.emit_phase(sink, HarnessPhase::Cancelled, Some(msg));
-                return Ok(ToolExecOutcome::Cancelled);
+                return Ok(ToolExecOutcome::Cancelled(Some(msg)));
             }
             Err(err) => return Err(err),
         };
@@ -382,7 +381,7 @@ impl<'a> ToolExecContext<'a> {
 
 pub(crate) enum ToolExecOutcome {
     Output(String),
-    Cancelled,
+    Cancelled(Option<String>),
 }
 
 async fn wait_until_cancelled(cancel_rx: &mut watch::Receiver<bool>) {
@@ -520,7 +519,7 @@ mod tests {
             .await
             .expect("cancel must return Ok(Cancelled)");
         let elapsed = started.elapsed();
-        assert!(matches!(outcome, ToolExecOutcome::Cancelled));
+        assert!(matches!(outcome, ToolExecOutcome::Cancelled(_)));
         assert!(
             elapsed < Duration::from_secs(1),
             "R-03: browser tool cancellation took {:?} (must be < 1s)",

@@ -591,16 +591,13 @@ async fn live_gateway_e2e_from_env() {
         .set_message_muted(&conv.id, &started1.assistant_message_id, false)
         .expect("unmute");
 
-    let compacted = store
-        .compact_conversation(&conv.id)
-        .expect("compact_conversation");
+    let compacted = runner
+        .compact_conversation_with_model(&conv.id)
+        .await
+        .expect("compact_conversation_with_model");
     assert!(
-        compacted
-            .conversation
-            .rolling_summary
-            .as_deref()
-            .is_some_and(|s| s.contains("## Goal & Constraints")),
-        "expected structured rolling summary after compact_conversation"
+        compacted.budget.active_compactions_count >= 1,
+        "expected active compaction segment after compact_conversation_with_model"
     );
     println!(
         "[E2E] ALL PASSED: branch <1/2> switch, fork ({}), mute (-{} tok), compact_conversation verified!",

@@ -116,12 +116,14 @@ impl HarnessRunner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn finalize_cancelled(
         &self,
         prepared: &PreparedRun,
         partial_content: &str,
         partial_reasoning: &str,
         reasoning_duration_ms: Option<u64>,
+        detail: Option<&str>,
         trace: &RunTraceRecorder<'_>,
         sink: &dyn EventSink,
     ) -> AppResult<RunOutcome> {
@@ -139,6 +141,10 @@ impl HarnessRunner {
             )?;
         }
         let balance_usd = self.store.get_config()?.balance_usd;
+        let cancel_msg = detail
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Generation cancelled by user");
         trace.record(
             HarnessPhase::Cancelled,
             0,
@@ -146,13 +152,13 @@ impl HarnessRunner {
             0,
             "run_cancelled",
             None,
-            "Generation cancelled by user",
+            cancel_msg,
         );
         emit_phase(
             sink,
             prepared,
             HarnessPhase::Cancelled,
-            Some("Generation cancelled by user".to_string()),
+            Some(cancel_msg.to_string()),
         );
         Ok(RunOutcome {
             run_id: prepared.run_id.clone(),
@@ -448,6 +454,7 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                         &total_content,
                         &total_reasoning,
                         dur,
+                        None,
                         trace,
                         sink,
                     );

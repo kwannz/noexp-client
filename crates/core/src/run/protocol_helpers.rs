@@ -22,63 +22,7 @@ pub(crate) fn build_openai_tools(
     enable_ssh: bool,
     has_offloaded_refs: bool,
 ) -> Vec<Value> {
-    let mut tools = Vec::new();
-    if enable_browser {
-        tools.push(json!({
-            "type": "function",
-            "function": {
-                "name": "ego_browser_run",
-                "description": "Execute a compound batch of actions inside an isolated ego lite browser Space (navigate -> wait -> fill -> click -> snapshot).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "space_id": { "type": "string", "description": "Optional existing Space ID; allocated automatically if omitted." },
-                        "actions": {
-                            "type": "array",
-                            "items": { "type": "object" },
-                            "description": "Ordered BrowserAction pipeline."
-                        },
-                        "task_done_cleanup": { "type": "boolean", "description": "Set true on final step to burn-clean cached snapshot/screenshot." }
-                    },
-                    "required": ["actions"]
-                }
-            }
-        }));
-    }
-    if enable_ssh {
-        tools.push(json!({
-            "type": "function",
-            "function": {
-                "name": "ssh_exec",
-                "description": "Execute a shell command on a configured SSH host profile. Always inspect with read-only diagnostics before any mutating command; high-risk or read-only-violating commands require HITL approval.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "profile_id": { "type": "string", "description": "Target SSH profile ID (e.g. prod-app-01)." },
-                        "command": { "type": "string", "description": "Shell command to execute remotely." }
-                    },
-                    "required": ["profile_id", "command"]
-                }
-            }
-        }));
-    }
-    if enable_browser || enable_ssh || has_offloaded_refs {
-        tools.push(json!({
-            "type": "function",
-            "function": {
-                "name": "fetch_ref",
-                "description": "Retrieve the full raw payload of an offloaded large tool or SSH output by ref_id.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "ref_id": { "type": "string", "description": "Offloaded reference ID (e.g. ref_ssh_... or ref_tool_...)." }
-                    },
-                    "required": ["ref_id"]
-                }
-            }
-        }));
-    }
-    tools
+    crate::tools::spec::build_openai_tools(enable_browser, enable_ssh, has_offloaded_refs)
 }
 
 pub(crate) fn build_claude_tools(
@@ -86,50 +30,7 @@ pub(crate) fn build_claude_tools(
     enable_ssh: bool,
     has_offloaded_refs: bool,
 ) -> Vec<Value> {
-    let mut tools = Vec::new();
-    if enable_browser {
-        tools.push(json!({
-            "name": "ego_browser_run",
-            "description": "Execute a compound batch of actions inside an isolated ego lite browser Space (navigate -> wait -> fill -> click -> snapshot).",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "space_id": { "type": "string" },
-                    "actions": { "type": "array", "items": { "type": "object" } },
-                    "task_done_cleanup": { "type": "boolean" }
-                },
-                "required": ["actions"]
-            }
-        }));
-    }
-    if enable_ssh {
-        tools.push(json!({
-            "name": "ssh_exec",
-            "description": "Execute a shell command on a configured SSH host profile. Inspect with read-only diagnostics first; high-risk or read-only-violating commands require HITL approval.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "profile_id": { "type": "string" },
-                    "command": { "type": "string" }
-                },
-                "required": ["profile_id", "command"]
-            }
-        }));
-    }
-    if enable_browser || enable_ssh || has_offloaded_refs {
-        tools.push(json!({
-            "name": "fetch_ref",
-            "description": "Retrieve the full raw payload of an offloaded large tool or SSH output by ref_id.",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "ref_id": { "type": "string" }
-                },
-                "required": ["ref_id"]
-            }
-        }));
-    }
-    tools
+    crate::tools::spec::build_claude_tools(enable_browser, enable_ssh, has_offloaded_refs)
 }
 
 pub(crate) fn parse_data_url(data_url: &str) -> Option<(String, String)> {

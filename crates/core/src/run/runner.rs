@@ -493,7 +493,7 @@ impl HarnessRunner {
         };
 
         if *prepared.cancel_rx.borrow() {
-            return self.finalize_cancelled(&prepared, "", "", None, &trace, sink.as_ref());
+            return self.finalize_cancelled(&prepared, "", "", None, None, &trace, sink.as_ref());
         }
 
         if config.api_key.trim().is_empty() {
@@ -573,7 +573,7 @@ impl HarnessRunner {
         )
         .await?;
         if compact_report.cancelled {
-            return self.finalize_cancelled(&prepared, "", "", None, &trace, sink.as_ref());
+            return self.finalize_cancelled(&prepared, "", "", None, None, &trace, sink.as_ref());
         }
         if !compact_report.segments_created.is_empty() {
             let saved: u32 = compact_report
@@ -728,6 +728,7 @@ impl HarnessRunner {
                     &total_content,
                     &total_reasoning,
                     dur,
+                    None,
                     &trace,
                     sink.as_ref(),
                 );
@@ -810,6 +811,7 @@ impl HarnessRunner {
                         &total_content,
                         &total_reasoning,
                         dur,
+                        None,
                         &trace,
                         sink.as_ref(),
                     );
@@ -879,13 +881,14 @@ impl HarnessRunner {
                 tl_span.record("duration_ms", tool_elapsed_ms);
 
                 let tool_text = match exec_res {
-                    Ok(ToolExecOutcome::Cancelled) => {
+                    Ok(ToolExecOutcome::Cancelled(cancel_detail)) => {
                         let dur = reasoning_timer.finish();
                         return self.finalize_cancelled(
                             &prepared,
                             &total_content,
                             &total_reasoning,
                             dur,
+                            cancel_detail.as_deref(),
                             &trace,
                             sink.as_ref(),
                         );

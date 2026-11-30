@@ -116,11 +116,11 @@ pub fn update_conversation_preset(
 }
 
 #[tauri::command]
-pub fn compact_conversation(
+pub async fn compact_conversation(
     state: State<'_, AppContext>,
     conversation_id: String,
 ) -> AppResult<ConversationTreeView> {
-    state.compact_conversation(&conversation_id)
+    state.compact_conversation(&conversation_id).await
 }
 
 #[tauri::command]
@@ -278,12 +278,7 @@ pub async fn resolve_approval(
     decision: Option<ApprovalDecision>,
 ) -> AppResult<bool> {
     let sink = make_tauri_event_sink(app);
-    let (eff_approved, eff_note) = match decision {
-        Some(ApprovalDecision::ApproveOnce | ApprovalDecision::ApproveForRun) => (true, note),
-        Some(ApprovalDecision::Deny { note: deny_note }) => (false, deny_note.or(note)),
-        None => (approved, note),
-    };
-    state.resolve_approval(&request_id, eff_approved, eff_note, sink.as_ref())
+    state.resolve_approval_with_decision(&request_id, approved, note, decision, sink.as_ref())
 }
 
 #[tauri::command]

@@ -210,10 +210,6 @@ impl Store for SqliteStore {
         TreeEngine::new(self.clone()).get_token_budget(conversation_id)
     }
 
-    fn compact_conversation(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
-        TreeEngine::new(self.clone()).compact_conversation(conversation_id)
-    }
-
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
         SqliteStore::save_offloaded_ref(self, entry)
     }

@@ -24,6 +24,20 @@ pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
 pub const SSH_CANCELLED_REMOTE_WARNING: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
 
+/// Returns a per-user isolated socket directory under `/tmp` (`/tmp/noexp-ssh-<hash8>`)
+/// so multi-user machines never collide while keeping full ControlPath well under 104 bytes.
+pub fn default_ssh_socket_dir() -> PathBuf {
+    let identity = std::env::var("USER")
+        .ok()
+        .or_else(|| std::env::var("LOGNAME").ok())
+        .or_else(|| std::env::var("USERNAME").ok())
+        .or_else(|| std::env::var("HOME").ok())
+        .unwrap_or_else(|| "local".to_string());
+    let hash = fnv1a_64(identity.trim().as_bytes());
+    let short_hex = format!("{hash:016x}");
+    PathBuf::from(format!("{DEFAULT_SSH_SOCKET_DIR}-{}", &short_hex[..8]))
+}
+
 /// Returns `true` on platforms where OpenSSH supports Unix domain socket ControlMaster multiplexing.
 /// Windows OpenSSH does not support ControlMaster and runs direct per-command connections (6.8 Pitfall 1).
 pub const fn platform_supports_control_master() -> bool {
@@ -146,7 +160,7 @@ impl Default for SystemSshExecutor {
         } else {
             "/usr/bin/ssh".to_string()
         };
-        let socket_dir = PathBuf::from(DEFAULT_SSH_SOCKET_DIR);
+        let socket_dir = default_ssh_socket_dir();
         Self::new(binary, 8, socket_dir, default_ssh_config_path())
     }
 }
@@ -185,30 +199,80 @@ impl SystemSshExecutor {
         if !platform_supports_control_master() {
             return Ok(());
         }
-        fs::create_dir_all(&self.socket_dir).map_err(|err| {
-            AppError::coded(
-                "SSH-004",
-                ErrorClass::UserFixable,
-                format!(
-                    "Failed to create SSH socket directory '{}'",
-                    self.socket_dir.display()
-                ),
-            )
-            .with_cause(err.to_string())
-        })?;
+        match fs::symlink_metadata(&self.socket_dir) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(AppError::coded(
+                        "SSH-004",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Refusing to use symlink or non-directory SSH socket path '{}'",
+                            self.socket_dir.display()
+                        ),
+                    ));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir_all(&self.socket_dir).map_err(|create_err| {
+                    AppError::coded(
+                        "SSH-004",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Failed to create SSH socket directory '{}'",
+                            self.socket_dir.display()
+                        ),
+                    )
+                    .with_cause(create_err.to_string())
+                })?;
+                let created_meta = fs::symlink_metadata(&self.socket_dir).map_err(|meta_err| {
+                    AppError::coded(
+                        "SSH-004",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Failed to inspect SSH socket directory '{}'",
+                            self.socket_dir.display()
+                        ),
+                    )
+                    .with_cause(meta_err.to_string())
+                })?;
+                if created_meta.file_type().is_symlink() || !created_meta.is_dir() {
+                    return Err(AppError::coded(
+                        "SSH-004",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Refusing to use symlink or non-directory SSH socket path '{}'",
+                            self.socket_dir.display()
+                        ),
+                    ));
+                }
+            }
+            Err(err) => {
+                return Err(AppError::coded(
+                    "SSH-004",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Failed to inspect SSH socket directory '{}'",
+                        self.socket_dir.display()
+                    ),
+                )
+                .with_cause(err.to_string()));
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let perms = fs::Permissions::from_mode(0o700);
-            if let Err(err) = fs::set_permissions(&self.socket_dir, perms) {
-                tracing::warn!(
-                    module = "SSH",
-                    code = "SSH-004",
-                    dir = %self.socket_dir.display(),
-                    error = %err,
-                    "Failed to tighten permissions on SSH socket directory"
-                );
-            }
+            fs::set_permissions(&self.socket_dir, perms).map_err(|err| {
+                AppError::coded(
+                    "SSH-004",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Failed to tighten permissions (0700) on SSH socket directory '{}'",
+                        self.socket_dir.display()
+                    ),
+                )
+                .with_cause(err.to_string())
+            })?;
         }
         Ok(())
     }

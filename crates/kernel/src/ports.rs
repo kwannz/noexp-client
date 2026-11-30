@@ -73,7 +73,6 @@ pub trait Store: Send + Sync {
     fn fork_conversation(&self, conversation_id: &str, from_message_id: &str) -> AppResult<Conversation>;
     fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
-    fn compact_conversation(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
 
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef>;
     fn save_offloaded_ref_for_conversation(
