@@ -113,3 +113,17 @@ test("S-02: Tauri config defines a strict non-null CSP without unsafe script exe
   );
 });
 
+test("S-05: vite.config.ts does not expose an open /api/gateway-proxy forwarding middleware", () => {
+  const viteConfig = fs.readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
+  assert.doesNotMatch(
+    viteConfig,
+    /\/api\/gateway-proxy|prismGatewayProxyPlugin|createGatewayProxyMiddleware/,
+    "vite.config.ts must not include the removed /api/gateway-proxy forwarding middleware",
+  );
+  assert.doesNotMatch(
+    viteConfig,
+    /host:\s*["']0\.0\.0\.0["']/,
+    "vite dev/preview server must bind to loopback (127.0.0.1), not 0.0.0.0",
+  );
+});
+
