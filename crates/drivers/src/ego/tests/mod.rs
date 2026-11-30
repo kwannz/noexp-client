@@ -405,4 +405,178 @@ mod ego_unit_tests {
         );
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn r09_ownership_handoff_takeover_user_takeover_profiles_and_cancel_active() {
+        use std::time::Instant;
+
+        use kernel::BrowserControlState;
+
+        let dir = tempdir().expect("tempdir");
+        let fake_bin = dir.path().join("fake-ego-state-machine");
+        let log_file = dir.path().join("ego_sm.log");
+        let user_mode_flag = dir.path().join("user_took_over.flag");
+
+        let script = format!(
+            r#"#!/bin/sh
+STDIN_DATA=$(cat)
+if [ "$1" = "--version" ]; then
+  echo "ego-browser 0.6.3"
+  exit 0
+fi
+if echo "$STDIN_DATA" | grep -q "profiles === \"function\""; then
+  echo "OP:PROFILES" >> "{log}"
+  printf '%s\n' '__NOEXP_EGO_RESULT__:{{"profiles":[{{"id":"default","name":"Default","isDefault":true}},{{"id":"clean","name":"Isolated Clean","isDefault":false}}]}}'
+  exit 0
+fi
+if echo "$STDIN_DATA" | grep -q "task.finish"; then
+  echo "OP:FINISH" >> "{log}"
+  exit 0
+fi
+if echo "$STDIN_DATA" | grep -q "task.handOff()"; then
+  echo "OP:HANDOFF" >> "{log}"
+  printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"url":"https://login.example.com/2fa","ownership":"agentDelegatedToUser"}}'
+  exit 0
+fi
+if echo "$STDIN_DATA" | grep -q "takeOverTaskSpace(88)"; then
+  echo "OP:TAKEOVER" >> "{log}"
+  printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"url":"https://app.example.com/dashboard","title":"Dashboard","ownership":"agent"}}'
+  exit 0
+fi
+if echo "$STDIN_DATA" | grep -q "sleep-trigger"; then
+  echo "OP:SLEEP" >> "{log}"
+  exec sleep 30
+fi
+if echo "$STDIN_DATA" | grep -q '"profileId":"clean"'; then
+  echo "OP:PROFILE_CLEAN" >> "{log}"
+fi
+if [ -f "{flag}" ]; then
+  echo "OP:USER_TOOK_OVER" >> "{log}"
+  printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"","title":"","snapshot":"","screenshotBase64":null,"stepLogs":["ownership: user took over TaskSpace"],"requestedMaxChars":null,"ownership":"user","userTookOver":true,"tabUrls":[]}}'
+  exit 0
+fi
+echo "OP:RUN" >> "{log}"
+printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"https://login.example.com/2fa","title":"2FA","snapshot":"Enter 2FA code","screenshotBase64":null,"stepLogs":["navigate: https://login.example.com/2fa"],"requestedMaxChars":null,"ownership":"agent","userTookOver":false,"tabUrls":["https://login.example.com/2fa","https://cdn.example.com/auth"]}}'
+"#,
+            log = log_file.display(),
+            flag = user_mode_flag.display()
+        );
+        fs::write(&fake_bin, script).expect("write fake bin");
+        fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(fake_bin),
+            timeout_ms: 10_000,
+            ..EgoLiteConfig::default()
+        });
+
+        // 1. Version probe caches version
+        let ver = driver.health_check().await.expect("version probe");
+        assert!(ver.contains("0.6.3"));
+        assert_eq!(driver.cached_version().await.as_deref(), Some("ego-browser 0.6.3"));
+
+        // 2. list_profiles returns profiles
+        let profiles = driver.list_profiles().await.expect("list profiles");
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[1].id, "clean");
+
+        // 3. Allocate with isolated profileId & run
+        let space = driver
+            .allocate_space_with_profile(Some("conv-1".to_string()), Some("clean".to_string()))
+            .await
+            .expect("allocate with profile");
+        let res = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Navigate {
+                    url: "https://login.example.com/2fa".to_string(),
+                }],
+                false,
+            )
+            .await
+            .expect("initial run");
+        assert!(res
+            .step_logs
+            .iter()
+            .any(|l| l == "tab_url: https://cdn.example.com/auth"));
+        assert_eq!(
+            driver.space_control_state(&space.space_id).await,
+            Some(BrowserControlState::Agent)
+        );
+
+        // 4. HandOff delegates to user WITHOUT calling finish
+        let handoff = driver
+            .hand_off_space(&space.space_id, "2FA verification required")
+            .await
+            .expect("handOff");
+        assert_eq!(handoff.url, "https://login.example.com/2fa");
+        assert_eq!(
+            driver.space_control_state(&space.space_id).await,
+            Some(BrowserControlState::HandedOff)
+        );
+        let log_after_handoff = fs::read_to_string(&log_file).expect("read log");
+        assert!(log_after_handoff.contains("OP:HANDOFF"));
+        assert!(!log_after_handoff.contains("OP:FINISH"));
+
+        // 5. Next turn takeOverTaskSpace reclaims control
+        let taken = driver
+            .take_over_space(&space.space_id)
+            .await
+            .expect("takeOver");
+        assert_eq!(taken.url, "https://app.example.com/dashboard");
+        assert_eq!(
+            driver.space_control_state(&space.space_id).await,
+            Some(BrowserControlState::Agent)
+        );
+
+        // 6. User proactively took over -> returns BRW-030 without retrying or calling finish
+        fs::write(&user_mode_flag, "1").expect("set user takeover flag");
+        let takeover_err = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Snapshot { max_chars: None }],
+                false,
+            )
+            .await
+            .expect_err("user takeover must stop with BRW-030");
+        assert_eq!(takeover_err.code(), "BRW-030");
+        assert_eq!(
+            driver.space_control_state(&space.space_id).await,
+            Some(BrowserControlState::User)
+        );
+        fs::remove_file(&user_mode_flag).expect("clear flag");
+
+        // 7. cancel_active kills running subprocess in < 1 second without calling finish
+        let driver_c = driver.clone();
+        let space_id_c = space.space_id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let _cancelled = driver_c.cancel_active(&space_id_c).await;
+        });
+        let started = Instant::now();
+        let cancel_err = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Navigate {
+                    url: "https://sleep-trigger.example.com".to_string(),
+                }],
+                false,
+            )
+            .await
+            .expect_err("cancelled execution must return Err(Cancelled)");
+        assert!(matches!(cancel_err, AppError::Cancelled(_)));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "U-16: browser cancel_active took {:?}",
+            started.elapsed()
+        );
+
+        // 8. Conversation deletion / finish_space closes noexp-created space via finish({ keep: [] })
+        let released = driver.release_spaces_for_conversation("conv-1").await;
+        assert_eq!(released, 1);
+        let final_log = fs::read_to_string(&log_file).expect("read final log");
+        assert!(final_log.contains("OP:PROFILE_CLEAN"));
+        assert!(final_log.contains("OP:TAKEOVER"));
+        assert!(final_log.contains("OP:FINISH"));
+    }
 }

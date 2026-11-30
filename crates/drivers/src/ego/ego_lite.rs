@@ -1,27 +1,24 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use chrono::Utc;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{watch, Mutex, RwLock};
 use uuid::Uuid;
 
-use crate::ego::script::{
-    build_finish_script, last_requested_snapshot_limit, parse_ego_script_output,
-    DEFAULT_SUMMARY_CHARS,
-};
+use crate::ego::script::build_finish_script;
 pub use crate::ego::script::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
     DEFAULT_MAX_SNAPSHOT_CHARS,
 };
 use crate::ego::BrowserDriver;
-use kernel::{AppError, AppResult};
-use kernel::{BrowserAction, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus};
+use kernel::{
+    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus,
+};
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
 
@@ -50,22 +47,159 @@ impl Default for EgoLiteConfig {
     }
 }
 
-struct ManagedSpace {
-    state: BrowserSpaceState,
-    ego_task_space_id: Option<i64>,
-    ego_space_name: String,
-    page_label: String,
-    last_activity: Instant,
-    exec_lock: Arc<Mutex<()>>,
+pub(super) struct ManagedSpace {
+    pub(super) state: BrowserSpaceState,
+    pub(super) ego_task_space_id: Option<i64>,
+    pub(super) ego_space_name: String,
+    pub(super) profile_id: Option<String>,
+    pub(super) control_state: BrowserControlState,
+    pub(super) created_by_noexp: bool,
+    pub(super) page_label: String,
+    pub(super) last_activity: Instant,
+    pub(super) exec_lock: Arc<Mutex<()>>,
+    pub(super) active_cancel_tx: Option<watch::Sender<bool>>,
 }
 
-/// Production driver backed by the locally installed `ego-browser` binary.
-/// Reuses the user's logged-in Ego Lite profile/cookies and isolates concurrent
-/// work via per-Space TaskSpaces and per-Space async execution locks.
+/// Ensures any noexp-created ego lite TaskSpaces still alive when the app exits are closed
+/// via `finish({ keep: [] })` (Section 6.7).
+pub(super) struct EgoCleanupGuard {
+    config: EgoLiteConfig,
+    created_ego_ids: StdMutex<HashSet<i64>>,
+}
+
+impl EgoCleanupGuard {
+    pub(super) fn track(&self, ego_id: i64) {
+        let mut guard = self
+            .created_ego_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.insert(ego_id);
+    }
+
+    pub(super) fn untrack(&self, ego_id: i64) {
+        let mut guard = self
+            .created_ego_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(&ego_id);
+    }
+}
+
+impl Drop for EgoCleanupGuard {
+    fn drop(&mut self) {
+        let ego_ids: Vec<i64> = {
+            let mut guard = self
+                .created_ego_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.drain().collect()
+        };
+        if ego_ids.is_empty() {
+            return;
+        }
+        let Ok(bin) = resolve_binary_for_config(&self.config) else {
+            return;
+        };
+        for ego_id in ego_ids {
+            let script = build_finish_script(ego_id);
+            let mut cmd = std::process::Command::new(&bin);
+            if let Some(ref server_name) = self.config.server_name {
+                if !server_name.trim().is_empty() {
+                    cmd.arg(format!("--ego-server-name={}", server_name.trim()));
+                }
+            }
+            let spawned = cmd
+                .arg("nodejs")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            if let Ok(mut child) = spawned {
+                if let Some(mut stdin) = child.stdin.take() {
+                    use std::io::Write;
+                    if let Err(err) = stdin.write_all(script.as_bytes()) {
+                        tracing::debug!(
+                            module = "BRW",
+                            code = "BRW-010",
+                            ego_id,
+                            error = %err,
+                            "Best-effort finish stdin write failed during exit cleanup"
+                        );
+                    }
+                }
+                if let Err(err) = child.wait() {
+                    tracing::debug!(
+                        module = "BRW",
+                        code = "BRW-010",
+                        ego_id,
+                        error = %err,
+                        "Best-effort finish wait failed during exit cleanup"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError> {
+    if let Some(explicit) = &config.binary_path {
+        if explicit.is_file() {
+            return Ok(explicit.clone());
+        }
+        return Err(AppError::Browser(format!(
+            "Configured ego-browser binary does not exist: {}",
+            explicit.display()
+        )));
+    }
+
+    if let Some(env_bin) = std::env::var_os("EGO_BROWSER_BIN") {
+        let candidate = PathBuf::from(env_bin);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
+    if let Some(home) = std::env::var_os("HOME") {
+        let local_bin = PathBuf::from(home).join(".local/bin/ego-browser");
+        if local_bin.is_file() {
+            return Ok(local_bin);
+        }
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("ego-browser");
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    for fallback in [
+        "/opt/homebrew/bin/ego-browser",
+        "/usr/local/bin/ego-browser",
+    ] {
+        let candidate = PathBuf::from(fallback);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
+    Err(AppError::Browser(
+        "ego-browser binary not found (checked EGO_BROWSER_BIN, ~/.local/bin/ego-browser, PATH, /opt/homebrew/bin, and /usr/local/bin)"
+            .to_string(),
+    ))
+}
+
+/// Production driver backed by the locally installed `ego-browser` binary (Section 6.7).
+/// Implements the complete TaskSpace ownership state machine (`Idle` / `Agent` / `HandedOff` / `User`),
+/// `handOff()` / `takeOverTaskSpace()`, `profiles()`, startup version probe, cancellation, and cleanup.
 #[derive(Clone)]
 pub struct EgoLiteDriver {
-    config: EgoLiteConfig,
-    spaces: Arc<RwLock<HashMap<String, ManagedSpace>>>,
+    pub(super) config: EgoLiteConfig,
+    pub(super) spaces: Arc<RwLock<HashMap<String, ManagedSpace>>>,
+    cached_version: Arc<RwLock<Option<String>>>,
+    pub(super) cleanup: Arc<EgoCleanupGuard>,
 }
 
 impl Default for EgoLiteDriver {
@@ -76,9 +210,15 @@ impl Default for EgoLiteDriver {
 
 impl EgoLiteDriver {
     pub fn new(config: EgoLiteConfig) -> Self {
+        let cleanup = Arc::new(EgoCleanupGuard {
+            config: config.clone(),
+            created_ego_ids: StdMutex::new(HashSet::new()),
+        });
         Self {
             config,
             spaces: Arc::new(RwLock::new(HashMap::new())),
+            cached_version: Arc::new(RwLock::new(None)),
+            cleanup,
         }
     }
 
@@ -86,57 +226,143 @@ impl EgoLiteDriver {
         &self.config
     }
 
-    /// Resolves the local `ego-browser` binary without panicking.
-    /// Priority: explicit config -> `EGO_BROWSER_BIN` -> `$HOME/.local/bin/ego-browser`
-    /// -> `PATH` -> macOS GUI bundle fallbacks (`/opt/homebrew/bin/ego-browser`, `/usr/local/bin/ego-browser`).
     pub fn resolve_binary_path(&self) -> Result<PathBuf, AppError> {
-        if let Some(explicit) = &self.config.binary_path {
-            if explicit.is_file() {
-                return Ok(explicit.clone());
+        resolve_binary_for_config(&self.config)
+    }
+
+    /// Returns `true` if the `ego-browser` binary is currently available on this host.
+    pub fn is_installed(&self) -> bool {
+        self.resolve_binary_path().is_ok()
+    }
+
+    /// Returns the cached `ego-browser --version` string if probed.
+    pub async fn cached_version(&self) -> Option<String> {
+        self.cached_version.read().await.clone()
+    }
+
+    /// Returns the tracked TaskSpace ownership state for `space_id`.
+    pub async fn space_control_state(&self, space_id: &str) -> Option<BrowserControlState> {
+        self.spaces
+            .read()
+            .await
+            .get(space_id)
+            .map(|s| s.control_state)
+    }
+
+    /// Allocates a new Space bound to an optional isolated ego lite `profile_id` (Section 6.7).
+    pub async fn allocate_space_with_profile(
+        &self,
+        conversation_id: Option<String>,
+        profile_id: Option<String>,
+    ) -> Result<BrowserSpaceState, AppError> {
+        self.reclaim_stale_spaces().await;
+
+        let mut evicted_ego_id = None;
+        let state = {
+            let mut guard = self.spaces.write().await;
+
+            if guard.len() >= self.config.max_spaces.max(1) {
+                let oldest_idle = guard
+                    .iter()
+                    .filter(|(_, s)| {
+                        matches!(
+                            s.state.status,
+                            BrowserSpaceStatus::Idle | BrowserSpaceStatus::Closed
+                        )
+                    })
+                    .min_by_key(|(_, s)| s.last_activity)
+                    .map(|(id, _)| id.clone());
+
+                if let Some(evict_id) = oldest_idle {
+                    if let Some(removed) = guard.remove(&evict_id) {
+                        if removed.created_by_noexp {
+                            evicted_ego_id = removed.ego_task_space_id;
+                        }
+                    }
+                } else {
+                    return Err(AppError::Browser(format!(
+                        "Maximum concurrent browser spaces ({}) reached and all spaces are active",
+                        self.config.max_spaces
+                    )));
+                }
             }
-            return Err(AppError::Browser(format!(
-                "Configured ego-browser binary does not exist: {}",
-                explicit.display()
-            )));
+
+            let raw_id = Uuid::new_v4().simple().to_string();
+            let short_id = raw_id.get(..8).unwrap_or(&raw_id);
+            let space_id = format!("space-{short_id}");
+            let now_rfc3339 = Utc::now().to_rfc3339();
+            let state = BrowserSpaceState {
+                space_id: space_id.clone(),
+                conversation_id,
+                url: "about:blank".to_string(),
+                title: "New Space".to_string(),
+                status: BrowserSpaceStatus::Idle,
+                last_snapshot_summary: None,
+                screenshot_base64: None,
+                updated_at: now_rfc3339,
+            };
+
+            guard.insert(
+                space_id.clone(),
+                ManagedSpace {
+                    state: state.clone(),
+                    ego_task_space_id: None,
+                    ego_space_name: format!("noexp-{space_id}"),
+                    profile_id: profile_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+                    control_state: BrowserControlState::Idle,
+                    created_by_noexp: true,
+                    page_label: "p1".to_string(),
+                    last_activity: Instant::now(),
+                    exec_lock: Arc::new(Mutex::new(())),
+                    active_cancel_tx: None,
+                },
+            );
+
+            state
+        };
+
+        if let Some(ego_id) = evicted_ego_id {
+            self.cleanup.untrack(ego_id);
+            if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
+                tracing::warn!(
+                    code = "BRW-010",
+                    ego_id,
+                    error = %err,
+                    "Best-effort cleanup of evicted ego space failed"
+                );
+            }
         }
 
-        if let Some(env_bin) = std::env::var_os("EGO_BROWSER_BIN") {
-            let candidate = PathBuf::from(env_bin);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
+        Ok(state)
+    }
 
-        if let Some(home) = std::env::var_os("HOME") {
-            let local_bin = PathBuf::from(home).join(".local/bin/ego-browser");
-            if local_bin.is_file() {
-                return Ok(local_bin);
-            }
-        }
-
-        if let Some(path_var) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&path_var) {
-                let candidate = dir.join("ego-browser");
-                if candidate.is_file() {
-                    return Ok(candidate);
+    /// Closes and cleans up all noexp-created spaces associated with a deleted conversation (Section 6.7).
+    pub async fn release_spaces_for_conversation(&self, conversation_id: &str) -> usize {
+        let space_ids: Vec<String> = {
+            let guard = self.spaces.read().await;
+            guard
+                .iter()
+                .filter(|(_, s)| s.state.conversation_id.as_deref() == Some(conversation_id))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let mut released = 0;
+        for id in space_ids {
+            match self.release_space(&id).await {
+                Ok(true) => released += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        module = "BRW",
+                        code = "BRW-010",
+                        space_id = %id,
+                        error = %err,
+                        "Failed to release browser space during conversation deletion"
+                    );
                 }
             }
         }
-
-        for fallback in [
-            "/opt/homebrew/bin/ego-browser",
-            "/usr/local/bin/ego-browser",
-        ] {
-            let candidate = PathBuf::from(fallback);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-
-        Err(AppError::Browser(
-            "ego-browser binary not found (checked EGO_BROWSER_BIN, ~/.local/bin/ego-browser, PATH, /opt/homebrew/bin, and /usr/local/bin)"
-                .to_string(),
-        ))
+        released
     }
 
     /// Reclaims stale `Idle` / `Closed` spaces exceeding `stale_ttl`.
@@ -155,8 +381,10 @@ impl EgoLiteDriver {
                 );
                 if reclaimable && now.duration_since(space.last_activity) >= self.config.stale_ttl {
                     stale_ids.push(id.clone());
-                    if let Some(ego_id) = space.ego_task_space_id {
-                        ego_ids_to_close.push(ego_id);
+                    if space.created_by_noexp {
+                        if let Some(ego_id) = space.ego_task_space_id {
+                            ego_ids_to_close.push(ego_id);
+                        }
                     }
                 }
             }
@@ -166,6 +394,7 @@ impl EgoLiteDriver {
         }
 
         for ego_id in ego_ids_to_close {
+            self.cleanup.untrack(ego_id);
             if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
                 tracing::warn!(
                     code = "BRW-010",
@@ -179,7 +408,7 @@ impl EgoLiteDriver {
         stale_ids.len()
     }
 
-    /// Probes the local `ego-browser --version` binary to verify availability and runtime version.
+    /// Probes the local `ego-browser --version` binary, caches it, and logs version info (Section 6.7).
     pub async fn health_check(&self) -> AppResult<String> {
         let bin = self.resolve_binary_path()?;
         let mut cmd = Command::new(&bin);
@@ -225,19 +454,38 @@ impl EgoLiteDriver {
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
             .join(" | ");
-        if summary.is_empty() {
-            Ok("ego-browser ready".to_string())
+        let version = if summary.is_empty() {
+            "ego-browser ready".to_string()
         } else {
-            Ok(summary)
+            summary
+        };
+
+        {
+            let mut cached = self.cached_version.write().await;
+            if cached.as_deref() != Some(version.as_str()) {
+                tracing::info!(
+                    module = "BRW",
+                    code = "BRW-001",
+                    version = %version,
+                    binary = %bin.display(),
+                    "Detected local ego-browser runtime version"
+                );
+                *cached = Some(version.clone());
+            }
         }
+        Ok(version)
     }
 
-    async fn finish_ego_space_best_effort(&self, ego_space_id: i64) -> Result<(), AppError> {
+    pub(super) async fn finish_ego_space_best_effort(&self, ego_space_id: i64) -> Result<(), AppError> {
         let script = build_finish_script(ego_space_id);
-        self.run_node_script(&script).await.map(|_| ())
+        self.run_node_script(&script, None).await.map(|_| ())
     }
 
-    async fn run_node_script(&self, script: &str) -> Result<String, AppError> {
+    pub(super) async fn run_node_script(
+        &self,
+        script: &str,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> Result<String, AppError> {
         let bin = self.resolve_binary_path()?;
         let mut cmd = Command::new(&bin);
         if let Some(server_name) = &self.config.server_name {
@@ -268,19 +516,46 @@ impl EgoLiteDriver {
         }
 
         let timeout_ms = self.config.timeout_ms.max(100);
-        let output = tokio::time::timeout(
-            Duration::from_millis(timeout_ms),
-            child.wait_with_output(),
-        )
-        .await
-        .map_err(|_| {
-            AppError::Browser(format!(
-                "ego-browser command timed out after {timeout_ms}ms"
-            ))
-        })?
-        .map_err(|err| {
-            AppError::Browser(format!("Failed waiting for ego-browser process: {err}"))
-        })?;
+        let wait_fut = child.wait_with_output();
+
+        let output = if let Some(ref mut rx) = cancel_rx {
+            tokio::select! {
+                biased;
+                _ = async {
+                    while !*rx.borrow() {
+                        if rx.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => {
+                    // Dropping `wait_fut` triggers `kill_on_drop(true)` immediately.
+                    return Err(AppError::Cancelled(
+                        "Browser action cancelled by user".to_string(),
+                    ));
+                }
+                res = tokio::time::timeout(Duration::from_millis(timeout_ms), wait_fut) => {
+                    res.map_err(|_| {
+                        AppError::Browser(format!(
+                            "ego-browser command timed out after {timeout_ms}ms"
+                        ))
+                    })?
+                    .map_err(|err| {
+                        AppError::Browser(format!("Failed waiting for ego-browser process: {err}"))
+                    })?
+                }
+            }
+        } else {
+            tokio::time::timeout(Duration::from_millis(timeout_ms), wait_fut)
+                .await
+                .map_err(|_| {
+                    AppError::Browser(format!(
+                        "ego-browser command timed out after {timeout_ms}ms"
+                    ))
+                })?
+                .map_err(|err| {
+                    AppError::Browser(format!("Failed waiting for ego-browser process: {err}"))
+                })?
+        };
 
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -299,262 +574,6 @@ impl EgoLiteDriver {
         }
 
         Ok(stdout)
-    }
-}
-
-#[async_trait]
-impl BrowserDriver for EgoLiteDriver {
-    async fn allocate_space(
-        &self,
-        conversation_id: Option<String>,
-    ) -> Result<BrowserSpaceState, AppError> {
-        self.reclaim_stale_spaces().await;
-
-        let mut evicted_ego_id = None;
-        let state = {
-            let mut guard = self.spaces.write().await;
-
-            if guard.len() >= self.config.max_spaces.max(1) {
-                let oldest_idle = guard
-                    .iter()
-                    .filter(|(_, s)| {
-                        matches!(
-                            s.state.status,
-                            BrowserSpaceStatus::Idle | BrowserSpaceStatus::Closed
-                        )
-                    })
-                    .min_by_key(|(_, s)| s.last_activity)
-                    .map(|(id, _)| id.clone());
-
-                if let Some(evict_id) = oldest_idle {
-                    if let Some(removed) = guard.remove(&evict_id) {
-                        evicted_ego_id = removed.ego_task_space_id;
-                    }
-                } else {
-                    return Err(AppError::Browser(format!(
-                        "Maximum concurrent browser spaces ({}) reached and all spaces are active",
-                        self.config.max_spaces
-                    )));
-                }
-            }
-
-            let raw_id = Uuid::new_v4().simple().to_string();
-            let short_id = raw_id.get(..8).unwrap_or(&raw_id);
-            let space_id = format!("space-{short_id}");
-            let now_rfc3339 = Utc::now().to_rfc3339();
-            let state = BrowserSpaceState {
-                space_id: space_id.clone(),
-                conversation_id,
-                url: "about:blank".to_string(),
-                title: "New Space".to_string(),
-                status: BrowserSpaceStatus::Idle,
-                last_snapshot_summary: None,
-                screenshot_base64: None,
-                updated_at: now_rfc3339,
-            };
-
-            guard.insert(
-                space_id.clone(),
-                ManagedSpace {
-                    state: state.clone(),
-                    ego_task_space_id: None,
-                    ego_space_name: format!("noexp-{space_id}"),
-                    page_label: "p1".to_string(),
-                    last_activity: Instant::now(),
-                    exec_lock: Arc::new(Mutex::new(())),
-                },
-            );
-
-            state
-        };
-
-        if let Some(ego_id) = evicted_ego_id {
-            if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
-                tracing::warn!(
-                    code = "BRW-010",
-                    ego_id,
-                    error = %err,
-                    "Best-effort cleanup of evicted ego space failed"
-                );
-            }
-        }
-
-        Ok(state)
-    }
-
-    async fn release_space(&self, space_id: &str) -> Result<bool, AppError> {
-        let removed = {
-            let mut guard = self.spaces.write().await;
-            guard.remove(space_id)
-        };
-
-        let Some(space) = removed else {
-            return Ok(false);
-        };
-
-        if let Some(ego_id) = space.ego_task_space_id {
-            if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
-                tracing::warn!(
-                    code = "BRW-010",
-                    ego_id,
-                    space_id = %space_id,
-                    error = %err,
-                    "Best-effort cleanup of released ego space failed"
-                );
-            }
-        }
-
-        Ok(true)
-    }
-
-    async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError> {
-        self.reclaim_stale_spaces().await;
-        let guard = self.spaces.read().await;
-        let mut list: Vec<BrowserSpaceState> =
-            guard.values().map(|space| space.state.clone()).collect();
-        list.sort_by(|a, b| a.updated_at.cmp(&b.updated_at).then(a.space_id.cmp(&b.space_id)));
-        Ok(list)
-    }
-
-    async fn set_space_status(
-        &self,
-        space_id: &str,
-        status: BrowserSpaceStatus,
-    ) -> Result<(), AppError> {
-        let mut guard = self.spaces.write().await;
-        let space = guard
-            .get_mut(space_id)
-            .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
-        space.state.status = status;
-        space.state.updated_at = Utc::now().to_rfc3339();
-        space.last_activity = Instant::now();
-        Ok(())
-    }
-
-    async fn health_check(&self) -> Result<String, AppError> {
-        EgoLiteDriver::health_check(self).await
-    }
-
-    async fn execute_compound_actions(
-        &self,
-        space_id: &str,
-        actions: &[BrowserAction],
-        task_done_cleanup: bool,
-    ) -> Result<BrowserExecResult, AppError> {
-        if actions.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Browser action list cannot be empty".to_string(),
-            ));
-        }
-
-        let exec_lock = {
-            let guard = self.spaces.read().await;
-            let space = guard
-                .get(space_id)
-                .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
-            if space.state.status == BrowserSpaceStatus::Closed {
-                return Err(AppError::Browser(format!(
-                    "Browser space {space_id} is closed"
-                )));
-            }
-            Arc::clone(&space.exec_lock)
-        };
-
-        let _space_guard = exec_lock.lock().await;
-
-        let (target_space_id, space_name, page_label) = {
-            let mut guard = self.spaces.write().await;
-            let space = guard
-                .get_mut(space_id)
-                .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
-            space.state.status = BrowserSpaceStatus::Busy;
-            space.state.updated_at = Utc::now().to_rfc3339();
-            space.last_activity = Instant::now();
-            (
-                space.ego_task_space_id,
-                space.ego_space_name.clone(),
-                space.page_label.clone(),
-            )
-        };
-
-        let script = build_compound_script(
-            target_space_id,
-            &space_name,
-            &page_label,
-            actions,
-            self.config.capture_screenshot,
-            self.config.timeout_ms,
-        )?;
-
-        let run_outcome = self.run_node_script(&script).await;
-        let parsed = match run_outcome.and_then(|stdout| parse_ego_script_output(&stdout)) {
-            Ok(out) => out,
-            Err(err) => {
-                // Always restore space status from Busy -> Idle on failure so it is never wedged.
-                let mut guard = self.spaces.write().await;
-                if let Some(space) = guard.get_mut(space_id) {
-                    if space.state.status == BrowserSpaceStatus::Busy {
-                        space.state.status = BrowserSpaceStatus::Idle;
-                    }
-                    space.state.updated_at = Utc::now().to_rfc3339();
-                    space.last_activity = Instant::now();
-                }
-                return Err(err);
-            }
-        };
-
-        let max_chars = parsed
-            .requested_max_chars
-            .or_else(|| last_requested_snapshot_limit(actions))
-            .unwrap_or(self.config.default_max_snapshot_chars)
-            .max(64);
-
-        let combined_snapshot = clean_and_truncate_snapshot(&parsed.snapshot, max_chars);
-
-        let mut step_logs = parsed.step_logs;
-        if task_done_cleanup {
-            step_logs.push("cleanup: burn-after-reading snapshot state cleared".to_string());
-        }
-
-        {
-            let mut guard = self.spaces.write().await;
-            if let Some(space) = guard.get_mut(space_id) {
-                if let Some(ego_id) = parsed.task_space_id {
-                    space.ego_task_space_id = Some(ego_id);
-                }
-                if let Some(label) = parsed.page_label {
-                    if !label.is_empty() {
-                        space.page_label = label;
-                    }
-                }
-                space.state.url = parsed.url.clone();
-                space.state.title = parsed.title.clone();
-                space.state.status = BrowserSpaceStatus::Idle;
-                space.state.updated_at = Utc::now().to_rfc3339();
-                space.last_activity = Instant::now();
-
-                // Burn-after-reading cleanup: drop heavy cached snapshot & screenshot payloads
-                // once the task finishes so subsequent turns don't bloat context tokens.
-                if task_done_cleanup {
-                    space.state.last_snapshot_summary = None;
-                    space.state.screenshot_base64 = None;
-                } else {
-                    space.state.last_snapshot_summary =
-                        Some(summarize_snapshot(&combined_snapshot, DEFAULT_SUMMARY_CHARS));
-                    space.state.screenshot_base64 = parsed.screenshot_base64.clone();
-                }
-            }
-        }
-
-        Ok(BrowserExecResult {
-            space_id: space_id.to_string(),
-            url: parsed.url,
-            title: parsed.title,
-            semantic_snapshot: combined_snapshot,
-            screenshot_base64: parsed.screenshot_base64,
-            cleaned_up: task_done_cleanup,
-            step_logs,
-        })
     }
 }
 

@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-use kernel::AppError;
-use kernel::BrowserAction;
+use kernel::{AppError, BrowserAction, BrowserProfileInfo};
 
 pub const DEFAULT_MAX_SNAPSHOT_CHARS: usize = 4_000;
 pub(crate) const DEFAULT_SUMMARY_CHARS: usize = 240;
+pub const TAB_URL_STEP_LOG_PREFIX: &str = "tab_url: ";
 const RESULT_SENTINEL: &str = "__NOEXP_EGO_RESULT__:";
 const DEFAULT_WAIT_MS: u64 = 10_000;
 
@@ -13,6 +13,7 @@ const DEFAULT_WAIT_MS: u64 = 10_000;
 struct CompoundScriptInput<'a> {
     target_space_id: Option<i64>,
     space_name: &'a str,
+    profile_id: Option<&'a str>,
     preferred_page_label: &'a str,
     actions: &'a [BrowserAction],
     capture_screenshot: bool,
@@ -32,6 +33,35 @@ pub(crate) struct EgoScriptOutput {
     #[serde(default)]
     pub(crate) step_logs: Vec<String>,
     pub(crate) requested_max_chars: Option<usize>,
+    #[serde(default)]
+    pub(crate) ownership: Option<String>,
+    #[serde(default)]
+    pub(crate) user_took_over: bool,
+    #[serde(default)]
+    pub(crate) tab_urls: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EgoHandOffOutput {
+    #[serde(default)]
+    pub(crate) url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EgoTakeOverOutput {
+    #[serde(default)]
+    pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EgoProfilesOutput {
+    #[serde(default)]
+    pub(crate) profiles: Vec<BrowserProfileInfo>,
 }
 
 /// Builds a single-shot ESM script for `ego-browser nodejs` using the verified v2.2.1 API.
@@ -43,10 +73,32 @@ pub fn build_compound_script(
     capture_screenshot: bool,
     timeout_ms: u64,
 ) -> Result<String, AppError> {
+    build_compound_script_with_profile(
+        target_space_id,
+        space_name,
+        None,
+        preferred_page_label,
+        actions,
+        capture_screenshot,
+        timeout_ms,
+    )
+}
+
+/// Builds a compound ESM script supporting optional `profileId` isolation (Section 6.7).
+pub fn build_compound_script_with_profile(
+    target_space_id: Option<i64>,
+    space_name: &str,
+    profile_id: Option<&str>,
+    preferred_page_label: &str,
+    actions: &[BrowserAction],
+    capture_screenshot: bool,
+    timeout_ms: u64,
+) -> Result<String, AppError> {
     let effective_timeout_ms = timeout_ms.max(100);
     let input = CompoundScriptInput {
         target_space_id,
         space_name,
+        profile_id: profile_id.map(str::trim).filter(|s| !s.is_empty()),
         preferred_page_label,
         actions,
         capture_screenshot,
@@ -61,13 +113,31 @@ pub fn build_compound_script(
 const existing = INPUT.targetSpaceId === null
   ? undefined
   : (await listTaskSpaces()).find((s) => s.id === INPUT.targetSpaceId);
+
+if (existing && existing.ownership === "user") {{
+  console.log("{RESULT_SENTINEL}" + JSON.stringify({{
+    taskSpaceId: existing.id,
+    pageLabel: INPUT.preferredPageLabel,
+    url: "",
+    title: "",
+    snapshot: "",
+    screenshotBase64: null,
+    stepLogs: ["ownership: user took over TaskSpace"],
+    requestedMaxChars: null,
+    ownership: "user",
+    userTookOver: true,
+    tabUrls: [],
+  }}));
+  process.exit(0);
+}}
+
 const task = !existing
-  ? await taskSpace(INPUT.spaceName)
-  : existing.ownership === "user"
-    ? await claimTaskSpace(INPUT.targetSpaceId)
-    : existing.ownership === "agentDelegatedToUser"
-      ? await takeOverTaskSpace(INPUT.targetSpaceId)
-      : await taskSpace(INPUT.targetSpaceId);
+  ? (INPUT.profileId
+      ? await taskSpace(INPUT.spaceName, {{ profileId: INPUT.profileId }})
+      : await taskSpace(INPUT.spaceName))
+  : existing.ownership === "agentDelegatedToUser"
+    ? await takeOverTaskSpace(INPUT.targetSpaceId)
+    : await taskSpace(INPUT.targetSpaceId);
 
 const managedPages = await task.pages();
 let page = managedPages.find((p) => p.label === INPUT.preferredPageLabel) ?? managedPages[0];
@@ -135,6 +205,16 @@ if (!explicitSnapshot) {{
 
 const url = String(await page.url());
 const title = String(await page.title());
+const tabUrls = [];
+try {{
+  const currentTabs = await task.tabs();
+  for (const t of currentTabs) {{
+    if (t && typeof t.url === "string" && t.url.trim()) {{
+      tabUrls.push(t.url.trim());
+    }}
+  }}
+}} catch (_) {{}}
+
 let screenshotBase64 = null;
 if (INPUT.captureScreenshot) {{
   try {{
@@ -156,19 +236,95 @@ console.log("{RESULT_SENTINEL}" + JSON.stringify({{
   screenshotBase64,
   stepLogs,
   requestedMaxChars,
+  ownership: "agent",
+  userTookOver: false,
+  tabUrls,
 }}));
 "#
     ))
+}
+
+/// Hands control of an agent-owned TaskSpace to the user for login / CAPTCHA / 2FA (Section 6.7 / R-09).
+pub(crate) fn build_hand_off_script(ego_space_id: i64) -> String {
+    format!(
+        r#"const existing = (await listTaskSpaces()).find((s) => s.id === {ego_space_id});
+if (!existing) {{
+  throw new Error("TaskSpace {ego_space_id} not found for handOff");
+}}
+const task = await taskSpace({ego_space_id});
+let currentUrl = "";
+try {{
+  const pages = await task.pages();
+  if (pages.length > 0) {{
+    currentUrl = String(await pages[0].url());
+  }}
+}} catch (_) {{}}
+await task.handOff();
+console.log("{RESULT_SENTINEL}" + JSON.stringify({{
+  taskSpaceId: {ego_space_id},
+  url: currentUrl,
+  ownership: "agentDelegatedToUser",
+}}));
+"#
+    )
+}
+
+/// Reclaims a delegated TaskSpace back from the user on the next turn (Section 6.7 / R-09).
+pub(crate) fn build_take_over_script(ego_space_id: i64) -> String {
+    format!(
+        r#"const existing = (await listTaskSpaces()).find((s) => s.id === {ego_space_id});
+if (!existing) {{
+  throw new Error("TaskSpace {ego_space_id} not found for takeOver");
+}}
+const task = existing.ownership === "agentDelegatedToUser"
+  ? await takeOverTaskSpace({ego_space_id})
+  : await taskSpace({ego_space_id});
+let currentUrl = "";
+let currentTitle = "";
+try {{
+  const pages = await task.pages();
+  if (pages.length > 0) {{
+    currentUrl = String(await pages[0].url());
+    currentTitle = String(await pages[0].title());
+  }}
+}} catch (_) {{}}
+console.log("{RESULT_SENTINEL}" + JSON.stringify({{
+  taskSpaceId: {ego_space_id},
+  url: currentUrl,
+  title: currentTitle,
+  ownership: "agent",
+}}));
+"#
+    )
+}
+
+/// Queries available browser profiles via `profiles()` (Section 6.7).
+pub(crate) fn build_list_profiles_script() -> String {
+    format!(
+        r#"let list = [];
+if (typeof profiles === "function") {{
+  const raw = await profiles();
+  if (Array.isArray(raw)) {{
+    list = raw.map((p, idx) => ({{
+      id: String(p.id ?? p.profileId ?? p.name ?? `profile-${{idx}}`),
+      name: String(p.name ?? p.label ?? p.id ?? `Profile ${{idx + 1}}`),
+      isDefault: Boolean(p.isDefault ?? p.default ?? idx === 0),
+    }}));
+  }}
+}}
+console.log("{RESULT_SENTINEL}" + JSON.stringify({{ profiles: list }}));
+"#
+    )
 }
 
 pub(crate) fn build_finish_script(ego_space_id: i64) -> String {
     format!(
         r#"const existing = (await listTaskSpaces()).find((s) => s.id === {ego_space_id});
 if (existing) {{
-  const task = existing.ownership === "user"
-    ? await claimTaskSpace({ego_space_id})
-    : existing.ownership === "agentDelegatedToUser"
-      ? await takeOverTaskSpace({ego_space_id})
+  const task = existing.ownership === "agentDelegatedToUser"
+    ? await takeOverTaskSpace({ego_space_id})
+    : existing.ownership === "user"
+      ? await claimTaskSpace({ego_space_id})
       : await taskSpace({ego_space_id});
   await task.finish({{ keep: [] }});
 }}
@@ -176,7 +332,9 @@ if (existing) {{
     )
 }
 
-pub(crate) fn parse_ego_script_output(stdout: &str) -> Result<EgoScriptOutput, AppError> {
+pub(crate) fn parse_sentinel_json<T: serde::de::DeserializeOwned>(
+    stdout: &str,
+) -> Result<T, AppError> {
     let payload = stdout
         .lines()
         .rev()
@@ -188,16 +346,24 @@ pub(crate) fn parse_ego_script_output(stdout: &str) -> Result<EgoScriptOutput, A
             ))
         })?;
 
-    serde_json::from_str::<EgoScriptOutput>(payload).map_err(|err| {
+    serde_json::from_str::<T>(payload).map_err(|err| {
         AppError::Browser(format!("Failed to parse ego-browser JSON output: {err}"))
     })
 }
 
+pub(crate) fn parse_ego_script_output(stdout: &str) -> Result<EgoScriptOutput, AppError> {
+    parse_sentinel_json(stdout)
+}
+
 pub(crate) fn last_requested_snapshot_limit(actions: &[BrowserAction]) -> Option<usize> {
     actions.iter().rev().find_map(|action| match action {
-        BrowserAction::Snapshot { max_chars } => *max_chars,
+        BrowserAction::Snapshot { max_chars } => *action_limit_opt(max_chars),
         _ => None,
     })
+}
+
+fn action_limit_opt(max_chars: &Option<usize>) -> &Option<usize> {
+    max_chars
 }
 
 /// Cleans blank noise from semantic snapshots and safely truncates on UTF-8 char boundaries.
