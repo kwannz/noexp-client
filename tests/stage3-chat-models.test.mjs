@@ -545,3 +545,62 @@ test("[D-02] handleSend clears prompt and attachments only after ipc.sendMessage
     "setAttachments([]) must happen AFTER await ipc.sendMessage succeeds so failed sends never lose attachments",
   );
 });
+
+test("[U-01] handleSend blocks unconfigured gateway before IPC and never emits duplicate errors", async () => {
+  const { isGatewayConfigured } = await loadTsModule(
+    "src/features/chat/store.ts",
+    "chatStoreU01.mjs",
+  );
+
+  // Null config or empty base URL -> not configured
+  assert.equal(isGatewayConfigured(null), false);
+  assert.equal(
+    isGatewayConfigured({
+      gatewayBaseUrl: "   ",
+      apiKey: "sk-123",
+      hasApiKey: true,
+    }),
+    false,
+  );
+  // Remote gateway without API key -> not configured
+  assert.equal(
+    isGatewayConfigured({
+      gatewayBaseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      hasApiKey: false,
+    }),
+    false,
+  );
+  // Remote gateway with keychain-stored key (hasApiKey: true, apiKey: "") -> configured
+  assert.equal(
+    isGatewayConfigured({
+      gatewayBaseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      hasApiKey: true,
+    }),
+    true,
+  );
+  // Local loopback gateway (e.g. Ollama) without API key -> configured
+  assert.equal(
+    isGatewayConfigured({
+      gatewayBaseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      hasApiKey: false,
+    }),
+    true,
+  );
+
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  const sendBlock = actionsSrc.match(/const handleSend = async[\s\S]*?\n  \};/);
+  assert.ok(sendBlock);
+  const guardIdx = sendBlock[0].indexOf("isGatewayConfigured(config)");
+  const sendIpcIdx = sendBlock[0].indexOf("await ipc.sendMessage(");
+  assert.ok(guardIdx > 0, "handleSend must check isGatewayConfigured(config)");
+  assert.ok(
+    guardIdx < sendIpcIdx,
+    "Gateway check must execute BEFORE ipc.sendMessage to prevent double error",
+  );
+});

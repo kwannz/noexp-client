@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useRef,
   type Dispatch,
   type MutableRefObject,
@@ -30,7 +31,11 @@ import {
   resolvePostDeleteAction,
   useSidebarStore,
 } from "@/features/sidebar/store";
-import { shouldReuseEmptyConversation } from "@/features/chat/store";
+import {
+  isGatewayConfigured,
+  shouldReuseEmptyConversation,
+  useChatStore,
+} from "@/features/chat/store";
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
@@ -132,6 +137,10 @@ export function useWorkspaceActions({
   showToast,
 }: UseWorkspaceActionsParams) {
   const sendingRef = useRef(false);
+
+  useEffect(() => {
+    useChatStore.getState().setGatewayConfigured(isGatewayConfigured(config));
+  }, [config]);
 
   const refreshConversations = useCallback(
     async (query: string = "") => {
@@ -464,6 +473,17 @@ export function useWorkspaceActions({
     const content = (overrideText ?? prompt).trim();
     const sentAttachments = isOverrideSend ? [] : [...attachments];
     if (!content && sentAttachments.length === 0) return;
+
+    // Pre-flight gateway check: block before IPC so we show a single clear
+    // guidance message and never trigger duplicate error toasts/chips (U-01).
+    if (!isGatewayConfigured(config)) {
+      showToast(
+        "Connect a gateway URL and API key in Settings before sending.",
+        "error",
+      );
+      return;
+    }
+
     if (sendingRef.current) return;
     sendingRef.current = true;
 
@@ -525,6 +545,13 @@ export function useWorkspaceActions({
     modelId: string,
   ) => {
     if (!activeConvId) return;
+    if (!isGatewayConfigured(config)) {
+      showToast(
+        "Connect a gateway URL and API key in Settings before retrying.",
+        "error",
+      );
+      return;
+    }
     try {
       setSelectedModelId(modelId);
       setHarnessPhase("compiling_prompt");

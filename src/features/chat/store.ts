@@ -1,4 +1,6 @@
-import type { ConversationTreeView } from "@/core/bindings";
+import { create } from "zustand";
+import type { ConversationTreeView, GlobalConfig } from "@/core/bindings";
+import { isLocalGatewayUrl } from "@/core/transport";
 
 /**
  * Returns true when the currently open conversation is already empty and has
@@ -14,3 +16,50 @@ export function shouldReuseEmptyConversation(
   if (Object.keys(treeView.nodes).length > 0) return false;
   return (treeView.conversation.presetId ?? null) === (requestedPresetId ?? null);
 }
+
+/**
+ * Checks whether the gateway has enough configuration to send live requests (U-01).
+ * Loopback gateways (Ollama, LM Studio, etc.) do not require an API key;
+ * remote gateways require either a saved keychain key (`hasApiKey`) or inline `apiKey`.
+ */
+export function isGatewayConfigured(
+  config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
+): boolean {
+  if (!config) return false;
+  const baseUrl = config.gatewayBaseUrl.trim();
+  if (!baseUrl) return false;
+  if (isLocalGatewayUrl(baseUrl)) return true;
+  return Boolean(config.hasApiKey || config.apiKey.trim());
+}
+
+export interface EnhancedPromptSnapshot {
+  originalPrompt: string;
+  enhancedPrompt: string;
+  usedGateway: boolean;
+}
+
+interface ChatStoreState {
+  gatewayConfigured: boolean;
+  currentDraft: string;
+  stashedDraft: string | null;
+  enhancedSnapshot: EnhancedPromptSnapshot | null;
+  setGatewayConfigured: (configured: boolean) => void;
+  setCurrentDraft: (draft: string) => void;
+  stashDraft: (draft: string) => void;
+  clearStashedDraft: () => void;
+  setEnhancedSnapshot: (snapshot: EnhancedPromptSnapshot | null) => void;
+}
+
+export const useChatStore = create<ChatStoreState>((set) => ({
+  gatewayConfigured: false,
+  currentDraft: "",
+  stashedDraft: null,
+  enhancedSnapshot: null,
+
+  setGatewayConfigured: (configured) => set({ gatewayConfigured: configured }),
+  setCurrentDraft: (draft) => set({ currentDraft: draft }),
+  stashDraft: (draft) =>
+    set({ stashedDraft: draft.trim().length > 0 ? draft : null }),
+  clearStashedDraft: () => set({ stashedDraft: null }),
+  setEnhancedSnapshot: (snapshot) => set({ enhancedSnapshot: snapshot }),
+}));

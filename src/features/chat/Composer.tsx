@@ -25,6 +25,7 @@ import type {
 import { isImeComposing } from "@/ui/ime";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
+import { useChatStore } from "@/features/chat/store";
 
 interface ComposerProps {
   value: string;
@@ -142,6 +143,7 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
+  const gatewayConfigured = useChatStore((s) => s.gatewayConfigured);
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -706,7 +708,17 @@ export function Composer({
                   type="button"
                   disabled={!value.trim() && attachments.length === 0}
                   onClick={onSend}
-                  className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-accent-warm text-accent-warm-ink hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph"
+                  title={
+                    gatewayConfigured
+                      ? "Send message"
+                      : "Connect a gateway in Settings to send"
+                  }
+                  className={cn(
+                    "inline-flex items-center justify-center h-8 w-8 rounded-lg hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph",
+                    gatewayConfigured
+                      ? "bg-accent-warm text-accent-warm-ink"
+                      : "bg-subtle text-ink-secondary border border-hairline",
+                  )}
                   aria-label="Send message"
                 >
                   <ArrowUp className="h-4 w-4 stroke-[2.2]" />
