@@ -116,7 +116,7 @@ html.dark,
   --accent-emerald: rgb(86 212 162);
   --accent-emerald-soft: rgba(86, 212, 162, 0.14);
   --accent-rose: rgb(244 120 124);
-  --accent-rose-soft: rgba(244, 120 124, 0.15);
+  --accent-rose-soft: rgba(244, 120, 124, 0.15);
 
   --shadow-composer: 0 16px 42px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.085);
   --shadow-popover: 0 22px 54px -14px rgba(0, 0, 0, 0.84), 0 0 0 1px rgba(255, 255, 255, 0.11);
