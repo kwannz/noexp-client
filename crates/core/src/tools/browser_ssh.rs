@@ -219,6 +219,7 @@ impl<'a> ToolExecContext<'a> {
         sink: &dyn EventSink,
     ) -> AppResult<ToolExecOutcome> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct SshToolArgs {
             #[serde(alias = "profileId")]
             profile_id: String,

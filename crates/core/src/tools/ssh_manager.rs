@@ -76,6 +76,15 @@ impl SshManager {
     }
 
     pub async fn save_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostSummary> {
+        let alias = profile.alias.trim();
+        if alias.is_empty()
+            || alias.starts_with('-')
+            || alias.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(AppError::InvalidInput(format!(
+                "Invalid OpenSSH host alias '{alias}'"
+            )));
+        }
         let saved = self.store.save_ssh_profile(profile)?;
         Ok(self.build_summary(saved, None).await)
     }

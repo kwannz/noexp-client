@@ -1,59 +1,319 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tokio::process::Command;
 use tokio::sync::watch;
 
-use kernel::{AppError, AppResult, SshConfigAlias, SshDriver, SshHostConfig, SshHostState, SshRawOutput};
+use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
+use kernel::{
+    AppError, AppResult, ErrorClass, SshConfigAlias, SshDriver, SshHostConfig, SshHostState,
+    SshRawOutput,
+};
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 const SSH_PROBE_TIMEOUT_SECS: u64 = 10;
+const CONTROL_PERSIST_SPEC: &str = "10m";
+pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
+
+/// Returns `true` on platforms where OpenSSH supports Unix domain socket ControlMaster multiplexing.
+/// Windows OpenSSH does not support ControlMaster and runs direct per-command connections (6.8 Pitfall 1).
+pub const fn platform_supports_control_master() -> bool {
+    !cfg!(windows)
+}
+
+/// Computes a short deterministic ControlPath socket under `socket_dir` (`<hash12>.sock`)
+/// so the path stays well below the OS Unix domain socket `sun_path` limit (~104 bytes on macOS)
+/// regardless of alias length (Section 6.8 Pitfall 2).
+pub fn control_socket_path_for(socket_dir: &Path, alias: &str) -> PathBuf {
+    let hash = fnv1a_64(alias.as_bytes());
+    let short_hex = format!("{hash:016x}");
+    socket_dir.join(format!("{}.sock", &short_hex[..12]))
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Ensures every ControlMaster socket opened by this `SystemSshExecutor` instance is closed
+/// cleanly via `ssh -O exit` when the executor drops on app exit (Section 6.8 Pitfall 3).
+#[derive(Debug)]
+struct MasterCleanupGuard {
+    binary: String,
+    socket_dir: PathBuf,
+    active_aliases: Mutex<HashSet<String>>,
+}
+
+impl MasterCleanupGuard {
+    fn track(&self, alias: &str) {
+        let mut guard = self
+            .active_aliases
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.insert(alias.to_string());
+    }
+
+    fn untrack(&self, alias: &str) {
+        let mut guard = self
+            .active_aliases
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(alias);
+    }
+
+    fn tracked_count(&self) -> usize {
+        let guard = self
+            .active_aliases
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.len()
+    }
+}
+
+impl Drop for MasterCleanupGuard {
+    fn drop(&mut self) {
+        if !platform_supports_control_master() {
+            return;
+        }
+        let aliases: Vec<String> = {
+            let mut guard = self
+                .active_aliases
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.drain().collect()
+        };
+        for alias in aliases {
+            let sock = control_socket_path_for(&self.socket_dir, &alias);
+            let status = std::process::Command::new(&self.binary)
+                .args(["-O", "exit", "-S"])
+                .arg(&sock)
+                .arg("--")
+                .arg(&alias)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if let Err(err) = status {
+                tracing::debug!(
+                    module = "SSH",
+                    code = "SSH-014",
+                    alias = %alias,
+                    error = %err,
+                    "Best-effort ssh -O exit failed during executor drop"
+                );
+            }
+            if sock.exists() {
+                if let Err(err) = fs::remove_file(&sock) {
+                    tracing::debug!(
+                        module = "SSH",
+                        code = "SSH-014",
+                        socket = %sock.display(),
+                        error = %err,
+                        "Best-effort socket removal failed during executor drop"
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct SystemSshExecutor {
     binary: String,
     connect_timeout_secs: u64,
+    socket_dir: PathBuf,
+    config_path: Option<PathBuf>,
+    cleanup: Arc<MasterCleanupGuard>,
 }
 
 impl Default for SystemSshExecutor {
     fn default() -> Self {
-        Self {
-            binary: "/usr/bin/ssh".to_string(),
-            connect_timeout_secs: 8,
-        }
+        let binary = if cfg!(windows) {
+            "ssh.exe".to_string()
+        } else {
+            "/usr/bin/ssh".to_string()
+        };
+        let socket_dir = PathBuf::from(DEFAULT_SSH_SOCKET_DIR);
+        Self::new(binary, 8, socket_dir, default_ssh_config_path())
     }
 }
 
 impl SystemSshExecutor {
-    fn build_args(&self, host: &SshHostConfig, command: &str) -> Vec<String> {
-        vec![
+    pub fn new(
+        binary: impl Into<String>,
+        connect_timeout_secs: u64,
+        socket_dir: PathBuf,
+        config_path: Option<PathBuf>,
+    ) -> Self {
+        let bin = binary.into();
+        let cleanup = Arc::new(MasterCleanupGuard {
+            binary: bin.clone(),
+            socket_dir: socket_dir.clone(),
+            active_aliases: Mutex::new(HashSet::new()),
+        });
+        Self {
+            binary: bin,
+            connect_timeout_secs,
+            socket_dir,
+            config_path,
+            cleanup,
+        }
+    }
+
+    pub fn socket_dir(&self) -> &Path {
+        &self.socket_dir
+    }
+
+    pub fn tracked_master_count(&self) -> usize {
+        self.cleanup.tracked_count()
+    }
+
+    fn ensure_socket_dir(&self) -> AppResult<()> {
+        if !platform_supports_control_master() {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.socket_dir).map_err(|err| {
+            AppError::coded(
+                "SSH-004",
+                ErrorClass::UserFixable,
+                format!(
+                    "Failed to create SSH socket directory '{}'",
+                    self.socket_dir.display()
+                ),
+            )
+            .with_cause(err.to_string())
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = fs::Permissions::from_mode(0o700);
+            if let Err(err) = fs::set_permissions(&self.socket_dir, perms) {
+                tracing::warn!(
+                    module = "SSH",
+                    code = "SSH-004",
+                    dir = %self.socket_dir.display(),
+                    error = %err,
+                    "Failed to tighten permissions on SSH socket directory"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Builds hardened non-interactive OpenSSH command arguments.
+    /// Always enforces `BatchMode=yes`, `StrictHostKeyChecking=yes` (never `accept-new` or `no`),
+    /// `--` option termination, and Unix `ControlMaster=auto` + short `ControlPath` when supported.
+    pub fn build_command_args(
+        &self,
+        alias: &str,
+        command: &str,
+        use_control_master: bool,
+    ) -> Vec<String> {
+        let mut args = vec![
             "-o".to_string(),
             "BatchMode=yes".to_string(),
             "-o".to_string(),
+            "StrictHostKeyChecking=yes".to_string(),
+            "-o".to_string(),
             format!("ConnectTimeout={}", self.connect_timeout_secs),
-            "--".to_string(),
-            host.alias.clone(),
-            command.to_string(),
-        ]
+        ];
+
+        if let Some(ref cfg_path) = self.config_path {
+            if cfg_path.exists() {
+                args.push("-F".to_string());
+                args.push(cfg_path.to_string_lossy().into_owned());
+            }
+        }
+
+        if use_control_master {
+            let sock = control_socket_path_for(&self.socket_dir, alias);
+            args.push("-o".to_string());
+            args.push("ControlMaster=auto".to_string());
+            args.push("-o".to_string());
+            args.push(format!("ControlPath={}", sock.to_string_lossy()));
+            args.push("-o".to_string());
+            args.push(format!("ControlPersist={CONTROL_PERSIST_SPEC}"));
+        }
+
+        args.push("--".to_string());
+        args.push(alias.to_string());
+        args.push(command.to_string());
+        args
+    }
+
+    pub fn build_control_args(&self, control_op: &str, alias: &str) -> Vec<String> {
+        let sock = control_socket_path_for(&self.socket_dir, alias);
+        let mut args = vec![
+            "-O".to_string(),
+            control_op.to_string(),
+            "-S".to_string(),
+            sock.to_string_lossy().into_owned(),
+        ];
+        if let Some(ref cfg_path) = self.config_path {
+            if cfg_path.exists() {
+                args.push("-F".to_string());
+                args.push(cfg_path.to_string_lossy().into_owned());
+            }
+        }
+        args.push("--".to_string());
+        args.push(alias.to_string());
+        args
     }
 }
 
 #[async_trait]
 impl SshDriver for SystemSshExecutor {
     fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
-        Ok(Vec::new())
+        let Some(ref path) = self.config_path else {
+            return Ok(Vec::new());
+        };
+        parse_ssh_config_file(path)
     }
 
-    async fn check_state(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
-        Ok(if cfg!(windows) {
-            SshHostState::DirectAvailable
-        } else {
-            SshHostState::Disconnected
-        })
+    async fn check_state(&self, host: &SshHostConfig) -> AppResult<SshHostState> {
+        validate_ssh_alias(&host.alias)?;
+        if !platform_supports_control_master() {
+            // Section 6.8 Pitfall 1: Windows OpenSSH lacks ControlMaster; report DirectAvailable.
+            return Ok(SshHostState::DirectAvailable);
+        }
+
+        let sock = control_socket_path_for(&self.socket_dir, &host.alias);
+        if !sock.exists() {
+            return Ok(SshHostState::Disconnected);
+        }
+
+        let args = self.build_control_args("check", &host.alias);
+        let output = tokio::time::timeout(
+            Duration::from_secs(5),
+            Command::new(&self.binary)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await;
+
+        match output {
+            Ok(Ok(status)) if status.success() => Ok(SshHostState::Connected),
+            _ => Ok(SshHostState::Disconnected),
+        }
     }
 
     async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState> {
+        validate_ssh_alias(&host.alias)?;
+        self.ensure_socket_dir()?;
+
         let out = self
             .run_command(
                 host,
@@ -62,12 +322,14 @@ impl SshDriver for SystemSshExecutor {
                 None,
             )
             .await?;
+
         if out.exit_code == 0 {
-            Ok(if cfg!(windows) {
-                SshHostState::DirectAvailable
+            if platform_supports_control_master() {
+                self.cleanup.track(&host.alias);
+                Ok(SshHostState::Connected)
             } else {
-                SshHostState::Connected
-            })
+                Ok(SshHostState::DirectAvailable)
+            }
         } else {
             let detail = if !out.stderr.trim().is_empty() {
                 out.stderr.trim().to_string()
@@ -81,7 +343,69 @@ impl SshDriver for SystemSshExecutor {
         }
     }
 
-    async fn disconnect(&self, _host: &SshHostConfig) -> AppResult<()> {
+    async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()> {
+        validate_ssh_alias(&host.alias)?;
+        self.cleanup.untrack(&host.alias);
+        if !platform_supports_control_master() {
+            return Ok(());
+        }
+
+        let sock = control_socket_path_for(&self.socket_dir, &host.alias);
+        let args = self.build_control_args("exit", &host.alias);
+        let res = tokio::time::timeout(
+            Duration::from_secs(5),
+            Command::new(&self.binary)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await;
+
+        match res {
+            Ok(Ok(output)) if !output.status.success() => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                tracing::debug!(
+                    module = "SSH",
+                    code = "SSH-015",
+                    alias = %host.alias,
+                    stderr = %stderr.trim(),
+                    "ssh -O exit returned non-zero (master may already be stopped)"
+                );
+            }
+            Ok(Err(err)) => {
+                tracing::warn!(
+                    module = "SSH",
+                    code = "SSH-015",
+                    alias = %host.alias,
+                    error = %err,
+                    "Failed to spawn ssh -O exit"
+                );
+            }
+            Err(_) => {
+                tracing::warn!(
+                    module = "SSH",
+                    code = "SSH-015",
+                    alias = %host.alias,
+                    "Timed out waiting for ssh -O exit"
+                );
+            }
+            Ok(Ok(_)) => {}
+        }
+
+        if sock.exists() {
+            if let Err(err) = fs::remove_file(&sock) {
+                tracing::debug!(
+                    module = "SSH",
+                    code = "SSH-015",
+                    socket = %sock.display(),
+                    error = %err,
+                    "Failed to remove stale SSH control socket"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -92,12 +416,11 @@ impl SshDriver for SystemSshExecutor {
         timeout: Duration,
         mut cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<SshRawOutput> {
-        if host.alias.trim().is_empty() || host.alias.trim().starts_with('-') {
-            return Err(AppError::InvalidInput(
-                "Invalid OpenSSH host alias".to_string(),
-            ));
-        }
-        let args = self.build_args(host, command);
+        validate_ssh_alias(&host.alias)?;
+        self.ensure_socket_dir()?;
+
+        let use_mux = platform_supports_control_master();
+        let args = self.build_command_args(&host.alias, command, use_mux);
         let started = Instant::now();
 
         let child = Command::new(&self.binary)
@@ -117,10 +440,7 @@ impl SshDriver for SystemSshExecutor {
         let wait_fut = child.wait_with_output();
         let output = if let Some(ref mut rx) = cancel_rx {
             tokio::select! {
-                res = tokio::time::timeout(timeout, wait_fut) => {
-                    res.map_err(|_| AppError::Ssh(format!("SSH command timed out after {}ms on {}", timeout.as_millis(), host.alias)))?
-                        .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
-                }
+                biased;
                 _ = async {
                     while !*rx.borrow() {
                         if rx.changed().await.is_err() {
@@ -129,6 +449,10 @@ impl SshDriver for SystemSshExecutor {
                     }
                 } => {
                     return Err(AppError::Cancelled("SSH command cancelled".to_string()));
+                }
+                res = tokio::time::timeout(timeout, wait_fut) => {
+                    res.map_err(|_| AppError::Ssh(format!("SSH command timed out after {}ms on {}", timeout.as_millis(), host.alias)))?
+                        .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
                 }
             }
         } else {
@@ -143,6 +467,10 @@ impl SshDriver for SystemSshExecutor {
                 })?
                 .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
         };
+
+        if use_mux && output.status.success() {
+            self.cleanup.track(&host.alias);
+        }
 
         let duration_ms = started.elapsed().as_millis() as u64;
         let exit_code = output.status.code().unwrap_or(-1);
