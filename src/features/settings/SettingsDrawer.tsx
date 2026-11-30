@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -19,6 +20,7 @@ import {
   Wifi,
 } from "lucide-react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import type { ThemePreference } from "@/core/theme";
 import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
 import { extractGatewayHost } from "@/core/models";
@@ -50,6 +52,20 @@ const PROVIDER_QUICK_PRESETS = [
   { label: "Ollama Local", url: "http://localhost:11434/v1" },
 ];
 
+export function isSettingsDraftDirty(
+  draft: GlobalConfig | null,
+  config: GlobalConfig | null,
+): boolean {
+  if (!draft || !config) return false;
+  return (
+    draft.gatewayBaseUrl !== config.gatewayBaseUrl ||
+    draft.apiKey !== config.apiKey ||
+    draft.defaultModel !== config.defaultModel ||
+    draft.globalUserRules !== config.globalUserRules ||
+    draft.maxSelfHealRetries !== config.maxSelfHealRetries
+  );
+}
+
 export function SettingsDrawer({
   open,
   onClose,
@@ -62,12 +78,14 @@ export function SettingsDrawer({
   onTestConnection,
   isSyncingModels,
 }: SettingsDrawerProps) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<GlobalConfig | null>(config);
   const [showKey, setShowKey] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
@@ -75,6 +93,7 @@ export function SettingsDrawer({
       setDraft({ ...config });
       setShowKey(false);
       setTestResult(null);
+      setConfirmDiscard(false);
     }
     wasOpenRef.current = open;
   }, [open, config, draft]);
@@ -83,8 +102,18 @@ export function SettingsDrawer({
 
   if (!draft) return null;
 
+  const isDirty = isSettingsDraftDirty(draft, config);
   const hasDraftDefaultInList = models.some((m) => m.id === draft.defaultModel);
   const isNativeTauri = isTauriRuntime();
+
+  const requestClose = () => {
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    onClose();
+  };
 
   const handleCopy = async () => {
     if (!draft.apiKey) return;
@@ -99,6 +128,7 @@ export function SettingsDrawer({
     try {
       const ok = await onSaveConfig({ ...draft, balanceUsd: liveBalanceUsd });
       if (ok) {
+        setConfirmDiscard(false);
         onClose();
       }
     } finally {
@@ -129,6 +159,7 @@ export function SettingsDrawer({
     }
   };
 
+  // U-06: Single click saves modified gateway URL/key AND immediately syncs models
   const handleSyncClick = async () => {
     if (
       config &&
@@ -137,7 +168,7 @@ export function SettingsDrawer({
     ) {
       const saved = await onSaveConfig({ ...draft, balanceUsd: liveBalanceUsd });
       if (!saved) return;
-      return;
+      setConfirmDiscard(false);
     }
     await onSyncModels();
   };
@@ -145,20 +176,67 @@ export function SettingsDrawer({
   return (
     <Drawer
       open={open}
-      onClose={onClose}
-      title="Settings"
-      subtitle="Appearance, live AI gateway credentials, and workspace rules"
+      onClose={requestClose}
+      title={t("settings.title")}
+      subtitle={t("settings.subtitle")}
       widthClass="w-full sm:w-[450px]"
     >
       <div className="space-y-5">
+        {/* D-04: Unsaved changes confirmation guard */}
+        {confirmDiscard && (
+          <div
+            role="alert"
+            className="rounded-xl border border-accent-warm/45 bg-[var(--accent-warm-soft)] p-3.5 space-y-2.5 animate-surface-enter"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-semibold text-ink-primary">
+                  {t("settings.unsavedTitle")}
+                </div>
+                <div className="text-[11.5px] text-ink-secondary mt-0.5">
+                  {t("settings.unsavedDesc")}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setConfirmDiscard(false)}
+              >
+                {t("settings.keepEditing")}
+              </Button>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+              >
+                {t("settings.discard")}
+              </Button>
+              <Button
+                variant="accent"
+                size="xs"
+                disabled={saving}
+                onClick={() => void handleSave()}
+              >
+                {t("common.save")}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Appearance Theme Switcher */}
         <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated/70 border border-hairline p-3">
           <div>
             <div className="text-[12.5px] font-medium text-ink-primary">
-              Appearance
+              {t("settings.appearance")}
             </div>
             <div className="text-[11px] text-ink-muted">
-              Warm Alabaster Light or Obsidian Dark
+              {t("settings.appearanceDesc")}
             </div>
           </div>
           <SegmentedControl
@@ -168,17 +246,17 @@ export function SettingsDrawer({
             options={[
               {
                 value: "system",
-                label: "System",
+                label: t("settings.theme.system"),
                 icon: <Monitor className="h-3 w-3" />,
               },
               {
                 value: "light",
-                label: "Light",
+                label: t("settings.theme.light"),
                 icon: <Sun className="h-3 w-3" />,
               },
               {
                 value: "dark",
-                label: "Dark",
+                label: t("settings.theme.dark"),
                 icon: <Moon className="h-3 w-3" />,
               },
             ]}
@@ -190,16 +268,18 @@ export function SettingsDrawer({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-[11px] uppercase tracking-wider text-ink-muted">
-                Gateway Connection
+                {t("settings.gatewayUrl")}
               </span>
               <Badge variant="cool" className="text-[9.5px] font-mono">
-                {isNativeTauri ? "Tauri Native" : "Local HTTP Server"}
+                {isNativeTauri
+                  ? t("settings.transportTauri")
+                  : t("settings.transportWeb")}
               </Badge>
             </div>
             <div className="font-mono text-[13px] font-medium text-ink-primary truncate mt-1">
               {draft.gatewayBaseUrl.trim()
                 ? extractGatewayHost(draft.gatewayBaseUrl)
-                : "Not configured"}
+                : t("common.none")}
             </div>
           </div>
           <Button
@@ -213,7 +293,7 @@ export function SettingsDrawer({
             ) : (
               <Wifi className="h-3.5 w-3.5 text-accent-emerald" />
             )}
-            Test
+            {t("settings.test")}
           </Button>
         </div>
 
@@ -234,15 +314,17 @@ export function SettingsDrawer({
             <div className="min-w-0">
               {testResult.ok ? (
                 <span>
-                  Connected cleanly in{" "}
+                  {t("settings.testSuccessBeforeLatency")}
                   <strong className="font-mono tabular-nums">
                     {testResult.latencyMs}ms
-                  </strong>{" "}
-                  · discovered{" "}
+                  </strong>
+                  {t("settings.testSuccessBetween")}
                   <strong className="font-mono tabular-nums">
                     {testResult.modelCount}
-                  </strong>{" "}
-                  live models.
+                  </strong>
+                  {testResult.modelCount === 1
+                    ? t("settings.testSuccessAfterOne")
+                    : t("settings.testSuccessAfterOther")}
                 </span>
               ) : (
                 <span className="break-words">{testResult.error}</span>
@@ -255,7 +337,7 @@ export function SettingsDrawer({
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
             <Server className="h-3.5 w-3.5 text-accent-cool" />
-            Gateway URL
+            {t("settings.gatewayUrl")}
           </label>
           <input
             value={draft.gatewayBaseUrl}
@@ -278,23 +360,31 @@ export function SettingsDrawer({
                     : "bg-canvas border-hairline text-ink-secondary hover:text-ink-primary",
                 )}
               >
-                {p.label}
+                {p.label === "Ollama Local" ? t("settings.ollamaLocal") : p.label}
               </button>
             ))}
           </div>
         </div>
 
-        {/* API Key with Reveal & Copy */}
+        {/* API Key with S-04 Keychain Status, Reveal & Copy */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
               <KeyRound className="h-3.5 w-3.5 text-accent-warm" />
-              API Key
+              {t("settings.apiKey")}
             </label>
             <div className="flex items-center gap-1">
+              {draft.hasApiKey && (
+                <Badge variant="emerald" className="text-[10px]">
+                  {draft.apiKeyHint
+                    ? t("settings.keyConfigured", { hint: draft.apiKeyHint })
+                    : t("settings.keyConfiguredNoHint")}
+                </Badge>
+              )}
               <Button
                 variant="ghost"
                 size="xs"
+                aria-label={t("settings.toggleKeyVisibilityAria")}
                 onClick={() => setShowKey((s) => !s)}
               >
                 {showKey ? (
@@ -302,40 +392,59 @@ export function SettingsDrawer({
                 ) : (
                   <Eye className="h-3 w-3" />
                 )}
-                {showKey ? "Hide" : "Reveal"}
+                {showKey ? t("common.hide") : t("common.reveal")}
               </Button>
-              <Button variant="outline" size="xs" onClick={handleCopy}>
-                {copied ? (
-                  <>
-                    <Check
-                      key="copied"
-                      className="h-3 w-3 text-accent-emerald animate-icon-morph"
-                    />
-                    <span className="text-accent-emerald">Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy key="copy" className="h-3 w-3" />
-                    Copy
-                  </>
-                )}
-              </Button>
+              {draft.apiKey && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  aria-label={t("settings.copyKeyAria")}
+                  onClick={handleCopy}
+                >
+                  {copied ? (
+                    <>
+                      <Check
+                        key="copied"
+                        className="h-3 w-3 text-accent-emerald animate-icon-morph"
+                      />
+                      <span className="text-accent-emerald">
+                        {t("common.copied")}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy key="copy" className="h-3 w-3" />
+                      {t("common.copy")}
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
           <input
             type={showKey ? "text" : "password"}
             value={draft.apiKey}
             onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-            placeholder="sk-… (optional for localhost Ollama)"
+            placeholder={
+              draft.hasApiKey && !draft.apiKey
+                ? t("settings.keyReplacePlaceholder")
+                : t("settings.apiKeyPlaceholder")
+            }
             className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 transition-colors"
           />
+          {draft.keychainDegraded && (
+            <div className="rounded-lg border border-accent-warm/35 bg-[var(--accent-warm-soft)] px-2.5 py-1.5 text-[11px] text-accent-warm flex items-start gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span>{t("settings.keychainDegraded")}</span>
+            </div>
+          )}
         </div>
 
-        {/* Default Model + Sync Models */}
+        {/* Default Model + Sync Models + U-13 Unit Note */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <label className="text-[12px] font-medium text-ink-primary">
-              Default Model
+              {t("settings.defaultModel")}
             </label>
             <Button
               variant="outline"
@@ -349,7 +458,9 @@ export function SettingsDrawer({
                   isSyncingModels && "animate-spin",
                 )}
               />
-              {isSyncingModels ? "Syncing…" : "Sync Models"}
+              {isSyncingModels
+                ? t("settings.syncing")
+                : t("settings.syncModels")}
             </Button>
           </div>
           <select
@@ -361,26 +472,29 @@ export function SettingsDrawer({
           >
             {!hasDraftDefaultInList && draft.defaultModel.trim() && (
               <option value={draft.defaultModel} className="bg-surface">
-                {draft.defaultModel} (custom)
+                {t("settings.customModelOption", { model: draft.defaultModel })}
               </option>
             )}
             {models.map((m) => (
               <option key={m.id} value={m.id} className="bg-surface">
-                {m.name} ({m.billingMultiplier.toFixed(1)}x)
+                {m.name} ({m.billingMultiplier.toFixed(1)}x
+                {m.isEstimated ? ` · ${t("settings.estimatedBadge")}` : ""})
               </option>
             ))}
           </select>
+          <p className="text-[11px] text-ink-muted">
+            {t("settings.priceUnitNote")}
+          </p>
         </div>
 
         {/* Global User Rules */}
         <div className="space-y-1.5">
           <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
             <Shield className="h-3.5 w-3.5 text-accent-emerald" />
-            Custom Instructions
+            {t("settings.customInstructions")}
           </label>
           <p className="text-[11.5px] text-ink-muted">
-            Applied automatically across every conversation above your active
-            preset.
+            {t("settings.customInstructionsDesc")}
           </p>
           <textarea
             rows={4}
@@ -388,7 +502,7 @@ export function SettingsDrawer({
             onChange={(e) =>
               setDraft({ ...draft, globalUserRules: e.target.value })
             }
-            placeholder="e.g. Keep answers concise, strongly typed, and explain trade-offs clearly…"
+            placeholder={t("settings.customInstructionsPlaceholder")}
             className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 resize-y transition-colors"
           />
         </div>
@@ -398,19 +512,21 @@ export function SettingsDrawer({
           <summary className="flex items-center justify-between px-3.5 py-2.5 cursor-pointer list-none text-[12px] font-medium text-ink-secondary hover:text-ink-primary select-none">
             <span className="inline-flex items-center gap-1.5">
               <ChevronRight className="h-3.5 w-3.5 transition-transform duration-[180ms] ease-spring group-open:rotate-90" />
-              Advanced
+              {t("settings.advanced")}
             </span>
             <span className="font-mono text-[11px] tabular-nums text-ink-muted">
-              Auto-retries: {draft.maxSelfHealRetries}
+              {t("settings.autoRetriesSummary", {
+                count: draft.maxSelfHealRetries,
+              })}
             </span>
           </summary>
           <div className="px-3.5 pb-3 pt-1 border-t border-hairline flex items-center justify-between gap-3">
             <div>
               <div className="text-[12px] text-ink-primary">
-                Automatic Retries
+                {t("settings.autoRetriesTitle")}
               </div>
               <div className="text-[11px] text-ink-muted">
-                Retry transient gateway interruptions up to N times
+                {t("settings.autoRetriesDesc")}
               </div>
             </div>
             <input
@@ -434,12 +550,12 @@ export function SettingsDrawer({
 
         {/* Footer Save */}
         <div className="pt-2 flex items-center justify-end gap-2 border-t border-hairline">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
+          <Button variant="ghost" onClick={requestClose}>
+            {t("common.cancel")}
           </Button>
           <Button variant="accent" onClick={handleSave} disabled={saving}>
             <Save className="h-3.5 w-3.5" />
-            {saving ? "Saving…" : "Save Changes"}
+            {saving ? t("common.saving") : t("settings.saveChanges")}
           </Button>
         </div>
       </div>
