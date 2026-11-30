@@ -191,3 +191,76 @@ test("[C-01] context drawer never fabricates a 200k window when budget is unavai
   assert.match(drawerSrc, /resolveBudgetWindowDisplay\s*\(/);
   assert.match(drawerSrc, /windowIsEstimated|budgetDisplay\.isEstimated/);
 });
+
+test("[C-05] context drawer summarizes per-level compaction savings and provides 1-click segment restore", async () => {
+  const { summarizeCompactionSegments } = await loadTsModule(
+    "src/features/context/contextLogic.ts",
+    "contextLogicC05.mjs",
+  );
+
+  const summary = summarizeCompactionSegments([
+    {
+      id: "seg-1",
+      conversationId: "c1",
+      level: "tool_output_trim",
+      startMessageId: "m1",
+      endMessageId: "m3",
+      messageCount: 3,
+      originalTokens: 40000,
+      compactedTokens: 2000,
+      savedTokens: 38000,
+      summaryText: "Cleared 3 old tool outputs",
+      restored: false,
+      createdAt: "2026-12-01T00:00:00Z",
+    },
+    {
+      id: "seg-2",
+      conversationId: "c1",
+      level: "segment_summary",
+      startMessageId: "m4",
+      endMessageId: "m20",
+      messageCount: 17,
+      originalTokens: 120000,
+      compactedTokens: 6000,
+      savedTokens: 114000,
+      summaryText: "Structured summary of architecture discussion",
+      restored: false,
+      createdAt: "2026-12-01T00:10:00Z",
+    },
+    {
+      id: "seg-3",
+      conversationId: "c1",
+      level: "deep_summary",
+      startMessageId: "m21",
+      endMessageId: "m30",
+      messageCount: 10,
+      originalTokens: 50000,
+      compactedTokens: 3000,
+      savedTokens: 47000,
+      summaryText: "Previously restored segment",
+      restored: true,
+      createdAt: "2026-12-01T00:20:00Z",
+    },
+  ]);
+
+  assert.equal(summary.activeSegmentsCount, 2);
+  assert.equal(summary.restoredSegmentsCount, 1);
+  assert.equal(summary.totalSavedTokens, 152000);
+  assert.equal(summary.savedByLevel.tool_output_trim, 38000);
+  assert.equal(summary.savedByLevel.segment_summary, 114000);
+  assert.equal(summary.savedByLevel.deep_summary, 0);
+
+  const drawerSrc = await readFile(
+    path.join(rootDir, "src/features/context/TokenBudgetDrawer.tsx"),
+    "utf8",
+  );
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  assert.match(drawerSrc, /summarizeCompactionSegments\s*\(/);
+  assert.match(drawerSrc, /onRestoreCompactedSegment/);
+  assert.match(drawerSrc, /budget\.compactionRestore/);
+  assert.match(actionsSrc, /ipc\.restoreCompactedSegment/);
+  assert.match(actionsSrc, /ipc\.listCompactionSegments/);
+});

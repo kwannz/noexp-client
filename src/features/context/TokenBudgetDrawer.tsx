@@ -1,43 +1,96 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
+  Check,
   Database,
   Eye,
   EyeOff,
   FileText,
   Layers,
   Loader2,
+  RotateCcw,
   Sparkles,
 } from "lucide-react";
-import type { MessageNode, TokenBudget } from "@/core/bindings";
+import type {
+  CompactionLevel,
+  CompactionSegment,
+  MessageNode,
+  TokenBudget,
+} from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { useStage4I18n } from "@/core/i18n/stage4Keys";
+import { useStage4I18n, type Stage4Key } from "@/core/i18n/stage4Keys";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 import { Badge, Button, Drawer } from "@/ui/primitives";
-import { resolveBudgetWindowDisplay } from "@/features/context/contextLogic";
+import {
+  resolveBudgetWindowDisplay,
+  summarizeCompactionSegments,
+} from "@/features/context/contextLogic";
 
 interface TokenBudgetDrawerProps {
   open: boolean;
   onClose: () => void;
+  conversationId?: string | null;
   budget: TokenBudget | null;
   rollingSummary: string | null;
   activePath: MessageNode[];
   onToggleMute: (messageId: string, muted: boolean) => void;
   onCompactHistory: () => Promise<void>;
+  onListCompactionSegments?: (
+    conversationId: string,
+  ) => Promise<CompactionSegment[]>;
+  onRestoreCompactedSegment?: (segmentId: string) => Promise<boolean>;
 }
+
+const COMPACTION_LEVEL_KEY: Record<CompactionLevel, Stage4Key> = {
+  tool_output_trim: "budget.compactionLevel.tool_output_trim",
+  segment_summary: "budget.compactionLevel.segment_summary",
+  deep_summary: "budget.compactionLevel.deep_summary",
+};
 
 export function TokenBudgetDrawer({
   open,
   onClose,
+  conversationId = null,
   budget,
   rollingSummary,
   activePath,
   onToggleMute,
   onCompactHistory,
+  onListCompactionSegments,
+  onRestoreCompactedSegment,
 }: TokenBudgetDrawerProps) {
   const { t } = useI18n();
   const { t4 } = useStage4I18n();
   const [compacting, setCompacting] = useState(false);
+  const [segments, setSegments] = useState<CompactionSegment[]>([]);
+  const [loadingSegments, setLoadingSegments] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  const refreshSegments = useCallback(async () => {
+    if (!conversationId || !onListCompactionSegments) {
+      setSegments([]);
+      return;
+    }
+    setLoadingSegments(true);
+    try {
+      const list = await onListCompactionSegments(conversationId);
+      setSegments(list);
+    } finally {
+      setLoadingSegments(false);
+    }
+  }, [conversationId, onListCompactionSegments]);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshSegments();
+  }, [open, conversationId, budget?.activeCompactionsCount, refreshSegments]);
+
+  const compactionBreakdown = useMemo(
+    () => summarizeCompactionSegments(segments),
+    [segments],
+  );
+  const compactedSavedTokens =
+    budget?.compactedSavedTokens ?? compactionBreakdown.totalSavedTokens;
 
   const budgetDisplay = resolveBudgetWindowDisplay(budget);
   const total = budgetDisplay.totalTokens;
@@ -94,8 +147,22 @@ export function TokenBudgetDrawer({
     setCompacting(true);
     try {
       await onCompactHistory();
+      await refreshSegments();
     } finally {
       setCompacting(false);
+    }
+  };
+
+  const handleRestoreSegment = async (segmentId: string) => {
+    if (!onRestoreCompactedSegment || restoringId) return;
+    setRestoringId(segmentId);
+    try {
+      const ok = await onRestoreCompactedSegment(segmentId);
+      if (ok) {
+        await refreshSegments();
+      }
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -207,6 +274,32 @@ export function TokenBudgetDrawer({
 
           <div className="pt-2 mt-2 border-t border-hairline space-y-1.5 text-[12px]">
             <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-accent-warm">
+                <Archive className="h-3.5 w-3.5" />
+                {t4("budget.compactionSavedTotal")}
+              </span>
+              <span className="font-mono font-medium tabular-nums text-accent-warm">
+                -{formatTokens(compactedSavedTokens)} tok
+              </span>
+            </div>
+            {(
+              ["tool_output_trim", "segment_summary", "deep_summary"] as const
+            ).map((level) => {
+              const saved = compactionBreakdown.savedByLevel[level];
+              if (saved <= 0) return null;
+              return (
+                <div
+                  key={level}
+                  className="flex items-center justify-between pl-5 text-[11px] text-ink-secondary"
+                >
+                  <span>{t4(COMPACTION_LEVEL_KEY[level])}</span>
+                  <span className="font-mono tabular-nums text-ink-primary">
+                    -{formatTokens(saved)} tok
+                  </span>
+                </div>
+              );
+            })}
+            <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-emerald">
                 <Sparkles className="h-3.5 w-3.5" />
                 {t("budget.savedByMuting")}
@@ -271,9 +364,91 @@ export function TokenBudgetDrawer({
         </div>
       )}
 
-      {/* Interactive Turn Context Exclusion Controls */}
+      {/* Compacted Segments List with 1-Click Restore (C-05) */}
       <div className="mt-5">
-        <div className="flex items-center justify-between mb-2.5">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
+            <Archive className="h-3.5 w-3.5 text-accent-warm" />
+            {t4("budget.compactionSegments", { count: segments.length })}
+          </div>
+          {loadingSegments && (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" />
+          )}
+        </div>
+
+        {segments.length === 0 ? (
+          <div className="rounded-xl bg-canvas border border-hairline px-3.5 py-3 text-[11.5px] text-ink-muted leading-relaxed">
+            {t4("budget.compactionEmpty")}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {segments.map((seg) => (
+              <div
+                key={seg.id}
+                className={cn(
+                  "rounded-xl border p-3 space-y-2 transition-colors",
+                  seg.restored
+                    ? "bg-canvas border-hairline opacity-70"
+                    : "bg-elevated/65 border-hairline",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    <Badge variant="warm" className="text-[10px]">
+                      {t4(COMPACTION_LEVEL_KEY[seg.level])}
+                    </Badge>
+                    <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
+                      {t4("budget.compactionMessages", {
+                        count: seg.messageCount,
+                      })}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] font-medium tabular-nums text-accent-emerald shrink-0">
+                    -{formatTokens(seg.savedTokens)} tok
+                  </span>
+                </div>
+
+                {seg.summaryText && (
+                  <p className="text-[11.5px] leading-relaxed text-ink-secondary line-clamp-3 whitespace-pre-wrap">
+                    {seg.summaryText}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end">
+                  {seg.restored ? (
+                    <Badge variant="emerald" className="text-[10px]">
+                      <Check className="h-3 w-3" />
+                      {t4("budget.compactionRestored")}
+                    </Badge>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={
+                        !onRestoreCompactedSegment || restoringId === seg.id
+                      }
+                      onClick={() => void handleRestoreSegment(seg.id)}
+                    >
+                      {restoringId === seg.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-3 w-3" />
+                      )}
+                      {restoringId === seg.id
+                        ? t4("budget.compactionRestoring")
+                        : t4("budget.compactionRestore")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Interactive Turn Context Exclusion Controls (separate from automatic compaction) */}
+      <div className="mt-5">
+        <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
             <Layers className="h-3.5 w-3.5 text-accent-warm" />
             {t("budget.activeTurns", { count: activePath.length })}
@@ -282,6 +457,9 @@ export function TokenBudgetDrawer({
             {t("budget.uncheckHint")}
           </span>
         </div>
+        <p className="mb-2.5 text-[11px] text-ink-muted">
+          {t4("budget.manualExclusionsHint")}
+        </p>
 
         {activePath.length === 0 ? (
           <div className="rounded-xl bg-canvas border border-hairline py-8 text-center text-[12px] text-ink-muted">

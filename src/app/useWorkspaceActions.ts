@@ -12,6 +12,7 @@ import type {
   BrowserAction,
   BrowserExecResult,
   BrowserSpaceState,
+  CompactionSegment,
   Conversation,
   ConversationTreeView,
   GlobalConfig,
@@ -330,6 +331,38 @@ export function useWorkspaceActions({
       showToast(extractErrorMessage(err), "error", { err });
     }
   };
+
+  const handleListCompactionSegments = useCallback(
+    async (conversationId: string): Promise<CompactionSegment[]> => {
+      try {
+        return await ipc.listCompactionSegments(conversationId);
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+        return [];
+      }
+    },
+    [showToast],
+  );
+
+  const handleRestoreCompactedSegment = useCallback(
+    async (segmentId: string): Promise<boolean> => {
+      const convId = activeConvIdRef.current;
+      if (!convId) return false;
+      try {
+        const view = await ipc.restoreCompactedSegment({
+          conversationId: convId,
+          segmentId,
+        });
+        setTreeView(view);
+        showToast("Compacted segment restored to context");
+        return true;
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+        return false;
+      }
+    },
+    [setTreeView, showToast],
+  );
 
   const handleDeleteConversation = async (id: string) => {
     const store = useSidebarStore.getState();
@@ -869,6 +902,8 @@ export function useWorkspaceActions({
     handleSelectPreset,
     handleClearPreset,
     handleCompactHistory,
+    handleListCompactionSegments,
+    handleRestoreCompactedSegment,
     handleDeleteConversation,
     handleRenameConversation,
     handleExportConversation,

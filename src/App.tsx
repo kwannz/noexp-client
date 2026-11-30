@@ -379,6 +379,8 @@ export function App() {
     handleSelectPreset,
     handleClearPreset,
     handleCompactHistory,
+    handleListCompactionSegments,
+    handleRestoreCompactedSegment,
     handleDeleteConversation,
     handleRenameConversation,
     handleExportConversation,
@@ -880,11 +882,14 @@ export function App() {
       <TokenBudgetDrawer
         open={budgetDrawerOpen}
         onClose={() => setBudgetDrawerOpen(false)}
+        conversationId={activeConvId}
         budget={treeView?.budget ?? null}
         rollingSummary={treeView?.conversation.rollingSummary ?? null}
         activePath={treeView?.activePath ?? []}
         onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
         onCompactHistory={handleCompactHistory}
+        onListCompactionSegments={handleListCompactionSegments}
+        onRestoreCompactedSegment={handleRestoreCompactedSegment}
       />
 
       {/* Remote SSH Terminal Drawer */}
