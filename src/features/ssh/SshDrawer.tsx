@@ -17,9 +17,9 @@ import {
   X,
 } from "lucide-react";
 import type { OffloadedRef, SshExecResult, SshProfile } from "@/core/bindings";
-import { isImeComposing, type KeyboardEventLike } from "@/lib/ime";
-import { cn } from "@/lib/utils";
-import { Badge, Button, Drawer, Switch } from "@/components/ui/primitives";
+import { isImeComposing, type KeyboardEventLike } from "@/ui/ime";
+import { cn } from "@/ui/utils";
+import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
 
 interface SshDrawerProps {
   open: boolean;

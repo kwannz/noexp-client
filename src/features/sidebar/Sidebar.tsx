@@ -20,9 +20,9 @@ import {
   formatRelativeTimeLocalized,
   translatePreset,
   useI18n,
-} from "@/lib/i18n";
-import { isImeComposing } from "@/lib/ime";
-import { cn } from "@/lib/utils";
+} from "@/core/i18n";
+import { isImeComposing } from "@/ui/ime";
+import { cn } from "@/ui/utils";
 
 interface SidebarProps {
   open: boolean;

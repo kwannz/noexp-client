@@ -22,8 +22,8 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
-import { extractLatestPreviewableArtifact } from "@/lib/markdown";
-import { extractErrorMessage } from "@/lib/utils";
+import { extractLatestPreviewableArtifact } from "@/core/markdown";
+import { extractErrorMessage } from "@/ui/utils";
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;

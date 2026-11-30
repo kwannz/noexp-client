@@ -9,10 +9,10 @@ const rootDir = path.resolve(".");
 
 async function readAllI18nSources() {
   const parts = await Promise.all([
-    readFile(path.join(rootDir, "src/lib/i18n/index.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/i18n/en.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/i18n/zh-CN.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/i18n/zh-TW.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/i18n/index.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/i18n/en.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/i18n/zh-CN.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/i18n/zh-TW.ts"), "utf8"),
   ]);
   return parts.join("\n");
 }
@@ -24,8 +24,8 @@ test.after(async () => {
 
 test("[T-01] default config does not fabricate $15 balance and UI removes fake balance/low-balance warning", async () => {
   const [settingsSrc, topNavSrc, transportSrc, i18nSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/components/SettingsDrawer.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/components/TopNav.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/features/settings/SettingsDrawer.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/app/TopNav.tsx"), "utf8"),
     readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
     readAllI18nSources(),
   ]);
@@ -82,7 +82,7 @@ test("[T-02] frontend transport does not seed any fake SSH host profiles", async
 
 test("[T-03] new SSH host form does not pre-fill fake host, username, label, or identity file", async () => {
   const sshSrc = await readFile(
-    path.join(rootDir, "src/components/SshDrawer.tsx"),
+    path.join(rootDir, "src/features/ssh/SshDrawer.tsx"),
     "utf8",
   );
 
@@ -111,7 +111,7 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
       emptyOutDir: false,
       ssr: true,
       rollupOptions: {
-        input: path.resolve("src/components/SshDrawer.tsx"),
+        input: path.resolve("src/features/ssh/SshDrawer.tsx"),
         output: { format: "es", entryFileNames: "SshDrawer.mjs" },
       },
     },
@@ -134,9 +134,9 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
 
 test("[T-04] browser panel removes user-facing Test HITL debug button and i18n keys", async () => {
   const [splitSrc, browserPaneSrc, i18nSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/app/SplitWorkspace.tsx"), "utf8"),
     readFile(
-      path.join(rootDir, "src/components/workspace/BrowserPane.tsx"),
+      path.join(rootDir, "src/features/browser/BrowserPane.tsx"),
       "utf8",
     ),
     readAllI18nSources(),
@@ -157,9 +157,9 @@ test("[T-04] browser panel removes user-facing Test HITL debug button and i18n k
 
 test("[T-05] browser panel removes hardcoded default URL and blocks running with empty URL", async () => {
   const [splitSrc, browserPaneSrc, transportSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/app/SplitWorkspace.tsx"), "utf8"),
     readFile(
-      path.join(rootDir, "src/components/workspace/BrowserPane.tsx"),
+      path.join(rootDir, "src/features/browser/BrowserPane.tsx"),
       "utf8",
     ),
     readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
@@ -181,7 +181,7 @@ test("[T-05] browser panel removes hardcoded default URL and blocks running with
       emptyOutDir: false,
       ssr: true,
       rollupOptions: {
-        input: path.resolve("src/components/SplitWorkspace.tsx"),
+        input: path.resolve("src/app/SplitWorkspace.tsx"),
         output: { format: "es", entryFileNames: "SplitWorkspace.mjs" },
       },
     },
@@ -216,7 +216,7 @@ test("[D-10] SSH command input blocks repeated/concurrent Enter executions until
       emptyOutDir: false,
       ssr: true,
       rollupOptions: {
-        input: path.resolve("src/components/SshDrawer.tsx"),
+        input: path.resolve("src/features/ssh/SshDrawer.tsx"),
         output: { format: "es", entryFileNames: "SshDrawerD10.mjs" },
       },
     },

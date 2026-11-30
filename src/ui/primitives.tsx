@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { useI18n } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
+import { useI18n } from "@/core/i18n";
+import { cn } from "@/ui/utils";
 
 // --- Button ---
 export interface ButtonProps

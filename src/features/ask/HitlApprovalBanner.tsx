@@ -1,7 +1,7 @@
 import { CheckCircle2, ShieldAlert, Terminal, XCircle } from "lucide-react";
 import type { ApprovalRequest, RiskCategory } from "@/core/bindings";
-import { cn } from "@/lib/utils";
-import { Badge, Button } from "@/components/ui/primitives";
+import { cn } from "@/ui/utils";
+import { Badge, Button } from "@/ui/primitives";
 
 const RISK_META: Record<
   RiskCategory,

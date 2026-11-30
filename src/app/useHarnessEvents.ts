@@ -11,7 +11,7 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { ipc } from "@/core/transport";
-import { extractLatestPreviewableArtifact } from "@/lib/markdown";
+import { extractLatestPreviewableArtifact } from "@/core/markdown";
 
 interface UseHarnessEventsParams {
   activeRunIdRef: MutableRefObject<string | null>;

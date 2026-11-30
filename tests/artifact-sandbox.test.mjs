@@ -32,7 +32,7 @@ test.after(async () => {
 });
 
 test("Artifact extraction & sandbox bridge injection preserve WebGL HTML and compile React TSX", async () => {
-  const markdown = await buildAndImport("src/lib/markdown.ts", "markdown.mjs");
+  const markdown = await buildAndImport("src/core/markdown.ts", "markdown.mjs");
   const md = [
     "Here is v1:",
     "```html",
@@ -295,16 +295,16 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
 
 test("[A-08] frontend removes duplicate model catalog and heuristic spec synthesis", async () => {
   const modelsSrc = fs.readFileSync(
-    path.join(rootDir, "src/lib/models.ts"),
+    path.join(rootDir, "src/core/models.ts"),
     "utf8",
   );
   assert.doesNotMatch(
     modelsSrc,
     /\bCURATED_MODELS\b|\bsynthesizeModelSpec\b|\bRawGatewayModelItem\b/,
-    "src/lib/models.ts must not duplicate the backend model catalog or synthesizeModelSpec heuristics",
+    "src/core/models.ts must not duplicate the backend model catalog or synthesizeModelSpec heuristics",
   );
 
-  const modelsMod = await buildAndImport("src/lib/models.ts", "models.mjs");
+  const modelsMod = await buildAndImport("src/core/models.ts", "models.mjs");
   const custom = modelsMod.createCustomModelSpec("my-custom-id", "My Model", "claude");
   assert.equal(custom.id, "my-custom-id");
   assert.equal(custom.name, "My Model");
@@ -314,7 +314,7 @@ test("[A-08] frontend removes duplicate model catalog and heuristic spec synthes
 
 test("LiveStudioPane builds noexp-preview-render postMessage payload for isolated sandbox host", async () => {
   const pane = await buildAndImport(
-    "src/components/workspace/LiveStudioPane.tsx",
+    "src/features/preview/LiveStudioPane.tsx",
     "LiveStudioPane.mjs",
   );
   assert.deepEqual(pane.createPreviewRenderMessage("<h1>Hi</h1>"), {

@@ -7,16 +7,16 @@ import type {
   BrowserSpaceState,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { ResolvedTheme } from "@/lib/theme";
-import { cn } from "@/lib/utils";
-import { Button, SegmentedControl, Tooltip } from "@/components/ui/primitives";
+import type { ResolvedTheme } from "@/core/theme";
+import { cn } from "@/ui/utils";
+import { Button, SegmentedControl, Tooltip } from "@/ui/primitives";
 import {
   BrowserPane,
   buildManualBrowserActions,
   normalizeBrowserUrlInput,
-} from "@/components/workspace/BrowserPane";
-import { HitlApprovalBanner } from "@/components/workspace/HitlApprovalBanner";
-import { LiveStudioPane } from "@/components/workspace/LiveStudioPane";
+} from "@/features/browser/BrowserPane";
+import { HitlApprovalBanner } from "@/features/ask/HitlApprovalBanner";
+import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 
 export {
   HitlApprovalBanner,

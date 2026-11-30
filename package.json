@@ -23,7 +23,8 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "sucrase": "^3.35.1",
-    "tailwind-merge": "^2.6.0"
+    "tailwind-merge": "^2.6.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.18",

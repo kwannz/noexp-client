@@ -22,9 +22,9 @@ import type {
   ModelSpec,
   ScenarioPreset,
 } from "@/core/bindings";
-import { isImeComposing } from "@/lib/ime";
-import { cn, estimateTokens, formatTokens, formatUsd } from "@/lib/utils";
-import { Badge, Tooltip } from "@/components/ui/primitives";
+import { isImeComposing } from "@/ui/ime";
+import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
+import { Badge, Tooltip } from "@/ui/primitives";
 
 interface ComposerProps {
   value: string;

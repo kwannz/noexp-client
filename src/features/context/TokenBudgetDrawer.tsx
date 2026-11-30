@@ -10,8 +10,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { MessageNode, TokenBudget } from "@/core/bindings";
-import { cn, estimateTokens, formatTokens } from "@/lib/utils";
-import { Badge, Button, Drawer } from "@/components/ui/primitives";
+import { cn, estimateTokens, formatTokens } from "@/ui/utils";
+import { Badge, Button, Drawer } from "@/ui/primitives";
 
 interface TokenBudgetDrawerProps {
   open: boolean;

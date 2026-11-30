@@ -47,6 +47,7 @@ export const CRATE_INTERNAL_ALLOWLIST = {
 
 export const CRATE_CAPABILITY_RULES = [
   { capability: "database", crates: ["rusqlite", "sqlx", "diesel"], allowedIn: ["store"] },
+  { capability: "keychain", crates: ["keyring"], allowedIn: ["store"] },
   { capability: "network", crates: ["reqwest", "hyper", "axum", "tonic"], allowedIn: ["net", "server"] },
   { capability: "tauri-shell", crates: ["tauri"], allowedIn: ["desktop"] },
 ];
@@ -347,7 +348,7 @@ function parseCargoDependencies(tomlText) {
 }
 
 /**
- * 3. Frontend `features/` cross-import check (Rule 4, reserved until `src/features/` exists).
+ * 3. Frontend `features/` cross-import check (Rule 4) — enforced from Stage 3A.
  */
 export async function checkFrontendFeatureIsolation(rootDir) {
   const featuresDir = path.join(rootDir, "src", "features");
@@ -390,7 +391,7 @@ export async function checkFrontendFeatureIsolation(rootDir) {
     }
   }
 
-  return { status: "active", severity: "warn", findings };
+  return { status: "active", severity: "error", findings };
 }
 
 function resolveImportedFeature(fromFile, specifier, featuresDir) {
@@ -560,7 +561,14 @@ export async function checkUiInternalTerms(rootDir) {
   const findings = [];
   const uiFiles = [];
 
-  for (const sub of ["src/components", "src/features", "src/app", "src/lib/i18n"]) {
+  for (const sub of [
+    "src/components",
+    "src/features",
+    "src/app",
+    "src/ui",
+    "src/core/i18n",
+    "src/lib/i18n",
+  ]) {
     uiFiles.push(...(await walkFiles(path.join(rootDir, sub))));
   }
   for (const single of ["src/App.tsx", "src/lib/i18n.ts", "index.html"]) {
@@ -583,7 +591,9 @@ export async function checkUiInternalTerms(rootDir) {
     if (![".ts", ".tsx", ".html"].includes(ext)) continue;
     const relPath = rel(rootDir, file);
     const isI18nDict =
-      relPath === "src/lib/i18n.ts" || relPath.startsWith("src/lib/i18n/");
+      relPath === "src/lib/i18n.ts" ||
+      relPath.startsWith("src/lib/i18n/") ||
+      relPath.startsWith("src/core/i18n/");
     const lines = (await readFile(file, "utf8")).split("\n");
 
     for (let i = 0; i < lines.length; i += 1) {
@@ -683,7 +693,7 @@ function printReport(report) {
     "crate-deps": "3. Crate dependency allowlist & capability isolation (Rules 1 & 2) [ENFORCED]",
     "core-layers": "4. Core internal downward-only module direction (Rule 3) [ENFORCED]",
     "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts (Rule 5 / A-04) [ENFORCED]",
-    "feature-isolation": "6. Frontend features/ cross-imports (Rule 4)",
+    "feature-isolation": "6. Frontend features/ cross-imports (Rule 4) [ENFORCED]",
     "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18)",
     "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
   };

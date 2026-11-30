@@ -7,9 +7,9 @@ import {
   extractArtifactTitle,
   extractPreviewableArtifacts,
   isPreviewableLanguage,
-} from "@/lib/markdown";
-import { copyToClipboard } from "@/lib/utils";
-import { Button, Tooltip } from "@/components/ui/primitives";
+} from "@/core/markdown";
+import { copyToClipboard } from "@/ui/utils";
+import { Button, Tooltip } from "@/ui/primitives";
 
 function CodeBlockView({
   language,

@@ -19,26 +19,26 @@ import type {
   SshProfile,
   TokenBudget,
 } from "@/core/bindings";
-import type { ResolvedTheme } from "@/lib/theme";
+import type { ResolvedTheme } from "@/core/theme";
 import {
   LOCALE_OPTIONS,
   translateModelTag,
   translateSshStatus,
   useI18n,
-} from "@/lib/i18n";
-import { extractGatewayHost } from "@/lib/models";
+} from "@/core/i18n";
+import { extractGatewayHost } from "@/core/models";
 import {
   cn,
   formatContextWindow,
   formatMultiplier,
   formatTokens,
-} from "@/lib/utils";
+} from "@/ui/utils";
 import {
   Badge,
   Button,
   SegmentedControl,
   Tooltip,
-} from "@/components/ui/primitives";
+} from "@/ui/primitives";
 
 interface TopNavProps {
   sidebarOpen: boolean;

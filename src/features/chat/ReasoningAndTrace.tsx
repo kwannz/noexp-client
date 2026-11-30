@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Brain, ChevronDown } from "lucide-react";
 import type { HarnessPhase } from "@/core/bindings";
-import { cn, estimateTokens, formatTokens } from "@/lib/utils";
+import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 
 export function LiveAgentTrace({
   phase,

@@ -17,25 +17,26 @@ import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import {
   extractLatestPreviewableArtifact,
   extractPreviewableArtifacts,
-} from "@/lib/markdown";
-import { useTheme } from "@/lib/theme";
-import { cn, extractErrorMessage } from "@/lib/utils";
+} from "@/core/markdown";
+import { useTheme } from "@/core/theme";
+import { cn, extractErrorMessage } from "@/ui/utils";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useHarnessEvents } from "@/app/useHarnessEvents";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
-import { TopNav } from "@/components/TopNav";
-import { Sidebar } from "@/components/Sidebar";
-import { ModelCommandPalette } from "@/components/ModelCommandPalette";
-import { ChatStream } from "@/components/ChatStream";
-import { Composer } from "@/components/Composer";
-import { TokenBudgetDrawer } from "@/components/TokenBudgetDrawer";
-import { SettingsDrawer } from "@/components/SettingsDrawer";
-import { SshDrawer } from "@/components/SshDrawer";
+import { TopNav } from "@/app/TopNav";
+import { Sidebar } from "@/features/sidebar/Sidebar";
+import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
+import { ChatStream } from "@/features/chat/ChatStream";
+import { Composer } from "@/features/chat/Composer";
+import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
+import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
+import { SshDrawer } from "@/features/ssh/SshDrawer";
+import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
-} from "@/components/SplitWorkspace";
+} from "@/app/SplitWorkspace";
 
 interface ToastMessage {
   id: number;
@@ -873,6 +874,8 @@ export function App() {
         onTestConnection={handleTestConnection}
         isSyncingModels={isSyncingModels}
       />
+
+      <DiagnosticsDrawer />
 
       {/* Non-Disruptive Top-Right Toast Pill */}
       {toast && (

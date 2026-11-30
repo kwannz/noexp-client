@@ -19,16 +19,16 @@ import {
   Wifi,
 } from "lucide-react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
-import type { ThemePreference } from "@/lib/theme";
+import type { ThemePreference } from "@/core/theme";
 import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
-import { extractGatewayHost } from "@/lib/models";
-import { cn, copyToClipboard } from "@/lib/utils";
+import { extractGatewayHost } from "@/core/models";
+import { cn, copyToClipboard } from "@/ui/utils";
 import {
   Badge,
   Button,
   Drawer,
   SegmentedControl,
-} from "@/components/ui/primitives";
+} from "@/ui/primitives";
 
 interface SettingsDrawerProps {
   open: boolean;

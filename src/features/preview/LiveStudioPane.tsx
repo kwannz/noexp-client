@@ -15,15 +15,15 @@ import {
 } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { getPreviewSandboxUrl } from "@/core/transport";
-import type { ResolvedTheme } from "@/lib/theme";
-import { buildArtifactSrcDoc } from "@/lib/markdown";
-import { cn, copyToClipboard } from "@/lib/utils";
+import type { ResolvedTheme } from "@/core/theme";
+import { buildArtifactSrcDoc } from "@/core/markdown";
+import { cn, copyToClipboard } from "@/ui/utils";
 import {
   Badge,
   Button,
   SegmentedControl,
   Tooltip,
-} from "@/components/ui/primitives";
+} from "@/ui/primitives";
 
 export function createPreviewRenderMessage(html: string) {
   return { type: "noexp-preview-render" as const, html };

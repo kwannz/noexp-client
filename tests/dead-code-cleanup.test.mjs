@@ -42,8 +42,8 @@ test("[A-06] dead Tauri commands check_browser_health and rag_fuse_and_select ar
 
 test("[A-06] dead frontend exports in i18n and utils are removed", async () => {
   const [i18nIndex, utilsTs] = await Promise.all([
-    readFile(path.join(rootDir, "src/lib/i18n/index.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/utils.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/i18n/index.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/ui/utils.ts"), "utf8"),
   ]);
 
   assert.doesNotMatch(

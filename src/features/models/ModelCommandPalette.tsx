@@ -11,15 +11,15 @@ import {
   X,
 } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
-import { isImeComposing } from "@/lib/ime";
-import { createCustomModelSpec, extractGatewayHost } from "@/lib/models";
+import { isImeComposing } from "@/ui/ime";
+import { createCustomModelSpec, extractGatewayHost } from "@/core/models";
 import {
   cn,
   copyToClipboard,
   formatContextWindow,
   formatMultiplier,
-} from "@/lib/utils";
-import { Badge, Button, Dialog } from "@/components/ui/primitives";
+} from "@/ui/utils";
+import { Badge, Button, Dialog } from "@/ui/primitives";
 
 type FilterChip =
   | "All"

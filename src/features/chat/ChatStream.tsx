@@ -22,14 +22,14 @@ import type {
   ScenarioPreset,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
-import { cn, copyToClipboard, formatTokens, formatUsd } from "@/lib/utils";
-import { Badge, Button, Tooltip } from "@/components/ui/primitives";
-import { MarkdownMessage } from "@/components/chat/MarkdownMessage";
+import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
+import { Badge, Button, Tooltip } from "@/ui/primitives";
+import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
 import {
   LiveAgentTrace,
   ReasoningCard,
-} from "@/components/chat/ReasoningAndTrace";
-import { RetryModelPopover } from "@/components/chat/RetryModelPopover";
+} from "@/features/chat/ReasoningAndTrace";
+import { RetryModelPopover } from "@/features/chat/RetryModelPopover";
 
 interface ChatStreamProps {
   conversationId: string | null;

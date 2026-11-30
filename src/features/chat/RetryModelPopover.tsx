@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
-import { isImeComposing } from "@/lib/ime";
-import { cn, formatMultiplier } from "@/lib/utils";
-import { Tooltip } from "@/components/ui/primitives";
+import { isImeComposing } from "@/ui/ime";
+import { cn, formatMultiplier } from "@/ui/utils";
+import { Tooltip } from "@/ui/primitives";
 
 export function RetryModelPopover({
   models,

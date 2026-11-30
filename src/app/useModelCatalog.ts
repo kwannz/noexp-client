@@ -22,8 +22,8 @@ import {
   saveModelPreferences,
   sortModelsForPicker,
   type ModelPreferences,
-} from "@/lib/models";
-import { extractErrorMessage } from "@/lib/utils";
+} from "@/core/models";
+import { extractErrorMessage } from "@/ui/utils";
 
 interface UseModelCatalogParams {
   config: GlobalConfig | null;

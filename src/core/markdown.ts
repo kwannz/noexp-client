@@ -1,6 +1,6 @@
 import { transform } from "sucrase";
 import type { ArtifactPreview } from "@/core/artifacts";
-import type { ResolvedTheme } from "@/lib/theme";
+import type { ResolvedTheme } from "@/core/theme";
 
 const PREVIEWABLE_LANGS = new Set([
   "html",

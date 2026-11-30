@@ -41,7 +41,9 @@ test("pnpm check CLI enforces Stage 2 gates and passes cleanly on current reposi
   assert.equal(report.checks["handwritten-ipc-types"].status, "active");
   assert.equal(report.checks["handwritten-ipc-types"].severity, "error");
   assert.equal(report.checks["handwritten-ipc-types"].findings.length, 0, "legacy src/types/ipc.ts must not exist");
-  assert.equal(report.checks["feature-isolation"].status, "reserved");
+  assert.equal(report.checks["feature-isolation"].status, "active");
+  assert.equal(report.checks["feature-isolation"].severity, "error");
+  assert.equal(report.checks["feature-isolation"].findings.length, 0, "src/features/ must have zero sibling cross-imports");
   assert.ok(
     report.checks["swallow-or-placeholder"].findings.length > 0,
     "should continue tracking Stage 3 error-swallowing warnings"
@@ -58,6 +60,7 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
   const tmpProc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-proc-"));
   const tmpCoreLayer = await mkdtemp(path.join(os.tmpdir(), "noexp-check-layer-"));
   const tmpIpc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-ipc-"));
+  const tmpFeature = await mkdtemp(path.join(os.tmpdir(), "noexp-check-feature-"));
   const tmpWarnOnly = await mkdtemp(path.join(os.tmpdir(), "noexp-check-warn-"));
   try {
     // 1. Oversized file must fail by default
@@ -115,6 +118,19 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
       "hand-written src/types/ipc.ts must exit 1 without --strict"
     );
 
+    // 4c. Frontend sibling feature cross-import must fail by default (Rule 4)
+    await mkdir(path.join(tmpFeature, "src", "features", "chat"), { recursive: true });
+    await mkdir(path.join(tmpFeature, "src", "features", "sidebar"), { recursive: true });
+    await writeFile(
+      path.join(tmpFeature, "src", "features", "chat", "bad.ts"),
+      `import { Sidebar } from "@/features/sidebar/Sidebar";\nexport const x = Sidebar;\n`
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmpFeature }),
+      (err) => err.code === 1,
+      "sibling feature cross-import must exit 1 without --strict"
+    );
+
     // 5. Stage 3 warning-only violation exits 0 by default, exits 1 under --strict
     await mkdir(path.join(tmpWarnOnly, "crates", "app", "src"), { recursive: true });
     await writeFile(
@@ -139,6 +155,7 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
     await rm(tmpProc, { recursive: true, force: true });
     await rm(tmpCoreLayer, { recursive: true, force: true });
     await rm(tmpIpc, { recursive: true, force: true });
+    await rm(tmpFeature, { recursive: true, force: true });
     await rm(tmpWarnOnly, { recursive: true, force: true });
   }
 });
@@ -250,6 +267,7 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
 
     const featureIso = await checkFrontendFeatureIsolation(tmp);
     assert.equal(featureIso.status, "active");
+    assert.equal(featureIso.severity, "error");
     assert.equal(featureIso.findings.length, 2);
 
     const swallow = await checkErrorSwallowingAndPlaceholders(tmp);
@@ -268,10 +286,10 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     const full = await runAllChecks(tmp);
     assert.equal(
       full.totalErrors,
-      9,
-      "3 oversized files + 1 prod mock + 3 crate-deps + 1 core-layers + 1 handwritten-ipc-types = 9 blocking errors"
+      11,
+      "3 oversized files + 1 prod mock + 3 crate-deps + 1 core-layers + 1 handwritten-ipc-types + 2 feature-isolation = 11 blocking errors"
     );
-    assert.ok(full.totalWarnings >= 10);
+    assert.ok(full.totalWarnings >= 8);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

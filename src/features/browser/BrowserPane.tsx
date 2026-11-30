@@ -15,14 +15,14 @@ import type {
   BrowserExecResult,
   BrowserSpaceState,
 } from "@/core/bindings";
-import { isImeComposing } from "@/lib/ime";
-import { cn } from "@/lib/utils";
+import { isImeComposing } from "@/ui/ime";
+import { cn } from "@/ui/utils";
 import {
   Badge,
   Button,
   SegmentedControl,
   Switch,
-} from "@/components/ui/primitives";
+} from "@/ui/primitives";
 
 export function normalizeBrowserUrlInput(url?: string | null): string {
   const trimmed = url?.trim() ?? "";
