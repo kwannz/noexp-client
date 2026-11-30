@@ -917,3 +917,29 @@ test("[R-11] exclusive Stage 3B files have zero error-swallowing or forbidden UI
   assert.deepEqual(Object.keys(CHAT_MODELS_I18N["zh-CN"]).sort(), enKeys);
   assert.deepEqual(Object.keys(CHAT_MODELS_I18N["zh-TW"]).sort(), enKeys);
 });
+
+test("[D-05] handleDeleteConversation avoids React reducer side-effects and uses live refs in delayed callbacks", async () => {
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  const delBlock = actionsSrc.match(
+    /const handleDeleteConversation = async[\s\S]*?\n  \};/,
+  );
+  assert.ok(delBlock, "handleDeleteConversation must exist");
+  const body = delBlock[0];
+
+  // Must not extract state via synchronous side-effect inside setConversations updater
+  assert.doesNotMatch(
+    body,
+    /remainingSnapshot\s*=\s*prev\.filter/,
+    "Must not rely on synchronous side-effect inside setConversations reducer (React 18 batching race)",
+  );
+  // Delayed callbacks must read live refs instead of stale T=0 closure variables
+  assert.match(body, /searchQueryRef\.current/);
+  assert.match(body, /activeConvIdRef\.current\s*===\s*null/);
+  assert.match(body, /useChatStore\.getState\(\)\.currentDraft\.trim\(\)/);
+  assert.match(body, /handleNewChatRef\.current\(/);
+  assert.doesNotMatch(body, /queryAtDelete/);
+  assert.doesNotMatch(actionsSrc, /The Live Studio artifact/);
+});

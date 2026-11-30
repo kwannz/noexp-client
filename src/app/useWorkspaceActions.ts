@@ -137,6 +137,10 @@ export function useWorkspaceActions({
   showToast,
 }: UseWorkspaceActionsParams) {
   const sendingRef = useRef(false);
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+  const activeConvIdRef = useRef(activeConvId);
+  activeConvIdRef.current = activeConvId;
 
   useEffect(() => {
     useChatStore.getState().setGatewayConfigured(isGatewayConfigured(config));
@@ -243,6 +247,8 @@ export function useWorkspaceActions({
       treeView,
     ],
   );
+  const handleNewChatRef = useRef(handleNewChat);
+  handleNewChatRef.current = handleNewChat;
 
   const handleAllocateSpace = useCallback(async () => {
     try {
@@ -326,46 +332,42 @@ export function useWorkspaceActions({
       store.titleHints[id] ??
       (treeView?.conversation.id === id ? treeView.conversation.title : null) ??
       "Conversation";
-    const wasActive = activeConvId === id;
-    const queryAtDelete = searchQuery;
+    const wasActive = activeConvIdRef.current === id;
+    const currentQuery = searchQueryRef.current;
 
-    // Optimistically hide deleted conversation during the undo window
-    let remainingSnapshot: Conversation[] = [];
-    setConversations((prev) => {
-      remainingSnapshot = prev.filter((c) => c.id !== id);
-      return remainingSnapshot;
-    });
+    // Fetch deterministic remaining list directly (never rely on side-effects
+    // inside a React setState reducer, which can be deferred under React 18 batching).
+    try {
+      const remainingInCurrentView = (
+        await ipc.listConversations(currentQuery.trim() || null)
+      ).filter((c) => c.id !== id);
+      setConversations(remainingInCurrentView);
 
-    if (wasActive) {
-      if (remainingSnapshot.length > 0) {
-        await loadConversationTree(remainingSnapshot[0].id);
-      } else if (queryAtDelete.trim()) {
-        try {
-          const all = (await ipc.listConversations(null)).filter(
-            (c) => c.id !== id,
-          );
-          const action = resolvePostDeleteAction({
-            deletedId: id,
-            activeConvId,
-            searchQuery: queryAtDelete,
-            remainingInCurrentView: [],
-            remainingUnfiltered: all,
-          });
-          if (action.type === "select") {
-            await loadConversationTree(action.conversationId);
-          } else {
-            setActiveConvId(null);
-            setTreeView(null);
-            setArtifact(null);
-          }
-        } catch (err) {
-          showToast(extractErrorMessage(err), "error");
+      if (wasActive) {
+        const remainingUnfiltered =
+          remainingInCurrentView.length === 0 && currentQuery.trim()
+            ? (await ipc.listConversations(null)).filter((c) => c.id !== id)
+            : undefined;
+        const action = resolvePostDeleteAction({
+          deletedId: id,
+          activeConvId: activeConvIdRef.current,
+          searchQuery: currentQuery,
+          remainingInCurrentView,
+          remainingUnfiltered,
+        });
+        if (action.type === "select") {
+          await loadConversationTree(action.conversationId);
+        } else {
+          // For both clear-active and pending create-new, hold empty view during
+          // the undo window so clicking Undo leaves no orphan conversation.
+          setActiveConvId(null);
+          setTreeView(null);
+          setArtifact(null);
         }
-      } else {
-        setActiveConvId(null);
-        setTreeView(null);
-        setArtifact(null);
       }
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+      return;
     }
 
     store.stageDelete({
@@ -373,7 +375,7 @@ export function useWorkspaceActions({
       title,
       wasActive,
       onRestore: async () => {
-        await refreshConversations(queryAtDelete);
+        await refreshConversations(searchQueryRef.current);
         if (wasActive) {
           await loadConversationTree(id);
         }
@@ -382,26 +384,31 @@ export function useWorkspaceActions({
       onCommit: async () => {
         try {
           await ipc.deleteConversation(id);
-          const remaining = await refreshConversations(queryAtDelete);
-          if (wasActive) {
+          const liveQuery = searchQueryRef.current;
+          const remaining = await refreshConversations(liveQuery);
+          if (
+            wasActive &&
+            activeConvIdRef.current === null &&
+            !useChatStore.getState().currentDraft.trim()
+          ) {
             const remainingUnfiltered =
-              remaining.length === 0 && queryAtDelete.trim()
+              remaining.length === 0 && liveQuery.trim()
                 ? await ipc.listConversations(null)
                 : undefined;
             const action = resolvePostDeleteAction({
               deletedId: id,
               activeConvId: id,
-              searchQuery: queryAtDelete,
+              searchQuery: liveQuery,
               remainingInCurrentView: remaining,
               remainingUnfiltered,
             });
             if (action.type === "create-new") {
-              await handleNewChat(null);
+              await handleNewChatRef.current(null);
             }
           }
         } catch (err) {
           showToast(extractErrorMessage(err), "error");
-          await refreshConversations(queryAtDelete);
+          await refreshConversations(searchQueryRef.current);
         }
       },
     });
@@ -463,7 +470,7 @@ export function useWorkspaceActions({
 
   const handleAskFixError = (errorSummary: string) => {
     setPrompt(
-      `The Live Studio artifact threw this runtime error:\n\`\`\`\n${errorSummary}\n\`\`\`\nPlease fix it and return the updated complete artifact.`,
+      `The Preview artifact threw this runtime error:\n\`\`\`\n${errorSummary}\n\`\`\`\nPlease fix it and return the updated complete artifact.`,
     );
     focusComposer();
   };
