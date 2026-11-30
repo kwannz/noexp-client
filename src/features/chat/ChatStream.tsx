@@ -10,7 +10,6 @@ import {
   Eye,
   EyeOff,
   GitBranch,
-  Globe,
   KeyRound,
   Layers,
   Sparkles,
@@ -471,25 +470,15 @@ export function ChatStream({
                       />
                     )}
 
-                    {(msg.reasoning !== null || isStreamingThis) &&
-                      (msg.reasoning || (isStreamingThis && !msg.content)) && (
-                        <ReasoningCard
-                          reasoning={msg.reasoning ?? ""}
-                          durationMs={msg.reasoningDurationMs}
-                          isStreaming={isStreamingThis && !msg.content}
-                        />
-                      )}
+                    {Boolean(msg.reasoning) && (
+                      <ReasoningCard
+                        reasoning={msg.reasoning ?? ""}
+                        durationMs={msg.reasoningDurationMs}
+                        isStreaming={isStreamingThis && !msg.content}
+                      />
+                    )}
 
-                    {!msg.content && isStreamingThis ? (
-                      <div className="flex items-center gap-2 py-2 text-[13px] text-ink-secondary">
-                        <Globe className="h-3.5 w-3.5 text-accent-warm animate-pulse" />
-                        <span>
-                          {harnessPhase === "self_healing"
-                            ? "Retrying automatically…"
-                            : "Connecting to gateway…"}
-                        </span>
-                      </div>
-                    ) : !msg.content ? (
+                    {!msg.content && isStreamingThis ? null : !msg.content ? (
                       <div className="py-1.5 text-[12.5px] text-ink-muted italic">
                         No response received — click Retry to switch models or try again.
                       </div>

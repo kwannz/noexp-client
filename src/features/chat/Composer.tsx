@@ -25,6 +25,7 @@ import type {
   ScenarioPreset,
 } from "@/core/bindings";
 import { isImeComposing } from "@/ui/ime";
+import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { useChatStore } from "@/features/chat/store";
@@ -65,18 +66,6 @@ interface ComposerProps {
   onSend: () => void;
   onCancel: () => void;
 }
-
-const PHASE_LABELS: Record<HarnessPhase, string> = {
-  idle: "Ready",
-  compiling_prompt: "Preparing context",
-  streaming: "Responding",
-  executing_tool: "Running tool",
-  awaiting_approval: "Needs your approval",
-  self_healing: "Retrying",
-  completed: "Completed",
-  cancelled: "Stopped",
-  failed: "Failed",
-};
 
 interface MentionItem {
   id: string;
@@ -396,8 +385,8 @@ export function Composer({
     }
   };
 
-  const showPhaseChip =
-    harnessPhase !== "idle" && harnessPhase !== "completed";
+  const showPhaseChip = shouldShowComposerPhaseChip(harnessPhase, isStreaming);
+  const phaseLabel = getRunPhaseLabel(harnessPhase);
 
   const formattedVoiceTime = `${String(Math.floor(voiceSecs / 60)).padStart(2, "0")}:${String(voiceSecs % 60).padStart(2, "0")}`;
 
@@ -561,7 +550,7 @@ export function Composer({
                 )}
               />
               <span className="font-medium text-ink-primary">
-                {PHASE_LABELS[harnessPhase]}
+                {phaseLabel}
               </span>
               {phaseDetail && (
                 <span className="text-ink-muted truncate max-w-[340px]">

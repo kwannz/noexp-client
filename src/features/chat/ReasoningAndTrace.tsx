@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Brain, ChevronDown } from "lucide-react";
 import type { HarnessPhase } from "@/core/bindings";
+import { getRunPhaseLabel } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 
 export function LiveAgentTrace({
@@ -30,18 +31,10 @@ export function LiveAgentTrace({
   const secs = Math.max(0.2, elapsedMs / 1000);
   const tokPerSec = Math.round(estTok / secs);
 
-  const label =
-    phase === "compiling_prompt"
-      ? "Compiling context"
-      : phase === "executing_tool"
-        ? "Running browser tool"
-        : phase === "self_healing"
-          ? "Retrying gateway automatically"
-          : phase === "awaiting_approval"
-            ? "Paused for approval"
-            : contentLength > 0
-              ? "Streaming live response"
-              : "Reasoning";
+  const label = getRunPhaseLabel(phase, {
+    hasContent: contentLength > 0,
+    hasReasoning: reasoningLength > 0,
+  });
 
   return (
     <div className="mb-2.5 inline-flex items-center gap-2 rounded-full bg-surface border border-hairline px-3 py-1 text-[11.5px] shadow-sm animate-surface-enter">

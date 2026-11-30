@@ -806,3 +806,59 @@ test("[D-13] attachments enforce per-file/total/count limits and surface read er
   assert.match(composerSrc, /processAttachmentFiles/);
   assert.match(composerSrc, /attachmentError/);
 });
+
+test("[U-05] streaming phase labels come from single src/ui/phase.ts source without contradictory duplicate banners", async () => {
+  const { getRunPhaseLabel, shouldShowComposerPhaseChip } = await loadTsModule(
+    "src/ui/phase.ts",
+    "phase.mjs",
+  );
+
+  // Consistent user-facing labels (no internal jargon)
+  assert.equal(getRunPhaseLabel("compiling_prompt"), "Preparing context");
+  assert.equal(getRunPhaseLabel("executing_tool"), "Running tool");
+  assert.equal(getRunPhaseLabel("self_healing"), "Retrying connection");
+  assert.equal(getRunPhaseLabel("awaiting_approval"), "Waiting for confirmation");
+  assert.equal(
+    getRunPhaseLabel("streaming", { hasContent: false, hasReasoning: true }),
+    "Thinking",
+  );
+  assert.equal(
+    getRunPhaseLabel("streaming", { hasContent: true, hasReasoning: true }),
+    "Generating response",
+  );
+  assert.equal(
+    getRunPhaseLabel("streaming", { hasContent: false, hasReasoning: false }),
+    "Waiting for response",
+  );
+
+  // Composer chip must NOT duplicate active streaming status already shown by LiveAgentTrace
+  assert.equal(shouldShowComposerPhaseChip("compiling_prompt", true), false);
+  assert.equal(shouldShowComposerPhaseChip("streaming", true), false);
+  assert.equal(shouldShowComposerPhaseChip("executing_tool", true), false);
+  assert.equal(shouldShowComposerPhaseChip("self_healing", true), false);
+  // Action-required & terminal states still show cleanly
+  assert.equal(shouldShowComposerPhaseChip("awaiting_approval", true), true);
+  assert.equal(shouldShowComposerPhaseChip("cancelled", false), true);
+  assert.equal(shouldShowComposerPhaseChip("failed", false), true);
+  assert.equal(shouldShowComposerPhaseChip("idle", false), false);
+  assert.equal(shouldShowComposerPhaseChip("completed", false), false);
+
+  const composerSrc = await readFile(
+    path.join(rootDir, "src/features/chat/Composer.tsx"),
+    "utf8",
+  );
+  const traceSrc = await readFile(
+    path.join(rootDir, "src/features/chat/ReasoningAndTrace.tsx"),
+    "utf8",
+  );
+  const streamSrc = await readFile(
+    path.join(rootDir, "src/features/chat/ChatStream.tsx"),
+    "utf8",
+  );
+
+  assert.match(composerSrc, /from\s+"@\/ui\/phase"/);
+  assert.doesNotMatch(composerSrc, /const PHASE_LABELS\b/);
+  assert.match(traceSrc, /from\s+"@\/ui\/phase"/);
+  assert.doesNotMatch(streamSrc, /Connecting to gateway…/);
+  assert.doesNotMatch(streamSrc, /Retrying automatically…/);
+});
