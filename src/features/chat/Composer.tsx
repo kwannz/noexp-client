@@ -27,6 +27,12 @@ import { isImeComposing } from "@/ui/ime";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { useChatStore } from "@/features/chat/store";
+import {
+  createVoiceMergeState,
+  mergeVoiceRecognitionResults,
+  type SpeechResultItemLike,
+  type VoiceMergeState,
+} from "@/features/chat/voiceMerge";
 
 interface ComposerProps {
   value: string;
@@ -99,7 +105,7 @@ interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((ev: { results: ArrayLike<SpeechResultItemLike> }) => void) | null;
   onerror: (() => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -163,7 +169,9 @@ export function Composer({
   const [isListening, setIsListening] = useState(false);
   const [voiceSecs, setVoiceSecs] = useState(0);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const voiceBaseValueRef = useRef("");
+  const latestValueRef = useRef(value);
+  latestValueRef.current = value;
+  const voiceMergeRef = useRef<VoiceMergeState>(createVoiceMergeState());
 
   useEffect(() => {
     const el = resolvedRef.current;
@@ -298,16 +306,25 @@ export function Composer({
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = navigator.language || "en-US";
-    voiceBaseValueRef.current = value.trim() ? `${value.trim()} ` : "";
+    voiceMergeRef.current = createVoiceMergeState();
     rec.onresult = (ev) => {
-      let transcript = "";
-      for (let i = 0; i < ev.results.length; i++) {
-        transcript += ev.results[i][0]?.transcript ?? "";
-      }
-      onChange(`${voiceBaseValueRef.current}${transcript}`);
+      const { nextValue, nextState } = mergeVoiceRecognitionResults(
+        latestValueRef.current,
+        ev.results,
+        voiceMergeRef.current,
+      );
+      voiceMergeRef.current = nextState;
+      latestValueRef.current = nextValue;
+      onChange(nextValue);
     };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
+    rec.onerror = () => {
+      voiceMergeRef.current = createVoiceMergeState();
+      setIsListening(false);
+    };
+    rec.onend = () => {
+      voiceMergeRef.current = createVoiceMergeState();
+      setIsListening(false);
+    };
     recognitionRef.current = rec;
     try {
       rec.start();

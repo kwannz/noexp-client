@@ -684,3 +684,56 @@ test("[D-08] enhancing a prompt stores original draft for 1-click undo", async (
   assert.match(composerSrc, /enhancedSnapshot/);
   assert.match(composerSrc, /Undo enhance/);
 });
+
+test("[D-09] voice dictation merges transcripts incrementally without clobbering manual edits", async () => {
+  const { createVoiceMergeState, mergeVoiceRecognitionResults } =
+    await loadTsModule("src/features/chat/voiceMerge.ts", "voiceMerge.mjs");
+
+  let state = createVoiceMergeState();
+
+  // User starts dictation with "Initial", then manually types " note" before speech arrives
+  let value = "Initial note";
+  let step = mergeVoiceRecognitionResults(
+    value,
+    [{ isFinal: false, 0: { transcript: "hello" } }],
+    state,
+  );
+  value = step.nextValue;
+  state = step.nextState;
+  assert.equal(value, "Initial note hello");
+
+  // User manually edits BOTH before and after the interim dictated span while still dictating
+  value = `URGENT: ${value} (please)`;
+  step = mergeVoiceRecognitionResults(
+    value,
+    [{ isFinal: true, 0: { transcript: "hello world" } }],
+    state,
+  );
+  value = step.nextValue;
+  state = step.nextState;
+  assert.equal(value, "URGENT: Initial note hello world (please)");
+  assert.equal(state.committedCount, 1);
+  assert.equal(state.activeInterim, null);
+
+  // User manually appends "!" and speaks a second sentence
+  value = `${value}!`;
+  step = mergeVoiceRecognitionResults(
+    value,
+    [
+      { isFinal: true, 0: { transcript: "hello world" } },
+      { isFinal: false, 0: { transcript: "thanks" } },
+    ],
+    state,
+  );
+  value = step.nextValue;
+  state = step.nextState;
+  assert.equal(value, "URGENT: Initial note hello world (please)! thanks");
+
+  // Verify Composer uses mergeVoiceRecognitionResults instead of voiceBaseValueRef overwrite
+  const composerSrc = await readFile(
+    path.join(rootDir, "src/features/chat/Composer.tsx"),
+    "utf8",
+  );
+  assert.match(composerSrc, /mergeVoiceRecognitionResults/);
+  assert.doesNotMatch(composerSrc, /voiceBaseValueRef/);
+});
