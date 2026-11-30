@@ -2,19 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   Box,
+  Brain,
   Code2,
   KeyRound,
   Layers,
+  RotateCcw,
   Sparkles,
+  X,
 } from "lucide-react";
 import type {
   HarnessPhase,
+  MemoryEntry,
   MessageNode,
   ModelSpec,
   ScenarioPreset,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { useStage5MemoryI18n } from "@/core/i18n/stage5MemoryKeys";
+import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
 import {
@@ -100,10 +106,14 @@ export function ChatStream({
   onQuickPrompt,
 }: ChatStreamProps) {
   const { t } = useI18n();
+  const { tm } = useStage5MemoryI18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
   const [openRetryMsgId, setOpenRetryMsgId] = useState<string | null>(null);
+  const [rememberedEntries, setRememberedEntries] = useState<MemoryEntry[]>([]);
+  const [undoingMemoryId, setUndoingMemoryId] = useState<string | null>(null);
+  const [undoMemoryError, setUndoMemoryError] = useState<string | null>(null);
   const [pendingStarter, setPendingStarter] = useState<{
     title: string;
     prompt: string;
@@ -202,7 +212,54 @@ export function ChatStream({
     measuredHeightsRef.current.clear();
     setAutoFollow(true);
     setScrollTop(0);
+    setRememberedEntries([]);
+    setUndoMemoryError(null);
   }, [conversationId]);
+
+  // Listen for memory:remembered events to display "Remembered + 1-click Undo" banner (6.6)
+  useEffect(() => {
+    if (!conversationId) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void ipc
+      .listen("memory:remembered", (payload) => {
+        if (!active || payload.conversationId !== conversationId) return;
+        setRememberedEntries((prev) =>
+          prev.some((e) => e.id === payload.entry.id)
+            ? prev
+            : [...prev, payload.entry],
+        );
+      })
+      .then((fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch((err) => {
+        console.warn("[chat] failed to subscribe to memory:remembered:", err);
+      });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [conversationId]);
+
+  const handleUndoRemembered = useCallback(async (entry: MemoryEntry) => {
+    setUndoingMemoryId(entry.id);
+    setUndoMemoryError(null);
+    try {
+      await ipc.deleteMemory({ palaceId: entry.palaceId, entryId: entry.id });
+      setRememberedEntries((prev) => prev.filter((e) => e.id !== entry.id));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setUndoMemoryError(msg);
+      console.warn("[chat] failed to undo remembered memory entry:", err);
+    } finally {
+      setUndoingMemoryId((curr) => (curr === entry.id ? null : curr));
+    }
+  }, []);
 
   useEffect(() => {
     setAutoFollow(true);
@@ -496,6 +553,61 @@ export function ChatStream({
               aria-hidden="true"
               style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
             />
+          )}
+
+          {/* Remembered Memory + 1-Click Undo Banners (6.6) */}
+          {rememberedEntries.length > 0 && (
+            <div className="mt-4 space-y-2">
+              {undoMemoryError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-accent-rose/10 border border-accent-rose/30 px-3.5 py-2 text-[11.5px] text-accent-rose"
+                >
+                  {undoMemoryError}
+                </div>
+              )}
+              {rememberedEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center justify-between gap-2.5 rounded-xl bg-surface border border-accent-warm/40 px-3.5 py-2 text-[12px] shadow-sm animate-surface-enter"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Brain className="h-3.5 w-3.5 text-accent-warm shrink-0" />
+                    <span className="font-medium text-ink-primary shrink-0">
+                      {tm("memory.rememberedLabel", { room: entry.room })}
+                    </span>
+                    <span className="text-ink-secondary truncate">
+                      {entry.content}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={undoingMemoryId === entry.id}
+                      onClick={() => void handleUndoRemembered(entry)}
+                      className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{tm("memory.undoRemember")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRememberedEntries((prev) =>
+                          prev.filter((e) => e.id !== entry.id),
+                        )
+                      }
+                      aria-label={tm("memory.undoDismiss")}
+                      className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
 
           <div ref={bottomRef} className="h-4" />
