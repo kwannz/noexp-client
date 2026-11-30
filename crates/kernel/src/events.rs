@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::error::{AppError, AppResult};
 use crate::types::{
@@ -17,7 +18,7 @@ pub const EVENT_HITL_APPROVAL_RESOLVED: &str = "hitl:approval_resolved";
 pub const EVENT_BROWSER_SPACE_UPDATED: &str = "browser:space_updated";
 pub const EVENT_SSH_STATUS_UPDATED: &str = "ssh:status_updated";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessPhasePayload {
     pub run_id: String,
@@ -27,7 +28,7 @@ pub struct HarnessPhasePayload {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessDeltaPayload {
     pub run_id: String,
@@ -36,7 +37,7 @@ pub struct HarnessDeltaPayload {
     pub delta: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessDonePayload {
     pub run_id: String,
@@ -45,10 +46,11 @@ pub struct HarnessDonePayload {
     pub usage: TokenUsage,
     pub balance_usd: f64,
     pub budget: TokenBudget,
+    #[ts(optional = nullable, type = "number | null")]
     pub reasoning_duration_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessErrorPayload {
     pub run_id: String,
@@ -59,7 +61,7 @@ pub struct HarnessErrorPayload {
     pub terminal: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HitlApprovalResolvedPayload {
     pub request_id: String,
@@ -67,7 +69,7 @@ pub struct HitlApprovalResolvedPayload {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "payload")]
 pub enum HarnessEvent {
     #[serde(rename = "harness:phase")]
@@ -201,7 +203,7 @@ pub struct ModelStreamRequest<'a> {
 }
 
 /// Unified command table shared identically by both `desktop` (Tauri) and `server` (HTTP) shells.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
 pub enum Command {
     GetConfig,

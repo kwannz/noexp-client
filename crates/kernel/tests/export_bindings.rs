@@ -1,0 +1,111 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use kernel::{
+    ApprovalRequest, Attachment, BrowserAction, BrowserExecRequest, BrowserExecResult,
+    BrowserSpaceState, BrowserSpaceStatus, Command, Conversation, ConversationTreeView,
+    EnhancePromptResponse, GlobalConfig, HarnessDeltaPayload, HarnessDonePayload,
+    HarnessErrorPayload, HarnessEvent, HarnessPhase, HarnessPhasePayload,
+    HitlApprovalResolvedPayload, MessageNode, MessageRole, ModelSpec, OffloadedRef, RagDoc,
+    RetryMessageRequest, RiskCategory, RunStartedResponse, ScenarioPreset, SendMessageRequest,
+    SshExecRequest, SshExecResult, SshProfile, SshStatus, TokenBudget, TokenUsage,
+};
+use ts_rs::TS;
+
+fn export_all_to_dir(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("create TS bindings export directory");
+
+    MessageRole::export_all_to(dir).expect("export MessageRole");
+    Attachment::export_all_to(dir).expect("export Attachment");
+    TokenUsage::export_all_to(dir).expect("export TokenUsage");
+    MessageNode::export_all_to(dir).expect("export MessageNode");
+    Conversation::export_all_to(dir).expect("export Conversation");
+    ModelSpec::export_all_to(dir).expect("export ModelSpec");
+    ScenarioPreset::export_all_to(dir).expect("export ScenarioPreset");
+    GlobalConfig::export_all_to(dir).expect("export GlobalConfig");
+    TokenBudget::export_all_to(dir).expect("export TokenBudget");
+    ConversationTreeView::export_all_to(dir).expect("export ConversationTreeView");
+    HarnessPhase::export_all_to(dir).expect("export HarnessPhase");
+    RiskCategory::export_all_to(dir).expect("export RiskCategory");
+    ApprovalRequest::export_all_to(dir).expect("export ApprovalRequest");
+    BrowserAction::export_all_to(dir).expect("export BrowserAction");
+    BrowserSpaceStatus::export_all_to(dir).expect("export BrowserSpaceStatus");
+    BrowserSpaceState::export_all_to(dir).expect("export BrowserSpaceState");
+    BrowserExecResult::export_all_to(dir).expect("export BrowserExecResult");
+    BrowserExecRequest::export_all_to(dir).expect("export BrowserExecRequest");
+    SendMessageRequest::export_all_to(dir).expect("export SendMessageRequest");
+    RetryMessageRequest::export_all_to(dir).expect("export RetryMessageRequest");
+    RunStartedResponse::export_all_to(dir).expect("export RunStartedResponse");
+    EnhancePromptResponse::export_all_to(dir).expect("export EnhancePromptResponse");
+    RagDoc::export_all_to(dir).expect("export RagDoc");
+    OffloadedRef::export_all_to(dir).expect("export OffloadedRef");
+    SshStatus::export_all_to(dir).expect("export SshStatus");
+    SshProfile::export_all_to(dir).expect("export SshProfile");
+    SshExecRequest::export_all_to(dir).expect("export SshExecRequest");
+    SshExecResult::export_all_to(dir).expect("export SshExecResult");
+
+    HarnessPhasePayload::export_all_to(dir).expect("export HarnessPhasePayload");
+    HarnessDeltaPayload::export_all_to(dir).expect("export HarnessDeltaPayload");
+    HarnessDonePayload::export_all_to(dir).expect("export HarnessDonePayload");
+    HarnessErrorPayload::export_all_to(dir).expect("export HarnessErrorPayload");
+    HitlApprovalResolvedPayload::export_all_to(dir).expect("export HitlApprovalResolvedPayload");
+    HarnessEvent::export_all_to(dir).expect("export HarnessEvent");
+    Command::export_all_to(dir).expect("export Command");
+}
+
+fn read_ts_files(dir: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).expect("read bindings dir") {
+        let entry = entry.expect("dir entry");
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".ts") && name != "index.ts" {
+            let content = std::fs::read_to_string(entry.path()).expect("read ts file");
+            map.insert(name, content);
+        }
+    }
+    map
+}
+
+#[test]
+fn export_all_ts_bindings() {
+    if let Ok(dir) = std::env::var("TS_RS_EXPORT_DIR") {
+        export_all_to_dir(Path::new(&dir));
+        return;
+    }
+
+    let committed_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("src")
+        .join("core")
+        .join("bindings");
+    assert!(
+        committed_dir.is_dir(),
+        "src/core/bindings/ is missing; run `pnpm gen:bindings`"
+    );
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "noexp-ts-rs-check-{}",
+        std::process::id()
+    ));
+    if temp_dir.exists() {
+        std::fs::remove_dir_all(&temp_dir).expect("clean temp dir");
+    }
+    export_all_to_dir(&temp_dir);
+
+    let expected = read_ts_files(&temp_dir);
+    let actual = read_ts_files(&committed_dir);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    for (file, content) in &expected {
+        assert!(
+            !content.contains("bigint"),
+            "Generated binding {file} contains `bigint`; annotate u64/usize fields with #[ts(type = \"number\")]"
+        );
+    }
+
+    assert_eq!(
+        actual, expected,
+        "Committed src/core/bindings/*.ts is out of sync with crates/kernel; run `pnpm gen:bindings`"
+    );
+}

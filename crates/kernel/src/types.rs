@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::error::AppError;
 
@@ -11,7 +12,7 @@ pub const DEFAULT_SYSTEM_PROTOCOL: &str = "You are Prism AI Workspace, a precise
 Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
 and use fenced code blocks with explicit language tags when outputting code or previewable artifacts.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum MessageRole {
     System,
@@ -41,7 +42,7 @@ impl MessageRole {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub id: String,
@@ -49,10 +50,11 @@ pub struct Attachment {
     pub name: String,
     pub mime_type: String,
     pub data_url_or_path: String,
+    #[ts(type = "number")]
     pub size_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenUsage {
     pub prompt_tokens: u32,
@@ -61,7 +63,7 @@ pub struct TokenUsage {
     pub cost_usd: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageNode {
     pub id: String,
@@ -74,6 +76,7 @@ pub struct MessageNode {
     pub content: String,
     pub reasoning: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
     pub reasoning_duration_ms: Option<u64>,
     pub muted_from_context: bool,
     pub attachments: Vec<Attachment>,
@@ -81,7 +84,7 @@ pub struct MessageNode {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
@@ -94,7 +97,7 @@ pub struct Conversation {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
     pub id: String,
@@ -107,7 +110,7 @@ pub struct ModelSpec {
     pub output_price_per_1k: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScenarioPreset {
     pub id: String,
@@ -119,7 +122,7 @@ pub struct ScenarioPreset {
     pub default_model: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalConfig {
     pub gateway_base_url: String,
@@ -143,7 +146,7 @@ impl Default for GlobalConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenBudget {
     pub system_protocol_tokens: u32,
@@ -153,18 +156,21 @@ pub struct TokenBudget {
     pub muted_saved_tokens: u32,
     pub summary_tokens: u32,
     #[serde(default)]
+    #[ts(type = "number")]
     pub rag_tokens: usize,
     #[serde(default)]
+    #[ts(type = "number")]
     pub offloaded_refs_count: usize,
     pub total_context_tokens: u32,
     pub context_window: u32,
     pub utilization_pct: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationTreeView {
     pub conversation: Conversation,
+    #[ts(type = "Record<string, MessageNode>")]
     pub nodes: HashMap<String, MessageNode>,
     pub active_path: Vec<MessageNode>,
     pub budget: TokenBudget,
@@ -172,7 +178,7 @@ pub struct ConversationTreeView {
 
 // --- Sprint 2 & Sprint 3 shared DTOs ---
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum HarnessPhase {
     Idle,
@@ -186,7 +192,7 @@ pub enum HarnessPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum RiskCategory {
     Payment,
@@ -198,7 +204,7 @@ pub enum RiskCategory {
     HighRiskSsh,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
     pub request_id: String,
@@ -211,14 +217,16 @@ pub struct ApprovalRequest {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BrowserAction {
     Navigate {
         url: String,
     },
     Wait {
+        #[ts(optional = nullable)]
         selector: Option<String>,
+        #[ts(optional = nullable, type = "number | null")]
         ms: Option<u64>,
     },
     Fill {
@@ -230,11 +238,12 @@ pub enum BrowserAction {
     },
     Snapshot {
         #[serde(alias = "maxChars")]
+        #[ts(optional = nullable, type = "number | null")]
         max_chars: Option<usize>,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserSpaceStatus {
     Idle,
@@ -243,7 +252,7 @@ pub enum BrowserSpaceStatus {
     Closed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserSpaceState {
     pub space_id: String,
@@ -256,7 +265,7 @@ pub struct BrowserSpaceState {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserExecResult {
     pub space_id: String,
@@ -268,7 +277,7 @@ pub struct BrowserExecResult {
     pub step_logs: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserExecRequest {
     pub conversation_id: Option<String>,
@@ -278,7 +287,7 @@ pub struct BrowserExecRequest {
     pub task_done_cleanup: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
     pub conversation_id: String,
@@ -294,7 +303,7 @@ pub struct SendMessageRequest {
     pub enable_browser: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryMessageRequest {
     pub conversation_id: String,
@@ -306,16 +315,17 @@ pub struct RetryMessageRequest {
     pub enable_browser: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStartedResponse {
     pub run_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
     pub user_message_id: Option<String>,
     pub assistant_message_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EnhancePromptResponse {
     pub enhanced_prompt: String,
@@ -324,12 +334,13 @@ pub struct EnhancePromptResponse {
 
 // --- Integration Sprint: RAG, Offload Store & SSH Channel DTOs ---
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RagDoc {
     pub id: String,
     pub source: String,
     pub content: String,
+    #[ts(type = "number")]
     pub tokens: usize,
     #[serde(default)]
     pub score: f32,
@@ -337,18 +348,19 @@ pub struct RagDoc {
     pub vec: Vec<f32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OffloadedRef {
     pub ref_id: String,
     pub source: String,
     pub preview: String,
     pub content: String,
+    #[ts(type = "number")]
     pub total_chars: usize,
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SshStatus {
     #[default]
@@ -379,7 +391,7 @@ impl SshStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SshProfile {
     pub id: String,
@@ -397,7 +409,7 @@ pub struct SshProfile {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SshExecRequest {
     pub conversation_id: Option<String>,
@@ -405,7 +417,7 @@ pub struct SshExecRequest {
     pub command: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SshExecResult {
     pub profile_id: String,
@@ -415,6 +427,7 @@ pub struct SshExecResult {
     pub stdout: String,
     pub stderr: String,
     pub offloaded_ref_id: Option<String>,
+    #[ts(type = "number")]
     pub duration_ms: u64,
 }
 

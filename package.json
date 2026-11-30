@@ -11,7 +11,8 @@
     "test:ts": "node --test tests",
     "test:rust": "cargo test --workspace",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "gen:bindings": "node scripts/gen-bindings.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

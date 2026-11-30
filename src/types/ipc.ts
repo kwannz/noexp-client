@@ -302,10 +302,4 @@ export interface HitlApprovalResolvedEvent {
   note?: string | null;
 }
 
-export interface ArtifactPreview {
-  id: string;
-  title: string;
-  language: string;
-  code: string;
-  messageId?: string;
-}
+export type { ArtifactPreview } from "@/core/artifacts";
