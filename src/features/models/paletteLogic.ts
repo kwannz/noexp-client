@@ -18,3 +18,18 @@ export function resolvePaletteEnter(
     cursor >= 0 && cursor < filteredModels.length ? cursor : 0;
   return { type: "select", modelId: filteredModels[safeIndex].id };
 }
+
+/**
+ * Returns true only when Enter or Space is pressed directly on the model row
+ * element itself (not bubbled from inline Pin / Copy / Remove buttons, U-15).
+ */
+export function shouldRowHandleActivationKey(event: {
+  key: string;
+  target: unknown;
+  currentTarget: unknown;
+}): boolean {
+  if (event.target !== event.currentTarget) {
+    return false;
+  }
+  return event.key === "Enter" || event.key === " ";
+}

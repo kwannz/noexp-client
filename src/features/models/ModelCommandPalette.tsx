@@ -20,7 +20,10 @@ import {
   formatMultiplier,
 } from "@/ui/utils";
 import { Badge, Button, Dialog } from "@/ui/primitives";
-import { resolvePaletteEnter } from "@/features/models/paletteLogic";
+import {
+  resolvePaletteEnter,
+  shouldRowHandleActivationKey,
+} from "@/features/models/paletteLogic";
 
 type FilterChip =
   | "All"
@@ -143,6 +146,10 @@ export function ModelCommandPalette({
       return () => cancelAnimationFrame(raf);
     }
   }, [open]);
+
+  useEffect(() => {
+    setCursor(0);
+  }, [query, activeFilter]);
 
   useEffect(() => {
     if (cursor >= totalSelectable) {
@@ -379,7 +386,7 @@ export function ModelCommandPalette({
                 onClose();
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (shouldRowHandleActivationKey(e)) {
                   e.preventDefault();
                   onSelectModel(model.id);
                   onClose();
@@ -399,6 +406,11 @@ export function ModelCommandPalette({
                     onClick={(e) => {
                       e.stopPropagation();
                       onTogglePinModel(model.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.stopPropagation();
+                      }
                     }}
                     title={isPinned ? "Unpin model" : "Pin favorite model"}
                     aria-label={isPinned ? "Unpin model" : "Pin model"}
@@ -451,6 +463,11 @@ export function ModelCommandPalette({
                   <button
                     type="button"
                     onClick={(e) => void handleCopyModelId(e, model.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.stopPropagation();
+                      }
+                    }}
                     title="Copy exact API model ID"
                     aria-label={`Copy model ID ${model.id}`}
                     className="inline-flex items-center justify-center h-6 w-6 rounded text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors shrink-0"
@@ -467,6 +484,11 @@ export function ModelCommandPalette({
                       onClick={(e) => {
                         e.stopPropagation();
                         onRemoveCustomModel(model.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.stopPropagation();
+                        }
                       }}
                       title="Remove custom model"
                       aria-label={`Remove custom model ${model.id}`}

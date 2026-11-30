@@ -362,3 +362,59 @@ test("[D-11] model palette search Enter selects matched models only and never re
   );
   assert.match(paletteSrc, /resolvePaletteEnter\s*\(/);
 });
+
+test("[U-15] model palette resets cursor on query/filter change and ignores bubbled keydown from inline buttons", async () => {
+  const { shouldRowHandleActivationKey } = await loadTsModule(
+    "src/features/models/paletteLogic.ts",
+    "paletteLogicU15.mjs",
+  );
+
+  const rowEl = { tagName: "DIV" };
+  const pinBtnEl = { tagName: "BUTTON" };
+
+  // Direct Enter/Space on the row activates selection
+  assert.equal(
+    shouldRowHandleActivationKey({
+      key: "Enter",
+      target: rowEl,
+      currentTarget: rowEl,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRowHandleActivationKey({
+      key: " ",
+      target: rowEl,
+      currentTarget: rowEl,
+    }),
+    true,
+  );
+  // Bubbled Enter/Space from an inline Pin/Copy/Delete button MUST NOT trigger row selection
+  assert.equal(
+    shouldRowHandleActivationKey({
+      key: "Enter",
+      target: pinBtnEl,
+      currentTarget: rowEl,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRowHandleActivationKey({
+      key: " ",
+      target: pinBtnEl,
+      currentTarget: rowEl,
+    }),
+    false,
+  );
+
+  const paletteSrc = await readFile(
+    path.join(rootDir, "src/features/models/ModelCommandPalette.tsx"),
+    "utf8",
+  );
+  assert.match(
+    paletteSrc,
+    /useEffect\(\(\)\s*=>\s*\{\s*setCursor\(0\);\s*\},\s*\[query,\s*activeFilter\]\)/,
+    "Cursor must reset to 0 whenever query or activeFilter changes",
+  );
+  assert.match(paletteSrc, /shouldRowHandleActivationKey\s*\(/);
+});
