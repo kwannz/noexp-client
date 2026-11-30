@@ -9,7 +9,7 @@ use tokio::sync::{oneshot, watch};
 
 use kernel::{GlobalConfig, ModelClient, ModelStreamRequest};
 use net::{
-    normalize_claude_messages, resolve_claude_messages_url, resolve_models_url,
+    default_models, normalize_claude_messages, resolve_claude_messages_url, resolve_models_url,
     resolve_openai_chat_url, should_use_native_claude_api, synthesize_model_spec, HttpModelClient,
     ThinkStreamParser,
 };
@@ -684,6 +684,60 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
         .expect("merged consecutive Claude user messages should succeed");
     assert_eq!(merged_out.content, "Merged OK");
     assert_eq!(*received_claude_roles.lock().unwrap(), vec!["user"]);
+
+    let _ = shutdown_tx.send(());
+}
+
+#[tokio::test]
+async fn t09_curated_models_are_exact_and_synthesized_models_mark_is_estimated() {
+    // 1. All curated default models must be marked non-estimated.
+    let curated = default_models();
+    assert!(!curated.is_empty());
+    for model in &curated {
+        assert!(
+            !model.is_estimated,
+            "curated model `{}` must have is_estimated=false",
+            model.id
+        );
+    }
+
+    // 2. Synthesized models must always mark is_estimated=true even when explicit context is supplied.
+    let synth_no_ctx = synthesize_model_spec("custom-llama-4", None, Some("meta"), None);
+    assert!(synth_no_ctx.is_estimated);
+    let synth_with_ctx = synthesize_model_spec("gpt-6-luna", Some("GPT-6 Luna"), Some("openai"), Some(256_000));
+    assert!(synth_with_ctx.is_estimated);
+    assert_eq!(synth_with_ctx.context_window, 256_000);
+
+    // 3. Wire serialization uses camelCase `isEstimated`.
+    let wire = serde_json::to_value(&synth_with_ctx).expect("serialize ModelSpec");
+    assert_eq!(wire["isEstimated"], json!(true));
+
+    // 4. Live sync_gateway_models preserves curated is_estimated=false and marks dynamic models true.
+    let (port, shutdown_tx) = spawn_mock_http_server(|_req, mut stream| async move {
+        write_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"claude-sonnet-4"},{"id":"gpt-6-luna","context_window":256000},{"id":"vendor/mystery-70b"}]}"#,
+        )
+        .await;
+    })
+    .await;
+
+    let client = HttpModelClient::default();
+    let cfg = test_config(format!("http://127.0.0.1:{port}/v1"), "sk-t09");
+    let synced = client
+        .sync_gateway_models(&cfg)
+        .await
+        .expect("sync_gateway_models");
+    assert_eq!(synced.len(), 3);
+    assert_eq!(synced[0].id, "claude-sonnet-4");
+    assert!(!synced[0].is_estimated, "curated model merged during sync must stay is_estimated=false");
+    assert_eq!(synced[1].id, "gpt-6-luna");
+    assert!(synced[1].is_estimated, "synthesized model must report is_estimated=true");
+    assert_eq!(synced[1].context_window, 256_000);
+    assert_eq!(synced[2].id, "vendor/mystery-70b");
+    assert!(synced[2].is_estimated, "unknown synthesized model must report is_estimated=true");
 
     let _ = shutdown_tx.send(());
 }
