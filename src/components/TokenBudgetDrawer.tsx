@@ -1,0 +1,309 @@
+import { useState } from "react";
+import {
+  Archive,
+  Database,
+  Eye,
+  EyeOff,
+  FileText,
+  Layers,
+  Loader2,
+  Sparkles,
+} from "lucide-react";
+import type { MessageNode, TokenBudget } from "@/types/ipc";
+import { cn, estimateTokens, formatTokens } from "@/lib/utils";
+import { Badge, Button, Drawer } from "@/components/ui/primitives";
+
+interface TokenBudgetDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  budget: TokenBudget | null;
+  rollingSummary: string | null;
+  activePath: MessageNode[];
+  onToggleMute: (messageId: string, muted: boolean) => void;
+  onCompactHistory: () => Promise<void>;
+}
+
+export function TokenBudgetDrawer({
+  open,
+  onClose,
+  budget,
+  rollingSummary,
+  activePath,
+  onToggleMute,
+  onCompactHistory,
+}: TokenBudgetDrawerProps) {
+  const [compacting, setCompacting] = useState(false);
+
+  const total = budget?.totalContextTokens ?? 0;
+  const ctxWindow = budget?.contextWindow ?? 200000;
+  const pct = budget?.utilizationPct ?? 0;
+
+  const layers = [
+    {
+      key: "system",
+      label: "System Protocol",
+      tokens: budget?.systemProtocolTokens ?? 0,
+      color: "bg-accent-cool",
+      dot: "bg-accent-cool",
+    },
+    {
+      key: "rules",
+      label: "Custom Instructions",
+      tokens: budget?.globalRulesTokens ?? 0,
+      color: "bg-[#9E7DF0]",
+      dot: "bg-[#9E7DF0]",
+    },
+    {
+      key: "preset",
+      label: "Active Preset",
+      tokens: budget?.presetTokens ?? 0,
+      color: "bg-accent-warm",
+      dot: "bg-accent-warm",
+    },
+    {
+      key: "rag",
+      label: "Retrieved Context",
+      tokens: budget?.ragTokens ?? 0,
+      color: "bg-[#E58A54]",
+      dot: "bg-[#E58A54]",
+    },
+    {
+      key: "summary",
+      label: "Rolling Summary",
+      tokens: budget?.summaryTokens ?? 0,
+      color: "bg-[#4CB3C7]",
+      dot: "bg-[#4CB3C7]",
+    },
+    {
+      key: "history",
+      label: "Conversation History",
+      tokens: budget?.historyTokens ?? 0,
+      color: "bg-accent-emerald",
+      dot: "bg-accent-emerald",
+    },
+  ];
+
+  const barDenom = Math.max(total, 1);
+
+  const handleCompact = async () => {
+    setCompacting(true);
+    try {
+      await onCompactHistory();
+    } finally {
+      setCompacting(false);
+    }
+  };
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title="Context & Token Budget"
+      subtitle="See what is sent to the model and exclude noisy turns"
+      widthClass="w-full sm:w-[450px]"
+    >
+      {/* Top Utilization Overview */}
+      <div className="rounded-xl bg-elevated/75 border border-hairline p-4 space-y-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-ink-muted">
+              Active Context
+            </div>
+            <div className="flex items-baseline gap-2 mt-1">
+              <span className="font-mono text-[22px] font-semibold tabular-nums text-ink-primary">
+                {formatTokens(total)}
+              </span>
+              <span className="font-mono text-[12px] tabular-nums text-ink-muted">
+                / {formatTokens(ctxWindow)} tok
+              </span>
+            </div>
+          </div>
+          <Badge
+            variant={pct >= 80 ? "danger" : pct >= 50 ? "warm" : "emerald"}
+            className="font-mono text-[11.5px] tabular-nums px-2 py-1"
+          >
+            {pct.toFixed(1)}%
+          </Badge>
+        </div>
+
+        {/* Layered Stacked Bar with spring animation */}
+        <div className="h-2.5 w-full rounded-full bg-canvas overflow-hidden flex border border-hairline">
+          {layers.map((layer) => {
+            const widthPct =
+              layer.tokens > 0
+                ? Math.max(2, (layer.tokens / barDenom) * 100)
+                : 0;
+            return (
+              <div
+                key={layer.key}
+                style={{ width: `${widthPct}%` }}
+                className={cn(
+                  layer.color,
+                  "h-full transition-[width] duration-[240ms] ease-spring",
+                )}
+                title={`${layer.label}: ${formatTokens(layer.tokens)} tok`}
+              />
+            );
+          })}
+        </div>
+
+        {/* Exact Tabular Breakdown */}
+        <div className="space-y-1.5 pt-1">
+          {layers.map((layer) => (
+            <div
+              key={layer.key}
+              className="flex items-center justify-between text-[12px]"
+            >
+              <span className="flex items-center gap-2 text-ink-secondary">
+                <span className={cn("h-2 w-2 rounded-full", layer.dot)} />
+                {layer.label}
+              </span>
+              <span className="font-mono tabular-nums text-ink-primary">
+                {formatTokens(layer.tokens)} tok
+              </span>
+            </div>
+          ))}
+
+          <div className="pt-2 mt-2 border-t border-hairline space-y-1.5 text-[12px]">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-accent-emerald">
+                <Sparkles className="h-3.5 w-3.5" />
+                Saved by Muting
+              </span>
+              <span className="font-mono font-medium tabular-nums text-accent-emerald">
+                -{formatTokens(budget?.mutedSavedTokens ?? 0)} tok
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-accent-cool">
+                <Database className="h-3.5 w-3.5" />
+                Saved Outputs
+              </span>
+              <span className="font-mono font-medium tabular-nums text-ink-primary">
+                {budget?.offloadedRefsCount ?? 0} saved
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Compact History Action */}
+        <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2">
+          <span className="text-[11px] text-ink-muted">
+            Summarize older turns to free context space
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={compacting || activePath.length === 0}
+            onClick={() => void handleCompact()}
+          >
+            {compacting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-warm" />
+            ) : (
+              <Archive className="h-3.5 w-3.5 text-accent-warm" />
+            )}
+            Compact History
+          </Button>
+        </div>
+      </div>
+
+      {/* Structured Rolling Summary Preview */}
+      {rollingSummary && (
+        <div className="mt-4 rounded-xl bg-canvas border border-hairline p-3.5 space-y-1.5 animate-surface-enter">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-accent-cool">
+              <FileText className="h-3.5 w-3.5" />
+              Rolling Summary
+            </span>
+            <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
+              {formatTokens(
+                budget?.summaryTokens ?? estimateTokens(rollingSummary),
+              )}{" "}
+              tok
+            </span>
+          </div>
+          <pre className="text-[11.5px] leading-relaxed font-mono text-ink-secondary whitespace-pre-wrap max-h-[160px] overflow-y-auto">
+            {rollingSummary}
+          </pre>
+        </div>
+      )}
+
+      {/* Interactive Turn Mute Controls */}
+      <div className="mt-5">
+        <div className="flex items-center justify-between mb-2.5">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
+            <Layers className="h-3.5 w-3.5 text-accent-warm" />
+            Active Turns ({activePath.length})
+          </div>
+          <span className="text-[11px] text-ink-muted">
+            Uncheck to exclude from context
+          </span>
+        </div>
+
+        {activePath.length === 0 ? (
+          <div className="rounded-xl bg-canvas border border-hairline py-8 text-center text-[12px] text-ink-muted">
+            No messages in this conversation yet.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {activePath.map((msg, idx) => {
+              const est =
+                estimateTokens(msg.content) +
+                4 +
+                (msg.attachments.length > 0 ? msg.attachments.length * 256 : 0);
+              const included = !msg.mutedFromContext;
+              return (
+                <label
+                  key={msg.id}
+                  className={cn(
+                    "flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all duration-[180ms]",
+                    included
+                      ? "bg-elevated/70 border-hairline hover:border-strong"
+                      : "bg-canvas border-hairline opacity-60 hover:opacity-85",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={included}
+                    onChange={(e) => onToggleMute(msg.id, !e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-strong bg-canvas accent-[var(--accent-warm)] cursor-pointer"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
+                          #{idx + 1}
+                        </span>
+                        <Badge
+                          variant={msg.role === "user" ? "cool" : "warm"}
+                          className="uppercase text-[9.5px]"
+                        >
+                          {msg.role}
+                        </Badge>
+                        {msg.mutedFromContext ? (
+                          <span className="inline-flex items-center gap-1 text-[10.5px] text-ink-muted">
+                            <EyeOff className="h-3 w-3" /> Muted
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10.5px] text-accent-emerald">
+                            <Eye className="h-3 w-3" /> Included
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-[11px] tabular-nums text-ink-secondary shrink-0">
+                        ~{formatTokens(est)} tok
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[12px] text-ink-secondary line-clamp-2 leading-relaxed">
+                      {msg.content || "(empty)"}
+                    </p>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}

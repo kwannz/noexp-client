@@ -1,0 +1,220 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Semantic Light Palette — CREAO-inspired warm alabaster editorial minimalism.
+ * WCAG AA+ verified: primary ink (#16181A on #F8F6F3 / #FFFFFF => >16:1),
+ * secondary ink (#4A505E => >7.2:1), muted ink (#6B7280 => >4.6:1).
+ */
+:root,
+html.light {
+  color-scheme: light;
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-panel: 240ms;
+
+  /* Space-separated RGB channels for Tailwind /opacity modifiers */
+  --bg-canvas-rgb: 248 246 243;
+  --bg-surface-rgb: 255 255 255;
+  --bg-elevated-rgb: 241 238 233;
+  --bg-danger-surface-rgb: 254 244 244;
+
+  --text-primary-rgb: 22 24 26;
+  --text-secondary-rgb: 74 80 94;
+  --text-muted-rgb: 107 114 128;
+
+  --accent-warm-rgb: 176 112 24;
+  --accent-warm-ink-rgb: 255 255 255;
+  --accent-cool-rgb: 47 93 238;
+  --accent-emerald-rgb: 18 148 98;
+  --accent-rose-rgb: 214 54 62;
+
+  /* Explicitly resolved semantic tokens (always redeclared in .dark too) */
+  --bg-canvas: rgb(248 246 243);
+  --bg-surface: rgb(255 255 255);
+  --bg-elevated: rgb(241 238 233);
+  --bg-subtle: rgba(22, 24, 26, 0.045);
+  --bg-danger-surface: rgb(254 244 244);
+  --bg-backdrop: rgba(22, 24, 26, 0.28);
+
+  --border-hairline: rgba(22, 24, 26, 0.095);
+  --border-strong: rgba(22, 24, 26, 0.19);
+
+  --text-primary: rgb(22 24 26);
+  --text-secondary: rgb(74 80 94);
+  --text-muted: rgb(107 114 128);
+
+  --accent-warm: rgb(176 112 24);
+  --accent-warm-ink: rgb(255 255 255);
+  --accent-warm-soft: rgba(176, 112, 24, 0.11);
+  --accent-cool: rgb(47 93 238);
+  --accent-cool-soft: rgba(47, 93, 238, 0.095);
+  --accent-emerald: rgb(18 148 98);
+  --accent-emerald-soft: rgba(18, 148, 98, 0.105);
+  --accent-rose: rgb(214 54 62);
+  --accent-rose-soft: rgba(214, 54, 62, 0.1);
+
+  --shadow-composer: 0 12px 32px -12px rgba(22, 24, 26, 0.11), 0 2px 6px -1px rgba(22, 24, 26, 0.05), 0 0 0 1px rgba(22, 24, 26, 0.07);
+  --shadow-popover: 0 20px 44px -14px rgba(22, 24, 26, 0.16), 0 0 0 1px rgba(22, 24, 26, 0.09);
+
+  --ambient-warm: rgba(176, 112, 24, 0.045);
+  --ambient-cool: rgba(47, 93, 238, 0.035);
+  --shimmer-base: rgba(22, 24, 26, 0.62);
+  --shimmer-peak: rgba(176, 112, 24, 0.98);
+  --scrollbar-thumb: rgba(22, 24, 26, 0.14);
+  --scrollbar-thumb-hover: rgba(22, 24, 26, 0.28);
+}
+
+/*
+ * Semantic Dark Palette — Deep Obsidian + Warm Alabaster Ink.
+ * Every token is explicitly redeclared on html.dark so HMR & theme toggles
+ * never leave stale light-mode values in computed styles.
+ * WCAG AA+ verified: primary ink (#F5F6F8 on #0C0D10 => >17:1),
+ * secondary (#BCC2D1 => >9.8:1), muted (#9299AD => >6.1:1).
+ */
+html.dark,
+.dark {
+  color-scheme: dark;
+  --bg-canvas-rgb: 12 13 16;
+  --bg-surface-rgb: 20 22 27;
+  --bg-elevated-rgb: 29 32 39;
+  --bg-danger-surface-rgb: 30 22 26;
+
+  --text-primary-rgb: 245 246 248;
+  --text-secondary-rgb: 188 194 209;
+  --text-muted-rgb: 146 153 173;
+
+  --accent-warm-rgb: 234 186 110;
+  --accent-warm-ink-rgb: 15 16 20;
+  --accent-cool-rgb: 139 170 255;
+  --accent-emerald-rgb: 86 212 162;
+  --accent-rose-rgb: 244 120 124;
+
+  --bg-canvas: rgb(12 13 16);
+  --bg-surface: rgb(20 22 27);
+  --bg-elevated: rgb(29 32 39);
+  --bg-subtle: rgba(255, 255, 255, 0.055);
+  --bg-danger-surface: rgb(30 22 26);
+  --bg-backdrop: rgba(0, 0, 0, 0.62);
+
+  --border-hairline: rgba(255, 255, 255, 0.095);
+  --border-strong: rgba(255, 255, 255, 0.19);
+
+  --text-primary: rgb(245 246 248);
+  --text-secondary: rgb(188 194 209);
+  --text-muted: rgb(146 153 173);
+
+  --accent-warm: rgb(234 186 110);
+  --accent-warm-ink: rgb(15 16 20);
+  --accent-warm-soft: rgba(234, 186, 110, 0.14);
+  --accent-cool: rgb(139 170 255);
+  --accent-cool-soft: rgba(139, 170, 255, 0.14);
+  --accent-emerald: rgb(86 212 162);
+  --accent-emerald-soft: rgba(86, 212, 162, 0.14);
+  --accent-rose: rgb(244 120 124);
+  --accent-rose-soft: rgba(244, 120 124, 0.15);
+
+  --shadow-composer: 0 16px 42px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.085);
+  --shadow-popover: 0 22px 54px -14px rgba(0, 0, 0, 0.84), 0 0 0 1px rgba(255, 255, 255, 0.11);
+
+  --ambient-warm: rgba(234, 186, 110, 0.055);
+  --ambient-cool: rgba(139, 170, 255, 0.045);
+  --shimmer-base: rgba(245, 246, 248, 0.66);
+  --shimmer-peak: rgba(234, 186, 110, 0.98);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.13);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.25);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow: hidden;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    color: inherit;
+  }
+
+  ::selection {
+    background-color: var(--accent-warm-soft);
+    color: var(--text-primary);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hairline {
+  border-color: var(--border-hairline);
+}
+
+.workspace-ambient {
+  background-image:
+    radial-gradient(680px 300px at 50% -48px, var(--ambient-warm), transparent 72%),
+    radial-gradient(500px 280px at 84% 12%, var(--ambient-cool), transparent 74%);
+}
+
+.shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base) 0%,
+    var(--shimmer-peak) 48%,
+    var(--shimmer-base) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer-slide 2.8s linear infinite;
+}
+
+/* Minimal theme-aware scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Full reduced-motion accessibility support */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

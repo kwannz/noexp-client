@@ -1,0 +1,442 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+// --- Button ---
+export interface ButtonProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: "default" | "ghost" | "outline" | "accent" | "danger";
+  size?: "xs" | "sm" | "md" | "icon";
+}
+
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ className, variant = "default", size = "md", ...props }, ref) => {
+    return (
+      <button
+        ref={ref}
+        className={cn(
+          "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-all duration-[140ms] ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+          {
+            "bg-elevated text-ink-primary border border-hairline hover:border-strong":
+              variant === "default",
+            "bg-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary":
+              variant === "ghost",
+            "bg-transparent text-ink-primary border border-hairline hover:bg-subtle hover:border-strong":
+              variant === "outline",
+            "bg-accent-warm text-accent-warm-ink hover:opacity-90 font-semibold":
+              variant === "accent",
+            "bg-[var(--accent-rose-soft)] text-accent-rose border border-accent-rose/35 hover:border-accent-rose/60":
+              variant === "danger",
+          },
+          {
+            "h-6 px-2 text-[11px]": size === "xs",
+            "h-7 px-2.5 text-xs": size === "sm",
+            "h-8 px-3 text-[13px]": size === "md",
+            "h-7 w-7 p-0": size === "icon",
+          },
+          className,
+        )}
+        {...props}
+      />
+    );
+  },
+);
+Button.displayName = "Button";
+
+// --- Badge ---
+export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
+  variant?: "neutral" | "warm" | "cool" | "emerald" | "danger";
+}
+
+export function Badge({
+  className,
+  variant = "neutral",
+  ...props
+}: BadgeProps) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-none tracking-tight border",
+        {
+          "bg-subtle text-ink-secondary border-hairline": variant === "neutral",
+          "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/30":
+            variant === "warm",
+          "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/30":
+            variant === "cool",
+          "bg-[var(--accent-emerald-soft)] text-accent-emerald border-accent-emerald/30":
+            variant === "emerald",
+          "bg-[var(--accent-rose-soft)] text-accent-rose border-accent-rose/35":
+            variant === "danger",
+        },
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// --- Switch ---
+export interface SwitchProps {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  label?: string;
+}
+
+export function Switch({
+  checked,
+  onCheckedChange,
+  disabled,
+  label,
+}: SwitchProps) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}
+      className={cn(
+        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-[180ms] ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:opacity-40",
+        checked
+          ? "bg-accent-warm border-accent-warm"
+          : "bg-elevated border-strong",
+      )}
+    >
+      <span
+        className={cn(
+          "pointer-events-none block h-3 w-3 rounded-full shadow-sm transition-transform duration-[180ms] ease-spring",
+          checked
+            ? "translate-x-[15px] bg-accent-warm-ink"
+            : "translate-x-[2px] bg-ink-secondary",
+        )}
+      />
+    </button>
+  );
+}
+
+// --- Sliding SegmentedControl (GPU translateX pill indicator) ---
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  icon?: React.ReactNode;
+  dotColor?: string;
+  dotPulse?: boolean;
+}
+
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  active = true,
+  onChange,
+  size = "sm",
+  className,
+}: {
+  options: SegmentedOption<T>[];
+  value: T;
+  active?: boolean;
+  onChange: (next: T) => void;
+  size?: "xs" | "sm";
+  className?: string;
+}) {
+  const activeIdx = Math.max(
+    0,
+    options.findIndex((o) => o.value === value),
+  );
+  const count = Math.max(1, options.length);
+
+  return (
+    <div
+      className={cn(
+        "relative inline-grid items-center rounded-lg bg-surface border border-hairline p-0.5 select-none",
+        className,
+      )}
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-[200ms] ease-spring",
+          active ? "opacity-100" : "opacity-0",
+        )}
+        style={{
+          width: `calc((100% - 4px) / ${count})`,
+          transform: `translateX(${activeIdx * 100}%)`,
+        }}
+      />
+
+      {options.map((opt) => {
+        const isSelected = active && opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => onChange(opt.value)}
+            className={cn(
+              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-[150ms] active:scale-[0.97] whitespace-nowrap",
+              size === "xs" ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[12px]",
+              isSelected
+                ? "text-ink-primary"
+                : "text-ink-secondary hover:text-ink-primary",
+            )}
+          >
+            {opt.icon}
+            <span>{opt.label}</span>
+            {opt.dotColor && (
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full shrink-0",
+                  opt.dotColor,
+                  opt.dotPulse && "animate-pulse",
+                )}
+              />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// --- Tooltip (controlled hover/focus; unmounted when closed so it can NEVER stick across HMR/clicks/theme toggles) ---
+export function Tooltip({
+  label,
+  children,
+  side = "bottom",
+  align = "center",
+}: {
+  label: string;
+  children: React.ReactNode;
+  side?: "top" | "bottom";
+  align?: "center" | "start" | "end";
+}) {
+  const [open, setOpen] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const suppressUntilLeaveRef = useRef(false);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const hide = useCallback(() => {
+    clearTimer();
+    setOpen(false);
+  }, [clearTimer]);
+
+  const scheduleShow = useCallback(() => {
+    if (suppressUntilLeaveRef.current) return;
+    clearTimer();
+    timerRef.current = window.setTimeout(() => {
+      if (!suppressUntilLeaveRef.current) {
+        setOpen(true);
+      }
+      timerRef.current = null;
+    }, 240);
+  }, [clearTimer]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onGlobalDismiss = () => hide();
+    window.addEventListener("blur", onGlobalDismiss);
+    window.addEventListener("scroll", onGlobalDismiss, true);
+    window.addEventListener("keydown", onGlobalDismiss);
+    return () => {
+      window.removeEventListener("blur", onGlobalDismiss);
+      window.removeEventListener("scroll", onGlobalDismiss, true);
+      window.removeEventListener("keydown", onGlobalDismiss);
+    };
+  }, [open, hide]);
+
+  useEffect(() => () => clearTimer(), [clearTimer]);
+
+  return (
+    <span
+      className="relative inline-flex"
+      onPointerEnter={(e) => {
+        if (e.pointerType !== "touch") {
+          suppressUntilLeaveRef.current = false;
+          scheduleShow();
+        }
+      }}
+      onPointerLeave={() => {
+        suppressUntilLeaveRef.current = false;
+        hide();
+      }}
+      onPointerDown={() => {
+        suppressUntilLeaveRef.current = true;
+        hide();
+      }}
+      onClick={() => {
+        suppressUntilLeaveRef.current = true;
+        hide();
+      }}
+      onFocus={(e) => {
+        // Show only for keyboard navigation (:focus-visible), never after mouse click
+        const target = e.target as HTMLElement | null;
+        if (target && typeof target.matches === "function" && target.matches(":focus-visible")) {
+          scheduleShow();
+        }
+      }}
+      onBlur={hide}
+    >
+      {children}
+      {open && (
+        <span
+          role="tooltip"
+          className={cn(
+            "pointer-events-none absolute z-[65]",
+            side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+            align === "center" && "left-1/2 -translate-x-1/2",
+            align === "start" && "left-0",
+            align === "end" && "right-0",
+          )}
+        >
+          <span className="block whitespace-nowrap rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-primary border border-strong shadow-popover animate-surface-enter">
+            {label}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+// --- Animated Mount Hook (interruptible enter/exit with clean nested rAF cleanup) ---
+function useAnimatedMount(open: boolean, exitMs: number) {
+  const [mounted, setMounted] = useState(open);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setVisible(true));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    } else {
+      setVisible(false);
+      const timer = window.setTimeout(() => setMounted(false), exitMs);
+      return () => window.clearTimeout(timer);
+    }
+  }, [open, exitMs]);
+
+  return { mounted, visible };
+}
+
+// --- Dialog / Modal (z-[60], above TopNav) ---
+export function Dialog({
+  open,
+  onClose,
+  children,
+  className,
+}: {
+  open: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const { mounted, visible } = useAnimatedMount(open, 200);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      className={cn(
+        "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-[180ms] ease-apple-out",
+        visible ? "opacity-100" : "opacity-0 pointer-events-none",
+      )}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className={cn(
+          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-[220ms] ease-spring",
+          visible
+            ? "opacity-100 translate-y-0 scale-100"
+            : "opacity-0 translate-y-1.5 scale-[0.97]",
+          className,
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// --- Slide-over Drawer / Sheet (anchored below TopNav at top-[52px] z-40 so TopNav toggles stay clickable) ---
+export function Drawer({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  widthClass = "w-full sm:w-[440px]",
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
+  widthClass?: string;
+}) {
+  const { t } = useI18n();
+  const { mounted, visible } = useAnimatedMount(open, 240);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      className={cn(
+        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-[200ms] ease-apple-out",
+        visible ? "opacity-100" : "opacity-0 pointer-events-none",
+      )}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={cn(
+          "flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[240ms] ease-spring",
+          visible ? "translate-x-0" : "translate-x-full",
+          widthClass,
+        )}
+      >
+        <div className="flex items-center justify-between px-5 py-4 border-b border-hairline">
+          <div className="min-w-0 pr-2">
+            <h2 className="text-[14px] font-semibold text-ink-primary tracking-tight truncate">
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="text-[12px] text-ink-muted mt-0.5 truncate">
+                {subtitle}
+              </p>
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            aria-label={t("common.close")}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+      </div>
+    </div>
+  );
+}
