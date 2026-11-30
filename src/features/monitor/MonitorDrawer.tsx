@@ -15,8 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { ErrorHotspot, TelemetryMode } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
-import { useGoalP3I18n } from "@/core/i18n/locales/goalP3Keys";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
 import { CodeMetricsTab } from "@/features/monitor/CodeMetricsTab";
@@ -59,7 +58,7 @@ export function MonitorDrawer({
   onOpenFeedbackInbox,
 }: MonitorDrawerProps) {
   const { t: tg } = useI18n();
-  const { t3 } = useGoalP3I18n();
+  const t3 = tg;
   const [activeTab, setActiveTab] = useState<"overview" | "code" | "versions">(
     "overview",
   );
@@ -131,7 +130,7 @@ export function MonitorDrawer({
                   : "border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary"
               }`}
             >
-              {t3(`monitorTabs.${tab}`)}
+              {t3(`monitorTabs.${tab}` as TranslationKey)}
             </button>
           ))}
         </div>

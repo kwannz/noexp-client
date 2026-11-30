@@ -18,7 +18,7 @@ import type {
   WorkTaskItem,
   WorkTaskStatus,
 } from "@/core/bindings";
-import { useGoalP3I18n } from "@/core/i18n/locales/goalP3Keys";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
@@ -92,7 +92,7 @@ function TaskTreeBranch({
   onDelete: (taskId: string) => void;
   onInspectRun?: (runId: string) => void;
 }) {
-  const { t3 } = useGoalP3I18n();
+  const { t: t3 } = useI18n();
   const [showSkillSplit, setShowSkillSplit] = useState(false);
   const { task } = node;
 
@@ -114,7 +114,7 @@ function TaskTreeBranch({
                 {task.title}
               </span>
               <Badge variant={statusVariant(task.status)}>
-                {t3(`tasks.status.${task.status}`)}
+                {t3(`tasks.status.${task.status}` as TranslationKey)}
               </Badge>
               {task.assignedRole && (
                 <Badge variant="cool">{task.assignedRole}</Badge>
@@ -172,7 +172,7 @@ function TaskTreeBranch({
             >
               {WORK_TASK_STATUSES.map((st) => (
                 <option key={st} value={st}>
-                  {t3(`tasks.status.${st}`)}
+                  {t3(`tasks.status.${st}` as TranslationKey)}
                 </option>
               ))}
             </select>
@@ -271,7 +271,7 @@ function TaskTreeBranch({
 }
 
 export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
-  const { t3 } = useGoalP3I18n();
+  const { t: t3 } = useI18n();
   const {
     open,
     activeTab,
@@ -512,7 +512,7 @@ export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
                 >
                   {TODO_PRIORITIES.map((p) => (
                     <option key={p} value={p}>
-                      {t3(`tasks.priority.${p}`)}
+                      {t3(`tasks.priority.${p}` as TranslationKey)}
                     </option>
                   ))}
                 </select>
@@ -620,7 +620,7 @@ export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
                     </button>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <Badge variant={priorityVariant(item.priority)}>
-                        {t3(`tasks.priority.${item.priority}`)}
+                        {t3(`tasks.priority.${item.priority}` as TranslationKey)}
                       </Badge>
                       {item.tags.map((tag) => (
                         <Badge key={tag} variant="neutral">
@@ -667,7 +667,7 @@ export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
                   <option value="all">{t3("tasks.status.all")}</option>
                   {WORK_TASK_STATUSES.map((st) => (
                     <option key={st} value={st}>
-                      {t3(`tasks.status.${st}`)}
+                      {t3(`tasks.status.${st}` as TranslationKey)}
                     </option>
                   ))}
                 </select>

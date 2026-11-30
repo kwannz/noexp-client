@@ -11,6 +11,7 @@ import {
   Gauge,
   Globe,
   Languages,
+  ListTodo,
   Moon,
   PanelLeft,
   Plug,
@@ -63,6 +64,8 @@ interface TopNavProps {
   onToggleSkills?: () => void;
   schedulesOpen?: boolean;
   onToggleSchedules?: () => void;
+  tasksOpen?: boolean;
+  onToggleTasks?: () => void;
   pluginsOpen?: boolean;
   onTogglePluginsDrawer?: () => void;
   diagnosticsOpen?: boolean;
@@ -103,6 +106,8 @@ export function TopNav({
   onToggleSkills,
   schedulesOpen = false,
   onToggleSchedules,
+  tasksOpen = false,
+  onToggleTasks,
   pluginsOpen = false,
   onTogglePluginsDrawer,
   diagnosticsOpen = false,
@@ -370,6 +375,21 @@ export function TopNav({
               aria-label={t("nav.toggleSchedulesAria")}
             >
               <CalendarClock className="h-4 w-4 text-accent-cool" />
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* Todos & Work Tasks Drawer Toggle (Goal Phase 3) */}
+        {onToggleTasks && (
+          <Tooltip label={t("nav.tasksTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleTasks}
+              className={cn(tasksOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleTasksAria")}
+            >
+              <ListTodo className="h-4 w-4 text-accent-emerald" />
             </Button>
           </Tooltip>
         )}

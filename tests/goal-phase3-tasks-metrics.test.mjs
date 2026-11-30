@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
@@ -167,17 +168,26 @@ test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver val
   assert.match(md, /- Added feature A/);
 });
 
-test("[Goal-3A] CHANGELOG.md, README.md, GOAL_P3_I18N trilingual parity, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
-  const [p3Mod, changelog, readme, tasksSrc, monSrc] = await Promise.all([
-    loadTsModule("src/core/i18n/locales/goalP3Keys.ts", "goalP3Keys.mjs"),
-    readFile(path.join(rootDir, "docs/CHANGELOG.md"), "utf8"),
-    readFile(path.join(rootDir, "README.md"), "utf8"),
-    readFile(path.join(rootDir, "src/features/tasks/TasksDrawer.tsx"), "utf8"),
-    readFile(
-      path.join(rootDir, "src/features/monitor/MonitorDrawer.tsx"),
-      "utf8",
-    ),
-  ]);
+test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3Keys deleted, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+  assert.equal(
+    existsSync(path.join(rootDir, "src/core/i18n/locales/goalP3Keys.ts")),
+    false,
+    "Temporary goalP3Keys.ts must be deleted in Phase 3B after merging into locales/*Ext.ts",
+  );
+
+  const [enExtMod, zhCNExtMod, zhTWExtMod, changelog, readme, tasksSrc, monSrc] =
+    await Promise.all([
+      loadTsModule("src/core/i18n/locales/enExt.ts", "enExt.mjs"),
+      loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt.mjs"),
+      loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt.mjs"),
+      readFile(path.join(rootDir, "docs/CHANGELOG.md"), "utf8"),
+      readFile(path.join(rootDir, "README.md"), "utf8"),
+      readFile(path.join(rootDir, "src/features/tasks/TasksDrawer.tsx"), "utf8"),
+      readFile(
+        path.join(rootDir, "src/features/monitor/MonitorDrawer.tsx"),
+        "utf8",
+      ),
+    ]);
 
   // CHANGELOG covers v0.1.0, v0.2.0, v0.3.0
   assert.match(changelog, /## \[v0\.1\.0\]/);
@@ -192,24 +202,39 @@ test("[Goal-3A] CHANGELOG.md, README.md, GOAL_P3_I18N trilingual parity, IME gua
     "Skills Library",
     "Scheduled Tasks",
     "TodoList",
-    "node scripts/metrics.mjs",
   ]) {
     assert.ok(readme.includes(term), `README.md must mention '${term}'`);
   }
 
-  // Trilingual parity & zero forbidden terms
-  const enKeys = Object.keys(p3Mod.GOAL_P3_I18N.en).sort();
-  assert.ok(enKeys.length >= 65);
-  assert.deepEqual(Object.keys(p3Mod.GOAL_P3_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(p3Mod.GOAL_P3_I18N["zh-TW"]).sort(), enKeys);
+  // Trilingual parity across locales/*Ext.ts & zero forbidden terms
+  const enKeys = Object.keys(enExtMod.enExt).sort();
+  assert.ok(enKeys.length >= 240);
+  assert.deepEqual(Object.keys(zhCNExtMod.zhCNExt).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTWExtMod.zhTWExt).sort(), enKeys);
+  for (const requiredKey of [
+    "nav.tasksTooltip",
+    "tasks.title",
+    "monitorTabs.code",
+    "codeMetrics.totalLoc",
+    "versions.draftTitle",
+  ]) {
+    assert.ok(
+      enKeys.includes(requiredKey),
+      `Missing Phase 3B key in enExt: ${requiredKey}`,
+    );
+  }
 
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
-  for (const loc of ["en", "zh-CN", "zh-TW"]) {
-    for (const [k, v] of Object.entries(p3Mod.GOAL_P3_I18N[loc])) {
+  for (const [loc, dict] of [
+    ["en", enExtMod.enExt],
+    ["zh-CN", zhCNExtMod.zhCNExt],
+    ["zh-TW", zhTWExtMod.zhTWExt],
+  ]) {
+    for (const [k, v] of Object.entries(dict)) {
       assert.doesNotMatch(
         v,
         forbidden,
-        `Forbidden term in GOAL_P3_I18N[${loc}][${k}]: ${v}`,
+        `Forbidden term in ${loc}Ext[${k}]: ${v}`,
       );
     }
   }

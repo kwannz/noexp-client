@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { CodeMetricsSnapshot } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
-import { useGoalP3I18n } from "@/core/i18n/locales/goalP3Keys";
+import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 
@@ -70,7 +70,7 @@ export function evaluateRule10Health(snapshot: CodeMetricsSnapshot): {
 }
 
 export function CodeMetricsTab() {
-  const { t3 } = useGoalP3I18n();
+  const { t: t3 } = useI18n();
   const [metrics, setMetrics] = useState<CodeMetricsSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

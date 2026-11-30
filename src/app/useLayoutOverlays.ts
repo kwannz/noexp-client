@@ -52,6 +52,9 @@ export interface UseLayoutOverlaysOptions {
   schedulesOpen: boolean;
   openSchedulesDrawer: () => Promise<void>;
   closeSchedules: () => void;
+  tasksOpen: boolean;
+  openTasksDrawer: () => Promise<void>;
+  closeTasks: () => void;
   activeRunIdRef: RefObject<string | null>;
   activeConvIdRef: RefObject<string | null>;
 }
@@ -72,6 +75,9 @@ export function useLayoutOverlays({
   schedulesOpen,
   openSchedulesDrawer,
   closeSchedules,
+  tasksOpen,
+  openTasksDrawer,
+  closeTasks,
   activeRunIdRef,
   activeConvIdRef,
 }: UseLayoutOverlaysOptions) {
@@ -111,12 +117,14 @@ export function useLayoutOverlays({
     closeMonitor();
     closeSkills();
     closeSchedules();
+    closeTasks();
   }, [
     closeDiagnostics,
     closeFeedback,
     closeMonitor,
     closeSchedules,
     closeSkills,
+    closeTasks,
   ]);
 
   const collapseCompactChrome = useCallback(() => {
@@ -222,6 +230,22 @@ export function useLayoutOverlays({
     collapseCompactChrome,
     openSchedulesDrawer,
     schedulesOpen,
+  ]);
+
+  const toggleTasksDrawer = useCallback(() => {
+    if (tasksOpen) {
+      closeTasks();
+      return;
+    }
+    closeAllOverlays();
+    collapseCompactChrome();
+    void openTasksDrawer();
+  }, [
+    closeAllOverlays,
+    closeTasks,
+    collapseCompactChrome,
+    openTasksDrawer,
+    tasksOpen,
   ]);
 
   const makeExclusiveToggle = useCallback(
@@ -349,7 +373,8 @@ export function useLayoutOverlays({
     feedbackOpen ||
     monitorOpen ||
     skillsOpen ||
-    schedulesOpen;
+    schedulesOpen ||
+    tasksOpen;
 
   return {
     isCompactViewport,
@@ -387,6 +412,7 @@ export function useLayoutOverlays({
     openSkillsDrawerExclusive,
     toggleSkillsDrawer,
     toggleSchedulesDrawer,
+    toggleTasksDrawer,
     toggleDiagnosticsDrawer,
     toggleMonitorDrawer,
     toggleFeedbackDrawer,

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { VersionMilestone } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
-import { useGoalP3I18n } from "@/core/i18n/locales/goalP3Keys";
+import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
@@ -43,7 +43,7 @@ export function buildChangelogEntryDraft(params: {
 }
 
 export function VersionTab() {
-  const { t3 } = useGoalP3I18n();
+  const { t: t3 } = useI18n();
   const [milestones, setMilestones] = useState<VersionMilestone[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -38,6 +38,7 @@ import { useFeedbackStore } from "@/features/feedback/store";
 import { useMonitorStore } from "@/features/monitor/store";
 import { useSkillsStore } from "@/features/skills/store";
 import { useSchedulesStore } from "@/features/schedules/store";
+import { useTasksStore } from "@/features/tasks/store";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
@@ -63,6 +64,9 @@ export function App() {
   const schedulesOpen = useSchedulesStore((s) => s.open);
   const openSchedulesDrawer = useSchedulesStore((s) => s.openDrawer);
   const closeSchedules = useSchedulesStore((s) => s.close);
+  const tasksOpen = useTasksStore((s) => s.open);
+  const openTasksDrawer = useTasksStore((s) => s.openDrawer);
+  const closeTasks = useTasksStore((s) => s.close);
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -131,6 +135,7 @@ export function App() {
     openSkillsDrawerExclusive,
     toggleSkillsDrawer,
     toggleSchedulesDrawer,
+    toggleTasksDrawer,
     toggleDiagnosticsDrawer,
     toggleMonitorDrawer,
     toggleFeedbackDrawer,
@@ -157,6 +162,9 @@ export function App() {
     schedulesOpen,
     openSchedulesDrawer,
     closeSchedules,
+    tasksOpen,
+    openTasksDrawer,
+    closeTasks,
     activeRunIdRef,
     activeConvIdRef,
   });
@@ -510,6 +518,10 @@ export function App() {
     setSchedulesDrawerOpen: (open) => {
       if (!open) closeSchedules();
     },
+    tasksDrawerOpen: tasksOpen,
+    setTasksDrawerOpen: (open) => {
+      if (!open) closeTasks();
+    },
     isCompactViewport,
     splitOpen,
     setSplitOpen,
@@ -640,6 +652,8 @@ export function App() {
         onToggleSkills={toggleSkillsDrawer}
         schedulesOpen={schedulesOpen}
         onToggleSchedules={toggleSchedulesDrawer}
+        tasksOpen={tasksOpen}
+        onToggleTasks={toggleTasksDrawer}
         pluginsOpen={pluginsDrawerOpen}
         onTogglePluginsDrawer={togglePluginsDrawer}
         diagnosticsOpen={diagnosticsOpen}

@@ -29,6 +29,7 @@ import { FeedbackDrawer } from "@/features/feedback/FeedbackDrawer";
 import { MonitorDrawer } from "@/features/monitor/MonitorDrawer";
 import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
 import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
+import { TasksDrawer } from "@/features/tasks/TasksDrawer";
 import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
@@ -230,6 +231,8 @@ export function AppDrawers(props: AppDrawersProps) {
         activeConversationId={props.activeConvId}
         onInspectRun={props.onInspectRun}
       />
+
+      <TasksDrawer onInspectRun={props.onInspectRun} />
 
       <WebUnlockScreen
         open={props.webAuthNotice !== null}
