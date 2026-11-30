@@ -23,10 +23,7 @@ import {
   translatePreset,
   useI18n,
 } from "@/core/i18n";
-import {
-  normalizeEntityTag,
-  useGoalP2I18n,
-} from "@/core/i18n/locales/goalP2Keys";
+import { normalizeEntityTag } from "@/core/skillHelpers";
 import { ipc } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { formatShortcut } from "@/ui/platform";
@@ -93,7 +90,7 @@ export function Sidebar({
   onClearPreset,
 }: SidebarProps) {
   const { t } = useI18n();
-  const { tp } = useGoalP2I18n();
+  const tp = t;
   const pendingDelete = useSidebarStore((s) => s.pendingDelete);
   const rememberTitle = useSidebarStore((s) => s.rememberTitle);
   const undoDelete = useSidebarStore((s) => s.undoDelete);

@@ -5,6 +5,7 @@ import type {
   GlobalConfig,
   ModelSpec,
   OffloadedRef,
+  ScenarioPreset,
   SshConfigAlias,
   SshExecResult,
   SshHostConfig,
@@ -26,6 +27,8 @@ import { RolesDrawer } from "@/features/roles/RolesDrawer";
 import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
 import { FeedbackDrawer } from "@/features/feedback/FeedbackDrawer";
 import { MonitorDrawer } from "@/features/monitor/MonitorDrawer";
+import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
+import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
 import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
@@ -95,6 +98,10 @@ export interface AppDrawersProps {
   pluginsDrawerOpen: boolean;
   onOpenPluginsDrawer: () => void;
   onClosePluginsDrawer: () => void;
+
+  selectedPresetId: string | null;
+  onApplySkill: (skill: ScenarioPreset) => void;
+  onSkillsChanged: () => void;
 
   showToast: (text: string) => void;
   toast: ToastMessage | null;
@@ -212,6 +219,17 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <FeedbackDrawer />
+
+      <SkillsDrawer
+        activeSkillId={props.selectedPresetId}
+        onApplySkill={props.onApplySkill}
+        onSkillsChanged={props.onSkillsChanged}
+      />
+
+      <SchedulesDrawer
+        activeConversationId={props.activeConvId}
+        onInspectRun={props.onInspectRun}
+      />
 
       <WebUnlockScreen
         open={props.webAuthNotice !== null}

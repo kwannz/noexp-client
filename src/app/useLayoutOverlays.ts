@@ -46,6 +46,12 @@ export interface UseLayoutOverlaysOptions {
   monitorOpen: boolean;
   openMonitorDrawer: () => Promise<void>;
   closeMonitor: () => void;
+  skillsOpen: boolean;
+  openSkillsDrawer: () => Promise<void>;
+  closeSkills: () => void;
+  schedulesOpen: boolean;
+  openSchedulesDrawer: () => Promise<void>;
+  closeSchedules: () => void;
   activeRunIdRef: RefObject<string | null>;
   activeConvIdRef: RefObject<string | null>;
 }
@@ -60,6 +66,12 @@ export function useLayoutOverlays({
   monitorOpen,
   openMonitorDrawer,
   closeMonitor,
+  skillsOpen,
+  openSkillsDrawer,
+  closeSkills,
+  schedulesOpen,
+  openSchedulesDrawer,
+  closeSchedules,
   activeRunIdRef,
   activeConvIdRef,
 }: UseLayoutOverlaysOptions) {
@@ -97,7 +109,15 @@ export function useLayoutOverlays({
     closeDiagnostics();
     closeFeedback();
     closeMonitor();
-  }, [closeDiagnostics, closeFeedback, closeMonitor]);
+    closeSkills();
+    closeSchedules();
+  }, [
+    closeDiagnostics,
+    closeFeedback,
+    closeMonitor,
+    closeSchedules,
+    closeSkills,
+  ]);
 
   const collapseCompactChrome = useCallback(() => {
     if (isCompactViewport) {
@@ -172,6 +192,36 @@ export function useLayoutOverlays({
     collapseCompactChrome,
     feedbackOpen,
     openFeedbackBlank,
+  ]);
+
+  const openSkillsDrawerExclusive = useCallback(() => {
+    closeAllOverlays();
+    collapseCompactChrome();
+    void openSkillsDrawer();
+  }, [closeAllOverlays, collapseCompactChrome, openSkillsDrawer]);
+
+  const toggleSkillsDrawer = useCallback(() => {
+    if (skillsOpen) {
+      closeSkills();
+      return;
+    }
+    openSkillsDrawerExclusive();
+  }, [closeSkills, openSkillsDrawerExclusive, skillsOpen]);
+
+  const toggleSchedulesDrawer = useCallback(() => {
+    if (schedulesOpen) {
+      closeSchedules();
+      return;
+    }
+    closeAllOverlays();
+    collapseCompactChrome();
+    void openSchedulesDrawer();
+  }, [
+    closeAllOverlays,
+    closeSchedules,
+    collapseCompactChrome,
+    openSchedulesDrawer,
+    schedulesOpen,
   ]);
 
   const makeExclusiveToggle = useCallback(
@@ -297,7 +347,9 @@ export function useLayoutOverlays({
     pluginsDrawerOpen ||
     diagnosticsOpen ||
     feedbackOpen ||
-    monitorOpen;
+    monitorOpen ||
+    skillsOpen ||
+    schedulesOpen;
 
   return {
     isCompactViewport,
@@ -332,6 +384,9 @@ export function useLayoutOverlays({
     openRulesDrawer,
     openRolesDrawer,
     openPluginsDrawer,
+    openSkillsDrawerExclusive,
+    toggleSkillsDrawer,
+    toggleSchedulesDrawer,
     toggleDiagnosticsDrawer,
     toggleMonitorDrawer,
     toggleFeedbackDrawer,

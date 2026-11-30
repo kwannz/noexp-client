@@ -15,11 +15,9 @@ import {
   X,
 } from "lucide-react";
 import type { ScheduleJob, ScheduleTrigger } from "@/core/bindings";
-import {
-  normalizeEntityTag,
-  SPECIALIST_ROLE_IDS,
-  useGoalP2I18n,
-} from "@/core/i18n/locales/goalP2Keys";
+import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
+import { useI18n, type TranslationKey } from "@/core/i18n";
+import { normalizeEntityTag } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
 import {
@@ -43,7 +41,7 @@ export function SchedulesDrawer({
   activeConversationId = null,
   onInspectRun,
 }: SchedulesDrawerProps) {
-  const { tp } = useGoalP2I18n();
+  const { t: tp } = useI18n();
   const {
     open,
     jobs,
@@ -80,7 +78,7 @@ export function SchedulesDrawer({
   const roleOptions = useMemo(() => {
     const builtin = SPECIALIST_ROLE_IDS.map((id) => ({
       id,
-      label: tp(`schedules.role.${id}`),
+      label: tp(`schedules.role.${id}` as TranslationKey),
     }));
     const seen = new Set<string>(SPECIALIST_ROLE_IDS);
     const extras = customRoles
@@ -324,7 +322,7 @@ export function SchedulesDrawer({
                         : "border-hairline bg-surface text-ink-secondary"
                     }`}
                   >
-                    {tp(`schedules.trigger.${kind}`)}
+                    {tp(`schedules.trigger.${kind}` as TranslationKey)}
                   </button>
                 ))}
               </div>

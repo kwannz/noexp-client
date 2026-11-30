@@ -16,11 +16,9 @@ import {
   X,
 } from "lucide-react";
 import type { ScenarioPreset, SkillCategory } from "@/core/bindings";
-import {
-  normalizeEntityTag,
-  SPECIALIST_ROLE_IDS,
-  useGoalP2I18n,
-} from "@/core/i18n/locales/goalP2Keys";
+import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
+import { useI18n, type TranslationKey } from "@/core/i18n";
+import { normalizeEntityTag } from "@/core/skillHelpers";
 import { triggerTextDownload } from "@/ui/download";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer } from "@/ui/primitives";
@@ -40,13 +38,15 @@ import { useSkillsStore } from "@/features/skills/store";
 export interface SkillsDrawerProps {
   activeSkillId?: string | null;
   onApplySkill?: (skill: ScenarioPreset) => void;
+  onSkillsChanged?: () => void;
 }
 
 export function SkillsDrawer({
   activeSkillId = null,
   onApplySkill,
+  onSkillsChanged,
 }: SkillsDrawerProps) {
-  const { tp } = useGoalP2I18n();
+  const { t: tp } = useI18n();
   const {
     open,
     skills,
@@ -126,6 +126,7 @@ export function SkillsDrawer({
     if (saved) {
       setEditingDraft(null);
       setFormError(null);
+      onSkillsChanged?.();
     }
   };
 
@@ -134,6 +135,14 @@ export function SkillsDrawer({
     if (count !== null) {
       setImportText("");
       setShowImportExport(false);
+      onSkillsChanged?.();
+    }
+  };
+
+  const handleDeleteSkill = async (skillId: string) => {
+    const ok = await deleteSkill(skillId);
+    if (ok) {
+      onSkillsChanged?.();
     }
   };
 
@@ -339,7 +348,7 @@ export function SkillsDrawer({
                 >
                   {EDITABLE_SKILL_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
-                      {tp(`skills.category.${c}`)}
+                      {tp(`skills.category.${c}` as TranslationKey)}
                     </option>
                   ))}
                 </select>
@@ -379,7 +388,7 @@ export function SkillsDrawer({
                   <option value="">{tp("schedules.fieldRoleNone")}</option>
                   {SPECIALIST_ROLE_IDS.map((roleId) => (
                     <option key={roleId} value={roleId}>
-                      {tp(`schedules.role.${roleId}`)}
+                      {tp(`schedules.role.${roleId}` as TranslationKey)}
                     </option>
                   ))}
                 </select>
@@ -507,7 +516,7 @@ export function SkillsDrawer({
                         : "border-hairline bg-surface text-ink-secondary hover:text-ink-primary"
                     }`}
                   >
-                    {tp(`skills.category.${cat}`)}
+                    {tp(`skills.category.${cat}` as TranslationKey)}
                   </button>
                 ))}
               </div>
@@ -561,7 +570,7 @@ export function SkillsDrawer({
                               {skill.title}
                             </span>
                             <Badge variant="cool">
-                              {tp(`skills.category.${skill.category}`)}
+                              {tp(`skills.category.${skill.category}` as TranslationKey)}
                             </Badge>
                             <Badge variant="neutral">v{skill.version}</Badge>
                             {skill.recommendedRole && (
@@ -647,7 +656,7 @@ export function SkillsDrawer({
                             size="xs"
                             variant="ghost"
                             disabled={saving}
-                            onClick={() => void deleteSkill(skill.id)}
+                            onClick={() => void handleDeleteSkill(skill.id)}
                           >
                             <Trash2 className="h-3 w-3 text-accent-rose" />
                             {tp("skills.deleteButton")}

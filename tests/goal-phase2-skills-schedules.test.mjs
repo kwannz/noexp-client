@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
@@ -175,13 +176,23 @@ test("[Goal-2A] Schedules 5-field Cron validation, interval math, and job valida
   );
 });
 
-test("[Goal-2A] Composer non-destructive Skill injection, Sidebar multi-tags, specialist roles, trilingual parity, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
-  const p2Mod = await loadTsModule(
-    "src/core/i18n/locales/goalP2Keys.ts",
-    "goalP2Keys.mjs",
+test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, specialist roles, trilingual locales/*Ext parity, goalP2Keys deleted, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+  assert.equal(
+    existsSync(path.join(rootDir, "src/core/i18n/locales/goalP2Keys.ts")),
+    false,
+    "Temporary goalP2Keys.ts must be deleted in Phase 2B after merging into locales/*Ext.ts",
   );
 
-  // Specialist role IDs aligned with backend
+  const [rolesMod, helperMod, enExtMod, zhCNExtMod, zhTWExtMod] =
+    await Promise.all([
+      loadTsModule("src/core/delegateRoles.ts", "delegateRoles.mjs"),
+      loadTsModule("src/core/skillHelpers.ts", "skillHelpers.mjs"),
+      loadTsModule("src/core/i18n/locales/enExt.ts", "enExt.mjs"),
+      loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt.mjs"),
+      loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt.mjs"),
+    ]);
+
+  // Specialist role IDs aligned with backend + EN/ZH alias normalization
   for (const roleId of [
     "research_scientist",
     "software_engineer",
@@ -192,8 +203,17 @@ test("[Goal-2A] Composer non-destructive Skill injection, Sidebar multi-tags, sp
     "verifier",
     "general",
   ]) {
-    assert.ok(p2Mod.SPECIALIST_ROLE_IDS.includes(roleId));
+    assert.ok(rolesMod.SPECIALIST_ROLE_IDS.includes(roleId));
   }
+  assert.equal(
+    rolesMod.normalizeDelegateRole("科研专家"),
+    "research_scientist",
+  );
+  assert.equal(rolesMod.normalizeDelegateRole("swe"), "software_engineer");
+  assert.equal(
+    rolesMod.normalizeDelegateRole("运维专家"),
+    "operations_specialist",
+  );
 
   // Non-destructive mergeSkillIntoDraft preserves user draft!
   const skill = {
@@ -201,32 +221,54 @@ test("[Goal-2A] Composer non-destructive Skill injection, Sidebar multi-tags, sp
     subtitle: "Verify build artifacts",
     checklist: ["Run tests", "Check changelog"],
   };
-  const emptyMerge = p2Mod.mergeSkillIntoDraft("", skill);
+  const emptyMerge = helperMod.mergeSkillIntoDraft("", skill);
   assert.equal(emptyMerge.mode, "populated");
   assert.match(emptyMerge.nextDraft, /\[Release Checklist\]/);
   assert.match(emptyMerge.nextDraft, /1\. Run tests/);
 
-  const existingMerge = p2Mod.mergeSkillIntoDraft(
+  const existingMerge = helperMod.mergeSkillIntoDraft(
     "Please inspect my draft PR #42",
     skill,
   );
   assert.equal(existingMerge.mode, "appended");
-  assert.ok(existingMerge.nextDraft.startsWith("Please inspect my draft PR #42"));
+  assert.ok(
+    existingMerge.nextDraft.startsWith("Please inspect my draft PR #42"),
+  );
   assert.match(existingMerge.nextDraft, /2\. Check changelog/);
 
-  // Trilingual parity & zero forbidden terms
-  const enKeys = Object.keys(p2Mod.GOAL_P2_I18N.en).sort();
-  assert.ok(enKeys.length >= 80);
-  assert.deepEqual(Object.keys(p2Mod.GOAL_P2_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(p2Mod.GOAL_P2_I18N["zh-TW"]).sort(), enKeys);
+  // Trilingual parity across locales/*Ext.ts & zero forbidden terms
+  const enKeys = Object.keys(enExtMod.enExt).sort();
+  assert.ok(enKeys.length >= 160);
+  assert.deepEqual(Object.keys(zhCNExtMod.zhCNExt).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTWExtMod.zhTWExt).sort(), enKeys);
+  for (const requiredKey of [
+    "nav.skillsTooltip",
+    "nav.schedulesTooltip",
+    "skills.title",
+    "schedules.title",
+    "sidebarTags.allTags",
+    "composerSkill.button",
+    "delegate.role.research_scientist",
+    "delegate.role.software_engineer",
+    "delegate.role.operations_specialist",
+  ]) {
+    assert.ok(
+      enKeys.includes(requiredKey),
+      `Missing Phase 2B key in enExt: ${requiredKey}`,
+    );
+  }
 
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
-  for (const loc of ["en", "zh-CN", "zh-TW"]) {
-    for (const [k, v] of Object.entries(p2Mod.GOAL_P2_I18N[loc])) {
+  for (const [loc, dict] of [
+    ["en", enExtMod.enExt],
+    ["zh-CN", zhCNExtMod.zhCNExt],
+    ["zh-TW", zhTWExtMod.zhTWExt],
+  ]) {
+    for (const [k, v] of Object.entries(dict)) {
       assert.doesNotMatch(
         v,
         forbidden,
-        `Forbidden term in GOAL_P2_I18N[${loc}][${k}]: ${v}`,
+        `Forbidden term in ${loc}Ext[${k}]: ${v}`,
       );
     }
   }

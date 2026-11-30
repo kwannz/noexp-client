@@ -1,5 +1,5 @@
 import type { ScenarioPreset, SkillCategory } from "@/core/bindings";
-import { normalizeEntityTag } from "@/core/i18n/locales/goalP2Keys";
+import { normalizeEntityTag } from "@/core/skillHelpers";
 
 export type SkillCategoryFilter = "all" | SkillCategory;
 

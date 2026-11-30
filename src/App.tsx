@@ -6,21 +6,15 @@ import type {
   BrowserSpaceState,
   Conversation,
   ConversationTreeView,
-  ErrorHotspot,
   GlobalConfig,
   HarnessPhase,
   ScenarioPreset,
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
-import { describeAppError, type ThreePartErrorView } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { ipc, isLocalGatewayUrl, isTauriRuntime } from "@/core/transport";
-import {
-  subscribeTransportResync,
-  subscribeWebAuthRequired,
-  type AuthRequiredNotice,
-} from "@/core/transport/httpShell";
+import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import {
   extractLatestPreviewableArtifact,
   extractPreviewableArtifacts,
@@ -33,6 +27,7 @@ import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useHarnessEvents } from "@/app/useHarnessEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
+import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
@@ -41,6 +36,8 @@ import { Composer } from "@/features/chat/Composer";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { useFeedbackStore } from "@/features/feedback/store";
 import { useMonitorStore } from "@/features/monitor/store";
+import { useSkillsStore } from "@/features/skills/store";
+import { useSchedulesStore } from "@/features/schedules/store";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
@@ -60,12 +57,12 @@ export function App() {
   const monitorOpen = useMonitorStore((s) => s.open);
   const openMonitorDrawer = useMonitorStore((s) => s.openDrawer);
   const closeMonitor = useMonitorStore((s) => s.close);
-
-  // Web shell auth unlock & bootstrap reload counter
-  const [webAuthNotice, setWebAuthNotice] = useState<AuthRequiredNotice | null>(
-    null,
-  );
-  const [bootstrapNonce, setBootstrapNonce] = useState(0);
+  const skillsOpen = useSkillsStore((s) => s.open);
+  const openSkillsDrawer = useSkillsStore((s) => s.openDrawer);
+  const closeSkills = useSkillsStore((s) => s.close);
+  const schedulesOpen = useSchedulesStore((s) => s.open);
+  const openSchedulesDrawer = useSchedulesStore((s) => s.openDrawer);
+  const closeSchedules = useSchedulesStore((s) => s.close);
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -131,6 +128,9 @@ export function App() {
     openRulesDrawer,
     openRolesDrawer,
     openPluginsDrawer,
+    openSkillsDrawerExclusive,
+    toggleSkillsDrawer,
+    toggleSchedulesDrawer,
     toggleDiagnosticsDrawer,
     toggleMonitorDrawer,
     toggleFeedbackDrawer,
@@ -151,6 +151,12 @@ export function App() {
     monitorOpen,
     openMonitorDrawer,
     closeMonitor,
+    skillsOpen,
+    openSkillsDrawer,
+    closeSkills,
+    schedulesOpen,
+    openSchedulesDrawer,
+    closeSchedules,
     activeRunIdRef,
     activeConvIdRef,
   });
@@ -315,6 +321,63 @@ export function App() {
     showToast,
   });
 
+  const {
+    webAuthNotice,
+    bootstrapNonce,
+    handleWebAuthUnlocked,
+    handleReportErrorView,
+    handleReportFromDiagnostics,
+    handleReportHotspot,
+    handleInspectHotspot,
+    handleOpenFeedbackInbox,
+  } = useWebSessionBridge({
+    activeConvIdRef,
+    activeRunIdRef,
+    setTreeView,
+    setPendingApprovals,
+    setSpaces,
+    closeAllOverlays,
+    openDiagnosticsForRun,
+    openFeedbackFromError,
+    openFeedbackInbox,
+  });
+
+  const handleSkillsChanged = useCallback(() => {
+    void ipc
+      .listPresets()
+      .then((list) => setPresets(list))
+      .catch((err) => {
+        showToast(extractErrorMessage(err), "error", { err });
+      });
+  }, [showToast]);
+
+  const handleApplySkillFromDrawer = useCallback(
+    (skill: ScenarioPreset) => {
+      void handleSelectPreset(skill);
+      closeSkills();
+    },
+    [closeSkills, handleSelectPreset],
+  );
+
+  const handleUpdateConversationTags = useCallback(
+    async (convId: string, tags: string[]) => {
+      try {
+        const updated = await ipc.updateConversationTags(convId, tags);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === updated.id ? updated : c)),
+        );
+        setTreeView((prev) =>
+          prev && prev.conversation.id === updated.id
+            ? { ...prev, conversation: updated }
+            : prev,
+        );
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+      }
+    },
+    [showToast],
+  );
+
   // Initial bootstrap + silent background model sync when gateway & key exist
   useEffect(() => {
     let mounted = true;
@@ -397,107 +460,6 @@ export function App() {
     showToast,
   ]);
 
-  // Web shell auth-unlock & SSE reconnect / system:lagged state resynchronization
-  useEffect(() => {
-    if (isTauriRuntime()) return;
-    const unsubAuth = subscribeWebAuthRequired((notice) => {
-      setWebAuthNotice(notice);
-    });
-    const unsubResync = subscribeTransportResync(() => {
-      const convId = activeConvIdRef.current;
-      if (convId) {
-        void ipc
-          .getConversationTree(convId)
-          .then((view) => setTreeView(view))
-          .catch((err) => {
-            console.warn("[noexp/resync] failed to refresh conversation tree:", err);
-          });
-      }
-      void ipc
-        .listPendingApprovals()
-        .then((approvals) => setPendingApprovals(approvals))
-        .catch((err) => {
-          console.warn("[noexp/resync] failed to refresh pending approvals:", err);
-        });
-      void ipc
-        .listBrowserSpaces()
-        .then((spcs) => setSpaces(spcs))
-        .catch((err) => {
-          console.warn("[noexp/resync] failed to refresh browser spaces:", err);
-        });
-    });
-    return () => {
-      unsubAuth();
-      unsubResync();
-    };
-  }, []);
-
-  const handleWebAuthUnlocked = useCallback(() => {
-    setWebAuthNotice(null);
-    setBootstrapNonce((n) => n + 1);
-  }, []);
-
-  const handleReportErrorView = useCallback(
-    (view: ThreePartErrorView) => {
-      closeAllOverlays();
-      void openFeedbackFromError({
-        title: `[${view.code}]${view.sourceLocation ? ` (${view.sourceLocation})` : ""}`,
-        errorCode: view.code,
-        sourceFile: view.sourceFile,
-        sourceLine: view.sourceLine,
-        modulePath: view.modulePath,
-        runId: view.runId,
-        conversationId: activeConvIdRef.current,
-      });
-    },
-    [closeAllOverlays, openFeedbackFromError],
-  );
-
-  const handleReportFromDiagnostics = useCallback(
-    (prefill: { runId?: string | null; errorCode?: string | null }) => {
-      closeAllOverlays();
-      void openFeedbackFromError({
-        title: prefill.errorCode ? `[${prefill.errorCode}]` : "",
-        errorCode: prefill.errorCode ?? null,
-        runId: prefill.runId ?? activeRunIdRef.current,
-        conversationId: activeConvIdRef.current,
-      });
-    },
-    [closeAllOverlays, openFeedbackFromError],
-  );
-
-  const handleReportHotspot = useCallback(
-    (hotspot: ErrorHotspot) => {
-      closeAllOverlays();
-      const loc = hotspot.sourceFile
-        ? `${hotspot.sourceFile}${hotspot.sourceLine ? `:${hotspot.sourceLine}` : ""}`
-        : hotspot.modulePath ?? "";
-      void openFeedbackFromError({
-        title: `[${hotspot.errorCode}]${loc ? ` (${loc})` : ""}`,
-        errorCode: hotspot.errorCode,
-        sourceFile: hotspot.sourceFile ?? null,
-        sourceLine: hotspot.sourceLine ?? null,
-        modulePath: hotspot.modulePath ?? null,
-        conversationId: activeConvIdRef.current,
-        tags: ["hotspot"],
-      });
-    },
-    [closeAllOverlays, openFeedbackFromError],
-  );
-
-  const handleInspectHotspot = useCallback(
-    (_hotspot: ErrorHotspot) => {
-      closeAllOverlays();
-      void openDiagnosticsForRun(null);
-    },
-    [closeAllOverlays, openDiagnosticsForRun],
-  );
-
-  const handleOpenFeedbackInbox = useCallback(() => {
-    closeAllOverlays();
-    void openFeedbackInbox();
-  }, [closeAllOverlays, openFeedbackInbox]);
-
   // Search filter
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -539,6 +501,14 @@ export function App() {
     monitorDrawerOpen: monitorOpen,
     setMonitorDrawerOpen: (open) => {
       if (!open) closeMonitor();
+    },
+    skillsDrawerOpen: skillsOpen,
+    setSkillsDrawerOpen: (open) => {
+      if (!open) closeSkills();
+    },
+    schedulesDrawerOpen: schedulesOpen,
+    setSchedulesDrawerOpen: (open) => {
+      if (!open) closeSchedules();
     },
     isCompactViewport,
     splitOpen,
@@ -666,6 +636,10 @@ export function App() {
         onToggleBudgetDrawer={toggleBudgetDrawer}
         memoryOpen={memoryDrawerOpen}
         onToggleMemoryDrawer={toggleMemoryDrawer}
+        skillsOpen={skillsOpen}
+        onToggleSkills={toggleSkillsDrawer}
+        schedulesOpen={schedulesOpen}
+        onToggleSchedules={toggleSchedulesDrawer}
         pluginsOpen={pluginsDrawerOpen}
         onTogglePluginsDrawer={togglePluginsDrawer}
         diagnosticsOpen={diagnosticsOpen}
@@ -708,6 +682,8 @@ export function App() {
             void handleRenameConversation(id, title)
           }
           onExportConversation={(id) => void handleExportConversation(id)}
+          onUpdateConversationTags={handleUpdateConversationTags}
+          onOpenSkillsDrawer={openSkillsDrawerExclusive}
           presets={presets}
           activePresetId={selectedPresetId}
           onSelectPreset={(preset) => void handleSelectPreset(preset)}
@@ -772,6 +748,7 @@ export function App() {
             spaces={spaces}
             onSelectPreset={(preset) => void handleSelectPreset(preset)}
             onClearPreset={() => void handleClearPreset()}
+            onOpenSkillsDrawer={openSkillsDrawerExclusive}
             onSelectSpace={(spaceId) => {
               setActiveSpaceId(spaceId);
               setSplitTab("browser");
@@ -907,6 +884,9 @@ export function App() {
         pluginsDrawerOpen={pluginsDrawerOpen}
         onOpenPluginsDrawer={openPluginsDrawer}
         onClosePluginsDrawer={() => setPluginsDrawerOpen(false)}
+        selectedPresetId={selectedPresetId}
+        onApplySkill={handleApplySkillFromDrawer}
+        onSkillsChanged={handleSkillsChanged}
         showToast={showToast}
         toast={toast}
         onDismissToast={() => setToast(null)}

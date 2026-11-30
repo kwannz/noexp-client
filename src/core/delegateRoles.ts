@@ -8,7 +8,19 @@ export const BUILTIN_DELEGATE_ROLES = [
   "general",
 ] as const;
 
+export const SPECIALIST_ROLE_IDS = [
+  "researcher",
+  "builder",
+  "operator",
+  "verifier",
+  "general",
+  "research_scientist",
+  "software_engineer",
+  "operations_specialist",
+] as const;
+
 export type BuiltInDelegateRole = (typeof BUILTIN_DELEGATE_ROLES)[number];
+export type SpecialistRoleId = (typeof SPECIALIST_ROLE_IDS)[number];
 
 export type DelegateRoleBadgeVariant =
   | "neutral"
@@ -43,6 +55,44 @@ export function normalizeDelegateRole(
     .split(/[:#@/]/)[0]
     .trim();
 
+  if (
+    cleaned === "research_scientist" ||
+    cleaned === "research-scientist" ||
+    cleaned === "scientist" ||
+    cleaned === "科研" ||
+    cleaned === "科研专家" ||
+    cleaned === "科研專家"
+  ) {
+    return "research_scientist";
+  }
+  if (
+    cleaned === "software_engineer" ||
+    cleaned === "software-engineer" ||
+    cleaned === "engineer" ||
+    cleaned === "swe" ||
+    cleaned === "dev" ||
+    cleaned === "开发" ||
+    cleaned === "開發" ||
+    cleaned === "研发工程师" ||
+    cleaned === "研發工程師"
+  ) {
+    return "software_engineer";
+  }
+  if (
+    cleaned === "operations_specialist" ||
+    cleaned === "operations-specialist" ||
+    cleaned === "ops" ||
+    cleaned === "运营" ||
+    cleaned === "營運" ||
+    cleaned === "运营专家" ||
+    cleaned === "營運專家" ||
+    cleaned === "运维" ||
+    cleaned === "運維" ||
+    cleaned === "运维专家" ||
+    cleaned === "運維專家"
+  ) {
+    return "operations_specialist";
+  }
   if (
     cleaned === "research" ||
     cleaned === "researcher" ||
@@ -95,6 +145,12 @@ export function getDelegateRoleKey(
       return "delegate.role.verifier";
     case "general":
       return "delegate.role.general";
+    case "research_scientist":
+      return "delegate.role.research_scientist";
+    case "software_engineer":
+      return "delegate.role.software_engineer";
+    case "operations_specialist":
+      return "delegate.role.operations_specialist";
     case "assistant":
       return "delegate.role.assistant";
     default:
@@ -117,10 +173,13 @@ export function getDelegateRoleBadgeVariant(
 ): DelegateRoleBadgeVariant {
   switch (role) {
     case "researcher":
+    case "research_scientist":
       return "cool";
     case "operator":
+    case "operations_specialist":
       return "warm";
     case "builder":
+    case "software_engineer":
       return "emerald";
     case "verifier":
       return "warm";

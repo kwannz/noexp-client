@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
+  BookOpen,
   Brain,
   Bug,
+  CalendarClock,
   Check,
   ChevronDown,
   Gauge,
@@ -57,6 +59,10 @@ interface TopNavProps {
   onToggleBudgetDrawer: () => void;
   memoryOpen?: boolean;
   onToggleMemoryDrawer?: () => void;
+  skillsOpen?: boolean;
+  onToggleSkills?: () => void;
+  schedulesOpen?: boolean;
+  onToggleSchedules?: () => void;
   pluginsOpen?: boolean;
   onTogglePluginsDrawer?: () => void;
   diagnosticsOpen?: boolean;
@@ -93,6 +99,10 @@ export function TopNav({
   onToggleBudgetDrawer,
   memoryOpen = false,
   onToggleMemoryDrawer,
+  skillsOpen = false,
+  onToggleSkills,
+  schedulesOpen = false,
+  onToggleSchedules,
   pluginsOpen = false,
   onTogglePluginsDrawer,
   diagnosticsOpen = false,
@@ -331,6 +341,36 @@ export function TopNav({
                 </span>
               )}
             </button>
+          </Tooltip>
+        )}
+
+        {/* Skills Library Drawer Toggle (Goal Phase 2) */}
+        {onToggleSkills && (
+          <Tooltip label={t("nav.skillsTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleSkills}
+              className={cn(skillsOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleSkillsAria")}
+            >
+              <BookOpen className="h-4 w-4 text-accent-warm" />
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* Scheduled Jobs Drawer Toggle (Goal Phase 2) */}
+        {onToggleSchedules && (
+          <Tooltip label={t("nav.schedulesTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleSchedules}
+              className={cn(schedulesOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleSchedulesAria")}
+            >
+              <CalendarClock className="h-4 w-4 text-accent-cool" />
+            </Button>
           </Tooltip>
         )}
 

@@ -25,10 +25,7 @@ import type {
   ScenarioPreset,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import {
-  mergeSkillIntoDraft,
-  useGoalP2I18n,
-} from "@/core/i18n/locales/goalP2Keys";
+import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
@@ -127,7 +124,7 @@ export function Composer({
   onCancel,
 }: ComposerProps) {
   const { t } = useI18n();
-  const { tp } = useGoalP2I18n();
+  const tp = t;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
