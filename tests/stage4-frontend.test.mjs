@@ -264,3 +264,53 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
   assert.match(actionsSrc, /ipc\.restoreCompactedSegment/);
   assert.match(actionsSrc, /ipc\.listCompactionSegments/);
 });
+
+test("[R-04] harness:attempt_reset rolls back only current attempt delta and preserves earlier turns", async () => {
+  const { createAttemptRollbackTracker } = await loadTsModule(
+    "src/app/attemptRollback.ts",
+    "attemptRollback.mjs",
+  );
+
+  const tracker = createAttemptRollbackTracker();
+
+  // Turn 1 Attempt 1 streams partial text then drops -> Attempt 2 reset clears Turn 1 partial text
+  const turn1Reset = tracker.applyAttemptReset({
+    messageId: "m-1",
+    turn: 1,
+    attempt: 2,
+    currentContent: "Half-broken turn 1",
+    currentReasoning: "partial thought",
+  });
+  assert.equal(turn1Reset.content, "");
+  assert.equal(turn1Reset.reasoning, "");
+
+  // Turn 1 Attempt 2 succeeds and finishes before entering executing_tool -> checkpoint committed!
+  tracker.checkpointCommitted("m-1", 1, "Turn 1 completed.\n", "Turn 1 thought.");
+
+  // Turn 2 Attempt 1 streams partial text after Turn 1, then drops -> Attempt 2 reset MUST keep Turn 1!
+  const turn2Reset = tracker.applyAttemptReset({
+    messageId: "m-1",
+    turn: 2,
+    attempt: 2,
+    currentContent: "Turn 1 completed.\nBroken turn 2 chunk",
+    currentReasoning: "Turn 1 thought.Broken thought 2",
+  });
+  assert.equal(turn2Reset.content, "Turn 1 completed.\n");
+  assert.equal(turn2Reset.reasoning, "Turn 1 thought.");
+
+  // Cleanup after run finishes
+  tracker.clear("m-1");
+
+  // Verify useHarnessEvents subscribes to harness:attempt_reset and removes old self_healing full wipe
+  const eventsSrc = await readFile(
+    path.join(rootDir, "src/app/useHarnessEvents.ts"),
+    "utf8",
+  );
+  assert.match(eventsSrc, /ipc\.listen\("harness:attempt_reset"/);
+  assert.match(eventsSrc, /createAttemptRollbackTracker/);
+  assert.doesNotMatch(
+    eventsSrc,
+    /ev\.phase\s*===\s*"self_healing"\s*&&\s*ev\.messageId/,
+    "Old self_healing full-message wipe must be replaced by harness:attempt_reset rollback",
+  );
+});

@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ApprovalRequest,
@@ -13,6 +13,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import { isUserApprovalDecline } from "@/core/errors";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
+import { createAttemptRollbackTracker } from "@/app/attemptRollback";
 
 export const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
@@ -72,9 +73,12 @@ export function useHarnessEvents({
   showToast,
   approvalDeclinedText,
 }: UseHarnessEventsParams) {
+  const attemptTrackerRef = useRef(createAttemptRollbackTracker());
+
   useEffect(() => {
     const unlisteners: UnlistenFn[] = [];
     let cancelled = false;
+    const attemptTracker = attemptTrackerRef.current;
 
     const bind = async () => {
       const subs = await Promise.all([
@@ -82,26 +86,25 @@ export function useHarnessEvents({
           setHarnessPhase(ev.phase);
           setPhaseDetail(ev.detail ?? null);
 
-          if (ev.phase === "self_healing" && ev.messageId) {
+          if (
+            (ev.phase === "executing_tool" || ev.phase === "awaiting_approval") &&
+            ev.messageId
+          ) {
             const targetId = ev.messageId;
             setTreeView((prev) => {
               if (!prev || prev.conversation.id !== ev.conversationId) {
                 return prev;
               }
               const node = prev.nodes[targetId];
-              if (!node) return prev;
-              const resetNode = {
-                ...node,
-                content: "",
-                reasoning: node.reasoning !== null ? "" : null,
-              };
-              return {
-                ...prev,
-                nodes: { ...prev.nodes, [targetId]: resetNode },
-                activePath: prev.activePath.map((n) =>
-                  n.id === targetId ? resetNode : n,
-                ),
-              };
+              if (node) {
+                attemptTracker.checkpointCommitted(
+                  targetId,
+                  null,
+                  node.content,
+                  node.reasoning,
+                );
+              }
+              return prev;
             });
           }
 
@@ -110,11 +113,49 @@ export function useHarnessEvents({
             ev.phase === "cancelled" ||
             ev.phase === "failed"
           ) {
+            if (ev.messageId) {
+              attemptTracker.clear(ev.messageId);
+            }
             if (!activeRunIdRef.current || activeRunIdRef.current === ev.runId) {
               setActiveRunId(null);
               setStreamingMessageId(null);
             }
           }
+        }),
+
+        ipc.listen("harness:attempt_reset", (ev) => {
+          setTreeView((prev) => {
+            if (!prev || prev.conversation.id !== ev.conversationId) {
+              return prev;
+            }
+            const node = prev.nodes[ev.messageId];
+            if (!node) return prev;
+            const rolled = attemptTracker.applyAttemptReset({
+              messageId: ev.messageId,
+              turn: ev.turn,
+              attempt: ev.attempt,
+              currentContent: node.content,
+              currentReasoning: node.reasoning,
+            });
+            if (
+              rolled.content === node.content &&
+              rolled.reasoning === node.reasoning
+            ) {
+              return prev;
+            }
+            const resetNode = {
+              ...node,
+              content: rolled.content,
+              reasoning: rolled.reasoning,
+            };
+            return {
+              ...prev,
+              nodes: { ...prev.nodes, [ev.messageId]: resetNode },
+              activePath: prev.activePath.map((n) =>
+                n.id === ev.messageId ? resetNode : n,
+              ),
+            };
+          });
         }),
 
         ipc.listen("harness:reasoning", (ev) => {
@@ -160,6 +201,7 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:done", (ev) => {
+          attemptTracker.clear(ev.messageId);
           setActiveRunId(null);
           setStreamingMessageId(null);
           setHarnessPhase("completed");
@@ -303,6 +345,7 @@ export function useHarnessEvents({
 
     return () => {
       cancelled = true;
+      attemptTracker.clearAll();
       unlisteners.forEach((u) => u());
     };
   }, [
