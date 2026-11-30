@@ -456,3 +456,29 @@ test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable hon
     "direct_available must not be mislabeled as read-only",
   );
 });
+
+test("[Stage4-i18n & Gates] stage4Keys has full trilingual parity and repo passes all 8 ENFORCED checks with 0 errors/0 warnings", async () => {
+  const { STAGE4_I18N, translateStage4 } = await loadTsModule(
+    "src/core/i18n/stage4Keys.ts",
+    "stage4Keys.mjs",
+  );
+
+  const enKeys = Object.keys(STAGE4_I18N.en).sort();
+  assert.ok(enKeys.length >= 30, "stage4Keys must cover all Stage 4B UI copy");
+  assert.deepEqual(Object.keys(STAGE4_I18N["zh-CN"]).sort(), enKeys);
+  assert.deepEqual(Object.keys(STAGE4_I18N["zh-TW"]).sort(), enKeys);
+
+  assert.equal(
+    translateStage4("zh-CN", "ssh.cancelledRemoteNotice"),
+    "已停止等待，远端命令可能仍在运行。",
+  );
+  assert.equal(
+    translateStage4("en", "budget.compactionSegments", { count: 3 }),
+    "Compacted Segments (3)",
+  );
+
+  const { runAllChecks } = await import("../scripts/check.mjs");
+  const report = await runAllChecks(rootDir);
+  assert.equal(report.totalErrors, 0, "All 8 ENFORCED gates must have 0 errors");
+  assert.equal(report.totalWarnings, 0, "All 8 ENFORCED gates must have 0 warnings");
+});
