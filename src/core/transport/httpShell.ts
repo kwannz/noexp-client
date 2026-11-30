@@ -1,4 +1,9 @@
-import type { Command, HarnessEvent } from "@/core/bindings";
+import type {
+  AppErrorPayload,
+  Command,
+  ErrorClass,
+  HarnessEvent,
+} from "@/core/bindings";
 
 export type HarnessEventName = HarnessEvent["event"];
 export type HarnessEventPayload<K extends HarnessEventName> = Extract<
@@ -6,20 +11,103 @@ export type HarnessEventPayload<K extends HarnessEventName> = Extract<
   { event: K }
 >["payload"];
 
+export interface AuthRequiredNotice {
+  status: number;
+  reason: string;
+  code: string;
+}
+
+export type TransportResyncReason =
+  | { kind: "lagged"; skipped: number }
+  | { kind: "reconnected"; attempt: number };
+
+export class HttpShellAppError extends Error implements AppErrorPayload {
+  readonly code: string;
+  readonly class: ErrorClass;
+  readonly detail: string;
+  readonly causes: string[];
+  readonly runId: string | null;
+  readonly sourceFile: string | null;
+  readonly sourceLine: number | null;
+  readonly modulePath: string | null;
+  readonly httpStatus: number;
+
+  constructor(payload: AppErrorPayload, httpStatus: number) {
+    super(payload.message);
+    this.name = "HttpShellAppError";
+    this.code = payload.code;
+    this.class = payload.class;
+    this.detail = payload.detail;
+    this.causes = payload.causes;
+    this.runId = payload.runId ?? null;
+    this.sourceFile = payload.sourceFile ?? null;
+    this.sourceLine = payload.sourceLine ?? null;
+    this.modulePath = payload.modulePath ?? null;
+    this.httpStatus = httpStatus;
+  }
+}
+
 export interface HttpShellClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   getLocationHref?: () => string | null;
   replaceLocationUrl?: (nextUrl: string) => void;
+  onAuthRequired?: (notice: AuthRequiredNotice) => void;
+  onTransportResync?: (reason: TransportResyncReason) => void;
+  /** When false, skip publishing to module-level global listeners (useful for isolated unit tests). */
+  useGlobalBus?: boolean;
 }
 
 export interface HttpShellClient {
   ensureSession(forceRefresh?: boolean): Promise<string>;
+  exchangeAccessCode(token: string): Promise<string>;
   sendCommand<T>(command: Command): Promise<T>;
   listen<K extends HarnessEventName>(
     eventName: K,
     handler: (payload: HarnessEventPayload<K>) => void,
   ): Promise<() => void>;
+  onAuthRequired(handler: (notice: AuthRequiredNotice) => void): () => void;
+  onTransportResync(
+    handler: (reason: TransportResyncReason) => void,
+  ): () => void;
+}
+
+const globalAuthListeners = new Set<(notice: AuthRequiredNotice) => void>();
+const globalResyncListeners = new Set<
+  (reason: TransportResyncReason) => void
+>();
+let activeDefaultClient: HttpShellClient | null = null;
+
+export function subscribeHttpAuthRequired(
+  handler: (notice: AuthRequiredNotice) => void,
+): () => void {
+  globalAuthListeners.add(handler);
+  return () => {
+    globalAuthListeners.delete(handler);
+  };
+}
+
+export const subscribeWebAuthRequired = subscribeHttpAuthRequired;
+
+export async function exchangeWebAccessCode(token: string): Promise<string> {
+  if (activeDefaultClient) {
+    return activeDefaultClient.exchangeAccessCode(token);
+  }
+  const fallbackClient = createHttpShellClient({ useGlobalBus: true });
+  return fallbackClient.exchangeAccessCode(token);
+}
+
+export function subscribeTransportResync(
+  handler: (reason: TransportResyncReason) => void,
+): () => void {
+  globalResyncListeners.add(handler);
+  return () => {
+    globalResyncListeners.delete(handler);
+  };
+}
+
+export function getActiveHttpShellClient(): HttpShellClient | null {
+  return activeDefaultClient;
 }
 
 interface BootstrapTokenResult {
@@ -64,32 +152,150 @@ export function extractBootstrapTokenFromUrl(href: string): BootstrapTokenResult
   return { token: null, cleanedUrl: null };
 }
 
-async function readErrorMessage(resp: Response, fallback: string): Promise<string> {
+function isErrorClass(val: unknown): val is ErrorClass {
+  return val === "user_fixable" || val === "transient" || val === "bug";
+}
+
+function asOptionalString(val: unknown): string | null {
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
+}
+
+function asOptionalLine(val: unknown): number | null {
+  return typeof val === "number" && Number.isFinite(val) && val > 0
+    ? Math.trunc(val)
+    : null;
+}
+
+function parseAppErrorRecord(
+  candidate: Record<string, unknown>,
+  fallback: string,
+  status: number,
+): AppErrorPayload {
+  const message =
+    asOptionalString(candidate.message) ??
+    asOptionalString(candidate.detail) ??
+    `${fallback} (HTTP ${status})`;
+  const detail = asOptionalString(candidate.detail) ?? message;
+  const code =
+    asOptionalString(candidate.code) ??
+    (status === 401 ? "SRV-401" : `SRV-${status}`);
+  const errClass: ErrorClass = isErrorClass(candidate.class)
+    ? candidate.class
+    : status >= 400 && status < 500
+      ? "user_fixable"
+      : "transient";
+  const causes = Array.isArray(candidate.causes)
+    ? candidate.causes.filter((c): c is string => typeof c === "string")
+    : [];
+
+  return {
+    code,
+    class: errClass,
+    message,
+    detail,
+    causes,
+    runId: asOptionalString(candidate.runId ?? candidate.run_id),
+    sourceFile: asOptionalString(candidate.sourceFile ?? candidate.source_file),
+    sourceLine: asOptionalLine(candidate.sourceLine ?? candidate.source_line),
+    modulePath: asOptionalString(candidate.modulePath ?? candidate.module_path),
+  };
+}
+
+export async function readStructuredHttpError(
+  resp: Response,
+  fallback: string,
+): Promise<HttpShellAppError> {
+  const status = resp.status;
   const raw = await resp.text();
-  if (!raw.trim()) return `${fallback} (HTTP ${resp.status})`;
+  if (!raw.trim()) {
+    return new HttpShellAppError(
+      {
+        code: status === 401 ? "SRV-401" : `SRV-${status}`,
+        class: status >= 400 && status < 500 ? "user_fixable" : "transient",
+        message: `${fallback} (HTTP ${status})`,
+        detail: `${fallback} (HTTP ${status})`,
+        causes: [],
+        runId: null,
+        sourceFile: null,
+        sourceLine: null,
+        modulePath: null,
+      },
+      status,
+    );
+  }
+
   try {
-    const parsed = JSON.parse(raw) as {
-      error?: string | { message?: string };
-      message?: string;
-    };
-    if (typeof parsed.error === "string" && parsed.error.trim()) {
-      return parsed.error.trim();
-    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (
-      parsed.error &&
-      typeof parsed.error === "object" &&
-      typeof parsed.error.message === "string" &&
-      parsed.error.message.trim()
+      parsed &&
+      typeof parsed === "object" &&
+      (typeof parsed.code === "string" || typeof parsed.message === "string")
     ) {
-      return parsed.error.message.trim();
+      return new HttpShellAppError(
+        parseAppErrorRecord(parsed, fallback, status),
+        status,
+      );
     }
-    if (typeof parsed.message === "string" && parsed.message.trim()) {
-      return parsed.message.trim();
+    if (parsed && typeof parsed.error === "object" && parsed.error !== null) {
+      return new HttpShellAppError(
+        parseAppErrorRecord(
+          parsed.error as Record<string, unknown>,
+          fallback,
+          status,
+        ),
+        status,
+      );
+    }
+    if (typeof parsed?.error === "string" && parsed.error.trim()) {
+      const msg = parsed.error.trim();
+      return new HttpShellAppError(
+        {
+          code: status === 401 ? "SRV-401" : `SRV-${status}`,
+          class: status >= 400 && status < 500 ? "user_fixable" : "transient",
+          message: msg,
+          detail: msg,
+          causes: [],
+          runId: null,
+          sourceFile: null,
+          sourceLine: null,
+          modulePath: null,
+        },
+        status,
+      );
     }
   } catch {
-    return raw.trim();
+    const text = raw.trim();
+    return new HttpShellAppError(
+      {
+        code: status === 401 ? "SRV-401" : `SRV-${status}`,
+        class: status >= 400 && status < 500 ? "user_fixable" : "transient",
+        message: text,
+        detail: text,
+        causes: [],
+        runId: null,
+        sourceFile: null,
+        sourceLine: null,
+        modulePath: null,
+      },
+      status,
+    );
   }
-  return raw.trim();
+
+  const text = raw.trim();
+  return new HttpShellAppError(
+    {
+      code: status === 401 ? "SRV-401" : `SRV-${status}`,
+      class: status >= 400 && status < 500 ? "user_fixable" : "transient",
+      message: text,
+      detail: text,
+      causes: [],
+      runId: null,
+      sourceFile: null,
+      sourceLine: null,
+      modulePath: null,
+    },
+    status,
+  );
 }
 
 function parseSseFrames(
@@ -118,6 +324,7 @@ export function createHttpShellClient(
 ): HttpShellClient {
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const useGlobalBus = options.useGlobalBus ?? options.fetchImpl === undefined;
   const getLocationHref =
     options.getLocationHref ??
     (() => (typeof window !== "undefined" ? window.location.href : null));
@@ -132,6 +339,12 @@ export function createHttpShellClient(
   let csrfToken: string | null = null;
   let bootstrapAttempted = false;
   let pendingSession: Promise<string> | null = null;
+  let authBlocked = false;
+
+  const authListeners = new Set<(notice: AuthRequiredNotice) => void>();
+  const resyncListeners = new Set<(reason: TransportResyncReason) => void>();
+  if (options.onAuthRequired) authListeners.add(options.onAuthRequired);
+  if (options.onTransportResync) resyncListeners.add(options.onTransportResync);
 
   const listeners = new Map<
     HarnessEventName,
@@ -141,6 +354,31 @@ export function createHttpShellClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryResolve: (() => void) | null = null;
   let streamRunning = false;
+  let hasConnectedOnce = false;
+  let reconnectAttempt = 0;
+
+  const emitAuthRequired = (notice: AuthRequiredNotice) => {
+    authBlocked = true;
+    for (const cb of authListeners) {
+      cb(notice);
+    }
+    if (useGlobalBus) {
+      for (const cb of globalAuthListeners) {
+        cb(notice);
+      }
+    }
+  };
+
+  const emitResync = (reason: TransportResyncReason) => {
+    for (const cb of resyncListeners) {
+      cb(reason);
+    }
+    if (useGlobalBus) {
+      for (const cb of globalResyncListeners) {
+        cb(reason);
+      }
+    }
+  };
 
   const totalListeners = (): number => {
     let count = 0;
@@ -148,6 +386,88 @@ export function createHttpShellClient(
       count += set.size;
     }
     return count;
+  };
+
+  const wakeRetryLoop = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (retryResolve) {
+      const done = retryResolve;
+      retryResolve = null;
+      done();
+    }
+  };
+
+  const exchangeAccessCode = async (rawToken: string): Promise<string> => {
+    const token = rawToken.trim();
+    if (!token) {
+      throw new HttpShellAppError(
+        {
+          code: "SRV-401",
+          class: "user_fixable",
+          message: "Access code cannot be empty",
+          detail: "Access code cannot be empty",
+          causes: [],
+          runId: null,
+          sourceFile: null,
+          sourceLine: null,
+          modulePath: null,
+        },
+        400,
+      );
+    }
+
+    const resp = await fetchImpl(`${baseUrl}/api/auth/exchange`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+
+    if (!resp.ok) {
+      csrfToken = null;
+      const err = await readStructuredHttpError(
+        resp,
+        "Authentication unlock failed",
+      );
+      if (resp.status === 401) {
+        emitAuthRequired({
+          status: 401,
+          reason: err.message,
+          code: err.code,
+        });
+      }
+      throw err;
+    }
+
+    const data = (await resp.json()) as { csrfToken?: unknown };
+    if (typeof data.csrfToken !== "string" || !data.csrfToken.trim()) {
+      csrfToken = null;
+      throw new HttpShellAppError(
+        {
+          code: "SRV-500",
+          class: "bug",
+          message: "Server auth response omitted csrfToken",
+          detail: "Server auth response omitted csrfToken",
+          causes: [],
+          runId: null,
+          sourceFile: null,
+          sourceLine: null,
+          modulePath: null,
+        },
+        500,
+      );
+    }
+
+    csrfToken = data.csrfToken;
+    authBlocked = false;
+    wakeRetryLoop();
+    if (totalListeners() > 0 && !streamRunning) {
+      startEventLoop();
+    }
+    return csrfToken;
   };
 
   const ensureSession = async (forceRefresh = false): Promise<string> => {
@@ -184,17 +504,40 @@ export function createHttpShellClient(
 
       if (!resp.ok) {
         csrfToken = null;
-        throw new Error(
-          await readErrorMessage(resp, "Authentication session failed"),
+        const err = await readStructuredHttpError(
+          resp,
+          "Authentication session failed",
         );
+        if (resp.status === 401) {
+          emitAuthRequired({
+            status: 401,
+            reason: err.message,
+            code: err.code,
+          });
+        }
+        throw err;
       }
 
       const data = (await resp.json()) as { csrfToken?: unknown };
       if (typeof data.csrfToken !== "string" || !data.csrfToken.trim()) {
         csrfToken = null;
-        throw new Error("Server auth response omitted csrfToken");
+        throw new HttpShellAppError(
+          {
+            code: "SRV-500",
+            class: "bug",
+            message: "Server auth response omitted csrfToken",
+            detail: "Server auth response omitted csrfToken",
+            causes: [],
+            runId: null,
+            sourceFile: null,
+            sourceLine: null,
+            modulePath: null,
+          },
+          500,
+        );
       }
       csrfToken = data.csrfToken;
+      authBlocked = false;
       return csrfToken;
     })();
 
@@ -230,9 +573,19 @@ export function createHttpShellClient(
     }
 
     if (!resp.ok) {
-      throw new Error(
-        await readErrorMessage(resp, `Command ${command.cmd} failed`),
+      const err = await readStructuredHttpError(
+        resp,
+        `Command ${command.cmd} failed`,
       );
+      if (resp.status === 401) {
+        csrfToken = null;
+        emitAuthRequired({
+          status: 401,
+          reason: err.message,
+          code: err.code,
+        });
+      }
+      throw err;
     }
 
     if (resp.status === 204) {
@@ -246,14 +599,26 @@ export function createHttpShellClient(
   };
 
   const dispatchEvent = (rawJson: string) => {
-    let parsed: HarnessEvent;
+    let parsed: { event?: string; payload?: unknown };
     try {
-      parsed = JSON.parse(rawJson) as HarnessEvent;
+      parsed = JSON.parse(rawJson) as { event?: string; payload?: unknown };
     } catch (err) {
       console.error("[noexp/transport] invalid event frame JSON:", err);
       return;
     }
-    const bucket = listeners.get(parsed.event);
+
+    if (parsed.event === "system:lagged") {
+      const payload = parsed.payload as { skipped?: unknown } | undefined;
+      const skipped =
+        typeof payload?.skipped === "number" && Number.isFinite(payload.skipped)
+          ? Math.max(1, Math.trunc(payload.skipped))
+          : 1;
+      emitResync({ kind: "lagged", skipped });
+      return;
+    }
+
+    if (!parsed.event) return;
+    const bucket = listeners.get(parsed.event as HarnessEventName);
     if (!bucket) return;
     for (const cb of bucket) {
       cb(parsed.payload);
@@ -267,6 +632,9 @@ export function createHttpShellClient(
     const run = async () => {
       let retryDelayMs = 500;
       while (totalListeners() > 0) {
+        if (authBlocked) {
+          break;
+        }
         const controller = new AbortController();
         streamAbort = controller;
         try {
@@ -283,12 +651,29 @@ export function createHttpShellClient(
 
           if (resp.status === 401) {
             csrfToken = null;
-            throw new Error("Event stream unauthorized (401)");
+            const err = await readStructuredHttpError(
+              resp,
+              "Event stream unauthorized",
+            );
+            emitAuthRequired({
+              status: 401,
+              reason: err.message,
+              code: err.code,
+            });
+            break;
           }
           if (!resp.ok || !resp.body) {
-            throw new Error(
+            throw await readStructuredHttpError(
+              resp,
               `Event stream failed with HTTP ${resp.status}`,
             );
+          }
+
+          if (hasConnectedOnce) {
+            reconnectAttempt += 1;
+            emitResync({ kind: "reconnected", attempt: reconnectAttempt });
+          } else {
+            hasConnectedOnce = true;
           }
 
           retryDelayMs = 500;
@@ -309,7 +694,7 @@ export function createHttpShellClient(
             parseSseFrames(`${buffer}\n\n`, dispatchEvent);
           }
         } catch (err) {
-          if (controller.signal.aborted || totalListeners() === 0) {
+          if (controller.signal.aborted || totalListeners() === 0 || authBlocked) {
             break;
           }
           console.error("[noexp/transport] event stream interrupted:", err);
@@ -319,7 +704,7 @@ export function createHttpShellClient(
           }
         }
 
-        if (totalListeners() === 0) break;
+        if (totalListeners() === 0 || authBlocked) break;
         await new Promise<void>((resolve) => {
           retryResolve = resolve;
           retryTimer = setTimeout(() => {
@@ -362,22 +747,33 @@ export function createHttpShellClient(
           streamAbort.abort();
           streamAbort = null;
         }
-        if (retryTimer !== null) {
-          clearTimeout(retryTimer);
-          retryTimer = null;
-        }
-        if (retryResolve) {
-          const done = retryResolve;
-          retryResolve = null;
-          done();
-        }
+        wakeRetryLoop();
       }
     };
   };
 
-  return {
+  const client: HttpShellClient = {
     ensureSession,
+    exchangeAccessCode,
     sendCommand,
     listen,
+    onAuthRequired(handler) {
+      authListeners.add(handler);
+      return () => {
+        authListeners.delete(handler);
+      };
+    },
+    onTransportResync(handler) {
+      resyncListeners.add(handler);
+      return () => {
+        resyncListeners.delete(handler);
+      };
+    },
   };
+
+  if (useGlobalBus) {
+    activeDefaultClient = client;
+  }
+
+  return client;
 }

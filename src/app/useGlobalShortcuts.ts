@@ -1,18 +1,85 @@
 import { useEffect } from "react";
 
-interface UseGlobalShortcutsParams {
+export type EscapeSurfaceId =
+  | "modelPalette"
+  | "feedback"
+  | "monitor"
+  | "diagnostics"
+  | "memory"
+  | "plugins"
+  | "rules"
+  | "roles"
+  | "skills"
+  | "schedules"
+  | "tasks"
+  | "settings"
+  | "ssh"
+  | "budget"
+  | "compactSplit"
+  | "compactSidebar";
+
+export interface EscapeStackState {
   modelPaletteOpen: boolean;
-  setModelPaletteOpen: (open: boolean) => void;
+  feedbackDrawerOpen?: boolean;
+  monitorDrawerOpen?: boolean;
+  diagnosticsDrawerOpen?: boolean;
+  memoryDrawerOpen?: boolean;
+  pluginsDrawerOpen?: boolean;
+  rulesDrawerOpen?: boolean;
+  rolesDrawerOpen?: boolean;
+  skillsDrawerOpen?: boolean;
+  schedulesDrawerOpen?: boolean;
+  tasksDrawerOpen?: boolean;
   settingsDrawerOpen: boolean;
-  setSettingsDrawerOpen: (open: boolean) => void;
   sshDrawerOpen: boolean;
-  setSshDrawerOpen: (open: boolean) => void;
   budgetDrawerOpen: boolean;
-  setBudgetDrawerOpen: (open: boolean) => void;
   isCompactViewport: boolean;
   splitOpen: boolean;
-  setSplitOpen: (open: boolean) => void;
   sidebarOpen: boolean;
+}
+
+/**
+ * Pure priority resolver for the top-most dismissible UI surface on Escape.
+ * Never cancels an active run stream.
+ */
+export function resolveTopEscapeSurface(
+  state: EscapeStackState,
+): EscapeSurfaceId | null {
+  if (state.modelPaletteOpen) return "modelPalette";
+  if (state.feedbackDrawerOpen) return "feedback";
+  if (state.monitorDrawerOpen) return "monitor";
+  if (state.diagnosticsDrawerOpen) return "diagnostics";
+  if (state.memoryDrawerOpen) return "memory";
+  if (state.pluginsDrawerOpen) return "plugins";
+  if (state.rulesDrawerOpen) return "rules";
+  if (state.rolesDrawerOpen) return "roles";
+  if (state.skillsDrawerOpen) return "skills";
+  if (state.schedulesDrawerOpen) return "schedules";
+  if (state.tasksDrawerOpen) return "tasks";
+  if (state.settingsDrawerOpen) return "settings";
+  if (state.sshDrawerOpen) return "ssh";
+  if (state.budgetDrawerOpen) return "budget";
+  if (state.isCompactViewport && state.splitOpen) return "compactSplit";
+  if (state.isCompactViewport && state.sidebarOpen) return "compactSidebar";
+  return null;
+}
+
+export interface UseGlobalShortcutsParams extends EscapeStackState {
+  setModelPaletteOpen: (open: boolean) => void;
+  setSettingsDrawerOpen: (open: boolean) => void;
+  setSshDrawerOpen: (open: boolean) => void;
+  setBudgetDrawerOpen: (open: boolean) => void;
+  setDiagnosticsDrawerOpen?: (open: boolean) => void;
+  setMemoryDrawerOpen?: (open: boolean) => void;
+  setPluginsDrawerOpen?: (open: boolean) => void;
+  setRulesDrawerOpen?: (open: boolean) => void;
+  setRolesDrawerOpen?: (open: boolean) => void;
+  setFeedbackDrawerOpen?: (open: boolean) => void;
+  setMonitorDrawerOpen?: (open: boolean) => void;
+  setSkillsDrawerOpen?: (open: boolean) => void;
+  setSchedulesDrawerOpen?: (open: boolean) => void;
+  setTasksDrawerOpen?: (open: boolean) => void;
+  setSplitOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleModelPalette: () => void;
   toggleSidebar: () => void;
@@ -21,25 +88,47 @@ interface UseGlobalShortcutsParams {
 }
 
 // Global keyboard shortcuts & unified top-most Escape stack
-export function useGlobalShortcuts({
-  modelPaletteOpen,
-  setModelPaletteOpen,
-  settingsDrawerOpen,
-  setSettingsDrawerOpen,
-  sshDrawerOpen,
-  setSshDrawerOpen,
-  budgetDrawerOpen,
-  setBudgetDrawerOpen,
-  isCompactViewport,
-  splitOpen,
-  setSplitOpen,
-  sidebarOpen,
-  setSidebarOpen,
-  toggleModelPalette,
-  toggleSidebar,
-  toggleSettingsDrawer,
-  onNewChat,
-}: UseGlobalShortcutsParams) {
+export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
+  const {
+    modelPaletteOpen,
+    setModelPaletteOpen,
+    settingsDrawerOpen,
+    setSettingsDrawerOpen,
+    sshDrawerOpen,
+    setSshDrawerOpen,
+    budgetDrawerOpen,
+    setBudgetDrawerOpen,
+    diagnosticsDrawerOpen,
+    setDiagnosticsDrawerOpen,
+    memoryDrawerOpen,
+    setMemoryDrawerOpen,
+    pluginsDrawerOpen,
+    setPluginsDrawerOpen,
+    rulesDrawerOpen,
+    setRulesDrawerOpen,
+    rolesDrawerOpen,
+    setRolesDrawerOpen,
+    feedbackDrawerOpen,
+    setFeedbackDrawerOpen,
+    monitorDrawerOpen,
+    setMonitorDrawerOpen,
+    skillsDrawerOpen,
+    setSkillsDrawerOpen,
+    schedulesDrawerOpen,
+    setSchedulesDrawerOpen,
+    tasksDrawerOpen,
+    setTasksDrawerOpen,
+    isCompactViewport,
+    splitOpen,
+    setSplitOpen,
+    sidebarOpen,
+    setSidebarOpen,
+    toggleModelPalette,
+    toggleSidebar,
+    toggleSettingsDrawer,
+    onNewChat,
+  } = params;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -64,25 +153,64 @@ export function useGlobalShortcuts({
         return;
       }
       if (e.key === "Escape") {
-        // Close ONLY the top-most surface (never cancels streaming)
-        if (modelPaletteOpen) {
+        const top = resolveTopEscapeSurface({
+          modelPaletteOpen,
+          feedbackDrawerOpen,
+          monitorDrawerOpen,
+          diagnosticsDrawerOpen,
+          memoryDrawerOpen,
+          pluginsDrawerOpen,
+          rulesDrawerOpen,
+          rolesDrawerOpen,
+          skillsDrawerOpen,
+          schedulesDrawerOpen,
+          tasksDrawerOpen,
+          settingsDrawerOpen,
+          sshDrawerOpen,
+          budgetDrawerOpen,
+          isCompactViewport,
+          splitOpen,
+          sidebarOpen,
+        });
+        if (!top) return;
+
+        const closeMap: Record<EscapeSurfaceId, (() => void) | undefined> = {
+          modelPalette: () => setModelPaletteOpen(false),
+          feedback: setFeedbackDrawerOpen
+            ? () => setFeedbackDrawerOpen(false)
+            : undefined,
+          monitor: setMonitorDrawerOpen
+            ? () => setMonitorDrawerOpen(false)
+            : undefined,
+          diagnostics: setDiagnosticsDrawerOpen
+            ? () => setDiagnosticsDrawerOpen(false)
+            : undefined,
+          memory: setMemoryDrawerOpen
+            ? () => setMemoryDrawerOpen(false)
+            : undefined,
+          plugins: setPluginsDrawerOpen
+            ? () => setPluginsDrawerOpen(false)
+            : undefined,
+          rules: setRulesDrawerOpen ? () => setRulesDrawerOpen(false) : undefined,
+          roles: setRolesDrawerOpen ? () => setRolesDrawerOpen(false) : undefined,
+          skills: setSkillsDrawerOpen
+            ? () => setSkillsDrawerOpen(false)
+            : undefined,
+          schedules: setSchedulesDrawerOpen
+            ? () => setSchedulesDrawerOpen(false)
+            : undefined,
+          tasks: setTasksDrawerOpen ? () => setTasksDrawerOpen(false) : undefined,
+          settings: () => setSettingsDrawerOpen(false),
+          ssh: () => setSshDrawerOpen(false),
+          budget: () => setBudgetDrawerOpen(false),
+          compactSplit: () => setSplitOpen(false),
+          compactSidebar: () => setSidebarOpen(false),
+        };
+
+        const closer = closeMap[top];
+        if (closer) {
           e.preventDefault();
-          setModelPaletteOpen(false);
-        } else if (settingsDrawerOpen) {
-          e.preventDefault();
-          setSettingsDrawerOpen(false);
-        } else if (sshDrawerOpen) {
-          e.preventDefault();
-          setSshDrawerOpen(false);
-        } else if (budgetDrawerOpen) {
-          e.preventDefault();
-          setBudgetDrawerOpen(false);
-        } else if (isCompactViewport && splitOpen) {
-          e.preventDefault();
-          setSplitOpen(false);
-        } else if (isCompactViewport && sidebarOpen) {
-          e.preventDefault();
-          setSidebarOpen(false);
+          closer();
         }
       }
     };
@@ -90,19 +218,39 @@ export function useGlobalShortcuts({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     budgetDrawerOpen,
+    diagnosticsDrawerOpen,
+    feedbackDrawerOpen,
     isCompactViewport,
+    memoryDrawerOpen,
     modelPaletteOpen,
+    monitorDrawerOpen,
     onNewChat,
+    pluginsDrawerOpen,
+    rolesDrawerOpen,
+    rulesDrawerOpen,
+    schedulesDrawerOpen,
     setBudgetDrawerOpen,
+    setDiagnosticsDrawerOpen,
+    setFeedbackDrawerOpen,
+    setMemoryDrawerOpen,
     setModelPaletteOpen,
+    setMonitorDrawerOpen,
+    setPluginsDrawerOpen,
+    setRolesDrawerOpen,
+    setRulesDrawerOpen,
+    setSchedulesDrawerOpen,
     setSettingsDrawerOpen,
     setSidebarOpen,
+    setSkillsDrawerOpen,
     setSplitOpen,
     setSshDrawerOpen,
+    setTasksDrawerOpen,
     settingsDrawerOpen,
     sidebarOpen,
+    skillsDrawerOpen,
     splitOpen,
     sshDrawerOpen,
+    tasksDrawerOpen,
     toggleModelPalette,
     toggleSettingsDrawer,
     toggleSidebar,
