@@ -1,5 +1,9 @@
 use kernel::ScenarioPreset;
 
+/// Monotonic version of built-in skill presets; incrementing updates unmodified built-in
+/// rows in existing user databases without overwriting user-customized skills (`D-16`).
+pub const BUILTIN_PRESETS_VERSION: i64 = 2;
+
 pub fn default_presets() -> Vec<ScenarioPreset> {
     vec![
         ScenarioPreset {
@@ -41,9 +45,9 @@ Avoid speculative over-abstraction."
         ScenarioPreset {
             id: "browser-research".to_string(),
             title: "Browser Research".to_string(),
-            subtitle: "Live web inspection with ego lite Spaces & HITL guardrails".to_string(),
+            subtitle: "Live web inspection with ego lite & confirmation guardrails".to_string(),
             icon: "globe".to_string(),
-            system_prompt: "You are a web research agent operating isolated ego lite browser Spaces. \
+            system_prompt: "You are a web research agent operating isolated ego lite browser sessions. \
 Batch navigation, wait, and semantic snapshot steps into concise compound actions, cite verified URLs, \
 and pause for human approval before any payment, account mutation, submission, or CAPTCHA."
                 .to_string(),

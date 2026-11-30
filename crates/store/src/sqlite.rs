@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, ScenarioPreset};
-use crate::presets::default_presets;
+use crate::presets::{default_presets, BUILTIN_PRESETS_VERSION};
 
 #[derive(Clone)]
 pub struct SqliteStore {
@@ -82,27 +82,66 @@ impl SqliteStore {
             ).db()?;
         }
 
-        let preset_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM scenario_presets", [], |row| row.get(0)).db()?;
-        if preset_count == 0 {
-            for (idx, preset) in default_presets().iter().enumerate() {
-                let tools_json = serde_json::to_string(&preset.enabled_tools)?;
-                conn.execute(
-                    "INSERT INTO scenario_presets (
-                        id, title, subtitle, icon, system_prompt,
-                        enabled_tools_json, default_model, sort_order
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        preset.id,
-                        preset.title,
-                        preset.subtitle,
-                        preset.icon,
-                        preset.system_prompt,
-                        tools_json,
-                        preset.default_model,
-                        idx as i64,
-                    ],
-                ).db()?;
+        for (idx, preset) in default_presets().iter().enumerate() {
+            let tools_json = serde_json::to_string(&preset.enabled_tools)?;
+            let existing: Option<(i64, i64)> = conn
+                .query_row(
+                    "SELECT builtin_version, is_custom FROM scenario_presets WHERE id = ?1",
+                    params![preset.id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .db()?;
+
+            match existing {
+                None => {
+                    conn.execute(
+                        "INSERT INTO scenario_presets (
+                            id, title, subtitle, icon, system_prompt,
+                            enabled_tools_json, default_model, sort_order,
+                            builtin_version, is_custom
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
+                        params![
+                            preset.id,
+                            preset.title,
+                            preset.subtitle,
+                            preset.icon,
+                            preset.system_prompt,
+                            tools_json,
+                            preset.default_model,
+                            idx as i64,
+                            BUILTIN_PRESETS_VERSION,
+                        ],
+                    )
+                    .db()?;
+                }
+                Some((ver, is_custom)) if is_custom == 0 && ver < BUILTIN_PRESETS_VERSION => {
+                    conn.execute(
+                        "UPDATE scenario_presets
+                         SET title = ?2,
+                             subtitle = ?3,
+                             icon = ?4,
+                             system_prompt = ?5,
+                             enabled_tools_json = ?6,
+                             default_model = ?7,
+                             sort_order = ?8,
+                             builtin_version = ?9
+                         WHERE id = ?1 AND is_custom = 0",
+                        params![
+                            preset.id,
+                            preset.title,
+                            preset.subtitle,
+                            preset.icon,
+                            preset.system_prompt,
+                            tools_json,
+                            preset.default_model,
+                            idx as i64,
+                            BUILTIN_PRESETS_VERSION,
+                        ],
+                    )
+                    .db()?;
+                }
+                Some(_) => {}
             }
         }
 

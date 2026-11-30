@@ -446,3 +446,67 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
     );
 }
 
+#[test]
+fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("presets_upgrade.db");
+
+    // Seed an older DB (version 0 built-in copy + a user-customized override + a custom skill).
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw db");
+        conn.execute_batch(
+            "
+            CREATE TABLE scenario_presets (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                subtitle TEXT NOT NULL,
+                icon TEXT NOT NULL,
+                system_prompt TEXT NOT NULL,
+                enabled_tools_json TEXT NOT NULL,
+                default_model TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                builtin_version INTEGER NOT NULL DEFAULT 0,
+                is_custom INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO scenario_presets
+                (id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model, sort_order, builtin_version, is_custom)
+            VALUES
+                ('code-review', 'Outdated Review', 'Old subtitle', 'code', 'Old outdated prompt', '[]', 'gpt-4', 0, 0, 0),
+                ('academic-translation', 'My Custom Translator', 'Custom subtitle', 'languages', 'Custom user prompt', '[]', 'gpt-4.1', 1, 0, 1),
+                ('my-custom-skill', 'Custom Skill', 'User created', 'sparkles', 'Do custom work', '[]', 'claude-sonnet-4', 99, 0, 1);
+            ",
+        )
+        .expect("seed old presets");
+    }
+
+    let store = SqliteStore::open(&db_path).expect("open & upgrade presets");
+    let latest_code_review = crate::presets::default_presets()
+        .into_iter()
+        .find(|p| p.id == "code-review")
+        .expect("builtin code-review");
+
+    // 1. Outdated unmodified built-in preset must be refreshed to latest version.
+    let upgraded = store
+        .get_preset("code-review")
+        .expect("get code-review")
+        .expect("exists");
+    assert_eq!(upgraded.title, latest_code_review.title);
+    assert_eq!(upgraded.system_prompt, latest_code_review.system_prompt);
+
+    // 2. User-customized override (`is_custom = 1`) must NOT be overwritten.
+    let customized = store
+        .get_preset("academic-translation")
+        .expect("get academic-translation")
+        .expect("exists");
+    assert_eq!(customized.title, "My Custom Translator");
+    assert_eq!(customized.system_prompt, "Custom user prompt");
+
+    // 3. User-created custom preset must be preserved, and missing built-ins seeded.
+    let custom = store
+        .get_preset("my-custom-skill")
+        .expect("get custom")
+        .expect("exists");
+    assert_eq!(custom.title, "Custom Skill");
+    assert!(store.get_preset("browser-research").expect("get").is_some());
+}
+
