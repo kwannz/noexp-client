@@ -4,6 +4,7 @@ import type { ModelSpec } from "@/core/bindings";
 import { isImeComposing } from "@/ui/ime";
 import { cn, formatMultiplier } from "@/ui/utils";
 import { Tooltip } from "@/ui/primitives";
+import { resolveRetryEnterModel } from "@/features/chat/retryLogic";
 
 export function RetryModelPopover({
   models,
@@ -109,10 +110,9 @@ export function RetryModelPopover({
                 if (isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  if (trimmed && !hasExact) {
-                    handleSelectModel(trimmed);
-                  } else if (filteredModels.length > 0) {
-                    handleSelectModel(filteredModels[0].id);
+                  const targetModelId = resolveRetryEnterModel(filteredModels);
+                  if (targetModelId) {
+                    handleSelectModel(targetModelId);
                   }
                 }
               }}
@@ -154,11 +154,11 @@ export function RetryModelPopover({
                 className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left text-[11.5px] bg-subtle/80 hover:bg-elevated border border-accent-warm/30 text-ink-primary transition-colors"
               >
                 <span className="truncate">
-                  Retry with{" "}
+                  Use custom ID{" "}
                   <span className="font-mono text-accent-warm">{trimmed}</span>
                 </span>
                 <span className="font-mono text-[10px] text-ink-muted shrink-0">
-                  ↵
+                  Click
                 </span>
               </button>
             )}

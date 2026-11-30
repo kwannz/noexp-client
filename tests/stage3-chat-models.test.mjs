@@ -418,3 +418,31 @@ test("[U-15] model palette resets cursor on query/filter change and ignores bubb
   );
   assert.match(paletteSrc, /shouldRowHandleActivationKey\s*\(/);
 });
+
+test("[D-12] retry popover Enter selects top matched model and never sends partial filter text", async () => {
+  const { resolveRetryEnterModel } = await loadTsModule(
+    "src/features/chat/retryLogic.ts",
+    "retryLogic.mjs",
+  );
+
+  const matched = [
+    { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
+    { id: "claude-opus-4", name: "Claude Opus 4" },
+  ];
+
+  // Half-typed "son" matching claude-sonnet-4 MUST pick claude-sonnet-4, NOT "son"
+  assert.equal(resolveRetryEnterModel(matched), "claude-sonnet-4");
+  // When nothing matches the typed prefix, Enter MUST return null (explicit button click required for custom ID)
+  assert.equal(resolveRetryEnterModel([]), null);
+
+  const popoverSrc = await readFile(
+    path.join(rootDir, "src/features/chat/RetryModelPopover.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    popoverSrc,
+    /if\s*\(\s*trimmed\s*&&\s*!hasExact\s*\)\s*\{\s*handleSelectModel\s*\(\s*trimmed\s*\)/,
+    "Retry popover Enter must not send arbitrary partial filter text",
+  );
+  assert.match(popoverSrc, /resolveRetryEnterModel\s*\(/);
+});
