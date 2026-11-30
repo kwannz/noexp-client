@@ -8,7 +8,10 @@ pub mod tools;
 mod tests;
 
 pub use context::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
-pub use guard::{assess_browser_actions, assess_ssh_command, ApprovalGate};
+pub use guard::{
+    assess_browser_actions, assess_ssh_command, format_action_log_safe, summarize_actions_for_log,
+    ApprovalGate,
+};
 pub use prompt::{
     compile_prompt, compile_prompt_with_rag, enhance_prompt_local, enhance_prompt_via_gateway,
     CompiledMessage, CompiledPrompt,

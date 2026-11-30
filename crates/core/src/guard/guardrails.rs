@@ -61,6 +61,7 @@ struct RuleCatalog {
     external_submit: Vec<CompiledRule>,
     ssh_high_risk: Vec<CompiledRule>,
     ssh_readonly_mutating: Vec<CompiledRule>,
+    sensitive_fill_selector: Vec<CompiledRule>,
 }
 
 fn compile_rules(defs: &[(&'static str, &'static str)]) -> Vec<CompiledRule> {
@@ -120,7 +121,21 @@ fn catalog() -> &'static RuleCatalog {
                 r"(?i)(\bsed\s+(?:-[a-z]+\s+)*-[a-z]*i|\bperl\s+(?:-[a-z]+\s+)*-[a-z]*[ie]|\bcrontab\s+-[er]\b|\b(pip|pip3|npm|pnpm|yarn)\s+(install|uninstall)\b|\bcurl\b[^|;&\n]*(?:\s(-o|--output|-O|-d|--data|--data-raw|--data-binary|--upload-file|-T)\b|\s-X\s*(POST|PUT|PATCH|DELETE)\b)|\bwget\b|\b(sh|bash|zsh|dash)\s+-[a-z]*c\b|\b(python|python3|ruby|node)\s+-[a-z]*[ce]\b|\bgit\s+(commit|push|reset|clean|checkout|rebase|merge)\b|\bdocker\s+(run|exec|build|pull|push|start|restart|create)\b|\bsystemctl\s+(start|enable|unmask)\b|\bservice\s+\S+\s+(start|stop|restart|reload)\b)",
             ),
         ]),
+        sensitive_fill_selector: compile_rules(&[
+            (
+                "sensitive_fill_en",
+                r"(?i)(password|passwd|passcode|\bpwd\b|\bpin\b|\botp\b|2fa|mfa|totp|\bcvv\b|\bcvc\b|\bcsc\b|card[_-]?num|credit[_-]?card|\biban\b|\bssn\b|secret|token|api[_-]?key|auth[_-]?code|verification[_-]?code|security[_-]?code|private[_-]?key)",
+            ),
+            (
+                "sensitive_fill_cjk",
+                r"(密码|口令|验证码|安全码|卡号|支付密码|动态码|密钥|令牌)",
+            ),
+        ]),
     })
+}
+
+fn is_sensitive_fill_selector(selector: &str) -> bool {
+    find_first_match(&catalog().sensitive_fill_selector, selector).is_some()
 }
 
 fn find_first_match(rules: &[CompiledRule], text: &str) -> Option<&'static str> {
@@ -133,6 +148,9 @@ fn find_first_match(rules: &[CompiledRule], text: &str) -> Option<&'static str> 
         .map(|rule| rule.label)
 }
 
+/// Formats a browser action for the user-facing approval card preview.
+/// S-11: Sensitive/credential fields are always masked to `[REDACTED]` so no value
+/// prefix leaks into approval events or UI logs.
 fn format_action_preview(action: &BrowserAction) -> String {
     match action {
         BrowserAction::Navigate { url } => format!("navigate -> {url}"),
@@ -143,8 +161,11 @@ fn format_action_preview(action: &BrowserAction) -> String {
             (None, None) => "wait -> load".to_string(),
         },
         BrowserAction::Fill { selector, value } => {
-            let preview_val: String = value.chars().take(24).collect();
-            format!("fill -> {selector} = \"{preview_val}\"")
+            if is_sensitive_fill_selector(selector) {
+                format!("fill -> {selector} = \"[REDACTED]\"")
+            } else {
+                format!("fill -> {selector} = \"{value}\"")
+            }
         }
         BrowserAction::Click { selector } => format!("click -> {selector}"),
         BrowserAction::Snapshot { max_chars } => match max_chars {
@@ -152,6 +173,31 @@ fn format_action_preview(action: &BrowserAction) -> String {
             None => "snapshot".to_string(),
         },
     }
+}
+
+/// Formats a browser action for `tracing` logs and `run_trace` summaries (S-11 / Section 7.2).
+/// Form fill values are NEVER emitted to logs or run trace, regardless of selector.
+pub fn format_action_log_safe(action: &BrowserAction) -> String {
+    match action {
+        BrowserAction::Navigate { url } => format!("navigate -> {url}"),
+        BrowserAction::Wait { selector, ms } => match (selector, ms) {
+            (Some(sel), Some(delay)) => format!("wait -> {sel} ({delay}ms)"),
+            (Some(sel), None) => format!("wait -> {sel}"),
+            (None, Some(delay)) => format!("wait -> {delay}ms"),
+            (None, None) => "wait -> load".to_string(),
+        },
+        BrowserAction::Fill { selector, .. } => format!("fill -> {selector} ([REDACTED])"),
+        BrowserAction::Click { selector } => format!("click -> {selector}"),
+        BrowserAction::Snapshot { max_chars } => match max_chars {
+            Some(limit) => format!("snapshot (max {limit} chars)"),
+            None => "snapshot".to_string(),
+        },
+    }
+}
+
+/// Summarizes a batch of browser actions with all form fill values stripped for logs/trace.
+pub fn summarize_actions_for_log(actions: &[BrowserAction]) -> Vec<String> {
+    actions.iter().map(format_action_log_safe).collect()
 }
 
 fn has_interactive_action(actions: &[BrowserAction]) -> bool {
@@ -861,5 +907,62 @@ mod tests {
                 "expected non-destructive write to be allowed when read_only_mode=false: {cmd}"
             );
         }
+    }
+
+    #[test]
+    fn s11_redacts_sensitive_fill_values_in_previews_and_strips_all_fill_values_for_logs() {
+        let sensitive_cases = [
+            ("input[type='password']", "SuperSecretPass!99"),
+            ("input[name='otp']", "847291"),
+            ("input#card_number", "4111-2222-3333-4444"),
+            ("input[name='cvv']", "987"),
+            ("input[name='api_key']", "sk-live-secret-token"),
+            ("input[placeholder='请输入支付密码']", "654321"),
+        ];
+
+        for (selector, secret_val) in sensitive_cases {
+            let actions = vec![
+                BrowserAction::Fill {
+                    selector: selector.to_string(),
+                    value: secret_val.to_string(),
+                },
+                BrowserAction::Click {
+                    selector: "button:has-text('Submit')".to_string(),
+                },
+            ];
+            let finding = assess_browser_actions(&actions, Some("https://app.example.com"), None)
+                .expect("submit should trigger approval");
+            let preview = finding.actions_preview.join("\n");
+            assert!(
+                preview.contains("[REDACTED]"),
+                "sensitive selector `{selector}` must be masked in preview: {preview}"
+            );
+            assert!(
+                !preview.contains(&secret_val[..3]),
+                "sensitive fill prefix must never leak for `{selector}`: {preview}"
+            );
+        }
+
+        // Non-sensitive form values stay readable on the user confirmation card,
+        // while log/trace summaries strip ALL fill values unconditionally.
+        let mixed = vec![
+            BrowserAction::Fill {
+                selector: "input[name='comment']".to_string(),
+                value: "Looks good to publish".to_string(),
+            },
+            BrowserAction::Click {
+                selector: "button:has-text('Publish')".to_string(),
+            },
+        ];
+        let finding = assess_browser_actions(&mixed, Some("https://blog.example.com"), None)
+            .expect("publish should trigger approval");
+        assert!(finding.actions_preview[0].contains("Looks good to publish"));
+
+        let log_summary = summarize_actions_for_log(&mixed);
+        assert_eq!(log_summary[0], "fill -> input[name='comment'] ([REDACTED])");
+        assert!(
+            !log_summary.join("\n").contains("Looks good"),
+            "log-safe summary must never include any fill value"
+        );
     }
 }
