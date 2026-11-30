@@ -6,7 +6,6 @@ import {
 } from "react";
 import type {
   ApprovalRequest,
-  ArtifactPreview,
   Attachment,
   BrowserAction,
   BrowserExecResult,
@@ -20,9 +19,9 @@ import type {
   ScenarioPreset,
   SshExecResult,
   SshProfile,
-} from "@/types/ipc";
-import { ipc } from "@/lib/tauri";
-import { isLocalGatewayUrl } from "@/lib/gateway";
+} from "@/core/bindings";
+import type { ArtifactPreview } from "@/core/artifacts";
+import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/lib/markdown";
 import { extractErrorMessage } from "@/lib/utils";
 

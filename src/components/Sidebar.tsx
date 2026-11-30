@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Conversation, ScenarioPreset } from "@/types/ipc";
+import type { Conversation, ScenarioPreset } from "@/core/bindings";
 import {
   formatRelativeTimeLocalized,
   translatePreset,

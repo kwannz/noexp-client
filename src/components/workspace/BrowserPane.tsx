@@ -14,7 +14,7 @@ import type {
   BrowserAction,
   BrowserExecResult,
   BrowserSpaceState,
-} from "@/types/ipc";
+} from "@/core/bindings";
 import { isImeComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 import {

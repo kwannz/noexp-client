@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ModelSpec } from "@/types/ipc";
+import type { ModelSpec } from "@/core/bindings";
 import { isImeComposing } from "@/lib/ime";
 import { extractGatewayHost, synthesizeModelSpec } from "@/lib/models";
 import {

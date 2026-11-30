@@ -18,7 +18,7 @@ import type {
   ModelSpec,
   SshProfile,
   TokenBudget,
-} from "@/types/ipc";
+} from "@/core/bindings";
 import type { ResolvedTheme } from "@/lib/theme";
 import {
   LOCALE_OPTIONS,

@@ -9,7 +9,7 @@ import {
   Loader2,
   Sparkles,
 } from "lucide-react";
-import type { MessageNode, TokenBudget } from "@/types/ipc";
+import type { MessageNode, TokenBudget } from "@/core/bindings";
 import { cn, estimateTokens, formatTokens } from "@/lib/utils";
 import { Badge, Button, Drawer } from "@/components/ui/primitives";
 

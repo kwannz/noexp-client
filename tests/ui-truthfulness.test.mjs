@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
@@ -17,42 +18,28 @@ async function readAllI18nSources() {
 }
 const outDir = path.resolve(".test-cache-ui-truthfulness");
 
-async function loadTauriModule() {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve("src/lib/tauri.ts"),
-        output: { format: "es", entryFileNames: "tauri.mjs" },
-      },
-    },
-  });
-  return import(`${path.join(outDir, "tauri.mjs")}?t=${Date.now()}`);
-}
-
 test.after(async () => {
   await rm(outDir, { recursive: true, force: true });
 });
 
 test("[T-01] default config does not fabricate $15 balance and UI removes fake balance/low-balance warning", async () => {
-  const tauri = await loadTauriModule();
-  const cfg = await tauri.ipc.getConfig();
-  assert.equal(
-    cfg.balanceUsd,
-    0,
-    "fresh web config must not fabricate a $15 balance",
-  );
-
-  const [settingsSrc, topNavSrc, i18nSrc] = await Promise.all([
+  const [settingsSrc, topNavSrc, transportSrc, i18nSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/components/SettingsDrawer.tsx"), "utf8"),
     readFile(path.join(rootDir, "src/components/TopNav.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
     readAllI18nSources(),
   ]);
+
+  assert.equal(
+    fs.existsSync(path.join(rootDir, "src/lib/tauri.ts")),
+    false,
+    "browser-mode tauri.ts with local fallback config must not exist",
+  );
+  assert.doesNotMatch(
+    transportSrc,
+    /balanceUsd\s*:\s*15/,
+    "transport layer must not fabricate a $15 balance",
+  );
 
   assert.doesNotMatch(
     settingsSrc,
@@ -81,13 +68,15 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
   );
 });
 
-test("[T-02] fresh workspace does not seed any fake SSH host profiles", async () => {
-  const tauri = await loadTauriModule();
-  const profiles = await tauri.ipc.listSshProfiles();
-  assert.deepEqual(
-    profiles,
-    [],
-    "fresh workspace must start with zero SSH host profiles",
+test("[T-02] frontend transport does not seed any fake SSH host profiles", async () => {
+  const transportSrc = await readFile(
+    path.join(rootDir, "src/core/transport/index.ts"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    transportSrc,
+    /prod-app-01|10\.0\.14\.22|sshProfiles\s*:/,
+    "frontend transport must not seed fake SSH host profiles",
   );
 });
 
@@ -167,36 +156,21 @@ test("[T-04] browser panel removes user-facing Test HITL debug button and i18n k
 });
 
 test("[T-05] browser panel removes hardcoded default URL and blocks running with empty URL", async () => {
-  const [splitSrc, browserPaneSrc, tauriSrc] = await Promise.all([
+  const [splitSrc, browserPaneSrc, transportSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
     readFile(
       path.join(rootDir, "src/components/workspace/BrowserPane.tsx"),
       "utf8",
     ),
-    readFile(path.join(rootDir, "src/lib/tauri.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
   ]);
-  const combinedBrowserSrc = `${splitSrc}\n${browserPaneSrc}`;
+  const combinedBrowserSrc = `${splitSrc}\n${browserPaneSrc}\n${transportSrc}`;
 
   assert.doesNotMatch(
     combinedBrowserSrc,
     /docs\.tauri\.app/,
-    "SplitWorkspace/BrowserPane must not hardcode docs.tauri.app as default URL",
+    "SplitWorkspace/BrowserPane/transport must not hardcode docs.tauri.app as default URL",
   );
-  assert.doesNotMatch(
-    tauriSrc,
-    /docs\.tauri\.app/,
-    "tauri.ts web fallback must not seed docs.tauri.app as default Space URL",
-  );
-
-  const tauri = await loadTauriModule();
-  const spaces = await tauri.ipc.listBrowserSpaces();
-  for (const sp of spaces) {
-    assert.equal(
-      sp.url,
-      "",
-      "fresh browser space must not pre-populate a hardcoded external URL",
-    );
-  }
 
   await build({
     configFile: false,

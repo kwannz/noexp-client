@@ -16,7 +16,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import type { OffloadedRef, SshExecResult, SshProfile } from "@/types/ipc";
+import type { OffloadedRef, SshExecResult, SshProfile } from "@/core/bindings";
 import { isImeComposing, type KeyboardEventLike } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 import { Badge, Button, Drawer, Switch } from "@/components/ui/primitives";

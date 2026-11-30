@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { Globe, Maximize2, Minimize2, Sparkles, X } from "lucide-react";
 import type {
   ApprovalRequest,
-  ArtifactPreview,
   BrowserAction,
   BrowserExecResult,
   BrowserSpaceState,
-} from "@/types/ipc";
+} from "@/core/bindings";
+import type { ArtifactPreview } from "@/core/artifacts";
 import type { ResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { Button, SegmentedControl, Tooltip } from "@/components/ui/primitives";

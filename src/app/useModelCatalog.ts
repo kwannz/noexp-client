@@ -12,8 +12,8 @@ import type {
   ConversationTreeView,
   GlobalConfig,
   ModelSpec,
-} from "@/types/ipc";
-import { ipc, type GatewayTestResult } from "@/lib/tauri";
+} from "@/core/bindings";
+import { ipc, type GatewayTestResult } from "@/core/transport";
 import {
   loadModelPreferences,
   mergeModelCatalog,

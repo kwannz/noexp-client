@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import type {
   ApprovalRequest,
-  ArtifactPreview,
   Attachment,
   BrowserExecResult,
   BrowserSpaceState,
@@ -12,9 +11,9 @@ import type {
   HarnessPhase,
   ScenarioPreset,
   SshProfile,
-} from "@/types/ipc";
-import { ipc } from "@/lib/tauri";
-import { isLocalGatewayUrl } from "@/lib/gateway";
+} from "@/core/bindings";
+import type { ArtifactPreview } from "@/core/artifacts";
+import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import {
   extractLatestPreviewableArtifact,
   extractPreviewableArtifacts,

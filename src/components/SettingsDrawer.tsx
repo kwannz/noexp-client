@@ -18,9 +18,9 @@ import {
   Sun,
   Wifi,
 } from "lucide-react";
-import type { GlobalConfig, ModelSpec } from "@/types/ipc";
+import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import type { ThemePreference } from "@/lib/theme";
-import { isTauriRuntime, type GatewayTestResult } from "@/lib/tauri";
+import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
 import { extractGatewayHost } from "@/lib/models";
 import { cn, copyToClipboard } from "@/lib/utils";
 import {
@@ -193,7 +193,7 @@ export function SettingsDrawer({
                 Gateway Connection
               </span>
               <Badge variant="cool" className="text-[9.5px] font-mono">
-                {isNativeTauri ? "Tauri Native" : "Live Web Proxy"}
+                {isNativeTauri ? "Tauri Native" : "Local HTTP Server"}
               </Badge>
             </div>
             <div className="font-mono text-[13px] font-medium text-ink-primary truncate mt-1">

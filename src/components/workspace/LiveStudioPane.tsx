@@ -13,7 +13,7 @@ import {
   Tablet,
   Wrench,
 } from "lucide-react";
-import type { ArtifactPreview } from "@/types/ipc";
+import type { ArtifactPreview } from "@/core/artifacts";
 import type { ResolvedTheme } from "@/lib/theme";
 import { buildArtifactSrcDoc } from "@/lib/markdown";
 import { cn, copyToClipboard } from "@/lib/utils";

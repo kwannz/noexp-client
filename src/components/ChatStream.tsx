@@ -16,12 +16,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import type {
-  ArtifactPreview,
   HarnessPhase,
   MessageNode,
   ModelSpec,
   ScenarioPreset,
-} from "@/types/ipc";
+} from "@/core/bindings";
+import type { ArtifactPreview } from "@/core/artifacts";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/lib/utils";
 import { Badge, Button, Tooltip } from "@/components/ui/primitives";
 import { MarkdownMessage } from "@/components/chat/MarkdownMessage";

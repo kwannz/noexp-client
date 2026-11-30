@@ -6,11 +6,11 @@ import path from "node:path";
 const rootDir = path.resolve(".");
 
 test("[A-06] dead Tauri commands check_browser_health and rag_fuse_and_select are removed", async () => {
-  const [bridgeRs, libRs, dispatchRs, tauriTs] = await Promise.all([
+  const [bridgeRs, libRs, dispatchRs, transportTs] = await Promise.all([
     readFile(path.join(rootDir, "crates/desktop/src/bridge.rs"), "utf8"),
     readFile(path.join(rootDir, "crates/desktop/src/lib.rs"), "utf8"),
     readFile(path.join(rootDir, "crates/app/src/dispatch.rs"), "utf8"),
-    readFile(path.join(rootDir, "src/lib/tauri.ts"), "utf8"),
+    readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
   ]);
 
   assert.doesNotMatch(
@@ -34,9 +34,9 @@ test("[A-06] dead Tauri commands check_browser_health and rag_fuse_and_select ar
     "desktop invoke_handler must not register unused commands",
   );
   assert.doesNotMatch(
-    tauriTs,
+    transportTs,
     /\bragFuseAndSelect\b|rag_fuse_and_select|check_browser_health/,
-    "tauri.ts must not expose dead IPC wrappers",
+    "transport layer must not expose dead IPC wrappers",
   );
 });
 

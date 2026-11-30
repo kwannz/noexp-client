@@ -21,7 +21,7 @@ import type {
   HarnessPhase,
   ModelSpec,
   ScenarioPreset,
-} from "@/types/ipc";
+} from "@/core/bindings";
 import { isImeComposing } from "@/lib/ime";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/lib/utils";
 import { Badge, Tooltip } from "@/components/ui/primitives";

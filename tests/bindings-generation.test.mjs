@@ -107,3 +107,29 @@ test("A-04: generated BrowserAction, RiskCategory, and RunStartedResponse preser
     "Frontend-only ArtifactPreview must live in src/core/artifacts.ts",
   );
 });
+
+test("A-04: handwritten src/types/ipc.ts is deleted and no frontend file imports @/types/ipc", () => {
+  assert.equal(
+    fs.existsSync(path.join(ROOT, "src", "types", "ipc.ts")),
+    false,
+    "handwritten src/types/ipc.ts must be deleted",
+  );
+
+  const stack = [path.join(ROOT, "src")];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        const src = fs.readFileSync(full, "utf8");
+        assert.doesNotMatch(
+          src,
+          /@\/types\/ipc/,
+          `${path.relative(ROOT, full)} must import generated types from @/core/bindings instead of @/types/ipc`,
+        );
+      }
+    }
+  }
+});

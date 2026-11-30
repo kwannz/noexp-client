@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ScenarioPreset, SshProfile } from "@/types/ipc";
+import type { ScenarioPreset, SshProfile } from "@/core/bindings";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 

@@ -1,4 +1,4 @@
-import type { ModelSpec } from "@/types/ipc";
+import type { ModelSpec } from "@/core/bindings";
 
 const MODEL_PREFS_KEY = "prism-model-prefs-v1";
 const MAX_RECENT_MODELS = 6;

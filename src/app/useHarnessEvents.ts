@@ -2,15 +2,15 @@ import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } 
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ApprovalRequest,
-  ArtifactPreview,
   BrowserSpaceState,
   Conversation,
   ConversationTreeView,
   GlobalConfig,
   HarnessPhase,
   SshProfile,
-} from "@/types/ipc";
-import { ipc } from "@/lib/tauri";
+} from "@/core/bindings";
+import type { ArtifactPreview } from "@/core/artifacts";
+import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/lib/markdown";
 
 interface UseHarnessEventsParams {
@@ -198,7 +198,7 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:error", (ev) => {
-          const errText = ev.message || ev.error || "Request failed";
+          const errText = ev.message || "Request failed";
           const isTerminal =
             typeof ev.terminal === "boolean"
               ? ev.terminal

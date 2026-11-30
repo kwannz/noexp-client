@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Code2, Copy, Download, Play, Sparkles } from "lucide-react";
-import type { ArtifactPreview } from "@/types/ipc";
+import type { ArtifactPreview } from "@/core/artifacts";
 import {
   extractArtifactTitle,
   extractPreviewableArtifacts,
