@@ -79,8 +79,6 @@ struct EgoScriptOutput {
     screenshot_base64: Option<String>,
     #[serde(default)]
     step_logs: Vec<String>,
-    #[serde(default)]
-    eval_outputs: Vec<serde_json::Value>,
     requested_max_chars: Option<usize>,
 }
 
@@ -533,22 +531,7 @@ impl BrowserDriver for EgoLiteDriver {
             .unwrap_or(self.config.default_max_snapshot_chars)
             .max(64);
 
-        let mut combined_snapshot = clean_and_truncate_snapshot(&parsed.snapshot, max_chars);
-        if !parsed.eval_outputs.is_empty() {
-            let eval_summary: Vec<String> = parsed
-                .eval_outputs
-                .iter()
-                .map(|val| match val {
-                    serde_json::Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                })
-                .collect();
-            let eval_block = format!("\n[eval_js]\n{}", eval_summary.join("\n"));
-            combined_snapshot = clean_and_truncate_snapshot(
-                &format!("{combined_snapshot}{eval_block}"),
-                max_chars,
-            );
-        }
+        let combined_snapshot = clean_and_truncate_snapshot(&parsed.snapshot, max_chars);
 
         let mut step_logs = parsed.step_logs;
         if task_done_cleanup {
@@ -620,19 +603,6 @@ pub fn build_compound_script(
 
     Ok(format!(
         r#"const INPUT = {input_json};
-const withEvalTimeout = async (promise, ms) => {{
-  let timer = null;
-  try {{
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {{
-        timer = setTimeout(() => reject(new Error(`eval_js timed out after ${{ms}}ms`)), ms);
-      }}),
-    ]);
-  }} finally {{
-    if (timer !== null) clearTimeout(timer);
-  }}
-}};
 
 const existing = INPUT.targetSpaceId === null
   ? undefined
@@ -657,11 +627,9 @@ if (!page) {{
 }}
 
 const stepLogs = [];
-const evalOutputs = [];
 let snapshotText = "";
 let explicitSnapshot = false;
 let requestedMaxChars = null;
-const evalGuardMs = Math.max(500, Math.min(INPUT.timeoutMs, 15000));
 
 for (const action of INPUT.actions) {{
   switch (action.type) {{
@@ -701,15 +669,6 @@ for (const action of INPUT.actions) {{
       }}
       stepLogs.push("snapshot: captured");
       break;
-    case "eval_js": {{
-      const evalResult = await withEvalTimeout(
-        page.evaluate((code) => (0, eval)(code), action.script),
-        evalGuardMs,
-      );
-      evalOutputs.push(evalResult ?? null);
-      stepLogs.push("eval_js: ok");
-      break;
-    }}
     default:
       throw new Error(`Unsupported browser action: ${{action.type}}`);
   }}
@@ -742,7 +701,6 @@ console.log("{RESULT_SENTINEL}" + JSON.stringify({{
   snapshot: snapshotText,
   screenshotBase64,
   stepLogs,
-  evalOutputs,
   requestedMaxChars,
 }}));
 "#
@@ -1029,7 +987,6 @@ impl BrowserDriver for MockBrowserDriver {
 
         let mut step_logs = Vec::with_capacity(actions.len() + 1);
         let mut snapshot_limit = DEFAULT_MAX_SNAPSHOT_CHARS;
-        let mut eval_notes = Vec::new();
 
         for action in actions {
             match action {
@@ -1056,10 +1013,6 @@ impl BrowserDriver for MockBrowserDriver {
                     }
                     step_logs.push("snapshot: captured".to_string());
                 }
-                BrowserAction::EvalJs { script } => {
-                    eval_notes.push(format!("eval({script})"));
-                    step_logs.push("eval_js: ok".to_string());
-                }
             }
         }
 
@@ -1073,9 +1026,6 @@ impl BrowserDriver for MockBrowserDriver {
             for (sel, val) in entries {
                 raw_snapshot.push_str(&format!("\n    textbox \"{sel}\" value=\"{val}\""));
             }
-        }
-        if !eval_notes.is_empty() {
-            raw_snapshot.push_str(&format!("\n[eval_js]\n{}", eval_notes.join("\n")));
         }
 
         let semantic_snapshot = clean_and_truncate_snapshot(&raw_snapshot, snapshot_limit);
@@ -1181,9 +1131,6 @@ mod tests {
             BrowserAction::Snapshot {
                 max_chars: Some(1_000),
             },
-            BrowserAction::EvalJs {
-                script: "document.title".to_string(),
-            },
         ];
 
         // Round 1: task_done_cleanup = false -> caches summary & screenshot in space state.
@@ -1194,8 +1141,7 @@ mod tests {
         assert_eq!(r1.url, "https://docs.rs/tokio");
         assert!(!r1.cleaned_up);
         assert!(r1.semantic_snapshot.contains("oneshot"));
-        assert!(r1.semantic_snapshot.contains("[eval_js]"));
-        assert_eq!(r1.step_logs.len(), 6);
+        assert_eq!(r1.step_logs.len(), 5);
 
         let cached_state = driver.get_space(&space.space_id).await.expect("space exists");
         assert!(cached_state.last_snapshot_summary.is_some());
@@ -1283,7 +1229,7 @@ if echo "$STDIN_DATA" | grep -q "task.finish"; then
   exit 0
 fi
 echo "[ego-browser:notice] optional notice line"
-printf '%s\n' '__PRISM_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"https://example.com/docs","title":"Example Docs","snapshot":"heading \"Example Docs\"\n\n\nlink \"API\"","screenshotBase64":null,"stepLogs":["navigate: https://example.com/docs","snapshot: captured"],"evalOutputs":["ok-eval"],"requestedMaxChars":200}}'
+printf '%s\n' '__PRISM_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"https://example.com/docs","title":"Example Docs","snapshot":"heading \"Example Docs\"\n\n\nlink \"API\"","screenshotBase64":null,"stepLogs":["navigate: https://example.com/docs","snapshot: captured"],"requestedMaxChars":200}}'
 "#,
             log = log_file.display()
         );
@@ -1323,7 +1269,6 @@ printf '%s\n' '__PRISM_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"h
         assert_eq!(result.title, "Example Docs");
         assert!(result.cleaned_up);
         assert!(result.semantic_snapshot.contains("Example Docs"));
-        assert!(result.semantic_snapshot.contains("ok-eval"));
 
         // Verify burn-after-reading cleared cached summary in pool.
         let listed = driver.list_spaces().await.expect("list");
@@ -1349,16 +1294,22 @@ printf '%s\n' '__PRISM_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"h
             None,
             "prism-test",
             "p1",
-            &[BrowserAction::EvalJs {
-                script: "document.title".to_string(),
-            }],
+            &[
+                BrowserAction::Navigate {
+                    url: "https://example.com".to_string(),
+                },
+                BrowserAction::Snapshot {
+                    max_chars: Some(400),
+                },
+            ],
             cfg.capture_screenshot,
             cfg.timeout_ms,
         )
         .expect("build script");
         assert!(script.contains("\"captureScreenshot\":true"));
         assert!(script.contains("\"timeoutMs\":30000"));
-        assert!(script.contains("withEvalTimeout"));
+        assert!(!script.contains("withEvalTimeout"));
+        assert!(!script.contains("eval_js"));
     }
 
     #[cfg(unix)]
@@ -1375,7 +1326,7 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 cat >/dev/null
-printf '%s\n' '__PRISM_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"https://example.com","title":"Example","snapshot":"heading \"Example\"","screenshotBase64":"aW1hZ2UtZGF0YQ==","stepLogs":["navigate: https://example.com"],"evalOutputs":[],"requestedMaxChars":null}'
+printf '%s\n' '__PRISM_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"https://example.com","title":"Example","snapshot":"heading \"Example\"","screenshotBase64":"aW1hZ2UtZGF0YQ==","stepLogs":["navigate: https://example.com"],"requestedMaxChars":null}'
 "#;
         fs::write(&fake_bin, script).expect("write fake bin");
         let mut perms = fs::metadata(&fake_bin).expect("meta").permissions();
@@ -1453,5 +1404,53 @@ printf '%s\n' '__PRISM_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"htt
 
         let slow_spaces = slow_driver.list_spaces().await.expect("list slow");
         assert_eq!(slow_spaces[0].status, BrowserSpaceStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn eval_js_action_is_rejected_and_script_never_contains_eval() {
+        // Arbitrary script execution must be rejected at the serde deserialization boundary.
+        let raw_action_err = serde_json::from_str::<BrowserAction>(
+            r#"{"type":"eval_js","script":"document.cookie"}"#,
+        )
+        .expect_err("BrowserAction must reject unknown eval_js variant at deserialization");
+        assert!(
+            raw_action_err.to_string().contains("eval_js"),
+            "deserialization error should identify rejected variant: {raw_action_err}"
+        );
+
+        let raw_req_err = serde_json::from_str::<crate::models::BrowserExecRequest>(
+            r#"{"spaceId":"sp-1","actions":[{"type":"eval_js","script":"alert(1)"}]}"#,
+        )
+        .expect_err("BrowserExecRequest must reject eval_js at deserialization");
+        assert!(raw_req_err.to_string().contains("eval_js"));
+
+        let valid_script = build_compound_script(
+            None,
+            "sec-test",
+            "p1",
+            &[
+                BrowserAction::Navigate {
+                    url: "https://example.com".to_string(),
+                },
+                BrowserAction::Snapshot {
+                    max_chars: Some(500),
+                },
+            ],
+            false,
+            5_000,
+        )
+        .expect("valid actions should build script");
+        assert!(
+            !valid_script.contains("eval_js"),
+            "generated script must not contain eval_js branch"
+        );
+        assert!(
+            !valid_script.contains("(0, eval)"),
+            "generated script must not contain direct eval"
+        );
+        assert!(
+            !valid_script.contains("page.evaluate"),
+            "generated script must not invoke page.evaluate"
+        );
     }
 }

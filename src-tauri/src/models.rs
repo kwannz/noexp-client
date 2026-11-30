@@ -232,9 +232,6 @@ pub enum BrowserAction {
         #[serde(alias = "maxChars")]
         max_chars: Option<usize>,
     },
-    EvalJs {
-        script: String,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

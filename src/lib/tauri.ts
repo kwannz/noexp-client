@@ -1541,7 +1541,6 @@ export const ipc = {
           if (a.type === "fill") return `fill(${a.selector}, "${a.value}")`;
           if (a.type === "wait")
             return `wait(${a.selector ?? `${a.ms ?? 300}ms`})`;
-          if (a.type === "eval_js") return `eval_js(${a.script.slice(0, 48)})`;
           return `snapshot(max=${a.max_chars ?? 2400})`;
         }),
         createdAt: new Date().toISOString(),
@@ -1613,8 +1612,6 @@ export const ipc = {
         stepLogs.push(`[fill] ${action.selector} <- "${action.value}"`);
       } else if (action.type === "click") {
         stepLogs.push(`[click] ${action.selector}`);
-      } else if (action.type === "eval_js") {
-        stepLogs.push(`[eval_js] queued ${action.script.length} chars`);
       } else if (action.type === "snapshot") {
         stepLogs.push(
           `[snapshot] extracted semantic text <= ${action.max_chars ?? 2400} chars`,

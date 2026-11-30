@@ -2221,7 +2221,7 @@ fn build_openai_tools(
             "type": "function",
             "function": {
                 "name": "ego_browser_run",
-                "description": "Execute a compound batch of actions inside an isolated ego lite browser Space (navigate -> wait -> fill -> click -> snapshot -> eval_js).",
+                "description": "Execute a compound batch of actions inside an isolated ego lite browser Space (navigate -> wait -> fill -> click -> snapshot).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -2283,7 +2283,7 @@ fn build_claude_tools(
     if enable_browser {
         tools.push(json!({
             "name": "ego_browser_run",
-            "description": "Execute a compound batch of actions inside an isolated ego lite browser Space (navigate -> wait -> fill -> click -> snapshot -> eval_js).",
+            "description": "Execute a compound batch of actions inside an isolated ego lite browser Space (navigate -> wait -> fill -> click -> snapshot).",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -4548,5 +4548,60 @@ mod tests {
         assert_eq!(astra.name, "GPT-6.2 Astra");
         assert_eq!(astra.context_window, 256_000);
         assert!((astra.billing_multiplier - 2.5).abs() < f64::EPSILON);
+    }
+
+    #[tokio::test]
+    async fn browser_tool_declarations_and_execution_reject_eval_js() {
+        let openai_json = serde_json::to_string(&build_openai_tools(true, false, false))
+            .expect("serialize openai tools");
+        assert!(
+            !openai_json.contains("eval_js"),
+            "OpenAI tool declaration must not advertise eval_js"
+        );
+        let claude_json = serde_json::to_string(&build_claude_tools(true, false, false))
+            .expect("serialize claude tools");
+        assert!(
+            !claude_json.contains("eval_js"),
+            "Claude tool declaration must not advertise eval_js"
+        );
+
+        let (store, _tree, runner) =
+            setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        let conv = store
+            .create_conversation(Some("S-03 Test".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv");
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let _keep_tx = cancel_tx;
+        let mut prepared = PreparedRun {
+            run_id: "run-s03".to_string(),
+            conversation_id: conv.id,
+            assistant_message_id: "msg-s03".to_string(),
+            model_id: "gpt-4.1".to_string(),
+            preset_id: None,
+            enable_thinking: false,
+            enable_browser: true,
+            cancel_rx,
+        };
+        let tc = ToolCallRequest {
+            id: "call_eval_1".to_string(),
+            name: "ego_browser_run".to_string(),
+            arguments: r#"{"actions":[{"type":"eval_js","script":"document.title"}]}"#.to_string(),
+        };
+        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events_clone = Arc::clone(&events);
+        let sink = move |ev: HarnessEvent| {
+            events_clone.lock().unwrap().push(ev);
+        };
+
+        let res = runner.run_browser_tool(&tc, &mut prepared, &sink).await;
+        match res {
+            Err(AppError::InvalidInput(_)) => {}
+            Err(other) => panic!("expected AppError::InvalidInput, got {other:?}"),
+            Ok(_) => panic!("run_browser_tool must reject eval_js"),
+        }
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "rejected eval_js must not allocate space or emit approval events"
+        );
     }
 }

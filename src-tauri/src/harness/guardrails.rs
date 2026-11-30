@@ -151,23 +151,13 @@ fn format_action_preview(action: &BrowserAction) -> String {
             Some(limit) => format!("snapshot (max {limit} chars)"),
             None => "snapshot".to_string(),
         },
-        BrowserAction::EvalJs { script } => {
-            let compact = script.split_whitespace().collect::<Vec<_>>().join(" ");
-            let preview: String = compact.chars().take(48).collect();
-            format!("eval_js -> {preview}")
-        }
     }
 }
 
 fn has_interactive_action(actions: &[BrowserAction]) -> bool {
-    actions.iter().any(|action| {
-        matches!(
-            action,
-            BrowserAction::Click { .. }
-                | BrowserAction::Fill { .. }
-                | BrowserAction::EvalJs { .. }
-        )
-    })
+    actions
+        .iter()
+        .any(|action| matches!(action, BrowserAction::Click { .. } | BrowserAction::Fill { .. }))
 }
 
 fn extract_target_url(actions: &[BrowserAction], current_url: Option<&str>) -> Option<String> {
@@ -197,7 +187,6 @@ fn collect_action_corpus(actions: &[BrowserAction]) -> String {
             }
             BrowserAction::Click { selector } => parts.push(selector.as_str()),
             BrowserAction::Snapshot { .. } => {}
-            BrowserAction::EvalJs { script } => parts.push(script.as_str()),
         }
     }
     parts.join("\n")
@@ -633,8 +622,9 @@ mod tests {
         assert_eq!(delete.category, RiskCategory::DeleteData);
 
         let drop_db = assess_browser_actions(
-            &[BrowserAction::EvalJs {
-                script: "runQuery('DROP TABLE users')".to_string(),
+            &[BrowserAction::Fill {
+                selector: "textarea.sql-console".to_string(),
+                value: "DROP TABLE users".to_string(),
             }],
             None,
             None,

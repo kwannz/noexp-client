@@ -109,7 +109,7 @@ fn build_layer3_preset_and_tools(
             if tool == "ego_lite_browser" || tool == "ego_browser" {
                 tool_lines.push(
                     "- `ego_browser_run` (`ego_lite_browser`): Isolated multi-Space Chromium browser reusing user session. \
-Prefer compound batch scripts (`navigate` -> `wait` -> `fill` -> `click` -> `snapshot` / `eval_js`) \
+Prefer compound batch scripts (`navigate` -> `wait` -> `fill` -> `click` -> `snapshot`) \
 with `taskDoneCleanup: true` when done. Sensitive actions (payment, email/form send, delete, CAPTCHA/2FA) \
 automatically require HITL approval."
                         .to_string(),

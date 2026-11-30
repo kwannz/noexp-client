@@ -186,8 +186,7 @@ export type BrowserAction =
   | { type: "wait"; selector?: string | null; ms?: number | null }
   | { type: "fill"; selector: string; value: string }
   | { type: "click"; selector: string }
-  | { type: "snapshot"; max_chars?: number | null }
-  | { type: "eval_js"; script: string };
+  | { type: "snapshot"; max_chars?: number | null };
 
 export type BrowserSpaceStatus =
   | "idle"
