@@ -446,3 +446,31 @@ test("[D-12] retry popover Enter selects top matched model and never sends parti
   );
   assert.match(popoverSrc, /resolveRetryEnterModel\s*\(/);
 });
+
+test("[U-02] retry action provides 1-click same-model retry alongside model-switch dropdown", async () => {
+  const { resolveQuickRetryModel } = await loadTsModule(
+    "src/features/chat/retryLogic.ts",
+    "retryLogicU02.mjs",
+  );
+
+  assert.equal(
+    resolveQuickRetryModel("claude-sonnet-4", [{ id: "gpt-4o" }]),
+    "claude-sonnet-4",
+  );
+  assert.equal(
+    resolveQuickRetryModel(null, [{ id: "gpt-4o" }]),
+    "gpt-4o",
+  );
+  assert.equal(resolveQuickRetryModel("", []), null);
+
+  const popoverSrc = await readFile(
+    path.join(rootDir, "src/features/chat/RetryModelPopover.tsx"),
+    "utf8",
+  );
+  assert.match(popoverSrc, /resolveQuickRetryModel\s*\(/);
+  assert.match(
+    popoverSrc,
+    /aria-label="Switch model and retry"/,
+    "Model switcher chevron must be a distinct secondary button",
+  );
+});

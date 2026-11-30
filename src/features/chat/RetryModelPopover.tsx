@@ -4,7 +4,10 @@ import type { ModelSpec } from "@/core/bindings";
 import { isImeComposing } from "@/ui/ime";
 import { cn, formatMultiplier } from "@/ui/utils";
 import { Tooltip } from "@/ui/primitives";
-import { resolveRetryEnterModel } from "@/features/chat/retryLogic";
+import {
+  resolveQuickRetryModel,
+  resolveRetryEnterModel,
+} from "@/features/chat/retryLogic";
 
 export function RetryModelPopover({
   models,
@@ -77,16 +80,42 @@ export function RetryModelPopover({
     onSelect(clean);
   };
 
+  const quickRetryModelId = resolveQuickRetryModel(currentModel, models);
+
   return (
-    <div ref={wrapRef} className="relative">
-      <Tooltip label="Switch model & retry in-place" side="top">
+    <div ref={wrapRef} className="relative inline-flex items-center">
+      <Tooltip
+        label={
+          quickRetryModelId
+            ? `Retry with ${quickRetryModelId}`
+            : "Retry response"
+        }
+        side="top"
+      >
         <button
           type="button"
-          onClick={() => updateOpen(!open)}
-          className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
+          onClick={() => {
+            if (quickRetryModelId) {
+              handleSelectModel(quickRetryModelId);
+            } else {
+              updateOpen(!open);
+            }
+          }}
+          className="inline-flex items-center gap-1 h-6 pl-2 pr-1.5 rounded-l-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
         >
           <RefreshCw className="h-3 w-3" />
           <span>Retry</span>
+        </button>
+      </Tooltip>
+      <Tooltip label="Switch model & retry" side="top">
+        <button
+          type="button"
+          onClick={() => updateOpen(!open)}
+          aria-label="Switch model and retry"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          className="inline-flex items-center justify-center h-6 w-5 rounded-r-md text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
+        >
           <ChevronDown
             className={cn(
               "h-2.5 w-2.5 opacity-70 transition-transform duration-[180ms] ease-spring",
