@@ -10,12 +10,26 @@ import type {
   SshProfile,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { isUserApprovalDecline } from "@/core/errors";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
+
+export const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
+
+export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
+  const width =
+    typeof viewportWidth === "number"
+      ? viewportWidth
+      : typeof window !== "undefined"
+        ? window.innerWidth
+        : PREVIEW_AUTO_OPEN_MIN_WIDTH;
+  return width >= PREVIEW_AUTO_OPEN_MIN_WIDTH;
+}
 
 interface UseHarnessEventsParams {
   activeRunIdRef: MutableRefObject<string | null>;
   activeConvIdRef: MutableRefObject<string | null>;
+  searchQueryRef: MutableRefObject<string>;
   setHarnessPhase: Dispatch<SetStateAction<HarnessPhase>>;
   setPhaseDetail: Dispatch<SetStateAction<string | null>>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
@@ -29,13 +43,19 @@ interface UseHarnessEventsParams {
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshProfile[]>>;
-  showToast: (text: string, kind?: "info" | "error") => void;
+  showToast: (
+    text: string,
+    kind?: "info" | "error",
+    meta?: { err?: unknown; runId?: string | null },
+  ) => void;
+  approvalDeclinedText: string;
 }
 
-// Real-time IPC event subscriptions for harness runs, approvals, browser spaces, and SSH
+// Real-time IPC event subscriptions for runs, confirmations, browser sessions, and SSH
 export function useHarnessEvents({
   activeRunIdRef,
   activeConvIdRef,
+  searchQueryRef,
   setHarnessPhase,
   setPhaseDetail,
   setTreeView,
@@ -50,6 +70,7 @@ export function useHarnessEvents({
   setSpaces,
   setSshProfiles,
   showToast,
+  approvalDeclinedText,
 }: UseHarnessEventsParams) {
   useEffect(() => {
     const unlisteners: UnlistenFn[] = [];
@@ -179,7 +200,6 @@ export function useHarnessEvents({
           if (activeConvIdRef.current === ev.conversationId) {
             void ipc.getConversationTree(ev.conversationId).then((view) => {
               setTreeView(view);
-              // Auto-capture latest previewable artifact and present it live in Live Studio
               const finished = view.nodes[ev.messageId];
               if (finished) {
                 const found = extractLatestPreviewableArtifact(
@@ -189,12 +209,19 @@ export function useHarnessEvents({
                 if (found) {
                   setArtifact(found);
                   setSplitTab("preview");
-                  setSplitOpen(true);
+                  // U-10: Do not forcibly cover chat on narrow viewports
+                  if (shouldAutoOpenPreviewSplit()) {
+                    setSplitOpen(true);
+                  }
                 }
               }
             });
           }
-          void ipc.listConversations(null).then(setConversations);
+          // D-07: Preserve active sidebar search filter when refreshing conversation list
+          const activeQuery = searchQueryRef.current.trim();
+          void ipc
+            .listConversations(activeQuery ? activeQuery : null)
+            .then(setConversations);
         }),
 
         ipc.listen("harness:error", (ev) => {
@@ -203,11 +230,23 @@ export function useHarnessEvents({
             typeof ev.terminal === "boolean"
               ? ev.terminal
               : !(typeof ev.retryAttempt === "number" && ev.retryAttempt > 0);
+          // U-09: User-declined confirmation displays neutral notice instead of red error
+          if (isUserApprovalDecline(errText)) {
+            showToast(approvalDeclinedText, "info");
+            if (isTerminal) {
+              setActiveRunId(null);
+              setStreamingMessageId(null);
+              setHarnessPhase("cancelled");
+              setPhaseDetail(null);
+            }
+            return;
+          }
           showToast(
             !isTerminal && ev.retryAttempt
               ? `Retrying (attempt ${ev.retryAttempt}): ${errText}`
               : errText,
             "error",
+            { err: errText, runId: ev.runId },
           );
           if (isTerminal) {
             setActiveRunId(null);
@@ -269,6 +308,8 @@ export function useHarnessEvents({
   }, [
     activeConvIdRef,
     activeRunIdRef,
+    approvalDeclinedText,
+    searchQueryRef,
     setActiveRunId,
     setArtifact,
     setConfig,

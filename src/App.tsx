@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import type {
   ApprovalRequest,
   Attachment,
@@ -13,6 +12,8 @@ import type {
   SshProfile,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { describeAppError } from "@/core/errors";
+import { useI18n } from "@/core/i18n";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import {
   extractLatestPreviewableArtifact,
@@ -20,6 +21,7 @@ import {
 } from "@/core/markdown";
 import { useTheme } from "@/core/theme";
 import { cn, extractErrorMessage } from "@/ui/utils";
+import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useHarnessEvents } from "@/app/useHarnessEvents";
 import { useModelCatalog } from "@/app/useModelCatalog";
@@ -33,18 +35,14 @@ import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
 import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
 import { SshDrawer } from "@/features/ssh/SshDrawer";
 import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
+import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
 } from "@/app/SplitWorkspace";
 
-interface ToastMessage {
-  id: number;
-  kind: "info" | "error";
-  text: string;
-}
-
-const SPLIT_WIDTH_KEY = "prism-split-width";
+const SPLIT_WIDTH_KEY = "noexp-split-width";
+const LEGACY_SPLIT_WIDTH_KEY = "prism-split-width";
 
 function getDefaultSplitWidth(): number {
   if (typeof window === "undefined") return 480;
@@ -59,21 +57,32 @@ function clampSplitWidth(px: number): number {
 
 function readStoredSplitWidth(): number {
   try {
-    const raw = localStorage.getItem(SPLIT_WIDTH_KEY);
+    let raw = localStorage.getItem(SPLIT_WIDTH_KEY);
+    if (!raw) {
+      const legacy = localStorage.getItem(LEGACY_SPLIT_WIDTH_KEY);
+      if (legacy) {
+        localStorage.setItem(SPLIT_WIDTH_KEY, legacy);
+        raw = legacy;
+      }
+    }
     if (raw) {
       const parsed = Number(raw);
       if (Number.isFinite(parsed) && parsed >= 300) {
         return clampSplitWidth(parsed);
       }
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    console.warn("[noexp/layout] failed to read stored split width:", err);
   }
   return getDefaultSplitWidth();
 }
 
 export function App() {
+  const { t } = useI18n();
   const { theme, resolvedTheme, setTheme, toggleQuickTheme } = useTheme();
+  const diagnosticsOpen = useDiagnosticsStore((s) => s.open);
+  const openDiagnosticsForRun = useDiagnosticsStore((s) => s.openForRun);
+  const closeDiagnostics = useDiagnosticsStore((s) => s.close);
 
   // Responsive viewport breakpoint (<1024px uses overlay sheets for Sidebar & SplitWorkspace)
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
@@ -85,6 +94,8 @@ export function App() {
   const [presets, setPresets] = useState<ScenarioPreset[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [treeView, setTreeView] = useState<ConversationTreeView | null>(null);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
@@ -148,19 +159,27 @@ export function App() {
   }, []);
 
   const showToast = useCallback(
-    (text: string, kind: "info" | "error" = "info") => {
+    (
+      text: string,
+      kind: "info" | "error" = "info",
+      meta?: { err?: unknown; runId?: string | null },
+    ) => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
       const id = Date.now();
-      setToast({ id, kind, text });
-      const duration = kind === "error" ? 4500 : 2200;
+      const errorView =
+        kind === "error"
+          ? describeAppError(meta?.err ?? text, t, meta?.runId)
+          : undefined;
+      setToast({ id, kind, text, errorView });
+      const duration = kind === "error" ? 6500 : 2200;
       toastTimerRef.current = window.setTimeout(() => {
         setToast((curr) => (curr?.id === id ? null : curr));
         toastTimerRef.current = null;
       }, duration);
     },
-    [],
+    [t],
   );
 
   // Mutually exclusive symmetric toggles for overlays & drawers
@@ -169,7 +188,24 @@ export function App() {
     setBudgetDrawerOpen(false);
     setSshDrawerOpen(false);
     setSettingsDrawerOpen(false);
-  }, []);
+    closeDiagnostics();
+  }, [closeDiagnostics]);
+
+  const toggleDiagnosticsDrawer = useCallback(() => {
+    if (diagnosticsOpen) {
+      closeDiagnostics();
+      return;
+    }
+    setModelPaletteOpen(false);
+    setBudgetDrawerOpen(false);
+    setSshDrawerOpen(false);
+    setSettingsDrawerOpen(false);
+    if (isCompactViewport) {
+      setSidebarOpen(false);
+      setSplitOpen(false);
+    }
+    void openDiagnosticsForRun(activeRunIdRef.current);
+  }, [closeDiagnostics, diagnosticsOpen, isCompactViewport, openDiagnosticsForRun]);
 
   const toggleModelPalette = useCallback(() => {
     setModelPaletteOpen((prev) => {
@@ -288,8 +324,8 @@ export function App() {
       setSplitWidth(finalWidth);
       try {
         localStorage.setItem(SPLIT_WIDTH_KEY, String(finalWidth));
-      } catch {
-        // ignore storage errors
+      } catch (err) {
+        console.warn("[noexp/layout] failed to persist split width:", err);
       }
     };
 
@@ -303,8 +339,8 @@ export function App() {
     setSplitWidth(def);
     try {
       localStorage.setItem(SPLIT_WIDTH_KEY, String(def));
-    } catch {
-      // ignore storage errors
+    } catch (err) {
+      console.warn("[noexp/layout] failed to reset split width:", err);
     }
   };
 
@@ -446,7 +482,7 @@ export function App() {
 
         if (
           cfg.gatewayBaseUrl.trim() &&
-          (cfg.apiKey.trim() || isLocalGatewayUrl(cfg.gatewayBaseUrl))
+          (cfg.hasApiKey || cfg.apiKey.trim() || isLocalGatewayUrl(cfg.gatewayBaseUrl))
         ) {
           void handleSyncModels(true);
         }
@@ -527,6 +563,7 @@ export function App() {
   useHarnessEvents({
     activeRunIdRef,
     activeConvIdRef,
+    searchQueryRef,
     setHarnessPhase,
     setPhaseDetail,
     setTreeView,
@@ -541,6 +578,7 @@ export function App() {
     setSpaces,
     setSshProfiles,
     showToast,
+    approvalDeclinedText: t("toast.approvalRejected"),
   });
 
   // Derived objects
@@ -562,7 +600,7 @@ export function App() {
   const gatewayConnected = useMemo(() => {
     if (!config) return false;
     return (
-      Boolean(config.apiKey.trim()) ||
+      Boolean(config.hasApiKey || config.apiKey.trim()) ||
       isLocalGatewayUrl(config.gatewayBaseUrl)
     );
   }, [config]);
@@ -634,8 +672,11 @@ export function App() {
         modelPaletteOpen={modelPaletteOpen}
         onToggleModelPalette={toggleModelPalette}
         budget={treeView?.budget ?? null}
+        hasMessages={(treeView?.activePath.length ?? 0) > 0}
         budgetOpen={budgetDrawerOpen}
         onToggleBudgetDrawer={toggleBudgetDrawer}
+        diagnosticsOpen={diagnosticsOpen}
+        onToggleDiagnostics={toggleDiagnosticsDrawer}
         activeSshProfile={activeSshProfile}
         sshOpen={sshDrawerOpen}
         onToggleSshDrawer={toggleSshDrawer}
@@ -877,37 +918,11 @@ export function App() {
 
       <DiagnosticsDrawer />
 
-      {/* Non-Disruptive Top-Right Toast Pill */}
-      {toast && (
-        <div className="pointer-events-none fixed top-[60px] right-4 z-[75] max-w-[calc(100vw-32px)]">
-          <div
-            key={toast.id}
-            className={cn(
-              "pointer-events-auto flex items-center gap-2 rounded-xl bg-surface border px-3.5 py-2 text-[12.5px] shadow-popover animate-surface-enter",
-              toast.kind === "error"
-                ? "border-accent-rose/40 animate-gentle-shake"
-                : "border-hairline",
-            )}
-          >
-            {toast.kind === "error" ? (
-              <AlertCircle className="h-3.5 w-3.5 text-accent-rose shrink-0" />
-            ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
-            )}
-            <span className="text-ink-primary truncate max-w-[340px]">
-              {toast.text}
-            </span>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className="text-ink-muted hover:text-ink-primary ml-1"
-              aria-label="Dismiss notification"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      <ErrorToast
+        toast={toast}
+        onDismiss={() => setToast(null)}
+        onInspectRun={(runId) => void openDiagnosticsForRun(runId)}
+      />
     </div>
   );
 }

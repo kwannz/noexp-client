@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Activity,
   Check,
   ChevronDown,
-  Command,
   Gauge,
   Globe,
   Languages,
@@ -31,6 +31,7 @@ import {
   cn,
   formatContextWindow,
   formatMultiplier,
+  formatShortcut,
   formatTokens,
 } from "@/ui/utils";
 import {
@@ -47,8 +48,11 @@ interface TopNavProps {
   modelPaletteOpen: boolean;
   onToggleModelPalette: () => void;
   budget: TokenBudget | null;
+  hasMessages?: boolean;
   budgetOpen: boolean;
   onToggleBudgetDrawer: () => void;
+  diagnosticsOpen?: boolean;
+  onToggleDiagnostics?: () => void;
   activeSshProfile: SshProfile | null;
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
@@ -72,8 +76,11 @@ export function TopNav({
   modelPaletteOpen,
   onToggleModelPalette,
   budget,
+  hasMessages = false,
   budgetOpen,
   onToggleBudgetDrawer,
+  diagnosticsOpen = false,
+  onToggleDiagnostics,
   activeSshProfile,
   sshOpen,
   onToggleSshDrawer,
@@ -205,14 +212,25 @@ export function TopNav({
                   </Badge>
                 ))}
               </span>
-              <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-accent-warm bg-[var(--accent-warm-soft)] border border-accent-warm/25 px-1.5 py-0.5 rounded">
-                {formatMultiplier(activeModel.billingMultiplier)}
-              </span>
+              <Tooltip
+                label={
+                  activeModel.isEstimated
+                    ? `${t("nav.multiplierTooltip", { mult: activeModel.billingMultiplier.toFixed(1) })} · ${t("nav.estimatedModel")}`
+                    : t("nav.multiplierTooltip", {
+                        mult: activeModel.billingMultiplier.toFixed(1),
+                      })
+                }
+              >
+                <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-accent-warm bg-[var(--accent-warm-soft)] border border-accent-warm/25 px-1.5 py-0.5 rounded">
+                  {activeModel.isEstimated ? "~" : ""}
+                  {formatMultiplier(activeModel.billingMultiplier)}
+                </span>
+              </Tooltip>
             </>
           )}
 
           <span className="hidden md:inline-flex items-center gap-0.5 ml-0.5 px-1.5 py-0.5 rounded bg-subtle border border-hairline font-mono text-[10px] text-ink-muted">
-            <Command className="h-2.5 w-2.5" />K
+            {formatShortcut("⌘K", "Ctrl+K")}
           </span>
           <ChevronDown
             className={cn(
@@ -265,35 +283,52 @@ export function TopNav({
           </button>
         </Tooltip>
 
-        {/* Context Budget: Icon-only when empty; compact % when active; ratio when >= 50% */}
-        <Tooltip label={budgetTooltip}>
-          <button
-            type="button"
-            onClick={onToggleBudgetDrawer}
-            aria-label={t("nav.toggleBudgetAria")}
-            className={cn(
-              "flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
-              totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
-              budgetOpen
-                ? "bg-elevated border-strong text-ink-primary"
-                : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
-            )}
-          >
-            <Gauge
+        {/* U-03: Hide Context Usage pill when conversation is empty */}
+        {hasMessages && (
+          <Tooltip label={budgetTooltip}>
+            <button
+              type="button"
+              onClick={onToggleBudgetDrawer}
+              aria-label={t("nav.toggleBudgetAria")}
               className={cn(
-                "h-3.5 w-3.5 shrink-0",
-                totalTokens > 0 ? utilColor : "text-ink-muted",
+                "flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
+                budgetOpen
+                  ? "bg-elevated border-strong text-ink-primary"
+                  : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
               )}
-            />
-            {totalTokens > 0 && (
-              <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-ink-primary">
-                {utilPct >= 50 && budget
-                  ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
-                  : `${Math.max(1, Math.round(utilPct))}%`}
-              </span>
-            )}
-          </button>
-        </Tooltip>
+            >
+              <Gauge
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  totalTokens > 0 ? utilColor : "text-ink-muted",
+                )}
+              />
+              {totalTokens > 0 && (
+                <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-ink-primary">
+                  {utilPct >= 50 && budget
+                    ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
+                    : `${Math.max(1, Math.round(utilPct))}%`}
+                </span>
+              )}
+            </button>
+          </Tooltip>
+        )}
+
+        {/* Diagnostics Drawer Toggle (Section 7.4 / Rule 18) */}
+        {onToggleDiagnostics && (
+          <Tooltip label={t("nav.diagnosticsTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleDiagnostics}
+              className={cn(diagnosticsOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleDiagnosticsAria")}
+            >
+              <Activity className="h-4 w-4 text-ink-secondary" />
+            </Button>
+          </Tooltip>
+        )}
 
         {/* Split Workspace: Mobile compact toggle (<640px) + Sliding SegmentedControl (>=640px) */}
         <div className="sm:hidden">
@@ -377,7 +412,7 @@ export function TopNav({
           >
             {!gatewayConnected ? (
               <>
-                <span className="h-2 w-2 rounded-full bg-accent-warm animate-pulse" />
+                <span className="h-2 w-2 rounded-full bg-accent-warm" />
                 <span className="text-[11.5px] font-medium">
                   {t("nav.connectApi")}
                 </span>
