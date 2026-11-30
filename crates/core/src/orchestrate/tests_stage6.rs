@@ -19,7 +19,8 @@ use store::SqliteStore;
 
 use crate::guard::ApprovalGate;
 use crate::orchestrate::{
-    clamp_sub_run_limits, wire_orchestrator, AdaptiveConcurrency, BatchToolScheduler,
+    compute_remaining_child_budget, wire_orchestrator, AdaptiveConcurrency, BatchToolScheduler,
+    BuiltInRole, DelegateToolPayload,
 };
 use crate::run::{HarnessRunner, SubRunSpec};
 use crate::tools::SshManager;
@@ -258,7 +259,24 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
 
     let reqs = captured_reqs.lock().expect("lock");
     assert_eq!(reqs.len(), 10);
-    // Isolated sub-run MUST NOT contain parent conversation history!
+    // Root run exposes canonical `delegate` tool schema; isolated sub-runs MUST NOT expose `delegate`!
+    assert!(
+        reqs[0].contains("\"name\":\"delegate\""),
+        "Root run with wire_orchestrator must expose delegate tool spec"
+    );
+    assert!(
+        !reqs[1].contains("\"name\":\"delegate\""),
+        "Worker sub-run must NEVER expose recursive delegate tool"
+    );
+    assert!(
+        !reqs[2].contains("\"name\":\"delegate\""),
+        "Verifier sub-run must NEVER expose recursive delegate tool"
+    );
+    // Isolated sub-run MUST use versioned L3 role template and MUST NOT contain parent history!
+    assert!(
+        reqs[1].contains("[LAYER 3: BUILT-IN ROLE TEMPLATE — OPERATOR v1 (READ-ONLY)]"),
+        "Worker sub-run must inject versioned operator_v1.md template at L3"
+    );
     assert!(
         !reqs[1].contains("PRIVATE_PARENT_HISTORY_SENTINEL_XYZ"),
         "Sub-run must be isolated and MUST NOT receive parent conversation history"
@@ -268,9 +286,10 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
         reqs[3].contains("Run uptime via ssh_exec on prod-1 to produce stored evidence."),
         "Rework attempt must include verifier feedback"
     );
-    // Parent turn 2 received status=completed, reworkCount=1, and verifiable ref_sub_ evidence!
+    // Parent turn 2 received canonical DelegateToolPayload JSON: status=completed, rework_attempts=1, verified=true, ref_sub_ evidence!
     assert!(reqs[6].contains("\\\"status\\\":\\\"completed\\\""));
-    assert!(reqs[6].contains("\\\"reworkCount\\\":1"));
+    assert!(reqs[6].contains("\\\"rework_attempts\\\":1"));
+    assert!(reqs[6].contains("\\\"verified\\\":true"));
     assert!(reqs[6].contains("ref_sub_"));
 
     // Run 2 parent turn 2 received status=incomplete because worker produced zero stored evidence!
@@ -280,7 +299,7 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
         reqs[9]
     );
 
-    // Verify run_trace hierarchy (parent_run_id + role)
+    // Verify run_trace hierarchy (parent_run_id + role) AND delegate_completed payload!
     let all_traces = store
         .list_run_trace(None, Some(&conv.id), 200)
         .expect("traces");
@@ -299,6 +318,28 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
     assert!(
         all_traces.iter().any(|t| t.event == "delegate_rework"),
         "run_trace must record delegate_rework event"
+    );
+    let completed_trace = all_traces
+        .iter()
+        .find(|t| t.run_id == parent_run_id && t.event == "delegate_completed")
+        .expect("parent run_trace must record delegate_completed payload for UI");
+    let parsed_payload: DelegateToolPayload =
+        serde_json::from_str(&completed_trace.summary).expect("valid DelegateToolPayload JSON");
+    assert_eq!(parsed_payload.role, BuiltInRole::Operator);
+    assert_eq!(parsed_payload.rework_attempts, 1);
+    assert_eq!(parsed_payload.verified, Some(true));
+    assert!(!parsed_payload.result.evidence.is_empty());
+    assert!(
+        child_traces
+            .iter()
+            .any(|t| t.event == "sub_tool_done" && t.summary.contains("ref=ref_sub_")),
+        "sub_tool_done trace must include ref=ref_sub_* tag for UI extraction"
+    );
+    assert!(
+        child_traces
+            .iter()
+            .any(|t| t.role.as_deref() == Some("verifier") && t.event == "verifier_rejected"),
+        "rejected verifier child run must record verifier_rejected failure event"
     );
 
     server.await.expect("join");
@@ -530,17 +571,59 @@ impl BrowserDriver for TrackingBrowser {
 /// - Sub-run normal completion NEVER calls `finish_space` on parent conversation browser space.
 #[tokio::test]
 async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space() {
-    // 1. Limit clamping
-    let (steps, dur) = clamp_sub_run_limits(
-        8,
-        360,
+    // 1. Cumulative limit clamping across worker + verifier + rework
+    let (steps, dur) = compute_remaining_child_budget(
+        BuiltInRole::General,
         Some(12),
         Some(600),
         3,
         Duration::from_secs(45),
-    );
+        0,
+        Duration::from_secs(0),
+    )
+    .expect("initial budget available");
     assert_eq!(steps, 3, "must clamp to parent remaining steps");
     assert_eq!(dur, Duration::from_secs(45), "must clamp to parent remaining duration");
+
+    let (steps_after, dur_after) = compute_remaining_child_budget(
+        BuiltInRole::Verifier,
+        None,
+        None,
+        3,
+        Duration::from_secs(45),
+        2,
+        Duration::from_secs(20),
+    )
+    .expect("remaining budget after 2 steps / 20s");
+    assert_eq!(steps_after, 1, "must subtract cumulative worker steps");
+    assert_eq!(dur_after, Duration::from_secs(25), "must subtract elapsed time");
+
+    assert!(
+        compute_remaining_child_budget(
+            BuiltInRole::General,
+            None,
+            None,
+            3,
+            Duration::from_secs(45),
+            3,
+            Duration::from_secs(10),
+        )
+        .is_none(),
+        "must return None when cumulative steps exhaust parent remaining steps"
+    );
+    assert!(
+        compute_remaining_child_budget(
+            BuiltInRole::General,
+            None,
+            None,
+            3,
+            Duration::from_secs(45),
+            1,
+            Duration::from_secs(45),
+        )
+        .is_none(),
+        "must return None when elapsed time exhausts parent remaining duration"
+    );
 
     // 2. Same SSH host serialized, distinct SSH hosts concurrent
     let sched = BatchToolScheduler::new(3);
@@ -662,13 +745,11 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
                 run_id: "sub-a".to_string(),
                 parent_run_id: "parent-1".to_string(),
                 conversation_id: conv.id.clone(),
-                role: "researcher".to_string(),
-                role_prompt: "Research".to_string(),
+                role: BuiltInRole::Researcher,
                 task_brief: "Brief A".to_string(),
                 model_id: "gpt-4.1".to_string(),
                 enable_thinking: false,
                 enable_browser: true,
-                allowed_tools: vec!["fetch_ref".to_string()],
                 max_steps: 4,
                 max_duration: Duration::from_secs(30),
                 cancel_rx: rx_a,
@@ -696,13 +777,11 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
                 run_id: "sub-b".to_string(),
                 parent_run_id: "parent-1".to_string(),
                 conversation_id: conv.id.clone(),
-                role: "researcher".to_string(),
-                role_prompt: "Research".to_string(),
+                role: BuiltInRole::Researcher,
                 task_brief: "Brief B".to_string(),
                 model_id: "gpt-4.1".to_string(),
                 enable_thinking: false,
                 enable_browser: false,
-                allowed_tools: vec!["fetch_ref".to_string()],
                 max_steps: 4,
                 max_duration: Duration::from_secs(30),
                 cancel_rx: rx_b,
@@ -809,8 +888,12 @@ fn evidence_collector_accepts_only_real_stored_refs() {
 
     let refs = crate::orchestrate::collect_verified_evidence(
         &store,
-        &["ref_sub_fake99".to_string()],
-        "Verified via ref_sub_real01 and hallucinated ref_tool_fake00.",
+        &[
+            "ref_sub_fake99".to_string(),
+            "artifact_fake_01".to_string(),
+            "out_fake_02".to_string(),
+        ],
+        "Verified via ref_sub_real01 and hallucinated ref_tool_fake00 and artifact_hallucinated_9.",
     );
     assert_eq!(refs, vec!["ref_sub_real01".to_string()]);
 }

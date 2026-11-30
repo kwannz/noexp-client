@@ -9,9 +9,12 @@ pub mod scheduler;
 #[cfg(test)]
 mod tests_stage6;
 
+pub use crate::tools::delegate::{
+    BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus, DelegateToolPayload, RoleLimits,
+};
 pub use delegate_runner::{
-    clamp_sub_run_limits, collect_verified_evidence, wire_orchestrator, DefaultDelegateExecutor,
-    DelegateInput, DelegateOutput, DelegateStatus, MAX_REWORK_ATTEMPTS,
+    collect_verified_evidence, compute_remaining_child_budget, wire_orchestrator,
+    DefaultDelegateExecutor, MAX_REWORK_ATTEMPTS,
 };
 pub use scheduler::{
     extract_resource_lock_key, is_rate_limit_error, run_indexed_batch, AdaptiveConcurrency,

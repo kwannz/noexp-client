@@ -74,10 +74,15 @@ pub struct RoleLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuiltInRole {
+    #[serde(alias = "调研")]
     Researcher,
+    #[serde(alias = "操作")]
     Operator,
+    #[serde(alias = "构建")]
     Builder,
+    #[serde(alias = "验收")]
     Verifier,
+    #[serde(alias = "通用")]
     General,
 }
 
@@ -112,11 +117,11 @@ impl BuiltInRole {
 
     pub fn from_str_name(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "researcher" => Some(BuiltInRole::Researcher),
-            "operator" => Some(BuiltInRole::Operator),
-            "builder" => Some(BuiltInRole::Builder),
-            "verifier" => Some(BuiltInRole::Verifier),
-            "general" => Some(BuiltInRole::General),
+            "researcher" | "调研" => Some(BuiltInRole::Researcher),
+            "operator" | "操作" => Some(BuiltInRole::Operator),
+            "builder" | "构建" => Some(BuiltInRole::Builder),
+            "verifier" | "验收" => Some(BuiltInRole::Verifier),
+            "general" | "通用" => Some(BuiltInRole::General),
             _ => None,
         }
     }
@@ -425,19 +430,15 @@ pub fn enforce_evidence_requirement(result: DelegateResult) -> DelegateResult {
     downgrade_missing_evidence(result, valid_evidence)
 }
 
-/// Store-backed variant of `enforce_evidence_requirement` that additionally verifies every
-/// `ref_*` (`StoredOutput`) ID actually exists in `store` so fabricated `ref_*` IDs are rejected.
+/// Store-backed variant of `enforce_evidence_requirement` that verifies every candidate
+/// evidence reference ID (including `ref_*`, `artifact_*`, `out_*`, etc.) actually exists in
+/// `store` so model-fabricated reference strings of any prefix are unconditionally rejected.
 pub fn enforce_evidence_requirement_with_store(
     result: DelegateResult,
     store: &dyn Store,
 ) -> DelegateResult {
-    let valid_evidence = filter_valid_evidence(result.evidence.clone(), |id| {
-        if id.to_ascii_lowercase().starts_with("ref_") {
-            store.get_offloaded_ref(id).is_ok()
-        } else {
-            true
-        }
-    });
+    let valid_evidence =
+        filter_valid_evidence(result.evidence.clone(), |id| store.get_offloaded_ref(id).is_ok());
     downgrade_missing_evidence(result, valid_evidence)
 }
 
@@ -636,13 +637,17 @@ mod tests {
             ]
         );
 
-        // 4. Store-backed check rejects fabricated `ref_*` IDs absent from SqliteStore.
+        // 4. Store-backed check rejects fabricated IDs of ANY prefix (including `ref_*` and `artifact_*`).
         let store = SqliteStore::open_in_memory().expect("store");
         let fabricated = enforce_evidence_requirement_with_store(
             DelegateResult::new(
                 DelegateStatus::Completed,
                 "Claimed ref",
-                vec!["ref_tool_does_not_exist".to_string()],
+                vec![
+                    "ref_tool_does_not_exist".to_string(),
+                    "artifact_fake_01".to_string(),
+                    "out_hallucinated_99".to_string(),
+                ],
             ),
             &store,
         );

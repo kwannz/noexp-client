@@ -38,7 +38,7 @@ use crate::run::stage5_hooks::{
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::tools::browser_ssh::ToolExecOutcome;
-use crate::tools::spec::{active_tool_specs_with_flags, to_claude_tools, to_openai_tools};
+use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
 use crate::tools::SshManager;
 
 #[derive(Debug, Clone)]
@@ -522,7 +522,8 @@ impl HarnessRunner {
             self.memory_store.is_some(),
         )
         .await;
-        let initial_specs = active_tool_specs_with_flags(tool_flags);
+        let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
+        let initial_specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
         let mut openai_tools = to_openai_tools(&initial_specs);
         let mut claude_tools = to_claude_tools(&initial_specs);
 
@@ -904,7 +905,7 @@ impl HarnessRunner {
                     self.memory_store.is_some(),
                 )
                 .await;
-                let specs = active_tool_specs_with_flags(refreshed);
+                let specs = active_tool_specs_for_run(refreshed, allow_delegate, None);
                 openai_tools = to_openai_tools(&specs);
                 claude_tools = to_claude_tools(&specs);
             }

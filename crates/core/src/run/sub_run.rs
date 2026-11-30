@@ -8,7 +8,6 @@
 //! - NEVER invokes `finish_space` on parent conversation browser spaces (Section 6.7 L494).
 //! - NEVER overwrites the parent assistant message node in SQLite.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,21 +36,21 @@ use crate::run::stage5_hooks::{
     compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
-use crate::tools::spec::{active_tool_specs_with_flags, to_claude_tools, to_openai_tools};
+use crate::tools::delegate::BuiltInRole;
+use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
 
 /// Isolated sub-run specification constructed by Layer 3 `orchestrate`.
+/// Role template & tool allowlist come strictly from canonical `BuiltInRole` (Rule 5).
 #[derive(Clone)]
 pub struct SubRunSpec {
     pub run_id: String,
     pub parent_run_id: String,
     pub conversation_id: String,
-    pub role: String,
-    pub role_prompt: String,
+    pub role: BuiltInRole,
     pub task_brief: String,
     pub model_id: String,
     pub enable_thinking: bool,
     pub enable_browser: bool,
-    pub allowed_tools: Vec<String>,
     pub max_steps: u32,
     pub max_duration: Duration,
     pub cancel_rx: watch::Receiver<bool>,
@@ -61,7 +60,7 @@ pub struct SubRunSpec {
 #[derive(Debug, Clone)]
 pub struct SubRunOutcome {
     pub run_id: String,
-    pub role: String,
+    pub role: BuiltInRole,
     pub content: String,
     pub cancelled: bool,
     /// Verifiable `OffloadedRef` / stored output reference IDs produced during this sub-run.
@@ -95,12 +94,13 @@ impl HarnessRunner {
         sink: Arc<dyn EventSink>,
         started: Instant,
     ) -> AppResult<SubRunOutcome> {
+        let role_name = spec.role.as_str();
         let trace = RunTraceRecorder::with_parent_and_role(
             self.store.as_ref(),
             &spec.run_id,
             Some(&spec.parent_run_id),
             &spec.conversation_id,
-            &spec.role,
+            role_name,
         );
         trace.record(
             HarnessPhase::CompilingPrompt,
@@ -111,7 +111,7 @@ impl HarnessRunner {
             None,
             format!(
                 "role={} model={} max_steps={} max_duration_s={}",
-                spec.role,
+                role_name,
                 spec.model_id,
                 spec.max_steps,
                 spec.max_duration.as_secs()
@@ -175,11 +175,11 @@ impl HarnessRunner {
 
         // Role template sits strictly at L3 (AFTER immutable L1 & L2 user rules, Section 6.4).
         let role_preset = ScenarioPreset {
-            id: format!("role:{}", spec.role),
-            title: format!("Role: {}", spec.role),
+            id: format!("role:{role_name}"),
+            title: format!("Role: {}", spec.role.display_name()),
             subtitle: "Delegated sub-agent role".to_string(),
             icon: "bot".to_string(),
-            system_prompt: spec.role_prompt.clone(),
+            system_prompt: spec.role.prompt_template().to_string(),
             enabled_tools: Vec::new(),
             default_model: spec.model_id.clone(),
         };
@@ -215,26 +215,22 @@ impl HarnessRunner {
             1.0,
             model_spec.is_estimated,
             spec.enable_thinking,
-            spec.enable_browser && spec.allowed_tools.iter().any(|t| t == "ego_browser_run"),
+            spec.enable_browser && spec.role.allows_tool("ego_browser_run"),
         );
 
-        let allow_set: HashSet<&str> = spec.allowed_tools.iter().map(String::as_str).collect();
         let base_flags = compute_active_tool_flags(
             self.store.as_ref(),
             self.browser.as_ref(),
             self.ssh.as_ref(),
             &spec.conversation_id,
             None,
-            spec.enable_browser && allow_set.contains("ego_browser_run"),
-            offloaded_refs_count > 0 || allow_set.contains("fetch_ref"),
+            spec.enable_browser && spec.role.allows_tool("ego_browser_run"),
+            offloaded_refs_count > 0 || spec.role.allows_tool("fetch_ref"),
             &mounted_palace_ids,
             self.memory_store.is_some(),
         )
         .await;
-        let filtered_specs: Vec<_> = active_tool_specs_with_flags(base_flags)
-            .into_iter()
-            .filter(|ts| allow_set.contains(ts.name))
-            .collect();
+        let filtered_specs = active_tool_specs_for_run(base_flags, false, Some(spec.role));
         let openai_tools = to_openai_tools(&filtered_specs);
         let claude_tools = to_claude_tools(&filtered_specs);
 
@@ -256,7 +252,7 @@ impl HarnessRunner {
         let mut prepared = PreparedRun {
             run_id: spec.run_id.clone(),
             parent_run_id: Some(spec.parent_run_id.clone()),
-            role: Some(spec.role.clone()),
+            role: Some(role_name.to_string()),
             conversation_id: spec.conversation_id.clone(),
             assistant_message_id: format!("sub-msg-{}", spec.run_id),
             model_id: spec.model_id.clone(),
@@ -382,7 +378,7 @@ impl HarnessRunner {
                     None,
                     format!(
                         "role={} tool_calls={} refs={}",
-                        spec.role,
+                        role_name,
                         tool_calls_executed,
                         produced_refs.len()
                     ),
@@ -474,7 +470,7 @@ impl HarnessRunner {
             let runner_c = self.clone();
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
             let kw_arc = Arc::new(keyword_only_palaces.clone());
-            let allowed_arc = Arc::new(spec.allowed_tools.clone());
+            let role = spec.role;
             let sub_run_id_arc = Arc::new(spec.run_id.clone());
             let conv_id_arc = Arc::new(spec.conversation_id.clone());
             let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
@@ -489,21 +485,21 @@ impl HarnessRunner {
                     let runner = runner_c.clone();
                     let mounted = Arc::clone(&mounted_arc);
                     let kw = Arc::clone(&kw_arc);
-                    let allowed = Arc::clone(&allowed_arc);
                     let run_id = Arc::clone(&sub_run_id_arc);
                     let conv_id = Arc::clone(&conv_id_arc);
                     let msg_id = Arc::clone(&msg_id_arc);
                     let mut cancel_rx = cancel_rx_proto.clone();
                     let sink_ref = Arc::clone(&sink_c);
                     async move {
-                        if !allowed.iter().any(|name| name == &tc.name) {
+                        if !role.allows_tool(&tc.name) {
                             return (
                                 tc.id,
                                 tc.name.clone(),
                                 step,
                                 Ok(ToolExecOutcome::Output(format!(
-                                    "Tool '{}' is not permitted for this sub-agent role.",
-                                    tc.name
+                                    "Tool '{}' is not permitted for sub-agent role '{}'.",
+                                    tc.name,
+                                    role.as_str()
                                 ))),
                                 None,
                             );
@@ -548,11 +544,15 @@ impl HarnessRunner {
             let mut claude_tool_results = Vec::new();
             for (tc_id, tc_name, step, res, stored_ref_id) in batch_results {
                 tool_calls_executed = tool_calls_executed.saturating_add(1);
-                if let Some(ref_id) = stored_ref_id {
-                    if !produced_refs.contains(&ref_id) {
-                        produced_refs.push(ref_id);
+                let ref_tag = match stored_ref_id {
+                    Some(ref_id) => {
+                        if !produced_refs.contains(&ref_id) {
+                            produced_refs.push(ref_id.clone());
+                        }
+                        Some(ref_id)
                     }
-                }
+                    None => None,
+                };
                 let tool_text = match res {
                     Ok(ToolExecOutcome::Cancelled(_)) => {
                         return Ok(SubRunOutcome {
@@ -573,6 +573,10 @@ impl HarnessRunner {
                     }
                     Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
                     Ok(ToolExecOutcome::Output(raw)) => {
+                        let summary = match ref_tag {
+                            Some(ref rid) => format!("tool={tc_name} ref={rid}"),
+                            None => format!("tool={tc_name}"),
+                        };
                         trace.record(
                             HarnessPhase::ExecutingTool,
                             turn,
@@ -580,7 +584,7 @@ impl HarnessRunner {
                             step,
                             "sub_tool_done",
                             None,
-                            format!("tool={tc_name}"),
+                            summary,
                         );
                         raw
                     }
