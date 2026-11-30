@@ -1,4 +1,7 @@
 pub mod ego_lite;
+pub mod script;
+#[cfg(test)]
+mod tests;
 
 use async_trait::async_trait;
 
@@ -6,8 +9,11 @@ use crate::error::AppError;
 use crate::models::{BrowserAction, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus};
 
 pub use ego_lite::{
-    clean_and_truncate_snapshot, summarize_snapshot, EgoLiteConfig, EgoLiteDriver,
-    MockBrowserDriver, DEFAULT_MAX_SNAPSHOT_CHARS, DEFAULT_SCRIPT_TIMEOUT_MS,
+    EgoLiteConfig, EgoLiteDriver, MockBrowserDriver, DEFAULT_SCRIPT_TIMEOUT_MS,
+};
+pub use script::{
+    build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
+    DEFAULT_MAX_SNAPSHOT_CHARS,
 };
 
 #[async_trait]
