@@ -78,7 +78,7 @@ test("[D-01] all six Enter-submitting inputs (plus sidebar rename) reuse shared 
   const componentFiles = [
     "src/components/Composer.tsx", // covers both @ mention menu and main composer textarea
     "src/components/ChatStream.tsx", // retry popover filter input
-    "src/components/SplitWorkspace.tsx", // browser URL bar
+    "src/components/workspace/BrowserPane.tsx", // browser URL bar
     "src/components/SshDrawer.tsx", // SSH command input
     "src/components/ModelCommandPalette.tsx", // model palette search input
     "src/components/Sidebar.tsx", // conversation rename input

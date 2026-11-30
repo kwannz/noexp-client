@@ -7,8 +7,13 @@ import path from "node:path";
 const ROOT = process.cwd();
 
 test("S-01: preview panel never opens model HTML in a same-origin tab and keeps iframe sandbox isolated", () => {
-  const splitWorkspacePath = path.join(ROOT, "src/components/SplitWorkspace.tsx");
-  const source = fs.readFileSync(splitWorkspacePath, "utf8");
+  const previewFiles = [
+    path.join(ROOT, "src/components/SplitWorkspace.tsx"),
+    path.join(ROOT, "src/components/workspace/LiveStudioPane.tsx"),
+  ];
+  const source = previewFiles
+    .map((filePath) => fs.readFileSync(filePath, "utf8"))
+    .join("\n");
 
   assert.doesNotMatch(
     source,

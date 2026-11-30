@@ -144,15 +144,20 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
 });
 
 test("[T-04] browser panel removes user-facing Test HITL debug button and i18n keys", async () => {
-  const [splitSrc, i18nSrc] = await Promise.all([
+  const [splitSrc, browserPaneSrc, i18nSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
+    readFile(
+      path.join(rootDir, "src/components/workspace/BrowserPane.tsx"),
+      "utf8",
+    ),
     readAllI18nSources(),
   ]);
+  const combinedBrowserSrc = `${splitSrc}\n${browserPaneSrc}`;
 
   assert.doesNotMatch(
-    splitSrc,
+    combinedBrowserSrc,
     /Test HITL|handleTriggerRiskyDemo|cs_test_demo/,
-    "SplitWorkspace must not expose the debug Test HITL button or demo payment handler",
+    "SplitWorkspace/BrowserPane must not expose the debug Test HITL button or demo payment handler",
   );
   assert.doesNotMatch(
     i18nSrc,
@@ -162,15 +167,20 @@ test("[T-04] browser panel removes user-facing Test HITL debug button and i18n k
 });
 
 test("[T-05] browser panel removes hardcoded default URL and blocks running with empty URL", async () => {
-  const [splitSrc, tauriSrc] = await Promise.all([
+  const [splitSrc, browserPaneSrc, tauriSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
+    readFile(
+      path.join(rootDir, "src/components/workspace/BrowserPane.tsx"),
+      "utf8",
+    ),
     readFile(path.join(rootDir, "src/lib/tauri.ts"), "utf8"),
   ]);
+  const combinedBrowserSrc = `${splitSrc}\n${browserPaneSrc}`;
 
   assert.doesNotMatch(
-    splitSrc,
+    combinedBrowserSrc,
     /docs\.tauri\.app/,
-    "SplitWorkspace must not hardcode docs.tauri.app as default URL",
+    "SplitWorkspace/BrowserPane must not hardcode docs.tauri.app as default URL",
   );
   assert.doesNotMatch(
     tauriSrc,
