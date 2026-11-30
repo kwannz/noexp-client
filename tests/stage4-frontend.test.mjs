@@ -384,3 +384,75 @@ test("[6.2] unified Ask card formats kind, whyAsked, ruleLayer/ruleId, fingerpri
   assert.match(bannerSrc, /approve_once/);
   assert.match(actionsSrc, /decision\?\s*:\s*ApprovalDecision/);
 });
+
+test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable honestly, and displays remote-may-still-run notice on cancel", async () => {
+  const {
+    formatSshAliasOption,
+    getSshStatePresentation,
+    isSshResultCancelled,
+  } = await loadTsModule("src/features/ssh/sshLogic.ts", "sshLogic.mjs");
+
+  // Alias formatting from ~/.ssh/config
+  assert.equal(
+    formatSshAliasOption({
+      alias: "prod-web",
+      hostName: "10.0.0.12",
+      user: "deploy",
+      port: 2222,
+    }),
+    "prod-web (deploy@10.0.0.12:2222)",
+  );
+  assert.equal(
+    formatSshAliasOption({
+      alias: "bastion",
+      hostName: "bastion.internal",
+      user: null,
+      port: 22,
+    }),
+    "bastion (bastion.internal)",
+  );
+
+  // Honest state mapping: direct_available is "Available" (NOT "Read-Only") with no fake Disconnect
+  const direct = getSshStatePresentation("direct_available");
+  assert.equal(direct.labelKey, "ssh.status.directAvailable");
+  assert.equal(direct.isDirectAvailable, true);
+  assert.equal(direct.showDisconnectButton, false);
+
+  const connected = getSshStatePresentation("connected");
+  assert.equal(connected.showDisconnectButton, true);
+  assert.equal(connected.showConnectButton, false);
+
+  const disconnected = getSshStatePresentation("disconnected");
+  assert.equal(disconnected.showConnectButton, true);
+
+  // R-13 cancellation detection on backend result
+  assert.equal(
+    isSshResultCancelled({
+      exitCode: 130,
+      stderr: "Cancelled by user; remote command may still be running",
+    }),
+    true,
+  );
+  assert.equal(
+    isSshResultCancelled({
+      exitCode: 0,
+      stderr: "",
+    }),
+    false,
+  );
+
+  // Verify SshDrawer wires alias listing, honest DirectAvailable, and R-13 cancel notice
+  const sshSrc = await readFile(
+    path.join(rootDir, "src/features/ssh/SshDrawer.tsx"),
+    "utf8",
+  );
+  assert.match(sshSrc, /formatSshAliasOption/);
+  assert.match(sshSrc, /getSshStatePresentation/);
+  assert.match(sshSrc, /ssh\.cancelledRemoteNotice/);
+  assert.match(sshSrc, /ssh\.stopWaiting/);
+  assert.doesNotMatch(
+    sshSrc,
+    /state\s*===\s*"direct_available"\)\s*return\s*t\("ssh\.status\.readonly"\)/,
+    "direct_available must not be mislabeled as read-only",
+  );
+});

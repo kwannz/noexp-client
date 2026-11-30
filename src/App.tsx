@@ -396,6 +396,7 @@ export function App() {
     handlePreviewArtifact,
     handleReleaseSpace,
     handleRunBrowserActions,
+    handleListSshConfigAliases,
     handleSaveSshProfile,
     handleDeleteSshProfile,
     handleConnectSshProfile,
@@ -899,11 +900,13 @@ export function App() {
         profiles={sshProfiles}
         activeProfileId={activeSshProfileId}
         onSelectProfile={setActiveSshProfileId}
+        onListConfigAliases={handleListSshConfigAliases}
         onSaveProfile={handleSaveSshProfile}
         onDeleteProfile={handleDeleteSshProfile}
         onConnectProfile={handleConnectSshProfile}
         onDisconnectProfile={handleDisconnectSshProfile}
         onExecuteCommand={handleExecuteSshCommand}
+        onCancelActiveRun={activeRunId ? handleCancel : undefined}
         onFetchOffloadedRef={handleFetchOffloadedRef}
       />
 

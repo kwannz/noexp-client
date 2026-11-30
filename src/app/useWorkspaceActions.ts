@@ -21,6 +21,7 @@ import type {
   ModelSpec,
   OffloadedRef,
   ScenarioPreset,
+  SshConfigAlias,
   SshExecResult,
   SshHostConfig,
   SshHostSummary,
@@ -784,6 +785,17 @@ export function useWorkspaceActions({
   };
 
   // SSH Handlers
+  const handleListSshConfigAliases = useCallback(async (): Promise<
+    SshConfigAlias[]
+  > => {
+    try {
+      return await ipc.listSshConfigAliases();
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error", { err });
+      return [];
+    }
+  }, [showToast]);
+
   const handleSaveSshProfile = async (profile: SshHostConfig) => {
     try {
       const saved = await ipc.saveSshProfile(profile);
@@ -926,6 +938,7 @@ export function useWorkspaceActions({
     handlePreviewArtifact,
     handleReleaseSpace,
     handleRunBrowserActions,
+    handleListSshConfigAliases,
     handleSaveSshProfile,
     handleDeleteSshProfile,
     handleConnectSshProfile,

@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   FileText,
-  Loader2,
   Lock,
   Play,
   Plus,
   Plug,
   PlugZap,
+  RefreshCw,
   Save,
   Server,
   ShieldCheck,
+  Square,
   Terminal,
   Trash2,
   Unlock,
@@ -18,15 +20,21 @@ import {
 } from "lucide-react";
 import type {
   OffloadedRef,
+  SshConfigAlias,
   SshExecResult,
   SshHostConfig,
-  SshHostState,
   SshHostSummary,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { useStage4I18n, type Stage4Key } from "@/core/i18n/stage4Keys";
 import { isImeComposing, type KeyboardEventLike } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
+import {
+  formatSshAliasOption,
+  getSshStatePresentation,
+  isSshResultCancelled,
+} from "@/features/ssh/sshLogic";
 
 interface SshDrawerProps {
   open: boolean;
@@ -34,6 +42,7 @@ interface SshDrawerProps {
   profiles: SshHostSummary[];
   activeProfileId: string | null;
   onSelectProfile: (profileId: string) => void;
+  onListConfigAliases?: () => Promise<SshConfigAlias[]>;
   onSaveProfile: (profile: SshHostConfig) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onConnectProfile: (profileId: string, readOnlyMode: boolean) => Promise<void>;
@@ -42,6 +51,7 @@ interface SshDrawerProps {
     profileId: string,
     command: string,
   ) => Promise<SshExecResult | null>;
+  onCancelActiveRun?: () => Promise<void>;
   onFetchOffloadedRef: (refId: string) => Promise<OffloadedRef | null>;
 }
 
@@ -95,26 +105,49 @@ export function SshDrawer({
   profiles,
   activeProfileId,
   onSelectProfile,
+  onListConfigAliases,
   onSaveProfile,
   onDeleteProfile,
   onConnectProfile,
   onDisconnectProfile,
   onExecuteCommand,
+  onCancelActiveRun,
   onFetchOffloadedRef,
 }: SshDrawerProps) {
   const { t } = useI18n();
+  const { t4 } = useStage4I18n();
   const selected =
     profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<SshHostConfig | null>(null);
+  const [configAliases, setConfigAliases] = useState<SshConfigAlias[]>([]);
+  const [loadingAliases, setLoadingAliases] = useState(false);
   const [command, setCommand] = useState("uptime && df -h");
   const [busy, setBusy] = useState(false);
   const runLockRef = useRef(false);
+  const activeRunTokenRef = useRef(0);
+  const [cancelledNotice, setCancelledNotice] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<SshExecResult | null>(null);
   const [expandedRef, setExpandedRef] = useState<OffloadedRef | null>(null);
   const [loadingRef, setLoadingRef] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const loadConfigAliases = useCallback(async () => {
+    if (!onListConfigAliases) return;
+    setLoadingAliases(true);
+    try {
+      const aliases = await onListConfigAliases();
+      setConfigAliases(aliases);
+    } finally {
+      setLoadingAliases(false);
+    }
+  }, [onListConfigAliases]);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadConfigAliases();
+  }, [open, loadConfigAliases]);
 
   useEffect(() => {
     if (selected && !editing) {
@@ -157,17 +190,39 @@ export function SshDrawer({
     if (!selected || runLockRef.current) return;
     const cmd = (overrideCmd ?? command).trim();
     if (!cmd) return;
+    const token = ++activeRunTokenRef.current;
     await executeWithInFlightLock(runLockRef, async () => {
       setCommand(cmd);
       setBusy(true);
       setExpandedRef(null);
+      setCancelledNotice(null);
       try {
         const res = await onExecuteCommand(selected.id, cmd);
-        if (res) setLastResult(res);
+        if (token !== activeRunTokenRef.current) {
+          return;
+        }
+        if (res) {
+          setLastResult(res);
+          if (isSshResultCancelled(res)) {
+            setCancelledNotice(t4("ssh.cancelledRemoteNotice"));
+          }
+        }
       } finally {
-        setBusy(false);
+        if (token === activeRunTokenRef.current) {
+          setBusy(false);
+        }
       }
     });
+  };
+
+  const handleStopWaiting = () => {
+    activeRunTokenRef.current += 1;
+    runLockRef.current = false;
+    setBusy(false);
+    setCancelledNotice(t4("ssh.cancelledRemoteNotice"));
+    if (onCancelActiveRun) {
+      void onCancelActiveRun();
+    }
   };
 
   const handleLoadRef = async (refId: string) => {
@@ -180,17 +235,15 @@ export function SshDrawer({
     }
   };
 
-  const statusTone = (state: SshHostState) => {
-    if (state === "connected") return "emerald" as const;
-    if (state === "direct_available") return "cool" as const;
-    return "neutral" as const;
-  };
-
-  const statusLabel = (state: SshHostState) => {
-    if (state === "connected") return t("ssh.status.connected");
-    if (state === "direct_available") return t("ssh.status.readonly");
-    return t("ssh.status.disconnected");
-  };
+  const selectedStateMeta = selected
+    ? getSshStatePresentation(selected.state)
+    : null;
+  const resolveStateLabel = (
+    meta: ReturnType<typeof getSshStatePresentation>,
+  ) =>
+    meta.useStage4Key
+      ? t4(meta.labelKey as Stage4Key)
+      : t(meta.labelKey as TranslationKey);
 
   return (
     <Drawer
@@ -247,9 +300,62 @@ export function SshDrawer({
         {/* Profile Editor OR Active Connection Card */}
         {editing && draft ? (
           <div className="rounded-xl bg-elevated/80 border border-hairline p-4 space-y-3 animate-surface-enter">
-            <div className="text-[12.5px] font-medium text-ink-primary">
-              {draft.id ? t("ssh.editHost") : t("ssh.newHost")}
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[12.5px] font-medium text-ink-primary">
+                {draft.id ? t("ssh.editHost") : t("ssh.newHost")}
+              </div>
+              {onListConfigAliases && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={loadingAliases}
+                  onClick={() => void loadConfigAliases()}
+                >
+                  <RefreshCw
+                    className={cn("h-3 w-3", loadingAliases && "animate-spin")}
+                  />
+                  {t4("ssh.aliasRefresh")}
+                </Button>
+              )}
             </div>
+
+            {/* ~/.ssh/config Alias Picker (6.8) */}
+            <div className="space-y-1">
+              <label className="text-[11px] text-ink-secondary">
+                {t4("ssh.aliasSelectLabel")}
+              </label>
+              {configAliases.length > 0 ? (
+                <select
+                  value={
+                    configAliases.some((a) => a.alias === draft.alias)
+                      ? draft.alias
+                      : ""
+                  }
+                  onChange={(e) => {
+                    const picked = e.target.value;
+                    if (!picked) return;
+                    setDraft({
+                      ...draft,
+                      alias: picked,
+                      label: draft.label.trim() ? draft.label : picked,
+                    });
+                  }}
+                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
+                >
+                  <option value="">{t4("ssh.aliasSelectPlaceholder")}</option>
+                  {configAliases.map((entry) => (
+                    <option key={entry.alias} value={entry.alias}>
+                      {formatSshAliasOption(entry)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="rounded-lg bg-canvas border border-hairline px-2.5 py-2 text-[11px] text-ink-muted leading-relaxed">
+                  {t4("ssh.aliasEmptyHint")}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-secondary">
@@ -258,7 +364,7 @@ export function SshDrawer({
                 <input
                   value={draft.alias}
                   onChange={(e) => setDraft({ ...draft, alias: e.target.value })}
-                  placeholder={t("ssh.host")}
+                  placeholder={t4("ssh.aliasCustomOption")}
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
@@ -274,6 +380,9 @@ export function SshDrawer({
                 />
               </div>
             </div>
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              {t4("ssh.aliasConfigNote")}
+            </p>
             <div className="flex items-center justify-between pt-1">
               <span className="text-[12px] text-ink-secondary">
                 {t("ssh.startReadOnly")}
@@ -314,12 +423,14 @@ export function SshDrawer({
                     <span className="text-[13.5px] font-semibold text-ink-primary truncate">
                       {selected.label}
                     </span>
-                    <Badge
-                      variant={statusTone(selected.state)}
-                      className="uppercase font-mono text-[9.5px]"
-                    >
-                      {statusLabel(selected.state)}
-                    </Badge>
+                    {selectedStateMeta && (
+                      <Badge
+                        variant={selectedStateMeta.tone}
+                        className="uppercase font-mono text-[9.5px]"
+                      >
+                        {resolveStateLabel(selectedStateMeta)}
+                      </Badge>
+                    )}
                   </div>
                   <div className="font-mono text-[11.5px] tabular-nums text-ink-muted mt-1">
                     {selected.alias}
@@ -420,7 +531,7 @@ export function SshDrawer({
                   </span>
                 </div>
 
-                {selected.state === "disconnected" ? (
+                {selectedStateMeta?.showConnectButton && (
                   <Button
                     variant="accent"
                     size="sm"
@@ -432,7 +543,8 @@ export function SshDrawer({
                     <Plug className="h-3.5 w-3.5" />
                     {t("common.connect")}
                   </Button>
-                ) : (
+                )}
+                {selectedStateMeta?.showDisconnectButton && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -444,6 +556,12 @@ export function SshDrawer({
                   </Button>
                 )}
               </div>
+
+              {selectedStateMeta?.isDirectAvailable && (
+                <p className="text-[11px] text-ink-muted leading-snug">
+                  {t4("ssh.directAvailableHint")}
+                </p>
+              )}
             </div>
 
             {/* Quick Command Runner */}
@@ -478,21 +596,40 @@ export function SshDrawer({
                   placeholder="uptime && df -h"
                   className="flex-1 h-8 px-2.5 rounded-lg bg-elevated border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 disabled:opacity-60"
                 />
-                <Button
-                  variant="accent"
-                  size="sm"
-                  className="h-8"
-                  disabled={busy || !command.trim()}
-                  onClick={() => void handleRun()}
-                >
-                  {busy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
+                {busy ? (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    className="h-8 shrink-0"
+                    onClick={handleStopWaiting}
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    {t4("ssh.stopWaiting")}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="accent"
+                    size="sm"
+                    className="h-8 shrink-0"
+                    disabled={!command.trim()}
+                    onClick={() => void handleRun()}
+                  >
                     <Play className="h-3 w-3 fill-current" />
-                  )}
-                  {t("common.run")}
-                </Button>
+                    {t("common.run")}
+                  </Button>
+                )}
               </div>
+
+              {/* Honest R-13 Cancellation Notice */}
+              {cancelledNotice && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-lg bg-[var(--accent-warm-soft)] border border-accent-warm/40 px-2.5 py-2 text-[11.5px] text-accent-warm animate-surface-enter"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span className="leading-snug">{cancelledNotice}</span>
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-1.5">
                 {QUICK_COMMANDS.map((q) => (
