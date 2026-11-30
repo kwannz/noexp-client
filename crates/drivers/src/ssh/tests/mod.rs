@@ -317,6 +317,11 @@ exit 0
             matches!(err, AppError::Cancelled(_)),
             "expected AppError::Cancelled, got: {err:?}"
         );
+        let err_text = err.to_string();
+        assert!(
+            err_text.contains("远端命令可能仍在运行") && err_text.contains("may still be running"),
+            "R-13: cancelled SSH command must explicitly warn that the remote command may still be running, got: {err_text}"
+        );
         assert!(
             elapsed < Duration::from_secs(1),
             "R-03: cancelling running SSH subprocess took {:?} (must be < 1s)",

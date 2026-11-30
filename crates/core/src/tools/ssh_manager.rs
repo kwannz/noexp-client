@@ -12,6 +12,8 @@ use kernel::{
 };
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
+pub const SSH_CANCELLED_REMOTE_NOTICE: &str =
+    "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
 
 #[derive(Clone)]
 pub struct SshManager {
@@ -151,7 +153,20 @@ impl SshManager {
         let raw = self
             .executor
             .run_command(&host, clean_cmd, self.command_timeout, cancel_rx)
-            .await?;
+            .await
+            .map_err(|err| match err {
+                AppError::Cancelled(msg) => {
+                    if msg.contains("远端命令可能仍在运行") || msg.contains("may still be running") {
+                        AppError::Cancelled(msg)
+                    } else {
+                        AppError::Cancelled(format!(
+                            "{SSH_CANCELLED_REMOTE_NOTICE} [host: {}]",
+                            host.alias
+                        ))
+                    }
+                }
+                other => other,
+            })?;
 
         let limit = if max_inline_chars > 0 {
             max_inline_chars

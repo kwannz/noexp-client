@@ -19,6 +19,10 @@ pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 const SSH_PROBE_TIMEOUT_SECS: u64 = 10;
 const CONTROL_PERSIST_SPEC: &str = "10m";
 pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
+/// Honest cancellation notice (Section 6.8 Pitfall 6 / R-13): terminating local `ssh`
+/// does not stop an already-launched remote process.
+pub const SSH_CANCELLED_REMOTE_WARNING: &str =
+    "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
 
 /// Returns `true` on platforms where OpenSSH supports Unix domain socket ControlMaster multiplexing.
 /// Windows OpenSSH does not support ControlMaster and runs direct per-command connections (6.8 Pitfall 1).
@@ -448,7 +452,16 @@ impl SshDriver for SystemSshExecutor {
                         }
                     }
                 } => {
-                    return Err(AppError::Cancelled("SSH command cancelled".to_string()));
+                    tracing::info!(
+                        module = "SSH",
+                        code = "SSH-013",
+                        alias = %host.alias,
+                        "{SSH_CANCELLED_REMOTE_WARNING}"
+                    );
+                    return Err(AppError::Cancelled(format!(
+                        "{SSH_CANCELLED_REMOTE_WARNING} [host: {}]",
+                        host.alias
+                    )));
                 }
                 res = tokio::time::timeout(timeout, wait_fut) => {
                     res.map_err(|_| AppError::Ssh(format!("SSH command timed out after {}ms on {}", timeout.as_millis(), host.alias)))?
