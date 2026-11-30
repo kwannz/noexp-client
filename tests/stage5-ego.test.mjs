@@ -232,4 +232,12 @@ test("[U-16] BrowserPane wires cancelBrowserExec, listBrowserProfiles, site revo
     src.includes("installTitle") && src.includes("egoUnavailable"),
     "BrowserPane must render an ego lite installation guide when binary is missing",
   );
+  assert.ok(
+    src.includes("onAllocateSpace: (profileId?: string | null) => Promise<void>"),
+    "BrowserPaneProps.onAllocateSpace must accept optional profileId (backwards-compatible) [U-16]",
+  );
+  assert.ok(
+    src.includes("onAllocateSpace(selectedProfileId || null)"),
+    "BrowserPane New Space button must forward selectedProfileId instead of leaving profile selector dangling [U-16]",
+  );
 });

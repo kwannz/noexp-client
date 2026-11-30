@@ -68,7 +68,7 @@ interface BrowserPaneProps {
   spaces: BrowserSpaceState[];
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
-  onAllocateSpace: () => Promise<void>;
+  onAllocateSpace: (profileId?: string | null) => Promise<void>;
   onReleaseSpace: (spaceId: string) => Promise<void>;
   onRunBrowserActions: (
     spaceId: string,
@@ -337,7 +337,7 @@ export function BrowserPane({
         <Button
           variant="ghost"
           size="xs"
-          onClick={() => void onAllocateSpace()}
+          onClick={() => void onAllocateSpace(selectedProfileId || null)}
           className="shrink-0 h-7 px-2 text-ink-secondary"
         >
           <Plus className="h-3 w-3" />
