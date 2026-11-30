@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Globe, Maximize2, Minimize2, Sparkles, X } from "lucide-react";
 import type {
+  ApprovalDecision,
   ApprovalRequest,
   BrowserAction,
   BrowserExecResult,
@@ -53,7 +54,11 @@ interface SplitWorkspaceProps {
   onAskFixError?: (errorSummary: string) => void;
   // Approvals
   pendingApprovals: ApprovalRequest[];
-  onResolveApproval: (requestId: string, approved: boolean) => void;
+  onResolveApproval: (
+    requestId: string,
+    approved: boolean,
+    decision?: ApprovalDecision,
+  ) => void;
 }
 
 export function SplitWorkspace({

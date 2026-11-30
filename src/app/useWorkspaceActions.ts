@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import type {
+  ApprovalDecision,
   ApprovalRequest,
   Attachment,
   BrowserAction,
@@ -877,17 +878,23 @@ export function useWorkspaceActions({
   const handleResolveApproval = async (
     requestId: string,
     approved: boolean,
+    decision?: ApprovalDecision,
   ) => {
     try {
-      await ipc.resolveApproval({ requestId, approved, note: null });
+      await ipc.resolveApproval({
+        requestId,
+        approved,
+        note: null,
+        decision: decision ?? null,
+      });
       setPendingApprovals((prev) =>
         prev.filter((p) => p.requestId !== requestId),
       );
       setHarnessPhase("idle");
       setPhaseDetail(null);
       showToast(
-        approved ? "Approved — continuing" : "Action rejected",
-        approved ? "info" : "error",
+        approved ? "Approved — continuing" : "Action declined",
+        "info",
       );
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });

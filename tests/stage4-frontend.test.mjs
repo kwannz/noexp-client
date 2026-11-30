@@ -314,3 +314,73 @@ test("[R-04] harness:attempt_reset rolls back only current attempt delta and pre
     "Old self_healing full-message wipe must be replaced by harness:attempt_reset rollback",
   );
 });
+
+test("[6.2] unified Ask card formats kind, whyAsked, ruleLayer/ruleId, fingerprint/snippet, merged items, and decision policy", async () => {
+  const { buildAskCardViewModel } = await loadTsModule(
+    "src/features/ask/askModel.ts",
+    "askModel.mjs",
+  );
+
+  // 1. Trust SSH Host request -> shows fingerprint, NEVER allows approve_for_run
+  const hostReq = {
+    requestId: "req-host-1",
+    conversationId: "c1",
+    spaceId: null,
+    kind: "trust_host",
+    category: "high_risk_ssh",
+    summary: "Verify host key for prod-web",
+    whyAsked: "First connection to an unknown SSH host key",
+    ruleId: "ssh-trust-host",
+    ruleLayer: "fixed",
+    matchedSnippet: "SHA256:abc123def456xyz789",
+    mergedItems: [],
+    targetUrl: null,
+    actionsPreview: ["ssh prod-web (ed25519)"],
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+  const hostVm = buildAskCardViewModel(hostReq);
+  assert.equal(hostVm.kindKey, "ask.kind.trust_host");
+  assert.equal(hostVm.layerKey, "ask.layer.fixed");
+  assert.equal(hostVm.isFingerprint, true);
+  assert.equal(hostVm.allowApproveForRun, false);
+  assert.equal(hostVm.ruleId, "ssh-trust-host");
+  assert.equal(hostVm.matchedSnippet, "SHA256:abc123def456xyz789");
+
+  // 2. Non-fixed default rule with merged items -> allows approve_for_run
+  const guardReq = {
+    requestId: "req-guard-2",
+    conversationId: "c1",
+    spaceId: null,
+    kind: "guard_action",
+    category: "external_submit",
+    summary: "Submit deployment form",
+    whyAsked: "Action submits data to an external site",
+    ruleId: "def-external-submit",
+    ruleLayer: "default",
+    matchedSnippet: "POST https://deploy.example.com/release",
+    mergedItems: ["Click Submit button", "Confirm release tag v2.1"],
+    targetUrl: "https://deploy.example.com/release",
+    actionsPreview: ["click #submit"],
+    createdAt: "2026-12-01T00:01:00Z",
+  };
+  const guardVm = buildAskCardViewModel(guardReq);
+  assert.equal(guardVm.kindKey, "ask.kind.guard_action");
+  assert.equal(guardVm.layerKey, "ask.layer.default");
+  assert.equal(guardVm.isFingerprint, false);
+  assert.equal(guardVm.allowApproveForRun, true);
+  assert.equal(guardVm.mergedItems.length, 2);
+
+  // Verify HitlApprovalBanner wires buildAskCardViewModel and ApprovalDecision forwarding
+  const bannerSrc = await readFile(
+    path.join(rootDir, "src/features/ask/HitlApprovalBanner.tsx"),
+    "utf8",
+  );
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  assert.match(bannerSrc, /buildAskCardViewModel\s*\(/);
+  assert.match(bannerSrc, /approve_for_run/);
+  assert.match(bannerSrc, /approve_once/);
+  assert.match(actionsSrc, /decision\?\s*:\s*ApprovalDecision/);
+});

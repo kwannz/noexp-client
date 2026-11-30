@@ -843,8 +843,8 @@ export function App() {
           onSelectArtifact={setArtifact}
           onAskFixError={handleAskFixError}
           pendingApprovals={anyDrawerOpen ? [] : pendingApprovals}
-          onResolveApproval={(reqId, approved) =>
-            void handleResolveApproval(reqId, approved)
+          onResolveApproval={(reqId, approved, decision) =>
+            void handleResolveApproval(reqId, approved, decision)
           }
         />
       </div>
@@ -854,8 +854,8 @@ export function App() {
         <HitlApprovalBanner
           floating
           approvals={pendingApprovals}
-          onResolve={(reqId, approved) =>
-            void handleResolveApproval(reqId, approved)
+          onResolve={(reqId, approved, decision) =>
+            void handleResolveApproval(reqId, approved, decision)
           }
         />
       )}

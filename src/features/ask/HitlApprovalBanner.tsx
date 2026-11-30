@@ -1,8 +1,23 @@
-import { CheckCircle2, ShieldAlert, Terminal, XCircle } from "lucide-react";
-import type { ApprovalRequest, RiskCategory } from "@/core/bindings";
+import {
+  CheckCircle2,
+  Fingerprint,
+  Globe,
+  KeyRound,
+  Layers,
+  ShieldAlert,
+  Terminal,
+  XCircle,
+} from "lucide-react";
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  RiskCategory,
+} from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { useStage4I18n } from "@/core/i18n/stage4Keys";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
+import { buildAskCardViewModel } from "@/features/ask/askModel";
 
 const RISK_META: Record<
   RiskCategory,
@@ -20,64 +35,133 @@ const RISK_META: Record<
   },
 };
 
-// Reusable Confirmation Banner (rendered inside SplitWorkspace OR floating z-[70] above drawers)
+// Unified 6.2 Confirmation Card (rendered inside SplitWorkspace OR floating z-[70] above drawers)
 export function HitlApprovalBanner({
   approvals,
   onResolve,
   floating = false,
 }: {
   approvals: ApprovalRequest[];
-  onResolve: (requestId: string, approved: boolean) => void;
+  onResolve: (
+    requestId: string,
+    approved: boolean,
+    decision?: ApprovalDecision,
+  ) => void;
   floating?: boolean;
 }) {
   const { t } = useI18n();
+  const { t4 } = useStage4I18n();
   if (approvals.length === 0) return null;
+
   const active = approvals[0];
+  const vm = buildAskCardViewModel(active);
   const meta = RISK_META[active.category];
   const badgeLabel = meta ? t(meta.key) : active.category.toUpperCase();
   const badgeTone = meta?.tone ?? "danger";
-  const isSsh = Boolean(meta?.isSsh);
+  const isSsh = Boolean(meta?.isSsh) || active.kind === "trust_host";
+
+  const renderKindIcon = () => {
+    if (active.kind === "trust_host") {
+      return <Fingerprint className="h-4 w-4 text-accent-rose shrink-0" />;
+    }
+    if (active.kind === "site_access") {
+      return <Globe className="h-4 w-4 text-accent-warm shrink-0" />;
+    }
+    if (active.kind === "enable_capability") {
+      return <KeyRound className="h-4 w-4 text-accent-warm shrink-0" />;
+    }
+    if (isSsh) {
+      return <Terminal className="h-4 w-4 text-accent-rose shrink-0" />;
+    }
+    return <ShieldAlert className="h-4 w-4 text-accent-rose shrink-0" />;
+  };
 
   return (
     <div
       role="alertdialog"
-      aria-label={
-        isSsh ? t("hitl.remoteApprovalTitle") : t("hitl.actionApprovalTitle")
-      }
+      aria-label={t4(vm.kindKey)}
       className={cn(
         "border-t border-accent-rose/35 bg-danger-surface p-3.5 space-y-2.5 animate-surface-enter",
         floating &&
-          "fixed bottom-5 right-5 z-[70] w-[410px] max-w-[calc(100vw-24px)] rounded-xl border border-accent-rose/45 shadow-popover",
+          "fixed bottom-5 right-5 z-[70] w-[440px] max-w-[calc(100vw-24px)] rounded-xl border border-accent-rose/45 shadow-popover",
       )}
     >
+      {/* Header: Kind + Risk Category */}
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {isSsh ? (
-            <Terminal className="h-4 w-4 text-accent-rose shrink-0" />
-          ) : (
-            <ShieldAlert className="h-4 w-4 text-accent-rose shrink-0" />
-          )}
-          <span className="text-[12.5px] font-semibold text-ink-primary">
-            {isSsh
-              ? t("hitl.remoteApprovalTitle")
-              : t("hitl.actionApprovalTitle")}
+        <div className="flex items-center gap-2 min-w-0">
+          {renderKindIcon()}
+          <span className="text-[12.5px] font-semibold text-ink-primary truncate">
+            {t4(vm.kindKey)}
           </span>
         </div>
-        <Badge variant={badgeTone} className="font-mono text-[9.5px] shrink-0">
-          {badgeLabel}
-        </Badge>
+        <div className="flex items-center gap-1 shrink-0">
+          {vm.layerKey && vm.layerTone && (
+            <Badge variant={vm.layerTone} className="text-[9.5px]">
+              {t4(vm.layerKey)}
+            </Badge>
+          )}
+          <Badge variant={badgeTone} className="font-mono text-[9.5px]">
+            {badgeLabel}
+          </Badge>
+        </div>
       </div>
 
-      <p className="text-[12px] leading-relaxed text-ink-secondary">
+      {/* What it wants to do */}
+      <p className="text-[12px] leading-relaxed text-ink-primary font-medium">
         {active.summary}
       </p>
 
+      {/* Why confirmation is required + Matched Rule ID */}
+      {(vm.whyAsked || vm.ruleId) && (
+        <div className="rounded-lg bg-canvas/85 border border-hairline px-2.5 py-2 space-y-1 text-[11.5px]">
+          {vm.whyAsked && (
+            <div>
+              <span className="text-[10.5px] uppercase tracking-wider text-ink-muted block">
+                {t4("ask.whyLabel")}
+              </span>
+              <span className="text-ink-secondary leading-snug">
+                {vm.whyAsked}
+              </span>
+            </div>
+          )}
+          {vm.ruleId && (
+            <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-ink-muted">
+              <span>{t4("ask.ruleLabel")}:</span>
+              <code className="font-mono text-ink-primary bg-elevated px-1.5 py-0.5 rounded border border-hairline">
+                {vm.ruleId}
+              </code>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Target URL */}
       {active.targetUrl && (
         <div className="font-mono text-[11px] text-accent-cool bg-canvas border border-hairline rounded-md px-2.5 py-1 truncate">
           {active.targetUrl}
         </div>
       )}
 
+      {/* Matched Snippet OR SSH Host Fingerprint */}
+      {vm.matchedSnippet && (
+        <div className="rounded-md bg-canvas border border-accent-warm/35 p-2 space-y-1">
+          <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-ink-muted">
+            {vm.isFingerprint && (
+              <Fingerprint className="h-3 w-3 text-accent-warm shrink-0" />
+            )}
+            <span>
+              {vm.isFingerprint
+                ? t4("ask.fingerprintLabel")
+                : t4("ask.matchedContentLabel")}
+            </span>
+          </div>
+          <pre className="font-mono text-[11px] text-ink-primary whitespace-pre-wrap break-all max-h-[84px] overflow-y-auto">
+            {vm.matchedSnippet}
+          </pre>
+        </div>
+      )}
+
+      {/* Actions Preview */}
       {active.actionsPreview.length > 0 && (
         <div className="rounded-md bg-canvas border border-hairline p-2 max-h-[88px] overflow-y-auto font-mono text-[11px] text-ink-secondary space-y-0.5">
           {active.actionsPreview.map((line, idx) => (
@@ -88,7 +172,27 @@ export function HitlApprovalBanner({
         </div>
       )}
 
-      <div className="flex items-center justify-between pt-1 gap-2">
+      {/* Merged Items from Same Run */}
+      {vm.mergedItems.length > 0 && (
+        <div className="rounded-md bg-canvas/85 border border-hairline p-2 space-y-1">
+          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-ink-secondary">
+            <Layers className="h-3 w-3 text-accent-warm shrink-0" />
+            <span>
+              {t4("ask.mergedItemsTitle", { count: vm.mergedItems.length })}
+            </span>
+          </div>
+          <ul className="space-y-0.5 max-h-[80px] overflow-y-auto font-mono text-[10.5px] text-ink-secondary">
+            {vm.mergedItems.map((item, idx) => (
+              <li key={idx} className="truncate">
+                · {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Footer Actions */}
+      <div className="flex flex-wrap items-center justify-between pt-1 gap-2">
         {approvals.length > 1 ? (
           <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
             {t("hitl.morePending", { count: approvals.length - 1 })}
@@ -98,22 +202,41 @@ export function HitlApprovalBanner({
             {t("hitl.explicitConfirmation")}
           </span>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => onResolve(active.requestId, false)}
+            onClick={() =>
+              onResolve(active.requestId, false, { decision: "deny" })
+            }
           >
             <XCircle className="h-3.5 w-3.5" />
             {t("hitl.rejectHalt")}
           </Button>
+          {vm.allowApproveForRun && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                onResolve(active.requestId, true, {
+                  decision: "approve_for_run",
+                })
+              }
+            >
+              {t4("ask.approveForRun")}
+            </Button>
+          )}
           <Button
             variant="accent"
             size="sm"
-            onClick={() => onResolve(active.requestId, true)}
+            onClick={() =>
+              onResolve(active.requestId, true, { decision: "approve_once" })
+            }
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            {isSsh ? t("hitl.approveCommand") : t("hitl.approveAction")}
+            {vm.isFingerprint
+              ? t4("ask.trustHostApprove")
+              : t4("ask.approveOnce")}
           </Button>
         </div>
       </div>
