@@ -2,6 +2,7 @@ pub mod auth;
 pub mod middleware;
 pub mod preview;
 pub mod routes;
+pub mod routes_monitor;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,56 @@ use crate::middleware::HostOriginPolicy;
 use crate::routes::{build_router, ServerState};
 
 pub const DEFAULT_SERVER_PORT: u16 = 1421;
+pub const ENV_NOEXP_DIST_DIR: &str = "NOEXP_DIST_DIR";
+
+/// Resolves the frontend `dist` directory in priority order:
+/// 1. `NOEXP_DIST_DIR` environment variable (if set and non-empty);
+/// 2. `./dist` in the current working directory (if it exists);
+/// 3. Relative to the running server executable (`dist`, `../dist`, `../../dist`, `../../../dist`);
+/// 4. Fallback `PathBuf::from("dist")`.
+pub fn resolve_default_dist_dir() -> PathBuf {
+    let env_dir = std::env::var_os(ENV_NOEXP_DIST_DIR);
+    let exe_path = std::env::current_exe().ok();
+    resolve_dist_dir_with(env_dir.as_deref(), exe_path.as_deref())
+}
+
+pub fn resolve_dist_dir_with(
+    env_dist: Option<&std::ffi::OsStr>,
+    exe_path: Option<&Path>,
+) -> PathBuf {
+    if let Some(raw) = env_dist {
+        let p = PathBuf::from(raw);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+
+    let cwd_dist = PathBuf::from("dist");
+    if cwd_dist.is_dir() {
+        return cwd_dist;
+    }
+
+    if let Some(exe_dir) = exe_path.and_then(Path::parent) {
+        let mut cursor = Some(exe_dir);
+        for _ in 0..4 {
+            if let Some(dir) = cursor {
+                let candidate = dir.join("dist");
+                if candidate.is_dir() {
+                    return candidate;
+                }
+                let resources_candidate = dir.join("Resources").join("dist");
+                if resources_candidate.is_dir() {
+                    return resources_candidate;
+                }
+                cursor = dir.parent();
+            } else {
+                break;
+            }
+        }
+    }
+
+    cwd_dist
+}
 
 /// Configuration for the local loopback HTTP shell.
 #[derive(Debug, Clone)]
@@ -30,7 +81,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             db_path: InstanceLock::default_db_path(),
-            dist_dir: PathBuf::from("dist"),
+            dist_dir: resolve_default_dist_dir(),
             port: DEFAULT_SERVER_PORT,
         }
     }
@@ -41,6 +92,7 @@ impl Default for ServerConfig {
 pub struct StartedServer {
     addr: SocketAddr,
     bootstrap_token: String,
+    access_code: String,
     shutdown_tx: watch::Sender<bool>,
     join_handle: Option<JoinHandle<AppResult<()>>>,
     _instance_lock: Option<InstanceLock>,
@@ -57,6 +109,11 @@ impl StartedServer {
 
     pub fn bootstrap_token(&self) -> &str {
         &self.bootstrap_token
+    }
+
+    /// Session-scoped manual unlock code printed in the terminal for standalone Web auth.
+    pub fn access_code(&self) -> &str {
+        &self.access_code
     }
 
     pub fn base_url(&self) -> String {
@@ -136,6 +193,7 @@ pub async fn start_server_with_context(
         .map_err(|err| AppError::Internal(format!("Failed to read bound address: {err}")))?;
 
     let (auth, bootstrap_token) = AuthManager::new();
+    let access_code = auth.access_code().to_string();
     let policy = HostOriginPolicy::for_loopback_port(actual_addr.port());
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let state = ServerState {
@@ -162,6 +220,7 @@ pub async fn start_server_with_context(
     Ok(StartedServer {
         addr: actual_addr,
         bootstrap_token,
+        access_code,
         shutdown_tx,
         join_handle: Some(join_handle),
         _instance_lock: instance_lock,

@@ -24,6 +24,9 @@ use app::AppContext;
 use crate::auth::{exchange_handler, session_handler, AuthManager};
 use crate::middleware::{host_and_origin_guard, HostOriginPolicy};
 use crate::preview::preview_sandbox_handler;
+use crate::routes_monitor::{
+    feedback_ingest_handler, monitor_summary_handler, telemetry_ingest_handler,
+};
 
 const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
@@ -42,6 +45,9 @@ pub fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
         .route("/api/auth/session", get(session_handler))
         .route("/api/command", post(command_handler))
         .route("/api/events", get(events_handler))
+        .route("/api/telemetry/ingest", post(telemetry_ingest_handler))
+        .route("/api/feedback/ingest", post(feedback_ingest_handler))
+        .route("/api/monitor/summary", get(monitor_summary_handler))
         .route("/__preview_sandbox", get(preview_sandbox_handler))
         .fallback(get(static_dist_handler))
         .with_state(state)
@@ -133,7 +139,9 @@ async fn events_handler(
                             }
                             Err(RecvError::Lagged(skipped)) => {
                                 return Some((
-                                    Ok::<String, Infallible>(format!(": lagged {skipped}\n\n")),
+                                    Ok::<String, Infallible>(format!(
+                                        "data: {{\"event\":\"system:lagged\",\"payload\":{{\"skipped\":{skipped}}}}}\n\n"
+                                    )),
                                     (false, rx, shutdown_rx, keepalive),
                                 ));
                             }
@@ -280,7 +288,7 @@ fn content_type_for_path(path: &Path) -> &'static str {
     }
 }
 
-fn app_error_response(err: AppError) -> Response {
+pub(crate) fn app_error_response(err: AppError) -> Response {
     let status = match &err {
         AppError::NotFound(_) => StatusCode::NOT_FOUND,
         AppError::InvalidInput(_) => StatusCode::BAD_REQUEST,

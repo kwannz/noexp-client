@@ -66,9 +66,10 @@ async fn main() -> ExitCode {
 
     if writeln!(
         std::io::stdout(),
-        "noexp HTTP shell listening at {}\nOpen (single-use token): {}",
+        "noexp HTTP shell listening at {}\nOpen (single-use token): {}\nManual Web unlock code (session): {}",
         started.base_url(),
-        started.bootstrap_url()
+        started.bootstrap_url(),
+        started.access_code()
     )
     .is_err()
     {

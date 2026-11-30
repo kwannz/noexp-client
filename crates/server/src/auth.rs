@@ -18,27 +18,39 @@ pub const CSRF_HEADER_NAME: &str = "x-noexp-csrf";
 #[derive(Debug)]
 struct AuthState {
     bootstrap_token: Option<String>,
+    access_code: String,
     sessions: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct AuthManager {
     inner: Arc<Mutex<AuthState>>,
+    access_code: String,
 }
 
 impl AuthManager {
     pub fn new() -> (Self, String) {
         let bootstrap_token = generate_secret_token();
+        let access_code = generate_access_code();
         let manager = Self {
             inner: Arc::new(Mutex::new(AuthState {
                 bootstrap_token: Some(bootstrap_token.clone()),
+                access_code: access_code.clone(),
                 sessions: HashMap::new(),
             })),
+            access_code,
         };
         (manager, bootstrap_token)
     }
 
-    /// Consumes the single-use bootstrap token and creates a new `(session_id, csrf_token)` pair.
+    /// Session-scoped manual unlock code printed in the terminal so users can unlock
+    /// standalone Web tabs when no session cookie is present.
+    pub fn access_code(&self) -> &str {
+        &self.access_code
+    }
+
+    /// Consumes the single-use `bootstrap_token` OR verifies the session-scoped `access_code`,
+    /// creating a fresh `(session_id, csrf_token)` pair.
     pub fn exchange_bootstrap(&self, candidate: &str) -> Result<Option<(String, String)>, String> {
         let trimmed = candidate.trim();
         if trimmed.is_empty() {
@@ -48,15 +60,19 @@ impl AuthManager {
             .inner
             .lock()
             .map_err(|_| "Auth state lock poisoned".to_string())?;
-        let matches = guard
+        let matches_bootstrap = guard
             .bootstrap_token
             .as_deref()
             .is_some_and(|expected| constant_time_eq(expected.as_bytes(), trimmed.as_bytes()));
-        if !matches {
+        let matches_access_code =
+            constant_time_eq(guard.access_code.as_bytes(), trimmed.as_bytes());
+        if !matches_bootstrap && !matches_access_code {
             return Ok(None);
         }
-        // Single-use consumption: replay is rejected even if attempted immediately after.
-        guard.bootstrap_token = None;
+        if matches_bootstrap {
+            // Single-use consumption: replay is rejected even if attempted immediately after.
+            guard.bootstrap_token = None;
+        }
         let session_id = generate_secret_token();
         let csrf_token = generate_secret_token();
         guard
@@ -263,6 +279,17 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 fn generate_secret_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+fn generate_access_code() -> String {
+    let raw = Uuid::new_v4().simple().to_string();
+    format!(
+        "noexp-{}-{}-{}-{}",
+        &raw[0..6],
+        &raw[6..12],
+        &raw[12..18],
+        &raw[18..24]
+    )
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
