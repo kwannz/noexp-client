@@ -30,6 +30,10 @@ import {
   ReasoningCard,
 } from "@/features/chat/ReasoningAndTrace";
 import { RetryModelPopover } from "@/features/chat/RetryModelPopover";
+import {
+  resolveQuickPromptClick,
+  useChatStore,
+} from "@/features/chat/store";
 
 interface ChatStreamProps {
   conversationId: string | null;
@@ -142,9 +146,34 @@ export function ChatStream({
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
   const [openRetryMsgId, setOpenRetryMsgId] = useState<string | null>(null);
+  const [pendingStarter, setPendingStarter] = useState<{
+    title: string;
+    prompt: string;
+  } | null>(null);
   const [branchDirByParent, setBranchDirByParent] = useState<
     Record<string, -1 | 1>
   >({});
+
+  const handleStarterCardClick = (card: { title: string; prompt: string }) => {
+    const currentDraft = useChatStore.getState().currentDraft;
+    if (resolveQuickPromptClick({ currentDraft }) === "confirm-with-draft") {
+      setPendingStarter(card);
+      return;
+    }
+    setPendingStarter(null);
+    onQuickPrompt(card.prompt);
+  };
+
+  const confirmPendingStarter = () => {
+    if (!pendingStarter) return;
+    const { currentDraft, stashDraft } = useChatStore.getState();
+    if (!hasApiKey && currentDraft.trim().length > 0) {
+      stashDraft(currentDraft);
+    }
+    const promptToRun = pendingStarter.prompt;
+    setPendingStarter(null);
+    onQuickPrompt(promptToRun);
+  };
 
   useEffect(() => {
     setAutoFollow(true);
@@ -239,6 +268,38 @@ export function ChatStream({
             </div>
           )}
 
+          {pendingStarter && (
+            <div
+              role="status"
+              className="mx-auto max-w-[560px] flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-surface border border-accent-warm/45 px-4 py-2.5 text-left shadow-sm animate-surface-enter"
+            >
+              <div className="text-[12px] text-ink-primary min-w-0">
+                <span className="font-medium">Unsent draft in composer.</span>{" "}
+                <span className="text-ink-secondary">
+                  {hasApiKey
+                    ? `Send "${pendingStarter.title}" while keeping your draft?`
+                    : `Load "${pendingStarter.title}"? Your current draft will be saved for 1-click restore.`}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  variant="accent"
+                  size="xs"
+                  onClick={confirmPendingStarter}
+                >
+                  {hasApiKey ? "Send & keep draft" : "Use starter"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setPendingStarter(null)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* 2x2 Curated Showcase Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-left">
             {STARTER_CARDS.map((card) => {
@@ -247,7 +308,7 @@ export function ChatStream({
                 <button
                   key={card.title}
                   type="button"
-                  onClick={() => onQuickPrompt(card.prompt)}
+                  onClick={() => handleStarterCardClick(card)}
                   className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-all duration-[160ms] ease-spring active:scale-[0.985] space-y-2 shadow-sm"
                 >
                   <div className="flex items-center justify-between gap-2">

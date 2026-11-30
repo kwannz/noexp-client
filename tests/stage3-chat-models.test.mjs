@@ -604,3 +604,52 @@ test("[U-01] handleSend blocks unconfigured gateway before IPC and never emits d
     "Gateway check must execute BEFORE ipc.sendMessage to prevent double error",
   );
 });
+
+test("[D-03] clicking a quick starter prompt protects in-progress composer draft", async () => {
+  const { resolveQuickPromptClick, useChatStore } = await loadTsModule(
+    "src/features/chat/store.ts",
+    "chatStoreD03.mjs",
+  );
+
+  // Empty draft -> runs immediately with no friction
+  assert.equal(resolveQuickPromptClick({ currentDraft: "   " }), "run-immediately");
+  // Non-empty draft -> requires explicit confirmation instead of silently wiping draft
+  assert.equal(
+    resolveQuickPromptClick({ currentDraft: "My carefully written prompt" }),
+    "confirm-with-draft",
+  );
+
+  // Stashing & restoring draft in chat store
+  useChatStore.getState().stashDraft("My carefully written prompt");
+  assert.equal(
+    useChatStore.getState().stashedDraft,
+    "My carefully written prompt",
+  );
+  useChatStore.getState().clearStashedDraft();
+  assert.equal(useChatStore.getState().stashedDraft, null);
+
+  // Verify handleSend(overrideText) never clears prompt/attachments when overrideText is provided
+  const actionsSrc = await readFile(
+    path.join(rootDir, "src/app/useWorkspaceActions.ts"),
+    "utf8",
+  );
+  assert.match(
+    actionsSrc,
+    /if\s*\(\s*!isOverrideSend\s*\)\s*\{\s*setPrompt\(""\);\s*setAttachments\(\[\]\);/,
+    "handleSend with overrideText must keep composer draft & attachments intact",
+  );
+
+  // Verify ChatStream checks draft before invoking onQuickPrompt and Composer renders Restore bar
+  const streamSrc = await readFile(
+    path.join(rootDir, "src/features/chat/ChatStream.tsx"),
+    "utf8",
+  );
+  const composerSrc = await readFile(
+    path.join(rootDir, "src/features/chat/Composer.tsx"),
+    "utf8",
+  );
+  assert.match(streamSrc, /resolveQuickPromptClick\s*\(/);
+  assert.match(streamSrc, /stashDraft/);
+  assert.match(composerSrc, /stashedDraft/);
+  assert.match(composerSrc, /Restore draft/);
+});

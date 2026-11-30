@@ -32,6 +32,18 @@ export function isGatewayConfigured(
   return Boolean(config.hasApiKey || config.apiKey.trim());
 }
 
+/**
+ * Decides whether clicking a quick starter card can execute immediately or
+ * must ask confirmation to protect an in-progress composer draft (D-03).
+ */
+export function resolveQuickPromptClick(params: {
+  currentDraft: string;
+}): "run-immediately" | "confirm-with-draft" {
+  return params.currentDraft.trim().length > 0
+    ? "confirm-with-draft"
+    : "run-immediately";
+}
+
 export interface EnhancedPromptSnapshot {
   originalPrompt: string;
   enhancedPrompt: string;
