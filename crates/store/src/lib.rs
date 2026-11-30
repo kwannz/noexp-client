@@ -2,6 +2,7 @@ mod compaction;
 mod conversations;
 mod extras;
 pub mod instance_lock;
+pub mod memory;
 mod messages;
 pub mod migrations;
 pub mod presets;
@@ -13,6 +14,7 @@ mod store_impl;
 pub mod tree;
 
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
+pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use presets::default_presets;
 pub use secrets::{KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend};
 pub use sqlite::SqliteStore;
