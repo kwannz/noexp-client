@@ -1,6 +1,7 @@
 import type {
   CompactionSegment,
   ConversationTreeView,
+  ErrorHotspot,
   GlobalConfig,
   ModelSpec,
   OffloadedRef,
@@ -9,8 +10,10 @@ import type {
   SshHostConfig,
   SshHostSummary,
 } from "@/core/bindings";
+import type { ThreePartErrorView } from "@/core/errors";
 import type { ThemePreference } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
+import type { AuthRequiredNotice } from "@/core/transport/httpShell";
 import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
 import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
 import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
@@ -21,6 +24,9 @@ import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import { RulesDrawer } from "@/features/rules/RulesDrawer";
 import { RolesDrawer } from "@/features/roles/RolesDrawer";
 import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
+import { FeedbackDrawer } from "@/features/feedback/FeedbackDrawer";
+import { MonitorDrawer } from "@/features/monitor/MonitorDrawer";
+import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
   modelPaletteOpen: boolean;
@@ -94,6 +100,16 @@ export interface AppDrawersProps {
   toast: ToastMessage | null;
   onDismissToast: () => void;
   onInspectRun: (runId: string) => void;
+  onReportErrorView: (view: ThreePartErrorView) => void;
+  onReportFromDiagnostics: (prefill: {
+    runId?: string | null;
+    errorCode?: string | null;
+  }) => void;
+  onInspectHotspot: (hotspot: ErrorHotspot) => void;
+  onReportHotspot: (hotspot: ErrorHotspot) => void;
+  onOpenFeedbackInbox: () => void;
+  webAuthNotice: AuthRequiredNotice | null;
+  onWebAuthUnlocked: (csrfToken: string) => void;
 }
 
 export function AppDrawers(props: AppDrawersProps) {
@@ -186,12 +202,28 @@ export function AppDrawers(props: AppDrawersProps) {
         onNotice={props.showToast}
       />
 
-      <DiagnosticsDrawer />
+      <DiagnosticsDrawer onReportIssue={props.onReportFromDiagnostics} />
+
+      <MonitorDrawer
+        onInspectRun={props.onInspectRun}
+        onInspectHotspot={props.onInspectHotspot}
+        onReportHotspot={props.onReportHotspot}
+        onOpenFeedbackInbox={props.onOpenFeedbackInbox}
+      />
+
+      <FeedbackDrawer />
+
+      <WebUnlockScreen
+        open={props.webAuthNotice !== null}
+        notice={props.webAuthNotice}
+        onUnlocked={props.onWebAuthUnlocked}
+      />
 
       <ErrorToast
         toast={props.toast}
         onDismiss={props.onDismissToast}
         onInspectRun={props.onInspectRun}
+        onReportIssue={props.onReportErrorView}
       />
     </>
   );

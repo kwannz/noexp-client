@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import type { FeedbackStatus } from "@/core/bindings";
-import { useGoalP1I18n } from "@/core/i18n/locales/goalP1Keys";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
@@ -42,7 +42,7 @@ function statusBadgeVariant(
 }
 
 export function FeedbackDrawer() {
-  const { tg } = useGoalP1I18n();
+  const { t: tg } = useI18n();
   const {
     open,
     activeTab,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, AlertCircle, Check, CheckCircle2, Copy, X } from "lucide-react";
+import { Activity, AlertCircle, Bug, Check, CheckCircle2, Copy, X } from "lucide-react";
 import type { ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { cn, copyToClipboard } from "@/ui/utils";
@@ -15,10 +15,12 @@ export function ErrorToast({
   toast,
   onDismiss,
   onInspectRun,
+  onReportIssue,
 }: {
   toast: ToastMessage | null;
   onDismiss: () => void;
   onInspectRun: (runId: string) => void;
+  onReportIssue?: (view: ThreePartErrorView) => void;
 }) {
   const { t } = useI18n();
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -101,6 +103,20 @@ export function ErrorToast({
                   >
                     <Activity className="h-3 w-3" />
                     {t("diag.whatHappened")}
+                  </button>
+                )}
+                {onReportIssue && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const view = toast.errorView;
+                      onDismiss();
+                      if (view) onReportIssue(view);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-accent-rose/35 bg-accent-rose/10 px-2 py-0.5 text-[11px] text-accent-rose hover:opacity-90"
+                  >
+                    <Bug className="h-3 w-3" />
+                    {t("toast.reportIssue")}
                   </button>
                 )}
               </div>

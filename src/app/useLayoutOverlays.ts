@@ -40,14 +40,28 @@ export interface UseLayoutOverlaysOptions {
   diagnosticsOpen: boolean;
   openDiagnosticsForRun: (runId?: string | null) => Promise<void>;
   closeDiagnostics: () => void;
+  feedbackOpen: boolean;
+  openFeedbackBlank: (conversationId?: string | null) => Promise<void>;
+  closeFeedback: () => void;
+  monitorOpen: boolean;
+  openMonitorDrawer: () => Promise<void>;
+  closeMonitor: () => void;
   activeRunIdRef: RefObject<string | null>;
+  activeConvIdRef: RefObject<string | null>;
 }
 
 export function useLayoutOverlays({
   diagnosticsOpen,
   openDiagnosticsForRun,
   closeDiagnostics,
+  feedbackOpen,
+  openFeedbackBlank,
+  closeFeedback,
+  monitorOpen,
+  openMonitorDrawer,
+  closeMonitor,
   activeRunIdRef,
+  activeConvIdRef,
 }: UseLayoutOverlaysOptions) {
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 1024 : false,
@@ -81,7 +95,9 @@ export function useLayoutOverlays({
     setRolesDrawerOpen(false);
     setPluginsDrawerOpen(false);
     closeDiagnostics();
-  }, [closeDiagnostics]);
+    closeFeedback();
+    closeMonitor();
+  }, [closeDiagnostics, closeFeedback, closeMonitor]);
 
   const collapseCompactChrome = useCallback(() => {
     if (isCompactViewport) {
@@ -123,6 +139,39 @@ export function useLayoutOverlays({
     collapseCompactChrome,
     diagnosticsOpen,
     openDiagnosticsForRun,
+  ]);
+
+  const toggleMonitorDrawer = useCallback(() => {
+    if (monitorOpen) {
+      closeMonitor();
+      return;
+    }
+    closeAllOverlays();
+    collapseCompactChrome();
+    void openMonitorDrawer();
+  }, [
+    closeAllOverlays,
+    closeMonitor,
+    collapseCompactChrome,
+    monitorOpen,
+    openMonitorDrawer,
+  ]);
+
+  const toggleFeedbackDrawer = useCallback(() => {
+    if (feedbackOpen) {
+      closeFeedback();
+      return;
+    }
+    closeAllOverlays();
+    collapseCompactChrome();
+    void openFeedbackBlank(activeConvIdRef.current);
+  }, [
+    activeConvIdRef,
+    closeAllOverlays,
+    closeFeedback,
+    collapseCompactChrome,
+    feedbackOpen,
+    openFeedbackBlank,
   ]);
 
   const makeExclusiveToggle = useCallback(
@@ -245,7 +294,10 @@ export function useLayoutOverlays({
     settingsDrawerOpen ||
     rulesDrawerOpen ||
     rolesDrawerOpen ||
-    pluginsDrawerOpen;
+    pluginsDrawerOpen ||
+    diagnosticsOpen ||
+    feedbackOpen ||
+    monitorOpen;
 
   return {
     isCompactViewport,
@@ -281,6 +333,8 @@ export function useLayoutOverlays({
     openRolesDrawer,
     openPluginsDrawer,
     toggleDiagnosticsDrawer,
+    toggleMonitorDrawer,
+    toggleFeedbackDrawer,
     toggleMemoryDrawer,
     toggleModelPalette,
     toggleSidebar,

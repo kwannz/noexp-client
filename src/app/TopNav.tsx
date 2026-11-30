@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  BarChart3,
   Brain,
+  Bug,
   Check,
   ChevronDown,
   Gauge,
@@ -59,6 +61,10 @@ interface TopNavProps {
   onTogglePluginsDrawer?: () => void;
   diagnosticsOpen?: boolean;
   onToggleDiagnostics?: () => void;
+  monitorOpen?: boolean;
+  onToggleMonitor?: () => void;
+  feedbackOpen?: boolean;
+  onToggleFeedback?: () => void;
   activeSshProfile: SshHostSummary | null;
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
@@ -91,6 +97,10 @@ export function TopNav({
   onTogglePluginsDrawer,
   diagnosticsOpen = false,
   onToggleDiagnostics,
+  monitorOpen = false,
+  onToggleMonitor,
+  feedbackOpen = false,
+  onToggleFeedback,
   activeSshProfile,
   sshOpen,
   onToggleSshDrawer,
@@ -365,6 +375,36 @@ export function TopNav({
               aria-label={t("nav.toggleDiagnosticsAria")}
             >
               <Activity className="h-4 w-4 text-ink-secondary" />
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* Backend Monitor Drawer Toggle (Goal Phase 1) */}
+        {onToggleMonitor && (
+          <Tooltip label={t("nav.monitorTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleMonitor}
+              className={cn(monitorOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleMonitorAria")}
+            >
+              <BarChart3 className="h-4 w-4 text-accent-cool" />
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* Feedback & Issue Reports Drawer Toggle (Goal Phase 1) */}
+        {onToggleFeedback && (
+          <Tooltip label={t("nav.feedbackTooltip")} align="end">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggleFeedback}
+              className={cn(feedbackOpen && "text-ink-primary bg-subtle")}
+              aria-label={t("nav.toggleFeedbackAria")}
+            >
+              <Bug className="h-4 w-4 text-accent-rose" />
             </Button>
           </Tooltip>
         )}

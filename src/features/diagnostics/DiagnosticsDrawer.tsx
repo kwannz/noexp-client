@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bot,
+  Bug,
   Check,
   ChevronDown,
   ChevronRight,
@@ -232,7 +233,14 @@ function RunTraceBranch({
   );
 }
 
-export function DiagnosticsDrawer() {
+export function DiagnosticsDrawer({
+  onReportIssue,
+}: {
+  onReportIssue?: (prefill: {
+    runId?: string | null;
+    errorCode?: string | null;
+  }) => void;
+} = {}) {
   const { t } = useI18n();
   const {
     open,
@@ -365,6 +373,23 @@ export function DiagnosticsDrawer() {
                   <Copy className="h-3 w-3" />
                 )}
                 {copied ? t("common.copied") : t("diag.copyTrace")}
+              </Button>
+            )}
+            {onReportIssue && (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  const firstErr = events.find((e) => e.errorCode);
+                  close();
+                  onReportIssue({
+                    runId: selectedRunId ?? firstErr?.runId ?? null,
+                    errorCode: firstErr?.errorCode ?? null,
+                  });
+                }}
+              >
+                <Bug className="h-3 w-3 text-accent-rose" />
+                {t("toast.reportIssue")}
               </Button>
             )}
             <Button

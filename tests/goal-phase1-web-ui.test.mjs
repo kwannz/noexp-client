@@ -293,10 +293,12 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all 10 new drawers and pr
 });
 
 test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot formatting, i18n parity, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
-  const [fbMod, monMod, i18nMod] = await Promise.all([
+  const [fbMod, monMod, enMod, zhCnMod, zhTwMod] = await Promise.all([
     loadTsModule("src/features/feedback/store.ts", "feedbackStore.mjs"),
     loadTsModule("src/features/monitor/store.ts", "monitorStore.mjs"),
-    loadTsModule("src/core/i18n/locales/goalP1Keys.ts", "goalP1Keys.mjs"),
+    loadTsModule("src/core/i18n/locales/enExt.ts", "enExt.mjs"),
+    loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt.mjs"),
+    loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt.mjs"),
   ]);
 
   // Feedback helpers
@@ -351,19 +353,31 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
     { maxRuns: 12, maxErrors: 3 },
   );
 
-  // Trilingual parity & zero forbidden terms
-  const enKeys = Object.keys(i18nMod.GOAL_P1_I18N.en).sort();
+  // Trilingual parity & zero forbidden terms (merged into locales/*Ext.ts; temp goalP1Keys.ts deleted)
+  const dicts = {
+    en: enMod.enExt,
+    "zh-CN": zhCnMod.zhCNExt,
+    "zh-TW": zhTwMod.zhTWExt,
+  };
+  const enKeys = Object.keys(dicts.en).sort();
   assert.ok(enKeys.length >= 60);
-  assert.deepEqual(Object.keys(i18nMod.GOAL_P1_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(i18nMod.GOAL_P1_I18N["zh-TW"]).sort(), enKeys);
+  assert.deepEqual(Object.keys(dicts["zh-CN"]).sort(), enKeys);
+  assert.deepEqual(Object.keys(dicts["zh-TW"]).sort(), enKeys);
+
+  const { existsSync } = await import("node:fs");
+  assert.equal(
+    existsSync(path.join(rootDir, "src/core/i18n/locales/goalP1Keys.ts")),
+    false,
+    "temporary goalP1Keys.ts must be deleted after merging into locales/*Ext.ts",
+  );
 
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
   for (const loc of ["en", "zh-CN", "zh-TW"]) {
-    for (const [k, v] of Object.entries(i18nMod.GOAL_P1_I18N[loc])) {
+    for (const [k, v] of Object.entries(dicts[loc])) {
       assert.doesNotMatch(
         v,
         forbidden,
-        `Forbidden term in GOAL_P1_I18N[${loc}][${k}]: ${v}`,
+        `Forbidden term in ${loc}Ext[${k}]: ${v}`,
       );
     }
   }

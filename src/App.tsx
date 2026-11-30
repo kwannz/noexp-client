@@ -6,15 +6,21 @@ import type {
   BrowserSpaceState,
   Conversation,
   ConversationTreeView,
+  ErrorHotspot,
   GlobalConfig,
   HarnessPhase,
   ScenarioPreset,
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
-import { describeAppError } from "@/core/errors";
+import { describeAppError, type ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { ipc, isLocalGatewayUrl } from "@/core/transport";
+import { ipc, isLocalGatewayUrl, isTauriRuntime } from "@/core/transport";
+import {
+  subscribeTransportResync,
+  subscribeWebAuthRequired,
+  type AuthRequiredNotice,
+} from "@/core/transport/httpShell";
 import {
   extractLatestPreviewableArtifact,
   extractPreviewableArtifacts,
@@ -33,6 +39,8 @@ import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
+import { useFeedbackStore } from "@/features/feedback/store";
+import { useMonitorStore } from "@/features/monitor/store";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
@@ -44,6 +52,20 @@ export function App() {
   const diagnosticsOpen = useDiagnosticsStore((s) => s.open);
   const openDiagnosticsForRun = useDiagnosticsStore((s) => s.openForRun);
   const closeDiagnostics = useDiagnosticsStore((s) => s.close);
+  const feedbackOpen = useFeedbackStore((s) => s.open);
+  const openFeedbackBlank = useFeedbackStore((s) => s.openBlank);
+  const openFeedbackFromError = useFeedbackStore((s) => s.openFromError);
+  const openFeedbackInbox = useFeedbackStore((s) => s.openInbox);
+  const closeFeedback = useFeedbackStore((s) => s.close);
+  const monitorOpen = useMonitorStore((s) => s.open);
+  const openMonitorDrawer = useMonitorStore((s) => s.openDrawer);
+  const closeMonitor = useMonitorStore((s) => s.close);
+
+  // Web shell auth unlock & bootstrap reload counter
+  const [webAuthNotice, setWebAuthNotice] = useState<AuthRequiredNotice | null>(
+    null,
+  );
+  const [bootstrapNonce, setBootstrapNonce] = useState(0);
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -53,6 +75,8 @@ export function App() {
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const activeConvIdRef = useRef<string | null>(null);
+  activeConvIdRef.current = activeConvId;
   const [treeView, setTreeView] = useState<ConversationTreeView | null>(null);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
@@ -108,6 +132,8 @@ export function App() {
     openRolesDrawer,
     openPluginsDrawer,
     toggleDiagnosticsDrawer,
+    toggleMonitorDrawer,
+    toggleFeedbackDrawer,
     toggleMemoryDrawer,
     toggleModelPalette,
     toggleSidebar,
@@ -119,7 +145,14 @@ export function App() {
     diagnosticsOpen,
     openDiagnosticsForRun,
     closeDiagnostics,
+    feedbackOpen,
+    openFeedbackBlank,
+    closeFeedback,
+    monitorOpen,
+    openMonitorDrawer,
+    closeMonitor,
     activeRunIdRef,
+    activeConvIdRef,
   });
 
   // Right split pane & SSH data
@@ -139,8 +172,6 @@ export function App() {
   // Non-disruptive toast state with proper timer cleanup
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const activeConvIdRef = useRef<string | null>(null);
-  activeConvIdRef.current = activeConvId;
 
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerInputRef.current?.focus());
@@ -358,7 +389,114 @@ export function App() {
     return () => {
       mounted = false;
     };
-  }, [handleSyncModels, setModels, setSelectedModelId, showToast]);
+  }, [
+    bootstrapNonce,
+    handleSyncModels,
+    setModels,
+    setSelectedModelId,
+    showToast,
+  ]);
+
+  // Web shell auth-unlock & SSE reconnect / system:lagged state resynchronization
+  useEffect(() => {
+    if (isTauriRuntime()) return;
+    const unsubAuth = subscribeWebAuthRequired((notice) => {
+      setWebAuthNotice(notice);
+    });
+    const unsubResync = subscribeTransportResync(() => {
+      const convId = activeConvIdRef.current;
+      if (convId) {
+        void ipc
+          .getConversationTree(convId)
+          .then((view) => setTreeView(view))
+          .catch((err) => {
+            console.warn("[noexp/resync] failed to refresh conversation tree:", err);
+          });
+      }
+      void ipc
+        .listPendingApprovals()
+        .then((approvals) => setPendingApprovals(approvals))
+        .catch((err) => {
+          console.warn("[noexp/resync] failed to refresh pending approvals:", err);
+        });
+      void ipc
+        .listBrowserSpaces()
+        .then((spcs) => setSpaces(spcs))
+        .catch((err) => {
+          console.warn("[noexp/resync] failed to refresh browser spaces:", err);
+        });
+    });
+    return () => {
+      unsubAuth();
+      unsubResync();
+    };
+  }, []);
+
+  const handleWebAuthUnlocked = useCallback(() => {
+    setWebAuthNotice(null);
+    setBootstrapNonce((n) => n + 1);
+  }, []);
+
+  const handleReportErrorView = useCallback(
+    (view: ThreePartErrorView) => {
+      closeAllOverlays();
+      void openFeedbackFromError({
+        title: `[${view.code}]${view.sourceLocation ? ` (${view.sourceLocation})` : ""}`,
+        errorCode: view.code,
+        sourceFile: view.sourceFile,
+        sourceLine: view.sourceLine,
+        modulePath: view.modulePath,
+        runId: view.runId,
+        conversationId: activeConvIdRef.current,
+      });
+    },
+    [closeAllOverlays, openFeedbackFromError],
+  );
+
+  const handleReportFromDiagnostics = useCallback(
+    (prefill: { runId?: string | null; errorCode?: string | null }) => {
+      closeAllOverlays();
+      void openFeedbackFromError({
+        title: prefill.errorCode ? `[${prefill.errorCode}]` : "",
+        errorCode: prefill.errorCode ?? null,
+        runId: prefill.runId ?? activeRunIdRef.current,
+        conversationId: activeConvIdRef.current,
+      });
+    },
+    [closeAllOverlays, openFeedbackFromError],
+  );
+
+  const handleReportHotspot = useCallback(
+    (hotspot: ErrorHotspot) => {
+      closeAllOverlays();
+      const loc = hotspot.sourceFile
+        ? `${hotspot.sourceFile}${hotspot.sourceLine ? `:${hotspot.sourceLine}` : ""}`
+        : hotspot.modulePath ?? "";
+      void openFeedbackFromError({
+        title: `[${hotspot.errorCode}]${loc ? ` (${loc})` : ""}`,
+        errorCode: hotspot.errorCode,
+        sourceFile: hotspot.sourceFile ?? null,
+        sourceLine: hotspot.sourceLine ?? null,
+        modulePath: hotspot.modulePath ?? null,
+        conversationId: activeConvIdRef.current,
+        tags: ["hotspot"],
+      });
+    },
+    [closeAllOverlays, openFeedbackFromError],
+  );
+
+  const handleInspectHotspot = useCallback(
+    (_hotspot: ErrorHotspot) => {
+      closeAllOverlays();
+      void openDiagnosticsForRun(null);
+    },
+    [closeAllOverlays, openDiagnosticsForRun],
+  );
+
+  const handleOpenFeedbackInbox = useCallback(() => {
+    closeAllOverlays();
+    void openFeedbackInbox();
+  }, [closeAllOverlays, openFeedbackInbox]);
 
   // Search filter
   useEffect(() => {
@@ -382,6 +520,26 @@ export function App() {
     setSshDrawerOpen,
     budgetDrawerOpen,
     setBudgetDrawerOpen,
+    diagnosticsDrawerOpen: diagnosticsOpen,
+    setDiagnosticsDrawerOpen: (open) => {
+      if (!open) closeDiagnostics();
+    },
+    memoryDrawerOpen,
+    setMemoryDrawerOpen,
+    pluginsDrawerOpen,
+    setPluginsDrawerOpen,
+    rulesDrawerOpen,
+    setRulesDrawerOpen,
+    rolesDrawerOpen,
+    setRolesDrawerOpen,
+    feedbackDrawerOpen: feedbackOpen,
+    setFeedbackDrawerOpen: (open) => {
+      if (!open) closeFeedback();
+    },
+    monitorDrawerOpen: monitorOpen,
+    setMonitorDrawerOpen: (open) => {
+      if (!open) closeMonitor();
+    },
     isCompactViewport,
     splitOpen,
     setSplitOpen,
@@ -512,6 +670,10 @@ export function App() {
         onTogglePluginsDrawer={togglePluginsDrawer}
         diagnosticsOpen={diagnosticsOpen}
         onToggleDiagnostics={toggleDiagnosticsDrawer}
+        monitorOpen={monitorOpen}
+        onToggleMonitor={toggleMonitorDrawer}
+        feedbackOpen={feedbackOpen}
+        onToggleFeedback={toggleFeedbackDrawer}
         activeSshProfile={activeSshProfile}
         sshOpen={sshDrawerOpen}
         onToggleSshDrawer={toggleSshDrawer}
@@ -749,6 +911,13 @@ export function App() {
         toast={toast}
         onDismissToast={() => setToast(null)}
         onInspectRun={(runId) => void openDiagnosticsForRun(runId)}
+        onReportErrorView={handleReportErrorView}
+        onReportFromDiagnostics={handleReportFromDiagnostics}
+        onInspectHotspot={handleInspectHotspot}
+        onReportHotspot={handleReportHotspot}
+        onOpenFeedbackInbox={handleOpenFeedbackInbox}
+        webAuthNotice={webAuthNotice}
+        onWebAuthUnlocked={handleWebAuthUnlocked}
       />
     </div>
   );

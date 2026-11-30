@@ -11,7 +11,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { extractErrorMessage } from "@/core/errors";
-import { useGoalP1I18n } from "@/core/i18n/locales/goalP1Keys";
+import { useI18n } from "@/core/i18n";
 import {
   exchangeWebAccessCode,
   type AuthRequiredNotice,
@@ -33,7 +33,7 @@ export function WebUnlockScreen({
   onUnlocked,
   exchangeCode = exchangeWebAccessCode,
 }: WebUnlockScreenProps) {
-  const { tg } = useGoalP1I18n();
+  const { t: tg } = useI18n();
   const [code, setCode] = useState("");
   const [showCode, setShowCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);

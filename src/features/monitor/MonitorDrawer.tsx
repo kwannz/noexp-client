@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { ErrorHotspot, TelemetryMode } from "@/core/bindings";
-import { useGoalP1I18n } from "@/core/i18n/locales/goalP1Keys";
+import { useI18n } from "@/core/i18n";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
 import {
@@ -55,7 +55,7 @@ export function MonitorDrawer({
   onReportHotspot,
   onOpenFeedbackInbox,
 }: MonitorDrawerProps) {
-  const { tg } = useGoalP1I18n();
+  const { t: tg } = useI18n();
   const {
     open,
     windowHours,
