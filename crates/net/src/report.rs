@@ -29,6 +29,10 @@ pub const STATS_EVENT_ALLOWLIST: &[&str] = &[
     "run_completed",
     "run_cancelled",
     "run_failed",
+    "attempt_done",
+    "attempt_retry",
+    "attempt_failed",
+    "feedback_submitted",
     "turn_retry",
     "tool_done",
     "tool_error",
@@ -223,8 +227,31 @@ fn extract_source_location(summary: &str) -> (Option<String>, Option<u32>, Optio
     let mut source_line: Option<u32> = None;
     let mut module_path: Option<String> = None;
 
+    // 1. Detect bracketed `[crates/.../file.rs:142]` or `[crates/.../file.rs]` suffixes
+    //    written by `RunTraceRecorder::record_error` / `streaming.rs`.
+    let mut rest = summary;
+    while let Some(open) = rest.find('[') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find(']') else {
+            break;
+        };
+        let inside = after_open[..close].trim();
+        if let Some((path_part, line_part)) = inside.rsplit_once(':') {
+            if let Ok(line_num) = line_part.parse::<u32>() {
+                if let Some(valid_path) = validate_telemetry_source_file(path_part) {
+                    source_file = Some(valid_path);
+                    source_line = Some(line_num);
+                }
+            }
+        } else if let Some(valid_path) = validate_telemetry_source_file(inside) {
+            source_file = Some(valid_path);
+        }
+        rest = &after_open[close + 1..];
+    }
+
+    // 2. Also detect `src=<path>:<line>`, `source_file=<path>`, `source_line=<n>`, `module_path=<mod>`.
     for token in summary.split_whitespace() {
-        let clean = token.trim_matches(|c| matches!(c, ',' | ';' | ')' | '(' | '"' | '\''));
+        let clean = token.trim_matches(|c| matches!(c, ',' | ';' | ')' | '(' | '"' | '\'' | '[' | ']'));
         if let Some(raw) = clean
             .strip_prefix("src=")
             .or_else(|| clean.strip_prefix("source_file="))
@@ -455,6 +482,21 @@ pub fn build_telemetry_preview(
     }
 }
 
+fn split_endpoint_fragment_token(endpoint: &str) -> (&str, Option<&str>) {
+    let Some((base, frag)) = endpoint.split_once('#') else {
+        return (endpoint, None);
+    };
+    for part in frag.split('&') {
+        if let Some(tok) = part.strip_prefix("token=") {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() {
+                return (base, Some(trimmed));
+            }
+        }
+    }
+    (base, None)
+}
+
 /// Flushes telemetry to the configured HTTP endpoint using plain `reqwest`.
 /// Returns `true` on HTTP 2xx, `false` when disabled/unconfigured/failed.
 /// Upload failures are ALWAYS logged and NEVER propagated as blocking errors (Section 7.3).
@@ -512,13 +554,16 @@ pub async fn flush_telemetry(
         }
     };
 
-    match client
-        .post(endpoint)
+    let (post_url, bearer_token) = split_endpoint_fragment_token(endpoint);
+    let mut req = client
+        .post(post_url)
         .header("Content-Type", "application/json")
-        .body(preview.payload_json)
-        .send()
-        .await
-    {
+        .header("X-Noexp-Reporter", "rust-v1");
+    if let Some(token) = bearer_token {
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+
+    match req.body(preview.payload_json).send().await {
         Ok(resp) if resp.status().is_success() => {
             tracing::info!(
                 module = "NET",
@@ -753,5 +798,52 @@ mod tests {
         assert!(hotspots.iter().any(|h| h.error_code == "NET-001"
             && h.source_file.as_deref() == Some("crates/core/src/run/streaming.rs")
             && h.source_line == Some(142)));
+
+        // Cross-track RunTraceRecorder bracketed `[path:line]` format + event names.
+        let bracket_traces = vec![
+            RunTraceEvent {
+                run_id: "r3".to_string(),
+                parent_run_id: None,
+                conversation_id: "c1".to_string(),
+                seq: 3,
+                ts: "2026-12-01T00:00:02Z".to_string(),
+                phase: "failed".to_string(),
+                turn: 1,
+                attempt: 1,
+                step: 1,
+                role: None,
+                event: "attempt_failed".to_string(),
+                error_code: Some("NET-002".to_string()),
+                summary: "SSE connection dropped [crates/net/src/sse.rs:142]".to_string(),
+            },
+            RunTraceEvent {
+                run_id: "r3".to_string(),
+                parent_run_id: None,
+                conversation_id: "c1".to_string(),
+                seq: 4,
+                ts: "2026-12-01T00:00:03Z".to_string(),
+                phase: "completed".to_string(),
+                turn: 1,
+                attempt: 2,
+                step: 1,
+                role: None,
+                event: "attempt_done".to_string(),
+                error_code: None,
+                summary: "completed duration_ms=90 tokens=128".to_string(),
+            },
+        ];
+        let bracket_stats = build_stats_records(&bracket_traces);
+        assert_eq!(bracket_stats.len(), 2);
+        assert_eq!(bracket_stats[0].event, "attempt_failed");
+        assert_eq!(
+            bracket_stats[0].source_file.as_deref(),
+            Some("crates/net/src/sse.rs")
+        );
+        assert_eq!(bracket_stats[0].source_line, Some(142));
+        assert_eq!(bracket_stats[1].event, "attempt_done");
+        assert_eq!(
+            split_endpoint_fragment_token("http://127.0.0.1:1421/api/telemetry/ingest#token=noexp-abc"),
+            ("http://127.0.0.1:1421/api/telemetry/ingest", Some("noexp-abc"))
+        );
     }
 }

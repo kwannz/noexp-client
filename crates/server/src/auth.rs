@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
-use axum::http::header::{CACHE_CONTROL, COOKIE, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -14,6 +14,8 @@ use crate::routes::ServerState;
 
 pub const SESSION_COOKIE_NAME: &str = "noexp_session";
 pub const CSRF_HEADER_NAME: &str = "x-noexp-csrf";
+pub const REPORTER_HEADER_NAME: &str = "x-noexp-reporter";
+pub const REPORTER_HEADER_VALUE: &str = "rust-v1";
 
 #[derive(Debug)]
 struct AuthState {
@@ -156,6 +158,59 @@ impl AuthManager {
         }
 
         Ok(())
+    }
+
+    /// Constant-time check for `Authorization: Bearer <access_code>`.
+    pub fn verify_bearer_access_code(&self, headers: &HeaderMap) -> bool {
+        let Some(raw) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        let Some(token) = raw
+            .trim()
+            .strip_prefix("Bearer ")
+            .or_else(|| raw.trim().strip_prefix("bearer "))
+        else {
+            return false;
+        };
+        let candidate = token.trim();
+        !candidate.is_empty()
+            && constant_time_eq(self.access_code.as_bytes(), candidate.as_bytes())
+    }
+
+    /// Auth guard for `GET /api/monitor/summary`: accepts session cookie + CSRF OR
+    /// constant-time `Authorization: Bearer <access_code>`.
+    pub fn verify_monitor_read(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(), (StatusCode, Json<Value>)> {
+        if self.verify_bearer_access_code(headers) {
+            return Ok(());
+        }
+        self.verify_session_and_csrf(headers)
+    }
+
+    /// Auth guard for `POST /api/telemetry/ingest` and `POST /api/feedback/ingest`:
+    /// - Browser requests (always carry `Origin`): MUST pass full `verify_session_and_csrf`;
+    /// - Local non-browser clients (no `Origin` header, loopback-bound): accept
+    ///   `Authorization: Bearer <access_code>`, `X-Noexp-Reporter: rust-v1`, or session+CSRF.
+    pub fn verify_ingest_request(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(), (StatusCode, Json<Value>)> {
+        let has_origin = headers.get(ORIGIN).is_some();
+        if !has_origin {
+            if self.verify_bearer_access_code(headers) {
+                return Ok(());
+            }
+            let is_local_reporter = headers
+                .get(REPORTER_HEADER_NAME)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.trim() == REPORTER_HEADER_VALUE);
+            if is_local_reporter {
+                return Ok(());
+            }
+        }
+        self.verify_session_and_csrf(headers)
     }
 }
 

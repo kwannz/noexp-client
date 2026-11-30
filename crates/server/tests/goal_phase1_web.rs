@@ -4,7 +4,9 @@ use std::fs;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{HarnessEvent, HarnessPhase, HarnessPhasePayload};
+use kernel::{
+    HarnessEvent, HarnessPhase, HarnessPhasePayload, RunTraceEvent, TelemetryConfig, TelemetryMode,
+};
 use serde_json::{json, Value};
 use server::{resolve_dist_dir_with, start_server, start_server_with_context, ServerConfig};
 use tempfile::tempdir;
@@ -314,16 +316,16 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
     let tel_json: Value = serde_json::from_str(&ingest_tel.body).expect("tel json");
     assert_eq!(tel_json["accepted"], json!(2));
 
-    // 2. Ingest sanitized feedback report.
+    // 2. Ingest sanitized feedback report containing raw secrets -> must be [REDACTED] before storage!
     let feedback_payload = json!({
-        "title": "Gateway timeout during streaming",
-        "description": "Reproduced on large prompt",
+        "title": "Gateway timeout with sk-secret999",
+        "description": "Reproduced using Bearer tok-live-888 and api_key=my-raw-key",
         "errorCode": "NET-001",
         "sourceFile": "crates/core/src/run/streaming.rs",
         "sourceLine": 142,
         "modulePath": "core::run::streaming",
         "tags": ["gateway", "streaming"],
-        "diagnosticsJson": "{\"code\":\"NET-001\"}"
+        "diagnosticsJson": "{\"code\":\"NET-001\",\"token\":\"secret-abc-123\"}"
     });
     let ingest_fb = send_raw_http(
         port,
@@ -342,14 +344,65 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
     let fb_json: Value = serde_json::from_str(&ingest_fb.body).expect("fb json");
     assert_eq!(fb_json["errorCode"], json!("NET-001"));
     assert_eq!(fb_json["sourceLine"], json!(142));
+    assert!(!ingest_fb.body.contains("sk-secret999"));
+    assert!(!ingest_fb.body.contains("tok-live-888"));
+    assert!(!ingest_fb.body.contains("my-raw-key"));
+    assert!(!ingest_fb.body.contains("secret-abc-123"));
+    assert!(ingest_fb.body.contains("[REDACTED]"));
 
-    // 3. Query `GET /api/monitor/summary?windowHours=24` and assert real DB aggregation!
+    // 2b. Browser request carrying `Origin` + `X-Noexp-Reporter: rust-v1` WITHOUT session/CSRF MUST still be rejected!
+    let spoofed_browser_ingest = send_raw_http(
+        port,
+        "POST",
+        "/api/telemetry/ingest",
+        Some(&host),
+        &[("Origin", &origin), ("X-Noexp-Reporter", "rust-v1")],
+        Some(&json!({ "event": "run_failed" }).to_string()),
+    )
+    .await;
+    assert_eq!(spoofed_browser_ingest.status, 401);
+
+    // 2c. Real backend `flush_telemetry_now()` (`net::report::flush_telemetry` via reqwest) posts
+    //     directly to self-hosted `/api/telemetry/ingest` with `X-Noexp-Reporter: rust-v1` and succeeds!
+    let client_ctx = AppContext::open_in_memory().expect("client ctx");
+    client_ctx
+        .store
+        .append_run_trace(&RunTraceEvent {
+            run_id: "run-self-host".to_string(),
+            parent_run_id: None,
+            conversation_id: "conv-self-host".to_string(),
+            seq: 1,
+            ts: "2026-12-01T00:00:00Z".to_string(),
+            phase: "failed".to_string(),
+            turn: 1,
+            attempt: 1,
+            step: 1,
+            role: None,
+            event: "attempt_failed".to_string(),
+            error_code: Some("NET-009".to_string()),
+            summary: "SSE stream dropped [crates/net/src/sse.rs:142] duration_ms=77".to_string(),
+        })
+        .expect("record trace");
+    client_ctx
+        .save_telemetry_config(TelemetryConfig {
+            mode: TelemetryMode::Stats,
+            endpoint: format!("http://{host}/api/telemetry/ingest"),
+            updated_at: String::new(),
+        })
+        .expect("save telemetry cfg");
+    assert!(
+        client_ctx.flush_telemetry_now().await.expect("flush_telemetry_now"),
+        "backend flush_telemetry_now must succeed directly against self-hosted /api/telemetry/ingest"
+    );
+
+    // 3. Query `GET /api/monitor/summary?windowHours=24` using Bearer access_code AND assert both hotspots!
+    let bearer_auth = format!("Bearer {}", srv.access_code());
     let summary_resp = send_raw_http(
         port,
         "GET",
         "/api/monitor/summary?windowHours=24",
         Some(&host),
-        &[("Cookie", &cookie), ("X-Noexp-Csrf", &csrf)],
+        &[("Authorization", &bearer_auth)],
         None,
     )
     .await;
@@ -361,13 +414,19 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
         .expect("recentFeedback array");
     assert!(recent_fb
         .iter()
-        .any(|f| f["title"] == "Gateway timeout during streaming"));
+        .any(|f| f["title"].as_str().is_some_and(|t| t.contains("Gateway timeout") && t.contains("[REDACTED]"))));
     let hotspots = summary["hotspots"].as_array().expect("hotspots array");
     assert!(
         hotspots.iter().any(|h| h["errorCode"] == "NET-001"
             && h["sourceFile"] == "crates/core/src/run/streaming.rs"
             && h["sourceLine"] == 142),
         "expected NET-001 hotspot in summary: {summary}"
+    );
+    assert!(
+        hotspots.iter().any(|h| h["errorCode"] == "NET-009"
+            && h["sourceFile"] == "crates/net/src/sse.rs"
+            && h["sourceLine"] == 142),
+        "expected flushed NET-009 [crates/net/src/sse.rs:142] hotspot in summary: {summary}"
     );
 
     srv.shutdown().await.expect("shutdown");
