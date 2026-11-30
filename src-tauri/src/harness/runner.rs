@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,7 @@ const APPROVAL_WAIT_TIMEOUT_SECS: u64 = 300;
 const AUTO_COMPACT_UTILIZATION_THRESHOLD: f64 = 75.0;
 const FALLBACK_INPUT_PRICE_PER_1K: f64 = 0.002;
 const FALLBACK_OUTPUT_PRICE_PER_1K: f64 = 0.008;
+const SPAWN_START_DEFER_MS: u64 = 15;
 const OPEN_THINK_TAG: &str = "<think>";
 const CLOSE_THINK_TAG: &str = "</think>";
 
@@ -447,6 +449,83 @@ impl Drop for ActiveRunGuard {
     }
 }
 
+struct TerminalTrackingSink {
+    inner: Arc<dyn EventSink>,
+    terminal_phase_emitted: AtomicBool,
+    terminal_error_emitted: AtomicBool,
+}
+
+impl TerminalTrackingSink {
+    fn new(inner: Arc<dyn EventSink>) -> Self {
+        Self {
+            inner,
+            terminal_phase_emitted: AtomicBool::new(false),
+            terminal_error_emitted: AtomicBool::new(false),
+        }
+    }
+
+    fn terminal_phase_emitted(&self) -> bool {
+        self.terminal_phase_emitted.load(Ordering::SeqCst)
+    }
+
+    fn terminal_error_emitted(&self) -> bool {
+        self.terminal_error_emitted.load(Ordering::SeqCst)
+    }
+}
+
+impl EventSink for TerminalTrackingSink {
+    fn emit(&self, event: HarnessEvent) {
+        match &event {
+            HarnessEvent::Phase(payload)
+                if matches!(
+                    payload.phase,
+                    HarnessPhase::Completed | HarnessPhase::Cancelled | HarnessPhase::Failed
+                ) =>
+            {
+                self.terminal_phase_emitted.store(true, Ordering::SeqCst);
+            }
+            HarnessEvent::Error(payload) if payload.terminal => {
+                self.terminal_error_emitted.store(true, Ordering::SeqCst);
+            }
+            _ => {}
+        }
+        self.inner.emit(event);
+    }
+}
+
+struct RunIdentity {
+    run_id: String,
+    conversation_id: String,
+    assistant_message_id: String,
+}
+
+fn emit_terminal_failure_if_missing(
+    tracked_sink: &TerminalTrackingSink,
+    identity: &RunIdentity,
+    err: &AppError,
+) {
+    let err_msg = err.to_string();
+    if !tracked_sink.terminal_error_emitted() {
+        tracked_sink.emit(HarnessEvent::Error(HarnessErrorPayload {
+            run_id: identity.run_id.clone(),
+            conversation_id: identity.conversation_id.clone(),
+            message_id: identity.assistant_message_id.clone(),
+            message: err_msg.clone(),
+            retry_attempt: None,
+            terminal: true,
+        }));
+    }
+    if !tracked_sink.terminal_phase_emitted() {
+        tracked_sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+            run_id: identity.run_id.clone(),
+            conversation_id: identity.conversation_id.clone(),
+            message_id: identity.assistant_message_id.clone(),
+            phase: HarnessPhase::Failed,
+            detail: Some(err_msg),
+        }));
+    }
+}
+
 #[derive(Clone)]
 pub struct HarnessRunner {
     client: reqwest::Client,
@@ -728,9 +807,7 @@ impl HarnessRunner {
         })?;
         let (response, prepared) = self.prepare_send_message(&req)?;
         let runner = self.clone();
-        handle.spawn(async move {
-            let _ = runner.execute_run(prepared, sink).await;
-        });
+        handle.spawn(runner.run_spawned(prepared, sink));
         Ok(response)
     }
 
@@ -748,24 +825,71 @@ impl HarnessRunner {
         })?;
         let (response, prepared) = self.prepare_retry_message(&req)?;
         let runner = self.clone();
-        handle.spawn(async move {
-            let _ = runner.execute_run(prepared, sink).await;
-        });
+        handle.spawn(runner.run_spawned(prepared, sink));
         Ok(response)
+    }
+
+    async fn run_guarded_inner(
+        &self,
+        prepared: PreparedRun,
+        sink: Arc<dyn EventSink>,
+    ) -> (
+        AppResult<RunOutcome>,
+        Arc<TerminalTrackingSink>,
+        RunIdentity,
+        ActiveRunGuard,
+    ) {
+        let identity = RunIdentity {
+            run_id: prepared.run_id.clone(),
+            conversation_id: prepared.conversation_id.clone(),
+            assistant_message_id: prepared.assistant_message_id.clone(),
+        };
+        let guard = ActiveRunGuard {
+            active_runs: Arc::clone(&self.active_runs),
+            run_id: identity.run_id.clone(),
+        };
+        let tracked_sink = Arc::new(TerminalTrackingSink::new(sink));
+        let sink_trait: Arc<dyn EventSink> = tracked_sink.clone();
+        let result = self.execute_run_inner(prepared, sink_trait).await;
+        (result, tracked_sink, identity, guard)
+    }
+
+    /// Runs a background spawned execution whose outcome is delivered entirely through `sink`.
+    /// Defers execution briefly so the IPC caller receives `RunStartedResponse` before any
+    /// fast-fail error emits terminal events on another Tokio worker thread.
+    async fn run_spawned(self, prepared: PreparedRun, sink: Arc<dyn EventSink>) {
+        tokio::time::sleep(Duration::from_millis(SPAWN_START_DEFER_MS)).await;
+        let (result, tracked_sink, identity, _guard) =
+            self.run_guarded_inner(prepared, sink).await;
+        if let Err(err) = result {
+            emit_terminal_failure_if_missing(&tracked_sink, &identity, &err);
+        }
     }
 
     /// Executes the full Harness state machine for a prepared run:
     /// `CompilingPrompt -> [Streaming -> ExecutingTool -> AwaitingApproval]* -> Completed | Cancelled | Failed`.
+    ///
+    /// Invariant (R-01 / H1): every error path is guaranteed to emit a terminal `Error` and
+    /// `HarnessPhase::Failed` event if no terminal phase has been emitted yet, so callers never
+    /// remain stuck in a generating state.
     pub async fn execute_run(
+        &self,
+        prepared: PreparedRun,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunOutcome> {
+        let (result, tracked_sink, identity, _guard) =
+            self.run_guarded_inner(prepared, sink).await;
+        if let Err(ref err) = result {
+            emit_terminal_failure_if_missing(&tracked_sink, &identity, err);
+        }
+        result
+    }
+
+    async fn execute_run_inner(
         &self,
         mut prepared: PreparedRun,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
-        let _guard = ActiveRunGuard {
-            active_runs: Arc::clone(&self.active_runs),
-            run_id: prepared.run_id.clone(),
-        };
-
         emit_phase(
             sink.as_ref(),
             &prepared,
@@ -3113,7 +3237,7 @@ fn derive_conversation_title(content: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -4602,6 +4726,270 @@ mod tests {
         assert!(
             events.lock().unwrap().is_empty(),
             "rejected eval_js must not allocate space or emit approval events"
+        );
+    }
+
+    #[tokio::test]
+    async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() {
+        // Case 1: Pre-compile DB failure (`get_tree_view` fails after prepare because conversation was deleted).
+        let (store, _tree, runner) =
+            setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        let conv = store
+            .create_conversation(Some("R-01 Pre-Compile".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv");
+        let (_started, prepared) = runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv.id.clone(),
+                parent_id: None,
+                content: "hello".to_string(),
+                model: Some("gpt-4.1".to_string()),
+                preset_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+            })
+            .expect("prepare");
+        store.delete_conversation(&conv.id).expect("delete conv");
+
+        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events_clone = Arc::clone(&events);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+            events_clone.lock().unwrap().push(ev);
+        });
+
+        let err = runner
+            .execute_run(prepared, sink)
+            .await
+            .expect_err("deleted conversation must fail execute_run");
+        assert!(matches!(err, AppError::NotFound(_)));
+
+        let recorded = events.lock().unwrap().clone();
+        let terminal_errors = recorded
+            .iter()
+            .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal))
+            .count();
+        let failed_phases = recorded
+            .iter()
+            .filter(|ev| matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed))
+            .count();
+        assert_eq!(
+            terminal_errors, 1,
+            "pre-compile early error must emit exactly one terminal Error event"
+        );
+        assert_eq!(
+            failed_phases, 1,
+            "pre-compile early error must emit exactly one Failed Phase event"
+        );
+        assert!(
+            matches!(
+                recorded.last(),
+                Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Failed
+            ),
+            "Failed phase must be the final event emitted on early failure"
+        );
+
+        // Case 2: `finalize_completed` failure when conversation is deleted mid-stream.
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (store2, _tree2, runner2) =
+            setup_runner_with_gateway(format!("http://{addr}/v1"), 0, 10.0);
+        let conv2 = store2
+            .create_conversation(Some("R-01 Finalize".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv2");
+        let (_started2, prepared2) = runner2
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv2.id.clone(),
+                parent_id: None,
+                content: "stream then disappear".to_string(),
+                model: Some("gpt-4.1".to_string()),
+                preset_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+            })
+            .expect("prepare2");
+
+        let store2_for_server = Arc::clone(&store2);
+        let conv2_id_for_server = conv2.id.clone();
+        let server_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let _req = read_http_request(&mut socket).await;
+            // Delete conversation mid-stream so finalize_completed's DB update fails via `?`.
+            store2_for_server
+                .delete_conversation(&conv2_id_for_server)
+                .expect("delete conv2 mid-stream");
+            let sse_body = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"partial ok\"}}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                sse_body.len(),
+                sse_body
+            );
+            socket.write_all(resp.as_bytes()).await.expect("write sse");
+        });
+
+        let events2 = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events2_clone = Arc::clone(&events2);
+        let sink2: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+            events2_clone.lock().unwrap().push(ev);
+        });
+
+        let err2 = runner2
+            .execute_run(prepared2, sink2)
+            .await
+            .expect_err("finalize_completed DB failure must return Err");
+        server_task.await.expect("server task");
+        assert!(matches!(err2, AppError::NotFound(_)));
+
+        let recorded2 = events2.lock().unwrap().clone();
+        assert_eq!(
+            recorded2
+                .iter()
+                .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal))
+                .count(),
+            1,
+            "finalize_completed error must emit exactly one terminal Error event"
+        );
+        assert!(
+            matches!(
+                recorded2.last(),
+                Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Failed
+            ),
+            "finalize_completed error must end with Failed phase"
+        );
+
+        // Case 3: Already-handled error (empty API key) must not duplicate terminal events.
+        let (store3, _tree3, runner3) =
+            setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        let mut cfg3 = store3.get_config().expect("cfg3");
+        cfg3.api_key = String::new();
+        store3.save_config(&cfg3).expect("save cfg3");
+        let conv3 = store3
+            .create_conversation(Some("R-01 NoDup".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv3");
+        let (_started3, prepared3) = runner3
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv3.id,
+                parent_id: None,
+                content: "hi".to_string(),
+                model: Some("gpt-4.1".to_string()),
+                preset_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+            })
+            .expect("prepare3");
+        let events3 = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events3_clone = Arc::clone(&events3);
+        let sink3: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+            events3_clone.lock().unwrap().push(ev);
+        });
+        let _ = runner3
+            .execute_run(prepared3, sink3)
+            .await
+            .expect_err("empty key must fail");
+        let recorded3 = events3.lock().unwrap().clone();
+        assert_eq!(
+            recorded3
+                .iter()
+                .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal))
+                .count(),
+            1,
+            "handled error must not emit duplicate terminal Error events"
+        );
+        assert_eq!(
+            recorded3
+                .iter()
+                .filter(|ev| matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed))
+                .count(),
+            1,
+            "handled error must not emit duplicate Failed Phase events"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
+        let (store, _tree, runner) =
+            setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        let mut cfg = store.get_config().expect("cfg");
+        cfg.api_key = String::new();
+        store.save_config(&cfg).expect("save empty api_key");
+        let conv = store
+            .create_conversation(Some("R-01 Spawn Defer".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv");
+
+        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let terminal_notify = Arc::new(tokio::sync::Notify::new());
+        let events_clone = Arc::clone(&events);
+        let notify_clone = Arc::clone(&terminal_notify);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+            let is_failed =
+                matches!(&ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed);
+            events_clone.lock().unwrap().push(ev);
+            if is_failed {
+                notify_clone.notify_one();
+            }
+        });
+
+        let started = runner
+            .spawn_send_message(
+                SendMessageRequest {
+                    conversation_id: conv.id,
+                    parent_id: None,
+                    content: "trigger fast fail".to_string(),
+                    model: Some("gpt-4.1".to_string()),
+                    preset_id: None,
+                    attachments: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                },
+                sink,
+            )
+            .expect("spawn_send_message should return RunStartedResponse");
+
+        // Simulate IPC response marshalling/delivery window on the caller thread before
+        // the frontend sets `activeRunId = started.runId`.
+        std::thread::sleep(Duration::from_millis(2));
+        {
+            let immediate = events.lock().unwrap();
+            assert!(
+                !immediate.iter().any(|ev| {
+                    matches!(ev, HarnessEvent::Error(p) if p.terminal)
+                        || matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed)
+                }),
+                "spawn_send_message must defer fast-fail terminal events until after RunStartedResponse returns"
+            );
+        }
+
+        tokio::time::timeout(Duration::from_secs(2), terminal_notify.notified())
+            .await
+            .expect("terminal Failed phase must arrive asynchronously");
+
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(
+            recorded
+                .iter()
+                .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal && p.run_id == started.run_id))
+                .count(),
+            1,
+            "must emit exactly one terminal Error event for the spawned run"
+        );
+        assert_eq!(
+            recorded
+                .iter()
+                .filter(|ev| matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed && p.run_id == started.run_id))
+                .count(),
+            1,
+            "must emit exactly one Failed Phase event for the spawned run"
+        );
+        assert!(
+            matches!(
+                recorded.last(),
+                Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Failed && p.run_id == started.run_id
+            ),
+            "Failed phase must be the final event emitted for the spawned run"
         );
     }
 }
