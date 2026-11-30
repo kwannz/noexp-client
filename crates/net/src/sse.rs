@@ -835,7 +835,8 @@ impl ModelClient for HttpModelClient {
         raw_prompt: &str,
         preset: Option<&ScenarioPreset>,
     ) -> AppResult<Option<String>> {
-        Ok(request_gateway_enhancement(&self.client, config, raw_prompt, preset).await)
+        let enhanced = request_gateway_enhancement(&self.client, config, raw_prompt, preset).await?;
+        Ok(Some(enhanced))
     }
 
     fn find_model(&self, model_id: &str) -> Option<ModelSpec> {

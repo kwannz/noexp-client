@@ -16,7 +16,7 @@ pub use guard::{
     ApprovalGate, AskGate, AskOutcome,
 };
 pub use prompt::{
-    compile_prompt, compile_prompt_with_rag, compile_prompt_with_segments, enhance_prompt_local,
+    compile_prompt, compile_prompt_with_rag, compile_prompt_with_segments,
     enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt,
 };
 pub use run::{

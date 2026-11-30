@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use kernel::{
-    estimate_tokens, AppResult, Attachment, CompactionLevel, CompactionSegment, GlobalConfig,
-    MemorySearchHit, MessageNode, ModelClient, PromptEnhanceResult, ScenarioPreset, TokenBudget,
+    estimate_tokens, AppError, AppResult, Attachment, CompactionLevel, CompactionSegment,
+    ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, ModelClient, PromptEnhanceResult,
+    ScenarioPreset, TokenBudget,
 };
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::templates::{render_layer1_protocol, wrap_untrusted_block};
@@ -451,76 +452,9 @@ pub fn compile_prompt_with_segments(
     }
 }
 
-/// Deterministic local prompt expander producing a clean 4-section structured prompt
-/// (Context / Goal / Constraints / Expected Output).
-pub fn enhance_prompt_local(
-    raw_prompt: &str,
-    preset: Option<&ScenarioPreset>,
-) -> PromptEnhanceResult {
-    let trimmed = raw_prompt.trim();
-    let context_line = match preset {
-        Some(p) => format!(
-            "Operating under the \"{}\" scenario ({}).",
-            p.title, p.subtitle
-        ),
-        None => "Operating inside noexp as a precision engineering and analysis task."
-            .to_string(),
-    };
-
-    let mut constraints = vec![
-        "- Ground claims in verified inputs, code, or observations; explicitly flag any assumptions."
-            .to_string(),
-        "- Prefer minimal, clean, high-cohesion solutions without unnecessary abstraction."
-            .to_string(),
-        "- Preserve the original intent, technical terminology, and language of the request."
-            .to_string(),
-    ];
-
-    if let Some(p) = preset {
-        if p.enabled_tools
-            .iter()
-            .any(|t| t == "ego_lite_browser" || t == "ego_browser")
-        {
-            constraints.push(
-                "- Batch browser actions cleanly and pause for human approval before payments, external submissions, data deletion, or CAPTCHA/2FA."
-                    .to_string(),
-            );
-        }
-    }
-
-    let expected_output = match preset {
-        Some(p) if p.id == "code-review" => {
-            "Prioritized findings with exact locations, root causes, and minimal idiomatic fixes."
-        }
-        Some(p) if p.id == "academic-translation" => {
-            "Faithful scholarly translation followed by a concise glossary of key or ambiguous terms."
-        }
-        Some(p) if p.id == "architecture-design" => {
-            "Clear system boundaries, data contracts, trade-offs, and failure recovery paths."
-        }
-        Some(p) if p.id == "browser-research" => {
-            "Concise verified findings with cited source URLs and key takeaways."
-        }
-        _ => {
-            "A well-structured Markdown response with concrete steps and self-contained fenced code or artifact blocks where applicable."
-        }
-    };
-
-    let enhanced = format!(
-        "## Context\n{context_line}\n\n\
-## Goal\n{trimmed}\n\n\
-## Constraints\n{}\n\n\
-## Expected Output\n{expected_output}",
-        constraints.join("\n")
-    );
-
-    PromptEnhanceResult {
-        enhanced_prompt: enhanced,
-        model: String::new(),
-    }
-}
-
-/// Calls the configured model gateway to enhance `raw_prompt` when `api_key` is present.
+/// Calls the configured model gateway to enhance `raw_prompt` (T-08 / Section 6.4).
+/// Never falls back silently to a hardcoded local template when the gateway is unconfigured,
+/// unreachable, or returns an error/empty body.
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -535,12 +469,30 @@ pub async fn enhance_prompt_via_gateway(
         });
     }
 
+    if config.api_key.trim().is_empty() || config.gateway_base_url.trim().is_empty() {
+        return Err(AppError::coded(
+            "NET-030",
+            ErrorClass::UserFixable,
+            "Gateway URL and API key must be configured before enhancing prompts.",
+        ));
+    }
+
+    let model_id = if config.default_model.trim().is_empty() {
+        "gpt-4.1".to_string()
+    } else {
+        config.default_model.trim().to_string()
+    };
+
     match model_client.enhance_prompt(config, trimmed, preset).await? {
         Some(enhanced) if !enhanced.trim().is_empty() => Ok(PromptEnhanceResult {
             enhanced_prompt: enhanced.trim().to_string(),
-            model: config.default_model.clone(),
+            model: model_id,
         }),
-        _ => Ok(enhance_prompt_local(trimmed, preset)),
+        _ => Err(AppError::coded(
+            "NET-033",
+            ErrorClass::Transient,
+            "Gateway returned an empty enhanced prompt.",
+        )),
     }
 }
 
@@ -817,61 +769,104 @@ mod tests {
         assert!(compiled_enabled.system_prompt.contains("ego_lite_browser"));
     }
 
-    #[test]
-    fn enhance_prompt_local_has_all_four_sections() {
-        let presets = default_presets();
-        let browser_preset = presets
-            .iter()
-            .find(|p| p.id == "browser-research")
-            .expect("browser preset");
-
-        let resp =
-            enhance_prompt_local("Compare pricing of top 3 vector DBs", Some(browser_preset));
-        assert!(resp.model.is_empty());
-        assert!(resp.enhanced_prompt.contains("## Context"));
-        assert!(resp.enhanced_prompt.contains("## Goal"));
-        assert!(resp.enhanced_prompt.contains("## Constraints"));
-        assert!(resp.enhanced_prompt.contains("## Expected Output"));
-        assert!(resp
-            .enhanced_prompt
-            .contains("Compare pricing of top 3 vector DBs"));
-        assert!(resp.enhanced_prompt.contains("human approval"));
-    }
-
     #[tokio::test]
-    async fn enhance_prompt_via_gateway_falls_back_when_unconfigured_or_unreachable() {
+    async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback() {
         let client = net::HttpModelClient::default();
+
+        // 1. Empty API key -> explicit NET-030 error (no local template fallback)
         let config = GlobalConfig {
             api_key: String::new(),
             ..Default::default()
         };
-
-        // Empty API key -> immediate local fallback
-        let local_resp = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None)
+        let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None)
             .await
-            .expect("fallback succeeds");
-        assert!(local_resp.model.is_empty());
-        assert!(local_resp.enhanced_prompt.contains("## Goal"));
+            .expect_err("unconfigured gateway must fail explicitly");
+        assert!(
+            err.to_string().contains("NET-030"),
+            "expected NET-030 error, got: {err}"
+        );
 
-        // Unreachable gateway -> graceful local fallback
+        // 2. Unreachable gateway -> explicit NET-031 network error
         let unreachable_config = GlobalConfig {
             api_key: "sk-test".to_string(),
             gateway_base_url: "http://127.0.0.1:9".to_string(),
             default_model: "gpt-4.1".to_string(),
             ..Default::default()
         };
-        let unreachable_resp = enhance_prompt_via_gateway(
+        let net_err = enhance_prompt_via_gateway(
             &client,
             &unreachable_config,
             "Write a SQLite index",
             None,
         )
         .await
-        .expect("fallback on network error");
-        assert!(unreachable_resp.model.is_empty());
-        assert!(unreachable_resp
-            .enhanced_prompt
-            .contains("Write a SQLite index"));
+        .expect_err("unreachable gateway must fail explicitly");
+        assert!(
+            net_err.to_string().contains("NET-031"),
+            "expected NET-031 error, got: {net_err}"
+        );
+
+        // 3. HTTP 500 gateway -> explicit NET-032 status error
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut buf = vec![0_u8; 4096];
+            let _bytes = socket.read(&mut buf).await;
+            let body = r#"{"error":"upstream overloaded"}"#;
+            let resp = format!(
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(resp.as_bytes()).await.expect("write");
+        });
+        let bad_status_config = GlobalConfig {
+            api_key: "sk-test".to_string(),
+            gateway_base_url: format!("http://{addr}/v1"),
+            default_model: "gpt-4.1".to_string(),
+            ..Default::default()
+        };
+        let status_err =
+            enhance_prompt_via_gateway(&client, &bad_status_config, "Write a SQLite index", None)
+                .await
+                .expect_err("HTTP 500 must fail explicitly");
+        assert!(
+            status_err.to_string().contains("NET-032") && status_err.to_string().contains("500"),
+            "expected NET-032 HTTP 500 error, got: {status_err}"
+        );
+        server.await.expect("server join");
+
+        // 4. Empty content 200 OK -> explicit NET-033 error
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr2 = listener2.local_addr().expect("addr");
+        let server2 = tokio::spawn(async move {
+            let (mut socket, _) = listener2.accept().await.expect("accept");
+            let mut buf = vec![0_u8; 4096];
+            let _bytes = socket.read(&mut buf).await;
+            let body = r#"{"choices":[{"message":{"content":"   "}}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(resp.as_bytes()).await.expect("write");
+        });
+        let empty_resp_config = GlobalConfig {
+            api_key: "sk-test".to_string(),
+            gateway_base_url: format!("http://{addr2}/v1"),
+            default_model: "gpt-4.1".to_string(),
+            ..Default::default()
+        };
+        let empty_err =
+            enhance_prompt_via_gateway(&client, &empty_resp_config, "Write a SQLite index", None)
+                .await
+                .expect_err("empty gateway body must fail explicitly");
+        assert!(
+            empty_err.to_string().contains("NET-033"),
+            "expected NET-033 error, got: {empty_err}"
+        );
+        server2.await.expect("server2 join");
     }
 
     #[tokio::test]

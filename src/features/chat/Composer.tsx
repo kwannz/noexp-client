@@ -3,7 +3,7 @@ import {
   AlertCircle,
   ArrowUp,
   AtSign,
-  Brain,
+  Check,
   FileCode2,
   Globe,
   Loader2,
@@ -49,8 +49,8 @@ interface ComposerProps {
   attachments: Attachment[];
   onAddAttachments: (files: Attachment[]) => void;
   onRemoveAttachment: (id: string) => void;
-  enableThinking: boolean;
-  onToggleThinking: () => void;
+  enableThinking?: boolean;
+  onToggleThinking?: () => void;
   enableBrowser: boolean;
   onToggleBrowser: () => void;
   presets: ScenarioPreset[];
@@ -75,7 +75,7 @@ interface MentionItem {
   subtitle: string;
   preset?: ScenarioPreset;
   spaceId?: string;
-  tool?: "thinking" | "browser";
+  tool?: "browser";
 }
 
 interface SpeechRecognitionLike {
@@ -106,8 +106,6 @@ export function Composer({
   attachments,
   onAddAttachments,
   onRemoveAttachment,
-  enableThinking,
-  onToggleThinking,
   enableBrowser,
   onToggleBrowser,
   presets,
@@ -142,6 +140,7 @@ export function Composer({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [showEnhanceDiff, setShowEnhanceDiff] = useState(true);
 
   // Voice dictation state (CREAO-style mic + live timer)
   const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
@@ -197,15 +196,6 @@ export function Composer({
         spaceId: s.spaceId,
       })),
       {
-        id: "tool:thinking",
-        kind: "tool",
-        label: t("composer.thinking"),
-        subtitle: enableThinking
-          ? t("composer.thinkingEnabled")
-          : t("composer.thinkingEnable"),
-        tool: "thinking",
-      },
-      {
         id: "tool:browser",
         kind: "tool",
         label: "ego lite",
@@ -219,7 +209,7 @@ export function Composer({
     return list.filter((item) =>
       `${item.label} ${item.subtitle}`.toLowerCase().includes(q),
     );
-  }, [mentionQuery, presets, spaces, enableThinking, enableBrowser, t]);
+  }, [mentionQuery, presets, spaces, enableBrowser, t]);
 
   useEffect(() => {
     if (mentionIndex >= mentionItems.length) {
@@ -263,7 +253,6 @@ export function Composer({
       if (!enableBrowser) onToggleBrowser();
       onSelectSpace?.(item.spaceId);
     } else if (item.kind === "tool") {
-      if (item.tool === "thinking" && !enableThinking) onToggleThinking();
       if (item.tool === "browser" && !enableBrowser) onToggleBrowser();
     }
     requestAnimationFrame(() => el?.focus());
@@ -423,7 +412,7 @@ export function Composer({
                   ) : item.kind === "space" ? (
                     <Globe className="h-3.5 w-3.5 text-accent-cool shrink-0" />
                   ) : (
-                    <Brain className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
+                    <Globe className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
                   )}
                   <div className="min-w-0">
                     <div className="text-[12.5px] font-medium text-ink-primary truncate">
@@ -498,43 +487,75 @@ export function Composer({
           </div>
         )}
 
-        {/* Undo Prompt Enhancement Banner (D-08) */}
+        {/* Prompt Enhancement Before/After Comparison Preview & Undo (Section 6.4 / T-08 / D-08) */}
         {enhancedSnapshot && (
           <div
             role="status"
             aria-live="polite"
-            className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-surface border border-accent-warm/40 px-3 py-1.5 text-[11.5px] shadow-sm animate-surface-enter"
+            data-testid="enhance-compare-card"
+            className="mb-2 rounded-xl bg-surface border border-accent-warm/40 px-3 py-2 text-[11.5px] shadow-sm animate-surface-enter space-y-2"
           >
-            <span className="inline-flex items-center gap-1.5 text-ink-secondary truncate">
-              <Wand2 className="h-3.5 w-3.5 text-accent-warm shrink-0" />
-              <span className="truncate">
-                {enhancedSnapshot.usedGateway
-                  ? t("chat.promptEnhancedGateway")
-                  : t("chat.promptStructured")}
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-ink-secondary truncate">
+                <Wand2 className="h-3.5 w-3.5 text-accent-warm shrink-0" />
+                <span className="truncate font-medium text-ink-primary">
+                  {t("chat.promptEnhancedGateway")}
+                </span>
               </span>
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  onChange(enhancedSnapshot.originalPrompt);
-                  setEnhancedSnapshot(null);
-                  requestAnimationFrame(() => resolvedRef.current?.focus());
-                }}
-                className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>{t("chat.undoEnhance")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setEnhancedSnapshot(null)}
-                aria-label={t("common.close")}
-                className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowEnhanceDiff((prev) => !prev)}
+                  className="inline-flex items-center h-6 px-2 rounded-md border border-hairline bg-elevated/60 text-ink-secondary hover:text-ink-primary transition-colors"
+                >
+                  {showEnhanceDiff ? t("chat.enhanceHideDiff") : t("chat.enhanceShowDiff")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(enhancedSnapshot.originalPrompt);
+                    setEnhancedSnapshot(null);
+                    setShowEnhanceDiff(true);
+                    requestAnimationFrame(() => resolvedRef.current?.focus());
+                  }}
+                  className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{t("chat.undoEnhance")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnhancedSnapshot(null);
+                    setShowEnhanceDiff(true);
+                  }}
+                  className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-subtle text-ink-primary hover:bg-elevated transition-colors"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>{t("chat.enhanceKeep")}</span>
+                </button>
+              </div>
             </div>
+            {showEnhanceDiff && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-hairline">
+                <div className="rounded-lg bg-subtle/60 border border-hairline px-2.5 py-1.5 min-w-0">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-ink-muted mb-1">
+                    {t("chat.enhanceCompareOriginal")}
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-ink-secondary max-h-28 overflow-y-auto">
+                    {enhancedSnapshot.originalPrompt}
+                  </pre>
+                </div>
+                <div className="rounded-lg bg-[var(--accent-warm-soft)]/30 border border-accent-warm/25 px-2.5 py-1.5 min-w-0">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-accent-warm mb-1">
+                    {t("chat.enhanceCompareImproved")}
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-ink-primary max-h-28 overflow-y-auto">
+                    {enhancedSnapshot.enhancedPrompt}
+                  </pre>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -688,26 +709,6 @@ export function Composer({
                   aria-label={t("composer.mentionAria")}
                 >
                   <AtSign className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-
-              {/* Thinking Toggle Pill */}
-              <Tooltip label={t("composer.toggleThinkingTooltip")} side="top">
-                <button
-                  type="button"
-                  aria-pressed={enableThinking}
-                  onClick={onToggleThinking}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-lg text-[11.5px] font-medium border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
-                    enableThinking
-                      ? "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/35"
-                      : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
-                  )}
-                >
-                  <Brain className="h-3.5 w-3.5" />
-                  <span className="hidden min-[400px]:inline">
-                    {t("composer.thinking")}
-                  </span>
                 </button>
               </Tooltip>
 

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use kernel::{GlobalConfig, ScenarioPreset};
+use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ScenarioPreset};
 
 use crate::protocol::{
     resolve_claude_messages_url, resolve_openai_chat_url, should_use_native_claude_api,
@@ -11,14 +11,20 @@ use crate::protocol::{
 
 const ENHANCER_TIMEOUT_SECS: u64 = 12;
 
+/// Calls the configured model gateway to enhance `raw_prompt` (T-08 / Section 6.4).
+/// Never silently swallows configuration, network, HTTP, or payload errors.
 pub async fn request_gateway_enhancement(
     client: &reqwest::Client,
     config: &GlobalConfig,
     raw_prompt: &str,
     preset: Option<&ScenarioPreset>,
-) -> Option<String> {
+) -> AppResult<String> {
     if config.api_key.trim().is_empty() || config.gateway_base_url.trim().is_empty() {
-        return None;
+        return Err(AppError::coded(
+            "NET-030",
+            ErrorClass::UserFixable,
+            "Gateway URL and API key must be configured before enhancing prompts.",
+        ));
     }
 
     let model_id = if config.default_model.trim().is_empty() {
@@ -45,13 +51,28 @@ pub async fn request_gateway_enhancement(
     }
 }
 
+async fn read_error_snippet(response: reqwest::Response, status_code: u16) -> String {
+    match response.text().await {
+        Ok(text) => text.trim().chars().take(240).collect(),
+        Err(err) => {
+            tracing::warn!(
+                code = "NET-032",
+                status = status_code,
+                error = %err,
+                "Failed to read prompt enhancement error response body"
+            );
+            String::new()
+        }
+    }
+}
+
 async fn request_openai_enhancement(
     client: &reqwest::Client,
     config: &GlobalConfig,
     model_id: &str,
     system_instruction: &str,
     user_payload: &str,
-) -> Option<String> {
+) -> AppResult<String> {
     let url = resolve_openai_chat_url(&config.gateway_base_url);
     let body = json!({
         "model": model_id,
@@ -70,17 +91,52 @@ async fn request_openai_enhancement(
         .json(&body)
         .send()
         .await
-        .ok()?;
+        .map_err(|err| {
+            AppError::coded(
+                "NET-031",
+                ErrorClass::Transient,
+                format!("Prompt enhancement request failed: {err}"),
+            )
+        })?;
 
-    if !response.status().is_success() {
-        return None;
+    let status = response.status();
+    if !status.is_success() {
+        let code = status.as_u16();
+        let snippet = read_error_snippet(response, code).await;
+        let detail = if snippet.is_empty() {
+            format!("Prompt enhancement gateway returned HTTP {code}")
+        } else {
+            format!("Prompt enhancement gateway returned HTTP {code}: {snippet}")
+        };
+        let class = if code == 401 || code == 403 || code == 404 {
+            ErrorClass::UserFixable
+        } else {
+            ErrorClass::Transient
+        };
+        return Err(AppError::coded("NET-032", class, detail));
     }
 
-    let payload: serde_json::Value = response.json().await.ok()?;
-    payload
+    let payload: serde_json::Value = response.json().await.map_err(|err| {
+        AppError::coded(
+            "NET-033",
+            ErrorClass::Transient,
+            format!("Prompt enhancement response was not valid JSON: {err}"),
+        )
+    })?;
+
+    let content = payload
         .pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
-        .map(ToString::to_string)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::coded(
+                "NET-033",
+                ErrorClass::Transient,
+                "Gateway returned an empty enhanced prompt response.",
+            )
+        })?;
+    Ok(content.to_string())
 }
 
 async fn request_claude_enhancement(
@@ -89,7 +145,7 @@ async fn request_claude_enhancement(
     model_id: &str,
     system_instruction: &str,
     user_payload: &str,
-) -> Option<String> {
+) -> AppResult<String> {
     let url = resolve_claude_messages_url(&config.gateway_base_url);
     let body = json!({
         "model": model_id,
@@ -109,23 +165,63 @@ async fn request_claude_enhancement(
         .json(&body)
         .send()
         .await
-        .ok()?;
+        .map_err(|err| {
+            AppError::coded(
+                "NET-031",
+                ErrorClass::Transient,
+                format!("Prompt enhancement request failed: {err}"),
+            )
+        })?;
 
-    if !response.status().is_success() {
-        return None;
+    let status = response.status();
+    if !status.is_success() {
+        let code = status.as_u16();
+        let snippet = read_error_snippet(response, code).await;
+        let detail = if snippet.is_empty() {
+            format!("Prompt enhancement gateway returned HTTP {code}")
+        } else {
+            format!("Prompt enhancement gateway returned HTTP {code}: {snippet}")
+        };
+        let class = if code == 401 || code == 403 || code == 404 {
+            ErrorClass::UserFixable
+        } else {
+            ErrorClass::Transient
+        };
+        return Err(AppError::coded("NET-032", class, detail));
     }
 
-    let payload: serde_json::Value = response.json().await.ok()?;
-    let blocks = payload.get("content")?.as_array()?;
+    let payload: serde_json::Value = response.json().await.map_err(|err| {
+        AppError::coded(
+            "NET-033",
+            ErrorClass::Transient,
+            format!("Prompt enhancement response was not valid JSON: {err}"),
+        )
+    })?;
+
+    let blocks = payload
+        .get("content")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            AppError::coded(
+                "NET-033",
+                ErrorClass::Transient,
+                "Gateway returned an unexpected Claude prompt enhancement payload.",
+            )
+        })?;
     let combined: String = blocks
         .iter()
         .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
         .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
         .collect::<Vec<_>>()
         .join("");
-    if combined.is_empty() {
-        None
+    let trimmed = combined.trim();
+    if trimmed.is_empty() {
+        Err(AppError::coded(
+            "NET-033",
+            ErrorClass::Transient,
+            "Gateway returned an empty enhanced prompt response.",
+        ))
     } else {
-        Some(combined)
+        Ok(trimmed.to_string())
     }
 }
