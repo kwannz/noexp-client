@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 
+use crate::tools::delegate::{delegate_schema, BuiltInRole, DELEGATE_TOOL_NAME};
 use crate::tools::request_capability::{request_capability_schema, REQUEST_CAPABILITY_TOOL_NAME};
 
 /// Single canonical tool declaration (Rule 5 / A-07).
@@ -181,6 +182,59 @@ pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
     specs
 }
 
+/// Canonical `ToolSpec` for `delegate` (Section 6.3).
+pub fn delegate_tool_spec() -> ToolSpec {
+    ToolSpec {
+        name: DELEGATE_TOOL_NAME,
+        description: "Delegate a self-contained subtask to an isolated child run using a built-in role ('researcher', 'operator', 'builder', 'verifier', or 'general'). When acceptance_criteria are provided, an independent verifier automatically checks the deliverable and triggers up to 1 rework pass if unmet.",
+        parameters: delegate_schema(),
+    }
+}
+
+/// Filters a canonical `ToolSpec` list to only the tools allowed for a delegated child `BuiltInRole`.
+/// Automatically strips `delegate` (preventing recursive delegation) and any out-of-scope tools.
+pub fn filter_tool_specs_for_role(specs: Vec<ToolSpec>, role: BuiltInRole) -> Vec<ToolSpec> {
+    specs
+        .into_iter()
+        .filter(|spec| role.allows_tool(spec.name))
+        .collect()
+}
+
+/// Builds the canonical `ToolSpec` list for a root or child run (Section 6.3):
+/// - Root runs (`role_filter == None`) receive `delegate` when `allow_delegate == true`.
+/// - Child runs (`role_filter == Some(role)`) are strictly filtered through `role.allows_tool`,
+///   guaranteeing `verifier` and other non-delegating roles never see `delegate` or disallowed tools.
+pub fn active_tool_specs_for_run(
+    flags: ActiveToolFlags,
+    allow_delegate: bool,
+    role_filter: Option<BuiltInRole>,
+) -> Vec<ToolSpec> {
+    let mut specs = active_tool_specs_with_flags(flags);
+    if allow_delegate && role_filter.is_none() {
+        specs.push(delegate_tool_spec());
+    }
+    match role_filter {
+        Some(role) => filter_tool_specs_for_role(specs, role),
+        None => specs,
+    }
+}
+
+/// Returns every canonical built-in tool spec in the single unified registry.
+pub fn all_canonical_tool_specs() -> Vec<ToolSpec> {
+    active_tool_specs_for_run(
+        ActiveToolFlags {
+            enable_browser: true,
+            enable_ssh: true,
+            has_offloaded_refs: true,
+            has_mounted_palaces: true,
+            has_writable_palace: true,
+            allow_request_capability: true,
+        },
+        true,
+        None,
+    )
+}
+
 /// Backwards-compatible wrapper for callers passing the 3 legacy capability booleans.
 pub fn active_tool_specs(
     enable_browser: bool,
@@ -298,5 +352,89 @@ mod tests {
         assert_eq!(props.len(), 2);
         assert!(props.contains_key("profile_id"));
         assert!(props.contains_key("command"));
+    }
+
+    #[test]
+    fn stage6_delegate_spec_is_identical_across_openai_and_claude_and_filtered_for_child_roles() {
+        let all_flags = ActiveToolFlags {
+            enable_browser: true,
+            enable_ssh: true,
+            has_offloaded_refs: true,
+            has_mounted_palaces: true,
+            has_writable_palace: true,
+            allow_request_capability: true,
+        };
+
+        // Root run with allow_delegate=true exposes all 7 canonical tools identically in OpenAI & Claude.
+        let root_specs = all_canonical_tool_specs();
+        assert!(root_specs.iter().any(|s| s.name == DELEGATE_TOOL_NAME));
+        assert_eq!(root_specs.len(), 7);
+
+        let openai = to_openai_tools(&root_specs);
+        let claude = to_claude_tools(&root_specs);
+        assert_eq!(openai.len(), claude.len());
+        for ((spec, oa), cl) in root_specs.iter().zip(&openai).zip(&claude) {
+            assert_eq!(oa["function"]["name"], spec.name);
+            assert_eq!(cl["name"], spec.name);
+            assert_eq!(oa["function"]["description"], spec.description);
+            assert_eq!(cl["description"], spec.description);
+            assert_eq!(oa["function"]["parameters"], spec.parameters);
+            assert_eq!(cl["input_schema"], spec.parameters);
+        }
+
+        let delegate_spec = root_specs
+            .iter()
+            .find(|s| s.name == DELEGATE_TOOL_NAME)
+            .expect("delegate spec");
+        assert_eq!(delegate_spec.parameters["additionalProperties"], json!(false));
+        assert_eq!(
+            delegate_spec.parameters["required"],
+            json!(["task", "role"])
+        );
+
+        // Child runs MUST have `delegate` and `request_capability` stripped by role allowlist
+        // even if caller passes allow_delegate=true!
+        for role in BuiltInRole::ALL {
+            let child_specs = active_tool_specs_for_run(all_flags, true, Some(role));
+            let names: Vec<&str> = child_specs.iter().map(|s| s.name).collect();
+            assert!(
+                !names.contains(&DELEGATE_TOOL_NAME),
+                "child role {:?} must never expose recursive delegate",
+                role
+            );
+            assert!(
+                !names.contains(&REQUEST_CAPABILITY_TOOL_NAME),
+                "child role {:?} must never expose request_capability",
+                role
+            );
+            for name in &names {
+                assert!(
+                    role.allows_tool(name),
+                    "child role {:?} leaked disallowed tool '{}'",
+                    role,
+                    name
+                );
+            }
+        }
+
+        // Verifier specifically has read/verify tools only (no delegate, no remember).
+        let verifier_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::Verifier))
+            .iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            verifier_names,
+            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"]
+        );
+
+        // Researcher specifically excludes ssh_exec, remember, delegate, request_capability.
+        let researcher_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::Researcher))
+            .iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            researcher_names,
+            vec!["ego_browser_run", "fetch_ref", "retrieve"]
+        );
     }
 }

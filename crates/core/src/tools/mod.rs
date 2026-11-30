@@ -1,4 +1,5 @@
 pub mod browser_ssh;
+pub mod delegate;
 pub mod remember;
 pub mod request_capability;
 pub mod retrieve;
@@ -6,6 +7,13 @@ pub mod spec;
 pub mod ssh_manager;
 pub mod ssh_trust;
 
+pub use delegate::{
+    delegate_schema, enforce_evidence_requirement, enforce_evidence_requirement_with_store,
+    is_valid_evidence_ref, parse_delegate_args, BuiltInRole, DelegateRequest, DelegateResult,
+    DelegateStatus, DelegateToolPayload, RoleLimits, BUILDER_ROLE_TEMPLATE, DELEGATE_TOOL_NAME,
+    GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE, RESEARCHER_ROLE_TEMPLATE,
+    ROLE_TEMPLATE_VERSION, VERIFIER_ROLE_TEMPLATE,
+};
 pub use remember::{
     execute_remember_tool, RememberToolContext, RememberToolInput, RememberToolOutput,
 };
@@ -17,8 +25,9 @@ pub use retrieve::{
     execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput, RetrieveToolOutput,
 };
 pub use spec::{
-    active_tool_specs, active_tool_specs_with_flags, build_claude_tools, build_openai_tools,
-    to_claude_tools, to_openai_tools, ActiveToolFlags, ToolSpec,
+    active_tool_specs, active_tool_specs_for_run, active_tool_specs_with_flags,
+    all_canonical_tool_specs, build_claude_tools, build_openai_tools, delegate_tool_spec,
+    filter_tool_specs_for_role, to_claude_tools, to_openai_tools, ActiveToolFlags, ToolSpec,
 };
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
