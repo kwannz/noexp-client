@@ -80,3 +80,55 @@ test("[T-02] fresh workspace does not seed any fake SSH host profiles", async ()
     "fresh workspace must start with zero SSH host profiles",
   );
 });
+
+test("[T-03] new SSH host form does not pre-fill fake host, username, label, or identity file", async () => {
+  const sshSrc = await readFile(
+    path.join(rootDir, "src/components/SshDrawer.tsx"),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    sshSrc,
+    /staging-01|10\.0\.14\.25/,
+    "SshDrawer must not hardcode fake staging-01 / 10.0.14.25 defaults",
+  );
+  assert.doesNotMatch(
+    sshSrc,
+    /username:\s*"ops"/,
+    "SshDrawer must not pre-fill fake username 'ops'",
+  );
+  assert.doesNotMatch(
+    sshSrc,
+    /identityFile:\s*"~\/\.ssh\/id_ed25519"/,
+    "SshDrawer must not pre-fill fake identityFile path",
+  );
+
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve("src/components/SshDrawer.tsx"),
+        output: { format: "es", entryFileNames: "SshDrawer.mjs" },
+      },
+    },
+  });
+  const mod = await import(`${path.join(outDir, "SshDrawer.mjs")}?t=${Date.now()}`);
+  assert.equal(
+    typeof mod.createEmptySshProfileDraft,
+    "function",
+    "SshDrawer must export createEmptySshProfileDraft",
+  );
+  const draft = mod.createEmptySshProfileDraft("2026-01-01T00:00:00.000Z");
+  assert.equal(draft.id, "");
+  assert.equal(draft.label, "");
+  assert.equal(draft.host, "");
+  assert.equal(draft.username, "");
+  assert.equal(draft.identityFile, null);
+  assert.equal(draft.port, 22);
+  assert.equal(draft.readOnlyMode, true);
+});

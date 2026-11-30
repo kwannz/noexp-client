@@ -43,6 +43,23 @@ const QUICK_COMMANDS = [
   { label: "recent logs", cmd: "journalctl -n 120 --no-pager" },
 ];
 
+export function createEmptySshProfileDraft(
+  now = new Date().toISOString(),
+): SshProfile {
+  return {
+    id: "",
+    label: "",
+    host: "",
+    port: 22,
+    username: "",
+    identityFile: null,
+    readOnlyMode: true,
+    status: "disconnected",
+    lastError: null,
+    updatedAt: now,
+  };
+}
+
 export function SshDrawer({
   open,
   onClose,
@@ -81,26 +98,19 @@ export function SshDrawer({
   }, [confirmDeleteId]);
 
   const startNewProfile = () => {
-    setDraft({
-      id: "",
-      label: "staging-01",
-      host: "10.0.14.25",
-      port: 22,
-      username: "ops",
-      identityFile: "~/.ssh/id_ed25519",
-      readOnlyMode: true,
-      status: "disconnected",
-      lastError: null,
-      updatedAt: new Date().toISOString(),
-    });
+    setDraft(createEmptySshProfileDraft());
     setEditing(true);
   };
 
   const handleSave = async () => {
     if (!draft) return;
+    const host = draft.host.trim();
+    const username = draft.username.trim();
+    if (!host || !username) return;
+    const label = draft.label.trim() || `${username}@${host}`;
     setBusy(true);
     try {
-      await onSaveProfile(draft);
+      await onSaveProfile({ ...draft, host, username, label });
       setEditing(false);
     } finally {
       setBusy(false);
@@ -203,7 +213,8 @@ export function SshDrawer({
                 <input
                   value={draft.label}
                   onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
+                  placeholder="Optional display name"
+                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
               <div className="space-y-1">
@@ -224,7 +235,8 @@ export function SshDrawer({
                 <input
                   value={draft.host}
                   onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
+                  placeholder="hostname or IP"
+                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
               <div className="space-y-1">
@@ -236,7 +248,8 @@ export function SshDrawer({
                   onChange={(e) =>
                     setDraft({ ...draft, username: e.target.value })
                   }
-                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
+                  placeholder="SSH user"
+                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
             </div>
