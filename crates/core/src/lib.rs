@@ -1,5 +1,6 @@
 pub mod context;
 pub mod guard;
+pub mod orchestrate;
 pub mod prompt;
 pub mod run;
 pub mod tools;

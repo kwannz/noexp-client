@@ -1,0 +1,729 @@
+//! Isolated sub-run execution engine (Section 6.3 / 6.7 L494).
+//!
+//! A sub-run:
+//! - Receives ONLY its task brief + specified role template & tool allowlist (NO parent chat history).
+//! - Inherits the parent's `cancel_rx` for <1s cascading cancellation.
+//! - Enforces its clamped `(max_steps, max_duration)` budget.
+//! - Records every lifecycle event to `run_trace` with `parent_run_id` and `role`.
+//! - NEVER invokes `finish_space` on parent conversation browser spaces (Section 6.7 L494).
+//! - NEVER overwrites the parent assistant message node in SQLite.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use serde_json::{json, Value};
+use tokio::sync::watch;
+use tracing::Instrument;
+use uuid::Uuid;
+
+use kernel::{
+    run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult, EventSink,
+    HarnessPhase, MessageNode, MessageRole, OffloadedRef, ScenarioPreset, DEFAULT_CONTEXT_WINDOW,
+};
+
+use crate::prompt::compiler::is_loopback_gateway_url;
+use crate::prompt::compile_prompt_with_segments;
+use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
+use crate::run::events::{log_app_error, ReasoningTimer, RunTraceRecorder};
+use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
+use crate::run::loop_guard::LoopGuard;
+use crate::run::protocol_helpers::{
+    build_initial_claude_messages, build_initial_openai_messages,
+};
+use crate::run::runner::{HarnessRunner, PreparedRun};
+use crate::run::stage5_hooks::{
+    compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
+};
+use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::spec::{active_tool_specs_with_flags, to_claude_tools, to_openai_tools};
+
+/// Isolated sub-run specification constructed by Layer 3 `orchestrate`.
+#[derive(Clone)]
+pub struct SubRunSpec {
+    pub run_id: String,
+    pub parent_run_id: String,
+    pub conversation_id: String,
+    pub role: String,
+    pub role_prompt: String,
+    pub task_brief: String,
+    pub model_id: String,
+    pub enable_thinking: bool,
+    pub enable_browser: bool,
+    pub allowed_tools: Vec<String>,
+    pub max_steps: u32,
+    pub max_duration: Duration,
+    pub cancel_rx: watch::Receiver<bool>,
+}
+
+/// Result of an isolated sub-run returned to the Layer 3 `DelegateExecutor`.
+#[derive(Debug, Clone)]
+pub struct SubRunOutcome {
+    pub run_id: String,
+    pub role: String,
+    pub content: String,
+    pub cancelled: bool,
+    /// Verifiable `OffloadedRef` / stored output reference IDs produced during this sub-run.
+    pub produced_refs: Vec<String>,
+    pub tool_calls_executed: u32,
+    pub duration_ms: u64,
+}
+
+impl HarnessRunner {
+    /// Executes an isolated sub-run without parent conversation history and without touching
+    /// parent browser lifecycle (`finish_space`) or parent assistant messages.
+    pub async fn execute_sub_run(
+        &self,
+        spec: SubRunSpec,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<SubRunOutcome> {
+        let started = Instant::now();
+        let span = run_span(
+            &spec.run_id,
+            Some(&spec.parent_run_id),
+            &spec.conversation_id,
+        );
+        self.execute_sub_run_inner(spec, sink, started)
+            .instrument(span)
+            .await
+    }
+
+    async fn execute_sub_run_inner(
+        &self,
+        spec: SubRunSpec,
+        sink: Arc<dyn EventSink>,
+        started: Instant,
+    ) -> AppResult<SubRunOutcome> {
+        let trace = RunTraceRecorder::with_parent_and_role(
+            self.store.as_ref(),
+            &spec.run_id,
+            Some(&spec.parent_run_id),
+            &spec.conversation_id,
+            &spec.role,
+        );
+        trace.record(
+            HarnessPhase::CompilingPrompt,
+            0,
+            0,
+            0,
+            "sub_run_start",
+            None,
+            format!(
+                "role={} model={} max_steps={} max_duration_s={}",
+                spec.role,
+                spec.model_id,
+                spec.max_steps,
+                spec.max_duration.as_secs()
+            ),
+        );
+
+        if *spec.cancel_rx.borrow() {
+            trace.record(
+                HarnessPhase::Cancelled,
+                0,
+                0,
+                0,
+                "sub_run_cancelled",
+                None,
+                "Cancelled before sub-run started",
+            );
+            return Ok(SubRunOutcome {
+                run_id: spec.run_id,
+                role: spec.role,
+                content: String::new(),
+                cancelled: true,
+                produced_refs: Vec::new(),
+                tool_calls_executed: 0,
+                duration_ms: started.elapsed().as_millis() as u64,
+            });
+        }
+
+        let config = self.store.get_config()?;
+        if config.gateway_base_url.trim().is_empty()
+            || (config.api_key.trim().is_empty()
+                && !is_loopback_gateway_url(&config.gateway_base_url))
+        {
+            let err = AppError::Gateway(
+                "Gateway API key is not configured for sub-run execution.".to_string(),
+            );
+            trace.record(
+                HarnessPhase::Failed,
+                0,
+                0,
+                0,
+                "sub_run_failed",
+                Some(err.code()),
+                err.to_string(),
+            );
+            return Err(err);
+        }
+
+        let model_spec = self
+            .model_client
+            .find_model(&spec.model_id)
+            .unwrap_or_else(|| self.model_client.synthesize_model_spec(&spec.model_id));
+        let context_window = if model_spec.context_window > 0 {
+            model_spec.context_window
+        } else {
+            DEFAULT_CONTEXT_WINDOW
+        };
+
+        let (mounted_palace_ids, keyword_only_palaces) =
+            load_mounted_palace_context(self.store.as_ref(), &spec.conversation_id);
+        let offloaded_refs_count = self.store.count_offloaded_refs()?;
+
+        // Role template sits strictly at L3 (AFTER immutable L1 & L2 user rules, Section 6.4).
+        let role_preset = ScenarioPreset {
+            id: format!("role:{}", spec.role),
+            title: format!("Role: {}", spec.role),
+            subtitle: "Delegated sub-agent role".to_string(),
+            icon: "bot".to_string(),
+            system_prompt: spec.role_prompt.clone(),
+            enabled_tools: Vec::new(),
+            default_model: spec.model_id.clone(),
+        };
+
+        // Strictly isolated context: ONLY the single task brief message — ZERO parent history.
+        let brief_node = MessageNode {
+            id: format!("sub-brief-{}", spec.run_id),
+            conversation_id: spec.conversation_id.clone(),
+            parent_id: None,
+            children_ids: Vec::new(),
+            active_child_id: None,
+            role: MessageRole::User,
+            model: None,
+            content: spec.task_brief.clone(),
+            reasoning: None,
+            reasoning_duration_ms: None,
+            muted_from_context: false,
+            token_count: 0,
+            attachments: Vec::new(),
+            token_usage: None,
+            created_at: Utc::now().to_rfc3339(),
+        };
+
+        let compiled = compile_prompt_with_segments(
+            &config,
+            Some(&role_preset),
+            None,
+            &[brief_node],
+            &[],
+            &[],
+            offloaded_refs_count,
+            context_window,
+            1.0,
+            model_spec.is_estimated,
+            spec.enable_thinking,
+            spec.enable_browser && spec.allowed_tools.iter().any(|t| t == "ego_browser_run"),
+        );
+
+        let allow_set: HashSet<&str> = spec.allowed_tools.iter().map(String::as_str).collect();
+        let base_flags = compute_active_tool_flags(
+            self.store.as_ref(),
+            self.browser.as_ref(),
+            self.ssh.as_ref(),
+            &spec.conversation_id,
+            None,
+            spec.enable_browser && allow_set.contains("ego_browser_run"),
+            offloaded_refs_count > 0 || allow_set.contains("fetch_ref"),
+            &mounted_palace_ids,
+            self.memory_store.is_some(),
+        )
+        .await;
+        let filtered_specs: Vec<_> = active_tool_specs_with_flags(base_flags)
+            .into_iter()
+            .filter(|ts| allow_set.contains(ts.name))
+            .collect();
+        let openai_tools = to_openai_tools(&filtered_specs);
+        let claude_tools = to_claude_tools(&filtered_specs);
+
+        let is_claude = should_use_native_claude_api(
+            &config.gateway_base_url,
+            Some(&model_spec),
+            &spec.model_id,
+        );
+        let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
+
+        let mut openai_messages = build_initial_openai_messages(&compiled);
+        let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
+
+        let mut loop_guard = LoopGuard::with_duration(
+            spec.max_steps.max(1),
+            DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
+            spec.max_duration,
+        );
+        let mut prepared = PreparedRun {
+            run_id: spec.run_id.clone(),
+            parent_run_id: Some(spec.parent_run_id.clone()),
+            role: Some(spec.role.clone()),
+            conversation_id: spec.conversation_id.clone(),
+            assistant_message_id: format!("sub-msg-{}", spec.run_id),
+            model_id: spec.model_id.clone(),
+            preset_id: None,
+            enable_thinking: spec.enable_thinking,
+            enable_browser: spec.enable_browser,
+            cancel_rx: spec.cancel_rx.clone(),
+        };
+        let mut reasoning_timer = ReasoningTimer::default();
+        let mut total_content = String::new();
+        let mut produced_refs: Vec<String> = Vec::new();
+        let mut tool_calls_executed: u32 = 0;
+        let mut tainted_by_untrusted = false;
+        let mut turn: u32 = 0;
+        // Sub-runs use a silent sink for streaming deltas so sub-agent chatter never
+        // corrupts the parent's streaming message bubble; approvals & space updates still forward.
+        let sub_sink = Arc::new(SubRunForwardingSink {
+            inner: Arc::clone(&sink),
+        });
+
+        loop {
+            if *spec.cancel_rx.borrow() {
+                trace.record(
+                    HarnessPhase::Cancelled,
+                    turn,
+                    0,
+                    loop_guard.step,
+                    "sub_run_cancelled",
+                    None,
+                    "Cancelled by parent run",
+                );
+                return Ok(SubRunOutcome {
+                    run_id: spec.run_id,
+                    role: spec.role,
+                    content: total_content,
+                    cancelled: true,
+                    produced_refs,
+                    tool_calls_executed,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                });
+            }
+            if let Err(dur_err) = loop_guard.check_duration() {
+                trace.record(
+                    HarnessPhase::Failed,
+                    turn,
+                    0,
+                    loop_guard.step,
+                    "sub_run_duration_limit",
+                    Some(dur_err.code()),
+                    dur_err.to_string(),
+                );
+                return Err(dur_err);
+            }
+
+            turn = turn.saturating_add(1);
+            let t_span = turn_span(&spec.run_id, turn);
+            let output = match self
+                .stream_turn_with_retry(
+                    turn,
+                    is_claude,
+                    &config,
+                    &openai_messages,
+                    &openai_tools,
+                    &claude_system,
+                    &claude_messages,
+                    &claude_tools,
+                    max_retries,
+                    &mut prepared,
+                    &mut reasoning_timer,
+                    &trace,
+                    sub_sink.as_ref(),
+                )
+                .instrument(t_span)
+                .await
+            {
+                Ok(out) => out,
+                Err((err, _, _)) => {
+                    trace.record(
+                        HarnessPhase::Failed,
+                        turn,
+                        0,
+                        loop_guard.step,
+                        "sub_run_stream_error",
+                        Some(err.code()),
+                        err.to_string(),
+                    );
+                    return Err(err);
+                }
+            };
+
+            if !output.content.is_empty() {
+                total_content.push_str(&output.content);
+            }
+            if output.cancelled || *spec.cancel_rx.borrow() {
+                trace.record(
+                    HarnessPhase::Cancelled,
+                    turn,
+                    0,
+                    loop_guard.step,
+                    "sub_run_cancelled",
+                    None,
+                    "Cancelled mid-stream",
+                );
+                return Ok(SubRunOutcome {
+                    run_id: spec.run_id,
+                    role: spec.role,
+                    content: total_content,
+                    cancelled: true,
+                    produced_refs,
+                    tool_calls_executed,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                });
+            }
+
+            if output.tool_calls.is_empty() {
+                // Section 6.7 L494: Sub-runs NEVER call finish_space on parent browser spaces!
+                trace.record(
+                    HarnessPhase::Completed,
+                    turn,
+                    0,
+                    loop_guard.step,
+                    "sub_run_done",
+                    None,
+                    format!(
+                        "role={} tool_calls={} refs={}",
+                        spec.role,
+                        tool_calls_executed,
+                        produced_refs.len()
+                    ),
+                );
+                return Ok(SubRunOutcome {
+                    run_id: spec.run_id,
+                    role: spec.role,
+                    content: total_content,
+                    cancelled: false,
+                    produced_refs,
+                    tool_calls_executed,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                });
+            }
+
+            // Record assistant tool_calls turn
+            append_assistant_tool_calls(is_claude, &output.content, &output.tool_calls, &mut openai_messages, &mut claude_messages);
+
+            // Check loop limits for each tool call before executing batch
+            let mut scheduled = Vec::with_capacity(output.tool_calls.len());
+            for tc in &output.tool_calls {
+                if let Err(loop_err) = loop_guard.record_step(&tc.name, &tc.arguments) {
+                    trace.record(
+                        HarnessPhase::Failed,
+                        turn,
+                        0,
+                        loop_guard.step,
+                        "sub_run_loop_limit",
+                        Some(loop_err.code()),
+                        loop_err.to_string(),
+                    );
+                    // Graceful wrap-up without tools so sub-run can still report partial evidence.
+                    let wrap_msg = format!(
+                        "[Sub-run limit reached: {loop_err}. Summarize your verified findings and cite exact reference IDs now without calling more tools.]"
+                    );
+                    if is_claude {
+                        claude_messages.push(json!({ "role": "user", "content": wrap_msg }));
+                    } else {
+                        openai_messages.push(json!({ "role": "user", "content": wrap_msg }));
+                    }
+                    let wrap_out = self
+                        .stream_turn_with_retry(
+                            turn.saturating_add(1),
+                            is_claude,
+                            &config,
+                            &openai_messages,
+                            &[],
+                            &claude_system,
+                            &claude_messages,
+                            &[],
+                            0,
+                            &mut prepared,
+                            &mut reasoning_timer,
+                            &trace,
+                            sub_sink.as_ref(),
+                        )
+                        .await;
+                    if let Ok(final_out) = wrap_out {
+                        if !final_out.content.is_empty() {
+                            if !total_content.is_empty() {
+                                total_content.push('\n');
+                            }
+                            total_content.push_str(&final_out.content);
+                        }
+                    }
+                    return Ok(SubRunOutcome {
+                        run_id: spec.run_id,
+                        role: spec.role,
+                        content: total_content,
+                        cancelled: false,
+                        produced_refs,
+                        tool_calls_executed,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                    });
+                }
+                let lock_key = extract_resource_lock_key(tc, &spec.conversation_id);
+                scheduled.push((lock_key, (loop_guard.step, tc.clone())));
+            }
+
+            let batch_has_untrusted = output
+                .tool_calls
+                .iter()
+                .any(|tc| is_untrusted_tool(&tc.name));
+            let effective_tainted = tainted_by_untrusted || batch_has_untrusted;
+            if batch_has_untrusted {
+                tainted_by_untrusted = true;
+            }
+
+            let runner_c = self.clone();
+            let mounted_arc = Arc::new(mounted_palace_ids.clone());
+            let kw_arc = Arc::new(keyword_only_palaces.clone());
+            let allowed_arc = Arc::new(spec.allowed_tools.clone());
+            let sub_run_id_arc = Arc::new(spec.run_id.clone());
+            let conv_id_arc = Arc::new(spec.conversation_id.clone());
+            let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
+            let cancel_rx_proto = spec.cancel_rx.clone();
+            let sink_c = Arc::clone(&sub_sink);
+
+            let batch_results = run_indexed_batch(
+                scheduled,
+                self.concurrency.current_cap(),
+                Arc::clone(&self.resource_locks),
+                move |_idx, (step, tc)| {
+                    let runner = runner_c.clone();
+                    let mounted = Arc::clone(&mounted_arc);
+                    let kw = Arc::clone(&kw_arc);
+                    let allowed = Arc::clone(&allowed_arc);
+                    let run_id = Arc::clone(&sub_run_id_arc);
+                    let conv_id = Arc::clone(&conv_id_arc);
+                    let msg_id = Arc::clone(&msg_id_arc);
+                    let mut cancel_rx = cancel_rx_proto.clone();
+                    let sink_ref = Arc::clone(&sink_c);
+                    async move {
+                        if !allowed.iter().any(|name| name == &tc.name) {
+                            return (
+                                tc.id,
+                                tc.name.clone(),
+                                step,
+                                Ok(ToolExecOutcome::Output(format!(
+                                    "Tool '{}' is not permitted for this sub-agent role.",
+                                    tc.name
+                                ))),
+                                None,
+                            );
+                        }
+                        let mut ctx = ToolExecContext {
+                            store: runner.store.as_ref(),
+                            browser: runner.browser.as_ref(),
+                            approvals: runner.approvals.as_ref(),
+                            ssh: runner.ssh.as_ref(),
+                            memory_store: runner.memory_store.as_deref(),
+                            embedder: runner.embedder.as_deref(),
+                            mounted_palace_ids: mounted.as_slice(),
+                            keyword_only_palaces: kw.as_ref(),
+                            tainted_by_untrusted: effective_tainted,
+                            run_id: &run_id,
+                            conversation_id: &conv_id,
+                            message_id: &msg_id,
+                            cancel_rx: &mut cancel_rx,
+                        };
+                        let tl_span = tool_span(&run_id, turn, step, &tc.name);
+                        let res = ctx
+                            .execute_agent_tool(&tc, sink_ref.as_ref())
+                            .instrument(tl_span)
+                            .await;
+                        let stored_ref_id = if let Ok(ToolExecOutcome::Output(ref raw)) = res {
+                            persist_sub_run_evidence_ref(
+                                runner.store.as_ref(),
+                                &conv_id,
+                                &run_id,
+                                &tc.name,
+                                raw,
+                            )
+                        } else {
+                            None
+                        };
+                        (tc.id, tc.name, step, res, stored_ref_id)
+                    }
+                },
+            )
+            .await;
+
+            let mut claude_tool_results = Vec::new();
+            for (tc_id, tc_name, step, res, stored_ref_id) in batch_results {
+                tool_calls_executed = tool_calls_executed.saturating_add(1);
+                if let Some(ref_id) = stored_ref_id {
+                    if !produced_refs.contains(&ref_id) {
+                        produced_refs.push(ref_id);
+                    }
+                }
+                let tool_text = match res {
+                    Ok(ToolExecOutcome::Cancelled(_)) => {
+                        return Ok(SubRunOutcome {
+                            run_id: spec.run_id,
+                            role: spec.role,
+                            content: total_content,
+                            cancelled: true,
+                            produced_refs,
+                            tool_calls_executed,
+                            duration_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Ok(ToolExecOutcome::HandedOff(info)) => {
+                        format!(
+                            "Browser handed off to user ({}): {}",
+                            info.reason, info.instructions
+                        )
+                    }
+                    Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
+                    Ok(ToolExecOutcome::Output(raw)) => {
+                        trace.record(
+                            HarnessPhase::ExecutingTool,
+                            turn,
+                            0,
+                            step,
+                            "sub_tool_done",
+                            None,
+                            format!("tool={tc_name}"),
+                        );
+                        raw
+                    }
+                    Err(err) => {
+                        log_app_error(&spec.run_id, &spec.conversation_id, "sub_tool_error", &err);
+                        trace.record(
+                            HarnessPhase::ExecutingTool,
+                            turn,
+                            0,
+                            step,
+                            "sub_tool_error",
+                            Some(err.code()),
+                            format!("tool={tc_name} error={}", err.detail()),
+                        );
+                        format!("Tool '{tc_name}' failed: {err}")
+                    }
+                };
+                if is_claude {
+                    claude_tool_results.push(json!({
+                        "type": "tool_result",
+                        "tool_use_id": tc_id,
+                        "content": tool_text,
+                    }));
+                } else {
+                    openai_messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": tc_id,
+                        "content": tool_text,
+                    }));
+                }
+            }
+            if is_claude {
+                claude_messages.push(json!({
+                    "role": "user",
+                    "content": claude_tool_results,
+                }));
+            }
+            // Refresh cancel receiver snapshot
+            let _has_changed = spec.cancel_rx.has_changed();
+        }
+    }
+}
+
+/// Persists a sub-run's tool output as a verifiable `OffloadedRef` (`ref_sub_...`) so
+/// evidence verification can prove every claimed finding came from stored tool output.
+fn persist_sub_run_evidence_ref(
+    store: &dyn kernel::Store,
+    conversation_id: &str,
+    sub_run_id: &str,
+    tool_name: &str,
+    raw: &str,
+) -> Option<String> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
+    let ref_id = format!("ref_sub_{short_id}");
+    let preview: String = raw.chars().take(240).collect();
+    let entry = OffloadedRef {
+        ref_id: ref_id.clone(),
+        source: format!("sub_run:{sub_run_id}:{tool_name}"),
+        preview,
+        content: raw.to_string(),
+        total_chars: raw.chars().count(),
+        created_at: Utc::now().to_rfc3339(),
+    };
+    match store.save_offloaded_ref_for_conversation(Some(conversation_id), &entry) {
+        Ok(_saved) => Some(ref_id),
+        Err(err) => {
+            tracing::warn!(
+                code = "RUN-016",
+                sub_run_id = %sub_run_id,
+                tool = %tool_name,
+                error = %err,
+                "Failed to persist sub-run tool evidence reference"
+            );
+            None
+        }
+    }
+}
+
+fn append_assistant_tool_calls(
+    is_claude: bool,
+    content: &str,
+    tool_calls: &[kernel::ToolCallRequest],
+    openai_messages: &mut Vec<Value>,
+    claude_messages: &mut Vec<Value>,
+) {
+    if is_claude {
+        let mut assistant_blocks: Vec<Value> = Vec::new();
+        if !content.is_empty() {
+            assistant_blocks.push(json!({ "type": "text", "text": content }));
+        }
+        for tc in tool_calls {
+            let input_val: Value = serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
+            assistant_blocks.push(json!({
+                "type": "tool_use",
+                "id": tc.id,
+                "name": tc.name,
+                "input": input_val,
+            }));
+        }
+        claude_messages.push(json!({ "role": "assistant", "content": assistant_blocks }));
+    } else {
+        let tc_json: Vec<Value> = tool_calls
+            .iter()
+            .map(|tc| {
+                json!({
+                    "id": tc.id,
+                    "type": "function",
+                    "function": { "name": tc.name, "arguments": tc.arguments }
+                })
+            })
+            .collect();
+        let content_val = if content.is_empty() {
+            Value::Null
+        } else {
+            Value::String(content.to_string())
+        };
+        openai_messages.push(json!({
+            "role": "assistant",
+            "content": content_val,
+            "tool_calls": tc_json,
+        }));
+    }
+}
+
+/// Forwards user-actionable events (approvals, browser space updates, remembered memories)
+/// from sub-runs to the parent sink while suppressing sub-run streaming deltas/done/phase
+/// so the parent conversation bubble remains clean.
+struct SubRunForwardingSink {
+    inner: Arc<dyn EventSink>,
+}
+
+impl EventSink for SubRunForwardingSink {
+    fn emit(&self, event: kernel::HarnessEvent) {
+        match event {
+            kernel::HarnessEvent::ApprovalRequired(_)
+            | kernel::HarnessEvent::ApprovalResolved(_)
+            | kernel::HarnessEvent::BrowserSpaceUpdated(_)
+            | kernel::HarnessEvent::SshStatusUpdated(_)
+            | kernel::HarnessEvent::MemoryRemembered(_) => self.inner.emit(event),
+            _ => {}
+        }
+    }
+}

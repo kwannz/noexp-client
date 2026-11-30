@@ -1,0 +1,228 @@
+//! Same-turn concurrent tool batch execution for `HarnessRunner` (Section 6.3).
+//!
+//! Runs independent tool calls in a single model turn concurrently up to `AdaptiveConcurrency`
+//! (default 3, auto-decremented on HTTP 429 down to 1), serializes calls targeting the same
+//! `BrowserSpace` or `SshHost` via `KeyedResourceLocks`, and ALWAYS returns results in exact
+//! model emission order (`0..tool_calls.len()`).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tracing::Instrument;
+
+use kernel::{tool_span, AppError, AppResult, EventSink, HarnessPhase, ToolCallRequest};
+
+use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
+use crate::run::delegate_port::DelegateExecutionRequest;
+use crate::run::events::{emit_phase, RunTraceRecorder};
+use crate::run::loop_guard::LoopGuard;
+use crate::run::runner::{HarnessRunner, PreparedRun};
+use crate::run::stage5_hooks::is_untrusted_tool;
+use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+
+pub(crate) struct ExecutedToolCall {
+    pub(crate) tc: ToolCallRequest,
+    pub(crate) step: u32,
+    pub(crate) elapsed_ms: u64,
+    pub(crate) outcome: AppResult<ToolExecOutcome>,
+}
+
+pub(crate) enum TurnBatchSchedule {
+    /// One of the calls in the turn exceeded `LoopGuard` at `exceeded_idx`.
+    LoopLimit {
+        err: AppError,
+        exceeded_idx: usize,
+        executed_prefix: Vec<ExecutedToolCall>,
+    },
+    /// Every call in the turn executed and results are ordered by original `0..tool_calls.len()`.
+    Executed {
+        results: Vec<ExecutedToolCall>,
+        batch_tainted: bool,
+    },
+}
+
+impl HarnessRunner {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn execute_turn_tool_batch(
+        &self,
+        turn: u32,
+        tool_calls: &[ToolCallRequest],
+        loop_guard: &mut LoopGuard,
+        prepared: &PreparedRun,
+        mounted_palace_ids: &[String],
+        keyword_only_palaces: &HashSet<String>,
+        tainted_by_untrusted: bool,
+        trace: &RunTraceRecorder<'_>,
+        sink: Arc<dyn EventSink>,
+    ) -> TurnBatchSchedule {
+        let mut scheduled: Vec<(Option<String>, (u32, ToolCallRequest))> =
+            Vec::with_capacity(tool_calls.len());
+        let mut exceeded: Option<(AppError, usize)> = None;
+
+        for (idx, tc) in tool_calls.iter().enumerate() {
+            match loop_guard.record_step(&tc.name, &tc.arguments) {
+                Ok(()) => {
+                    let step = loop_guard.step;
+                    trace.record(
+                        HarnessPhase::ExecutingTool,
+                        turn,
+                        0,
+                        step,
+                        "tool_start",
+                        None,
+                        format!("tool={}", tc.name),
+                    );
+                    let lock_key = extract_resource_lock_key(tc, &prepared.conversation_id);
+                    scheduled.push((lock_key, (step, tc.clone())));
+                }
+                Err(loop_err) => {
+                    exceeded = Some((loop_err, idx));
+                    break;
+                }
+            }
+        }
+
+        if scheduled.is_empty() {
+            if let Some((err, exceeded_idx)) = exceeded {
+                return TurnBatchSchedule::LoopLimit {
+                    err,
+                    exceeded_idx,
+                    executed_prefix: Vec::new(),
+                };
+            }
+            return TurnBatchSchedule::Executed {
+                results: Vec::new(),
+                batch_tainted: false,
+            };
+        }
+
+        let batch_has_untrusted = scheduled
+            .iter()
+            .any(|(_, (_, tc))| is_untrusted_tool(&tc.name) || tc.name == "delegate");
+        let effective_tainted = tainted_by_untrusted || batch_has_untrusted;
+
+        emit_phase(
+            sink.as_ref(),
+            prepared,
+            HarnessPhase::ExecutingTool,
+            Some(if scheduled.len() == 1 {
+                format!("Executing tool {}", scheduled[0].1 .1.name)
+            } else {
+                format!("Executing {} tools", scheduled.len())
+            }),
+        );
+
+        let runner_c = self.clone();
+        let mounted_arc = Arc::new(mounted_palace_ids.to_vec());
+        let kw_arc = Arc::new(keyword_only_palaces.clone());
+        let run_id_arc = Arc::new(prepared.run_id.clone());
+        let conv_id_arc = Arc::new(prepared.conversation_id.clone());
+        let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
+        let model_id_arc = Arc::new(prepared.model_id.clone());
+        let enable_thinking = prepared.enable_thinking;
+        let enable_browser = prepared.enable_browser;
+        let cancel_rx_proto = prepared.cancel_rx.clone();
+        let remaining_steps = loop_guard.remaining_steps();
+        let remaining_duration: Duration = loop_guard.remaining_duration();
+        let sink_c = Arc::clone(&sink);
+
+        let results = run_indexed_batch(
+            scheduled,
+            self.concurrency.current_cap(),
+            Arc::clone(&self.resource_locks),
+            move |_idx, (step, tc)| {
+                let runner = runner_c.clone();
+                let mounted = Arc::clone(&mounted_arc);
+                let kw = Arc::clone(&kw_arc);
+                let run_id = Arc::clone(&run_id_arc);
+                let conv_id = Arc::clone(&conv_id_arc);
+                let msg_id = Arc::clone(&msg_id_arc);
+                let model_id = Arc::clone(&model_id_arc);
+                let mut cancel_rx = cancel_rx_proto.clone();
+                let sink_ref = Arc::clone(&sink_c);
+                async move {
+                    let tl_span = tool_span(&run_id, turn, step, &tc.name);
+                    let started = Instant::now();
+                    let outcome = if tc.name == "delegate" {
+                        if *cancel_rx.borrow() {
+                            Ok(ToolExecOutcome::Cancelled(None))
+                        } else if let Some(ref exec) = runner.delegate_executor {
+                            let req = DelegateExecutionRequest {
+                                parent_run_id: (*run_id).clone(),
+                                conversation_id: (*conv_id).clone(),
+                                message_id: (*msg_id).clone(),
+                                model_id: (*model_id).clone(),
+                                enable_thinking,
+                                enable_browser,
+                                raw_arguments: tc.arguments.clone(),
+                                parent_remaining_steps: remaining_steps,
+                                parent_remaining_duration: remaining_duration,
+                                cancel_rx: cancel_rx.clone(),
+                            };
+                            match exec.execute_delegate(req, sink_ref).instrument(tl_span.clone()).await {
+                                Ok(json_out) => Ok(ToolExecOutcome::Output(json_out)),
+                                Err(AppError::Cancelled(msg)) => {
+                                    Ok(ToolExecOutcome::Cancelled(Some(msg)))
+                                }
+                                Err(err) => Err(err),
+                            }
+                        } else {
+                            Err(AppError::InvalidInput(
+                                "delegate executor is not configured for this runner".to_string(),
+                            ))
+                        }
+                    } else {
+                        let mut tool_ctx = ToolExecContext {
+                            store: runner.store.as_ref(),
+                            browser: runner.browser.as_ref(),
+                            approvals: runner.approvals.as_ref(),
+                            ssh: runner.ssh.as_ref(),
+                            memory_store: runner.memory_store.as_deref(),
+                            embedder: runner.embedder.as_deref(),
+                            mounted_palace_ids: mounted.as_slice(),
+                            keyword_only_palaces: kw.as_ref(),
+                            tainted_by_untrusted: effective_tainted,
+                            run_id: &run_id,
+                            conversation_id: &conv_id,
+                            message_id: &msg_id,
+                            cancel_rx: &mut cancel_rx,
+                        };
+                        let raw_res = tool_ctx
+                            .execute_agent_tool(&tc, sink_ref.as_ref())
+                            .instrument(tl_span.clone())
+                            .await;
+                        match raw_res {
+                            Ok(ToolExecOutcome::Output(raw)) => tool_ctx
+                                .maybe_offload_tool_output(&tc.name, raw)
+                                .map(ToolExecOutcome::Output),
+                            other => other,
+                        }
+                    };
+                    let elapsed_ms = started.elapsed().as_millis() as u64;
+                    tl_span.record("duration_ms", elapsed_ms);
+                    ExecutedToolCall {
+                        tc,
+                        step,
+                        elapsed_ms,
+                        outcome,
+                    }
+                }
+            },
+        )
+        .await;
+
+        if let Some((err, exceeded_idx)) = exceeded {
+            TurnBatchSchedule::LoopLimit {
+                err,
+                exceeded_idx,
+                executed_prefix: results,
+            }
+        } else {
+            TurnBatchSchedule::Executed {
+                results,
+                batch_tainted: batch_has_untrusted,
+            }
+        }
+    }
+}

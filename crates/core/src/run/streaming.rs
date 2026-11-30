@@ -9,6 +9,7 @@ use kernel::{
     ModelStreamRequest, StreamAttemptOutput,
 };
 
+use crate::run::concurrency::is_rate_limit_error;
 use crate::run::events::{
     emit_attempt_reset, emit_delta_pair, emit_error, emit_phase, log_app_error, ReasoningTimer,
     RunTraceRecorder,
@@ -160,6 +161,22 @@ impl HarnessRunner {
                 Err(attempt_err) => {
                     let err_code = attempt_err.error.code().to_string();
                     span.record("error_code", err_code.as_str());
+                    if is_rate_limit_error(&attempt_err.error.to_string()) {
+                        let (prev_cap, next_cap) = self.concurrency.on_rate_limit();
+                        if next_cap < prev_cap {
+                            trace.record(
+                                HarnessPhase::SelfHealing,
+                                turn,
+                                attempt,
+                                0,
+                                "concurrency_throttled",
+                                Some(&err_code),
+                                format!(
+                                    "Rate limit detected; reduced tool concurrency cap from {prev_cap} to {next_cap}"
+                                ),
+                            );
+                        }
+                    }
                     log_app_error(
                         &prepared.run_id,
                         &prepared.conversation_id,

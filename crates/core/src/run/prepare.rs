@@ -101,6 +101,8 @@ impl HarnessRunner {
         };
         let prepared = PreparedRun {
             run_id,
+            parent_run_id: None,
+            role: None,
             conversation_id: req.conversation_id.clone(),
             assistant_message_id: assistant_node.id,
             model_id: resolved_model,
@@ -172,6 +174,8 @@ impl HarnessRunner {
         };
         let prepared = PreparedRun {
             run_id,
+            parent_run_id: None,
+            role: None,
             conversation_id: req.conversation_id.clone(),
             assistant_message_id: sibling.id,
             model_id: model_clean.to_string(),

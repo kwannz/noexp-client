@@ -243,16 +243,30 @@ pub(crate) fn log_app_error(run_id: &str, conversation_id: &str, event: &str, er
 pub(crate) struct RunTraceRecorder<'a> {
     store: &'a dyn Store,
     run_id: String,
+    parent_run_id: Option<String>,
     conversation_id: String,
+    role: String,
     seq: AtomicU64,
 }
 
 impl<'a> RunTraceRecorder<'a> {
     pub(crate) fn new(store: &'a dyn Store, run_id: &str, conversation_id: &str) -> Self {
+        Self::with_parent_and_role(store, run_id, None, conversation_id, "assistant")
+    }
+
+    pub(crate) fn with_parent_and_role(
+        store: &'a dyn Store,
+        run_id: &str,
+        parent_run_id: Option<&str>,
+        conversation_id: &str,
+        role: &str,
+    ) -> Self {
         Self {
             store,
             run_id: run_id.to_string(),
+            parent_run_id: parent_run_id.map(ToString::to_string),
             conversation_id: conversation_id.to_string(),
+            role: role.to_string(),
             seq: AtomicU64::new(0),
         }
     }
@@ -271,7 +285,7 @@ impl<'a> RunTraceRecorder<'a> {
         let next_seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let record = RunTraceEvent {
             run_id: self.run_id.clone(),
-            parent_run_id: None,
+            parent_run_id: self.parent_run_id.clone(),
             conversation_id: self.conversation_id.clone(),
             seq: next_seq,
             ts: Utc::now().to_rfc3339(),
@@ -279,7 +293,7 @@ impl<'a> RunTraceRecorder<'a> {
             turn,
             attempt,
             step,
-            role: Some("assistant".to_string()),
+            role: Some(self.role.clone()),
             event: event.to_string(),
             error_code: error_code.map(ToString::to_string),
             summary: summary.into(),

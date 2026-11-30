@@ -101,15 +101,17 @@ impl AppContext {
             palaces_dir,
             secrets_dir,
         )?);
-        let runner = HarnessRunner::new(
-            Arc::clone(&model_client),
-            Arc::clone(&store),
-            Arc::clone(&browser),
-            Arc::clone(&approval_gate),
-            Arc::clone(&ssh),
-        )
-        .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
-        .with_embedder(memory.embedder_arc());
+        let runner = core::orchestrate::wire_orchestrator(
+            HarnessRunner::new(
+                Arc::clone(&model_client),
+                Arc::clone(&store),
+                Arc::clone(&browser),
+                Arc::clone(&approval_gate),
+                Arc::clone(&ssh),
+            )
+            .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
+            .with_embedder(memory.embedder_arc()),
+        );
         let (events_tx, _) = broadcast::channel(512);
         Ok(Self {
             store,

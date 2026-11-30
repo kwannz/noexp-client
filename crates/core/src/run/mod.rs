@@ -1,3 +1,5 @@
+pub mod concurrency;
+pub mod delegate_port;
 pub mod events;
 pub mod finalize;
 pub mod limits;
@@ -7,7 +9,14 @@ pub mod protocol_helpers;
 pub mod runner;
 pub mod stage5_hooks;
 pub mod streaming;
+pub mod sub_run;
+pub mod tool_batch;
 
+pub use concurrency::{
+    extract_resource_lock_key, is_rate_limit_error, run_indexed_batch, AdaptiveConcurrency,
+    KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
+};
+pub use delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 pub use limits::{
     compute_retry_backoff, extract_retry_after_duration, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
     DEFAULT_LOOP_MAX_STEPS, DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RETRY_MAX_BACKOFF,
@@ -15,6 +24,7 @@ pub use limits::{
 };
 pub use loop_guard::LoopGuard;
 pub use runner::{HarnessRunner, PreparedRun, RunOutcome};
+pub use sub_run::{SubRunOutcome, SubRunSpec};
 
 #[cfg(test)]
 mod tests_compactor;

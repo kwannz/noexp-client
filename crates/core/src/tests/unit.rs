@@ -195,6 +195,8 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
     let _keep_tx = cancel_tx;
     let mut prepared = PreparedRun {
         run_id: "run-s03".to_string(),
+        parent_run_id: None,
+        role: None,
         conversation_id: conv.id,
         assistant_message_id: "msg-s03".to_string(),
         model_id: "gpt-4.1".to_string(),

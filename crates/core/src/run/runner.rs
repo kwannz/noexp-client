@@ -7,15 +7,17 @@ use tokio::sync::watch;
 use tracing::Instrument;
 
 use kernel::{
-    run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
-    BrowserDriver, Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore,
-    ModelClient, Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
+    run_span, should_use_native_claude_api, turn_span, AppError, AppResult, BrowserDriver,
+    Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore, ModelClient, Store,
+    TokenUsage, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::context::maybe_compact_context;
 use crate::guard::ApprovalGate;
 use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
+use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
+use crate::run::delegate_port::DelegateExecutor;
 use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
     ReasoningTimer, RunIdentity, RunTraceRecorder, TerminalTrackingSink,
@@ -30,17 +32,20 @@ use crate::run::protocol_helpers::{
     build_initial_claude_messages, build_initial_openai_messages, slice_history_before_assistant,
 };
 use crate::run::stage5_hooks::{
-    compute_active_tool_flags, finish_conversation_browser_spaces_on_normal_end, is_untrusted_tool,
+    compute_active_tool_flags, finish_conversation_browser_spaces_on_normal_end,
     load_mounted_palace_context, maybe_auto_distill_level4_after_compaction,
     recall_l5_memories_for_turn, resume_handed_off_browser_if_needed,
 };
-use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::run::tool_batch::TurnBatchSchedule;
+use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::spec::{active_tool_specs_with_flags, to_claude_tools, to_openai_tools};
 use crate::tools::SshManager;
 
 #[derive(Debug, Clone)]
 pub struct PreparedRun {
     pub run_id: String,
+    pub parent_run_id: Option<String>,
+    pub role: Option<String>,
     pub conversation_id: String,
     pub assistant_message_id: String,
     pub model_id: String,
@@ -48,6 +53,14 @@ pub struct PreparedRun {
     pub enable_thinking: bool,
     pub enable_browser: bool,
     pub(crate) cancel_rx: watch::Receiver<bool>,
+}
+
+impl PreparedRun {
+    /// Returns true for top-level user runs (`parent_run_id.is_none()`).
+    /// Sub-runs MUST NOT call `finish_space` on parent conversation browser spaces (Section 6.7 L494).
+    pub fn is_root_run(&self) -> bool {
+        self.parent_run_id.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +98,9 @@ pub struct HarnessRunner {
     pub(crate) ssh: Arc<SshManager>,
     pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
+    pub(crate) concurrency: Arc<AdaptiveConcurrency>,
+    pub(crate) resource_locks: Arc<KeyedResourceLocks>,
+    pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) retry_base_backoff: Duration,
     pub(crate) max_run_duration: Duration,
@@ -106,6 +122,9 @@ impl HarnessRunner {
             ssh,
             memory_store: None,
             embedder: None,
+            concurrency: Arc::new(AdaptiveConcurrency::default()),
+            resource_locks: Arc::new(KeyedResourceLocks::new()),
+            delegate_executor: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
             max_run_duration: DEFAULT_RUN_MAX_DURATION,
@@ -120,6 +139,20 @@ impl HarnessRunner {
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
         self.embedder = Some(embedder);
         self
+    }
+
+    pub fn with_tool_concurrency(mut self, initial_cap: usize) -> Self {
+        self.concurrency = Arc::new(AdaptiveConcurrency::new(initial_cap));
+        self
+    }
+
+    pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self {
+        self.delegate_executor = Some(executor);
+        self
+    }
+
+    pub fn current_tool_concurrency(&self) -> usize {
+        self.concurrency.current_cap()
     }
 
     pub fn with_retry_base_backoff(mut self, base: Duration) -> Self {
@@ -574,13 +607,15 @@ impl HarnessRunner {
             }
 
             if output.tool_calls.is_empty() {
-                finish_conversation_browser_spaces_on_normal_end(
-                    self.store.as_ref(),
-                    self.browser.as_ref(),
-                    &prepared.conversation_id,
-                    &trace,
-                )
-                .await;
+                if prepared.is_root_run() {
+                    finish_conversation_browser_spaces_on_normal_end(
+                        self.store.as_ref(),
+                        self.browser.as_ref(),
+                        &prepared.conversation_id,
+                        &trace,
+                    )
+                    .await;
+                }
                 let dur = reasoning_timer.finish();
                 return self.finalize_completed(
                     &prepared,
@@ -648,90 +683,56 @@ impl HarnessRunner {
             }
 
             let mut claude_tool_results: Vec<Value> = Vec::new();
-
-            for (tc_idx, tc) in output.tool_calls.iter().enumerate() {
-                if *prepared.cancel_rx.borrow() {
-                    let dur = reasoning_timer.finish();
-                    return self.finalize_cancelled(
-                        &prepared,
-                        &total_content,
-                        &total_reasoning,
-                        dur,
-                        None,
-                        &trace,
-                        sink.as_ref(),
-                    );
-                }
-
-                if let Err(loop_err) = loop_guard.record_step(&tc.name, &tc.arguments) {
-                    return self
-                        .run_loop_limit_wrap_up(
-                            loop_err,
-                            turn,
-                            loop_guard.step,
-                            is_claude,
-                            &config,
-                            &compiled,
-                            &model_spec,
-                            &mut openai_messages,
-                            &claude_system,
-                            &mut claude_messages,
-                            &mut claude_tool_results,
-                            &output.tool_calls[tc_idx..],
-                            total_content,
-                            total_reasoning,
-                            total_reported_usage,
-                            &mut prepared,
-                            &mut reasoning_timer,
-                            &partial_buf,
-                            &trace,
-                            sink.as_ref(),
-                        )
-                        .await;
-                }
-
-                let step = loop_guard.step;
-                trace.record(
-                    HarnessPhase::ExecutingTool,
-                    turn,
-                    0,
-                    step,
-                    "tool_start",
-                    None,
-                    format!("tool={}", tc.name),
-                );
-                emit_phase(
-                    sink.as_ref(),
+            if *prepared.cancel_rx.borrow() {
+                let dur = reasoning_timer.finish();
+                return self.finalize_cancelled(
                     &prepared,
-                    HarnessPhase::ExecutingTool,
-                    Some(format!("Executing tool {}", tc.name)),
+                    &total_content,
+                    &total_reasoning,
+                    dur,
+                    None,
+                    &trace,
+                    sink.as_ref(),
                 );
+            }
 
-                let mut tool_ctx = ToolExecContext {
-                    store: self.store.as_ref(),
-                    browser: self.browser.as_ref(),
-                    approvals: self.approvals.as_ref(),
-                    ssh: self.ssh.as_ref(),
-                    memory_store: self.memory_store.as_deref(),
-                    embedder: self.embedder.as_deref(),
-                    mounted_palace_ids: &mounted_palace_ids,
-                    keyword_only_palaces: &keyword_only_palaces,
+            let batch = self
+                .execute_turn_tool_batch(
+                    turn,
+                    &output.tool_calls,
+                    &mut loop_guard,
+                    &prepared,
+                    &mounted_palace_ids,
+                    &keyword_only_palaces,
                     tainted_by_untrusted,
-                    run_id: &prepared.run_id,
-                    conversation_id: &prepared.conversation_id,
-                    message_id: &prepared.assistant_message_id,
-                    cancel_rx: &mut prepared.cancel_rx,
-                };
-                let tl_span = tool_span(&prepared.run_id, turn, step, &tc.name);
-                let tool_started = Instant::now();
-                let exec_res = tool_ctx
-                    .execute_agent_tool(tc, sink.as_ref())
-                    .instrument(tl_span.clone())
-                    .await;
-                let tool_elapsed_ms = tool_started.elapsed().as_millis() as u64;
-                tl_span.record("duration_ms", tool_elapsed_ms);
+                    &trace,
+                    Arc::clone(&sink),
+                )
+                .await;
 
-                let tool_text = match exec_res {
+            let (executed_calls, loop_limit_tail) = match batch {
+                TurnBatchSchedule::Executed {
+                    results,
+                    batch_tainted,
+                } => {
+                    if batch_tainted {
+                        tainted_by_untrusted = true;
+                    }
+                    (results, None)
+                }
+                TurnBatchSchedule::LoopLimit {
+                    err,
+                    exceeded_idx,
+                    executed_prefix,
+                } => (executed_prefix, Some((err, exceeded_idx))),
+            };
+
+            let mut need_tool_refresh = false;
+            for executed in executed_calls {
+                let tc = executed.tc;
+                let step = executed.step;
+                let tool_elapsed_ms = executed.elapsed_ms;
+                let tool_text = match executed.outcome {
                     Ok(ToolExecOutcome::Cancelled(cancel_detail)) => {
                         let dur = reasoning_timer.finish();
                         return self.finalize_cancelled(
@@ -787,27 +788,10 @@ impl HarnessRunner {
                             None,
                             format!("capability={capability:?} granted=true reason={reason}"),
                         );
-                        let refreshed = compute_active_tool_flags(
-                            self.store.as_ref(),
-                            self.browser.as_ref(),
-                            self.ssh.as_ref(),
-                            &prepared.conversation_id,
-                            preset.as_ref(),
-                            prepared.enable_browser,
-                            has_offloaded_refs,
-                            &mounted_palace_ids,
-                            self.memory_store.is_some(),
-                        )
-                        .await;
-                        let specs = active_tool_specs_with_flags(refreshed);
-                        openai_tools = to_openai_tools(&specs);
-                        claude_tools = to_claude_tools(&specs);
+                        need_tool_refresh = true;
                         payload
                     }
                     Ok(ToolExecOutcome::Output(raw)) => {
-                        if is_untrusted_tool(&tc.name) {
-                            tainted_by_untrusted = true;
-                        }
                         trace.record(
                             HarnessPhase::ExecutingTool,
                             turn,
@@ -817,10 +801,9 @@ impl HarnessRunner {
                             None,
                             format!("tool={} duration_ms={tool_elapsed_ms}", tc.name),
                         );
-                        tool_ctx.maybe_offload_tool_output(&tc.name, raw)?
+                        raw
                     }
                     Err(err @ AppError::ApprovalRejected(_)) => {
-                        tl_span.record("error_code", err.code());
                         self.persist_partial_output(
                             &prepared.run_id,
                             &prepared.assistant_message_id,
@@ -847,7 +830,6 @@ impl HarnessRunner {
                         return Err(err);
                     }
                     Err(err) => {
-                        tl_span.record("error_code", err.code());
                         trace.record(
                             HarnessPhase::ExecutingTool,
                             turn,
@@ -880,6 +862,51 @@ impl HarnessRunner {
                         "content": tool_text,
                     }));
                 }
+            }
+
+            if let Some((loop_err, exceeded_idx)) = loop_limit_tail {
+                return self
+                    .run_loop_limit_wrap_up(
+                        loop_err,
+                        turn,
+                        loop_guard.step,
+                        is_claude,
+                        &config,
+                        &compiled,
+                        &model_spec,
+                        &mut openai_messages,
+                        &claude_system,
+                        &mut claude_messages,
+                        &mut claude_tool_results,
+                        &output.tool_calls[exceeded_idx..],
+                        total_content,
+                        total_reasoning,
+                        total_reported_usage,
+                        &mut prepared,
+                        &mut reasoning_timer,
+                        &partial_buf,
+                        &trace,
+                        sink.as_ref(),
+                    )
+                    .await;
+            }
+
+            if need_tool_refresh {
+                let refreshed = compute_active_tool_flags(
+                    self.store.as_ref(),
+                    self.browser.as_ref(),
+                    self.ssh.as_ref(),
+                    &prepared.conversation_id,
+                    preset.as_ref(),
+                    prepared.enable_browser,
+                    has_offloaded_refs,
+                    &mounted_palace_ids,
+                    self.memory_store.is_some(),
+                )
+                .await;
+                let specs = active_tool_specs_with_flags(refreshed);
+                openai_tools = to_openai_tools(&specs);
+                claude_tools = to_claude_tools(&specs);
             }
 
             if is_claude {

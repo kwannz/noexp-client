@@ -59,6 +59,14 @@ impl LoopGuard {
         Ok(())
     }
 
+    pub fn remaining_steps(&self) -> u32 {
+        self.max_steps.saturating_sub(self.step).max(1)
+    }
+
+    pub fn remaining_duration(&self) -> Duration {
+        self.max_duration.saturating_sub(self.started_at.elapsed())
+    }
+
     pub fn record_step(&mut self, tool_name: &str, raw_args: &str) -> AppResult<()> {
         self.check_duration()?;
         self.step = self.step.saturating_add(1);
