@@ -14,6 +14,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { useI18n } from "@/core/i18n";
 import { getPreviewSandboxUrl } from "@/core/transport";
 import type { ResolvedTheme } from "@/core/theme";
 import { buildArtifactSrcDoc } from "@/core/markdown";
@@ -64,6 +65,7 @@ export function LiveStudioPane({
   onAskFixError,
   onErrorCountChange,
 }: LiveStudioPaneProps) {
+  const { t } = useI18n();
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
   const [viewportPreset, setViewportPreset] = useState<ViewportPreset>("full");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -243,7 +245,7 @@ export function LiveStudioPane({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${safeName || "prism-artifact"}.html`;
+    a.download = `${safeName || "noexp-artifact"}.html`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -269,11 +271,11 @@ export function LiveStudioPane({
       <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-canvas/60 shrink-0">
         <div className="min-w-0 flex items-center gap-2 flex-1">
           <Badge variant="warm" className="uppercase font-mono text-[10px] shrink-0">
-            {artifact?.language ?? "NONE"}
+            {artifact?.language ?? t("common.none")}
           </Badge>
           {artifacts.length > 1 && onSelectArtifact ? (
             <select
-              aria-label="Select artifact version"
+              aria-label={t("studio.selectVersionAria")}
               value={artifact?.id ?? ""}
               onChange={(e) => {
                 const next = artifacts.find((a) => a.id === e.target.value);
@@ -289,7 +291,7 @@ export function LiveStudioPane({
             </select>
           ) : (
             <span className="text-[12px] font-medium text-ink-primary truncate">
-              {artifact?.title ?? "No artifact selected"}
+              {artifact?.title ?? t("studio.noArtifact")}
             </span>
           )}
         </div>
@@ -303,12 +305,12 @@ export function LiveStudioPane({
               options={[
                 {
                   value: "preview",
-                  label: "Stage",
+                  label: t("studio.stage"),
                   icon: <Eye className="h-3 w-3" />,
                 },
                 {
                   value: "code",
-                  label: "Code",
+                  label: t("common.code"),
                   icon: <Code2 className="h-3 w-3" />,
                 },
               ]}
@@ -318,9 +320,9 @@ export function LiveStudioPane({
               <div className="hidden sm:inline-flex items-center rounded-lg bg-surface border border-hairline p-0.5">
                 {(
                   [
-                    { id: "full", icon: Monitor, tip: "Full canvas" },
-                    { id: "tablet", icon: Tablet, tip: "Tablet (768px)" },
-                    { id: "mobile", icon: Smartphone, tip: "Mobile (390px)" },
+                    { id: "full", icon: Monitor, tip: t("studio.viewportFull") },
+                    { id: "tablet", icon: Tablet, tip: t("studio.viewportTablet") },
+                    { id: "mobile", icon: Smartphone, tip: t("studio.viewportMobile") },
                   ] as const
                 ).map((vp) => {
                   const Icon = vp.icon;
@@ -345,32 +347,32 @@ export function LiveStudioPane({
               </div>
             )}
 
-            <Tooltip label="Reload stage" align="end">
+            <Tooltip label={t("studio.reloadStage")} align="end">
               <Button
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                aria-label="Reload preview"
+                aria-label={t("studio.reloadAria")}
               >
                 <RefreshCw className="h-3 w-3" />
               </Button>
             </Tooltip>
 
-            <Tooltip label="Download HTML" align="end">
+            <Tooltip label={t("studio.downloadHtml")} align="end">
               <Button
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6"
                 onClick={handleDownloadArtifact}
-                aria-label="Download HTML"
+                aria-label={t("studio.downloadHtml")}
               >
                 <Download className="h-3 w-3" />
               </Button>
             </Tooltip>
 
             <Tooltip
-              label={copiedHtml ? "Copied" : "Copy standalone HTML"}
+              label={copiedHtml ? t("common.copied") : t("studio.copyHtml")}
               align="end"
             >
               <Button
@@ -378,7 +380,7 @@ export function LiveStudioPane({
                 size="icon"
                 className="h-6 w-6"
                 onClick={() => void handleCopyArtifactDoc()}
-                aria-label="Copy standalone HTML"
+                aria-label={t("studio.copyHtml")}
               >
                 {copiedHtml ? (
                   <Check
@@ -402,12 +404,10 @@ export function LiveStudioPane({
               <Sparkles className="h-5 w-5 text-accent-warm" />
             </div>
             <div className="text-[13.5px] font-semibold text-ink-primary">
-              Interactive Live Studio
+              {t("studio.emptyTitle")}
             </div>
             <p className="text-[12px] text-ink-muted max-w-[290px] leading-relaxed">
-              Any HTML, Three.js/WebGL 3D scene, SVG, or React component
-              generated in chat renders live right here — persisting across
-              theme switches and browser Spaces.
+              {t("studio.emptyDescription")}
             </p>
           </div>
         ) : (
@@ -467,11 +467,26 @@ export function LiveStudioPane({
                 )}
               />
               <span>
-                Console (
-                {errorCount > 0
-                  ? `${errorCount} ${errorCount === 1 ? "error" : "errors"}${consoleLogs.length > errorCount ? ` · ${consoleLogs.length - errorCount} warn` : ""}`
-                  : `${consoleLogs.length} ${consoleLogs.length === 1 ? "warn" : "warns"}`}
-                )
+                {t("studio.console", {
+                  summary:
+                    errorCount > 0
+                      ? `${t(errorCount === 1 ? "studio.errorOne" : "studio.errorOther", { count: errorCount })}${
+                          consoleLogs.length > errorCount
+                            ? ` · ${t(
+                                consoleLogs.length - errorCount === 1
+                                  ? "studio.warnOne"
+                                  : "studio.warnOther",
+                                { count: consoleLogs.length - errorCount },
+                              )}`
+                            : ""
+                        }`
+                      : t(
+                          consoleLogs.length === 1
+                            ? "studio.warnOne"
+                            : "studio.warnOther",
+                          { count: consoleLogs.length },
+                        ),
+                })}
               </span>
             </button>
             <div className="flex items-center gap-1.5">
@@ -490,7 +505,7 @@ export function LiveStudioPane({
                   className="border-accent-rose/40 text-accent-rose hover:bg-[var(--accent-rose-soft)]"
                 >
                   <Wrench className="h-3 w-3" />
-                  Fix with AI
+                  {t("studio.fixWithAi")}
                 </Button>
               )}
               <button
@@ -498,7 +513,7 @@ export function LiveStudioPane({
                 onClick={() => setConsoleLogs([])}
                 className="text-ink-muted hover:text-ink-primary px-1"
               >
-                Clear
+                {t("common.clear")}
               </button>
             </div>
           </div>

@@ -7,6 +7,7 @@ import type {
   BrowserSpaceState,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { useI18n } from "@/core/i18n";
 import type { ResolvedTheme } from "@/core/theme";
 import { cn } from "@/ui/utils";
 import { Button, SegmentedControl, Tooltip } from "@/ui/primitives";
@@ -78,6 +79,7 @@ export function SplitWorkspace({
   pendingApprovals,
   onResolveApproval,
 }: SplitWorkspaceProps) {
+  const { t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
   const [errorCount, setErrorCount] = useState(0);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -108,12 +110,12 @@ export function SplitWorkspace({
           options={[
             {
               value: "browser",
-              label: `ego lite (${spaces.length})`,
+              label: t("browser.tabLabel", { count: spaces.length }),
               icon: <Globe className="h-3.5 w-3.5 text-accent-cool" />,
             },
             {
               value: "preview",
-              label: "Live Studio",
+              label: t("studio.title"),
               icon: <Sparkles className="h-3.5 w-3.5 text-accent-warm" />,
               dotColor:
                 errorCount > 0
@@ -128,14 +130,20 @@ export function SplitWorkspace({
         <div className="flex items-center gap-1">
           {!isOverlay && (
             <Tooltip
-              label={isMaximized ? "Restore split width" : "Expand Live Studio"}
+              label={
+                isMaximized ? t("split.restoreWidth") : t("split.expandStudio")
+              }
               align="end"
             >
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => setIsMaximized((m) => !m)}
-                aria-label={isMaximized ? "Restore width" : "Maximize workspace"}
+                aria-label={
+                  isMaximized
+                    ? t("split.restoreWidthAria")
+                    : t("split.maximizeAria")
+                }
               >
                 {isMaximized ? (
                   <Minimize2 className="h-3.5 w-3.5" />
@@ -152,7 +160,7 @@ export function SplitWorkspace({
               setIsMaximized(false);
               onClose();
             }}
-            aria-label="Close right workspace"
+            aria-label={t("split.closeAria")}
           >
             <X className="h-4 w-4" />
           </Button>

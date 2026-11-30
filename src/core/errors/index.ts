@@ -132,8 +132,9 @@ export function isUserApprovalDecline(err: unknown): boolean {
   const lower = `${parsed.message} ${parsed.detail}`.toLowerCase();
   return (
     lower.includes("approval rejected") ||
+    lower.includes("approvalrejected") ||
     lower.includes("rejected by user") ||
-    lower.includes("approval request") && lower.includes("rejected")
+    (lower.includes("approval request") && lower.includes("rejected"))
   );
 }
 

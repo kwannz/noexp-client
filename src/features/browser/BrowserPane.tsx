@@ -15,6 +15,7 @@ import type {
   BrowserExecResult,
   BrowserSpaceState,
 } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import {
@@ -69,6 +70,7 @@ export function BrowserPane({
   onRunBrowserActions,
   lastExecResult,
 }: BrowserPaneProps) {
+  const { t } = useI18n();
   const activeSpace = useMemo(
     () => spaces.find((s) => s.spaceId === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],
@@ -157,7 +159,9 @@ export function BrowserPane({
                       : "bg-accent-emerald",
                 )}
               />
-              <span className="font-mono tabular-nums">Space #{idx + 1}</span>
+              <span className="font-mono tabular-nums">
+                {t("browser.spaceNumber", { index: idx + 1 })}
+              </span>
               {spaces.length > 1 && (
                 <button
                   type="button"
@@ -178,12 +182,19 @@ export function BrowserPane({
                   )}
                   title={
                     confirmingClose
-                      ? "Click again to close busy Space"
-                      : "Close Space"
+                      ? t("browser.confirmCloseSpaceTitle")
+                      : t("browser.closeSpaceTitle")
+                  }
+                  aria-label={
+                    confirmingClose
+                      ? t("browser.confirmCloseSpaceTitle")
+                      : t("browser.closeSpaceTitle")
                   }
                 >
                   {confirmingClose ? (
-                    <span className="text-[10px]">Close?</span>
+                    <span className="text-[10px]">
+                      {t("browser.closeConfirm")}
+                    </span>
                   ) : (
                     <X className="h-3 w-3" />
                   )}
@@ -200,7 +211,7 @@ export function BrowserPane({
           className="shrink-0 h-7 px-2 text-ink-secondary"
         >
           <Plus className="h-3 w-3" />
-          New Space
+          {t("browser.newSpace")}
         </Button>
       </div>
 
@@ -222,8 +233,8 @@ export function BrowserPane({
             size="icon"
             className="h-8 w-8 shrink-0"
             onClick={() => setShowBrowserOptions((s) => !s)}
-            title="Browser options"
-            aria-label="Toggle browser options"
+            title={t("browser.optionsTitle")}
+            aria-label={t("browser.optionsAria")}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </Button>
@@ -239,7 +250,7 @@ export function BrowserPane({
             ) : (
               <Play className="h-3 w-3 fill-current" />
             )}
-            Run
+            {t("common.run")}
           </Button>
         </div>
 
@@ -248,16 +259,18 @@ export function BrowserPane({
             <input
               value={selectorInput}
               onChange={(e) => setSelectorInput(e.target.value)}
-              placeholder="Optional CSS selector to click…"
+              placeholder={t("browser.selectorPlaceholder")}
               className="flex-1 h-7 px-2.5 rounded-md bg-canvas border border-hairline font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong"
             />
             <div className="flex items-center gap-1.5 shrink-0">
               <Switch
                 checked={cleanupAfterRead}
                 onCheckedChange={setCleanupAfterRead}
-                label="Auto-clear snapshot after reading"
+                label={t("browser.autoClearAria")}
               />
-              <span className="text-ink-secondary">Auto-clear</span>
+              <span className="text-ink-secondary">
+                {t("browser.autoClear")}
+              </span>
             </div>
           </div>
         )}
@@ -281,12 +294,12 @@ export function BrowserPane({
                       options={[
                         {
                           value: "screenshot",
-                          label: "Live",
+                          label: t("browser.viewLive"),
                           icon: <Camera className="h-2.5 w-2.5" />,
                         },
                         {
                           value: "snapshot",
-                          label: "DOM",
+                          label: t("browser.viewDom"),
                           icon: <FileText className="h-2.5 w-2.5" />,
                         },
                       ]}
@@ -302,7 +315,11 @@ export function BrowserPane({
                     }
                     className="uppercase text-[9.5px]"
                   >
-                    {activeSpace.status.replace("_", " ")}
+                    {activeSpace.status === "awaiting_approval"
+                      ? t("browser.status.awaiting_approval")
+                      : activeSpace.status === "busy"
+                        ? t("browser.status.busy")
+                        : t("browser.status.idle")}
                   </Badge>
                 </div>
               </div>
@@ -315,7 +332,7 @@ export function BrowserPane({
                         ? liveScreenshot
                         : `data:image/png;base64,${liveScreenshot}`
                     }
-                    alt={activeSpace.title || "ego lite live viewport"}
+                    alt={activeSpace.title || t("browser.viewportAlt")}
                     className="w-full max-h-[320px] object-contain"
                   />
                 </div>
@@ -324,7 +341,7 @@ export function BrowserPane({
                   {activeExec
                     ? activeExec.semanticSnapshot
                     : activeSpace.lastSnapshotSummary ||
-                      "Enter a URL above and click Run to capture a live page snapshot."}
+                      t("browser.emptySnapshot")}
                 </div>
               )}
             </div>
@@ -334,11 +351,11 @@ export function BrowserPane({
                 <div className="flex items-center justify-between text-[11px] text-ink-secondary">
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <Terminal className="h-3 w-3 text-accent-cool" />
-                    Execution Log
+                    {t("browser.executionLog")}
                   </span>
                   {activeExec.cleanedUp && (
                     <Badge variant="emerald" className="text-[9.5px]">
-                      Auto-cleared
+                      {t("browser.autoCleared")}
                     </Badge>
                   )}
                 </div>
@@ -353,14 +370,14 @@ export function BrowserPane({
             <div className="flex items-center justify-between px-1 pt-1 text-[11px] text-ink-muted">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
-                Protected actions require approval
+                {t("browser.protectedNotice")}
               </span>
             </div>
           </>
         ) : (
           <div className="py-12 flex flex-col items-center gap-2 text-center text-[12.5px] text-ink-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent-cool" />
-            <span>Preparing browser Space…</span>
+            <span>{t("browser.preparingSpace")}</span>
           </div>
         )}
       </div>

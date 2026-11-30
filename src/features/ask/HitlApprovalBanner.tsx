@@ -1,21 +1,26 @@
 import { CheckCircle2, ShieldAlert, Terminal, XCircle } from "lucide-react";
 import type { ApprovalRequest, RiskCategory } from "@/core/bindings";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
 
 const RISK_META: Record<
   RiskCategory,
-  { label: string; tone: "danger" | "warm"; isSsh?: boolean }
+  { key: TranslationKey; tone: "danger" | "warm"; isSsh?: boolean }
 > = {
-  payment: { label: "PAYMENT / CHECKOUT", tone: "danger" },
-  send_communication: { label: "OUTBOUND SEND", tone: "warm" },
-  delete_data: { label: "DESTRUCTIVE DELETE", tone: "danger" },
-  captcha_or_2fa: { label: "CAPTCHA / 2FA", tone: "warm" },
-  external_submit: { label: "EXTERNAL SUBMIT", tone: "warm" },
-  high_risk_ssh: { label: "HIGH-RISK SSH", tone: "danger", isSsh: true },
+  payment: { key: "hitl.risk.payment", tone: "danger" },
+  send_communication: { key: "hitl.risk.send_communication", tone: "warm" },
+  delete_data: { key: "hitl.risk.delete_data", tone: "danger" },
+  captcha_or_2fa: { key: "hitl.risk.captcha_or_2fa", tone: "warm" },
+  external_submit: { key: "hitl.risk.external_submit", tone: "warm" },
+  high_risk_ssh: {
+    key: "hitl.risk.high_risk_ssh",
+    tone: "danger",
+    isSsh: true,
+  },
 };
 
-// Reusable Approval Banner (rendered inside SplitWorkspace OR floating z-[70] above drawers)
+// Reusable Confirmation Banner (rendered inside SplitWorkspace OR floating z-[70] above drawers)
 export function HitlApprovalBanner({
   approvals,
   onResolve,
@@ -25,15 +30,20 @@ export function HitlApprovalBanner({
   onResolve: (requestId: string, approved: boolean) => void;
   floating?: boolean;
 }) {
+  const { t } = useI18n();
   if (approvals.length === 0) return null;
   const active = approvals[0];
-  const meta = RISK_META[active.category] ?? {
-    label: active.category.toUpperCase(),
-    tone: "danger" as const,
-  };
+  const meta = RISK_META[active.category];
+  const badgeLabel = meta ? t(meta.key) : active.category.toUpperCase();
+  const badgeTone = meta?.tone ?? "danger";
+  const isSsh = Boolean(meta?.isSsh);
 
   return (
     <div
+      role="alertdialog"
+      aria-label={
+        isSsh ? t("hitl.remoteApprovalTitle") : t("hitl.actionApprovalTitle")
+      }
       className={cn(
         "border-t border-accent-rose/35 bg-danger-surface p-3.5 space-y-2.5 animate-surface-enter",
         floating &&
@@ -42,19 +52,19 @@ export function HitlApprovalBanner({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2">
-          {meta.isSsh ? (
+          {isSsh ? (
             <Terminal className="h-4 w-4 text-accent-rose shrink-0" />
           ) : (
             <ShieldAlert className="h-4 w-4 text-accent-rose shrink-0" />
           )}
           <span className="text-[12.5px] font-semibold text-ink-primary">
-            {meta.isSsh
-              ? "Remote command approval"
-              : "Action approval required"}
+            {isSsh
+              ? t("hitl.remoteApprovalTitle")
+              : t("hitl.actionApprovalTitle")}
           </span>
         </div>
-        <Badge variant={meta.tone} className="font-mono text-[9.5px] shrink-0">
-          {meta.label}
+        <Badge variant={badgeTone} className="font-mono text-[9.5px] shrink-0">
+          {badgeLabel}
         </Badge>
       </div>
 
@@ -81,21 +91,21 @@ export function HitlApprovalBanner({
       <div className="flex items-center justify-between pt-1 gap-2">
         {approvals.length > 1 ? (
           <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-            +{approvals.length - 1} more pending
+            {t("hitl.morePending", { count: approvals.length - 1 })}
           </span>
         ) : (
           <span className="text-[10.5px] text-ink-muted">
-            Explicit confirmation required
+            {t("hitl.explicitConfirmation")}
           </span>
         )}
         <div className="flex items-center gap-2">
           <Button
-            variant="danger"
+            variant="outline"
             size="sm"
             onClick={() => onResolve(active.requestId, false)}
           >
             <XCircle className="h-3.5 w-3.5" />
-            Reject &amp; Halt
+            {t("hitl.rejectHalt")}
           </Button>
           <Button
             variant="accent"
@@ -103,7 +113,7 @@ export function HitlApprovalBanner({
             onClick={() => onResolve(active.requestId, true)}
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            {meta.isSsh ? "Approve Command" : "Approve Action"}
+            {isSsh ? t("hitl.approveCommand") : t("hitl.approveAction")}
           </Button>
         </div>
       </div>

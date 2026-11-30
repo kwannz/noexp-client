@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { MessageNode, TokenBudget } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 
@@ -32,6 +33,7 @@ export function TokenBudgetDrawer({
   onToggleMute,
   onCompactHistory,
 }: TokenBudgetDrawerProps) {
+  const { t } = useI18n();
   const [compacting, setCompacting] = useState(false);
 
   const total = budget?.totalContextTokens ?? 0;
@@ -41,42 +43,42 @@ export function TokenBudgetDrawer({
   const layers = [
     {
       key: "system",
-      label: "System Protocol",
+      label: t("budget.layer.system"),
       tokens: budget?.systemProtocolTokens ?? 0,
       color: "bg-accent-cool",
       dot: "bg-accent-cool",
     },
     {
       key: "rules",
-      label: "Custom Instructions",
+      label: t("budget.layer.rules"),
       tokens: budget?.globalRulesTokens ?? 0,
       color: "bg-[#9E7DF0]",
       dot: "bg-[#9E7DF0]",
     },
     {
       key: "preset",
-      label: "Active Preset",
+      label: t("budget.layer.preset"),
       tokens: budget?.presetTokens ?? 0,
       color: "bg-accent-warm",
       dot: "bg-accent-warm",
     },
     {
       key: "rag",
-      label: "Retrieved Context",
+      label: t("budget.layer.rag"),
       tokens: budget?.ragTokens ?? 0,
       color: "bg-[#E58A54]",
       dot: "bg-[#E58A54]",
     },
     {
       key: "summary",
-      label: "Rolling Summary",
+      label: t("budget.layer.summary"),
       tokens: budget?.summaryTokens ?? 0,
       color: "bg-[#4CB3C7]",
       dot: "bg-[#4CB3C7]",
     },
     {
       key: "history",
-      label: "Conversation History",
+      label: t("budget.layer.history"),
       tokens: budget?.historyTokens ?? 0,
       color: "bg-accent-emerald",
       dot: "bg-accent-emerald",
@@ -94,12 +96,14 @@ export function TokenBudgetDrawer({
     }
   };
 
+  const savedOutputsCount = budget?.offloadedRefsCount ?? 0;
+
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      title="Context & Token Budget"
-      subtitle="See what is sent to the model and exclude noisy turns"
+      title={t("budget.title")}
+      subtitle={t("budget.subtitle")}
       widthClass="w-full sm:w-[450px]"
     >
       {/* Top Utilization Overview */}
@@ -107,7 +111,7 @@ export function TokenBudgetDrawer({
         <div className="flex items-baseline justify-between gap-2">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-ink-muted">
-              Active Context
+              {t("budget.activeContext")}
             </div>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="font-mono text-[22px] font-semibold tabular-nums text-ink-primary">
@@ -168,7 +172,7 @@ export function TokenBudgetDrawer({
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-emerald">
                 <Sparkles className="h-3.5 w-3.5" />
-                Saved by Muting
+                {t("budget.savedByMuting")}
               </span>
               <span className="font-mono font-medium tabular-nums text-accent-emerald">
                 -{formatTokens(budget?.mutedSavedTokens ?? 0)} tok
@@ -177,10 +181,12 @@ export function TokenBudgetDrawer({
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-cool">
                 <Database className="h-3.5 w-3.5" />
-                Saved Outputs
+                {t("budget.savedOutputs")}
               </span>
               <span className="font-mono font-medium tabular-nums text-ink-primary">
-                {budget?.offloadedRefsCount ?? 0} saved
+                {savedOutputsCount === 1
+                  ? t("budget.savedCountOne", { count: savedOutputsCount })
+                  : t("budget.savedCountOther", { count: savedOutputsCount })}
               </span>
             </div>
           </div>
@@ -189,7 +195,7 @@ export function TokenBudgetDrawer({
         {/* Compact History Action */}
         <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2">
           <span className="text-[11px] text-ink-muted">
-            Summarize older turns to free context space
+            {t("budget.compactHint")}
           </span>
           <Button
             variant="outline"
@@ -202,7 +208,7 @@ export function TokenBudgetDrawer({
             ) : (
               <Archive className="h-3.5 w-3.5 text-accent-warm" />
             )}
-            Compact History
+            {t("budget.compactHistory")}
           </Button>
         </div>
       </div>
@@ -213,7 +219,7 @@ export function TokenBudgetDrawer({
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-accent-cool">
               <FileText className="h-3.5 w-3.5" />
-              Rolling Summary
+              {t("budget.rollingSummary")}
             </span>
             <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
               {formatTokens(
@@ -228,21 +234,21 @@ export function TokenBudgetDrawer({
         </div>
       )}
 
-      {/* Interactive Turn Mute Controls */}
+      {/* Interactive Turn Context Exclusion Controls */}
       <div className="mt-5">
         <div className="flex items-center justify-between mb-2.5">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
             <Layers className="h-3.5 w-3.5 text-accent-warm" />
-            Active Turns ({activePath.length})
+            {t("budget.activeTurns", { count: activePath.length })}
           </div>
           <span className="text-[11px] text-ink-muted">
-            Uncheck to exclude from context
+            {t("budget.uncheckHint")}
           </span>
         </div>
 
         {activePath.length === 0 ? (
           <div className="rounded-xl bg-canvas border border-hairline py-8 text-center text-[12px] text-ink-muted">
-            No messages in this conversation yet.
+            {t("budget.noMessages")}
           </div>
         ) : (
           <div className="space-y-2">
@@ -278,15 +284,19 @@ export function TokenBudgetDrawer({
                           variant={msg.role === "user" ? "cool" : "warm"}
                           className="uppercase text-[9.5px]"
                         >
-                          {msg.role}
+                          {msg.role === "user"
+                            ? t("budget.roleUser")
+                            : msg.role === "assistant"
+                              ? t("budget.roleAssistant")
+                              : msg.role}
                         </Badge>
                         {msg.mutedFromContext ? (
                           <span className="inline-flex items-center gap-1 text-[10.5px] text-ink-muted">
-                            <EyeOff className="h-3 w-3" /> Muted
+                            <EyeOff className="h-3 w-3" /> {t("budget.muted")}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10.5px] text-accent-emerald">
-                            <Eye className="h-3 w-3" /> Included
+                            <Eye className="h-3 w-3" /> {t("budget.included")}
                           </span>
                         )}
                       </div>
@@ -295,7 +305,7 @@ export function TokenBudgetDrawer({
                       </span>
                     </div>
                     <p className="mt-1 text-[12px] text-ink-secondary line-clamp-2 leading-relaxed">
-                      {msg.content || "(empty)"}
+                      {msg.content || t("common.empty")}
                     </p>
                   </div>
                 </label>

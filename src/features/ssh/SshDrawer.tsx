@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { OffloadedRef, SshExecResult, SshProfile } from "@/core/bindings";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing, type KeyboardEventLike } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
@@ -38,10 +39,10 @@ interface SshDrawerProps {
   onFetchOffloadedRef: (refId: string) => Promise<OffloadedRef | null>;
 }
 
-const QUICK_COMMANDS = [
-  { label: "uptime & disk", cmd: "uptime && df -h" },
-  { label: "top memory", cmd: "ps aux --sort=-%mem | head -n 10" },
-  { label: "recent logs", cmd: "journalctl -n 120 --no-pager" },
+const QUICK_COMMANDS: Array<{ labelKey: TranslationKey; cmd: string }> = [
+  { labelKey: "ssh.quick.uptime", cmd: "uptime && df -h" },
+  { labelKey: "ssh.quick.memory", cmd: "ps aux --sort=-%mem | head -n 10" },
+  { labelKey: "ssh.quick.logs", cmd: "journalctl -n 120 --no-pager" },
 ];
 
 export function createEmptySshProfileDraft(
@@ -100,6 +101,7 @@ export function SshDrawer({
   onExecuteCommand,
   onFetchOffloadedRef,
 }: SshDrawerProps) {
+  const { t } = useI18n();
   const selected =
     profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
 
@@ -179,12 +181,19 @@ export function SshDrawer({
     return "neutral" as const;
   };
 
+  const statusLabel = (status: SshProfile["status"]) => {
+    if (status === "connected") return t("ssh.status.connected");
+    if (status === "readonly") return t("ssh.status.readonly");
+    if (status === "error") return t("ssh.status.error");
+    return t("ssh.status.disconnected");
+  };
+
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      title="Remote Terminal (SSH)"
-      subtitle="Protected remote terminal with automatic safety checks"
+      title={t("ssh.title")}
+      subtitle={t("ssh.subtitle")}
       widthClass="w-full sm:w-[460px]"
     >
       <div className="space-y-4">
@@ -226,7 +235,7 @@ export function SshDrawer({
             </div>
             <Button variant="outline" size="xs" onClick={startNewProfile}>
               <Plus className="h-3 w-3" />
-              Add Host
+              {t("ssh.addHost")}
             </Button>
           </div>
         )}
@@ -235,20 +244,24 @@ export function SshDrawer({
         {editing && draft ? (
           <div className="rounded-xl bg-elevated/80 border border-hairline p-4 space-y-3 animate-surface-enter">
             <div className="text-[12.5px] font-medium text-ink-primary">
-              {draft.id ? "Edit SSH Host" : "New SSH Host"}
+              {draft.id ? t("ssh.editHost") : t("ssh.newHost")}
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">Label</label>
+                <label className="text-[11px] text-ink-secondary">
+                  {t("ssh.label")}
+                </label>
                 <input
                   value={draft.label}
                   onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-                  placeholder="Optional display name"
+                  placeholder={t("ssh.label")}
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">Port</label>
+                <label className="text-[11px] text-ink-secondary">
+                  {t("ssh.port")}
+                </label>
                 <input
                   type="number"
                   value={draft.port}
@@ -261,31 +274,33 @@ export function SshDrawer({
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">Host</label>
+                <label className="text-[11px] text-ink-secondary">
+                  {t("ssh.host")}
+                </label>
                 <input
                   value={draft.host}
                   onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-                  placeholder="hostname or IP"
+                  placeholder={t("ssh.host")}
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-secondary">
-                  Username
+                  {t("ssh.username")}
                 </label>
                 <input
                   value={draft.username}
                   onChange={(e) =>
                     setDraft({ ...draft, username: e.target.value })
                   }
-                  placeholder="SSH user"
+                  placeholder={t("ssh.username")}
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
             </div>
             <div className="space-y-1">
               <label className="text-[11px] text-ink-secondary">
-                Identity File (optional)
+                {t("ssh.identityFile")}
               </label>
               <input
                 value={draft.identityFile ?? ""}
@@ -301,12 +316,12 @@ export function SshDrawer({
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-[12px] text-ink-secondary">
-                Start in Read-Only Mode
+                {t("ssh.startReadOnly")}
               </span>
               <Switch
                 checked={draft.readOnlyMode}
                 onCheckedChange={(v) => setDraft({ ...draft, readOnlyMode: v })}
-                label="Start in read-only mode"
+                label={t("ssh.startReadOnlyAria")}
               />
             </div>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-hairline">
@@ -315,7 +330,7 @@ export function SshDrawer({
                 size="sm"
                 onClick={() => setEditing(false)}
               >
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="accent"
@@ -324,7 +339,7 @@ export function SshDrawer({
                 onClick={() => void handleSave()}
               >
                 <Save className="h-3.5 w-3.5" />
-                Save Host
+                {t("ssh.saveHost")}
               </Button>
             </div>
           </div>
@@ -343,7 +358,7 @@ export function SshDrawer({
                       variant={statusTone(selected.status)}
                       className="uppercase font-mono text-[9.5px]"
                     >
-                      {selected.status}
+                      {statusLabel(selected.status)}
                     </Badge>
                   </div>
                   <div className="font-mono text-[11.5px] tabular-nums text-ink-muted mt-1">
@@ -359,7 +374,7 @@ export function SshDrawer({
                       setEditing(true);
                     }}
                   >
-                    Edit
+                    {t("common.edit")}
                   </Button>
                   {profiles.length > 1 &&
                     (confirmDeleteId === selected.id ? (
@@ -372,8 +387,8 @@ export function SshDrawer({
                             setConfirmDeleteId(null);
                             void onDeleteProfile(selected.id);
                           }}
-                          title="Confirm delete host"
-                          aria-label="Confirm delete host"
+                          title={t("ssh.confirmDeleteHost")}
+                          aria-label={t("ssh.confirmDeleteHost")}
                         >
                           <Check className="h-3.5 w-3.5" />
                         </Button>
@@ -382,8 +397,8 @@ export function SshDrawer({
                           size="icon"
                           className="h-6 w-6"
                           onClick={() => setConfirmDeleteId(null)}
-                          title="Cancel"
-                          aria-label="Cancel delete host"
+                          title={t("common.cancel")}
+                          aria-label={t("ssh.cancelDeleteHost")}
                         >
                           <X className="h-3.5 w-3.5" />
                         </Button>
@@ -394,8 +409,8 @@ export function SshDrawer({
                         size="icon"
                         className="h-6 w-6 text-ink-muted hover:text-accent-rose"
                         onClick={() => setConfirmDeleteId(selected.id)}
-                        title="Delete host"
-                        aria-label="Delete host"
+                        title={t("ssh.deleteHost")}
+                        aria-label={t("ssh.deleteHost")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -416,18 +431,18 @@ export function SshDrawer({
                     onCheckedChange={(ro) => {
                       void onSaveProfile({ ...selected, readOnlyMode: ro });
                     }}
-                    label="Toggle SSH read-only mode"
+                    label={t("ssh.toggleReadOnlyAria")}
                   />
                   <span className="inline-flex items-center gap-1 text-[12px] text-ink-secondary truncate">
                     {selected.readOnlyMode ? (
                       <>
                         <Lock className="h-3 w-3 text-accent-cool shrink-0" />
-                        Read-Only
+                        {t("ssh.readOnly")}
                       </>
                     ) : (
                       <>
                         <Unlock className="h-3 w-3 text-accent-warm shrink-0" />
-                        Read-Write (asks on risky commands)
+                        {t("ssh.readWrite")}
                       </>
                     )}
                   </span>
@@ -444,7 +459,7 @@ export function SshDrawer({
                     }
                   >
                     <Plug className="h-3.5 w-3.5" />
-                    Connect
+                    {t("common.connect")}
                   </Button>
                 ) : (
                   <Button
@@ -454,7 +469,7 @@ export function SshDrawer({
                     onClick={() => void onDisconnectProfile(selected.id)}
                   >
                     <PlugZap className="h-3.5 w-3.5 text-accent-rose" />
-                    Disconnect
+                    {t("common.disconnect")}
                   </Button>
                 )}
               </div>
@@ -465,11 +480,11 @@ export function SshDrawer({
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
                   <Terminal className="h-3.5 w-3.5 text-accent-warm" />
-                  Run Command
+                  {t("ssh.runCommand")}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10.5px] text-ink-muted">
                   <ShieldCheck className="h-3 w-3 text-accent-emerald" />
-                  Approval protected
+                  {t("ssh.approvalProtected")}
                 </span>
               </div>
 
@@ -504,20 +519,20 @@ export function SshDrawer({
                   ) : (
                     <Play className="h-3 w-3 fill-current" />
                   )}
-                  Run
+                  {t("common.run")}
                 </Button>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
                 {QUICK_COMMANDS.map((q) => (
                   <button
-                    key={q.label}
+                    key={q.labelKey}
                     type="button"
                     disabled={busy}
                     onClick={() => void handleRun(q.cmd)}
                     className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-hairline font-mono text-[10.5px] text-ink-secondary hover:text-ink-primary transition-all duration-[140ms] active:scale-[0.97]"
                   >
-                    {q.label}
+                    {t(q.labelKey)}
                   </button>
                 ))}
               </div>
@@ -535,7 +550,7 @@ export function SshDrawer({
                       variant={lastResult.exitCode === 0 ? "emerald" : "danger"}
                       className="text-[9.5px]"
                     >
-                      exit {lastResult.exitCode}
+                      {t("ssh.exitCode", { code: lastResult.exitCode })}
                     </Badge>
                     <span className="text-ink-muted">
                       {lastResult.durationMs}ms
@@ -544,7 +559,7 @@ export function SshDrawer({
                 </div>
 
                 <pre className="p-3 max-h-[210px] overflow-auto font-mono text-[11.5px] leading-relaxed text-ink-primary whitespace-pre-wrap">
-                  {lastResult.stdout || "(no output)"}
+                  {lastResult.stdout || t("ssh.noOutput")}
                   {lastResult.stderr ? `\n[stderr]\n${lastResult.stderr}` : ""}
                 </pre>
 
@@ -552,7 +567,7 @@ export function SshDrawer({
                   <div className="px-3 py-2 border-t border-hairline bg-surface flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent-warm truncate">
                       <FileText className="h-3.5 w-3.5 shrink-0" />
-                      Saved output
+                      {t("ssh.savedOutput")}
                     </span>
                     <Button
                       variant="outline"
@@ -562,7 +577,9 @@ export function SshDrawer({
                         void handleLoadRef(lastResult.offloadedRefId!)
                       }
                     >
-                      {loadingRef ? "Loading…" : "View full output"}
+                      {loadingRef
+                        ? t("common.loading")
+                        : t("ssh.viewFullOutput")}
                     </Button>
                   </div>
                 )}
@@ -571,15 +588,16 @@ export function SshDrawer({
                   <div className="border-t border-hairline bg-surface p-3 space-y-1.5 animate-surface-enter">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-mono tabular-nums text-accent-cool">
-                        Full output ({expandedRef.totalChars.toLocaleString()}{" "}
-                        chars)
+                        {t("ssh.fullOutputChars", {
+                          chars: expandedRef.totalChars.toLocaleString(),
+                        })}
                       </span>
                       <Button
                         variant="ghost"
                         size="xs"
                         onClick={() => setExpandedRef(null)}
                       >
-                        Collapse
+                        {t("common.collapse")}
                       </Button>
                     </div>
                     <pre className="max-h-[200px] overflow-auto rounded-lg bg-canvas border border-hairline p-2.5 font-mono text-[11px] text-ink-secondary whitespace-pre-wrap">
@@ -597,16 +615,15 @@ export function SshDrawer({
             </div>
             <div className="space-y-1">
               <div className="text-[13.5px] font-medium text-ink-primary">
-                No SSH hosts configured
+                {t("ssh.emptyTitle")}
               </div>
               <p className="text-[12px] text-ink-muted max-w-[260px]">
-                Connect a server for read-only diagnostics or approval-protected
-                commands.
+                {t("ssh.emptyDesc")}
               </p>
             </div>
             <Button variant="accent" size="sm" onClick={startNewProfile}>
               <Plus className="h-3.5 w-3.5" />
-              Add SSH Host
+              {t("ssh.addSshHost")}
             </Button>
           </div>
         )}

@@ -13,7 +13,7 @@ function getSystemDark(): boolean {
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-function readStoredPreference(): ThemePreference {
+export function readStoredPreference(): ThemePreference {
   if (typeof window === "undefined" || typeof localStorage === "undefined") {
     return "system";
   }
