@@ -84,6 +84,8 @@ pub struct Conversation {
     pub preset_id: Option<String>,
     pub root_message_id: Option<String>,
     pub rolling_summary: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub browser_profile_id: Option<String>,
+    #[serde(default)] pub browser_control_state: BrowserControlState,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -374,26 +376,85 @@ pub struct RunStartedResponse {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct EnhancePromptResponse {
+pub struct PromptEnhanceResult {
     pub enhanced_prompt: String,
-    pub used_gateway: bool,
+    pub model: String,
 }
 
-// --- Integration Sprint: RAG, Offload Store & SSH Channel DTOs ---
+// --- Stage 5 Contracts: 6.4 Capabilities, 6.6 Memory Palace, 6.7 Browser ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityKind { Browser, Ssh }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationCapability { pub conversation_id: String, pub capability: CapabilityKind, pub granted_at: String }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserControlState { #[default] Idle, Agent, HandedOff, User }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserProfileInfo { pub id: String, pub name: String, pub is_default: bool }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SitePermission { pub conversation_id: String, pub origin: String, pub granted_at: String }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserHandOffInfo { pub space_id: String, pub reason: String, pub url: String, pub instructions: String }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryBackendKind { #[default] EmbeddedSqlite, Qdrant }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PalaceConfig {
+    pub id: String,
+    pub name: String,
+    #[serde(default)] pub backend: MemoryBackendKind,
+    #[serde(default)] #[ts(optional = nullable)] pub external_url: Option<String>,
+    pub embedding_model: String,
+    pub embedding_dim: u32,
+    pub chunk_size: u32,
+    pub chunk_overlap: u32,
+    #[serde(default)] pub keyword_only: bool,
+    #[serde(default)] pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySource { AutoDistill, #[default] ExplicitUser, ExplicitModel, ToolArtifact }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryEntry {
+    pub id: String,
+    pub palace_id: String,
+    pub room: String,
+    pub content: String,
+    #[serde(default)] pub source: MemorySource,
+    #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub message_id: Option<String>,
+    pub created_at: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct RagDoc {
-    pub id: String,
-    pub source: String,
-    pub content: String,
-    #[ts(type = "number")]
-    pub tokens: usize,
-    #[serde(default)]
-    pub score: f32,
-    #[serde(default)]
-    pub vec: Vec<f32>,
+pub struct MemorySearchHit {
+    pub entry: MemoryEntry,
+    #[serde(default)] pub score: f32,
+    #[ts(type = "number")] pub tokens: usize,
+    #[serde(default)] pub vec: Vec<f32>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationPalaceMount { pub conversation_id: String, pub palace_id: String, pub mounted_at: String }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

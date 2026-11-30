@@ -404,14 +404,14 @@ async fn live_gateway_e2e_from_env() {
     .expect("enhance_prompt_via_gateway live");
     let enh_ms = t_enh.elapsed().as_millis();
     println!(
-        "[E2E] enhance_prompt used_gateway={} ({}ms) len={} preview={:?}",
-        enhanced.used_gateway,
+        "[E2E] enhance_prompt model={} ({}ms) len={} preview={:?}",
+        enhanced.model,
         enh_ms,
         enhanced.enhanced_prompt.len(),
         enhanced.enhanced_prompt.chars().take(120).collect::<String>()
     );
     assert!(
-        enhanced.used_gateway,
+        !enhanced.model.is_empty(),
         "enhance_prompt_via_gateway should use live gateway, not local fallback"
     );
     assert!(!enhanced.enhanced_prompt.trim().is_empty());

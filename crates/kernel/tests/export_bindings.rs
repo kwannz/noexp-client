@@ -3,13 +3,16 @@ use std::path::{Path, PathBuf};
 
 use kernel::{
     AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment, BrowserAction,
-    BrowserExecRequest, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry,
-    Command, CompactionLevel, CompactionSegment, Conversation, ConversationTreeView,
-    EnhancePromptResponse, ErrorClass, GlobalConfig, HarnessAttemptResetPayload,
-    HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhase,
-    HarnessPhasePayload, HitlApprovalResolvedPayload, MessageNode, MessageRole, ModelCalibration,
-    ModelSpec, OffloadedRef, RagDoc, RetryMessageRequest, RiskCategory, RuleLayer,
-    RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest, SshConfigAlias,
+    BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
+    BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
+    Command, CompactionLevel, CompactionSegment, Conversation, ConversationCapability,
+    ConversationPalaceMount, ConversationTreeView, ErrorClass, GlobalConfig,
+    HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
+    HarnessEvent, HarnessPhase, HarnessPhasePayload, HitlApprovalResolvedPayload,
+    MemoryBackendKind, MemoryEntry, MemoryRememberedPayload, MemorySearchHit, MemorySource,
+    MessageNode, MessageRole, ModelCalibration, ModelSpec, OffloadedRef, PalaceConfig,
+    PromptEnhanceResult, RetryMessageRequest, RiskCategory, RuleLayer, RunStartedResponse,
+    RunTraceEvent, ScenarioPreset, SendMessageRequest, SitePermission, SshConfigAlias,
     SshExecRequest, SshExecResult, SshHostConfig, SshHostState, SshHostSummary, TokenBudget,
     TokenUsage,
 };
@@ -45,8 +48,19 @@ fn export_all_to_dir(dir: &Path) {
     SendMessageRequest::export_all_to(dir).expect("export SendMessageRequest");
     RetryMessageRequest::export_all_to(dir).expect("export RetryMessageRequest");
     RunStartedResponse::export_all_to(dir).expect("export RunStartedResponse");
-    EnhancePromptResponse::export_all_to(dir).expect("export EnhancePromptResponse");
-    RagDoc::export_all_to(dir).expect("export RagDoc");
+    PromptEnhanceResult::export_all_to(dir).expect("export PromptEnhanceResult");
+    CapabilityKind::export_all_to(dir).expect("export CapabilityKind");
+    ConversationCapability::export_all_to(dir).expect("export ConversationCapability");
+    BrowserControlState::export_all_to(dir).expect("export BrowserControlState");
+    BrowserProfileInfo::export_all_to(dir).expect("export BrowserProfileInfo");
+    SitePermission::export_all_to(dir).expect("export SitePermission");
+    BrowserHandOffInfo::export_all_to(dir).expect("export BrowserHandOffInfo");
+    MemoryBackendKind::export_all_to(dir).expect("export MemoryBackendKind");
+    PalaceConfig::export_all_to(dir).expect("export PalaceConfig");
+    MemorySource::export_all_to(dir).expect("export MemorySource");
+    MemoryEntry::export_all_to(dir).expect("export MemoryEntry");
+    MemorySearchHit::export_all_to(dir).expect("export MemorySearchHit");
+    ConversationPalaceMount::export_all_to(dir).expect("export ConversationPalaceMount");
     OffloadedRef::export_all_to(dir).expect("export OffloadedRef");
     SshHostState::export_all_to(dir).expect("export SshHostState");
     SshHostConfig::export_all_to(dir).expect("export SshHostConfig");
@@ -61,6 +75,7 @@ fn export_all_to_dir(dir: &Path) {
     HarnessDonePayload::export_all_to(dir).expect("export HarnessDonePayload");
     HarnessErrorPayload::export_all_to(dir).expect("export HarnessErrorPayload");
     HitlApprovalResolvedPayload::export_all_to(dir).expect("export HitlApprovalResolvedPayload");
+    MemoryRememberedPayload::export_all_to(dir).expect("export MemoryRememberedPayload");
     HarnessEvent::export_all_to(dir).expect("export HarnessEvent");
     Command::export_all_to(dir).expect("export Command");
     ErrorClass::export_all_to(dir).expect("export ErrorClass");

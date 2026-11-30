@@ -6,7 +6,7 @@ use app::AppContext;
 use kernel::{
     AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
     BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation, ConversationTreeView,
-    EnhancePromptResponse, EventSink, GlobalConfig, HarnessEvent, ModelSpec, OffloadedRef,
+    EventSink, GlobalConfig, HarnessEvent, ModelSpec, OffloadedRef, PromptEnhanceResult,
     RetryMessageRequest, RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest,
     SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
 };
@@ -187,7 +187,7 @@ pub async fn enhance_prompt(
     raw_prompt: String,
     preset_id: Option<String>,
     model_id: Option<String>,
-) -> AppResult<EnhancePromptResponse> {
+) -> AppResult<PromptEnhanceResult> {
     state
         .enhance_prompt(&raw_prompt, preset_id.as_deref(), model_id.as_deref())
         .await

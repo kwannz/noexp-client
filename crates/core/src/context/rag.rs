@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
-use kernel::{estimate_tokens, RagDoc};
+use kernel::{estimate_tokens, MemorySearchHit};
 
 pub const DEFAULT_RRF_K: f32 = 60.0;
 
 /// Reciprocal Rank Fusion (RRF) across multiple ranked retrieval lists.
-/// Deduplicates by `RagDoc.id`, accumulates `1.0 / (k + rank)`, sorts descending,
+/// Deduplicates by `MemorySearchHit.entry.id`, accumulates `1.0 / (k + rank)`, sorts descending,
 /// and truncates to `limit`.
-pub fn rrf_fuse(lists: &[Vec<RagDoc>], k: f32, limit: usize) -> Vec<RagDoc> {
+pub fn rrf_fuse(lists: &[Vec<MemorySearchHit>], k: f32, limit: usize) -> Vec<MemorySearchHit> {
     if limit == 0 {
         return Vec::new();
     }
@@ -17,16 +17,16 @@ pub fn rrf_fuse(lists: &[Vec<RagDoc>], k: f32, limit: usize) -> Vec<RagDoc> {
         DEFAULT_RRF_K
     };
 
-    let mut fused: HashMap<String, (RagDoc, f32)> = HashMap::new();
+    let mut fused: HashMap<String, (MemorySearchHit, f32)> = HashMap::new();
     for list in lists {
         let mut seen_in_list: HashSet<&str> = HashSet::new();
         for (rank_idx, doc) in list.iter().enumerate() {
-            if !seen_in_list.insert(doc.id.as_str()) {
+            if !seen_in_list.insert(doc.entry.id.as_str()) {
                 continue;
             }
             let contribution = 1.0_f32 / (k_eff + (rank_idx as f32) + 1.0_f32);
             fused
-                .entry(doc.id.clone())
+                .entry(doc.entry.id.clone())
                 .and_modify(|(existing, total)| {
                     *total += contribution;
                     if existing.vec.is_empty() && !doc.vec.is_empty() {
@@ -40,7 +40,7 @@ pub fn rrf_fuse(lists: &[Vec<RagDoc>], k: f32, limit: usize) -> Vec<RagDoc> {
         }
     }
 
-    let mut ranked: Vec<RagDoc> = fused
+    let mut ranked: Vec<MemorySearchHit> = fused
         .into_values()
         .map(|(mut doc, total)| {
             doc.score = total;
@@ -51,7 +51,7 @@ pub fn rrf_fuse(lists: &[Vec<RagDoc>], k: f32, limit: usize) -> Vec<RagDoc> {
     ranked.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
-            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.entry.id.cmp(&b.entry.id))
     });
     ranked.truncate(limit);
     ranked
@@ -59,8 +59,12 @@ pub fn rrf_fuse(lists: &[Vec<RagDoc>], k: f32, limit: usize) -> Vec<RagDoc> {
 
 /// Maximal Marginal Relevance (MMR) selection under a strict token budget.
 /// Balances relevance (`lambda`) against redundancy (`1.0 - lambda`) using cosine similarity
-/// on `RagDoc.vec` when available, falling back to lexical Jaccard similarity.
-pub fn mmr_select(candidates: &[RagDoc], lambda: f32, budget_tokens: usize) -> Vec<RagDoc> {
+/// on `MemorySearchHit.vec` when available, falling back to lexical Jaccard similarity.
+pub fn mmr_select(
+    candidates: &[MemorySearchHit],
+    lambda: f32,
+    budget_tokens: usize,
+) -> Vec<MemorySearchHit> {
     if candidates.is_empty() || budget_tokens == 0 {
         return Vec::new();
     }
@@ -76,7 +80,7 @@ pub fn mmr_select(candidates: &[RagDoc], lambda: f32, budget_tokens: usize) -> V
             if doc.tokens > 0 {
                 doc.tokens
             } else {
-                estimate_tokens(&doc.content) as usize
+                estimate_tokens(&doc.entry.content) as usize
             }
         })
         .collect();
@@ -105,7 +109,7 @@ pub fn mmr_select(candidates: &[RagDoc], lambda: f32, budget_tokens: usize) -> V
 
     let token_sets: Vec<HashSet<String>> = candidates
         .iter()
-        .map(|d| tokenize_for_similarity(&d.content))
+        .map(|d| tokenize_for_similarity(&d.entry.content))
         .collect();
 
     let mut remaining: Vec<usize> = (0..candidates.len()).collect();
@@ -145,7 +149,7 @@ pub fn mmr_select(candidates: &[RagDoc], lambda: f32, budget_tokens: usize) -> V
                     let prev_idx = remaining[prev_pos];
                     mmr > best_mmr + 1e-7
                         || ((mmr - best_mmr).abs() <= 1e-7
-                            && candidates[idx].id < candidates[prev_idx].id)
+                            && candidates[idx].entry.id < candidates[prev_idx].entry.id)
                 }
             };
             if is_better {
@@ -169,9 +173,9 @@ pub fn mmr_select(candidates: &[RagDoc], lambda: f32, budget_tokens: usize) -> V
 }
 
 fn doc_similarity(
-    a: &RagDoc,
+    a: &MemorySearchHit,
     a_tokens: &HashSet<String>,
-    b: &RagDoc,
+    b: &MemorySearchHit,
     b_tokens: &HashSet<String>,
 ) -> f32 {
     if !a.vec.is_empty() && a.vec.len() == b.vec.len() {

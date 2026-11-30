@@ -706,12 +706,14 @@ export function useWorkspaceActions({
         useChatStore.getState().setEnhancedSnapshot({
           originalPrompt: rawPrompt,
           enhancedPrompt: res.enhancedPrompt,
-          usedGateway: res.usedGateway,
+          usedGateway: res.model.trim().length > 0,
         });
       }
       setPrompt(res.enhancedPrompt);
       showToast(
-        res.usedGateway ? "Prompt polished via gateway" : "Prompt structured",
+        res.model.trim().length > 0
+          ? "Prompt polished via gateway"
+          : "Prompt structured",
       );
       focusComposer();
     } catch (err) {

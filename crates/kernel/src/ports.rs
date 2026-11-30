@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -9,10 +8,12 @@ use crate::error::{AppError, AppResult};
 use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
 use crate::trace::RunTraceEvent;
 use crate::types::{
-    Attachment, BrowserAction, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus,
-    CompactionSegment, Conversation, ConversationTreeView, GlobalConfig, MessageNode, MessageRole,
-    ModelCalibration, ModelSpec, OffloadedRef, ScenarioPreset, SshConfigAlias, SshHostConfig,
-    SshHostState, TokenBudget, TokenUsage,
+    Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
+    BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
+    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
+    GlobalConfig, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration,
+    ModelSpec, OffloadedRef, PalaceConfig, ScenarioPreset, SitePermission, SshConfigAlias,
+    SshHostConfig, SshHostState, TokenBudget, TokenUsage,
 };
 
 /// 1. Persistent storage & message tree port (`crates/store`).
@@ -99,8 +100,28 @@ pub trait Store: Send + Sync {
     fn upsert_model_calibration(&self, calibration: &ModelCalibration) -> AppResult<ModelCalibration> { Ok(calibration.clone()) }
 
     fn append_run_trace(&self, _event: &RunTraceEvent) -> AppResult<()> { Ok(()) }
-    fn list_run_trace(&self, _run_id: Option<&str>, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<RunTraceEvent>> {
-        Ok(Vec::new())
+    fn list_run_trace(&self, _run_id: Option<&str>, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<RunTraceEvent>> { Ok(Vec::new()) }
+
+    fn list_palaces(&self) -> AppResult<Vec<PalaceConfig>> { Ok(Vec::new()) }
+    fn get_palace(&self, palace_id: &str) -> AppResult<PalaceConfig> { Err(AppError::NotFound(format!("Palace not found: {palace_id}"))) }
+    fn save_palace(&self, palace: &PalaceConfig) -> AppResult<PalaceConfig> { Ok(palace.clone()) }
+    fn delete_palace(&self, _palace_id: &str) -> AppResult<bool> { Ok(false) }
+    fn list_conversation_palaces(&self, _conversation_id: &str) -> AppResult<Vec<ConversationPalaceMount>> { Ok(Vec::new()) }
+    fn set_conversation_palaces(&self, _conversation_id: &str, _palace_ids: &[String]) -> AppResult<Vec<ConversationPalaceMount>> { Ok(Vec::new()) }
+
+    fn list_site_permissions(&self, _conversation_id: &str) -> AppResult<Vec<SitePermission>> { Ok(Vec::new()) }
+    fn grant_site_permission(&self, conversation_id: &str, origin: &str) -> AppResult<SitePermission> {
+        Ok(SitePermission { conversation_id: conversation_id.to_string(), origin: origin.to_string(), granted_at: String::new() })
+    }
+    fn revoke_site_permission(&self, _conversation_id: &str, _origin: &str) -> AppResult<bool> { Ok(false) }
+
+    fn list_conversation_capabilities(&self, _conversation_id: &str) -> AppResult<Vec<ConversationCapability>> { Ok(Vec::new()) }
+    fn grant_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<ConversationCapability> {
+        Ok(ConversationCapability { conversation_id: conversation_id.to_string(), capability, granted_at: String::new() })
+    }
+    fn revoke_conversation_capability(&self, _conversation_id: &str, _capability: CapabilityKind) -> AppResult<bool> { Ok(false) }
+    fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>) -> AppResult<Conversation> {
+        self.get_conversation(conversation_id)
     }
 }
 
@@ -120,43 +141,42 @@ pub trait ModelClient: Send + Sync {
     fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec;
 }
 
-/// 3. Embedding port (`crates/net`, activated in Stage 5).
+/// 3. Embedding port (`crates/net`, Section 6.6).
 #[async_trait]
 pub trait Embedder: Send + Sync {
     async fn embed(&self, texts: &[String]) -> AppResult<Vec<Vec<f32>>>;
 }
 
-/// 4. Memory palace store port (`crates/store`, activated in Stage 5).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryEntry {
-    pub id: String,
-    pub room: String,
-    pub content: String,
-    pub source_conversation_id: Option<String>,
-    pub created_at: String,
-}
-
+/// 4. Memory palace store port (`crates/store` / `crates/net`, Section 6.6).
 #[async_trait]
 pub trait MemoryStore: Send + Sync {
-    async fn save(&self, entry: &MemoryEntry) -> AppResult<()>;
-    async fn search(&self, query: &str, room: Option<&str>, limit: usize) -> AppResult<Vec<MemoryEntry>>;
-    async fn delete(&self, id: &str) -> AppResult<bool>;
+    async fn save(&self, entry: &MemoryEntry, embedding: Option<&[f32]>) -> AppResult<MemoryEntry>;
+    async fn search(&self, palace_id: &str, query: &str, query_vec: Option<&[f32]>, room: Option<&str>, limit: usize) -> AppResult<Vec<MemorySearchHit>>;
+    async fn list(&self, palace_id: &str, room: Option<&str>, query: Option<&str>, limit: usize) -> AppResult<Vec<MemoryEntry>>;
+    async fn delete(&self, palace_id: &str, entry_id: &str) -> AppResult<bool>;
+    async fn delete_auto_for_conversation(&self, _conversation_id: &str) -> AppResult<usize> { Ok(0) }
+    async fn export_entries(&self, palace_id: &str) -> AppResult<Vec<MemoryEntry>> { self.list(palace_id, None, None, 10_000).await }
+    async fn import_entries(&self, _palace_id: &str, _entries: &[MemoryEntry]) -> AppResult<usize> { Ok(0) }
+    async fn rebuild_index(&self, _palace_id: &str) -> AppResult<usize> { Ok(0) }
 }
 
-/// 5. Browser automation driver port (`crates/drivers`).
+/// 5. Browser automation driver port (`crates/drivers`, Section 6.7).
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {
     async fn allocate_space(&self, conversation_id: Option<String>) -> Result<BrowserSpaceState, AppError>;
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
-    async fn execute_compound_actions(
-        &self,
-        space_id: &str,
-        actions: &[BrowserAction],
-        task_done_cleanup: bool,
-    ) -> Result<BrowserExecResult, AppError>;
+    async fn execute_compound_actions(&self, space_id: &str, actions: &[BrowserAction], task_done_cleanup: bool) -> Result<BrowserExecResult, AppError>;
     async fn set_space_status(&self, _space_id: &str, _status: BrowserSpaceStatus) -> Result<(), AppError> { Ok(()) }
+    async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> { Ok(Vec::new()) }
+    async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> {
+        Ok(BrowserHandOffInfo { space_id: space_id.to_string(), reason: reason.to_string(), url: String::new(), instructions: String::new() })
+    }
+    async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> {
+        Err(AppError::NotFound(format!("Browser space not found: {space_id}")))
+    }
+    async fn finish_space(&self, space_id: &str) -> AppResult<bool> { self.release_space(space_id).await }
+    async fn cancel_active(&self, _space_id: &str) -> AppResult<bool> { Ok(false) }
     async fn health_check(&self) -> Result<String, AppError> { Ok("browser driver ready".to_string()) }
 }
 

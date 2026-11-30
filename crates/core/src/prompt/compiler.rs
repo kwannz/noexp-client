@@ -2,11 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use kernel::{
-    calculate_token_budget_with_extras, estimate_tokens, AppResult, Attachment, CompactionLevel,
-    CompactionSegment, EnhancePromptResponse, GlobalConfig, MessageNode, ModelClient, RagDoc,
-    ScenarioPreset, TokenBudget,
+    estimate_tokens, AppResult, Attachment, CompactionLevel, CompactionSegment, GlobalConfig,
+    MemorySearchHit, MessageNode, ModelClient, PromptEnhanceResult, ScenarioPreset, TokenBudget,
 };
-use crate::context::mmr_select;
+use crate::context::{calculate_token_budget_with_extras, mmr_select};
 
 const DEFAULT_RAG_MMR_LAMBDA: f32 = 0.7;
 const RAG_GENERATION_RESERVE_TOKENS: u32 = 4_096;
@@ -158,18 +157,18 @@ fn format_attachment_index(attachments: &[Attachment]) -> String {
     format!("[Attachments]\n{}", lines.join("\n"))
 }
 
-fn format_rag_section(selected: &[RagDoc]) -> String {
+fn format_rag_section(selected: &[MemorySearchHit]) -> String {
     let blocks: Vec<String> = selected
         .iter()
         .enumerate()
         .map(|(idx, doc)| {
             format!(
-                "[{}] (id: {}, source: {}, score: {:.4})\n{}",
+                "[{}] (id: {}, room: {}, score: {:.4})\n{}",
                 idx + 1,
-                doc.id,
-                doc.source,
+                doc.entry.id,
+                doc.entry.room,
                 doc.score,
-                doc.content.trim()
+                doc.entry.content.trim()
             )
         })
         .collect();
@@ -212,7 +211,7 @@ pub fn compile_prompt_with_rag(
     preset: Option<&ScenarioPreset>,
     rolling_summary: Option<&str>,
     active_path: &[MessageNode],
-    rag_docs: &[RagDoc],
+    rag_docs: &[MemorySearchHit],
     offloaded_refs_count: usize,
     context_window: u32,
     enable_thinking: bool,
@@ -244,7 +243,7 @@ pub fn compile_prompt_with_segments(
     rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     segments: &[CompactionSegment],
-    rag_docs: &[RagDoc],
+    rag_docs: &[MemorySearchHit],
     offloaded_refs_count: usize,
     context_window: u32,
     calibration_factor: f64,
@@ -448,7 +447,7 @@ pub fn compile_prompt_with_segments(
 pub fn enhance_prompt_local(
     raw_prompt: &str,
     preset: Option<&ScenarioPreset>,
-) -> EnhancePromptResponse {
+) -> PromptEnhanceResult {
     let trimmed = raw_prompt.trim();
     let context_line = match preset {
         Some(p) => format!(
@@ -506,33 +505,31 @@ pub fn enhance_prompt_local(
         constraints.join("\n")
     );
 
-    EnhancePromptResponse {
+    PromptEnhanceResult {
         enhanced_prompt: enhanced,
-        used_gateway: false,
+        model: String::new(),
     }
 }
 
 /// Calls the configured model gateway to enhance `raw_prompt` when `api_key` is present.
-/// Gracefully falls back to `enhance_prompt_local` (`used_gateway: false`) if the gateway
-/// is unconfigured, unreachable, or returns an unexpected response.
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
     raw_prompt: &str,
     preset: Option<&ScenarioPreset>,
-) -> AppResult<EnhancePromptResponse> {
+) -> AppResult<PromptEnhanceResult> {
     let trimmed = raw_prompt.trim();
     if trimmed.is_empty() {
-        return Ok(EnhancePromptResponse {
+        return Ok(PromptEnhanceResult {
             enhanced_prompt: String::new(),
-            used_gateway: false,
+            model: config.default_model.clone(),
         });
     }
 
     match model_client.enhance_prompt(config, trimmed, preset).await? {
-        Some(enhanced) if !enhanced.trim().is_empty() => Ok(EnhancePromptResponse {
+        Some(enhanced) if !enhanced.trim().is_empty() => Ok(PromptEnhanceResult {
             enhanced_prompt: enhanced.trim().to_string(),
-            used_gateway: true,
+            model: config.default_model.clone(),
         }),
         _ => Ok(enhance_prompt_local(trimmed, preset)),
     }
@@ -704,28 +701,49 @@ mod tests {
             vec![],
         )];
         let rag_docs = vec![
-            RagDoc {
-                id: "doc-wal".to_string(),
-                source: "docs/sqlite.md".to_string(),
-                content: "SQLite WAL allows concurrent readers during a write transaction."
-                    .to_string(),
+            MemorySearchHit {
+                entry: kernel::MemoryEntry {
+                    id: "doc-wal".to_string(),
+                    palace_id: "p1".to_string(),
+                    room: "docs/sqlite.md".to_string(),
+                    content: "SQLite WAL allows concurrent readers during a write transaction."
+                        .to_string(),
+                    source: kernel::MemorySource::ExplicitUser,
+                    conversation_id: None,
+                    message_id: None,
+                    created_at: String::new(),
+                },
                 tokens: 20,
                 score: 0.95,
                 vec: vec![1.0, 0.0],
             },
-            RagDoc {
-                id: "doc-wal-dup".to_string(),
-                source: "docs/sqlite-copy.md".to_string(),
-                content: "SQLite WAL allows concurrent readers during a write transaction."
-                    .to_string(),
+            MemorySearchHit {
+                entry: kernel::MemoryEntry {
+                    id: "doc-wal-dup".to_string(),
+                    palace_id: "p1".to_string(),
+                    room: "docs/sqlite-copy.md".to_string(),
+                    content: "SQLite WAL allows concurrent readers during a write transaction."
+                        .to_string(),
+                    source: kernel::MemorySource::ExplicitUser,
+                    conversation_id: None,
+                    message_id: None,
+                    created_at: String::new(),
+                },
                 tokens: 20,
                 score: 0.90,
                 vec: vec![1.0, 0.0],
             },
-            RagDoc {
-                id: "doc-fk".to_string(),
-                source: "docs/schema.md".to_string(),
-                content: "PRAGMA foreign_keys = ON enforces cascading deletes.".to_string(),
+            MemorySearchHit {
+                entry: kernel::MemoryEntry {
+                    id: "doc-fk".to_string(),
+                    palace_id: "p1".to_string(),
+                    room: "docs/schema.md".to_string(),
+                    content: "PRAGMA foreign_keys = ON enforces cascading deletes.".to_string(),
+                    source: kernel::MemorySource::ExplicitUser,
+                    conversation_id: None,
+                    message_id: None,
+                    created_at: String::new(),
+                },
                 tokens: 18,
                 score: 0.85,
                 vec: vec![0.0, 1.0],
@@ -782,7 +800,7 @@ mod tests {
 
         let resp =
             enhance_prompt_local("Compare pricing of top 3 vector DBs", Some(browser_preset));
-        assert!(!resp.used_gateway);
+        assert!(resp.model.is_empty());
         assert!(resp.enhanced_prompt.contains("## Context"));
         assert!(resp.enhanced_prompt.contains("## Goal"));
         assert!(resp.enhanced_prompt.contains("## Constraints"));
@@ -805,7 +823,7 @@ mod tests {
         let local_resp = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None)
             .await
             .expect("fallback succeeds");
-        assert!(!local_resp.used_gateway);
+        assert!(local_resp.model.is_empty());
         assert!(local_resp.enhanced_prompt.contains("## Goal"));
 
         // Unreachable gateway -> graceful local fallback
@@ -823,7 +841,7 @@ mod tests {
         )
         .await
         .expect("fallback on network error");
-        assert!(!unreachable_resp.used_gateway);
+        assert!(unreachable_resp.model.is_empty());
         assert!(unreachable_resp
             .enhanced_prompt
             .contains("Write a SQLite index"));
@@ -858,7 +876,7 @@ mod tests {
         let resp = enhance_prompt_via_gateway(&client, &config, "refine this", None)
             .await
             .expect("gateway enhance");
-        assert!(resp.used_gateway);
+        assert_eq!(resp.model, "gpt-4.1");
         assert!(resp.enhanced_prompt.contains("Refined goal"));
         server.await.expect("server join");
     }

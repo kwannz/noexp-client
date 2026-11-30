@@ -5,9 +5,9 @@ use ts_rs::TS;
 use crate::error::{AppError, AppResult};
 use crate::trace::ClientLogEntry;
 use crate::types::{
-    ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserSpaceState, GlobalConfig,
-    HarnessPhase, RetryMessageRequest, SendMessageRequest, SshExecRequest, SshHostConfig,
-    SshHostSummary, TokenBudget, TokenUsage,
+    ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserSpaceState, CapabilityKind,
+    GlobalConfig, HarnessPhase, MemoryEntry, MemorySource, PalaceConfig, RetryMessageRequest,
+    SendMessageRequest, SshExecRequest, SshHostConfig, SshHostSummary, TokenBudget, TokenUsage,
 };
 
 pub const EVENT_HARNESS_PHASE: &str = "harness:phase";
@@ -20,6 +20,7 @@ pub const EVENT_HITL_APPROVAL_REQUIRED: &str = "hitl:approval_required";
 pub const EVENT_HITL_APPROVAL_RESOLVED: &str = "hitl:approval_resolved";
 pub const EVENT_BROWSER_SPACE_UPDATED: &str = "browser:space_updated";
 pub const EVENT_SSH_STATUS_UPDATED: &str = "ssh:status_updated";
+pub const EVENT_MEMORY_REMEMBERED: &str = "memory:remembered";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -82,29 +83,27 @@ pub struct HitlApprovalResolvedPayload {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRememberedPayload {
+    pub conversation_id: String,
+    pub entry: MemoryEntry,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "payload")]
 pub enum HarnessEvent {
-    #[serde(rename = "harness:phase")]
-    Phase(HarnessPhasePayload),
-    #[serde(rename = "harness:reasoning")]
-    Reasoning(HarnessDeltaPayload),
-    #[serde(rename = "harness:delta")]
-    Delta(HarnessDeltaPayload),
-    #[serde(rename = "harness:attempt_reset")]
-    AttemptReset(HarnessAttemptResetPayload),
-    #[serde(rename = "harness:done")]
-    Done(HarnessDonePayload),
-    #[serde(rename = "harness:error")]
-    Error(HarnessErrorPayload),
-    #[serde(rename = "hitl:approval_required")]
-    ApprovalRequired(ApprovalRequest),
-    #[serde(rename = "hitl:approval_resolved")]
-    ApprovalResolved(HitlApprovalResolvedPayload),
-    #[serde(rename = "browser:space_updated")]
-    BrowserSpaceUpdated(BrowserSpaceState),
-    #[serde(rename = "ssh:status_updated")]
-    SshStatusUpdated(SshHostSummary),
+    #[serde(rename = "harness:phase")] Phase(HarnessPhasePayload),
+    #[serde(rename = "harness:reasoning")] Reasoning(HarnessDeltaPayload),
+    #[serde(rename = "harness:delta")] Delta(HarnessDeltaPayload),
+    #[serde(rename = "harness:attempt_reset")] AttemptReset(HarnessAttemptResetPayload),
+    #[serde(rename = "harness:done")] Done(HarnessDonePayload),
+    #[serde(rename = "harness:error")] Error(HarnessErrorPayload),
+    #[serde(rename = "hitl:approval_required")] ApprovalRequired(ApprovalRequest),
+    #[serde(rename = "hitl:approval_resolved")] ApprovalResolved(HitlApprovalResolvedPayload),
+    #[serde(rename = "browser:space_updated")] BrowserSpaceUpdated(BrowserSpaceState),
+    #[serde(rename = "ssh:status_updated")] SshStatusUpdated(SshHostSummary),
+    #[serde(rename = "memory:remembered")] MemoryRemembered(MemoryRememberedPayload),
 }
 
 impl HarnessEvent {
@@ -120,6 +119,7 @@ impl HarnessEvent {
             Self::ApprovalResolved(_) => EVENT_HITL_APPROVAL_RESOLVED,
             Self::BrowserSpaceUpdated(_) => EVENT_BROWSER_SPACE_UPDATED,
             Self::SshStatusUpdated(_) => EVENT_SSH_STATUS_UPDATED,
+            Self::MemoryRemembered(_) => EVENT_MEMORY_REMEMBERED,
         }
     }
 
@@ -134,6 +134,7 @@ impl HarnessEvent {
             Self::ApprovalResolved(p) => serde_json::to_value(p)?,
             Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
             Self::SshStatusUpdated(p) => serde_json::to_value(p)?,
+            Self::MemoryRemembered(p) => serde_json::to_value(p)?,
         })
     }
 }
@@ -281,4 +282,21 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     GetRunTrace { run_id: Option<String>, conversation_id: Option<String>, limit: Option<u32> },
     ReportClientLog { entry: ClientLogEntry },
+    // Stage 5: Memory Palace, Browser Profiles/Site Permissions/Cancel & Capabilities
+    ListPalaces,
+    SavePalace { palace: PalaceConfig },
+    #[serde(rename_all = "camelCase")] DeletePalace { palace_id: String },
+    #[serde(rename_all = "camelCase")] MountPalaces { conversation_id: String, palace_ids: Vec<String> },
+    #[serde(rename_all = "camelCase")] ListMemories { palace_id: String, room: Option<String>, query: Option<String>, limit: Option<u32> },
+    #[serde(rename_all = "camelCase")] RememberEntry { palace_id: String, room: String, content: String, conversation_id: Option<String>, message_id: Option<String>, #[serde(default)] source: MemorySource },
+    #[serde(rename_all = "camelCase")] DeleteMemory { palace_id: String, entry_id: String },
+    #[serde(rename_all = "camelCase")] ExportPalace { palace_id: String },
+    #[serde(rename_all = "camelCase")] ImportPalace { palace_id: String, entries: Vec<MemoryEntry> },
+    #[serde(rename_all = "camelCase")] RebuildPalaceIndex { palace_id: String },
+    ListBrowserProfiles,
+    #[serde(rename_all = "camelCase")] CancelBrowserExec { space_id: String },
+    #[serde(rename_all = "camelCase")] ListSitePermissions { conversation_id: String },
+    #[serde(rename_all = "camelCase")] RevokeSitePermission { conversation_id: String, origin: String },
+    #[serde(rename_all = "camelCase")] ListConversationCapabilities { conversation_id: String },
+    #[serde(rename_all = "camelCase")] RevokeConversationCapability { conversation_id: String, capability: CapabilityKind },
 }

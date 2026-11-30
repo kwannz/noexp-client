@@ -285,4 +285,86 @@ impl Store for SqliteStore {
     ) -> AppResult<Vec<RunTraceEvent>> {
         SqliteStore::list_run_trace(self, run_id, conversation_id, limit)
     }
+
+    fn list_palaces(&self) -> AppResult<Vec<kernel::PalaceConfig>> {
+        SqliteStore::list_palaces(self)
+    }
+
+    fn get_palace(&self, palace_id: &str) -> AppResult<kernel::PalaceConfig> {
+        SqliteStore::get_palace(self, palace_id)
+    }
+
+    fn save_palace(&self, palace: &kernel::PalaceConfig) -> AppResult<kernel::PalaceConfig> {
+        SqliteStore::save_palace(self, palace)
+    }
+
+    fn delete_palace(&self, palace_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_palace(self, palace_id)
+    }
+
+    fn list_conversation_palaces(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<kernel::ConversationPalaceMount>> {
+        SqliteStore::list_conversation_palaces(self, conversation_id)
+    }
+
+    fn set_conversation_palaces(
+        &self,
+        conversation_id: &str,
+        palace_ids: &[String],
+    ) -> AppResult<Vec<kernel::ConversationPalaceMount>> {
+        SqliteStore::set_conversation_palaces(self, conversation_id, palace_ids)
+    }
+
+    fn list_site_permissions(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<kernel::SitePermission>> {
+        SqliteStore::list_site_permissions(self, conversation_id)
+    }
+
+    fn grant_site_permission(
+        &self,
+        conversation_id: &str,
+        origin: &str,
+    ) -> AppResult<kernel::SitePermission> {
+        SqliteStore::grant_site_permission(self, conversation_id, origin)
+    }
+
+    fn revoke_site_permission(&self, conversation_id: &str, origin: &str) -> AppResult<bool> {
+        SqliteStore::revoke_site_permission(self, conversation_id, origin)
+    }
+
+    fn list_conversation_capabilities(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<kernel::ConversationCapability>> {
+        SqliteStore::list_conversation_capabilities(self, conversation_id)
+    }
+
+    fn grant_conversation_capability(
+        &self,
+        conversation_id: &str,
+        capability: kernel::CapabilityKind,
+    ) -> AppResult<kernel::ConversationCapability> {
+        SqliteStore::grant_conversation_capability(self, conversation_id, capability)
+    }
+
+    fn revoke_conversation_capability(
+        &self,
+        conversation_id: &str,
+        capability: kernel::CapabilityKind,
+    ) -> AppResult<bool> {
+        SqliteStore::revoke_conversation_capability(self, conversation_id, capability)
+    }
+
+    fn update_conversation_browser_state(
+        &self,
+        conversation_id: &str,
+        profile_id: Option<Option<&str>>,
+        state: Option<kernel::BrowserControlState>,
+    ) -> AppResult<Conversation> {
+        SqliteStore::update_conversation_browser_state(self, conversation_id, profile_id, state)
+    }
 }

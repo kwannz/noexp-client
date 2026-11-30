@@ -538,8 +538,9 @@ fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
 
 
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
-use kernel::{calculate_token_budget, estimate_tokens, BrowserAction, RiskCategory};
-    use net::default_models;
+use crate::context::calculate_token_budget;
+use kernel::{estimate_tokens, BrowserAction, RiskCategory};
+use net::default_models;
 
 #[test]
 fn token_estimator_and_shared_dto_serialization() {
@@ -580,50 +581,64 @@ fn token_estimator_and_shared_dto_serialization() {
 #[test]
 fn rag_rrf_mmr_and_utf8_offload() {
     use crate::context::offload_large_output;
-use crate::context::{mmr_select, rrf_fuse};
-    use kernel::RagDoc;
+    use crate::context::{mmr_select, rrf_fuse};
+    use kernel::{MemoryEntry, MemorySearchHit, MemorySource};
+
+    let make_hit = |id: &str, content: &str, tokens: usize, score: f32, vec: Vec<f32>| {
+        MemorySearchHit {
+            entry: MemoryEntry {
+                id: id.to_string(),
+                palace_id: "palace-test".to_string(),
+                room: "kb".to_string(),
+                content: content.to_string(),
+                source: MemorySource::ExplicitUser,
+                conversation_id: None,
+                message_id: None,
+                created_at: String::new(),
+            },
+            tokens,
+            score,
+            vec,
+        }
+    };
 
     let list_a = vec![
-        RagDoc {
-            id: "doc-1".to_string(),
-            source: "kb".to_string(),
-            content: "Rust tokio async cancellation guide".to_string(),
-            tokens: 40,
-            score: 0.9,
-            vec: vec![1.0, 0.0],
-        },
-        RagDoc {
-            id: "doc-2".to_string(),
-            source: "kb".to_string(),
-            content: "SQLite WAL concurrency patterns".to_string(),
-            tokens: 50,
-            score: 0.7,
-            vec: vec![0.0, 1.0],
-        },
+        make_hit(
+            "doc-1",
+            "Rust tokio async cancellation guide",
+            40,
+            0.9,
+            vec![1.0, 0.0],
+        ),
+        make_hit(
+            "doc-2",
+            "SQLite WAL concurrency patterns",
+            50,
+            0.7,
+            vec![0.0, 1.0],
+        ),
     ];
     let list_b = vec![
-        RagDoc {
-            id: "doc-2".to_string(),
-            source: "kb".to_string(),
-            content: "SQLite WAL concurrency patterns".to_string(),
-            tokens: 50,
-            score: 0.95,
-            vec: vec![0.0, 1.0],
-        },
-        RagDoc {
-            id: "doc-1-dup".to_string(),
-            source: "kb".to_string(),
-            content: "Rust tokio async cancellation guide duplicate".to_string(),
-            tokens: 40,
-            score: 0.85,
-            vec: vec![1.0, 0.0],
-        },
+        make_hit(
+            "doc-2",
+            "SQLite WAL concurrency patterns",
+            50,
+            0.95,
+            vec![0.0, 1.0],
+        ),
+        make_hit(
+            "doc-1-dup",
+            "Rust tokio async cancellation guide duplicate",
+            40,
+            0.85,
+            vec![1.0, 0.0],
+        ),
     ];
 
     let fused = rrf_fuse(&[list_a, list_b], 60.0, 10);
     assert_eq!(fused.len(), 3);
     // doc-2 appears in both lists (rank 2 + rank 1) so it should rank first
-    assert_eq!(fused[0].id, "doc-2");
+    assert_eq!(fused[0].entry.id, "doc-2");
 
     // Budget of 95 fits doc-2 (50) + one of the 40-token docs, preferring diversity
     let selected = mmr_select(&fused, 0.6, 95);

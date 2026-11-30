@@ -6,11 +6,12 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    calculate_token_budget_with_extras, estimate_message_tokens, estimate_tokens,
-    should_use_native_claude_api, AppError, AppResult, CompactionLevel, CompactionSegment,
-    GlobalConfig, MessageNode, MessageRole, ModelClient, ModelSpec, ModelStreamRequest, Store,
-    TokenBudget,
+    estimate_message_tokens, estimate_tokens, should_use_native_claude_api, AppError, AppResult,
+    CompactionLevel, CompactionSegment, GlobalConfig, MessageNode, MessageRole, ModelClient,
+    ModelSpec, ModelStreamRequest, Store, TokenBudget,
 };
+
+use crate::context::budget::calculate_token_budget_with_extras;
 
 pub const LEVEL2_TRIM_THRESHOLD_PCT: f64 = 60.0;
 pub const LEVEL3_SUMMARY_THRESHOLD_PCT: f64 = 80.0;

@@ -5,9 +5,9 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult};
 use kernel::{
-    calculate_token_budget_with_extras, known_model_context_window, Attachment, CompactionLevel,
-    CompactionSegment, Conversation, ConversationTreeView, MessageNode, MessageRole, TokenBudget,
-    TokenUsage, DEFAULT_SYSTEM_PROTOCOL,
+    estimate_message_tokens, estimate_tokens, known_model_context_window, Attachment,
+    CompactionLevel, CompactionSegment, Conversation, ConversationTreeView, MessageNode,
+    MessageRole, TokenBudget, TokenUsage, DEFAULT_SYSTEM_PROTOCOL,
 };
 use crate::sqlite::SqliteStore;
 
@@ -218,16 +218,28 @@ impl TreeEngine {
             .cloned()
             .collect();
 
-        let mut budget = calculate_token_budget_with_extras(
-            DEFAULT_SYSTEM_PROTOCOL,
-            &config.global_user_rules,
-            preset_prompt.as_deref(),
-            conversation.rolling_summary.as_deref(),
-            &effective_path,
-            context_window,
-            0,
-            offloaded_refs_count,
-        );
+        let system_protocol_tokens = estimate_tokens(DEFAULT_SYSTEM_PROTOCOL);
+        let global_rules_tokens = estimate_tokens(&config.global_user_rules);
+        let preset_tokens = preset_prompt.as_deref().map(estimate_tokens).unwrap_or(0);
+        let mut summary_tokens = conversation
+            .rolling_summary
+            .as_deref()
+            .map(estimate_tokens)
+            .unwrap_or(0);
+        let mut history_tokens: u32 = 0;
+        let mut muted_saved_tokens: u32 = 0;
+        for node in &effective_path {
+            let msg_tokens = if node.token_count > 0 {
+                node.token_count
+            } else {
+                estimate_message_tokens(node)
+            };
+            if node.muted_from_context {
+                muted_saved_tokens = muted_saved_tokens.saturating_add(msg_tokens);
+            } else {
+                history_tokens = history_tokens.saturating_add(msg_tokens);
+            }
+        }
 
         let mut summary_segment_tokens: u32 = 0;
         let mut trim_saved_tokens: u32 = 0;
@@ -245,33 +257,42 @@ impl TreeEngine {
             }
         }
 
-        budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
-        budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
-        budget.compacted_saved_tokens = compacted_saved_tokens;
-        budget.active_compactions_count = active_segments.len() as u32;
-        budget.calibration_factor = calibration_factor;
-        budget.window_is_estimated = window_is_estimated;
+        history_tokens = history_tokens.saturating_sub(trim_saved_tokens);
+        summary_tokens = summary_tokens.saturating_add(summary_segment_tokens);
 
-        let raw_total = budget
-            .system_protocol_tokens
-            .saturating_add(budget.global_rules_tokens)
-            .saturating_add(budget.preset_tokens)
-            .saturating_add(budget.summary_tokens)
-            .saturating_add(budget.history_tokens)
-            .saturating_add(u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX));
+        let raw_total = system_protocol_tokens
+            .saturating_add(global_rules_tokens)
+            .saturating_add(preset_tokens)
+            .saturating_add(summary_tokens)
+            .saturating_add(history_tokens);
         let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
             ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
         } else {
             raw_total
         };
-        budget.total_context_tokens = calibrated_total;
-        budget.utilization_pct = if context_window > 0 {
+        let utilization_pct = if context_window > 0 {
             let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
             (pct * 100.0).round() / 100.0
         } else {
             0.0
         };
-        Ok(budget)
+        Ok(TokenBudget {
+            system_protocol_tokens,
+            global_rules_tokens,
+            preset_tokens,
+            history_tokens,
+            muted_saved_tokens,
+            compacted_saved_tokens,
+            active_compactions_count: active_segments.len() as u32,
+            summary_tokens,
+            rag_tokens: 0,
+            offloaded_refs_count,
+            total_context_tokens: calibrated_total,
+            context_window,
+            utilization_pct,
+            calibration_factor,
+            window_is_estimated,
+        })
     }
 }
 

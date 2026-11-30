@@ -9,8 +9,8 @@ use core::{
 use kernel::{
     AppError, AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
     BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry, Command, CompactionSegment,
-    Conversation, ConversationTreeView, EnhancePromptResponse, EventSink, GlobalConfig,
-    HarnessEvent, HitlApprovalResolvedPayload, ModelSpec, OffloadedRef, RetryMessageRequest,
+    Conversation, ConversationTreeView, ErrorClass, EventSink, GlobalConfig, HarnessEvent,
+    HitlApprovalResolvedPayload, ModelSpec, OffloadedRef, PromptEnhanceResult, RetryMessageRequest,
     RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest, SshConfigAlias,
     SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
     DEFAULT_OFFLOAD_INLINE_CHARS,
@@ -182,7 +182,7 @@ impl AppContext {
         raw_prompt: &str,
         preset_id: Option<&str>,
         model_id: Option<&str>,
-    ) -> AppResult<EnhancePromptResponse> {
+    ) -> AppResult<PromptEnhanceResult> {
         let mut config = self.store.get_config()?;
         if let Some(mid) = model_id.map(str::trim).filter(|s| !s.is_empty()) {
             config.default_model = mid.to_string();
@@ -802,6 +802,57 @@ impl AppContext {
             Command::ReportClientLog { entry } => {
                 serde_json::to_value(self.report_client_log(&entry)?)?
             }
+            Command::ListPalaces => serde_json::to_value(self.store.list_palaces()?)?,
+            Command::SavePalace { palace } => serde_json::to_value(self.store.save_palace(&palace)?)?,
+            Command::DeletePalace { palace_id } => {
+                serde_json::to_value(self.store.delete_palace(&palace_id)?)?
+            }
+            Command::MountPalaces {
+                conversation_id,
+                palace_ids,
+            } => serde_json::to_value(
+                self.store
+                    .set_conversation_palaces(&conversation_id, &palace_ids)?,
+            )?,
+            Command::ListMemories { .. }
+            | Command::RememberEntry { .. }
+            | Command::DeleteMemory { .. }
+            | Command::ExportPalace { .. }
+            | Command::ImportPalace { .. }
+            | Command::RebuildPalaceIndex { .. } => {
+                return Err(AppError::coded(
+                    "MEM-501",
+                    ErrorClass::UserFixable,
+                    "Memory palace backend is wired in Stage 5B/5C",
+                ));
+            }
+            Command::ListBrowserProfiles => {
+                serde_json::to_value(self.browser.list_profiles().await?)?
+            }
+            Command::CancelBrowserExec { space_id } => {
+                serde_json::to_value(self.browser.cancel_active(&space_id).await?)?
+            }
+            Command::ListSitePermissions { conversation_id } => {
+                serde_json::to_value(self.store.list_site_permissions(&conversation_id)?)?
+            }
+            Command::RevokeSitePermission {
+                conversation_id,
+                origin,
+            } => serde_json::to_value(
+                self.store
+                    .revoke_site_permission(&conversation_id, &origin)?,
+            )?,
+            Command::ListConversationCapabilities { conversation_id } => serde_json::to_value(
+                self.store
+                    .list_conversation_capabilities(&conversation_id)?,
+            )?,
+            Command::RevokeConversationCapability {
+                conversation_id,
+                capability,
+            } => serde_json::to_value(
+                self.store
+                    .revoke_conversation_capability(&conversation_id, capability)?,
+            )?,
         };
         Ok(val)
     }

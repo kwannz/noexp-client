@@ -2,9 +2,9 @@ use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
 use uuid::Uuid;
 
-use kernel::{AppError, AppResult};
-use kernel::Conversation;
+use kernel::{AppError, AppResult, BrowserControlState, Conversation};
 use crate::sqlite::SqliteStore;
+use crate::stage5_state::parse_control_state;
 use crate::DbResultExt;
 
 impl SqliteStore {
@@ -44,6 +44,8 @@ impl SqliteStore {
             preset_id: preset.map(|p| p.id),
             root_message_id: None,
             rolling_summary: None,
+            browser_profile_id: None,
+            browser_control_state: BrowserControlState::Idle,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -52,8 +54,9 @@ impl SqliteStore {
         conn.execute(
             "INSERT INTO conversations (
                 id, title, active_model, preset_id, root_message_id,
-                rolling_summary, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                rolling_summary, browser_profile_id, browser_control_state,
+                created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 conversation.id,
                 conversation.title,
@@ -61,6 +64,8 @@ impl SqliteStore {
                 conversation.preset_id,
                 conversation.root_message_id,
                 conversation.rolling_summary,
+                conversation.browser_profile_id,
+                "idle",
                 conversation.created_at,
                 conversation.updated_at,
             ],
@@ -77,7 +82,9 @@ impl SqliteStore {
             let pattern = format!("%{}%", q.to_lowercase());
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT c.id, c.title, c.active_model, c.preset_id,
-                        c.root_message_id, c.rolling_summary, c.created_at, c.updated_at
+                        c.root_message_id, c.rolling_summary,
+                        c.browser_profile_id, c.browser_control_state,
+                        c.created_at, c.updated_at
                  FROM conversations c
                  LEFT JOIN message_nodes m ON m.conversation_id = c.id
                  WHERE LOWER(c.title) LIKE ?1
@@ -91,7 +98,9 @@ impl SqliteStore {
         } else {
             let mut stmt = conn.prepare(
                 "SELECT id, title, active_model, preset_id,
-                        root_message_id, rolling_summary, created_at, updated_at
+                        root_message_id, rolling_summary,
+                        browser_profile_id, browser_control_state,
+                        created_at, updated_at
                  FROM conversations
                  ORDER BY updated_at DESC, created_at DESC",
             ).db()?;
@@ -107,7 +116,9 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT id, title, active_model, preset_id,
-                    root_message_id, rolling_summary, created_at, updated_at
+                    root_message_id, rolling_summary,
+                    browser_profile_id, browser_control_state,
+                    created_at, updated_at
              FROM conversations WHERE id = ?1",
             params![conversation_id],
             row_to_conversation,
@@ -242,6 +253,7 @@ impl SqliteStore {
 }
 
 fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
+    let state_raw: String = row.get(7)?;
     Ok(Conversation {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -249,7 +261,9 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         preset_id: row.get(3)?,
         root_message_id: row.get(4)?,
         rolling_summary: row.get(5)?,
-        created_at: row.get(6)?,
-        updated_at: row.get(7)?,
+        browser_profile_id: row.get(6)?,
+        browser_control_state: parse_control_state(&state_raw),
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }

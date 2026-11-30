@@ -9,6 +9,7 @@ mod v002_run_trace;
 mod v003_offloaded_refs_conversation;
 mod v004_preset_versioning;
 mod v005_stage4_loop_context_ssh;
+mod v006_stage5_palaces_browser_caps;
 
 pub struct Migration {
     pub version: u32,
@@ -42,9 +43,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "stage4_loop_context_ssh",
         apply: v005_stage4_loop_context_ssh::apply,
     },
+    Migration {
+        version: 6,
+        name: "stage5_palaces_browser_caps",
+        apply: v006_stage5_palaces_browser_caps::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 5;
+pub const LATEST_SCHEMA_VERSION: u32 = 6;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -225,5 +231,49 @@ mod tests {
             .expect("get calibration")
             .expect("calibration exists");
         assert_eq!(loaded_cal.sample_count, 3);
+
+        // v006: verify palaces, mounts, site permissions, capabilities & conversation browser state
+        let palace = reopened
+            .save_palace(&kernel::PalaceConfig {
+                id: "palace-work".to_string(),
+                name: "Work".to_string(),
+                backend: kernel::MemoryBackendKind::EmbeddedSqlite,
+                external_url: None,
+                embedding_model: "text-embedding-3-small".to_string(),
+                embedding_dim: 1536,
+                chunk_size: 800,
+                chunk_overlap: 120,
+                keyword_only: false,
+                updated_at: String::new(),
+            })
+            .expect("save palace");
+        assert_eq!(palace.id, "palace-work");
+        let mounts = reopened
+            .set_conversation_palaces("c-legacy", &[palace.id.clone()])
+            .expect("mount palace");
+        assert_eq!(mounts.len(), 1);
+        let perm = reopened
+            .grant_site_permission("c-legacy", "https://Example.COM")
+            .expect("grant site perm");
+        assert_eq!(perm.origin, "https://example.com");
+        let cap = reopened
+            .grant_conversation_capability("c-legacy", kernel::CapabilityKind::Browser)
+            .expect("grant capability");
+        assert_eq!(cap.capability, kernel::CapabilityKind::Browser);
+        let updated_conv = reopened
+            .update_conversation_browser_state(
+                "c-legacy",
+                Some(Some("profile-clean")),
+                Some(kernel::BrowserControlState::HandedOff),
+            )
+            .expect("update browser state");
+        assert_eq!(
+            updated_conv.browser_profile_id.as_deref(),
+            Some("profile-clean")
+        );
+        assert_eq!(
+            updated_conv.browser_control_state,
+            kernel::BrowserControlState::HandedOff
+        );
     }
 }

@@ -5,21 +5,29 @@ import type {
   ApprovalRequest,
   BrowserExecRequest,
   BrowserExecResult,
+  BrowserProfileInfo,
   BrowserSpaceState,
+  CapabilityKind,
   ClientLogEntry,
   Command,
   CompactionSegment,
   Conversation,
+  ConversationCapability,
+  ConversationPalaceMount,
   ConversationTreeView,
-  EnhancePromptResponse,
   GlobalConfig,
+  MemoryEntry,
+  MemorySource,
   ModelSpec,
   OffloadedRef,
+  PalaceConfig,
+  PromptEnhanceResult,
   RetryMessageRequest,
   RunStartedResponse,
   RunTraceEvent,
   ScenarioPreset,
   SendMessageRequest,
+  SitePermission,
   SshConfigAlias,
   SshExecRequest,
   SshExecResult,
@@ -306,8 +314,8 @@ export const ipc = {
     rawPrompt: string;
     presetId?: string | null;
     modelId?: string | null;
-  }): Promise<EnhancePromptResponse> {
-    return callCommand<EnhancePromptResponse>({
+  }): Promise<PromptEnhanceResult> {
+    return callCommand<PromptEnhanceResult>({
       cmd: "enhance_prompt",
       args: {
         rawPrompt: params.rawPrompt,
@@ -455,6 +463,141 @@ export const ipc = {
     return callCommand<boolean>({
       cmd: "report_client_log",
       args: { entry },
+    });
+  },
+
+  async listPalaces(): Promise<PalaceConfig[]> {
+    return callCommand<PalaceConfig[]>({ cmd: "list_palaces" });
+  },
+
+  async savePalace(palace: PalaceConfig): Promise<PalaceConfig> {
+    return callCommand<PalaceConfig>({ cmd: "save_palace", args: { palace } });
+  },
+
+  async deletePalace(palaceId: string): Promise<boolean> {
+    return callCommand<boolean>({ cmd: "delete_palace", args: { palaceId } });
+  },
+
+  async mountPalaces(params: {
+    conversationId: string;
+    palaceIds: string[];
+  }): Promise<ConversationPalaceMount[]> {
+    return callCommand<ConversationPalaceMount[]>({
+      cmd: "mount_palaces",
+      args: params,
+    });
+  },
+
+  async listMemories(params: {
+    palaceId: string;
+    room?: string | null;
+    query?: string | null;
+    limit?: number | null;
+  }): Promise<MemoryEntry[]> {
+    return callCommand<MemoryEntry[]>({
+      cmd: "list_memories",
+      args: {
+        palaceId: params.palaceId,
+        room: params.room ?? null,
+        query: params.query ?? null,
+        limit: params.limit ?? null,
+      },
+    });
+  },
+
+  async rememberEntry(params: {
+    palaceId: string;
+    room: string;
+    content: string;
+    conversationId?: string | null;
+    messageId?: string | null;
+    source?: MemorySource;
+  }): Promise<MemoryEntry> {
+    return callCommand<MemoryEntry>({
+      cmd: "remember_entry",
+      args: {
+        palaceId: params.palaceId,
+        room: params.room,
+        content: params.content,
+        conversationId: params.conversationId ?? null,
+        messageId: params.messageId ?? null,
+        source: params.source ?? "explicit_user",
+      },
+    });
+  },
+
+  async deleteMemory(params: {
+    palaceId: string;
+    entryId: string;
+  }): Promise<boolean> {
+    return callCommand<boolean>({ cmd: "delete_memory", args: params });
+  },
+
+  async exportPalace(palaceId: string): Promise<MemoryEntry[]> {
+    return callCommand<MemoryEntry[]>({
+      cmd: "export_palace",
+      args: { palaceId },
+    });
+  },
+
+  async importPalace(params: {
+    palaceId: string;
+    entries: MemoryEntry[];
+  }): Promise<number> {
+    return callCommand<number>({ cmd: "import_palace", args: params });
+  },
+
+  async rebuildPalaceIndex(palaceId: string): Promise<number> {
+    return callCommand<number>({
+      cmd: "rebuild_palace_index",
+      args: { palaceId },
+    });
+  },
+
+  async listBrowserProfiles(): Promise<BrowserProfileInfo[]> {
+    return callCommand<BrowserProfileInfo[]>({ cmd: "list_browser_profiles" });
+  },
+
+  async cancelBrowserExec(spaceId: string): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "cancel_browser_exec",
+      args: { spaceId },
+    });
+  },
+
+  async listSitePermissions(conversationId: string): Promise<SitePermission[]> {
+    return callCommand<SitePermission[]>({
+      cmd: "list_site_permissions",
+      args: { conversationId },
+    });
+  },
+
+  async revokeSitePermission(params: {
+    conversationId: string;
+    origin: string;
+  }): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "revoke_site_permission",
+      args: params,
+    });
+  },
+
+  async listConversationCapabilities(
+    conversationId: string,
+  ): Promise<ConversationCapability[]> {
+    return callCommand<ConversationCapability[]>({
+      cmd: "list_conversation_capabilities",
+      args: { conversationId },
+    });
+  },
+
+  async revokeConversationCapability(params: {
+    conversationId: string;
+    capability: CapabilityKind;
+  }): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "revoke_conversation_capability",
+      args: params,
     });
   },
 
