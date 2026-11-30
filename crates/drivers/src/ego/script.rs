@@ -131,13 +131,28 @@ if (existing && existing.ownership === "user") {{
   process.exit(0);
 }}
 
+if (existing && existing.ownership === "agentDelegatedToUser") {{
+  console.log("{RESULT_SENTINEL}" + JSON.stringify({{
+    taskSpaceId: existing.id,
+    pageLabel: INPUT.preferredPageLabel,
+    url: "",
+    title: "",
+    snapshot: "",
+    screenshotBase64: null,
+    stepLogs: ["ownership: TaskSpace is handed off to user; awaiting next-turn resume"],
+    requestedMaxChars: null,
+    ownership: "agentDelegatedToUser",
+    userTookOver: false,
+    tabUrls: [],
+  }}));
+  process.exit(0);
+}}
+
 const task = !existing
   ? (INPUT.profileId
       ? await taskSpace(INPUT.spaceName, {{ profileId: INPUT.profileId }})
       : await taskSpace(INPUT.spaceName))
-  : existing.ownership === "agentDelegatedToUser"
-    ? await takeOverTaskSpace(INPUT.targetSpaceId)
-    : await taskSpace(INPUT.targetSpaceId);
+  : await taskSpace(INPUT.targetSpaceId);
 
 const managedPages = await task.pages();
 let page = managedPages.find((p) => p.label === INPUT.preferredPageLabel) ?? managedPages[0];

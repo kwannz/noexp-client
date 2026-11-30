@@ -518,6 +518,36 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
         assert!(log_after_handoff.contains("OP:HANDOFF"));
         assert!(!log_after_handoff.contains("OP:FINISH"));
 
+        // 4b. Attempting execute_compound_actions while HandedOff MUST be rejected (BRW-031)
+        // without silently reclaiming control; compound script must never call takeOverTaskSpace.
+        let handed_off_err = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Snapshot { max_chars: Some(200) }],
+                false,
+            )
+            .await
+            .expect_err("HandedOff space must reject compound actions until explicit take_over_space");
+        assert_eq!(handed_off_err.code(), "BRW-031");
+        let log_after_blocked = fs::read_to_string(&log_file).expect("read log");
+        assert!(
+            !log_after_blocked.contains("OP:TAKEOVER"),
+            "rejected HandedOff run must never call takeOverTaskSpace"
+        );
+        let compound_src = build_compound_script(
+            Some(88),
+            "noexp-test",
+            "p1",
+            &[BrowserAction::Snapshot { max_chars: Some(200) }],
+            false,
+            5_000,
+        )
+        .expect("build compound script");
+        assert!(
+            !compound_src.contains("takeOverTaskSpace"),
+            "compound script must never silently invoke takeOverTaskSpace"
+        );
+
         // 5. Next turn takeOverTaskSpace reclaims control
         let taken = driver
             .take_over_space(&space.space_id)

@@ -236,6 +236,13 @@ impl BrowserDriver for EgoLiteDriver {
                     "Browser space {space_id} is closed"
                 )));
             }
+            if space.control_state == BrowserControlState::HandedOff {
+                return Err(AppError::coded(
+                    "BRW-031",
+                    ErrorClass::UserFixable,
+                    "This browser TaskSpace is currently handed off to the user in ego lite. Wait for the user to finish and call take_over_space on the next turn before running further actions.",
+                ));
+            }
             Arc::clone(&space.exec_lock)
         };
 
@@ -247,6 +254,13 @@ impl BrowserDriver for EgoLiteDriver {
             let space = guard
                 .get_mut(space_id)
                 .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
+            if space.control_state == BrowserControlState::HandedOff {
+                return Err(AppError::coded(
+                    "BRW-031",
+                    ErrorClass::UserFixable,
+                    "This browser TaskSpace is currently handed off to the user in ego lite. Wait for the user to finish and call take_over_space on the next turn before running further actions.",
+                ));
+            }
             space.state.status = BrowserSpaceStatus::Busy;
             space.state.updated_at = Utc::now().to_rfc3339();
             space.last_activity = Instant::now();
@@ -302,6 +316,23 @@ impl BrowserDriver for EgoLiteDriver {
                 "BRW-030",
                 ErrorClass::UserFixable,
                 "You took over this browser TaskSpace in ego lite. Automation has stopped without retrying; reply when you want noexp to continue.",
+            ));
+        }
+
+        // Section 6.7 / R-09: TaskSpace is still delegated to user -> never silently reclaim it.
+        if parsed.ownership.as_deref() == Some("agentDelegatedToUser") {
+            let mut guard = self.spaces.write().await;
+            if let Some(space) = guard.get_mut(space_id) {
+                space.active_cancel_tx = None;
+                space.control_state = BrowserControlState::HandedOff;
+                space.state.status = BrowserSpaceStatus::AwaitingApproval;
+                space.state.updated_at = Utc::now().to_rfc3339();
+                space.last_activity = Instant::now();
+            }
+            return Err(AppError::coded(
+                "BRW-031",
+                ErrorClass::UserFixable,
+                "This browser TaskSpace is currently handed off to the user in ego lite. Wait for the user to finish and call take_over_space on the next turn before running further actions.",
             ));
         }
 
