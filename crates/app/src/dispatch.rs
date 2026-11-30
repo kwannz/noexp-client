@@ -229,7 +229,32 @@ impl AppContext {
         conversation_id: Option<String>,
         sink: &dyn EventSink,
     ) -> AppResult<BrowserSpaceState> {
-        let space = self.browser.allocate_space(conversation_id).await?;
+        self.allocate_browser_space_with_profile(conversation_id, None, sink)
+            .await
+    }
+
+    pub async fn allocate_browser_space_with_profile(
+        &self,
+        conversation_id: Option<String>,
+        profile_id: Option<String>,
+        sink: &dyn EventSink,
+    ) -> AppResult<BrowserSpaceState> {
+        let clean_profile = profile_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        if let Some(ref cid) = conversation_id {
+            if let Some(ref pid) = clean_profile {
+                let _updated = self
+                    .store
+                    .update_conversation_browser_state(cid, Some(Some(pid.as_str())), None)?;
+            }
+        }
+        let space = self
+            .browser
+            .allocate_space_with_profile(conversation_id, clean_profile)
+            .await?;
         sink.emit(HarnessEvent::BrowserSpaceUpdated(space.clone()));
         Ok(space)
     }
@@ -737,8 +762,11 @@ impl AppContext {
             Command::ListBrowserSpaces => {
                 serde_json::to_value(self.list_browser_spaces().await?)?
             }
-            Command::AllocateBrowserSpace { conversation_id } => serde_json::to_value(
-                self.allocate_browser_space(conversation_id, sink.as_ref())
+            Command::AllocateBrowserSpace {
+                conversation_id,
+                profile_id,
+            } => serde_json::to_value(
+                self.allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref())
                     .await?,
             )?,
             Command::ReleaseBrowserSpace { space_id } => {
@@ -813,6 +841,9 @@ impl AppContext {
             } => serde_json::to_value(
                 self.store
                     .set_conversation_palaces(&conversation_id, &palace_ids)?,
+            )?,
+            Command::ListMountedPalaces { conversation_id } => serde_json::to_value(
+                self.store.list_conversation_palaces(&conversation_id)?,
             )?,
             Command::ListMemories { .. }
             | Command::RememberEntry { .. }

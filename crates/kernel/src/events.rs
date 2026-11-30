@@ -262,7 +262,7 @@ pub enum Command {
     CancelRun { run_id: String },
     ListBrowserSpaces,
     #[serde(rename_all = "camelCase")]
-    AllocateBrowserSpace { conversation_id: Option<String> },
+    AllocateBrowserSpace { conversation_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] profile_id: Option<String> },
     #[serde(rename_all = "camelCase")]
     ReleaseBrowserSpace { space_id: String },
     ExecuteBrowserScript { req: BrowserExecRequest },
@@ -287,6 +287,7 @@ pub enum Command {
     SavePalace { palace: PalaceConfig },
     #[serde(rename_all = "camelCase")] DeletePalace { palace_id: String },
     #[serde(rename_all = "camelCase")] MountPalaces { conversation_id: String, palace_ids: Vec<String> },
+    #[serde(rename_all = "camelCase")] ListMountedPalaces { conversation_id: String },
     #[serde(rename_all = "camelCase")] ListMemories { palace_id: String, room: Option<String>, query: Option<String>, limit: Option<u32> },
     #[serde(rename_all = "camelCase")] RememberEntry { palace_id: String, room: String, content: String, conversation_id: Option<String>, message_id: Option<String>, #[serde(default)] source: MemorySource },
     #[serde(rename_all = "camelCase")] DeleteMemory { palace_id: String, entry_id: String },

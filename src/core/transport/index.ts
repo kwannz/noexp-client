@@ -354,10 +354,11 @@ export const ipc = {
 
   async allocateBrowserSpace(
     conversationId: string | null = null,
+    profileId: string | null = null,
   ): Promise<BrowserSpaceState> {
     return callCommand<BrowserSpaceState>({
       cmd: "allocate_browser_space",
-      args: { conversationId },
+      args: { conversationId, profileId },
     });
   },
 
@@ -485,6 +486,15 @@ export const ipc = {
     return callCommand<ConversationPalaceMount[]>({
       cmd: "mount_palaces",
       args: params,
+    });
+  },
+
+  async listMountedPalaces(
+    conversationId: string,
+  ): Promise<ConversationPalaceMount[]> {
+    return callCommand<ConversationPalaceMount[]>({
+      cmd: "list_mounted_palaces",
+      args: { conversationId },
     });
   },
 

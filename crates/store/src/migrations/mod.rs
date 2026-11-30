@@ -239,6 +239,8 @@ mod tests {
                 name: "Work".to_string(),
                 backend: kernel::MemoryBackendKind::EmbeddedSqlite,
                 external_url: None,
+                external_api_key: None,
+                has_external_api_key: false,
                 embedding_model: "text-embedding-3-small".to_string(),
                 embedding_dim: 1536,
                 chunk_size: 800,

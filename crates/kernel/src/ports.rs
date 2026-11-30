@@ -164,6 +164,10 @@ pub trait MemoryStore: Send + Sync {
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {
     async fn allocate_space(&self, conversation_id: Option<String>) -> Result<BrowserSpaceState, AppError>;
+    async fn allocate_space_with_profile(&self, conversation_id: Option<String>, _profile_id: Option<String>) -> Result<BrowserSpaceState, AppError> {
+        self.allocate_space(conversation_id).await
+    }
+    async fn is_available(&self) -> bool { true }
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
     async fn execute_compound_actions(&self, space_id: &str, actions: &[BrowserAction], task_done_cleanup: bool) -> Result<BrowserExecResult, AppError>;

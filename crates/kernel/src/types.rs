@@ -418,6 +418,8 @@ pub struct PalaceConfig {
     pub name: String,
     #[serde(default)] pub backend: MemoryBackendKind,
     #[serde(default)] #[ts(optional = nullable)] pub external_url: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub external_api_key: Option<String>,
+    #[serde(default)] pub has_external_api_key: bool,
     pub embedding_model: String,
     pub embedding_dim: u32,
     pub chunk_size: u32,

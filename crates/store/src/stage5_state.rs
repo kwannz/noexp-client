@@ -68,6 +68,8 @@ fn row_to_palace(row: &Row<'_>) -> rusqlite::Result<PalaceConfig> {
         name: row.get(1)?,
         backend: parse_backend(&backend_raw),
         external_url: row.get(3)?,
+        external_api_key: None,
+        has_external_api_key: false,
         embedding_model: row.get(4)?,
         embedding_dim: dim.max(0) as u32,
         chunk_size: chunk_size.max(64) as u32,
@@ -131,6 +133,8 @@ impl SqliteStore {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string),
+            external_api_key: None,
+            has_external_api_key: palace.has_external_api_key,
             embedding_model: if palace.embedding_model.trim().is_empty() {
                 "text-embedding-3-small".to_string()
             } else {
