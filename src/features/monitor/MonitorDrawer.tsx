@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   BarChart3,
   Bug,
   Clock,
+  Eye,
   FileCode2,
   Flame,
   Loader2,
@@ -63,6 +64,8 @@ export function MonitorDrawer({
     snapshot,
     recentTrace,
     telemetryConfig,
+    telemetryPreview,
+    loadingPreview,
     savingTelemetry,
     flushingTelemetry,
     telemetryNotice,
@@ -70,8 +73,28 @@ export function MonitorDrawer({
     setWindowHours,
     refresh,
     setTelemetryMode,
+    loadTelemetryPreview,
+    clearTelemetryPreview,
     flushTelemetry,
   } = useMonitorStore();
+  const [pendingFullLogsConfirm, setPendingFullLogsConfirm] = useState(false);
+
+  const handleSelectTelemetryMode = (mode: TelemetryMode) => {
+    const currentMode = telemetryConfig?.mode ?? "off";
+    if (mode === "full_logs" && currentMode !== "full_logs") {
+      setPendingFullLogsConfirm(true);
+      clearTelemetryPreview();
+      return;
+    }
+    setPendingFullLogsConfirm(false);
+    clearTelemetryPreview();
+    void setTelemetryMode(mode);
+  };
+
+  const handleConfirmFullLogs = async () => {
+    await setTelemetryMode("full_logs");
+    setPendingFullLogsConfirm(false);
+  };
 
   const kpis = useMemo(() => computeMonitorKpis(snapshot), [snapshot]);
   const buckets = snapshot?.buckets ?? [];
@@ -453,7 +476,7 @@ export function MonitorDrawer({
                       key={mode}
                       type="button"
                       disabled={savingTelemetry}
-                      onClick={() => void setTelemetryMode(mode)}
+                      onClick={() => handleSelectTelemetryMode(mode)}
                       className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         active
                           ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-accent-warm"
@@ -464,19 +487,90 @@ export function MonitorDrawer({
                     </button>
                   );
                 })}
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={loadingPreview}
+                  onClick={() =>
+                    void loadTelemetryPreview(
+                      pendingFullLogsConfirm
+                        ? "full_logs"
+                        : (telemetryConfig?.mode ?? "stats"),
+                    )
+                  }
+                >
+                  <Eye className="h-3 w-3" />
+                  {tg("monitor.telemetryPreview")}
+                </Button>
               </div>
 
-              {telemetryConfig?.mode === "full_logs" && (
-                <p className="text-[11px] text-accent-warm">
-                  {tg("monitor.telemetryFullWarning")}
-                </p>
+              {pendingFullLogsConfirm && (
+                <div
+                  role="alertdialog"
+                  data-testid="monitor-full-logs-confirm"
+                  className="rounded-lg border border-accent-warm/40 bg-[var(--accent-warm-soft)] p-2.5 space-y-2"
+                >
+                  <p className="text-[11px] text-accent-warm leading-relaxed">
+                    {tg("monitor.telemetryFullWarning")}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={loadingPreview}
+                      onClick={() => void loadTelemetryPreview("full_logs")}
+                    >
+                      <Eye className="h-3 w-3" />
+                      {tg("monitor.telemetryPreview")}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="accent"
+                      disabled={savingTelemetry}
+                      onClick={() => void handleConfirmFullLogs()}
+                    >
+                      {tg("monitor.telemetryConfirmEnable")}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setPendingFullLogsConfirm(false);
+                        clearTelemetryPreview();
+                      }}
+                    >
+                      {tg("monitor.telemetryCancel")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {telemetryConfig?.mode === "full_logs" &&
+                !pendingFullLogsConfirm && (
+                  <p className="text-[11px] text-accent-warm">
+                    {tg("monitor.telemetryFullWarning")}
+                  </p>
+                )}
+
+              {telemetryPreview && (
+                <pre className="max-h-40 overflow-auto rounded-lg border border-hairline bg-surface p-2 font-mono text-[10.5px] text-ink-secondary">
+                  {telemetryPreview.payloadJson}
+                </pre>
               )}
 
               {telemetryNotice && (
-                <p className="text-[11px] text-accent-emerald">
+                <p
+                  className={`text-[11px] ${
+                    telemetryNotice === "skipped"
+                      ? "text-accent-warm"
+                      : "text-accent-emerald"
+                  }`}
+                >
                   {telemetryNotice === "flushed"
                     ? tg("monitor.telemetryFlushed")
-                    : tg("monitor.telemetrySaved")}
+                    : telemetryNotice === "skipped"
+                      ? tg("monitor.telemetrySkipped")
+                      : tg("monitor.telemetrySaved")}
                 </p>
               )}
             </section>

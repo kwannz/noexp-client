@@ -6,6 +6,7 @@ import type {
   RunTraceEvent,
   TelemetryConfig,
   TelemetryMode,
+  TelemetryPreview,
 } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
@@ -89,15 +90,19 @@ interface MonitorStoreState {
   snapshot: MonitorDashboardSnapshot | null;
   recentTrace: RunTraceEvent[];
   telemetryConfig: TelemetryConfig | null;
+  telemetryPreview: TelemetryPreview | null;
+  loadingPreview: boolean;
   savingTelemetry: boolean;
   flushingTelemetry: boolean;
-  telemetryNotice: string | null;
+  telemetryNotice: "saved" | "flushed" | "skipped" | null;
 
   openDrawer: () => Promise<void>;
   close: () => void;
   setWindowHours: (hours: MonitorWindowHours) => Promise<void>;
   refresh: () => Promise<void>;
   setTelemetryMode: (mode: TelemetryMode) => Promise<void>;
+  loadTelemetryPreview: (mode: TelemetryMode) => Promise<void>;
+  clearTelemetryPreview: () => void;
   flushTelemetry: () => Promise<void>;
 }
 
@@ -109,16 +114,18 @@ export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
   snapshot: null,
   recentTrace: [],
   telemetryConfig: null,
+  telemetryPreview: null,
+  loadingPreview: false,
   savingTelemetry: false,
   flushingTelemetry: false,
   telemetryNotice: null,
 
   openDrawer: async () => {
-    set({ open: true, telemetryNotice: null });
+    set({ open: true, telemetryNotice: null, telemetryPreview: null });
     await get().refresh();
   },
 
-  close: () => set({ open: false }),
+  close: () => set({ open: false, telemetryPreview: null }),
 
   setWindowHours: async (hours) => {
     set({ windowHours: hours });
@@ -170,11 +177,29 @@ export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
     }
   },
 
+  loadTelemetryPreview: async (mode) => {
+    set({ loadingPreview: true, error: null });
+    try {
+      const preview = await ipc.previewTelemetryPayload(mode);
+      set({ telemetryPreview: preview, loadingPreview: false });
+    } catch (err) {
+      set({
+        loadingPreview: false,
+        error: extractErrorMessage(err),
+      });
+    }
+  },
+
+  clearTelemetryPreview: () => set({ telemetryPreview: null }),
+
   flushTelemetry: async () => {
     set({ flushingTelemetry: true, error: null, telemetryNotice: null });
     try {
-      await ipc.flushTelemetryNow();
-      set({ flushingTelemetry: false, telemetryNotice: "flushed" });
+      const sent = await ipc.flushTelemetryNow();
+      set({
+        flushingTelemetry: false,
+        telemetryNotice: sent ? "flushed" : "skipped",
+      });
     } catch (err) {
       set({
         flushingTelemetry: false,
