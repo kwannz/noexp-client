@@ -86,3 +86,42 @@ test("[U-18] sidebar rename Escape cancels without subsequent onBlur committing"
   });
   assert.equal(committed.length, 2);
 });
+
+test("[U-08] sidebar shortcut hint uses platform-aware formatShortcut instead of hardcoded ⌘", async () => {
+  const sidebarSrc = await readFile(
+    path.join(rootDir, "src/features/sidebar/Sidebar.tsx"),
+    "utf8",
+  );
+  assert.match(
+    sidebarSrc,
+    /formatShortcut\s*\(\s*"⌘⇧O"\s*,\s*"Ctrl\+Shift\+O"\s*\)/,
+    "Sidebar must format New Chat shortcut via formatShortcut",
+  );
+  assert.doesNotMatch(
+    sidebarSrc,
+    />\s*⌘⇧O\s*</,
+    "Sidebar must not hardcode macOS ⌘⇧O glyph directly in JSX",
+  );
+
+  const { formatShortcut } = await loadTsModule(
+    "src/ui/platform.ts",
+    "platform.mjs",
+  );
+  const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      value: { platform: "Win32", userAgent: "Windows NT 10.0" },
+      configurable: true,
+    });
+    assert.equal(formatShortcut("⌘⇧O", "Ctrl+Shift+O"), "Ctrl+Shift+O");
+    Object.defineProperty(globalThis, "navigator", {
+      value: { platform: "MacIntel", userAgent: "Macintosh" },
+      configurable: true,
+    });
+    assert.equal(formatShortcut("⌘⇧O", "Ctrl+Shift+O"), "⌘⇧O");
+  } finally {
+    if (origNavigator) {
+      Object.defineProperty(globalThis, "navigator", origNavigator);
+    }
+  }
+});

@@ -22,6 +22,7 @@ import {
   useI18n,
 } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
+import { formatShortcut } from "@/ui/platform";
 import { cn } from "@/ui/utils";
 import { createRenameGuard } from "@/features/sidebar/renameGuard";
 
@@ -145,7 +146,7 @@ export function Sidebar({
             {t("sidebar.newChat")}
           </span>
           <span className="font-mono text-[10px] text-ink-muted bg-surface border border-hairline px-1.5 py-0.5 rounded">
-            ⌘⇧O
+            {formatShortcut("⌘⇧O", "Ctrl+Shift+O")}
           </span>
         </button>
 
