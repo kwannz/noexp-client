@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -9,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::error::{AppError, AppResult};
+use crate::error::AppError;
 use crate::models::{ApprovalRequest, BrowserAction, RiskCategory};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

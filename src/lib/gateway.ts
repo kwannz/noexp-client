@@ -93,16 +93,6 @@ export function isStreamOptionsRejection(status: number, body: string): boolean 
   );
 }
 
-function isAnthropicThinkingRejection(status: number, body: string): boolean {
-  if (status !== 400 && status !== 422) return false;
-  const msg = body.toLowerCase();
-  return (
-    msg.includes("thinking") ||
-    msg.includes("budget_tokens") ||
-    msg.includes("extended thinking")
-  );
-}
-
 function assertValidGatewayBaseUrl(baseUrl: string): void {
   let parsed: URL;
   try {
@@ -154,98 +144,6 @@ function safeParseJson<T>(rawText: string, context: string): T {
         : `${context} returned an empty or invalid JSON response.`,
     );
   }
-}
-
-function isCompleteSseDataPayload(buf: string): boolean {
-  const trimmed = buf.trim();
-  if (!trimmed) return false;
-  if (trimmed === "[DONE]") return true;
-  try {
-    JSON.parse(trimmed);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * WHATWG-compliant SSE line/event framer supporting:
- * - Arbitrary UTF-8 chunk boundaries & CRLF/LF line endings
- * - Multi-line `data:` events joined with `\n` and dispatched at blank lines
- * - Non-compliant single-line JSON `data:` streams without separating blank lines
- * - Raw non-SSE text capture for HTTP 200 plain-text JSON fallback
- */
-function createSseStreamParser(onDataEvent: (rawData: string) => void) {
-  let lineBuffer = "";
-  let dataLines: string[] = [];
-  let sawSseData = false;
-  let nonSseBuffer = "";
-
-  const flushEvent = () => {
-    if (dataLines.length === 0) return;
-    const joined = dataLines.join("\n");
-    dataLines = [];
-    sawSseData = true;
-    onDataEvent(joined);
-  };
-
-  const handleLine = (rawLine: string) => {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line === "") {
-      flushEvent();
-      return;
-    }
-    if (line.startsWith(":")) {
-      // SSE comment / keep-alive ping
-      return;
-    }
-    if (line.startsWith("data:")) {
-      const value = line.startsWith("data: ") ? line.slice(6) : line.slice(5);
-      // Handle non-compliant gateways that emit back-to-back `data: {...}` lines with no blank line
-      if (dataLines.length > 0 && isCompleteSseDataPayload(dataLines.join("\n"))) {
-        flushEvent();
-      }
-      dataLines.push(value);
-      return;
-    }
-    if (
-      line.startsWith("event:") ||
-      line.startsWith("id:") ||
-      line.startsWith("retry:")
-    ) {
-      return;
-    }
-    if (!sawSseData && dataLines.length === 0 && line.trim()) {
-      if (nonSseBuffer.length < 32_000) {
-        nonSseBuffer += line + "\n";
-      }
-    }
-  };
-
-  return {
-    push(text: string) {
-      if (!text) return;
-      lineBuffer += text;
-      const lines = lineBuffer.split("\n");
-      lineBuffer = lines.pop() ?? "";
-      for (const line of lines) {
-        handleLine(line);
-      }
-    },
-    finish() {
-      if (lineBuffer.length > 0) {
-        handleLine(lineBuffer);
-        lineBuffer = "";
-      }
-      flushEvent();
-    },
-    get sawSseData() {
-      return sawSseData;
-    },
-    get nonSseBuffer() {
-      return nonSseBuffer;
-    },
-  };
 }
 
 /**
