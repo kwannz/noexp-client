@@ -1,0 +1,757 @@
+import {
+  useCallback,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from "react";
+import type {
+  ApprovalRequest,
+  ArtifactPreview,
+  Attachment,
+  BrowserAction,
+  BrowserExecResult,
+  BrowserSpaceState,
+  Conversation,
+  ConversationTreeView,
+  GlobalConfig,
+  HarnessPhase,
+  ModelSpec,
+  OffloadedRef,
+  ScenarioPreset,
+  SshExecResult,
+  SshProfile,
+} from "@/types/ipc";
+import { ipc } from "@/lib/tauri";
+import { isLocalGatewayUrl } from "@/lib/gateway";
+import { extractLatestPreviewableArtifact } from "@/lib/markdown";
+import { extractErrorMessage } from "@/lib/utils";
+
+interface UseWorkspaceActionsParams {
+  config: GlobalConfig | null;
+  setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
+  models: ModelSpec[];
+  catalogModels: ModelSpec[];
+  customModelsRef: MutableRefObject<ModelSpec[]>;
+  isLiveSynced: boolean;
+  presets: ScenarioPreset[];
+  searchQuery: string;
+  activeConvId: string | null;
+  setActiveConvId: Dispatch<SetStateAction<string | null>>;
+  setConversations: Dispatch<SetStateAction<Conversation[]>>;
+  treeView: ConversationTreeView | null;
+  setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
+  selectedModelId: string;
+  setSelectedModelId: Dispatch<SetStateAction<string>>;
+  selectedPresetId: string | null;
+  setSelectedPresetId: Dispatch<SetStateAction<string | null>>;
+  prompt: string;
+  setPrompt: Dispatch<SetStateAction<string>>;
+  attachments: Attachment[];
+  setAttachments: Dispatch<SetStateAction<Attachment[]>>;
+  enableThinking: boolean;
+  enableBrowser: boolean;
+  setEnableBrowser: Dispatch<SetStateAction<boolean>>;
+  isEnhancing: boolean;
+  setIsEnhancing: Dispatch<SetStateAction<boolean>>;
+  setScrollSignal: Dispatch<SetStateAction<number>>;
+  activeRunId: string | null;
+  setActiveRunId: Dispatch<SetStateAction<string | null>>;
+  setStreamingMessageId: Dispatch<SetStateAction<string | null>>;
+  setHarnessPhase: Dispatch<SetStateAction<HarnessPhase>>;
+  setPhaseDetail: Dispatch<SetStateAction<string | null>>;
+  spaces: BrowserSpaceState[];
+  setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
+  activeSpaceId: string | null;
+  setActiveSpaceId: Dispatch<SetStateAction<string | null>>;
+  setLastExecResult: Dispatch<SetStateAction<BrowserExecResult | null>>;
+  setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
+  setSplitTab: Dispatch<SetStateAction<"browser" | "preview">>;
+  setSplitOpen: Dispatch<SetStateAction<boolean>>;
+  setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
+  setSshProfiles: Dispatch<SetStateAction<SshProfile[]>>;
+  activeSshProfileId: string | null;
+  setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
+  handleSyncModels: (silent?: boolean) => Promise<void>;
+  focusComposer: () => void;
+  showToast: (text: string, kind?: "info" | "error") => void;
+}
+
+export function useWorkspaceActions({
+  config,
+  setConfig,
+  models,
+  catalogModels,
+  customModelsRef,
+  isLiveSynced,
+  presets,
+  searchQuery,
+  activeConvId,
+  setActiveConvId,
+  setConversations,
+  treeView,
+  setTreeView,
+  selectedModelId,
+  setSelectedModelId,
+  selectedPresetId,
+  setSelectedPresetId,
+  prompt,
+  setPrompt,
+  attachments,
+  setAttachments,
+  enableThinking,
+  enableBrowser,
+  setEnableBrowser,
+  isEnhancing,
+  setIsEnhancing,
+  setScrollSignal,
+  activeRunId,
+  setActiveRunId,
+  setStreamingMessageId,
+  setHarnessPhase,
+  setPhaseDetail,
+  spaces,
+  setSpaces,
+  activeSpaceId,
+  setActiveSpaceId,
+  setLastExecResult,
+  setArtifact,
+  setSplitTab,
+  setSplitOpen,
+  setPendingApprovals,
+  setSshProfiles,
+  activeSshProfileId,
+  setActiveSshProfileId,
+  handleSyncModels,
+  focusComposer,
+  showToast,
+}: UseWorkspaceActionsParams) {
+  const refreshConversations = useCallback(
+    async (query: string = "") => {
+      try {
+        const list = await ipc.listConversations(query.trim() || null);
+        setConversations(list);
+        return list;
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error");
+        return [];
+      }
+    },
+    [setConversations, showToast],
+  );
+
+  const loadConversationTree = useCallback(
+    async (conversationId: string) => {
+      try {
+        const view = await ipc.getConversationTree(conversationId);
+        setTreeView(view);
+        setActiveConvId(conversationId);
+        setSelectedModelId(view.conversation.activeModel);
+        setSelectedPresetId(view.conversation.presetId);
+        // Auto-discover latest previewable artifact in loaded thread (or clear if none)
+        let latestArtifact: ArtifactPreview | null = null;
+        for (let i = view.activePath.length - 1; i >= 0; i--) {
+          const n = view.activePath[i];
+          if (n.role === "assistant") {
+            const found = extractLatestPreviewableArtifact(n.content, n.id);
+            if (found) {
+              latestArtifact = found;
+              break;
+            }
+          }
+        }
+        setArtifact(latestArtifact);
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error");
+      }
+    },
+    [
+      setActiveConvId,
+      setArtifact,
+      setSelectedModelId,
+      setSelectedPresetId,
+      setTreeView,
+      showToast,
+    ],
+  );
+
+  const handleNewChat = useCallback(
+    async (presetId: string | null = null) => {
+      try {
+        const preset = presets.find((p) => p.id === presetId) ?? null;
+        const presetModelAvailable =
+          preset &&
+          (!isLiveSynced ||
+            models.some((m) => m.id === preset.defaultModel) ||
+            customModelsRef.current.some((m) => m.id === preset.defaultModel));
+        const model =
+          (presetModelAvailable ? preset.defaultModel : null) ??
+          selectedModelId ??
+          config?.defaultModel ??
+          models[0]?.id ??
+          "claude-sonnet-4";
+        const created = await ipc.createConversation({
+          title: preset ? `${preset.title} Session` : "New Chat",
+          model,
+          presetId,
+        });
+        await refreshConversations(searchQuery);
+        await loadConversationTree(created.id);
+        setSelectedPresetId(presetId);
+        if (preset?.enabledTools.includes("ego_lite_browser")) {
+          setEnableBrowser(true);
+        }
+        focusComposer();
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error");
+      }
+    },
+    [
+      config?.defaultModel,
+      customModelsRef,
+      focusComposer,
+      isLiveSynced,
+      loadConversationTree,
+      models,
+      presets,
+      refreshConversations,
+      searchQuery,
+      selectedModelId,
+      setEnableBrowser,
+      setSelectedPresetId,
+      showToast,
+    ],
+  );
+
+  const handleAllocateSpace = useCallback(async () => {
+    try {
+      const created = await ipc.allocateBrowserSpace(activeConvId);
+      setSpaces((prev) =>
+        prev.some((s) => s.spaceId === created.spaceId)
+          ? prev
+          : [...prev, created],
+      );
+      setActiveSpaceId(created.spaceId);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
+
+  const handleSelectPreset = async (preset: ScenarioPreset) => {
+    setSelectedPresetId(preset.id);
+    const presetModelAvailable =
+      !isLiveSynced ||
+      catalogModels.some((m) => m.id === preset.defaultModel);
+    if (presetModelAvailable) {
+      setSelectedModelId(preset.defaultModel);
+      if (activeConvId) {
+        void ipc.updateConversationModel(activeConvId, preset.defaultModel);
+      }
+    }
+    if (preset.enabledTools.includes("ego_lite_browser")) {
+      setEnableBrowser(true);
+      setSplitOpen(true);
+      setSplitTab("browser");
+      if (spaces.length === 0) void handleAllocateSpace();
+    }
+    if (activeConvId) {
+      try {
+        await ipc.updateConversationPreset({
+          conversationId: activeConvId,
+          presetId: preset.id,
+        });
+        const view = await ipc.getConversationTree(activeConvId);
+        setTreeView(view);
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error");
+      }
+    }
+    showToast(`Preset active: ${preset.title}`);
+    focusComposer();
+  };
+
+  const handleClearPreset = async () => {
+    setSelectedPresetId(null);
+    if (activeConvId) {
+      try {
+        await ipc.updateConversationPreset({
+          conversationId: activeConvId,
+          presetId: null,
+        });
+        const view = await ipc.getConversationTree(activeConvId);
+        setTreeView(view);
+        showToast("Preset cleared");
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error");
+      }
+    }
+    focusComposer();
+  };
+
+  const handleCompactHistory = async () => {
+    if (!activeConvId) return;
+    try {
+      const view = await ipc.compactConversation(activeConvId);
+      setTreeView(view);
+      showToast("History compacted into rolling summary");
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleDeleteConversation = async (id: string) => {
+    try {
+      await ipc.deleteConversation(id);
+      const remaining = await refreshConversations(searchQuery);
+      if (activeConvId === id) {
+        if (remaining.length > 0) {
+          await loadConversationTree(remaining[0].id);
+        } else {
+          await handleNewChat(null);
+        }
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleRenameConversation = async (id: string, title: string) => {
+    try {
+      const updated = await ipc.renameConversation(id, title);
+      if (updated) {
+        await refreshConversations(searchQuery);
+        if (activeConvId === id) {
+          setTreeView((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  conversation: { ...prev.conversation, title: updated.title },
+                }
+              : prev,
+          );
+        }
+        showToast("Thread renamed");
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleExportConversation = async (id: string) => {
+    try {
+      const view = await ipc.getConversationTree(id);
+      const mdLines = [
+        `# ${view.conversation.title}`,
+        ``,
+        `> Model: ${view.conversation.activeModel} · Exported ${new Date().toISOString()}`,
+        ``,
+      ];
+      for (const msg of view.activePath) {
+        mdLines.push(
+          `## ${msg.role === "user" ? "User" : msg.model ?? "Assistant"}`,
+          ``,
+          msg.content,
+          ``,
+        );
+      }
+      const blob = new Blob([mdLines.join("\n")], {
+        type: "text/markdown;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safe = view.conversation.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      a.href = url;
+      a.download = `${safe || "prism-chat"}.md`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Exported thread as Markdown");
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleAskFixError = (errorSummary: string) => {
+    setPrompt(
+      `The Live Studio artifact threw this runtime error:\n\`\`\`\n${errorSummary}\n\`\`\`\nPlease fix it and return the updated complete artifact.`,
+    );
+    focusComposer();
+  };
+
+  const handleSend = async (overrideText?: string) => {
+    const content = (overrideText ?? prompt).trim();
+    if (!content && attachments.length === 0) return;
+
+    try {
+      let convId = activeConvId;
+      if (!convId) {
+        const created = await ipc.createConversation({
+          title: content.slice(0, 44) || "New Chat",
+          model: selectedModelId,
+          presetId: selectedPresetId,
+        });
+        convId = created.id;
+        setActiveConvId(convId);
+      }
+
+      const activePath = treeView?.activePath ?? [];
+      const parentId =
+        activePath.length > 0 ? activePath[activePath.length - 1].id : null;
+
+      setPrompt("");
+      const sentAttachments = [...attachments];
+      setAttachments([]);
+      setHarnessPhase("compiling_prompt");
+      setScrollSignal((n) => n + 1);
+
+      const started = await ipc.sendMessage({
+        conversationId: convId,
+        parentId,
+        content,
+        model: selectedModelId,
+        presetId: selectedPresetId,
+        attachments: sentAttachments,
+        enableThinking,
+        enableBrowser,
+      });
+
+      setActiveRunId(started.runId);
+      setStreamingMessageId(started.assistantMessageId);
+
+      const view = await ipc.getConversationTree(convId);
+      setTreeView(view);
+      await refreshConversations(searchQuery);
+    } catch (err) {
+      setActiveRunId(null);
+      setStreamingMessageId(null);
+      setHarnessPhase("failed");
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleRetryWithModel = async (
+    assistantMessageId: string,
+    modelId: string,
+  ) => {
+    if (!activeConvId) return;
+    try {
+      setSelectedModelId(modelId);
+      setHarnessPhase("compiling_prompt");
+      setScrollSignal((n) => n + 1);
+      const started = await ipc.retryMessageWithModel({
+        conversationId: activeConvId,
+        targetAssistantId: assistantMessageId,
+        model: modelId,
+        enableThinking,
+        enableBrowser,
+      });
+      setActiveRunId(started.runId);
+      setStreamingMessageId(started.assistantMessageId);
+      const view = await ipc.getConversationTree(activeConvId);
+      setTreeView(view);
+    } catch (err) {
+      setActiveRunId(null);
+      setStreamingMessageId(null);
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeRunId) return;
+    try {
+      await ipc.cancelRun(activeRunId);
+      setActiveRunId(null);
+      setStreamingMessageId(null);
+      setHarnessPhase("cancelled");
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleSwitchBranch = async (parentId: string, childId: string) => {
+    if (!activeConvId) return;
+    try {
+      const view = await ipc.switchBranch({
+        conversationId: activeConvId,
+        parentId,
+        childId,
+      });
+      setTreeView(view);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleForkFromMessage = async (messageId: string) => {
+    if (!activeConvId) return;
+    try {
+      const forked = await ipc.forkConversation({
+        conversationId: activeConvId,
+        fromMessageId: messageId,
+      });
+      await refreshConversations(searchQuery);
+      await loadConversationTree(forked.id);
+      showToast(`Forked to "${forked.title}"`);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleToggleMute = async (messageId: string, muted: boolean) => {
+    if (!activeConvId) return;
+    try {
+      const budget = await ipc.setMessageMuted({
+        conversationId: activeConvId,
+        messageId,
+        muted,
+      });
+      setTreeView((prev) => {
+        if (!prev) return prev;
+        const target = prev.nodes[messageId];
+        if (!target) return prev;
+        const updated = { ...target, mutedFromContext: muted };
+        return {
+          ...prev,
+          budget,
+          nodes: { ...prev.nodes, [messageId]: updated },
+          activePath: prev.activePath.map((n) =>
+            n.id === messageId ? updated : n,
+          ),
+        };
+      });
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleEnhancePrompt = async () => {
+    if (!prompt.trim() || isEnhancing) return;
+    setIsEnhancing(true);
+    try {
+      const res = await ipc.enhancePrompt({
+        rawPrompt: prompt,
+        presetId: selectedPresetId,
+        modelId: selectedModelId,
+      });
+      setPrompt(res.enhancedPrompt);
+      showToast(
+        res.usedGateway ? "Prompt polished via gateway" : "Prompt structured",
+      );
+      focusComposer();
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    } finally {
+      setIsEnhancing(false);
+    }
+  };
+
+  const handleSaveConfig = async (next: GlobalConfig): Promise<boolean> => {
+    try {
+      const saved = await ipc.saveConfig(next);
+      setConfig(saved);
+      if (activeConvId) {
+        const budget = await ipc.getTokenBudget(activeConvId);
+        setTreeView((prev) => (prev ? { ...prev, budget } : prev));
+      }
+      showToast("Settings saved");
+      if (
+        saved.gatewayBaseUrl.trim() &&
+        (saved.apiKey.trim() || isLocalGatewayUrl(saved.gatewayBaseUrl))
+      ) {
+        void handleSyncModels(false);
+      }
+      return true;
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+      return false;
+    }
+  };
+
+  const handlePreviewArtifact = (nextArtifact: ArtifactPreview) => {
+    setArtifact(nextArtifact);
+    setSplitTab("preview");
+    setSplitOpen(true);
+  };
+
+  const handleReleaseSpace = async (spaceId: string) => {
+    try {
+      await ipc.releaseBrowserSpace(spaceId);
+      setSpaces((prev) => {
+        const next = prev.filter((s) => s.spaceId !== spaceId);
+        if (activeSpaceId === spaceId) {
+          setActiveSpaceId(next[0]?.spaceId ?? null);
+        }
+        return next;
+      });
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleRunBrowserActions = async (
+    spaceId: string,
+    actions: BrowserAction[],
+    taskDoneCleanup: boolean,
+  ): Promise<BrowserExecResult | null> => {
+    try {
+      const res = await ipc.executeBrowserScript({
+        conversationId: activeConvId,
+        spaceId,
+        actions,
+        taskDoneCleanup,
+      });
+      setLastExecResult(res);
+      const updated = await ipc.listBrowserSpaces();
+      setSpaces(updated);
+      return res;
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+      return null;
+    }
+  };
+
+  // SSH Handlers
+  const handleSaveSshProfile = async (profile: SshProfile) => {
+    try {
+      const saved = await ipc.saveSshProfile(profile);
+      setSshProfiles((prev) => {
+        const idx = prev.findIndex((p) => p.id === saved.id);
+        if (idx === -1) return [...prev, saved];
+        const copy = [...prev];
+        copy[idx] = saved;
+        return copy;
+      });
+      setActiveSshProfileId(saved.id);
+      showToast(`Saved host "${saved.label}"`);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleDeleteSshProfile = async (profileId: string) => {
+    try {
+      await ipc.deleteSshProfile(profileId);
+      setSshProfiles((prev) => {
+        const next = prev.filter((p) => p.id !== profileId);
+        if (activeSshProfileId === profileId) {
+          setActiveSshProfileId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleConnectSshProfile = async (
+    profileId: string,
+    readOnlyMode: boolean,
+  ) => {
+    try {
+      const updated = await ipc.connectSshProfile({ profileId, readOnlyMode });
+      setSshProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? updated : p)),
+      );
+      showToast(`SSH ${updated.label}: ${updated.status}`);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleDisconnectSshProfile = async (profileId: string) => {
+    try {
+      const updated = await ipc.disconnectSshProfile(profileId);
+      setSshProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? updated : p)),
+      );
+      showToast(`Disconnected ${updated.label}`);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  const handleExecuteSshCommand = async (
+    profileId: string,
+    command: string,
+  ): Promise<SshExecResult | null> => {
+    try {
+      const res = await ipc.executeSshCommand({
+        conversationId: activeConvId,
+        profileId,
+        command,
+      });
+      if (activeConvId) {
+        const budget = await ipc.getTokenBudget(activeConvId);
+        setTreeView((prev) => (prev ? { ...prev, budget } : prev));
+      }
+      return res;
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+      return null;
+    }
+  };
+
+  const handleFetchOffloadedRef = async (
+    refId: string,
+  ): Promise<OffloadedRef | null> => {
+    try {
+      return await ipc.fetchOffloadedRef(refId);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+      return null;
+    }
+  };
+
+  const handleResolveApproval = async (
+    requestId: string,
+    approved: boolean,
+  ) => {
+    try {
+      await ipc.resolveApproval({ requestId, approved, note: null });
+      setPendingApprovals((prev) =>
+        prev.filter((p) => p.requestId !== requestId),
+      );
+      setHarnessPhase("idle");
+      setPhaseDetail(null);
+      showToast(
+        approved ? "Approved — continuing" : "Action rejected",
+        approved ? "info" : "error",
+      );
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error");
+    }
+  };
+
+  return {
+    refreshConversations,
+    loadConversationTree,
+    handleNewChat,
+    handleAllocateSpace,
+    handleSelectPreset,
+    handleClearPreset,
+    handleCompactHistory,
+    handleDeleteConversation,
+    handleRenameConversation,
+    handleExportConversation,
+    handleAskFixError,
+    handleSend,
+    handleRetryWithModel,
+    handleCancel,
+    handleSwitchBranch,
+    handleForkFromMessage,
+    handleToggleMute,
+    handleEnhancePrompt,
+    handleSaveConfig,
+    handlePreviewArtifact,
+    handleReleaseSpace,
+    handleRunBrowserActions,
+    handleSaveSshProfile,
+    handleDeleteSshProfile,
+    handleConnectSshProfile,
+    handleDisconnectSshProfile,
+    handleExecuteSshCommand,
+    handleFetchOffloadedRef,
+    handleResolveApproval,
+  };
+}

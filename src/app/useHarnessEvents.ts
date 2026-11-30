@@ -1,0 +1,287 @@
+import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  ApprovalRequest,
+  ArtifactPreview,
+  BrowserSpaceState,
+  Conversation,
+  ConversationTreeView,
+  GlobalConfig,
+  HarnessPhase,
+  SshProfile,
+} from "@/types/ipc";
+import { ipc } from "@/lib/tauri";
+import { extractLatestPreviewableArtifact } from "@/lib/markdown";
+
+interface UseHarnessEventsParams {
+  activeRunIdRef: MutableRefObject<string | null>;
+  activeConvIdRef: MutableRefObject<string | null>;
+  setHarnessPhase: Dispatch<SetStateAction<HarnessPhase>>;
+  setPhaseDetail: Dispatch<SetStateAction<string | null>>;
+  setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
+  setActiveRunId: Dispatch<SetStateAction<string | null>>;
+  setStreamingMessageId: Dispatch<SetStateAction<string | null>>;
+  setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
+  setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
+  setSplitTab: Dispatch<SetStateAction<"browser" | "preview">>;
+  setSplitOpen: Dispatch<SetStateAction<boolean>>;
+  setConversations: Dispatch<SetStateAction<Conversation[]>>;
+  setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
+  setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
+  setSshProfiles: Dispatch<SetStateAction<SshProfile[]>>;
+  showToast: (text: string, kind?: "info" | "error") => void;
+}
+
+// Real-time IPC event subscriptions for harness runs, approvals, browser spaces, and SSH
+export function useHarnessEvents({
+  activeRunIdRef,
+  activeConvIdRef,
+  setHarnessPhase,
+  setPhaseDetail,
+  setTreeView,
+  setActiveRunId,
+  setStreamingMessageId,
+  setConfig,
+  setArtifact,
+  setSplitTab,
+  setSplitOpen,
+  setConversations,
+  setPendingApprovals,
+  setSpaces,
+  setSshProfiles,
+  showToast,
+}: UseHarnessEventsParams) {
+  useEffect(() => {
+    const unlisteners: UnlistenFn[] = [];
+    let cancelled = false;
+
+    const bind = async () => {
+      const subs = await Promise.all([
+        ipc.listen("harness:phase", (ev) => {
+          setHarnessPhase(ev.phase);
+          setPhaseDetail(ev.detail ?? null);
+
+          if (ev.phase === "self_healing" && ev.messageId) {
+            const targetId = ev.messageId;
+            setTreeView((prev) => {
+              if (!prev || prev.conversation.id !== ev.conversationId) {
+                return prev;
+              }
+              const node = prev.nodes[targetId];
+              if (!node) return prev;
+              const resetNode = {
+                ...node,
+                content: "",
+                reasoning: node.reasoning !== null ? "" : null,
+              };
+              return {
+                ...prev,
+                nodes: { ...prev.nodes, [targetId]: resetNode },
+                activePath: prev.activePath.map((n) =>
+                  n.id === targetId ? resetNode : n,
+                ),
+              };
+            });
+          }
+
+          if (
+            ev.phase === "completed" ||
+            ev.phase === "cancelled" ||
+            ev.phase === "failed"
+          ) {
+            if (!activeRunIdRef.current || activeRunIdRef.current === ev.runId) {
+              setActiveRunId(null);
+              setStreamingMessageId(null);
+            }
+          }
+        }),
+
+        ipc.listen("harness:reasoning", (ev) => {
+          setTreeView((prev) => {
+            if (!prev || prev.conversation.id !== ev.conversationId) {
+              return prev;
+            }
+            const target = prev.nodes[ev.messageId];
+            if (!target) return prev;
+            const updatedNode = {
+              ...target,
+              reasoning: (target.reasoning ?? "") + ev.delta,
+            };
+            return {
+              ...prev,
+              nodes: { ...prev.nodes, [ev.messageId]: updatedNode },
+              activePath: prev.activePath.map((n) =>
+                n.id === ev.messageId ? updatedNode : n,
+              ),
+            };
+          });
+        }),
+
+        ipc.listen("harness:delta", (ev) => {
+          setTreeView((prev) => {
+            if (!prev || prev.conversation.id !== ev.conversationId) {
+              return prev;
+            }
+            const target = prev.nodes[ev.messageId];
+            if (!target) return prev;
+            const updatedNode = {
+              ...target,
+              content: target.content + ev.delta,
+            };
+            return {
+              ...prev,
+              nodes: { ...prev.nodes, [ev.messageId]: updatedNode },
+              activePath: prev.activePath.map((n) =>
+                n.id === ev.messageId ? updatedNode : n,
+              ),
+            };
+          });
+        }),
+
+        ipc.listen("harness:done", (ev) => {
+          setActiveRunId(null);
+          setStreamingMessageId(null);
+          setHarnessPhase("completed");
+          setPhaseDetail(null);
+
+          if (typeof ev.balanceUsd === "number") {
+            const nextBal = ev.balanceUsd;
+            setConfig((c) => (c ? { ...c, balanceUsd: nextBal } : c));
+          }
+          if (ev.budget || ev.usage || ev.reasoningDurationMs != null) {
+            setTreeView((prev) => {
+              if (!prev || prev.conversation.id !== ev.conversationId) {
+                return prev;
+              }
+              const target = prev.nodes[ev.messageId];
+              const updatedNode = target
+                ? {
+                    ...target,
+                    tokenUsage: ev.usage ?? target.tokenUsage,
+                    reasoningDurationMs:
+                      ev.reasoningDurationMs ?? target.reasoningDurationMs,
+                  }
+                : undefined;
+              return {
+                ...prev,
+                budget: ev.budget ?? prev.budget,
+                nodes: updatedNode
+                  ? { ...prev.nodes, [ev.messageId]: updatedNode }
+                  : prev.nodes,
+                activePath: updatedNode
+                  ? prev.activePath.map((n) =>
+                      n.id === ev.messageId ? updatedNode : n,
+                    )
+                  : prev.activePath,
+              };
+            });
+          }
+          if (activeConvIdRef.current === ev.conversationId) {
+            void ipc.getConversationTree(ev.conversationId).then((view) => {
+              setTreeView(view);
+              // Auto-capture latest previewable artifact and present it live in Live Studio
+              const finished = view.nodes[ev.messageId];
+              if (finished) {
+                const found = extractLatestPreviewableArtifact(
+                  finished.content,
+                  finished.id,
+                );
+                if (found) {
+                  setArtifact(found);
+                  setSplitTab("preview");
+                  setSplitOpen(true);
+                }
+              }
+            });
+          }
+          void ipc.listConversations(null).then(setConversations);
+        }),
+
+        ipc.listen("harness:error", (ev) => {
+          const errText = ev.message || ev.error || "Request failed";
+          const isTerminal =
+            typeof ev.terminal === "boolean"
+              ? ev.terminal
+              : !(typeof ev.retryAttempt === "number" && ev.retryAttempt > 0);
+          showToast(
+            !isTerminal && ev.retryAttempt
+              ? `Retrying (attempt ${ev.retryAttempt}): ${errText}`
+              : errText,
+            "error",
+          );
+          if (isTerminal) {
+            setActiveRunId(null);
+            setStreamingMessageId(null);
+            setHarnessPhase("failed");
+            setPhaseDetail(errText);
+          }
+        }),
+
+        ipc.listen("hitl:approval_required", (req) => {
+          setPendingApprovals((prev) => {
+            if (prev.some((p) => p.requestId === req.requestId)) return prev;
+            return [...prev, req];
+          });
+          setHarnessPhase("awaiting_approval");
+          setPhaseDetail(req.summary);
+        }),
+
+        ipc.listen("hitl:approval_resolved", (ev) => {
+          setPendingApprovals((prev) =>
+            prev.filter((p) => p.requestId !== ev.requestId),
+          );
+        }),
+
+        ipc.listen("browser:space_updated", (sp) => {
+          setSpaces((prev) => {
+            const idx = prev.findIndex((x) => x.spaceId === sp.spaceId);
+            if (idx === -1) return [...prev, sp];
+            const copy = [...prev];
+            copy[idx] = sp;
+            return copy;
+          });
+        }),
+
+        ipc.listen("ssh:status_updated", (prof) => {
+          setSshProfiles((prev) => {
+            const idx = prev.findIndex((p) => p.id === prof.id);
+            if (idx === -1) return [...prev, prof];
+            const copy = [...prev];
+            copy[idx] = prof;
+            return copy;
+          });
+        }),
+      ]);
+
+      if (cancelled) {
+        subs.forEach((u) => u());
+      } else {
+        unlisteners.push(...subs);
+      }
+    };
+
+    void bind();
+
+    return () => {
+      cancelled = true;
+      unlisteners.forEach((u) => u());
+    };
+  }, [
+    activeConvIdRef,
+    activeRunIdRef,
+    setActiveRunId,
+    setArtifact,
+    setConfig,
+    setConversations,
+    setHarnessPhase,
+    setPendingApprovals,
+    setPhaseDetail,
+    setSpaces,
+    setSplitOpen,
+    setSplitTab,
+    setSshProfiles,
+    setStreamingMessageId,
+    setTreeView,
+    showToast,
+  ]);
+}
