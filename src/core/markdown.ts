@@ -137,7 +137,9 @@ const PRISM_SANDBOX_BRIDGE_SCRIPT = `<script data-prism-bridge="1">
   function post(type, payload) {
     try {
       window.parent.postMessage(Object.assign({ __prismSandbox: true, type: type }, payload || {}), "*");
-    } catch (_) {}
+    } catch (err) {
+      if (typeof console !== "undefined" && console.warn) console.warn(err);
+    }
   }
 
   function formatArg(arg) {
@@ -312,7 +314,13 @@ const OFFLINE_REACT_RUNTIME = `
     if (changed) {
       slots[idx] = { deps, cleanup: prev ? prev.cleanup : null };
       pendingEffects.push(() => {
-        if (slots[idx].cleanup) { try { slots[idx].cleanup(); } catch (_) {} }
+        if (slots[idx].cleanup) {
+          try {
+            slots[idx].cleanup();
+          } catch (err) {
+            if (typeof console !== "undefined" && console.warn) console.warn(err);
+          }
+        }
         const res = effect();
         slots[idx].cleanup = typeof res === "function" ? res : null;
       });

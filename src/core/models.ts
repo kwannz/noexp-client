@@ -1,6 +1,7 @@
 import type { ModelSpec } from "@/core/bindings";
 
-const MODEL_PREFS_KEY = "prism-model-prefs-v1";
+const MODEL_PREFS_KEY = "noexp-model-prefs-v1";
+const LEGACY_MODEL_PREFS_KEY = "prism-model-prefs-v1";
 const MAX_RECENT_MODELS = 6;
 
 export interface ModelPreferences {
@@ -103,7 +104,14 @@ export function loadModelPreferences(): ModelPreferences {
     return { pinnedIds: [], recentIds: [], customModels: [] };
   }
   try {
-    const raw = localStorage.getItem(MODEL_PREFS_KEY);
+    let raw = localStorage.getItem(MODEL_PREFS_KEY);
+    if (!raw) {
+      const legacy = localStorage.getItem(LEGACY_MODEL_PREFS_KEY);
+      if (legacy) {
+        localStorage.setItem(MODEL_PREFS_KEY, legacy);
+        raw = legacy;
+      }
+    }
     if (!raw) {
       return { pinnedIds: [], recentIds: [], customModels: [] };
     }

@@ -12,7 +12,8 @@ import type { ScenarioPreset, SshProfile } from "@/core/bindings";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
-export const LOCALE_STORAGE_KEY = "prism-locale";
+export const LOCALE_STORAGE_KEY = "noexp-locale";
+const LEGACY_LOCALE_STORAGE_KEY = "prism-locale";
 
 export interface LocaleOption {
   code: Locale;
@@ -70,8 +71,13 @@ export function detectInitialLocale(): Locale {
     try {
       const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
       if (isLocale(stored)) return stored;
-    } catch {
-      // ignore storage errors
+      const legacy = window.localStorage.getItem(LEGACY_LOCALE_STORAGE_KEY);
+      if (isLocale(legacy)) {
+        window.localStorage.setItem(LOCALE_STORAGE_KEY, legacy);
+        return legacy;
+      }
+    } catch (err) {
+      console.warn("[noexp/i18n] failed to read stored locale:", err);
     }
     if (typeof navigator !== "undefined") {
       const primary = navigator.language || navigator.languages?.[0];
@@ -120,8 +126,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocaleState(next);
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
-    } catch {
-      // ignore storage errors
+    } catch (err) {
+      console.warn("[noexp/i18n] failed to persist locale:", err);
     }
   }, []);
 

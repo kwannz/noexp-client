@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
-const STORAGE_KEY = "prism-theme";
+const STORAGE_KEY = "noexp-theme";
+const LEGACY_STORAGE_KEY = "prism-theme";
 
 function getSystemDark(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -19,8 +20,13 @@ function readStoredPreference(): ThemePreference {
   try {
     const val = localStorage.getItem(STORAGE_KEY);
     if (val === "light" || val === "dark" || val === "system") return val;
-  } catch {
-    // ignore storage errors
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy === "light" || legacy === "dark" || legacy === "system") {
+      localStorage.setItem(STORAGE_KEY, legacy);
+      return legacy;
+    }
+  } catch (err) {
+    console.warn("[noexp/theme] failed to read theme preference:", err);
   }
   return "system";
 }
@@ -85,8 +91,9 @@ export function useTheme() {
     if (typeof localStorage === "undefined") return;
     try {
       localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // ignore storage errors
+      localStorage.setItem(LEGACY_STORAGE_KEY, next);
+    } catch (err) {
+      console.warn("[noexp/theme] failed to persist theme preference:", err);
     }
   }, []);
 
