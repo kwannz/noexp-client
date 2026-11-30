@@ -29,7 +29,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            db_path: PathBuf::from("prism_workspace.db"),
+            db_path: InstanceLock::default_db_path(),
             dist_dir: PathBuf::from("dist"),
             port: DEFAULT_SERVER_PORT,
         }

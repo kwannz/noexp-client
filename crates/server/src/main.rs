@@ -2,14 +2,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use server::{ServerConfig, DEFAULT_SERVER_PORT};
+use server::ServerConfig;
 
 fn parse_config_from_args() -> Result<ServerConfig, String> {
-    let mut config = ServerConfig {
-        db_path: PathBuf::from("prism_workspace.db"),
-        dist_dir: PathBuf::from("dist"),
-        port: DEFAULT_SERVER_PORT,
-    };
+    let mut config = ServerConfig::default();
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

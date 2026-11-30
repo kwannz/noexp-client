@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use kernel::{AppError, AppResult};
 
 pub const LOCK_FILE_NAME: &str = "noexp.lock";
+pub const DEFAULT_APP_IDENTIFIER: &str = "ai.prism.workspace";
+pub const DEFAULT_DB_FILE_NAME: &str = "prism_workspace.db";
 
 /// Process-exclusive non-blocking OS file lock ensuring only one shell (`desktop` or `server`)
 /// operates on a given data directory at a time.
@@ -16,7 +18,56 @@ pub struct InstanceLock {
     path: PathBuf,
 }
 
+#[allow(unused_variables)]
+fn resolve_default_data_dir(
+    home: Option<&str>,
+    xdg_data_home: Option<&str>,
+    appdata: Option<&str>,
+) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(h) = home.map(str::trim).filter(|s| !s.is_empty()) {
+            return PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join(DEFAULT_APP_IDENTIFIER);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = appdata.map(str::trim).filter(|s| !s.is_empty()) {
+            return PathBuf::from(dir).join(DEFAULT_APP_IDENTIFIER);
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Some(xdg) = xdg_data_home.map(str::trim).filter(|s| !s.is_empty()) {
+            return PathBuf::from(xdg).join(DEFAULT_APP_IDENTIFIER);
+        }
+        if let Some(h) = home.map(str::trim).filter(|s| !s.is_empty()) {
+            return PathBuf::from(h)
+                .join(".local")
+                .join("share")
+                .join(DEFAULT_APP_IDENTIFIER);
+        }
+    }
+    PathBuf::from(".")
+}
+
 impl InstanceLock {
+    /// Returns the default OS application data directory aligned with Tauri's `app_data_dir()`
+    /// (`ai.prism.workspace`) so zero-arg `desktop` and `server` shells share the same DB and lock.
+    pub fn default_data_dir() -> PathBuf {
+        let home = std::env::var("HOME").ok();
+        let xdg = std::env::var("XDG_DATA_HOME").ok();
+        let appdata = std::env::var("APPDATA").ok();
+        resolve_default_data_dir(home.as_deref(), xdg.as_deref(), appdata.as_deref())
+    }
+
+    /// Returns the default SQLite database path inside `default_data_dir()`.
+    pub fn default_db_path() -> PathBuf {
+        Self::default_data_dir().join(DEFAULT_DB_FILE_NAME)
+    }
     /// Acquires an exclusive non-blocking lock on `<data_dir>/noexp.lock`.
     pub fn acquire_in_dir(data_dir: impl AsRef<Path>) -> AppResult<Self> {
         let dir = data_dir.as_ref();
@@ -120,5 +171,27 @@ mod tests {
         let reacquired =
             InstanceLock::acquire_for_db(&db_path).expect("lock should succeed after drop");
         assert_eq!(reacquired.path(), dir.path().join(LOCK_FILE_NAME));
+    }
+
+    #[test]
+    fn default_data_dir_and_db_path_align_with_desktop_app_data_dir() {
+        let fallback = resolve_default_data_dir(None, None, None);
+        assert_eq!(fallback, PathBuf::from("."));
+
+        let resolved = resolve_default_data_dir(
+            Some("/Users/tester"),
+            Some("/xdg/data"),
+            Some("C:\\Users\\tester\\AppData\\Roaming"),
+        );
+        assert_eq!(
+            resolved.file_name().and_then(|s| s.to_str()),
+            Some(DEFAULT_APP_IDENTIFIER)
+        );
+        assert_eq!(
+            InstanceLock::default_db_path()
+                .file_name()
+                .and_then(|s| s.to_str()),
+            Some(DEFAULT_DB_FILE_NAME)
+        );
     }
 }
