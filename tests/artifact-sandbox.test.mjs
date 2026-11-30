@@ -292,3 +292,22 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("[A-08] frontend removes duplicate model catalog and heuristic spec synthesis", async () => {
+  const modelsSrc = fs.readFileSync(
+    path.join(rootDir, "src/lib/models.ts"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    modelsSrc,
+    /\bCURATED_MODELS\b|\bsynthesizeModelSpec\b|\bRawGatewayModelItem\b/,
+    "src/lib/models.ts must not duplicate the backend model catalog or synthesizeModelSpec heuristics",
+  );
+
+  const modelsMod = await buildAndImport("src/lib/models.ts", "models.mjs");
+  const custom = modelsMod.createCustomModelSpec("my-custom-id", "My Model", "claude");
+  assert.equal(custom.id, "my-custom-id");
+  assert.equal(custom.name, "My Model");
+  assert.equal(custom.provider, "claude");
+  assert.deepEqual(custom.tags, ["Custom"]);
+});

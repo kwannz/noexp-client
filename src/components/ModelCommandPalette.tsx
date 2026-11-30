@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
 import { isImeComposing } from "@/lib/ime";
-import { extractGatewayHost, synthesizeModelSpec } from "@/lib/models";
+import { createCustomModelSpec, extractGatewayHost } from "@/lib/models";
 import {
   cn,
   copyToClipboard,
@@ -166,15 +166,11 @@ export function ModelCommandPalette({
   ) => {
     const cleanId = rawId.trim();
     if (!cleanId) return;
-    const base = synthesizeModelSpec({
-      id: cleanId,
-      display_name: rawName?.trim() || undefined,
-    });
-    const spec: ModelSpec = {
-      ...base,
-      provider: providerOverride ?? base.provider,
-      tags: base.tags.includes("Custom") ? base.tags : [...base.tags, "Custom"],
-    };
+    const spec = createCustomModelSpec(
+      cleanId,
+      rawName,
+      providerOverride ?? "openai",
+    );
     onAddCustomModel(spec);
     onSelectModel(spec.id);
     onClose();

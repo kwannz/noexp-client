@@ -15,12 +15,12 @@ import type {
 } from "@/core/bindings";
 import { ipc, type GatewayTestResult } from "@/core/transport";
 import {
+  createCustomModelSpec,
   loadModelPreferences,
   mergeModelCatalog,
   recordRecentModel,
   saveModelPreferences,
   sortModelsForPicker,
-  synthesizeModelSpec,
   type ModelPreferences,
 } from "@/lib/models";
 import { extractErrorMessage } from "@/lib/utils";
@@ -253,11 +253,7 @@ export function useModelCatalog({
     const found = catalogModels.find((m) => m.id === selectedModelId);
     if (found) return found;
     if (selectedModelId.trim()) {
-      const spec = synthesizeModelSpec(selectedModelId);
-      return {
-        ...spec,
-        tags: spec.tags.includes("Custom") ? spec.tags : [...spec.tags, "Custom"],
-      };
+      return createCustomModelSpec(selectedModelId);
     }
     return catalogModels[0] ?? null;
   }, [catalogModels, selectedModelId]);
