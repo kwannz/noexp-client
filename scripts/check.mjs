@@ -3,11 +3,12 @@
  * Unified repository static check script (`pnpm check`).
  *
  * Stage 2 enforces blocking `error` gates for:
- *   - File size limit (>1000 lines, Rule 10; temporary exemptions for tauri.ts & gateway.ts removed in Beat 2C)
+ *   - File size limit (>1000 lines, Rule 10; zero exemptions)
  *   - Production mock structs (`struct Mock*` outside `#[cfg(test)]` / `/tests/`, Rule 18 / A-05)
  *   - Crate dependency allowlist & capability isolation incl. process spawning only in `drivers` (Rules 1 & 2)
  *   - `core` internal module downward-only layer direction (Rule 3)
- * Remaining checks stay in `warn` mode until their target stages/beats land.
+ *   - No hand-written `src/types/ipc.ts` (Rule 5 / A-04)
+ * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
  */
@@ -17,15 +18,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_FILE_LINES = 1000;
-
-/**
- * Temporary Stage 1 exemptions: browser-backend files scheduled for full deletion in Stage 2
- * (per docs/repair-plan.md Section 4).
- */
-export const STAGE1_FILE_SIZE_TEMP_EXEMPT = new Set([
-  "src/lib/tauri.ts",
-  "src/lib/gateway.ts",
-]);
 
 const SOURCE_EXTENSIONS = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".css"]);
 const SKIP_DIRS = new Set([
@@ -155,12 +147,11 @@ export function stripRustTestModules(content) {
 }
 
 /**
- * 1. File size check (>1000 lines, Rule 10) — enforced (blocking) from Stage 1.
+ * 1. File size check (>1000 lines, Rule 10) — enforced (blocking) with zero exemptions.
  */
 export async function checkFileLineLimits(rootDir) {
   const roots = ["src", "src-tauri/src", "src-tauri/tests", "crates", "tests", "scripts"];
   const findings = [];
-  const exempted = [];
 
   for (const sub of roots) {
     const files = await walkFiles(path.join(rootDir, sub));
@@ -171,27 +162,18 @@ export async function checkFileLineLimits(rootDir) {
       const lineCount = text.length === 0 ? 0 : text.split("\n").length;
       if (lineCount > MAX_FILE_LINES) {
         const relPath = rel(rootDir, file);
-        const item = {
+        findings.push({
           rule: "file-size",
           file: relPath,
           line: lineCount,
           message: `${lineCount} lines (limit ${MAX_FILE_LINES})`,
-        };
-        if (STAGE1_FILE_SIZE_TEMP_EXEMPT.has(relPath)) {
-          exempted.push({
-            ...item,
-            message: `${lineCount} lines (temporary Stage 2 deletion exemption)`,
-          });
-        } else {
-          findings.push(item);
-        }
+        });
       }
     }
   }
 
   findings.sort((a, b) => b.line - a.line);
-  exempted.sort((a, b) => b.line - a.line);
-  return { status: "active", severity: "error", findings, exempted };
+  return { status: "active", severity: "error", findings };
 }
 
 /**
@@ -328,7 +310,7 @@ export async function checkCoreLayerDirection(rootDir) {
 }
 
 /**
- * 2c. Hand-written IPC DTO contract guard (A-04): `src/types/ipc.ts` must not coexist once deleted in Beat 2C.
+ * 2c. Hand-written IPC DTO contract guard (A-04) — enforced from Stage 2.
  */
 export async function checkHandwrittenIpcTypes(rootDir) {
   const findings = [];
@@ -341,7 +323,7 @@ export async function checkHandwrittenIpcTypes(rootDir) {
       message: "hand-written src/types/ipc.ts must be replaced by generated src/core/bindings/ (A-04)",
     });
   }
-  return { status: "active", severity: "warn", findings };
+  return { status: "active", severity: "error", findings };
 }
 
 function parseCargoDependencies(tomlText) {
@@ -700,7 +682,7 @@ function printReport(report) {
     "prod-mocks": "2. Production mock implementations (Rule 18 / A-05) [ENFORCED]",
     "crate-deps": "3. Crate dependency allowlist & capability isolation (Rules 1 & 2) [ENFORCED]",
     "core-layers": "4. Core internal downward-only module direction (Rule 3) [ENFORCED]",
-    "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts (A-04, promoted to ENFORCED in Beat 2C)",
+    "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts (Rule 5 / A-04) [ENFORCED]",
     "feature-isolation": "6. Frontend features/ cross-imports (Rule 4)",
     "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18)",
     "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",

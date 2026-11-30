@@ -29,7 +29,7 @@ test("pnpm check CLI enforces Stage 2 gates and passes cleanly on current reposi
   assert.equal(report.mode, "stage2-enforced");
   assert.equal(report.totalErrors, 0, "current repository must have zero Stage 2 blocking errors");
   assert.equal(report.checks["file-size"].severity, "error");
-  assert.equal(report.checks["file-size"].findings.length, 0, "no non-exempt files >1000 lines");
+  assert.equal(report.checks["file-size"].findings.length, 0, "no files >1000 lines (zero exemptions)");
   assert.equal(report.checks["prod-mocks"].severity, "error");
   assert.equal(report.checks["prod-mocks"].findings.length, 0, "no production Mock* structs");
   assert.equal(report.checks["crate-deps"].status, "active");
@@ -38,6 +38,9 @@ test("pnpm check CLI enforces Stage 2 gates and passes cleanly on current reposi
   assert.equal(report.checks["core-layers"].status, "active");
   assert.equal(report.checks["core-layers"].severity, "error");
   assert.equal(report.checks["core-layers"].findings.length, 0, "crates/core must obey Rule 3 downward-only calls");
+  assert.equal(report.checks["handwritten-ipc-types"].status, "active");
+  assert.equal(report.checks["handwritten-ipc-types"].severity, "error");
+  assert.equal(report.checks["handwritten-ipc-types"].findings.length, 0, "legacy src/types/ipc.ts must not exist");
   assert.equal(report.checks["feature-isolation"].status, "reserved");
   assert.ok(
     report.checks["swallow-or-placeholder"].findings.length > 0,
@@ -54,6 +57,7 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
   const tmpMock = await mkdtemp(path.join(os.tmpdir(), "noexp-check-mock-"));
   const tmpProc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-proc-"));
   const tmpCoreLayer = await mkdtemp(path.join(os.tmpdir(), "noexp-check-layer-"));
+  const tmpIpc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-ipc-"));
   const tmpWarnOnly = await mkdtemp(path.join(os.tmpdir(), "noexp-check-warn-"));
   try {
     // 1. Oversized file must fail by default
@@ -102,6 +106,15 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
       "upward crate::run import from tools must exit 1 without --strict"
     );
 
+    // 4b. Legacy hand-written src/types/ipc.ts must fail by default (A-04)
+    await mkdir(path.join(tmpIpc, "src", "types"), { recursive: true });
+    await writeFile(path.join(tmpIpc, "src", "types", "ipc.ts"), "export type HandWritten = string;\n");
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmpIpc }),
+      (err) => err.code === 1,
+      "hand-written src/types/ipc.ts must exit 1 without --strict"
+    );
+
     // 5. Stage 3 warning-only violation exits 0 by default, exits 1 under --strict
     await mkdir(path.join(tmpWarnOnly, "crates", "app", "src"), { recursive: true });
     await writeFile(
@@ -125,6 +138,7 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
     await rm(tmpMock, { recursive: true, force: true });
     await rm(tmpProc, { recursive: true, force: true });
     await rm(tmpCoreLayer, { recursive: true, force: true });
+    await rm(tmpIpc, { recursive: true, force: true });
     await rm(tmpWarnOnly, { recursive: true, force: true });
   }
 });
@@ -210,8 +224,11 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     );
 
     const fileSize = await checkFileLineLimits(tmp);
-    assert.equal(fileSize.findings.length, 2, "huge.ts and huge_test.rs must be flagged");
-    assert.equal(fileSize.exempted.length, 1, "src/lib/tauri.ts should be listed as temporary Stage 2 exemption");
+    assert.equal(
+      fileSize.findings.length,
+      3,
+      "huge.ts, huge_test.rs, and src/lib/tauri.ts must all be flagged (zero Stage 2 exemptions)"
+    );
 
     const prodMocks = await checkProdMocks(tmp);
     assert.equal(prodMocks.findings.length, 1, "only non-test MockRunner must be flagged");
@@ -228,7 +245,8 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     assert.equal(coreLayers.findings.length, 1, "tools -> run upward reference must be flagged");
 
     const ipcTypes = await checkHandwrittenIpcTypes(tmp);
-    assert.equal(ipcTypes.findings.length, 1, "src/types/ipc.ts must be flagged");
+    assert.equal(ipcTypes.severity, "error");
+    assert.equal(ipcTypes.findings.length, 1, "src/types/ipc.ts must be flagged as blocking error");
 
     const featureIso = await checkFrontendFeatureIsolation(tmp);
     assert.equal(featureIso.status, "active");
@@ -250,10 +268,10 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     const full = await runAllChecks(tmp);
     assert.equal(
       full.totalErrors,
-      7,
-      "2 oversized files + 1 prod mock + 3 crate-deps + 1 core-layers = 7 blocking errors"
+      9,
+      "3 oversized files + 1 prod mock + 3 crate-deps + 1 core-layers + 1 handwritten-ipc-types = 9 blocking errors"
     );
-    assert.ok(full.totalWarnings >= 11);
+    assert.ok(full.totalWarnings >= 10);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
