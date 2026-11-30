@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { build } from "vite";
+
+const outDir = path.resolve(".test-cache-goal-p1-errors");
+
+async function loadTsModule(entryRelPath, outFileName) {
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve(entryRelPath),
+        output: { format: "es", entryFileNames: outFileName },
+      },
+    },
+  });
+  return import(
+    `${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`
+  );
+}
+
+test.after(async () => {
+  await rm(outDir, { recursive: true, force: true });
+});
+
+test("[Goal-1B] parseAppError preserves sourceFile:sourceLine and modulePath across Tauri, HTTP, JSON, and Windows paths", async () => {
+  const { parseAppError, describeAppError, buildFeedbackPrefill } =
+    await loadTsModule("src/core/errors/index.ts", "errors.mjs");
+  const { en } = await loadTsModule("src/core/i18n/en.ts", "i18nEn.mjs");
+  const t = (key) => en[key] ?? key;
+
+  // 1. Structured AppErrorPayload (Tauri & HTTP shell) with Windows backslashes
+  const payload = {
+    code: "NET-021",
+    class: "bug",
+    message: "Bug [NET-021]: corrupted SSE frame",
+    detail: "corrupted SSE frame",
+    causes: ["at crates\\net\\src\\sse.rs:142"],
+    runId: "run-77",
+    sourceFile: "crates\\net\\src\\sse.rs",
+    sourceLine: 142,
+    modulePath: "net::sse",
+  };
+  const parsed = parseAppError(payload);
+  assert.equal(parsed.code, "NET-021");
+  assert.equal(parsed.class, "bug");
+  assert.equal(parsed.sourceFile, "crates/net/src/sse.rs");
+  assert.equal(parsed.sourceLine, 142);
+  assert.equal(parsed.modulePath, "net::sse");
+  assert.equal(parsed.sourceLocation, "crates/net/src/sse.rs:142");
+
+  // 2. Error wrapper with `.payload` (HTTP shell structured error)
+  const wrapped = Object.assign(new Error(payload.message), { payload });
+  const view = describeAppError(wrapped, t);
+  assert.equal(view.code, "NET-021");
+  assert.equal(view.sourceLocation, "crates/net/src/sse.rs:142");
+  assert.equal(view.modulePath, "net::sse");
+  // User-facing summary must never dump raw stack/file paths
+  assert.ok(!view.summary.includes("crates/net/src/sse.rs"));
+  // Copyable diagnostics & JSON preserve exact file:line & module
+  assert.ok(view.diagnosticText.includes("location: crates/net/src/sse.rs:142"));
+  assert.ok(view.diagnosticText.includes("module: net::sse"));
+  const diagObj = JSON.parse(view.diagnosticJson);
+  assert.equal(diagObj.sourceFile, "crates/net/src/sse.rs");
+  assert.equal(diagObj.sourceLine, 142);
+  assert.equal(diagObj.modulePath, "net::sse");
+
+  // 3. Feedback prefill captures exact location for one-click reporting
+  const prefill = buildFeedbackPrefill(wrapped, null, "conv-9");
+  assert.equal(prefill.errorCode, "NET-021");
+  assert.equal(prefill.sourceFile, "crates/net/src/sse.rs");
+  assert.equal(prefill.sourceLine, 142);
+  assert.equal(prefill.modulePath, "net::sse");
+  assert.equal(prefill.runId, "run-77");
+  assert.equal(prefill.conversationId, "conv-9");
+  assert.ok(prefill.title.includes("NET-021"));
+  assert.ok(prefill.title.includes("crates/net/src/sse.rs:142"));
+
+  // 4. Plain-text fallback extracts [file:line] cleanly
+  const plain = parseAppError(
+    "[RUN-500] stream failed [crates/core/src/run/streaming.rs:265]",
+  );
+  assert.equal(plain.code, "RUN-500");
+  assert.equal(plain.sourceFile, "crates/core/src/run/streaming.rs");
+  assert.equal(plain.sourceLine, 265);
+  assert.equal(plain.sourceLocation, "crates/core/src/run/streaming.rs:265");
+});

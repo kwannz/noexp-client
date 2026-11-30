@@ -200,6 +200,27 @@ pub(crate) fn emit_error(
     }));
 }
 
+pub(crate) fn emit_app_error(
+    sink: &dyn EventSink,
+    prepared: &PreparedRun,
+    err: &AppError,
+    retry_attempt: Option<u32>,
+    terminal: bool,
+) {
+    sink.emit(HarnessEvent::Error(HarnessErrorPayload {
+        run_id: prepared.run_id.clone(),
+        conversation_id: prepared.conversation_id.clone(),
+        message_id: prepared.assistant_message_id.clone(),
+        message: err.to_string(),
+        retry_attempt,
+        terminal,
+        error_code: Some(err.code().to_string()),
+        source_file: err.source_file().map(ToString::to_string),
+        source_line: err.source_line(),
+        module_path: err.module_path().map(ToString::to_string),
+    }));
+}
+
 pub(crate) fn emit_attempt_reset(
     sink: &dyn EventSink,
     prepared: &PreparedRun,
@@ -240,6 +261,9 @@ pub(crate) fn log_app_error(run_id: &str, conversation_id: &str, event: &str, er
         conversation_id = %conversation_id,
         error_code = %payload.code,
         error_class = ?payload.class,
+        source_file = payload.source_file.as_deref().unwrap_or(""),
+        source_line = payload.source_line.unwrap_or(0),
+        module_path = payload.module_path.as_deref().unwrap_or(""),
         detail = %payload.detail,
         causes = ?payload.causes,
         "{}",
@@ -313,6 +337,57 @@ impl<'a> RunTraceRecorder<'a> {
                 seq = next_seq,
                 error = %err,
                 "Failed to persist run_trace record"
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_error(
+        &self,
+        phase: HarnessPhase,
+        turn: u32,
+        attempt: u32,
+        step: u32,
+        event: &str,
+        err: &AppError,
+        duration_ms: u32,
+        tokens: u32,
+    ) {
+        let loc_tag = match (err.source_file(), err.source_line()) {
+            (Some(file), Some(line)) => format!(" [{file}:{line}]"),
+            (Some(file), None) => format!(" [{file}]"),
+            _ => String::new(),
+        };
+        let summary = format!("{}{}", err, loc_tag);
+        self.record(phase, turn, attempt, step, event, Some(err.code()), summary);
+        if let Err(store_err) = self.store.record_telemetry_metric(
+            event,
+            Some(err.code()),
+            err.source_file(),
+            err.source_line(),
+            err.module_path(),
+            duration_ms,
+            tokens,
+        ) {
+            tracing::warn!(
+                code = "RUN-016",
+                run_id = %self.run_id,
+                error = %store_err,
+                "Failed to record telemetry error metric"
+            );
+        }
+    }
+
+    pub(crate) fn record_completion_metric(&self, event: &str, duration_ms: u32, tokens: u32) {
+        if let Err(store_err) = self
+            .store
+            .record_telemetry_metric(event, None, None, None, None, duration_ms, tokens)
+        {
+            tracing::warn!(
+                code = "RUN-016",
+                run_id = %self.run_id,
+                error = %store_err,
+                "Failed to record telemetry completion metric"
             );
         }
     }

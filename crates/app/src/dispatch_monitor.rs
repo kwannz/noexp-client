@@ -1,14 +1,19 @@
 //! Goal Phase 1 & 3 command dispatch: Feedback, Monitor Dashboard, Code Metrics, Version Milestones.
 
 use chrono::Utc;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use kernel::{
-    AppResult, CodeMetricsSnapshot, Command, FeedbackReport, FeedbackStatus,
-    MonitorDashboardSnapshot, VersionMilestone,
+    normalize_source_file, AppResult, CodeMetricsSnapshot, Command, FeedbackReport, FeedbackStatus,
+    MonitorDashboardSnapshot, RunTraceEvent, VersionMilestone,
 };
+use net::report::sanitize_log_line;
 
+use crate::logging::read_recent_log_lines;
 use crate::wiring::AppContext;
+
+const MAX_FEEDBACK_TRACE_EVENTS: usize = 25;
+const MAX_FEEDBACK_LOG_LINES: usize = 20;
 
 impl AppContext {
     pub async fn try_dispatch_monitor(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
@@ -69,25 +74,151 @@ impl AppContext {
         tags: Vec<String>,
     ) -> AppResult<FeedbackReport> {
         let now = Utc::now().to_rfc3339();
+        let norm_file = source_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(normalize_source_file);
+        let clean_code = error_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let clean_module = module_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let clean_run_id = run_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let clean_conv_id = conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        let platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
+        let app_version = env!("CARGO_PKG_VERSION").to_string();
+
+        // Collect strictly sanitized diagnostics (ZERO chat message bodies, ZERO API keys/secrets).
+        let trace_events = self
+            .store
+            .list_run_trace(
+                clean_run_id.as_deref(),
+                if clean_run_id.is_none() {
+                    clean_conv_id.as_deref()
+                } else {
+                    None
+                },
+                MAX_FEEDBACK_TRACE_EVENTS,
+            )
+            .unwrap_or_else(|err| {
+                tracing::warn!(code = "MON-002", error = %err, "Failed to collect run_trace for feedback");
+                Vec::new()
+            });
+        let sanitized_traces: Vec<Value> = trace_events
+            .iter()
+            .map(|ev| {
+                json!({
+                    "seq": ev.seq,
+                    "ts": ev.ts,
+                    "phase": ev.phase,
+                    "turn": ev.turn,
+                    "attempt": ev.attempt,
+                    "step": ev.step,
+                    "role": ev.role,
+                    "event": ev.event,
+                    "errorCode": ev.error_code,
+                    "summary": sanitize_log_line(&ev.summary),
+                })
+            })
+            .collect();
+        let sanitized_logs: Vec<String> =
+            read_recent_log_lines(&self.data_dir, MAX_FEEDBACK_LOG_LINES)
+                .into_iter()
+                .map(|line| sanitize_log_line(&line))
+                .collect();
+
+        let diagnostics = json!({
+            "schema": "noexp.feedback.diagnostics.v1",
+            "capturedAt": now,
+            "platform": platform,
+            "appVersion": app_version,
+            "errorCode": clean_code,
+            "sourceFile": norm_file,
+            "sourceLine": source_line,
+            "modulePath": clean_module,
+            "runId": clean_run_id,
+            "conversationId": clean_conv_id,
+            "runTraceCount": sanitized_traces.len(),
+            "runTraceSummary": sanitized_traces,
+            "recentLogs": sanitized_logs,
+        });
+        let diagnostics_json = serde_json::to_string(&diagnostics)?;
+
         let report = FeedbackReport {
             id: String::new(),
-            title,
-            description,
-            error_code,
-            source_file: source_file.map(|f| kernel::normalize_source_file(&f)),
+            title: sanitize_log_line(&title),
+            description: sanitize_log_line(&description),
+            error_code: clean_code.clone(),
+            source_file: norm_file.clone(),
             source_line,
-            module_path,
-            run_id,
-            conversation_id,
+            module_path: clean_module.clone(),
+            run_id: clean_run_id.clone(),
+            conversation_id: clean_conv_id.clone(),
             tags,
             status: FeedbackStatus::Open,
-            platform: std::env::consts::OS.to_string(),
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            diagnostics_json: "{}".to_string(),
+            platform,
+            app_version,
+            diagnostics_json,
             created_at: now.clone(),
-            updated_at: now,
+            updated_at: now.clone(),
         };
-        self.store.save_feedback(&report)
+        let saved = self.store.save_feedback(&report)?;
+
+        let loc_note = match (&saved.source_file, saved.source_line) {
+            (Some(f), Some(l)) => format!(" [{f}:{l}]"),
+            (Some(f), None) => format!(" [{f}]"),
+            _ => String::new(),
+        };
+        if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
+            run_id: saved
+                .run_id
+                .clone()
+                .unwrap_or_else(|| format!("feedback-{}", saved.id)),
+            parent_run_id: None,
+            conversation_id: saved
+                .conversation_id
+                .clone()
+                .unwrap_or_else(|| "system".to_string()),
+            seq: 1,
+            ts: now,
+            phase: "idle".to_string(),
+            turn: 0,
+            attempt: 0,
+            step: 0,
+            role: Some("user".to_string()),
+            event: "feedback_submitted".to_string(),
+            error_code: saved.error_code.clone(),
+            summary: format!("Feedback {} submitted: {}{}", saved.id, saved.title, loc_note),
+        }) {
+            tracing::warn!(code = "MON-003", error = %err, "Failed to append feedback_submitted trace");
+        }
+
+        tracing::info!(
+            module = "MON",
+            code = "MON-001",
+            feedback_id = %saved.id,
+            error_code = saved.error_code.as_deref().unwrap_or(""),
+            source_file = saved.source_file.as_deref().unwrap_or(""),
+            source_line = saved.source_line.unwrap_or(0),
+            "Saved sanitized user feedback report"
+        );
+
+        Ok(saved)
     }
 
     pub fn list_feedback(
@@ -105,7 +236,15 @@ impl AppContext {
         feedback_id: &str,
         status: FeedbackStatus,
     ) -> AppResult<FeedbackReport> {
-        self.store.update_feedback_status(feedback_id, status)
+        let updated = self.store.update_feedback_status(feedback_id, status)?;
+        tracing::info!(
+            module = "MON",
+            code = "MON-004",
+            feedback_id = %updated.id,
+            status = ?updated.status,
+            "Updated feedback report status"
+        );
+        Ok(updated)
     }
 
     pub fn get_monitor_dashboard(

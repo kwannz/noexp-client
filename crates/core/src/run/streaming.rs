@@ -5,14 +5,14 @@ use serde_json::Value;
 use tracing::Instrument;
 
 use kernel::{
-    attempt_span, AppError, EventSink, GatewayReportedUsage, GlobalConfig, HarnessPhase,
-    ModelStreamRequest, StreamAttemptOutput,
+    attempt_span, AppError, ErrorClass, EventSink, GatewayReportedUsage, GlobalConfig,
+    HarnessPhase, ModelStreamRequest, StreamAttemptOutput,
 };
 
 use crate::run::concurrency::is_rate_limit_error;
 use crate::run::events::{
-    emit_attempt_reset, emit_delta_pair, emit_error, emit_phase, log_app_error, ReasoningTimer,
-    RunTraceRecorder,
+    emit_app_error, emit_attempt_reset, emit_delta_pair, emit_phase, log_app_error,
+    ReasoningTimer, RunTraceRecorder,
 };
 use crate::run::limits::{
     compute_retry_backoff, extract_retry_after_duration, runtime_jitter_seed,
@@ -156,6 +156,16 @@ impl HarnessRunner {
                             output.cancelled
                         ),
                     );
+                    let total_tokens = output
+                        .reported_usage
+                        .prompt_tokens
+                        .unwrap_or(0)
+                        .saturating_add(output.reported_usage.completion_tokens.unwrap_or(0));
+                    trace.record_completion_metric(
+                        "stream_turn_ok",
+                        u32::try_from(elapsed_ms).unwrap_or(u32::MAX),
+                        total_tokens,
+                    );
                     return Ok(output);
                 }
                 Err(attempt_err) => {
@@ -215,10 +225,10 @@ impl HarnessRunner {
                             HarnessPhase::SelfHealing,
                             Some(heal_summary),
                         );
-                        emit_error(
+                        emit_app_error(
                             sink,
                             prepared,
-                            &attempt_err.error.to_string(),
+                            &attempt_err.error,
                             Some(next_attempt),
                             false,
                         );
@@ -242,19 +252,20 @@ impl HarnessRunner {
                     }
 
                     let retry_opt = if attempt > 0 { Some(attempt) } else { None };
-                    trace.record(
+                    trace.record_error(
                         HarnessPhase::Failed,
                         turn,
                         attempt,
                         0,
                         "attempt_failed",
-                        Some(&err_code),
-                        attempt_err.error.to_string(),
+                        &attempt_err.error,
+                        u32::try_from(elapsed_ms).unwrap_or(u32::MAX),
+                        0,
                     );
-                    emit_error(
+                    emit_app_error(
                         sink,
                         prepared,
-                        &attempt_err.error.to_string(),
+                        &attempt_err.error,
                         retry_opt,
                         true,
                     );
@@ -273,18 +284,23 @@ impl HarnessRunner {
             }
         }
 
-        let fallback_err = AppError::Gateway("Retry loop terminated unexpectedly".to_string());
-        let fallback_code = fallback_err.code().to_string();
-        trace.record(
+        let fallback_err = AppError::coded(
+            "NET-099",
+            ErrorClass::Transient,
+            "Retry loop terminated unexpectedly",
+        )
+        .with_module(module_path!());
+        trace.record_error(
             HarnessPhase::Failed,
             turn,
             max_retries,
             0,
             "attempt_failed",
-            Some(&fallback_code),
-            fallback_err.to_string(),
+            &fallback_err,
+            0,
+            0,
         );
-        emit_error(sink, prepared, &fallback_err.to_string(), None, true);
+        emit_app_error(sink, prepared, &fallback_err, None, true);
         emit_phase(
             sink,
             prepared,

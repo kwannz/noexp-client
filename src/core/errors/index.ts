@@ -8,6 +8,10 @@ export interface ParsedAppError {
   detail: string;
   causes: string[];
   runId: string | null;
+  sourceFile: string | null;
+  sourceLine: number | null;
+  modulePath: string | null;
+  sourceLocation: string | null;
 }
 
 export interface ThreePartErrorView {
@@ -16,23 +20,170 @@ export interface ThreePartErrorView {
   code: string;
   class: ErrorClass;
   runId: string | null;
+  sourceFile: string | null;
+  sourceLine: number | null;
+  modulePath: string | null;
+  sourceLocation: string | null;
   diagnosticText: string;
+  diagnosticJson: string;
+}
+
+export interface FeedbackErrorPrefill {
+  title: string;
+  errorCode: string;
+  sourceFile: string | null;
+  sourceLine: number | null;
+  modulePath: string | null;
+  runId: string | null;
+  conversationId: string | null;
+  diagnosticJson: string;
 }
 
 function isErrorClass(val: unknown): val is ErrorClass {
   return val === "user_fixable" || val === "transient" || val === "bug";
 }
 
+export function normalizeSourceFile(file: unknown): string | null {
+  if (typeof file !== "string") return null;
+  const trimmed = file.trim().replace(/\\/g, "/");
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeSourceLine(line: unknown): number | null {
+  if (typeof line === "number" && Number.isInteger(line) && line > 0) {
+    return line;
+  }
+  if (typeof line === "string" && /^\d+$/.test(line.trim())) {
+    const parsed = Number.parseInt(line.trim(), 10);
+    return parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+export function formatSourceLocation(
+  sourceFile: string | null,
+  sourceLine: number | null,
+): string | null {
+  if (!sourceFile) return null;
+  return sourceLine ? `${sourceFile}:${sourceLine}` : sourceFile;
+}
+
+function extractLocationFromText(text: string): {
+  sourceFile: string | null;
+  sourceLine: number | null;
+} {
+  const m = /(?:at\s+|\[)((?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js)):(\d+)\]?/.exec(
+    text,
+  );
+  if (!m) {
+    return { sourceFile: null, sourceLine: null };
+  }
+  return {
+    sourceFile: normalizeSourceFile(m[1]),
+    sourceLine: normalizeSourceLine(m[2]),
+  };
+}
+
+function parseRecordObject(
+  rec: Partial<AppErrorPayload> & Record<string, unknown>,
+): ParsedAppError {
+  const nestedErrorMsg =
+    rec.error &&
+    typeof rec.error === "object" &&
+    typeof (rec.error as Record<string, unknown>).message === "string"
+      ? String((rec.error as Record<string, unknown>).message).trim()
+      : "";
+  const detail: string =
+    (typeof rec.detail === "string" && rec.detail.trim()) ||
+    (typeof rec.message === "string" && rec.message.trim()) ||
+    (typeof rec.error === "string" && rec.error.trim()) ||
+    nestedErrorMsg ||
+    "";
+  const message: string =
+    (typeof rec.message === "string" && rec.message.trim()) ||
+    detail ||
+    "Unexpected error";
+  const code =
+    typeof rec.code === "string" && rec.code.trim()
+      ? rec.code.trim()
+      : typeof rec.errorCode === "string" && rec.errorCode.trim()
+        ? rec.errorCode.trim()
+        : "UI-001";
+  const errClass: ErrorClass = isErrorClass(rec.class)
+    ? rec.class
+    : "transient";
+  const causes = Array.isArray(rec.causes)
+    ? rec.causes.filter((c): c is string => typeof c === "string")
+    : [];
+  const runId =
+    typeof rec.runId === "string" && rec.runId.trim() ? rec.runId.trim() : null;
+
+  let sourceFile = normalizeSourceFile(rec.sourceFile ?? rec.source_file);
+  let sourceLine = normalizeSourceLine(rec.sourceLine ?? rec.source_line);
+  const modulePath =
+    typeof rec.modulePath === "string" && rec.modulePath.trim()
+      ? rec.modulePath.trim()
+      : typeof rec.module_path === "string" && rec.module_path.trim()
+        ? rec.module_path.trim()
+        : null;
+
+  if (!sourceFile) {
+    for (const candidate of [detail, message, ...causes]) {
+      const extracted = extractLocationFromText(candidate);
+      if (extracted.sourceFile) {
+        sourceFile = extracted.sourceFile;
+        sourceLine = sourceLine ?? extracted.sourceLine;
+        break;
+      }
+    }
+  }
+
+  return {
+    code,
+    class: errClass,
+    message,
+    detail: detail || message,
+    causes,
+    runId,
+    sourceFile,
+    sourceLine,
+    modulePath,
+    sourceLocation: formatSourceLocation(sourceFile, sourceLine),
+  };
+}
+
+function tryParseJsonObject(
+  text: string,
+): (Partial<AppErrorPayload> & Record<string, unknown>) | null {
+  try {
+    const decoded: unknown = JSON.parse(text);
+    if (decoded && typeof decoded === "object") {
+      return decoded as Partial<AppErrorPayload> & Record<string, unknown>;
+    }
+    return null;
+  } catch (err) {
+    return err ? null : null;
+  }
+}
+
 /**
- * Parses an unknown thrown error (IPC AppErrorPayload, Error, or string)
- * into a structured 7.1 error object.
+ * Parses an unknown thrown error (IPC AppErrorPayload, structured HTTP Error, Error, or string)
+ * into a structured 7.1 error object preserving exact `sourceFile:sourceLine` & `modulePath`.
  */
 export function parseAppError(err: unknown): ParsedAppError {
   if (typeof err === "string") {
     const text = err.trim() || "Unknown error";
-    const codeMatch = /\b((?:STO|NET|BRW|SSH|PLG|RUN|PRM|MEM|GRD|TOL|APP|SRV|IPC|CTX|UI)-\d{3})\b/.exec(
-      text,
-    );
+    if (text.startsWith("{") && text.endsWith("}")) {
+      const decoded = tryParseJsonObject(text);
+      if (decoded) {
+        return parseRecordObject(decoded);
+      }
+    }
+    const codeMatch =
+      /\b((?:STO|NET|BRW|SSH|PLG|RUN|PRM|MEM|GRD|TOL|APP|SRV|IPC|CTX|UI)-\d{3})\b/.exec(
+        text,
+      );
+    const loc = extractLocationFromText(text);
     return {
       code: codeMatch?.[1] ?? "UI-001",
       class: "transient",
@@ -40,50 +191,22 @@ export function parseAppError(err: unknown): ParsedAppError {
       detail: text,
       causes: [],
       runId: null,
+      sourceFile: loc.sourceFile,
+      sourceLine: loc.sourceLine,
+      modulePath: null,
+      sourceLocation: formatSourceLocation(loc.sourceFile, loc.sourceLine),
     };
   }
 
   if (err && typeof err === "object") {
     const rec = err as Partial<AppErrorPayload> & Record<string, unknown>;
-    const nestedErrorMsg =
-      rec.error &&
-      typeof rec.error === "object" &&
-      typeof (rec.error as Record<string, unknown>).message === "string"
-        ? String((rec.error as Record<string, unknown>).message).trim()
-        : "";
-    const detail: string =
-      (typeof rec.detail === "string" && rec.detail.trim()) ||
-      (typeof rec.message === "string" && rec.message.trim()) ||
-      (typeof rec.error === "string" && rec.error.trim()) ||
-      nestedErrorMsg ||
-      "";
-    const message: string =
-      (typeof rec.message === "string" && rec.message.trim()) ||
-      detail ||
-      "Unexpected error";
-    const code =
-      typeof rec.code === "string" && rec.code.trim()
-        ? rec.code.trim()
-        : "UI-001";
-    const errClass: ErrorClass = isErrorClass(rec.class)
-      ? rec.class
-      : "transient";
-    const causes = Array.isArray(rec.causes)
-      ? rec.causes.filter((c): c is string => typeof c === "string")
-      : [];
-    const runId =
-      typeof rec.runId === "string" && rec.runId.trim()
-        ? rec.runId.trim()
-        : null;
-
-    return {
-      code,
-      class: errClass,
-      message,
-      detail: detail || message,
-      causes,
-      runId,
-    };
+    if (rec.payload && typeof rec.payload === "object") {
+      return parseRecordObject({
+        ...rec,
+        ...(rec.payload as Record<string, unknown>),
+      });
+    }
+    return parseRecordObject(rec);
   }
 
   return {
@@ -93,6 +216,10 @@ export function parseAppError(err: unknown): ParsedAppError {
     detail: "Unknown error",
     causes: [],
     runId: null,
+    sourceFile: null,
+    sourceLine: null,
+    modulePath: null,
+    sourceLocation: null,
   };
 }
 
@@ -113,6 +240,12 @@ export function formatDiagnosticText(parsed: ParsedAppError): string {
     `class: ${parsed.class}`,
     `detail: ${parsed.detail}`,
   ];
+  if (parsed.sourceLocation) {
+    lines.push(`location: ${parsed.sourceLocation}`);
+  }
+  if (parsed.modulePath) {
+    lines.push(`module: ${parsed.modulePath}`);
+  }
   if (parsed.runId) {
     lines.push(`runId: ${parsed.runId}`);
   }
@@ -120,6 +253,47 @@ export function formatDiagnosticText(parsed: ParsedAppError): string {
     lines.push(`causes:\n  - ${parsed.causes.join("\n  - ")}`);
   }
   return lines.join("\n");
+}
+
+export function formatDiagnosticJson(parsed: ParsedAppError): string {
+  return JSON.stringify(
+    {
+      code: parsed.code,
+      class: parsed.class,
+      detail: parsed.detail,
+      sourceFile: parsed.sourceFile,
+      sourceLine: parsed.sourceLine,
+      modulePath: parsed.modulePath,
+      sourceLocation: parsed.sourceLocation,
+      runId: parsed.runId,
+      causes: parsed.causes,
+    },
+    null,
+    2,
+  );
+}
+
+export function buildFeedbackPrefill(
+  err: unknown,
+  overrideRunId?: string | null,
+  conversationId?: string | null,
+): FeedbackErrorPrefill {
+  const parsed = parseAppError(err);
+  const runId = overrideRunId ?? parsed.runId;
+  const normalized: ParsedAppError = { ...parsed, runId };
+  const locSuffix = normalized.sourceLocation
+    ? ` (${normalized.sourceLocation})`
+    : "";
+  return {
+    title: `[${normalized.code}]${locSuffix}`,
+    errorCode: normalized.code,
+    sourceFile: normalized.sourceFile,
+    sourceLine: normalized.sourceLine,
+    modulePath: normalized.modulePath,
+    runId,
+    conversationId: conversationId ?? null,
+    diagnosticJson: formatDiagnosticJson(normalized),
+  };
 }
 
 /**
@@ -142,7 +316,7 @@ export function isUserApprovalDecline(err: unknown): boolean {
  * Translates any backend/frontend error into the 7.1 three-part UI contract:
  * 1. Human-readable one-line summary keyed by error code (never raw English stack traces)
  * 2. Actionable next step
- * 3. Error code + copyable diagnostic text
+ * 3. Error code + copyable diagnostic text/JSON preserving exact source location
  */
 export function describeAppError(
   err: unknown,
@@ -198,6 +372,11 @@ export function describeAppError(
     code: normalized.code,
     class: normalized.class,
     runId,
+    sourceFile: normalized.sourceFile,
+    sourceLine: normalized.sourceLine,
+    modulePath: normalized.modulePath,
+    sourceLocation: normalized.sourceLocation,
     diagnosticText: formatDiagnosticText(normalized),
+    diagnosticJson: formatDiagnosticJson(normalized),
   };
 }

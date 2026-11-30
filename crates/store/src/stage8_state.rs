@@ -345,7 +345,7 @@ impl SqliteStore {
         let since = (Utc::now() - Duration::hours(hours)).to_rfc3339();
         let conn = self.lock_conn()?;
 
-        let (total_runs_i, failed_runs_i, total_tokens_i, avg_ms_f): (i64, i64, i64, f64) = conn
+        let (tel_runs_i, tel_failed_i, tel_tokens_i, avg_ms_f): (i64, i64, i64, f64) = conn
             .query_row(
                 "SELECT
                     COUNT(*),
@@ -359,6 +359,26 @@ impl SqliteStore {
             )
             .db()?;
 
+        let (trace_runs_i, trace_failed_i): (i64, i64) = conn
+            .query_row(
+                "SELECT
+                    COUNT(DISTINCT run_id),
+                    COUNT(DISTINCT CASE WHEN phase = 'failed' OR (error_code IS NOT NULL AND error_code != '') THEN run_id END)
+                 FROM run_trace
+                 WHERE ts >= ?1 AND conversation_id != 'system'",
+                params![since],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .db()?;
+
+        let msg_tokens_i: i64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(token_count), 0) FROM message_nodes WHERE created_at >= ?1",
+                params![since],
+                |r| r.get(0),
+            )
+            .db()?;
+
         let open_feedback_i: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM feedback_reports WHERE status != 'resolved'",
@@ -367,13 +387,21 @@ impl SqliteStore {
             )
             .db()?;
 
+        // Aggregate Top error hotspots across both runtime `telemetry_events` and user `feedback_reports`.
         let mut hs_stmt = conn
             .prepare(
-                "SELECT error_code, source_file, source_line, module_path, COUNT(*) AS cnt, MAX(created_at)
-                 FROM telemetry_events
-                 WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
+                "SELECT error_code, source_file, source_line, module_path, COUNT(*) AS cnt, MAX(seen_at) AS last_seen
+                 FROM (
+                     SELECT error_code, source_file, source_line, module_path, created_at AS seen_at
+                     FROM telemetry_events
+                     WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
+                     UNION ALL
+                     SELECT error_code, source_file, source_line, module_path, created_at AS seen_at
+                     FROM feedback_reports
+                     WHERE created_at >= ?1 AND error_code IS NOT NULL AND error_code != ''
+                 )
                  GROUP BY error_code, source_file, source_line, module_path
-                 ORDER BY cnt DESC, MAX(created_at) DESC
+                 ORDER BY cnt DESC, last_seen DESC
                  LIMIT 20",
             )
             .db()?;
@@ -429,11 +457,50 @@ impl SqliteStore {
         for row in b_rows {
             buckets.push(row.db()?);
         }
+        drop(b_stmt);
+
+        if buckets.is_empty() && trace_runs_i > 0 {
+            let mut tb_stmt = conn
+                .prepare(
+                    "SELECT substr(ts, 1, 13) AS bucket,
+                            COUNT(DISTINCT run_id),
+                            COUNT(DISTINCT CASE WHEN phase = 'failed' OR (error_code IS NOT NULL AND error_code != '') THEN run_id END)
+                     FROM run_trace
+                     WHERE ts >= ?1 AND conversation_id != 'system'
+                     GROUP BY bucket
+                     ORDER BY bucket ASC
+                     LIMIT 48",
+                )
+                .db()?;
+            let tb_rows = tb_stmt
+                .query_map(params![since], |r| {
+                    let rc: i64 = r.get(1)?;
+                    let ec: i64 = r.get(2)?;
+                    Ok(MetricBucket {
+                        label: r.get(0)?,
+                        run_count: u32::try_from(rc.max(0)).unwrap_or(0),
+                        error_count: u32::try_from(ec.max(0)).unwrap_or(0),
+                        total_tokens: 0,
+                        avg_duration_ms: 0,
+                    })
+                })
+                .db()?;
+            for row in tb_rows {
+                buckets.push(row.db()?);
+            }
+        }
 
         drop(hs_stmt);
-        drop(b_stmt);
         drop(conn);
         let recent_feedback = self.list_feedback(None, None, 10)?;
+
+        let total_runs_i = tel_runs_i.max(trace_runs_i);
+        let failed_runs_i = tel_failed_i.max(trace_failed_i);
+        let total_tokens_i = if tel_tokens_i > 0 {
+            tel_tokens_i
+        } else {
+            msg_tokens_i
+        };
 
         Ok(MonitorDashboardSnapshot {
             total_runs: u32::try_from(total_runs_i.max(0)).unwrap_or(0),
