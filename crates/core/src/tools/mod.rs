@@ -1,5 +1,6 @@
 pub mod browser_ssh;
 pub mod delegate;
+pub mod plugin_tool;
 pub mod remember;
 pub mod request_capability;
 pub mod retrieve;
@@ -13,6 +14,12 @@ pub use delegate::{
     DelegateStatus, DelegateToolPayload, RoleLimits, BUILDER_ROLE_TEMPLATE, DELEGATE_TOOL_NAME,
     GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE, RESEARCHER_ROLE_TEMPLATE,
     ROLE_TEMPLATE_VERSION, VERIFIER_ROLE_TEMPLATE,
+};
+pub use plugin_tool::{
+    assess_plugin_tool_call, build_plugin_default_ask_request, execute_plugin_tool,
+    format_plugin_tool_name, parse_plugin_tool_name, sanitize_untrusted_plugin_description,
+    PluginToolOutcome, PluginToolSnapshot, PluginToolSpec, SnapshotPluginTool,
+    MAX_PLUGIN_DESCRIPTION_CHARS, PLUGIN_TOOL_PREFIX,
 };
 pub use remember::{
     execute_remember_tool, RememberToolContext, RememberToolInput, RememberToolOutput,
