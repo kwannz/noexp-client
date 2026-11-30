@@ -20,48 +20,32 @@ import {
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/check.mjs");
 
-test("pnpm check CLI enforces Stage 2 gates and passes cleanly on current repository", async () => {
+test("pnpm check CLI enforces all 8 Stage 3 gates with 0 errors and 0 warnings on current repository", async () => {
   const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--json"], {
     cwd: path.resolve("."),
   });
   const report = JSON.parse(stdout);
-  assert.equal(report.stage, 2);
-  assert.equal(report.mode, "stage2-enforced");
-  assert.equal(report.totalErrors, 0, "current repository must have zero Stage 2 blocking errors");
-  assert.equal(report.checks["file-size"].severity, "error");
-  assert.equal(report.checks["file-size"].findings.length, 0, "no files >1000 lines (zero exemptions)");
-  assert.equal(report.checks["prod-mocks"].severity, "error");
-  assert.equal(report.checks["prod-mocks"].findings.length, 0, "no production Mock* structs");
-  assert.equal(report.checks["crate-deps"].status, "active");
-  assert.equal(report.checks["crate-deps"].severity, "error");
-  assert.equal(report.checks["crate-deps"].findings.length, 0, "all 8 crates must obey Rules 1 & 2");
-  assert.equal(report.checks["core-layers"].status, "active");
-  assert.equal(report.checks["core-layers"].severity, "error");
-  assert.equal(report.checks["core-layers"].findings.length, 0, "crates/core must obey Rule 3 downward-only calls");
-  assert.equal(report.checks["handwritten-ipc-types"].status, "active");
-  assert.equal(report.checks["handwritten-ipc-types"].severity, "error");
-  assert.equal(report.checks["handwritten-ipc-types"].findings.length, 0, "legacy src/types/ipc.ts must not exist");
-  assert.equal(report.checks["feature-isolation"].status, "active");
-  assert.equal(report.checks["feature-isolation"].severity, "error");
-  assert.equal(report.checks["feature-isolation"].findings.length, 0, "src/features/ must have zero sibling cross-imports");
-  assert.ok(
-    report.checks["swallow-or-placeholder"].findings.length > 0,
-    "should continue tracking Stage 3 error-swallowing warnings"
-  );
-  assert.ok(
-    report.checks["ui-internal-terms"].findings.length > 0,
-    "should continue tracking Stage 3 Prism UI term warnings"
-  );
+  assert.equal(report.stage, 3);
+  assert.equal(report.mode, "stage3-enforced");
+  assert.equal(report.totalErrors, 0, "current repository must have zero blocking errors");
+  assert.equal(report.totalWarnings, 0, "current repository must have zero warnings");
+  assert.equal(report.totalFindings, 0, "all 8 checks must report 0 findings");
+  for (const [key, check] of Object.entries(report.checks)) {
+    assert.equal(check.status, "active", `${key} must be active`);
+    assert.equal(check.severity, "error", `${key} must be ENFORCED (error) in Stage 3`);
+    assert.equal(check.findings.length, 0, `${key} must have 0 findings`);
+  }
 });
 
-test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --strict", async () => {
+test("pnpm check CLI blocks (exit code 1) on all 8 Stage 3 enforced gates without --strict", async () => {
   const tmpFileSize = await mkdtemp(path.join(os.tmpdir(), "noexp-check-size-"));
   const tmpMock = await mkdtemp(path.join(os.tmpdir(), "noexp-check-mock-"));
   const tmpProc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-proc-"));
   const tmpCoreLayer = await mkdtemp(path.join(os.tmpdir(), "noexp-check-layer-"));
   const tmpIpc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-ipc-"));
   const tmpFeature = await mkdtemp(path.join(os.tmpdir(), "noexp-check-feature-"));
-  const tmpWarnOnly = await mkdtemp(path.join(os.tmpdir(), "noexp-check-warn-"));
+  const tmpSwallow = await mkdtemp(path.join(os.tmpdir(), "noexp-check-swallow-"));
+  const tmpUiTerm = await mkdtemp(path.join(os.tmpdir(), "noexp-check-uiterm-"));
   try {
     // 1. Oversized file must fail by default
     await mkdir(path.join(tmpFileSize, "src"), { recursive: true });
@@ -131,23 +115,28 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
       "sibling feature cross-import must exit 1 without --strict"
     );
 
-    // 5. Stage 3 warning-only violation exits 0 by default, exits 1 under --strict
-    await mkdir(path.join(tmpWarnOnly, "crates", "app", "src"), { recursive: true });
+    // 5. Error swallowing / discarded return value must fail by default (Rule 13/14)
+    await mkdir(path.join(tmpSwallow, "crates", "app", "src"), { recursive: true });
     await writeFile(
-      path.join(tmpWarnOnly, "crates", "app", "src", "warn.rs"),
+      path.join(tmpSwallow, "crates", "app", "src", "bad.rs"),
       "pub fn f() { let _ = 1; }\n"
     );
-    const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--json"], {
-      cwd: tmpWarnOnly,
-    });
-    const warnReport = JSON.parse(stdout);
-    assert.equal(warnReport.totalErrors, 0);
-    assert.equal(warnReport.totalWarnings, 1);
-
     await assert.rejects(
-      execFileAsync(process.execPath, [scriptPath, "--strict"], { cwd: tmpWarnOnly }),
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmpSwallow }),
       (err) => err.code === 1,
-      "warning-only violation must fail under --strict"
+      "error swallowing must exit 1 by default in Stage 3"
+    );
+
+    // 6. UI forbidden/deprecated term must fail by default (Sec 3)
+    await mkdir(path.join(tmpUiTerm, "src", "features", "chat"), { recursive: true });
+    await writeFile(
+      path.join(tmpUiTerm, "src", "features", "chat", "Bad.tsx"),
+      `export const Bad = () => <div>Welcome to Prism HITL</div>;\n`
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmpUiTerm }),
+      (err) => err.code === 1,
+      "forbidden UI term must exit 1 by default in Stage 3"
     );
   } finally {
     await rm(tmpFileSize, { recursive: true, force: true });
@@ -156,7 +145,8 @@ test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --
     await rm(tmpCoreLayer, { recursive: true, force: true });
     await rm(tmpIpc, { recursive: true, force: true });
     await rm(tmpFeature, { recursive: true, force: true });
-    await rm(tmpWarnOnly, { recursive: true, force: true });
+    await rm(tmpSwallow, { recursive: true, force: true });
+    await rm(tmpUiTerm, { recursive: true, force: true });
   }
 });
 
@@ -286,10 +276,11 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     const full = await runAllChecks(tmp);
     assert.equal(
       full.totalErrors,
-      11,
-      "3 oversized files + 1 prod mock + 3 crate-deps + 1 core-layers + 1 handwritten-ipc-types + 2 feature-isolation = 11 blocking errors"
+      full.totalFindings,
+      "all 8 Stage 3 checks are ENFORCED blocking errors",
     );
-    assert.ok(full.totalWarnings >= 8);
+    assert.ok(full.totalErrors >= 19, "synthetic violations across all 8 groups must be blocking errors");
+    assert.equal(full.totalWarnings, 0, "no warning-only checks remain in Stage 3");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

@@ -517,7 +517,7 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
     }
   }
 
-  return { status: "active", severity: "warn", findings };
+  return { status: "active", severity: "error", findings };
 }
 
 /**
@@ -650,7 +650,7 @@ export async function checkUiInternalTerms(rootDir) {
     }
   }
 
-  return { status: "active", severity: "warn", findings };
+  return { status: "active", severity: "error", findings };
 }
 
 export async function runAllChecks(rootDir) {
@@ -677,8 +677,8 @@ export async function runAllChecks(rootDir) {
   }
 
   return {
-    stage: 2,
-    mode: "stage2-enforced",
+    stage: 3,
+    mode: "stage3-enforced",
     totalErrors,
     totalWarnings,
     totalFindings: totalErrors + totalWarnings,
@@ -694,8 +694,8 @@ function printReport(report) {
     "core-layers": "4. Core internal downward-only module direction (Rule 3) [ENFORCED]",
     "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts (Rule 5 / A-04) [ENFORCED]",
     "feature-isolation": "6. Frontend features/ cross-imports (Rule 4) [ENFORCED]",
-    "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18)",
-    "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
+    "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18) [ENFORCED]",
+    "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);
