@@ -60,6 +60,7 @@ export function isSettingsDraftDirty(
   return (
     draft.gatewayBaseUrl !== config.gatewayBaseUrl ||
     draft.apiKey !== config.apiKey ||
+    draft.hasApiKey !== config.hasApiKey ||
     draft.defaultModel !== config.defaultModel ||
     draft.globalUserRules !== config.globalUserRules ||
     draft.maxSelfHealRetries !== config.maxSelfHealRetries
@@ -164,7 +165,8 @@ export function SettingsDrawer({
     if (
       config &&
       (draft.gatewayBaseUrl !== config.gatewayBaseUrl ||
-        draft.apiKey !== config.apiKey)
+        draft.apiKey !== config.apiKey ||
+        draft.hasApiKey !== config.hasApiKey)
     ) {
       const saved = await onSaveConfig({ ...draft, balanceUsd: liveBalanceUsd });
       if (!saved) return;
@@ -375,11 +377,29 @@ export function SettingsDrawer({
             </label>
             <div className="flex items-center gap-1">
               {draft.hasApiKey && (
-                <Badge variant="emerald" className="text-[10px]">
-                  {draft.apiKeyHint
-                    ? t("settings.keyConfigured", { hint: draft.apiKeyHint })
-                    : t("settings.keyConfiguredNoHint")}
-                </Badge>
+                <>
+                  <Badge variant="emerald" className="text-[10px]">
+                    {draft.apiKeyHint
+                      ? t("settings.keyConfigured", { hint: draft.apiKeyHint })
+                      : t("settings.keyConfiguredNoHint")}
+                  </Badge>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("common.clear")}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        apiKey: "",
+                        hasApiKey: false,
+                        apiKeyHint: null,
+                      })
+                    }
+                    className="text-ink-muted hover:text-accent-rose"
+                  >
+                    {t("common.clear")}
+                  </Button>
+                </>
               )}
               <Button
                 variant="ghost"

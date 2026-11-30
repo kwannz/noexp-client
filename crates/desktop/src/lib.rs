@@ -36,6 +36,7 @@ pub fn run() {
             bridge::save_config,
             bridge::list_models,
             bridge::sync_gateway_models,
+            bridge::test_gateway_connection,
             bridge::list_presets,
             bridge::list_conversations,
             bridge::create_conversation,

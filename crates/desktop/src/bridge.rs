@@ -58,6 +58,14 @@ pub async fn sync_gateway_models(state: State<'_, AppContext>) -> AppResult<Vec<
 }
 
 #[tauri::command]
+pub async fn test_gateway_connection(
+    state: State<'_, AppContext>,
+    config: GlobalConfig,
+) -> AppResult<Vec<ModelSpec>> {
+    state.test_gateway_connection(&config).await
+}
+
+#[tauri::command]
 pub fn list_presets(state: State<'_, AppContext>) -> AppResult<Vec<ScenarioPreset>> {
     state.list_presets()
 }

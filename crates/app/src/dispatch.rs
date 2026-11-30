@@ -54,6 +54,18 @@ impl AppContext {
         self.model_client.sync_gateway_models(&config).await
     }
 
+    /// Side-effect-free gateway connectivity check (S-04):
+    /// tests the supplied draft URL/key without mutating SQLite or keychain secrets.
+    /// When the draft leaves `api_key` empty and `has_api_key` is true, reuses the stored secret.
+    pub async fn test_gateway_connection(&self, draft: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
+        let stored = self.store.get_config()?;
+        let mut effective = draft.clone();
+        if effective.api_key.trim().is_empty() && effective.has_api_key {
+            effective.api_key = stored.api_key;
+        }
+        self.model_client.sync_gateway_models(&effective).await
+    }
+
     pub fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
         self.store.list_presets()
     }
@@ -439,6 +451,9 @@ impl AppContext {
             Command::SyncGatewayModels => {
                 serde_json::to_value(self.sync_gateway_models().await?)?
             }
+            Command::TestGatewayConnection { config } => {
+                serde_json::to_value(self.test_gateway_connection(&config).await?)?
+            }
             Command::ListPresets => serde_json::to_value(self.list_presets()?)?,
             Command::ListConversations { query } => {
                 serde_json::to_value(self.list_conversations(query.as_deref())?)?
@@ -786,6 +801,23 @@ mod tests {
             .await
             .expect("report_client_log");
         assert_eq!(logged, serde_json::Value::Bool(true));
+
+        // 6. S-04: test_gateway_connection with an invalid draft key must NOT overwrite saved keychain secret
+        let mut bad_draft = fetched.clone();
+        bad_draft.gateway_base_url = "http://127.0.0.1:9/v1".to_string();
+        bad_draft.api_key = "sk-temporary-bad-test-key".to_string();
+        let test_res = ctx
+            .dispatch(
+                Command::TestGatewayConnection { config: bad_draft },
+                Arc::clone(&sink),
+            )
+            .await;
+        assert!(test_res.is_err(), "unreachable gateway test should return error");
+        let after_test = ctx.store.get_config().expect("read stored config after test");
+        assert_eq!(
+            after_test.api_key, "sk-secret-dispatch-9911",
+            "S-04: failed test_gateway_connection must never mutate stored keychain secret"
+        );
         });
     }
 }

@@ -206,6 +206,7 @@ pub enum Command {
     SaveConfig { config: GlobalConfig },
     ListModels,
     SyncGatewayModels,
+    TestGatewayConnection { config: GlobalConfig },
     ListPresets,
     ListConversations { query: Option<String> },
     #[serde(rename_all = "camelCase")]

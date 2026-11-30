@@ -117,32 +117,23 @@ export const ipc = {
   ): Promise<GatewayTestResult> {
     const start = Date.now();
     try {
-      let previousCfg: GlobalConfig | null = null;
+      let models: ModelSpec[];
       if (overrideConfig) {
-        previousCfg = await ipc.getConfig();
-        await ipc.saveConfig({ ...previousCfg, ...overrideConfig });
+        const baseCfg = await ipc.getConfig();
+        const draft: GlobalConfig = { ...baseCfg, ...overrideConfig };
+        models = await callCommand<ModelSpec[]>({
+          cmd: "test_gateway_connection",
+          args: { config: draft },
+        });
+      } else {
+        models = await ipc.syncGatewayModels();
       }
-      try {
-        const models = await ipc.syncGatewayModels();
-        return {
-          ok: true,
-          latencyMs: Math.max(1, Date.now() - start),
-          modelCount: models.length,
-          models,
-        };
-      } catch (err) {
-        if (previousCfg) {
-          try {
-            await ipc.saveConfig(previousCfg);
-          } catch (restoreErr) {
-            console.error(
-              "[noexp/transport] failed to restore prior config after connection test:",
-              restoreErr,
-            );
-          }
-        }
-        throw err;
-      }
+      return {
+        ok: true,
+        latencyMs: Math.max(1, Date.now() - start),
+        modelCount: models.length,
+        models,
+      };
     } catch (err) {
       return {
         ok: false,
