@@ -16,8 +16,11 @@ import {
 } from "lucide-react";
 import type { ErrorHotspot, TelemetryMode } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import { useGoalP3I18n } from "@/core/i18n/locales/goalP3Keys";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
+import { CodeMetricsTab } from "@/features/monitor/CodeMetricsTab";
+import { VersionTab } from "@/features/monitor/VersionTab";
 import {
   computeBucketScale,
   computeMonitorKpis,
@@ -56,6 +59,10 @@ export function MonitorDrawer({
   onOpenFeedbackInbox,
 }: MonitorDrawerProps) {
   const { t: tg } = useI18n();
+  const { t3 } = useGoalP3I18n();
+  const [activeTab, setActiveTab] = useState<"overview" | "code" | "versions">(
+    "overview",
+  );
   const {
     open,
     windowHours,
@@ -111,6 +118,30 @@ export function MonitorDrawer({
       widthClass="w-full sm:w-[620px]"
     >
       <div className="flex flex-col gap-4">
+        {/* Monitor Section Tabs: Overview | Code & Reuse | Versions */}
+        <div className="flex items-center gap-1.5 border-b border-hairline pb-2.5">
+          {(["overview", "code", "versions"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
+                activeTab === tab
+                  ? "border-accent-warm/40 bg-[var(--accent-warm-soft)] text-accent-warm"
+                  : "border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary"
+              }`}
+            >
+              {t3(`monitorTabs.${tab}`)}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === "code" ? (
+          <CodeMetricsTab />
+        ) : activeTab === "versions" ? (
+          <VersionTab />
+        ) : (
+          <>
         {/* Top bar: time window selector + refresh */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-subtle/50 p-0.5">
@@ -574,6 +605,8 @@ export function MonitorDrawer({
                 </p>
               )}
             </section>
+          </>
+        )}
           </>
         )}
       </div>

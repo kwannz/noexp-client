@@ -1,0 +1,234 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { build } from "vite";
+
+const rootDir = path.resolve(".");
+const outDir = path.resolve(".test-cache-goal-p3-ui");
+
+async function loadTsModule(entryRelPath, outFileName) {
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve(entryRelPath),
+        output: { format: "es", entryFileNames: outFileName },
+      },
+    },
+  });
+  return import(
+    `${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`
+  );
+}
+
+test.after(async () => {
+  await rm(outDir, { recursive: true, force: true });
+});
+
+test("[Goal-3A] TodoList filtering/progress, hierarchical WorkTask tree bottom-up progress, cycle guard, and Skill checklist split", async () => {
+  const taskMod = await loadTsModule(
+    "src/features/tasks/taskLogic.ts",
+    "taskLogic.mjs",
+  );
+
+  // Todos
+  const todos = [
+    { ...taskMod.createBlankTodo("Ship v0.3.0", "urgent", ["release"]), done: false },
+    { ...taskMod.createBlankTodo("Write docs", "low", ["docs"]), done: true },
+    { ...taskMod.createBlankTodo("Check metrics", "high", ["release"]), done: false },
+  ];
+  assert.deepEqual(taskMod.computeTodoProgress(todos), {
+    done: 1,
+    total: 3,
+    pct: 33,
+  });
+  const activeRelease = taskMod.filterTodos(todos, {
+    includeDone: false,
+    tag: "release",
+  });
+  assert.equal(activeRelease.length, 2);
+  assert.equal(activeRelease[0].priority, "urgent");
+
+  // Hierarchical WorkTask tree + bottom-up progressPct
+  const rootTask = {
+    ...taskMod.createBlankWorkTask(null),
+    id: "t-root",
+    title: "Release v0.3.0",
+    assignedRole: "software_engineer",
+    tags: ["release"],
+  };
+  const childA = {
+    ...taskMod.createBlankWorkTask("t-root"),
+    id: "t-a",
+    title: "Run E2E suite",
+    status: "done",
+    progressPct: 100,
+  };
+  const childB = {
+    ...taskMod.createBlankWorkTask("t-root"),
+    id: "t-b",
+    title: "Verify metrics",
+    status: "todo",
+    progressPct: 0,
+  };
+  const grandB1 = {
+    ...taskMod.createBlankWorkTask("t-b"),
+    id: "t-b1",
+    title: "Check kernel LOC",
+    status: "done",
+    progressPct: 100,
+  };
+  const grandB2 = {
+    ...taskMod.createBlankWorkTask("t-b"),
+    id: "t-b2",
+    title: "Check reuse table",
+    status: "todo",
+    progressPct: 0,
+  };
+
+  const all = [rootTask, childA, childB, grandB1, grandB2];
+  const tree = taskMod.buildWorkTaskTree(all);
+  assert.equal(tree.length, 1);
+  // grandB1=100, grandB2=0 -> childB=50; childA=100, childB=50 -> root=75
+  assert.equal(tree[0].children[1].computedProgressPct, 50);
+  assert.equal(tree[0].computedProgressPct, 75);
+
+  // Cycle detection
+  assert.equal(taskMod.wouldCreateTaskCycle(all, "t-root", "t-root"), true);
+  assert.equal(taskMod.wouldCreateTaskCycle(all, "t-root", "t-b2"), true);
+  assert.equal(taskMod.wouldCreateTaskCycle(all, "t-a", "t-b"), false);
+
+  // Skill checklist expansion
+  const generated = taskMod.expandSkillChecklistToSubtasks(rootTask, {
+    title: "Research Review",
+    recommendedRole: "research_scientist",
+    tags: ["research"],
+    checklist: ["Check primary sources", "Verify citations"],
+  });
+  assert.equal(generated.length, 2);
+  assert.equal(generated[0].parentId, "t-root");
+  assert.equal(generated[0].assignedRole, "research_scientist");
+  assert.ok(generated[0].tags.includes("research"));
+  assert.ok(generated[0].tags.includes("release"));
+});
+
+test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver validation & CHANGELOG draft", async () => {
+  const [codeMod, verMod] = await Promise.all([
+    loadTsModule(
+      "src/features/monitor/CodeMetricsTab.tsx",
+      "CodeMetricsTab.mjs",
+    ),
+    loadTsModule("src/features/monitor/VersionTab.tsx", "VersionTab.mjs"),
+  ]);
+
+  const snap = {
+    totalFiles: 120,
+    totalLoc: 40000,
+    rustLoc: 20000,
+    tsLoc: 14000,
+    testLoc: 6000,
+    kernelLoc: 1416,
+    maxFileLoc: 955,
+    maxFilePath: "src/features/chat/Composer.tsx",
+    completenessPct: 100,
+    topReused: [
+      { modulePath: "src/ui/primitives.tsx", importCount: 28, lines: 523 },
+    ],
+    generatedAt: "2026-12-01T07:35:00Z",
+  };
+  const breakdown = codeMod.computeLocBreakdown(snap);
+  assert.equal(breakdown[0].pct, 50);
+  assert.equal(breakdown[1].pct, 35);
+  assert.equal(breakdown[2].pct, 15);
+
+  const health = codeMod.evaluateRule10Health(snap);
+  assert.equal(health.kernelOk, true);
+  assert.equal(health.maxFileOk, true);
+  assert.equal(health.completenessPct, 100);
+
+  assert.equal(verMod.isValidSemverTag("v0.3.0"), true);
+  assert.equal(verMod.isValidSemverTag("v1.2.3-rc.1"), true);
+  assert.equal(verMod.isValidSemverTag("0.3.0"), false);
+  assert.equal(verMod.isValidSemverTag("v0.3"), false);
+
+  const md = verMod.buildChangelogEntryDraft({
+    tag: "v0.4.0",
+    summary: "Next iteration",
+    changes: ["Added feature A", "Fixed bug B"],
+    date: "2026-12-02",
+  });
+  assert.match(md, /^## \[v0\.4\.0\] - 2026-12-02/);
+  assert.match(md, /- Added feature A/);
+});
+
+test("[Goal-3A] CHANGELOG.md, README.md, GOAL_P3_I18N trilingual parity, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+  const [p3Mod, changelog, readme, tasksSrc, monSrc] = await Promise.all([
+    loadTsModule("src/core/i18n/locales/goalP3Keys.ts", "goalP3Keys.mjs"),
+    readFile(path.join(rootDir, "docs/CHANGELOG.md"), "utf8"),
+    readFile(path.join(rootDir, "README.md"), "utf8"),
+    readFile(path.join(rootDir, "src/features/tasks/TasksDrawer.tsx"), "utf8"),
+    readFile(
+      path.join(rootDir, "src/features/monitor/MonitorDrawer.tsx"),
+      "utf8",
+    ),
+  ]);
+
+  // CHANGELOG covers v0.1.0, v0.2.0, v0.3.0
+  assert.match(changelog, /## \[v0\.1\.0\]/);
+  assert.match(changelog, /## \[v0\.2\.0\]/);
+  assert.match(changelog, /## \[v0\.3\.0\]/);
+
+  // README covers new v0.3.0 capabilities & links CHANGELOG
+  for (const term of [
+    "docs/CHANGELOG.md",
+    "Web Unlock",
+    "Feedback",
+    "Skills Library",
+    "Scheduled Tasks",
+    "TodoList",
+    "node scripts/metrics.mjs",
+  ]) {
+    assert.ok(readme.includes(term), `README.md must mention '${term}'`);
+  }
+
+  // Trilingual parity & zero forbidden terms
+  const enKeys = Object.keys(p3Mod.GOAL_P3_I18N.en).sort();
+  assert.ok(enKeys.length >= 65);
+  assert.deepEqual(Object.keys(p3Mod.GOAL_P3_I18N["zh-CN"]).sort(), enKeys);
+  assert.deepEqual(Object.keys(p3Mod.GOAL_P3_I18N["zh-TW"]).sort(), enKeys);
+
+  const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
+  for (const loc of ["en", "zh-CN", "zh-TW"]) {
+    for (const [k, v] of Object.entries(p3Mod.GOAL_P3_I18N[loc])) {
+      assert.doesNotMatch(
+        v,
+        forbidden,
+        `Forbidden term in GOAL_P3_I18N[${loc}][${k}]: ${v}`,
+      );
+    }
+  }
+
+  // Rule 4 feature-isolation & D-01 IME guard
+  assert.match(tasksSrc, /isImeComposing\(/);
+  assert.doesNotMatch(
+    tasksSrc,
+    /@\/features\/(skills|schedules|monitor|diagnostics|chat)/,
+  );
+  assert.match(monSrc, /CodeMetricsTab/);
+  assert.match(monSrc, /VersionTab/);
+  assert.doesNotMatch(
+    monSrc,
+    /@\/features\/(tasks|skills|schedules|feedback|diagnostics|auth)/,
+  );
+
+  const { runAllChecks } = await import("../scripts/check.mjs");
+  const report = await runAllChecks(rootDir);
+  assert.equal(report.totalErrors, 0, "All 8 ENFORCED gates must report 0 errors");
+  assert.equal(report.totalWarnings, 0, "All 8 ENFORCED gates must report 0 warnings");
+});

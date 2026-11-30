@@ -2,7 +2,7 @@
 
 **noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
 
-See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference.
+See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for version milestones (`v0.1.0` → `v0.3.0`).
 
 ---
 
@@ -71,6 +71,7 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm test:rust` | Run all Rust workspace tests (`cargo test --workspace`) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
 | `pnpm check` | Run all 8 enforced architecture, isolation, and code-hygiene gates (`scripts/check.mjs`) |
+| `node scripts/metrics.mjs` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`pnpm run metrics`) |
 | `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
 | `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
 | `pnpm tauri:dev` | Launch the Tauri desktop app in development mode |
@@ -152,10 +153,20 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - Register local MCP stdio plugins with a `manifest.json` (see `examples/mcp-demo-plugin/` for a runnable reference).
 - Enabling a plugin means trusting its author. noexp verifies manifest and entry-file SHA-256 hashes on load/start (tampered plugins are automatically marked tampered, stopped, and stripped of auto-approval), runs plugins with `env_clear()` + explicit `env_allowlist`, freezes the tool snapshot at run start, and applies built-in guardrails and confirmation cards to every plugin tool call.
 
-### Diagnostics, Health Self-Check & Telemetry
+### Diagnostics, Feedback, Activity Monitor & Telemetry
 
-- Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
-- **Remote reporting** is **disabled by default**. If enabled in Settings, you choose between **Stats** (strict numeric/enum whitelist only) and **Full Logs** (redacted logs with live preview and explicit warning before enabling); neither tier ever sends message bodies or secrets.
+- **Web Unlock & SSE Resync**: When using the local HTTP shell without an active cookie (`401`), the Web Unlock screen accepts the terminal access code printed at startup; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
+- **Diagnostics & Self-Check (`diagnose`)**: Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured `file:line` diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
+- **One-Click Feedback & Issue Inbox**: Submit structured bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, preview the redacted diagnostics package (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
+- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and **Version Milestones** (`v0.1.0` / `v0.2.0` / `v0.3.0`).
+- **Remote reporting** is **disabled by default**. If enabled in Settings or Monitor, you choose between **Stats** (strict numeric/enum whitelist only) and **Full Logs** (redacted logs with explicit pre-enable confirmation and live payload preview); neither tier ever sends message bodies or secrets.
+
+### Skills Library, Specialist Agents, Scheduled Loops & Work Tasks
+
+- **Skills Library & Multi-Tagging**: Browse curated Skills across Research, Engineering, Operations, Analysis, and General categories, customize or import/export via JSON or Markdown, filter conversations by multi-tags in the sidebar, and non-destructively attach Skill checklists in the composer.
+- **Specialist Agents**: Delegate complex work to built-in roles (`researcher`, `builder`, `operator`, `verifier`, `general`) or domain specialist roles (`research_scientist`, `software_engineer`, `operations_specialist`) with automatic evidence verification and single-round rework.
+- **Persistent Scheduled Tasks Loop**: Create interval, standard 5-field Cron, or one-shot jobs bound to a Skill and specialist role; jobs execute automatically in the background across both Desktop and HTTP shells with persistent run history.
+- **TodoList & Hierarchical TaskList**: Track quick priority/tag-filtered todos alongside parent-child work task trees with automatic bottom-up progress aggregation, acceptance criteria, evidence references, and 1-click splitting from Skill checklists.
 
 ---
 
