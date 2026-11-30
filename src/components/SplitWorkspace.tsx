@@ -7,7 +7,6 @@ import {
   Code2,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   FileText,
   Globe,
@@ -422,16 +421,6 @@ export function SplitWorkspace({
     a.download = `${safeName || "prism-artifact"}.html`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handleOpenInNewTab = () => {
-    if (!artifactSrcDoc) return;
-    const blob = new Blob([artifactSrcDoc], {
-      type: "text/html;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
   const errorCount = consoleLogs.filter((l) => l.level === "error").length;
@@ -869,18 +858,6 @@ export function SplitWorkspace({
                     aria-label="Reload preview"
                   >
                     <RefreshCw className="h-3 w-3" />
-                  </Button>
-                </Tooltip>
-
-                <Tooltip label="Open in new tab" align="end">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6"
-                    onClick={handleOpenInNewTab}
-                    aria-label="Open in new tab"
-                  >
-                    <ExternalLink className="h-3 w-3" />
                   </Button>
                 </Tooltip>
 
