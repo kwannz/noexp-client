@@ -368,12 +368,12 @@ export function SplitWorkspace({
     return () => window.removeEventListener("message", onMessage);
   }, [resolvedTheme]);
 
-  const handleNavigateRun = async (customActions?: BrowserAction[]) => {
+  const handleNavigateRun = async () => {
     if (!activeSpace) return;
     setRunningBrowser(true);
     try {
       const target = urlInput.trim() || "https://docs.tauri.app/v2/";
-      const actions: BrowserAction[] = customActions ?? [
+      const actions: BrowserAction[] = [
         { type: "navigate", url: target },
         ...(selectorInput.trim()
           ? [{ type: "click" as const, selector: selectorInput.trim() }]
@@ -384,17 +384,6 @@ export function SplitWorkspace({
     } finally {
       setRunningBrowser(false);
     }
-  };
-
-  const handleTriggerRiskyDemo = () => {
-    void handleNavigateRun([
-      {
-        type: "navigate",
-        url: "https://checkout.stripe.com/pay/cs_test_demo",
-      },
-      { type: "click", selector: "button[data-action='confirm-order-pay']" },
-      { type: "snapshot", max_chars: 1200 },
-    ]);
   };
 
   const handleCopyArtifactDoc = async () => {
@@ -756,14 +745,6 @@ export function SplitWorkspace({
                     <ShieldCheck className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
                     Protected actions require approval
                   </span>
-                  <button
-                    type="button"
-                    disabled={runningBrowser}
-                    onClick={handleTriggerRiskyDemo}
-                    className="text-ink-muted hover:text-ink-primary underline underline-offset-2 transition-colors disabled:opacity-40"
-                  >
-                    Test HITL
-                  </button>
                 </div>
               </>
             ) : (

@@ -282,7 +282,6 @@ const en = {
   "browser.executionLog": "Execution Log",
   "browser.autoCleared": "Auto-cleared",
   "browser.protectedNotice": "Protected actions require approval",
-  "browser.testHitl": "Test HITL",
   "browser.preparingSpace": "Preparing browser Space…",
 
   "hitl.remoteApprovalTitle": "Remote command approval",
@@ -717,7 +716,6 @@ const zhCN: Dictionary = {
   "browser.executionLog": "执行日志",
   "browser.autoCleared": "已自动清理",
   "browser.protectedNotice": "受保护操作需人工审批",
-  "browser.testHitl": "测试审批",
   "browser.preparingSpace": "正在准备浏览器空间…",
 
   "hitl.remoteApprovalTitle": "远程命令审批",
@@ -1149,7 +1147,6 @@ const zhTW: Dictionary = {
   "browser.executionLog": "執行紀錄",
   "browser.autoCleared": "已自動清理",
   "browser.protectedNotice": "受保護操作須經人工核准",
-  "browser.testHitl": "測試核准",
   "browser.preparingSpace": "正在準備瀏覽器空間…",
 
   "hitl.remoteApprovalTitle": "遠端指令核准",

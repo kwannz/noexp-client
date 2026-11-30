@@ -132,3 +132,21 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
   assert.equal(draft.port, 22);
   assert.equal(draft.readOnlyMode, true);
 });
+
+test("[T-04] browser panel removes user-facing Test HITL debug button and i18n keys", async () => {
+  const [splitSrc, i18nSrc] = await Promise.all([
+    readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/lib/i18n.ts"), "utf8"),
+  ]);
+
+  assert.doesNotMatch(
+    splitSrc,
+    /Test HITL|handleTriggerRiskyDemo|cs_test_demo/,
+    "SplitWorkspace must not expose the debug Test HITL button or demo payment handler",
+  );
+  assert.doesNotMatch(
+    i18nSrc,
+    /"browser\.testHitl"|测试审批|測試核准|Test HITL/,
+    "i18n must remove browser.testHitl across all three locales",
+  );
+});
