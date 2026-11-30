@@ -20,6 +20,7 @@ import {
   formatMultiplier,
 } from "@/ui/utils";
 import { Badge, Button, Dialog } from "@/ui/primitives";
+import { resolvePaletteEnter } from "@/features/models/paletteLogic";
 
 type FilterChip =
   | "All"
@@ -128,7 +129,7 @@ export function ModelCommandPalette({
   }, [models, trimmedQuery]);
 
   const showQuickCustomOption = Boolean(trimmedQuery) && !hasExactMatch;
-  const totalSelectable = filtered.length + (showQuickCustomOption ? 1 : 0);
+  const totalSelectable = filtered.length;
 
   useEffect(() => {
     if (open) {
@@ -186,13 +187,12 @@ export function ModelCommandPalette({
       setCursor((c) =>
         totalSelectable ? (c - 1 + totalSelectable) % totalSelectable : 0,
       );
-    } else if (e.key === "Enter" && totalSelectable > 0) {
+    } else if (e.key === "Enter") {
       e.preventDefault();
-      if (cursor < filtered.length) {
-        onSelectModel(filtered[cursor].id);
+      const action = resolvePaletteEnter(filtered, cursor);
+      if (action.type === "select") {
+        onSelectModel(action.modelId);
         onClose();
-      } else if (showQuickCustomOption) {
-        commitCustomModel(trimmedQuery);
       }
     }
   };
@@ -497,30 +497,27 @@ export function ModelCommandPalette({
           );
         })}
 
-        {/* Quick Persistent Custom Model ID Selection Row */}
+        {/* Explicit Custom Model ID Registration Trigger (never auto-committed by search Enter) */}
         {showQuickCustomOption && (
           <button
             type="button"
-            onMouseEnter={() => setCursor(filtered.length)}
-            onClick={() => commitCustomModel(trimmedQuery)}
-            className={cn(
-              "w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-left transition-all duration-[140ms] ease-spring active:scale-[0.99] border",
-              cursor === filtered.length
-                ? "bg-elevated border-accent-warm/40"
-                : "bg-subtle border-hairline hover:bg-elevated",
-            )}
+            onClick={() => {
+              setCustomIdInput(trimmedQuery);
+              setShowCustomForm(true);
+            }}
+            className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-left transition-all duration-[140ms] ease-spring active:scale-[0.99] border bg-subtle border-hairline hover:bg-elevated"
           >
             <div className="flex items-center gap-2 min-w-0">
               <Plus className="h-4 w-4 text-accent-warm shrink-0" />
               <div className="min-w-0">
                 <div className="text-[13px] font-medium text-ink-primary truncate">
-                  Save &amp; use API model ID:{" "}
+                  Register custom API model ID:{" "}
                   <span className="font-mono text-accent-warm">
                     {trimmedQuery}
                   </span>
                 </div>
                 <div className="text-[11px] text-ink-muted">
-                  Persists in your catalog and routes directly to your gateway
+                  Click to review provider &amp; save in your custom model list
                 </div>
               </div>
             </div>

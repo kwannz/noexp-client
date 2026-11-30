@@ -315,3 +315,50 @@ test("[D-05] conversation deletion is staged with an undo window before committi
   assert.match(sidebarSrc, /undoDelete/);
   assert.match(actionsSrc, /stageDelete/);
 });
+
+test("[D-11] model palette search Enter selects matched models only and never registers arbitrary strings", async () => {
+  const { resolvePaletteEnter } = await loadTsModule(
+    "src/features/models/paletteLogic.ts",
+    "paletteLogic.mjs",
+  );
+
+  const models = [
+    { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
+    { id: "gpt-4o", name: "GPT-4o" },
+  ];
+
+  // Matching filter -> selects highlighted model
+  assert.deepEqual(resolvePaletteEnter(models, 0), {
+    type: "select",
+    modelId: "claude-sonnet-4",
+  });
+  assert.deepEqual(resolvePaletteEnter(models, 1), {
+    type: "select",
+    modelId: "gpt-4o",
+  });
+
+  // Out-of-bounds cursor clamps safely
+  assert.deepEqual(resolvePaletteEnter(models, 5), {
+    type: "select",
+    modelId: "claude-sonnet-4",
+  });
+
+  // No matching models (arbitrary typo / string) -> noop, NEVER registers a custom model
+  assert.deepEqual(resolvePaletteEnter([], 0), { type: "noop" });
+
+  // Verify ModelCommandPalette search Enter handler never invokes commitCustomModel
+  const paletteSrc = await readFile(
+    path.join(rootDir, "src/features/models/ModelCommandPalette.tsx"),
+    "utf8",
+  );
+  const handleKeyDownMatch = paletteSrc.match(
+    /const handleKeyDown\s*=\s*[\s\S]*?\n  \};/,
+  );
+  assert.ok(handleKeyDownMatch, "handleKeyDown must exist");
+  assert.doesNotMatch(
+    handleKeyDownMatch[0],
+    /commitCustomModel/,
+    "Search Enter must not call commitCustomModel on arbitrary input",
+  );
+  assert.match(paletteSrc, /resolvePaletteEnter\s*\(/);
+});
