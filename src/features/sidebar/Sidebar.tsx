@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Code2,
@@ -23,6 +23,7 @@ import {
 } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
+import { createRenameGuard } from "@/features/sidebar/renameGuard";
 
 interface SidebarProps {
   open: boolean;
@@ -82,6 +83,7 @@ export function Sidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const renameGuardRef = useRef(createRenameGuard());
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -89,11 +91,19 @@ export function Sidebar({
     return () => window.clearTimeout(timer);
   }, [confirmDeleteId]);
 
+  const startRename = (id: string, currentTitle: string) => {
+    renameGuardRef.current.begin();
+    setEditingId(id);
+    setEditTitle(currentTitle);
+  };
+
+  const cancelRename = () => {
+    renameGuardRef.current.cancel();
+    setEditingId(null);
+  };
+
   const commitRename = (id: string) => {
-    const clean = editTitle.trim();
-    if (clean) {
-      onRenameConversation(id, clean);
-    }
+    renameGuardRef.current.commitIfActive(id, editTitle, onRenameConversation);
     setEditingId(null);
   };
 
@@ -216,8 +226,13 @@ export function Sidebar({
                       onKeyDown={(e) => {
                         e.stopPropagation();
                         if (isImeComposing(e)) return;
-                        if (e.key === "Enter") commitRename(conv.id);
-                        if (e.key === "Escape") setEditingId(null);
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitRename(conv.id);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          cancelRename();
+                        }
                       }}
                       className="w-full h-6 px-1.5 rounded bg-canvas border border-accent-warm/60 text-[12.5px] text-ink-primary focus:outline-none"
                     />
@@ -232,8 +247,7 @@ export function Sidebar({
                       <span
                         onDoubleClick={(e) => {
                           e.stopPropagation();
-                          setEditingId(conv.id);
-                          setEditTitle(conv.title);
+                          startRename(conv.id, conv.title);
                         }}
                         className="text-[12.5px] font-medium truncate"
                       >
@@ -288,10 +302,7 @@ export function Sidebar({
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingId(conv.id);
-                          setEditTitle(conv.title);
-                        }}
+                        onClick={() => startRename(conv.id, conv.title)}
                         title={t("sidebar.renameThread")}
                         className="p-1 rounded hover:bg-subtle text-ink-muted hover:text-ink-primary transition-colors"
                         aria-label={t("sidebar.renameAria")}

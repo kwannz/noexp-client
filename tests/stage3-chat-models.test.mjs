@@ -42,3 +42,47 @@ test("[U-17] dark mode --accent-rose-soft uses valid comma-separated rgba syntax
     ".dark --accent-rose-soft must have valid rgba(244, 120, 124, 0.15)",
   );
 });
+
+test("[U-18] sidebar rename Escape cancels without subsequent onBlur committing", async () => {
+  const sidebarSrc = await readFile(
+    path.join(rootDir, "src/features/sidebar/Sidebar.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    sidebarSrc,
+    /if\s*\(\s*e\.key\s*===\s*"Escape"\s*\)\s*setEditingId\s*\(\s*null\s*\)/,
+    "Escape must go through a cancel guard so unmount/onBlur cannot commit",
+  );
+
+  const { createRenameGuard } = await loadTsModule(
+    "src/features/sidebar/renameGuard.ts",
+    "renameGuard.mjs",
+  );
+  const committed = [];
+  const guard = createRenameGuard();
+
+  // Case 1: Escape followed immediately by blur -> must NOT commit
+  guard.begin();
+  guard.cancel();
+  guard.commitIfActive("conv-1", "Accidental New Title", (id, title) => {
+    committed.push({ id, title });
+  });
+  assert.equal(committed.length, 0);
+
+  // Case 2: Enter followed immediately by blur -> commits exactly ONCE
+  guard.begin();
+  guard.commitIfActive("conv-1", "  Confirmed Title  ", (id, title) => {
+    committed.push({ id, title });
+  });
+  guard.commitIfActive("conv-1", "  Confirmed Title  ", (id, title) => {
+    committed.push({ id, title });
+  });
+  assert.deepEqual(committed, [{ id: "conv-1", title: "Confirmed Title" }]);
+
+  // Case 3: Plain blur without Escape -> commits cleanly
+  guard.begin();
+  guard.commitIfActive("conv-2", "Blur Title", (id, title) => {
+    committed.push({ id, title });
+  });
+  assert.equal(committed.length, 2);
+});
