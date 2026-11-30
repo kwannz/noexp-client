@@ -6,26 +6,32 @@ import path from "node:path";
 const rootDir = path.resolve(".");
 
 test("[A-06] dead Tauri commands check_browser_health and rag_fuse_and_select are removed", async () => {
-  const [commandsRs, libRs, tauriTs] = await Promise.all([
-    readFile(path.join(rootDir, "src-tauri/src/commands.rs"), "utf8"),
-    readFile(path.join(rootDir, "src-tauri/src/lib.rs"), "utf8"),
+  const [bridgeRs, libRs, dispatchRs, tauriTs] = await Promise.all([
+    readFile(path.join(rootDir, "crates/desktop/src/bridge.rs"), "utf8"),
+    readFile(path.join(rootDir, "crates/desktop/src/lib.rs"), "utf8"),
+    readFile(path.join(rootDir, "crates/app/src/dispatch.rs"), "utf8"),
     readFile(path.join(rootDir, "src/lib/tauri.ts"), "utf8"),
   ]);
 
   assert.doesNotMatch(
-    commandsRs,
+    bridgeRs,
     /\bfn\s+check_browser_health\b/,
-    "commands.rs must not expose unused check_browser_health command",
+    "desktop bridge must not expose unused check_browser_health command",
   );
   assert.doesNotMatch(
-    commandsRs,
+    bridgeRs,
     /\bfn\s+rag_fuse_and_select\b/,
-    "commands.rs must not expose unused rag_fuse_and_select command",
+    "desktop bridge must not expose unused rag_fuse_and_select command",
+  );
+  assert.doesNotMatch(
+    dispatchRs,
+    /\bfn\s+(?:check_browser_health|rag_fuse_and_select)\b/,
+    "app dispatch must not expose unused commands",
   );
   assert.doesNotMatch(
     libRs,
-    /commands::(?:check_browser_health|rag_fuse_and_select)/,
-    "lib.rs invoke_handler must not register unused commands",
+    /bridge::(?:check_browser_health|rag_fuse_and_select)/,
+    "desktop invoke_handler must not register unused commands",
   );
   assert.doesNotMatch(
     tauriTs,

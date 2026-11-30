@@ -1,0 +1,330 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{AppError, AppResult};
+use crate::types::{
+    ApprovalRequest, BrowserExecRequest, BrowserSpaceState, GlobalConfig, HarnessPhase,
+    RetryMessageRequest, SendMessageRequest, SshExecRequest, SshProfile, TokenBudget, TokenUsage,
+};
+
+pub const EVENT_HARNESS_PHASE: &str = "harness:phase";
+pub const EVENT_HARNESS_REASONING: &str = "harness:reasoning";
+pub const EVENT_HARNESS_DELTA: &str = "harness:delta";
+pub const EVENT_HARNESS_DONE: &str = "harness:done";
+pub const EVENT_HARNESS_ERROR: &str = "harness:error";
+pub const EVENT_HITL_APPROVAL_REQUIRED: &str = "hitl:approval_required";
+pub const EVENT_HITL_APPROVAL_RESOLVED: &str = "hitl:approval_resolved";
+pub const EVENT_BROWSER_SPACE_UPDATED: &str = "browser:space_updated";
+pub const EVENT_SSH_STATUS_UPDATED: &str = "ssh:status_updated";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessPhasePayload {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub phase: HarnessPhase,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessDeltaPayload {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub delta: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessDonePayload {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub usage: TokenUsage,
+    pub balance_usd: f64,
+    pub budget: TokenBudget,
+    pub reasoning_duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessErrorPayload {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub message: String,
+    pub retry_attempt: Option<u32>,
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HitlApprovalResolvedPayload {
+    pub request_id: String,
+    pub approved: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", content = "payload")]
+pub enum HarnessEvent {
+    #[serde(rename = "harness:phase")]
+    Phase(HarnessPhasePayload),
+    #[serde(rename = "harness:reasoning")]
+    Reasoning(HarnessDeltaPayload),
+    #[serde(rename = "harness:delta")]
+    Delta(HarnessDeltaPayload),
+    #[serde(rename = "harness:done")]
+    Done(HarnessDonePayload),
+    #[serde(rename = "harness:error")]
+    Error(HarnessErrorPayload),
+    #[serde(rename = "hitl:approval_required")]
+    ApprovalRequired(ApprovalRequest),
+    #[serde(rename = "hitl:approval_resolved")]
+    ApprovalResolved(HitlApprovalResolvedPayload),
+    #[serde(rename = "browser:space_updated")]
+    BrowserSpaceUpdated(BrowserSpaceState),
+    #[serde(rename = "ssh:status_updated")]
+    SshStatusUpdated(SshProfile),
+}
+
+impl HarnessEvent {
+    pub fn event_name(&self) -> &'static str {
+        match self {
+            Self::Phase(_) => EVENT_HARNESS_PHASE,
+            Self::Reasoning(_) => EVENT_HARNESS_REASONING,
+            Self::Delta(_) => EVENT_HARNESS_DELTA,
+            Self::Done(_) => EVENT_HARNESS_DONE,
+            Self::Error(_) => EVENT_HARNESS_ERROR,
+            Self::ApprovalRequired(_) => EVENT_HITL_APPROVAL_REQUIRED,
+            Self::ApprovalResolved(_) => EVENT_HITL_APPROVAL_RESOLVED,
+            Self::BrowserSpaceUpdated(_) => EVENT_BROWSER_SPACE_UPDATED,
+            Self::SshStatusUpdated(_) => EVENT_SSH_STATUS_UPDATED,
+        }
+    }
+
+    pub fn payload_json(&self) -> AppResult<Value> {
+        let value = match self {
+            Self::Phase(p) => serde_json::to_value(p)?,
+            Self::Reasoning(p) => serde_json::to_value(p)?,
+            Self::Delta(p) => serde_json::to_value(p)?,
+            Self::Done(p) => serde_json::to_value(p)?,
+            Self::Error(p) => serde_json::to_value(p)?,
+            Self::ApprovalRequired(p) => serde_json::to_value(p)?,
+            Self::ApprovalResolved(p) => serde_json::to_value(p)?,
+            Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
+            Self::SshStatusUpdated(p) => serde_json::to_value(p)?,
+        };
+        Ok(value)
+    }
+}
+
+/// Sink abstraction decoupling `core` and `app` from both Tauri and HTTP shells.
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: HarnessEvent);
+}
+
+impl<F> EventSink for F
+where
+    F: Fn(HarnessEvent) + Send + Sync,
+{
+    fn emit(&self, event: HarnessEvent) {
+        (self)(event);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshRawOutput {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GatewayReportedUsage {
+    pub prompt_tokens: Option<u32>,
+    pub completion_tokens: Option<u32>,
+    pub total_tokens: Option<u32>,
+}
+
+impl GatewayReportedUsage {
+    pub fn accumulate(&mut self, other: Self) {
+        if let Some(p) = other.prompt_tokens {
+            self.prompt_tokens = Some(self.prompt_tokens.unwrap_or(0).saturating_add(p));
+        }
+        if let Some(c) = other.completion_tokens {
+            self.completion_tokens = Some(self.completion_tokens.unwrap_or(0).saturating_add(c));
+        }
+        if let Some(t) = other.total_tokens {
+            self.total_tokens = Some(self.total_tokens.unwrap_or(0).saturating_add(t));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolCallRequest {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug)]
+pub struct StreamAttemptError {
+    pub error: AppError,
+    pub retryable: bool,
+    pub partial_content: String,
+    pub partial_reasoning: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct StreamAttemptOutput {
+    pub content: String,
+    pub reasoning: String,
+    pub tool_calls: Vec<ToolCallRequest>,
+    pub reported_usage: GatewayReportedUsage,
+    pub cancelled: bool,
+}
+
+pub struct ModelStreamRequest<'a> {
+    pub is_claude: bool,
+    pub config: &'a GlobalConfig,
+    pub model_id: &'a str,
+    pub enable_thinking: bool,
+    pub openai_messages: &'a [Value],
+    pub openai_tools: &'a [Value],
+    pub claude_system: &'a str,
+    pub claude_messages: &'a [Value],
+    pub claude_tools: &'a [Value],
+}
+
+/// Unified command table shared identically by both `desktop` (Tauri) and `server` (HTTP) shells.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
+pub enum Command {
+    GetConfig,
+    SaveConfig {
+        config: GlobalConfig,
+    },
+    ListModels,
+    SyncGatewayModels,
+    ListPresets,
+    ListConversations {
+        query: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreateConversation {
+        title: Option<String>,
+        active_model: Option<String>,
+        preset_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RenameConversation {
+        conversation_id: String,
+        title: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    UpdateConversationModel {
+        conversation_id: String,
+        model: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    UpdateConversationPreset {
+        conversation_id: String,
+        preset_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CompactConversation {
+        conversation_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteConversation {
+        conversation_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    GetConversationTree {
+        conversation_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SwitchBranch {
+        conversation_id: String,
+        parent_id: String,
+        child_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ForkConversation {
+        conversation_id: String,
+        from_message_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetMessageMuted {
+        conversation_id: String,
+        message_id: String,
+        muted: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    GetTokenBudget {
+        conversation_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    FetchOffloadedRef {
+        ref_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    EnhancePrompt {
+        raw_prompt: String,
+        preset_id: Option<String>,
+        model_id: Option<String>,
+    },
+    SendMessage {
+        req: SendMessageRequest,
+    },
+    RetryMessageWithModel {
+        req: RetryMessageRequest,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelRun {
+        run_id: String,
+    },
+    ListBrowserSpaces,
+    #[serde(rename_all = "camelCase")]
+    AllocateBrowserSpace {
+        conversation_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ReleaseBrowserSpace {
+        space_id: String,
+    },
+    ExecuteBrowserScript {
+        req: BrowserExecRequest,
+    },
+    #[serde(rename_all = "camelCase")]
+    ResolveApproval {
+        request_id: String,
+        approved: bool,
+        note: Option<String>,
+    },
+    ListPendingApprovals,
+    ListSshProfiles,
+    SaveSshProfile {
+        profile: SshProfile,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteSshProfile {
+        profile_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ConnectSshProfile {
+        profile_id: String,
+        read_only_mode: Option<bool>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DisconnectSshProfile {
+        profile_id: String,
+    },
+    ExecuteSshCommand {
+        req: SshExecRequest,
+    },
+}

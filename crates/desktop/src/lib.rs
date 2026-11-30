@@ -1,0 +1,58 @@
+pub mod bridge;
+
+use tauri::Manager;
+
+use app::AppContext;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .setup(|app_handle| {
+            let data_dir = app_handle.path().app_data_dir()?;
+            let db_path = data_dir.join("prism_workspace.db");
+            let ctx = AppContext::open(db_path)
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            app_handle.manage(ctx);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            bridge::get_config,
+            bridge::save_config,
+            bridge::list_models,
+            bridge::sync_gateway_models,
+            bridge::list_presets,
+            bridge::list_conversations,
+            bridge::create_conversation,
+            bridge::rename_conversation,
+            bridge::update_conversation_model,
+            bridge::update_conversation_preset,
+            bridge::compact_conversation,
+            bridge::delete_conversation,
+            bridge::get_conversation_tree,
+            bridge::switch_branch,
+            bridge::fork_conversation,
+            bridge::set_message_muted,
+            bridge::get_token_budget,
+            bridge::fetch_offloaded_ref,
+            bridge::enhance_prompt,
+            bridge::send_message,
+            bridge::retry_message_with_model,
+            bridge::cancel_run,
+            bridge::list_browser_spaces,
+            bridge::allocate_browser_space,
+            bridge::release_browser_space,
+            bridge::execute_browser_script,
+            bridge::resolve_approval,
+            bridge::list_pending_approvals,
+            bridge::list_ssh_profiles,
+            bridge::save_ssh_profile,
+            bridge::delete_ssh_profile,
+            bridge::connect_ssh_profile,
+            bridge::disconnect_ssh_profile,
+            bridge::execute_ssh_command,
+        ]);
+
+    if let Err(err) = builder.run(tauri::generate_context!()) {
+        eprintln!("noexp Desktop failed to start: {err}");
+    }
+}

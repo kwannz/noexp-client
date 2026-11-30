@@ -1,0 +1,408 @@
+pub mod mock;
+
+#[cfg(test)]
+mod ego_unit_tests {
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use tempfile::tempdir;
+
+    use crate::ego::ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
+    use crate::ego::script::{build_compound_script, clean_and_truncate_snapshot};
+    use crate::ego::tests::mock::MockBrowserDriver;
+    use crate::ego::BrowserDriver;
+    use kernel::AppError;
+    use kernel::{BrowserAction, BrowserSpaceStatus};
+
+    #[tokio::test]
+    async fn multi_space_allocation_isolation_and_stale_reclamation() {
+        let driver = MockBrowserDriver::new(Duration::from_millis(30), 2);
+
+        let s1 = driver
+            .allocate_space(Some("conv-1".to_string()))
+            .await
+            .expect("allocate space 1");
+        let s2 = driver
+            .allocate_space(Some("conv-2".to_string()))
+            .await
+            .expect("allocate space 2");
+
+        assert_ne!(s1.space_id, s2.space_id);
+        assert_eq!(driver.list_spaces().await.expect("list").len(), 2);
+
+        // Mark s2 as awaiting approval so reclamation MUST protect it.
+        driver
+            .set_space_status(&s2.space_id, BrowserSpaceStatus::AwaitingApproval)
+            .await
+            .expect("set awaiting approval");
+
+        tokio::time::sleep(Duration::from_millis(45)).await;
+
+        let reclaimed = driver.reclaim_stale_spaces().await;
+        assert_eq!(reclaimed, 1);
+
+        let remaining = driver.list_spaces().await.expect("list after reclaim");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].space_id, s2.space_id);
+        assert_eq!(remaining[0].status, BrowserSpaceStatus::AwaitingApproval);
+
+        // Release remaining space cleanly.
+        assert!(driver.release_space(&s2.space_id).await.expect("release"));
+        assert!(!driver
+            .release_space(&s2.space_id)
+            .await
+            .expect("release twice"));
+    }
+
+    #[tokio::test]
+    async fn compound_action_pipeline_and_burn_after_reading_cleanup() {
+        let driver = MockBrowserDriver::default();
+        let space = driver
+            .allocate_space(Some("conv-research".to_string()))
+            .await
+            .expect("allocate");
+
+        let actions = vec![
+            BrowserAction::Navigate {
+                url: "https://docs.rs/tokio".to_string(),
+            },
+            BrowserAction::Wait {
+                selector: Some("input[name='search']".to_string()),
+                ms: Some(3_000),
+            },
+            BrowserAction::Fill {
+                selector: "input[name='search']".to_string(),
+                value: "oneshot".to_string(),
+            },
+            BrowserAction::Click {
+                selector: "button[type='submit']".to_string(),
+            },
+            BrowserAction::Snapshot {
+                max_chars: Some(1_000),
+            },
+        ];
+
+        // Round 1: task_done_cleanup = false -> caches summary & screenshot in space state.
+        let r1 = driver
+            .execute_compound_actions(&space.space_id, &actions, false)
+            .await
+            .expect("execute round 1");
+        assert_eq!(r1.url, "https://docs.rs/tokio");
+        assert!(!r1.cleaned_up);
+        assert!(r1.semantic_snapshot.contains("oneshot"));
+        assert_eq!(r1.step_logs.len(), 5);
+
+        let cached_state = driver.get_space(&space.space_id).await.expect("space exists");
+        assert!(cached_state.last_snapshot_summary.is_some());
+        assert!(cached_state.screenshot_base64.is_some());
+
+        // Round 2: task_done_cleanup = true -> returns final snapshot but clears heavy cached state.
+        let r2 = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Snapshot {
+                    max_chars: Some(500),
+                }],
+                true,
+            )
+            .await
+            .expect("execute round 2");
+        assert!(r2.cleaned_up);
+        assert!(!r2.semantic_snapshot.is_empty());
+        assert!(r2
+            .step_logs
+            .iter()
+            .any(|log| log.contains("burn-after-reading")));
+
+        let cleaned_state = driver
+            .get_space(&space.space_id)
+            .await
+            .expect("space still exists");
+        assert!(cleaned_state.last_snapshot_summary.is_none());
+        assert!(cleaned_state.screenshot_base64.is_none());
+    }
+
+    #[test]
+    fn snapshot_cleaner_handles_whitespace_and_utf8_truncation() {
+        let noisy = "\n\n  heading \"Prism 中文\"   \n\n\n\n  button \"Search\"  \n\n";
+        let cleaned = clean_and_truncate_snapshot(noisy, 500);
+        assert_eq!(cleaned, "  heading \"Prism 中文\"\n\n  button \"Search\"");
+
+        let long_cjk = "人工智能浏览器工作区".repeat(40);
+        let truncated = clean_and_truncate_snapshot(&long_cjk, 80);
+        assert!(truncated.ends_with("...[snapshot truncated]"));
+        assert!(truncated.chars().count() <= 80);
+    }
+
+    #[tokio::test]
+    async fn ego_lite_driver_reports_typed_error_when_binary_unavailable() {
+        let dir = tempdir().expect("tempdir");
+        let missing = dir.path().join("nonexistent-ego-browser");
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(missing),
+            ..EgoLiteConfig::default()
+        });
+
+        let space = driver.allocate_space(None).await.expect("allocate space");
+        let err = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Navigate {
+                    url: "https://example.com".to_string(),
+                }],
+                false,
+            )
+            .await
+            .expect_err("should fail cleanly");
+
+        assert!(matches!(err, AppError::Browser(_)));
+
+        // Space status must be restored back to Idle after a failed execution.
+        let spaces = driver.list_spaces().await.expect("list spaces");
+        assert_eq!(spaces[0].status, BrowserSpaceStatus::Idle);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ego_lite_driver_subprocess_compound_protocol_and_cleanup() {
+        let dir = tempdir().expect("tempdir");
+        let fake_bin = dir.path().join("fake-ego-browser");
+        let log_file = dir.path().join("invocations.log");
+
+        let script = format!(
+            r#"#!/bin/sh
+    echo "ARGS:$*" >> "{log}"
+    STDIN_DATA=$(cat)
+    if echo "$STDIN_DATA" | grep -q "task.finish"; then
+      echo "FINISHED" >> "{log}"
+      exit 0
+    fi
+    echo "[ego-browser:notice] optional notice line"
+    printf '%s\n' '__PRISM_EGO_RESULT__:{{"taskSpaceId":42,"pageLabel":"p1","url":"https://example.com/docs","title":"Example Docs","snapshot":"heading \"Example Docs\"\n\n\nlink \"API\"","screenshotBase64":null,"stepLogs":["navigate: https://example.com/docs","snapshot: captured"],"requestedMaxChars":200}}'
+    "#,
+            log = log_file.display()
+        );
+        fs::write(&fake_bin, script).expect("write fake bin");
+        let mut perms = fs::metadata(&fake_bin).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_bin, perms).expect("chmod");
+
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(fake_bin),
+            server_name: Some("prism-test".to_string()),
+            ..EgoLiteConfig::default()
+        });
+
+        let space = driver
+            .allocate_space(Some("conv-ego".to_string()))
+            .await
+            .expect("allocate");
+
+        let result = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[
+                    BrowserAction::Navigate {
+                        url: "https://example.com/docs".to_string(),
+                    },
+                    BrowserAction::Snapshot {
+                        max_chars: Some(200),
+                    },
+                ],
+                true,
+            )
+            .await
+            .expect("execute via fake ego-browser");
+
+        assert_eq!(result.url, "https://example.com/docs");
+        assert_eq!(result.title, "Example Docs");
+        assert!(result.cleaned_up);
+        assert!(result.semantic_snapshot.contains("Example Docs"));
+
+        // Verify burn-after-reading cleared cached summary in pool.
+        let listed = driver.list_spaces().await.expect("list");
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].last_snapshot_summary.is_none());
+
+        // Release space should invoke task.finish({ keep: [] }) for numeric taskSpaceId 42.
+        assert!(driver.release_space(&space.space_id).await.expect("release"));
+
+        let log_contents = fs::read_to_string(&log_file).expect("read log");
+        assert!(log_contents.contains("--ego-server-name=prism-test nodejs"));
+        assert!(log_contents.contains("FINISHED"));
+    }
+
+    #[test]
+    fn default_config_enables_screenshots_and_bounded_timeout() {
+        let cfg = EgoLiteConfig::default();
+        assert!(cfg.capture_screenshot);
+        assert_eq!(cfg.timeout_ms, DEFAULT_SCRIPT_TIMEOUT_MS);
+        assert_eq!(cfg.timeout_ms, 30_000);
+
+        let script = build_compound_script(
+            None,
+            "prism-test",
+            "p1",
+            &[
+                BrowserAction::Navigate {
+                    url: "https://example.com".to_string(),
+                },
+                BrowserAction::Snapshot {
+                    max_chars: Some(400),
+                },
+            ],
+            cfg.capture_screenshot,
+            cfg.timeout_ms,
+        )
+        .expect("build script");
+        assert!(script.contains("\"captureScreenshot\":true"));
+        assert!(script.contains("\"timeoutMs\":30000"));
+        assert!(!script.contains("withEvalTimeout"));
+        assert!(!script.contains("eval_js"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ego_lite_driver_health_check_screenshot_cleanup_and_timeout() {
+        let dir = tempdir().expect("tempdir");
+
+        // 1. health_check & screenshot retention / burn-after-reading cleanup
+        let fake_bin = dir.path().join("fake-ego-health-shot");
+        let script = r#"#!/bin/sh
+    if [ "$1" = "--version" ]; then
+      echo "ego-browser 0.6.3.17"
+      echo "  chromium 156.0.8078.96"
+      exit 0
+    fi
+    cat >/dev/null
+    printf '%s\n' '__PRISM_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"https://example.com","title":"Example","snapshot":"heading \"Example\"","screenshotBase64":"aW1hZ2UtZGF0YQ==","stepLogs":["navigate: https://example.com"],"requestedMaxChars":null}'
+    "#;
+        fs::write(&fake_bin, script).expect("write fake bin");
+        let mut perms = fs::metadata(&fake_bin).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_bin, perms).expect("chmod");
+
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(fake_bin),
+            ..EgoLiteConfig::default()
+        });
+
+        let version = driver.health_check().await.expect("health check ok");
+        assert!(version.contains("ego-browser 0.6.3.17"));
+        assert!(version.contains("chromium 156.0.8078.96"));
+
+        let space = driver.allocate_space(None).await.expect("allocate");
+
+        // task_done_cleanup = false -> screenshot & summary cached on space state
+        let r1 = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Navigate {
+                    url: "https://example.com".to_string(),
+                }],
+                false,
+            )
+            .await
+            .expect("round 1");
+        assert_eq!(r1.screenshot_base64.as_deref(), Some("aW1hZ2UtZGF0YQ=="));
+        let listed_r1 = driver.list_spaces().await.expect("list r1");
+        assert_eq!(
+            listed_r1[0].screenshot_base64.as_deref(),
+            Some("aW1hZ2UtZGF0YQ==")
+        );
+        assert!(listed_r1[0].last_snapshot_summary.is_some());
+
+        // task_done_cleanup = true -> screenshot still returned in result, cleared from space state
+        let r2 = driver
+            .execute_compound_actions(
+                &space.space_id,
+                &[BrowserAction::Snapshot { max_chars: None }],
+                true,
+            )
+            .await
+            .expect("round 2");
+        assert!(r2.cleaned_up);
+        assert_eq!(r2.screenshot_base64.as_deref(), Some("aW1hZ2UtZGF0YQ=="));
+        let listed_r2 = driver.list_spaces().await.expect("list r2");
+        assert!(listed_r2[0].screenshot_base64.is_none());
+        assert!(listed_r2[0].last_snapshot_summary.is_none());
+
+        // 2. Bounded timeout_ms aborts hung subprocess and restores Idle status
+        let slow_bin = dir.path().join("fake-ego-slow");
+        let slow_script = "#!/bin/sh\ncat >/dev/null\nsleep 5\n";
+        fs::write(&slow_bin, slow_script).expect("write slow bin");
+        let mut slow_perms = fs::metadata(&slow_bin).expect("slow meta").permissions();
+        slow_perms.set_mode(0o755);
+        fs::set_permissions(&slow_bin, slow_perms).expect("chmod slow");
+
+        let slow_driver = EgoLiteDriver::new(EgoLiteConfig {
+            binary_path: Some(slow_bin),
+            timeout_ms: 150,
+            ..EgoLiteConfig::default()
+        });
+        let slow_space = slow_driver.allocate_space(None).await.expect("slow alloc");
+        let timeout_err = slow_driver
+            .execute_compound_actions(
+                &slow_space.space_id,
+                &[BrowserAction::Snapshot { max_chars: None }],
+                false,
+            )
+            .await
+            .expect_err("must time out");
+        assert!(matches!(timeout_err, AppError::Browser(ref msg) if msg.contains("timed out")));
+
+        let slow_spaces = slow_driver.list_spaces().await.expect("list slow");
+        assert_eq!(slow_spaces[0].status, BrowserSpaceStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn eval_js_action_is_rejected_and_script_never_contains_eval() {
+        // Arbitrary script execution must be rejected at the serde deserialization boundary.
+        let raw_action_err = serde_json::from_str::<BrowserAction>(
+            r#"{"type":"eval_js","script":"document.cookie"}"#,
+        )
+        .expect_err("BrowserAction must reject unknown eval_js variant at deserialization");
+        assert!(
+            raw_action_err.to_string().contains("eval_js"),
+            "deserialization error should identify rejected variant: {raw_action_err}"
+        );
+
+        let raw_req_err = serde_json::from_str::<kernel::BrowserExecRequest>(
+            r#"{"spaceId":"sp-1","actions":[{"type":"eval_js","script":"alert(1)"}]}"#,
+        )
+        .expect_err("BrowserExecRequest must reject eval_js at deserialization");
+        assert!(raw_req_err.to_string().contains("eval_js"));
+
+        let valid_script = build_compound_script(
+            None,
+            "sec-test",
+            "p1",
+            &[
+                BrowserAction::Navigate {
+                    url: "https://example.com".to_string(),
+                },
+                BrowserAction::Snapshot {
+                    max_chars: Some(500),
+                },
+            ],
+            false,
+            5_000,
+        )
+        .expect("valid actions should build script");
+        assert!(
+            !valid_script.contains("eval_js"),
+            "generated script must not contain eval_js branch"
+        );
+        assert!(
+            !valid_script.contains("(0, eval)"),
+            "generated script must not contain direct eval"
+        );
+        assert!(
+            !valid_script.contains("page.evaluate"),
+            "generated script must not invoke page.evaluate"
+        );
+    }
+
+}

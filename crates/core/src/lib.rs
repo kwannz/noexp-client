@@ -1,0 +1,20 @@
+pub mod context;
+pub mod guard;
+pub mod prompt;
+pub mod run;
+pub mod tools;
+
+#[cfg(test)]
+mod tests;
+
+pub use context::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
+pub use guard::{assess_browser_actions, assess_ssh_command, ApprovalGate};
+pub use prompt::{
+    compile_prompt, compile_prompt_with_rag, enhance_prompt_local, enhance_prompt_via_gateway,
+    CompiledMessage, CompiledPrompt,
+};
+pub use run::{
+    HarnessRunner, LoopGuard, PreparedRun, RunOutcome, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
+    DEFAULT_LOOP_MAX_STEPS, MAX_SELF_HEAL_RETRIES,
+};
+pub use tools::ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS};

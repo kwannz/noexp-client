@@ -1,0 +1,11 @@
+pub mod ego_lite;
+pub mod script;
+#[cfg(any(test, feature = "test-mocks"))]
+pub mod tests;
+
+pub use ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
+pub use kernel::BrowserDriver;
+pub use script::{
+    build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
+    DEFAULT_MAX_SNAPSHOT_CHARS,
+};

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kernel",
+    "crates/store",
+    "crates/net",
+    "crates/drivers",
+    "crates/core",
+    "crates/app",
+    "crates/desktop",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

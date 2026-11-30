@@ -30,7 +30,8 @@ test("pnpm check CLI enforces Stage 1 gates and passes cleanly on current reposi
   assert.equal(report.checks["file-size"].findings.length, 0, "no non-exempt files >1000 lines");
   assert.equal(report.checks["prod-mocks"].severity, "error");
   assert.equal(report.checks["prod-mocks"].findings.length, 0, "no production Mock* structs");
-  assert.equal(report.checks["crate-deps"].status, "reserved");
+  assert.equal(report.checks["crate-deps"].status, "active");
+  assert.equal(report.checks["crate-deps"].findings.length, 0, "all 8 crates must obey dependency allowlist");
   assert.equal(report.checks["feature-isolation"].status, "reserved");
   assert.ok(
     report.checks["swallow-or-placeholder"].findings.length > 0,

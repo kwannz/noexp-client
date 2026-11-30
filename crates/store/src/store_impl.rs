@@ -1,0 +1,254 @@
+use kernel::{
+    AppResult, Attachment, Conversation, ConversationTreeView, GlobalConfig, MessageNode,
+    MessageRole, OffloadedRef, ScenarioPreset, SshProfile, SshStatus, Store, TokenBudget,
+    TokenUsage,
+};
+
+use crate::sqlite::SqliteStore;
+use crate::tree::TreeEngine;
+
+impl Store for SqliteStore {
+    fn get_config(&self) -> AppResult<GlobalConfig> {
+        SqliteStore::get_config(self)
+    }
+
+    fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
+        SqliteStore::save_config(self, config)
+    }
+
+    fn deduct_balance(&self, amount_usd: f64) -> AppResult<f64> {
+        SqliteStore::deduct_balance(self, amount_usd)
+    }
+
+    fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
+        SqliteStore::list_presets(self)
+    }
+
+    fn get_preset(&self, preset_id: &str) -> AppResult<Option<ScenarioPreset>> {
+        SqliteStore::get_preset(self, preset_id)
+    }
+
+    fn create_conversation(
+        &self,
+        title: Option<String>,
+        active_model: Option<String>,
+        preset_id: Option<String>,
+    ) -> AppResult<Conversation> {
+        SqliteStore::create_conversation(self, title, active_model, preset_id)
+    }
+
+    fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
+        SqliteStore::list_conversations(self, query)
+    }
+
+    fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation> {
+        SqliteStore::get_conversation(self, conversation_id)
+    }
+
+    fn update_conversation_meta(
+        &self,
+        conversation_id: &str,
+        title: Option<&str>,
+        active_model: Option<&str>,
+        preset_id: Option<Option<&str>>,
+        rolling_summary: Option<Option<&str>>,
+    ) -> AppResult<Conversation> {
+        SqliteStore::update_conversation_meta(
+            self,
+            conversation_id,
+            title,
+            active_model,
+            preset_id,
+            rolling_summary,
+        )
+    }
+
+    fn rename_conversation(&self, conversation_id: &str, title: &str) -> AppResult<Conversation> {
+        SqliteStore::rename_conversation(self, conversation_id, title)
+    }
+
+    fn update_conversation_model(
+        &self,
+        conversation_id: &str,
+        model: &str,
+    ) -> AppResult<Conversation> {
+        SqliteStore::update_conversation_model(self, conversation_id, model)
+    }
+
+    fn update_conversation_preset(
+        &self,
+        conversation_id: &str,
+        preset_id: Option<&str>,
+    ) -> AppResult<Conversation> {
+        SqliteStore::update_conversation_preset(self, conversation_id, preset_id)
+    }
+
+    fn update_conversation_rolling_summary(
+        &self,
+        conversation_id: &str,
+        summary: Option<&str>,
+    ) -> AppResult<Conversation> {
+        SqliteStore::update_conversation_rolling_summary(self, conversation_id, summary)
+    }
+
+    fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_conversation(self, conversation_id)
+    }
+
+    fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode> {
+        SqliteStore::insert_message_node(self, node)
+    }
+
+    fn update_message_content_and_usage(
+        &self,
+        message_id: &str,
+        content: &str,
+        reasoning: Option<&str>,
+        token_usage: Option<&TokenUsage>,
+    ) -> AppResult<MessageNode> {
+        SqliteStore::update_message_content_and_usage(
+            self,
+            message_id,
+            content,
+            reasoning,
+            token_usage,
+        )
+    }
+
+    fn update_message_reasoning_duration(
+        &self,
+        message_id: &str,
+        duration_ms: Option<u64>,
+    ) -> AppResult<MessageNode> {
+        SqliteStore::update_message_reasoning_duration(self, message_id, duration_ms)
+    }
+
+    fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode> {
+        SqliteStore::get_message_node(self, message_id)
+    }
+
+    fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+        SqliteStore::get_conversation_nodes(self, conversation_id)
+    }
+
+    fn set_active_child(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        child_id: &str,
+    ) -> AppResult<()> {
+        SqliteStore::set_active_child(self, conversation_id, parent_id, child_id)
+    }
+
+    fn set_message_muted(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        muted: bool,
+    ) -> AppResult<MessageNode> {
+        SqliteStore::set_message_muted(self, conversation_id, message_id, muted)
+    }
+
+    fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
+        TreeEngine::new(self.clone()).get_tree_view(conversation_id)
+    }
+
+    fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+        TreeEngine::new(self.clone()).get_active_path(conversation_id)
+    }
+
+    fn add_message_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: Option<String>,
+        role: MessageRole,
+        model: Option<String>,
+        content: String,
+        reasoning: Option<String>,
+        attachments: Vec<Attachment>,
+        token_usage: Option<TokenUsage>,
+    ) -> AppResult<MessageNode> {
+        TreeEngine::new(self.clone()).add_message_branch(
+            conversation_id,
+            parent_id,
+            role,
+            model,
+            content,
+            reasoning,
+            attachments,
+            token_usage,
+        )
+    }
+
+    fn switch_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        child_id: &str,
+    ) -> AppResult<ConversationTreeView> {
+        TreeEngine::new(self.clone()).switch_branch(conversation_id, parent_id, child_id)
+    }
+
+    fn fork_conversation(
+        &self,
+        conversation_id: &str,
+        from_message_id: &str,
+    ) -> AppResult<Conversation> {
+        TreeEngine::new(self.clone()).fork_conversation(conversation_id, from_message_id)
+    }
+
+    fn set_message_muted_and_budget(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        muted: bool,
+    ) -> AppResult<TokenBudget> {
+        TreeEngine::new(self.clone()).set_message_muted(conversation_id, message_id, muted)
+    }
+
+    fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
+        TreeEngine::new(self.clone()).get_token_budget(conversation_id)
+    }
+
+    fn compact_conversation(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
+        TreeEngine::new(self.clone()).compact_conversation(conversation_id)
+    }
+
+    fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
+        SqliteStore::save_offloaded_ref(self, entry)
+    }
+
+    fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
+        SqliteStore::get_offloaded_ref(self, ref_id)
+    }
+
+    fn count_offloaded_refs(&self) -> AppResult<usize> {
+        SqliteStore::count_offloaded_refs(self)
+    }
+
+    fn list_ssh_profiles(&self) -> AppResult<Vec<SshProfile>> {
+        SqliteStore::list_ssh_profiles(self)
+    }
+
+    fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshProfile> {
+        SqliteStore::get_ssh_profile(self, profile_id)
+    }
+
+    fn save_ssh_profile(&self, profile: &SshProfile) -> AppResult<SshProfile> {
+        SqliteStore::save_ssh_profile(self, profile)
+    }
+
+    fn update_ssh_profile_status(
+        &self,
+        profile_id: &str,
+        status: SshStatus,
+        read_only_mode: Option<bool>,
+        last_error: Option<&str>,
+    ) -> AppResult<SshProfile> {
+        SqliteStore::update_ssh_profile_status(self, profile_id, status, read_only_mode, last_error)
+    }
+
+    fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_ssh_profile(self, profile_id)
+    }
+}

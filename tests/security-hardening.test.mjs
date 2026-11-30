@@ -49,7 +49,7 @@ test("S-01: preview panel never opens model HTML in a same-origin tab and keeps 
 });
 
 test("S-02: Tauri config defines a strict non-null CSP without unsafe script execution", () => {
-  const confPath = path.join(ROOT, "src-tauri/tauri.conf.json");
+  const confPath = path.join(ROOT, "crates/desktop/tauri.conf.json");
   const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
   const csp = conf?.app?.security?.csp;
 

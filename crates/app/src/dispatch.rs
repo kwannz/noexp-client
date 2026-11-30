@@ -1,0 +1,495 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use core::{
+    assess_browser_actions, assess_ssh_command, enhance_prompt_via_gateway, ApprovalGate,
+};
+use kernel::{
+    default_models, AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
+    BrowserSpaceState, BrowserSpaceStatus, Command, Conversation, ConversationTreeView,
+    EnhancePromptResponse, EventSink, GlobalConfig, HarnessEvent, HitlApprovalResolvedPayload,
+    ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, ScenarioPreset,
+    SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
+    DEFAULT_OFFLOAD_INLINE_CHARS,
+};
+
+use crate::wiring::AppContext;
+
+const APPROVAL_TIMEOUT_SECS: u64 = 300;
+
+impl AppContext {
+    async fn emit_space_snapshot(&self, sink: &dyn EventSink, space_id: &str) {
+        if let Ok(spaces) = self.browser.list_spaces().await {
+            if let Some(space) = spaces.into_iter().find(|s| s.space_id == space_id) {
+                sink.emit(HarnessEvent::BrowserSpaceUpdated(space));
+            }
+        }
+    }
+
+    pub fn get_config(&self) -> AppResult<GlobalConfig> {
+        self.store.get_config()
+    }
+
+    pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
+        self.store.save_config(config)
+    }
+
+    pub fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
+        Ok(default_models())
+    }
+
+    pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {
+        let config = self.store.get_config()?;
+        self.model_client.sync_gateway_models(&config).await
+    }
+
+    pub fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
+        self.store.list_presets()
+    }
+
+    pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
+        self.store.list_conversations(query)
+    }
+
+    pub fn create_conversation(
+        &self,
+        title: Option<String>,
+        model: Option<String>,
+        preset_id: Option<String>,
+    ) -> AppResult<Conversation> {
+        self.store.create_conversation(title, model, preset_id)
+    }
+
+    pub fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> AppResult<Conversation> {
+        self.store.rename_conversation(conversation_id, title)
+    }
+
+    pub fn update_conversation_model(
+        &self,
+        conversation_id: &str,
+        model: &str,
+    ) -> AppResult<Conversation> {
+        self.store.update_conversation_model(conversation_id, model)
+    }
+
+    pub fn update_conversation_preset(
+        &self,
+        conversation_id: &str,
+        preset_id: Option<&str>,
+    ) -> AppResult<Conversation> {
+        self.store
+            .update_conversation_preset(conversation_id, preset_id)
+    }
+
+    pub fn compact_conversation(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
+        self.store.compact_conversation(conversation_id)
+    }
+
+    pub fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
+        self.store.delete_conversation(conversation_id)
+    }
+
+    pub fn get_conversation_tree(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
+        self.store.get_tree_view(conversation_id)
+    }
+
+    pub fn switch_branch(
+        &self,
+        conversation_id: &str,
+        parent_id: &str,
+        child_id: &str,
+    ) -> AppResult<ConversationTreeView> {
+        self.store.switch_branch(conversation_id, parent_id, child_id)
+    }
+
+    pub fn fork_conversation(
+        &self,
+        conversation_id: &str,
+        from_message_id: &str,
+    ) -> AppResult<Conversation> {
+        self.store.fork_conversation(conversation_id, from_message_id)
+    }
+
+    pub fn set_message_muted(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        muted: bool,
+    ) -> AppResult<TokenBudget> {
+        self.store
+            .set_message_muted_and_budget(conversation_id, message_id, muted)
+    }
+
+    pub fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
+        self.store.get_token_budget(conversation_id)
+    }
+
+    pub fn fetch_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
+        self.store.get_offloaded_ref(ref_id)
+    }
+
+    pub async fn enhance_prompt(
+        &self,
+        raw_prompt: &str,
+        preset_id: Option<&str>,
+        model_id: Option<&str>,
+    ) -> AppResult<EnhancePromptResponse> {
+        let mut config = self.store.get_config()?;
+        if let Some(mid) = model_id.map(str::trim).filter(|s| !s.is_empty()) {
+            config.default_model = mid.to_string();
+        }
+        let preset = match preset_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pid) => self.store.get_preset(pid)?,
+            None => None,
+        };
+        enhance_prompt_via_gateway(
+            self.model_client.as_ref(),
+            &config,
+            raw_prompt,
+            preset.as_ref(),
+        )
+        .await
+    }
+
+    pub fn send_message(
+        &self,
+        req: SendMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        self.runner.spawn_send_message(req, sink)
+    }
+
+    pub fn retry_message_with_model(
+        &self,
+        req: RetryMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        self.runner.spawn_retry_message(req, sink)
+    }
+
+    pub fn cancel_run(&self, run_id: &str) -> bool {
+        self.runner.cancel_run(run_id)
+    }
+
+    pub async fn list_browser_spaces(&self) -> AppResult<Vec<BrowserSpaceState>> {
+        self.browser.list_spaces().await
+    }
+
+    pub async fn allocate_browser_space(
+        &self,
+        conversation_id: Option<String>,
+        sink: &dyn EventSink,
+    ) -> AppResult<BrowserSpaceState> {
+        let space = self.browser.allocate_space(conversation_id).await?;
+        sink.emit(HarnessEvent::BrowserSpaceUpdated(space.clone()));
+        Ok(space)
+    }
+
+    pub async fn release_browser_space(&self, space_id: &str) -> AppResult<bool> {
+        self.browser.release_space(space_id).await
+    }
+
+    pub async fn execute_browser_script(
+        &self,
+        req: BrowserExecRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<BrowserExecResult> {
+        let current_url = self
+            .browser
+            .list_spaces()
+            .await
+            .ok()
+            .and_then(|spaces| {
+                spaces
+                    .into_iter()
+                    .find(|s| s.space_id == req.space_id)
+                    .map(|s| s.url)
+            });
+
+        if let Some(finding) = assess_browser_actions(&req.actions, current_url.as_deref(), None) {
+            let _ = self
+                .browser
+                .set_space_status(&req.space_id, BrowserSpaceStatus::AwaitingApproval)
+                .await;
+            self.emit_space_snapshot(sink, &req.space_id).await;
+
+            let conv_id = req.conversation_id.clone().unwrap_or_default();
+            let approval = finding.into_approval_request(conv_id, Some(req.space_id.clone()));
+            let (pending_req, rx) = self.approval_gate.request_approval(approval);
+            let request_id = pending_req.request_id.clone();
+            sink.emit(HarnessEvent::ApprovalRequired(pending_req));
+
+            let decision =
+                ApprovalGate::await_decision(rx, Duration::from_secs(APPROVAL_TIMEOUT_SECS)).await;
+            if let Err(err) = decision {
+                self.approval_gate.cancel_pending(&request_id);
+                let _ = self
+                    .browser
+                    .set_space_status(&req.space_id, BrowserSpaceStatus::Idle)
+                    .await;
+                self.emit_space_snapshot(sink, &req.space_id).await;
+                return Err(err);
+            }
+        }
+
+        let exec_result = self
+            .browser
+            .execute_compound_actions(&req.space_id, &req.actions, req.task_done_cleanup)
+            .await;
+        self.emit_space_snapshot(sink, &req.space_id).await;
+        exec_result
+    }
+
+    pub fn resolve_approval(
+        &self,
+        request_id: &str,
+        approved: bool,
+        note: Option<String>,
+        sink: &dyn EventSink,
+    ) -> AppResult<bool> {
+        let resolved = self
+            .approval_gate
+            .resolve_approval(request_id, approved, note.clone())?;
+        if resolved {
+            sink.emit(HarnessEvent::ApprovalResolved(
+                HitlApprovalResolvedPayload {
+                    request_id: request_id.to_string(),
+                    approved,
+                    note,
+                },
+            ));
+        }
+        Ok(resolved)
+    }
+
+    pub fn list_pending_approvals(&self) -> Vec<ApprovalRequest> {
+        self.approval_gate.list_pending()
+    }
+
+    pub fn list_ssh_profiles(&self) -> AppResult<Vec<SshProfile>> {
+        self.ssh.list_profiles()
+    }
+
+    pub fn save_ssh_profile(
+        &self,
+        profile: &SshProfile,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshProfile> {
+        let saved = self.ssh.save_profile(profile)?;
+        sink.emit(HarnessEvent::SshStatusUpdated(saved.clone()));
+        Ok(saved)
+    }
+
+    pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
+        self.ssh.delete_profile(profile_id)
+    }
+
+    pub async fn connect_ssh_profile(
+        &self,
+        profile_id: &str,
+        read_only_mode: bool,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshProfile> {
+        match self.ssh.connect_profile(profile_id, read_only_mode).await {
+            Ok(profile) => {
+                sink.emit(HarnessEvent::SshStatusUpdated(profile.clone()));
+                Ok(profile)
+            }
+            Err(err) => {
+                if let Ok(updated) = self.ssh.get_profile(profile_id) {
+                    sink.emit(HarnessEvent::SshStatusUpdated(updated));
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub fn disconnect_ssh_profile(
+        &self,
+        profile_id: &str,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshProfile> {
+        let profile = self.ssh.disconnect_profile(profile_id)?;
+        sink.emit(HarnessEvent::SshStatusUpdated(profile.clone()));
+        Ok(profile)
+    }
+
+    pub async fn execute_ssh_command(
+        &self,
+        req: SshExecRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshExecResult> {
+        let profile = self.ssh.get_profile(&req.profile_id)?;
+
+        if let Some(finding) =
+            assess_ssh_command(&profile.host, &req.command, profile.read_only_mode)
+        {
+            let conv_id = req.conversation_id.clone().unwrap_or_default();
+            let approval = finding.into_approval_request(conv_id, None);
+            let (pending_req, rx) = self.approval_gate.request_approval(approval);
+            let request_id = pending_req.request_id.clone();
+            sink.emit(HarnessEvent::ApprovalRequired(pending_req));
+
+            let decision =
+                ApprovalGate::await_decision(rx, Duration::from_secs(APPROVAL_TIMEOUT_SECS)).await;
+            if let Err(err) = decision {
+                self.approval_gate.cancel_pending(&request_id);
+                return Err(err);
+            }
+        }
+
+        self.ssh
+            .execute_command(&req.profile_id, &req.command, DEFAULT_OFFLOAD_INLINE_CHARS)
+            .await
+    }
+
+    /// Unified command dispatch entrypoint shared by `desktop` and `server` shells.
+    pub async fn dispatch(
+        &self,
+        cmd: Command,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<Value> {
+        let val = match cmd {
+            Command::GetConfig => serde_json::to_value(self.get_config()?)?,
+            Command::SaveConfig { config } => serde_json::to_value(self.save_config(&config)?)?,
+            Command::ListModels => serde_json::to_value(self.list_models()?)?,
+            Command::SyncGatewayModels => {
+                serde_json::to_value(self.sync_gateway_models().await?)?
+            }
+            Command::ListPresets => serde_json::to_value(self.list_presets()?)?,
+            Command::ListConversations { query } => {
+                serde_json::to_value(self.list_conversations(query.as_deref())?)?
+            }
+            Command::CreateConversation {
+                title,
+                active_model,
+                preset_id,
+            } => serde_json::to_value(self.create_conversation(title, active_model, preset_id)?)?,
+            Command::RenameConversation {
+                conversation_id,
+                title,
+            } => serde_json::to_value(self.rename_conversation(&conversation_id, &title)?)?,
+            Command::UpdateConversationModel {
+                conversation_id,
+                model,
+            } => serde_json::to_value(self.update_conversation_model(&conversation_id, &model)?)?,
+            Command::UpdateConversationPreset {
+                conversation_id,
+                preset_id,
+            } => serde_json::to_value(
+                self.update_conversation_preset(&conversation_id, preset_id.as_deref())?,
+            )?,
+            Command::CompactConversation { conversation_id } => {
+                serde_json::to_value(self.compact_conversation(&conversation_id)?)?
+            }
+            Command::DeleteConversation { conversation_id } => {
+                serde_json::to_value(self.delete_conversation(&conversation_id)?)?
+            }
+            Command::GetConversationTree { conversation_id } => {
+                serde_json::to_value(self.get_conversation_tree(&conversation_id)?)?
+            }
+            Command::SwitchBranch {
+                conversation_id,
+                parent_id,
+                child_id,
+            } => serde_json::to_value(self.switch_branch(
+                &conversation_id,
+                &parent_id,
+                &child_id,
+            )?)?,
+            Command::ForkConversation {
+                conversation_id,
+                from_message_id,
+            } => serde_json::to_value(
+                self.fork_conversation(&conversation_id, &from_message_id)?,
+            )?,
+            Command::SetMessageMuted {
+                conversation_id,
+                message_id,
+                muted,
+            } => serde_json::to_value(self.set_message_muted(
+                &conversation_id,
+                &message_id,
+                muted,
+            )?)?,
+            Command::GetTokenBudget { conversation_id } => {
+                serde_json::to_value(self.get_token_budget(&conversation_id)?)?
+            }
+            Command::FetchOffloadedRef { ref_id } => {
+                serde_json::to_value(self.fetch_offloaded_ref(&ref_id)?)?
+            }
+            Command::EnhancePrompt {
+                raw_prompt,
+                preset_id,
+                model_id,
+            } => serde_json::to_value(
+                self.enhance_prompt(&raw_prompt, preset_id.as_deref(), model_id.as_deref())
+                    .await?,
+            )?,
+            Command::SendMessage { req } => {
+                serde_json::to_value(self.send_message(req, Arc::clone(&sink))?)?
+            }
+            Command::RetryMessageWithModel { req } => {
+                serde_json::to_value(self.retry_message_with_model(req, Arc::clone(&sink))?)?
+            }
+            Command::CancelRun { run_id } => serde_json::to_value(self.cancel_run(&run_id))?,
+            Command::ListBrowserSpaces => {
+                serde_json::to_value(self.list_browser_spaces().await?)?
+            }
+            Command::AllocateBrowserSpace { conversation_id } => serde_json::to_value(
+                self.allocate_browser_space(conversation_id, sink.as_ref())
+                    .await?,
+            )?,
+            Command::ReleaseBrowserSpace { space_id } => {
+                serde_json::to_value(self.release_browser_space(&space_id).await?)?
+            }
+            Command::ExecuteBrowserScript { req } => {
+                serde_json::to_value(self.execute_browser_script(req, sink.as_ref()).await?)?
+            }
+            Command::ResolveApproval {
+                request_id,
+                approved,
+                note,
+            } => serde_json::to_value(self.resolve_approval(
+                &request_id,
+                approved,
+                note,
+                sink.as_ref(),
+            )?)?,
+            Command::ListPendingApprovals => {
+                serde_json::to_value(self.list_pending_approvals())?
+            }
+            Command::ListSshProfiles => serde_json::to_value(self.list_ssh_profiles()?)?,
+            Command::SaveSshProfile { profile } => {
+                serde_json::to_value(self.save_ssh_profile(&profile, sink.as_ref())?)?
+            }
+            Command::DeleteSshProfile { profile_id } => {
+                serde_json::to_value(self.delete_ssh_profile(&profile_id)?)?
+            }
+            Command::ConnectSshProfile {
+                profile_id,
+                read_only_mode,
+            } => serde_json::to_value(
+                self.connect_ssh_profile(
+                    &profile_id,
+                    read_only_mode.unwrap_or(true),
+                    sink.as_ref(),
+                )
+                .await?,
+            )?,
+            Command::DisconnectSshProfile { profile_id } => {
+                serde_json::to_value(self.disconnect_ssh_profile(&profile_id, sink.as_ref())?)?
+            }
+            Command::ExecuteSshCommand { req } => {
+                serde_json::to_value(self.execute_ssh_command(req, sink.as_ref()).await?)?
+            }
+        };
+        Ok(val)
+    }
+}

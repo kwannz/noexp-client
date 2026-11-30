@@ -1,0 +1,297 @@
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, State};
+
+use app::AppContext;
+use kernel::{
+    AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult, BrowserSpaceState,
+    Conversation, ConversationTreeView, EnhancePromptResponse, EventSink, GlobalConfig,
+    HarnessEvent, ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, ScenarioPreset,
+    SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
+};
+
+fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
+    Arc::new(move |event: HarnessEvent| {
+        if let Ok(payload) = event.payload_json() {
+            let _ = app.emit(event.event_name(), payload);
+        }
+    })
+}
+
+#[tauri::command]
+pub fn get_config(state: State<'_, AppContext>) -> AppResult<GlobalConfig> {
+    state.get_config()
+}
+
+#[tauri::command]
+pub fn save_config(state: State<'_, AppContext>, config: GlobalConfig) -> AppResult<GlobalConfig> {
+    state.save_config(&config)
+}
+
+#[tauri::command]
+pub fn list_models(state: State<'_, AppContext>) -> AppResult<Vec<ModelSpec>> {
+    state.list_models()
+}
+
+#[tauri::command]
+pub async fn sync_gateway_models(state: State<'_, AppContext>) -> AppResult<Vec<ModelSpec>> {
+    state.sync_gateway_models().await
+}
+
+#[tauri::command]
+pub fn list_presets(state: State<'_, AppContext>) -> AppResult<Vec<ScenarioPreset>> {
+    state.list_presets()
+}
+
+#[tauri::command]
+pub fn list_conversations(
+    state: State<'_, AppContext>,
+    query: Option<String>,
+) -> AppResult<Vec<Conversation>> {
+    state.list_conversations(query.as_deref())
+}
+
+#[tauri::command]
+pub fn create_conversation(
+    state: State<'_, AppContext>,
+    title: Option<String>,
+    model: Option<String>,
+    preset_id: Option<String>,
+) -> AppResult<Conversation> {
+    state.create_conversation(title, model, preset_id)
+}
+
+#[tauri::command]
+pub fn rename_conversation(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    title: String,
+) -> AppResult<Conversation> {
+    state.rename_conversation(&conversation_id, &title)
+}
+
+#[tauri::command]
+pub fn update_conversation_model(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    model: String,
+) -> AppResult<Conversation> {
+    state.update_conversation_model(&conversation_id, &model)
+}
+
+#[tauri::command]
+pub fn update_conversation_preset(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    preset_id: Option<String>,
+) -> AppResult<Conversation> {
+    state.update_conversation_preset(&conversation_id, preset_id.as_deref())
+}
+
+#[tauri::command]
+pub fn compact_conversation(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<ConversationTreeView> {
+    state.compact_conversation(&conversation_id)
+}
+
+#[tauri::command]
+pub fn delete_conversation(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<bool> {
+    state.delete_conversation(&conversation_id)
+}
+
+#[tauri::command]
+pub fn get_conversation_tree(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<ConversationTreeView> {
+    state.get_conversation_tree(&conversation_id)
+}
+
+#[tauri::command]
+pub fn switch_branch(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    parent_id: String,
+    child_id: String,
+) -> AppResult<ConversationTreeView> {
+    state.switch_branch(&conversation_id, &parent_id, &child_id)
+}
+
+#[tauri::command]
+pub fn fork_conversation(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    from_message_id: String,
+) -> AppResult<Conversation> {
+    state.fork_conversation(&conversation_id, &from_message_id)
+}
+
+#[tauri::command]
+pub fn set_message_muted(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    message_id: String,
+    muted: bool,
+) -> AppResult<TokenBudget> {
+    state.set_message_muted(&conversation_id, &message_id, muted)
+}
+
+#[tauri::command]
+pub fn get_token_budget(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<TokenBudget> {
+    state.get_token_budget(&conversation_id)
+}
+
+#[tauri::command]
+pub fn fetch_offloaded_ref(state: State<'_, AppContext>, ref_id: String) -> AppResult<OffloadedRef> {
+    state.fetch_offloaded_ref(&ref_id)
+}
+
+#[tauri::command]
+pub async fn enhance_prompt(
+    state: State<'_, AppContext>,
+    raw_prompt: String,
+    preset_id: Option<String>,
+    model_id: Option<String>,
+) -> AppResult<EnhancePromptResponse> {
+    state
+        .enhance_prompt(&raw_prompt, preset_id.as_deref(), model_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn send_message(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    req: SendMessageRequest,
+) -> AppResult<RunStartedResponse> {
+    state.send_message(req, make_tauri_event_sink(app))
+}
+
+#[tauri::command]
+pub async fn retry_message_with_model(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    req: RetryMessageRequest,
+) -> AppResult<RunStartedResponse> {
+    state.retry_message_with_model(req, make_tauri_event_sink(app))
+}
+
+#[tauri::command]
+pub async fn cancel_run(state: State<'_, AppContext>, run_id: String) -> AppResult<bool> {
+    Ok(state.cancel_run(&run_id))
+}
+
+#[tauri::command]
+pub async fn list_browser_spaces(state: State<'_, AppContext>) -> AppResult<Vec<BrowserSpaceState>> {
+    state.list_browser_spaces().await
+}
+
+#[tauri::command]
+pub async fn allocate_browser_space(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: Option<String>,
+) -> AppResult<BrowserSpaceState> {
+    let sink = make_tauri_event_sink(app);
+    state
+        .allocate_browser_space(conversation_id, sink.as_ref())
+        .await
+}
+
+#[tauri::command]
+pub async fn release_browser_space(
+    state: State<'_, AppContext>,
+    space_id: String,
+) -> AppResult<bool> {
+    state.release_browser_space(&space_id).await
+}
+
+#[tauri::command]
+pub async fn execute_browser_script(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    req: BrowserExecRequest,
+) -> AppResult<BrowserExecResult> {
+    let sink = make_tauri_event_sink(app);
+    state.execute_browser_script(req, sink.as_ref()).await
+}
+
+#[tauri::command]
+pub async fn resolve_approval(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    request_id: String,
+    approved: bool,
+    note: Option<String>,
+) -> AppResult<bool> {
+    let sink = make_tauri_event_sink(app);
+    state.resolve_approval(&request_id, approved, note, sink.as_ref())
+}
+
+#[tauri::command]
+pub async fn list_pending_approvals(
+    state: State<'_, AppContext>,
+) -> AppResult<Vec<ApprovalRequest>> {
+    Ok(state.list_pending_approvals())
+}
+
+#[tauri::command]
+pub fn list_ssh_profiles(state: State<'_, AppContext>) -> AppResult<Vec<SshProfile>> {
+    state.list_ssh_profiles()
+}
+
+#[tauri::command]
+pub fn save_ssh_profile(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    profile: SshProfile,
+) -> AppResult<SshProfile> {
+    let sink = make_tauri_event_sink(app);
+    state.save_ssh_profile(&profile, sink.as_ref())
+}
+
+#[tauri::command]
+pub fn delete_ssh_profile(state: State<'_, AppContext>, profile_id: String) -> AppResult<bool> {
+    state.delete_ssh_profile(&profile_id)
+}
+
+#[tauri::command]
+pub async fn connect_ssh_profile(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    profile_id: String,
+    read_only_mode: bool,
+) -> AppResult<SshProfile> {
+    let sink = make_tauri_event_sink(app);
+    state
+        .connect_ssh_profile(&profile_id, read_only_mode, sink.as_ref())
+        .await
+}
+
+#[tauri::command]
+pub fn disconnect_ssh_profile(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    profile_id: String,
+) -> AppResult<SshProfile> {
+    let sink = make_tauri_event_sink(app);
+    state.disconnect_ssh_profile(&profile_id, sink.as_ref())
+}
+
+#[tauri::command]
+pub async fn execute_ssh_command(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    req: SshExecRequest,
+) -> AppResult<SshExecResult> {
+    let sink = make_tauri_event_sink(app);
+    state.execute_ssh_command(req, sink.as_ref()).await
+}
