@@ -1,0 +1,179 @@
+# noexp
+
+**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
+
+See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference.
+
+---
+
+## Prerequisites
+
+- **Node.js**: 22+
+- **pnpm**: 10+
+- **Rust**: stable toolchain (`rustup` + `cargo`)
+- **Linux desktop builds only** (Ubuntu 22.04 / Debian):
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+    libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+    librsvg2-dev patchelf libssl-dev pkg-config file wget libxdo-dev
+  ```
+- **Optional external tools**:
+  - `ego-browser` (**ego lite**) for browser automation
+  - `ssh` (**OpenSSH** client) for remote host operations
+  - **Qdrant** (optional) for external Memory Palace vector backends
+
+---
+
+## Quick Start
+
+### 1. Install dependencies
+
+```bash
+pnpm install
+```
+
+### 2. Run the Desktop Shell (Tauri v2)
+
+```bash
+pnpm tauri:dev
+```
+
+This starts the Vite frontend dev server on `http://localhost:1420` and launches the native `noexp` desktop window backed by `crates/desktop`.
+
+### 3. Run the Local HTTP Shell (`crates/server`)
+
+```bash
+pnpm build
+cargo run -p server -- --port 3210 --dist ./dist
+```
+
+Optional flags:
+
+- `--port <PORT>` — listen port on `127.0.0.1` (`0` picks an ephemeral port)
+- `--db <PATH>` — custom SQLite database path
+- `--dist <DIR>` — built frontend directory (defaults to `./dist`)
+
+On startup, `server` prints a one-time bootstrap URL containing a single-use token (exchanged for an `HttpOnly` session cookie with CSRF protection).
+
+---
+
+## Common Commands
+
+All workspace scripts are defined in [`package.json`](package.json):
+
+| Command | Purpose |
+|---|---|
+| `pnpm dev` | Start Vite frontend dev server (`http://localhost:1420`) |
+| `pnpm build` | Run TypeScript typecheck (`tsc --noEmit`) and production Vite bundle (`dist/`) |
+| `pnpm preview` | Serve the built `dist/` bundle locally on port `1420` |
+| `pnpm typecheck` | Run TypeScript type checking without emitting files |
+| `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test tests`) |
+| `pnpm test:rust` | Run all Rust workspace tests (`cargo test --workspace`) |
+| `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
+| `pnpm check` | Run all 8 enforced architecture, isolation, and code-hygiene gates (`scripts/check.mjs`) |
+| `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
+| `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
+| `pnpm tauri:dev` | Launch the Tauri desktop app in development mode |
+| `pnpm tauri:build` | Build native desktop installers (`.dmg`/`.app`, `.deb`/`.AppImage`, `.msi`/`.exe`) |
+
+---
+
+## Architecture
+
+noexp separates pure domain logic from external side effects across **8 Rust crates** and **4 frontend layers**:
+
+```text
+┌──────────── Frontend (React + TypeScript, view only) ────────────┐
+│  src/app/        Sole composition root combining features        │
+│  src/features/   Isolated feature slices (zero cross-imports)    │
+│  src/core/       Transport, generated bindings, i18n, errors     │
+│  src/ui/         Design-system primitives & utilities            │
+└────────┬──────────────────────────────────────────┬──────────────┘
+   Tauri IPC + Events                      HTTP Commands + SSE
+┌────────▼────────┐                        ┌────────▼────────┐
+│ crates/desktop  │                        │ crates/server   │
+└────────┬────────┘                        └────────┬────────┘
+         └────────────────────┬─────────────────────┘
+                        ┌─────▼─────┐
+                        │ crates/app│  Wiring, Command dispatch, Notice, logging
+                        └─────┬─────┘
+          ┌────────────┬──────┴──────┬────────────┐
+          ▼            ▼             ▼            ▼
+     crates/core  crates/store  crates/net  crates/drivers
+          └────────────┴──────┬──────┴────────────┘
+                       ┌──────▼──────┐
+                       │crates/kernel│  Shared types, ports, AppError (<=1500 LOC)
+                       └─────────────┘
+```
+
+| Crate | Responsibility | Exclusive External Capability |
+|---|---|---|
+| `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
+| `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets | Database & OS keychain |
+| `net` | Model streaming (OpenAI & Anthropic), embeddings, Qdrant REST v1, model catalog, opt-in remote telemetry | Network |
+| `drivers` | `ego lite` browser driver, OpenSSH executor, MCP stdio plugin host | Spawning processes |
+| `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
+| `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
+| `desktop` | Tauri v2 native desktop shell & isolated preview protocol | Tauri runtime |
+| `server` | Localhost HTTP shell with one-time token auth, CSRF, and SSE stream | Local HTTP listener |
+
+---
+
+## Configuration Guides
+
+### Model Gateway & Secrets
+
+- Open **Settings → Gateway** to configure an OpenAI-compatible or Anthropic endpoint and API key.
+- API keys are stored in your **OS keychain** (macOS Keychain / Windows Credential Manager / Linux Secret Service). If no keychain is available, noexp degrades explicitly to a `0600` key file and flags it in Settings.
+- Local loopback gateways (`http://localhost:*` / `http://127.0.0.1:*`) work without requiring an API key.
+
+### Memory Palace
+
+- Open **Memory Palace** to create isolated knowledge stores (**Palaces**) organized into **rooms**.
+- **Backends**:
+  - **Embedded SQLite** (default): one physical `.db` file per palace with FTS5 full-text search + vector cosine similarity + RRF fusion, plus a **keyword-only** mode requiring zero embedding calls.
+  - **External Qdrant**: REST v1 backend with one isolated collection per palace (`noexp_palace_<id>`) and API keys stored in the OS keychain.
+- **Multi-read / Single-write**: Mount multiple palaces to a conversation for recall; index `0` is the sole default write target.
+- **Anti-injection hardening**: Automatic memory distillation extracts only untainted user turns; tainted `remember` tool calls require explicit user confirmation; explicit remembers emit a 1-click Undo banner; deleting a conversation removes only auto-distilled entries and preserves explicit memories.
+
+### `ego lite` Browser Automation
+
+- Install `ego-browser` on your `PATH` (when absent, noexp hides browser tools from models and shows setup guidance in the Browser panel).
+- noexp manages **BrowserSpace** ownership (`Idle` / `Agent` / `HandedOff` / `User`): login/CAPTCHA/2FA pages automatically hand off to you in `ego lite` and resume cleanly on the next turn; manual user takeover stops agent actions immediately.
+- Loopback, private-network, link-local, and cloud-metadata URLs are blocked against SSRF; first-time site visits request confirmation per conversation and can be revoked at any time; you can choose an isolated signed-out browser profile.
+
+### OpenSSH Remote Execution
+
+- Open **SSH** to import host aliases from `~/.ssh/config` or add custom hosts.
+- Host key fingerprints are presented through the unified **Ask** confirmation card on first connection; read-only mode restricts commands; cancelling an active command stops the local `ssh` process within 1 second and notifies you if the remote process may still be running.
+
+### MCP Stdio Plugins
+
+- Register local MCP stdio plugins with a `manifest.json` (see `examples/mcp-demo-plugin/` for a runnable reference).
+- Enabling a plugin means trusting its author. noexp verifies manifest and entry-file SHA-256 hashes on load/start (tampered plugins are automatically marked tampered, stopped, and stripped of auto-approval), runs plugins with `env_clear()` + explicit `env_allowlist`, freezes the tool snapshot at run start, and applies built-in guardrails and confirmation cards to every plugin tool call.
+
+### Diagnostics, Health Self-Check & Telemetry
+
+- Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
+- **Remote reporting** is **disabled by default**. If enabled in Settings, you choose between **Stats** (strict numeric/enum whitelist only) and **Full Logs** (redacted logs with live preview and explicit warning before enabling); neither tier ever sends message bodies or secrets.
+
+---
+
+## Troubleshooting (Symptom → Module)
+
+| What you see | Check first | Check next |
+|---|---|---|
+| Spinner never finishes | Diagnostics panel: which phase it stopped in | `RUN` logs |
+| Gateway error | `NET-*` error code and class | Attempt HTTP status & latency |
+| Off-topic or unexpected answer | Trace: capability requests & reasons, recalled memories, template version | `PRM` logs |
+| Tool not called or wrong arguments | Trace: tool calls for that turn | `TOL` logs |
+| Unexpected confirmation prompt | Confirmation card: matched rule & layer | `GRD` logs |
+| Browser stopped responding | Diagnostics: browser ownership state & `ego lite` version | `BRW` logs |
+| SSH connection failed | Self-check result for `ssh` | `SSH` logs (`ssh` stderr output) |
+| Plugin tool disappeared | Plugins panel: disabled due to manifest/file hash change? | `PLG` logs |
+| Memory missing or wrong | Mounted palaces on the conversation; trace recalled memory IDs | `MEM` logs |
+| Earlier context forgotten in long chats | Context panel compaction records: which segment was summarized | `CTX` logs |
+| Long conversation getting slower or costlier | Context panel budget usage; frequent compaction in trace? | `CTX` logs |
+| Delegated sub-task result missing | Diagnostics delegated sub-run tree | `TOL` logs for delegation outcome |
+| Conversations or settings missing | `STO-*` error code | Database migration version |
+| Button click has no effect | Whether the command reached `IPC` or `SRV` logs | Otherwise check `UI` logs |
