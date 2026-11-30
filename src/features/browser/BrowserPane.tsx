@@ -1,21 +1,30 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Camera,
   FileText,
+  Globe,
+  Hand,
   Loader2,
   Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   Terminal,
   X,
 } from "lucide-react";
 import type {
   BrowserAction,
   BrowserExecResult,
+  BrowserProfileInfo,
   BrowserSpaceState,
+  SitePermission,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import { useStage5EgoI18n } from "@/core/i18n/stage5EgoKeys";
+import { ipc } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import {
@@ -24,6 +33,15 @@ import {
   SegmentedControl,
   Switch,
 } from "@/ui/primitives";
+import {
+  cancelActiveBrowserSpace,
+  extractErrorMessage,
+  formatProfileOptionLabel,
+  isEgoUnavailableError,
+  pickDefaultProfileId,
+  removeRevokedOrigin,
+  resolveBrowserActionControl,
+} from "./browserLogic";
 
 export function normalizeBrowserUrlInput(url?: string | null): string {
   const trimmed = url?.trim() ?? "";
@@ -71,6 +89,7 @@ export function BrowserPane({
   lastExecResult,
 }: BrowserPaneProps) {
   const { t } = useI18n();
+  const t5 = useStage5EgoI18n();
   const activeSpace = useMemo(
     () => spaces.find((s) => s.spaceId === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],
@@ -83,12 +102,20 @@ export function BrowserPane({
   const [cleanupAfterRead, setCleanupAfterRead] = useState(true);
   const [showBrowserOptions, setShowBrowserOptions] = useState(false);
   const [runningBrowser, setRunningBrowser] = useState(false);
+  const [cancellingBrowser, setCancellingBrowser] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [browserViewMode, setBrowserViewMode] = useState<
     "screenshot" | "snapshot"
   >("screenshot");
   const [confirmCloseSpaceId, setConfirmCloseSpaceId] = useState<string | null>(
     null,
   );
+  const [profiles, setProfiles] = useState<BrowserProfileInfo[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState("");
+  const [checkingEgo, setCheckingEgo] = useState(false);
+  const [egoUnavailable, setEgoUnavailable] = useState(false);
+  const [egoErrorDetail, setEgoErrorDetail] = useState<string | null>(null);
+  const [sitePermissions, setSitePermissions] = useState<SitePermission[]>([]);
 
   useEffect(() => {
     setUrlInput(normalizeBrowserUrlInput(activeSpace?.url));
@@ -96,19 +123,122 @@ export function BrowserPane({
 
   useEffect(() => {
     if (!confirmCloseSpaceId) return;
-    const t = window.setTimeout(() => setConfirmCloseSpaceId(null), 3000);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setConfirmCloseSpaceId(null), 3000);
+    return () => window.clearTimeout(timer);
   }, [confirmCloseSpaceId]);
 
+  const probeEgoProfiles = useCallback(async () => {
+    setCheckingEgo(true);
+    try {
+      const list = await ipc.listBrowserProfiles();
+      setProfiles(list);
+      setSelectedProfileId((current) => pickDefaultProfileId(list, current));
+      setEgoUnavailable(false);
+      setEgoErrorDetail(null);
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      if (isEgoUnavailableError(err)) {
+        setEgoUnavailable(true);
+        setEgoErrorDetail(detail);
+      } else {
+        console.warn("[noexp/browser] failed to load ego lite profiles:", err);
+        setEgoErrorDetail(detail);
+      }
+    } finally {
+      setCheckingEgo(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    void probeEgoProfiles();
+  }, [visible, probeEgoProfiles]);
+
+  const activeConversationId = activeSpace?.conversationId ?? null;
+
+  useEffect(() => {
+    if (!visible || !activeConversationId) {
+      setSitePermissions([]);
+      return;
+    }
+    let cancelled = false;
+    void ipc
+      .listSitePermissions(activeConversationId)
+      .then((list) => {
+        if (!cancelled) setSitePermissions(list);
+      })
+      .catch((err) => {
+        console.warn("[noexp/browser] failed to load site permissions:", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, activeConversationId, lastExecResult]);
+
+  const actionControl = resolveBrowserActionControl({
+    hasActiveSpace: Boolean(activeSpace),
+    runningBrowser,
+    cancelling: cancellingBrowser,
+    spaceStatus: activeSpace?.status ?? null,
+    hasUrl: Boolean(urlInput.trim()),
+  });
+
   const handleNavigateRun = async () => {
-    if (!activeSpace || runningBrowser) return;
+    if (!activeSpace || actionControl.mode === "stop") return;
     const actions = buildManualBrowserActions(urlInput, selectorInput);
     if (!actions) return;
+    setActionError(null);
     setRunningBrowser(true);
     try {
       await onRunBrowserActions(activeSpace.spaceId, actions, cleanupAfterRead);
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      if (isEgoUnavailableError(err)) {
+        setEgoUnavailable(true);
+        setEgoErrorDetail(detail);
+      } else {
+        setActionError(detail);
+      }
+      console.warn("[noexp/browser] manual run failed:", err);
     } finally {
       setRunningBrowser(false);
+      setCancellingBrowser(false);
+    }
+  };
+
+  const handleCancelRun = async () => {
+    if (!activeSpace || cancellingBrowser) return;
+    setCancellingBrowser(true);
+    setActionError(null);
+    try {
+      const stopped = await cancelActiveBrowserSpace(
+        activeSpace.spaceId,
+        (spaceId) => ipc.cancelBrowserExec(spaceId),
+      );
+      if (!stopped && !runningBrowser) {
+        setActionError(t5("cancelFailed"));
+      }
+    } catch (err) {
+      console.warn("[noexp/browser] failed to cancel browser action:", err);
+      setActionError(extractErrorMessage(err) || t5("cancelFailed"));
+    } finally {
+      setCancellingBrowser(false);
+    }
+  };
+
+  const handleRevokeSite = async (origin: string) => {
+    if (!activeConversationId) return;
+    try {
+      const revoked = await ipc.revokeSitePermission({
+        conversationId: activeConversationId,
+        origin,
+      });
+      if (revoked) {
+        setSitePermissions((prev) => removeRevokedOrigin(prev, origin));
+      }
+    } catch (err) {
+      console.warn("[noexp/browser] failed to revoke site permission:", err);
+      setActionError(extractErrorMessage(err));
     }
   };
 
@@ -215,7 +345,7 @@ export function BrowserPane({
         </Button>
       </div>
 
-      {/* Clean URL Bar + Collapsible Options */}
+      {/* Clean URL Bar + Active Stop/Run Control + Collapsible Options */}
       <div className="p-3 space-y-2 border-b border-hairline shrink-0">
         <div className="flex items-center gap-1.5">
           <input
@@ -223,7 +353,9 @@ export function BrowserPane({
             onChange={(e) => setUrlInput(e.target.value)}
             onKeyDown={(e) => {
               if (isImeComposing(e)) return;
-              if (e.key === "Enter") void handleNavigateRun();
+              if (e.key === "Enter" && actionControl.mode === "run") {
+                void handleNavigateRun();
+              }
             }}
             placeholder="https://…"
             className="flex-1 h-8 px-2.5 rounded-lg bg-elevated border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-cool/60 transition-colors"
@@ -238,46 +370,205 @@ export function BrowserPane({
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            variant="accent"
-            size="sm"
-            className="h-8 shrink-0"
-            disabled={!activeSpace || runningBrowser || !urlInput.trim()}
-            onClick={() => void handleNavigateRun()}
-          >
-            {runningBrowser ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
+          {actionControl.mode === "stop" ? (
+            <Button
+              variant="danger"
+              size="sm"
+              className="h-8 shrink-0"
+              disabled={actionControl.disabled}
+              title={t5("stopActionTitle")}
+              aria-label={t5("stopActionTitle")}
+              onClick={() => void handleCancelRun()}
+            >
+              {cancellingBrowser ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Square className="h-3 w-3 fill-current" />
+              )}
+              {cancellingBrowser ? t5("stoppingAction") : t5("stopAction")}
+            </Button>
+          ) : (
+            <Button
+              variant="accent"
+              size="sm"
+              className="h-8 shrink-0"
+              disabled={actionControl.disabled}
+              onClick={() => void handleNavigateRun()}
+            >
               <Play className="h-3 w-3 fill-current" />
-            )}
-            {t("common.run")}
-          </Button>
+              {t("common.run")}
+            </Button>
+          )}
         </div>
 
         {showBrowserOptions && (
-          <div className="flex items-center justify-between gap-2 pt-1 text-[11px] animate-surface-enter">
-            <input
-              value={selectorInput}
-              onChange={(e) => setSelectorInput(e.target.value)}
-              placeholder={t("browser.selectorPlaceholder")}
-              className="flex-1 h-7 px-2.5 rounded-md bg-canvas border border-hairline font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong"
-            />
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Switch
-                checked={cleanupAfterRead}
-                onCheckedChange={setCleanupAfterRead}
-                label={t("browser.autoClearAria")}
+          <div className="space-y-2.5 pt-1 text-[11px] animate-surface-enter">
+            <div className="flex items-center justify-between gap-2">
+              <input
+                value={selectorInput}
+                onChange={(e) => setSelectorInput(e.target.value)}
+                placeholder={t("browser.selectorPlaceholder")}
+                className="flex-1 h-7 px-2.5 rounded-md bg-canvas border border-hairline font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong"
               />
-              <span className="text-ink-secondary">
-                {t("browser.autoClear")}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Switch
+                  checked={cleanupAfterRead}
+                  onCheckedChange={setCleanupAfterRead}
+                  label={t("browser.autoClearAria")}
+                />
+                <span className="text-ink-secondary">
+                  {t("browser.autoClear")}
+                </span>
+              </div>
             </div>
+
+            {/* ego lite Profile Selector */}
+            <div className="rounded-lg bg-canvas border border-hairline p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="ego-profile-select"
+                  className="text-ink-secondary font-medium shrink-0"
+                >
+                  {t5("profileLabel")}
+                </label>
+                <select
+                  id="ego-profile-select"
+                  value={selectedProfileId}
+                  onChange={(e) => setSelectedProfileId(e.target.value)}
+                  disabled={profiles.length === 0}
+                  className="flex-1 max-w-[220px] h-7 px-2 rounded-md bg-elevated border border-hairline text-[11px] text-ink-primary focus:outline-none focus:border-strong disabled:opacity-50"
+                >
+                  {profiles.length === 0 ? (
+                    <option value="">{t5("profileDefaultFallback")}</option>
+                  ) : (
+                    profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {formatProfileOptionLabel(profile, (name) =>
+                          t5("profileDefault", { name }),
+                        )}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <p className="text-[10.5px] text-ink-muted leading-snug">
+                {t5("profileIsolationHint")}
+              </p>
+            </div>
+
+            {/* Authorized Site Permissions for current conversation */}
+            {activeConversationId && (
+              <div className="rounded-lg bg-canvas border border-hairline p-2 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-ink-secondary font-medium">
+                  <Globe className="h-3 w-3 text-accent-cool" />
+                  <span>
+                    {t5("sitePermissionsTitle", {
+                      count: sitePermissions.length,
+                    })}
+                  </span>
+                </div>
+                {sitePermissions.length === 0 ? (
+                  <p className="text-[10.5px] text-ink-muted">
+                    {t5("sitePermissionsEmpty")}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {sitePermissions.map((entry) => (
+                      <span
+                        key={entry.origin}
+                        className="inline-flex items-center gap-1 rounded-md bg-elevated border border-hairline px-2 py-0.5 text-[10.5px] font-mono text-ink-primary"
+                      >
+                        <span className="truncate max-w-[180px]">
+                          {entry.origin}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeSite(entry.origin)}
+                          className="text-ink-muted hover:text-accent-rose transition-colors font-sans"
+                          title={t5("revokeSite")}
+                        >
+                          {t5("revokeSite")}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Viewport / Live Screenshot + Semantic Snapshot + Step Logs */}
+      {/* Viewport / Install Guide / Hand-off Banner / Live Screenshot + Snapshot + Logs */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+        {egoUnavailable && (
+          <div className="rounded-xl bg-[var(--accent-warm-soft)] border border-accent-warm/35 p-3 space-y-2 text-[11.5px]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-ink-primary">
+                    {t5("installTitle")}
+                  </div>
+                  <p className="text-ink-secondary leading-relaxed">
+                    {t5("installDescription")}
+                  </p>
+                  <div className="font-mono text-[10.5px] text-ink-muted bg-canvas/80 rounded px-2 py-1 border border-hairline inline-block">
+                    {t5("installCommandHint")}
+                  </div>
+                  {egoErrorDetail && (
+                    <p className="font-mono text-[10px] text-ink-muted break-all">
+                      {egoErrorDetail}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={checkingEgo}
+                onClick={() => void probeEgoProfiles()}
+                className="shrink-0"
+              >
+                <RefreshCw
+                  className={cn("h-3 w-3", checkingEgo && "animate-spin")}
+                />
+                {checkingEgo ? t5("installChecking") : t5("installRetry")}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {actionError && (
+          <div className="rounded-xl bg-[var(--accent-rose-soft)] border border-accent-rose/35 px-3 py-2 text-[11.5px] text-accent-rose flex items-center justify-between gap-2">
+            <span className="truncate">
+              <strong>{t5("actionError")}:</strong> {actionError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="opacity-75 hover:opacity-100 shrink-0"
+              aria-label="Dismiss"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {activeSpace?.status === "awaiting_approval" && (
+          <div className="rounded-xl bg-[var(--accent-cool-soft)] border border-accent-cool/35 p-3 flex items-start gap-2 text-[11.5px]">
+            <Hand className="h-4 w-4 text-accent-cool shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-semibold text-ink-primary">
+                {t5("handOffTitle")}
+              </div>
+              <p className="text-ink-secondary leading-relaxed">
+                {t5("handOffDescription")}
+              </p>
+            </div>
+          </div>
+        )}
+
         {activeSpace ? (
           <>
             <div className="rounded-xl bg-canvas border border-hairline overflow-hidden">
