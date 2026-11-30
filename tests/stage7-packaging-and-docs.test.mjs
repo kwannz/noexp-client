@@ -41,8 +41,8 @@ test("[A-11] package.json, tauri.conf.json, three-platform icons (PNG/ICNS/ICO),
     ),
   );
   assert.equal(tauriConf.productName, "noexp");
-  assert.equal(tauriConf.build?.beforeBuildCommand, "pnpm --dir ../.. build");
-  assert.equal(tauriConf.build?.beforeDevCommand, "pnpm --dir ../.. dev");
+  assert.equal(tauriConf.build?.beforeBuildCommand, "pnpm build");
+  assert.equal(tauriConf.build?.beforeDevCommand, "pnpm dev");
   assert.equal(tauriConf.build?.frontendDist, "../../dist");
   assert.equal(tauriConf.bundle?.active, true);
   assert.equal(tauriConf.bundle?.targets, "all");
