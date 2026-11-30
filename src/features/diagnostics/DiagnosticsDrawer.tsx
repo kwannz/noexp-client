@@ -16,13 +16,12 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import { useI18n } from "@/core/i18n";
+import { useI18n, type TranslateFn, type TranslationKey } from "@/core/i18n";
 import {
   BUILTIN_DELEGATE_ROLES,
+  formatDelegateRoleLabel,
   getDelegateRoleBadgeVariant,
-  useStage6I18n,
-  type Stage6Key,
-} from "@/core/i18n/stage6Keys";
+} from "@/core/delegateRoles";
 import { copyToClipboard } from "@/ui/utils";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
@@ -70,7 +69,7 @@ function outcomeBadgeVariant(
   }
 }
 
-function outcomeKey(outcome: RunTraceOutcome): Stage6Key {
+function outcomeKey(outcome: RunTraceOutcome): TranslationKey {
   switch (outcome) {
     case "completed":
       return "diag.status.completed";
@@ -86,13 +85,13 @@ function outcomeKey(outcome: RunTraceOutcome): Stage6Key {
 
 function formatDuration(
   durationMs: number | null,
-  ts: (key: Stage6Key, vars?: Record<string, string | number>) => string,
+  t: TranslateFn,
 ): string | null {
   if (durationMs === null) return null;
   if (durationMs < 1000) {
-    return ts("diag.durationMs", { ms: Math.round(durationMs) });
+    return t("diag.durationMs", { ms: Math.round(durationMs) });
   }
-  return ts("diag.durationSec", { sec: (durationMs / 1000).toFixed(1) });
+  return t("diag.durationSec", { sec: (durationMs / 1000).toFixed(1) });
 }
 
 function RunTraceBranch({
@@ -106,9 +105,9 @@ function RunTraceBranch({
   collapsedIds: ReadonlySet<string>;
   onToggleCollapse: (runId: string) => void;
 }) {
-  const { ts, roleLabel } = useStage6I18n();
+  const { t } = useI18n();
   const isCollapsed = collapsedIds.has(group.runId);
-  const durationLabel = formatDuration(group.durationMs, ts);
+  const durationLabel = formatDuration(group.durationMs, t);
   const roleVariant = getDelegateRoleBadgeVariant(group.normalizedRole);
 
   return (
@@ -125,7 +124,7 @@ function RunTraceBranch({
           <button
             type="button"
             aria-expanded={!isCollapsed}
-            aria-label={ts("diag.toggleBranch")}
+            aria-label={t("diag.toggleBranch")}
             onClick={() => onToggleCollapse(group.runId)}
             className="flex items-center gap-1.5 min-w-0 text-left hover:text-ink-primary transition-colors"
           >
@@ -139,23 +138,23 @@ function RunTraceBranch({
             )}
             <Badge variant={group.isRoot ? "neutral" : "cool"}>
               {group.isRoot
-                ? ts("diag.rootRun")
-                : `${childLabel} · ${ts("diag.depthLabel", { depth: group.depth })}`}
+                ? t("diag.rootRun")
+                : `${childLabel} · ${t("diag.depthLabel", { depth: group.depth })}`}
             </Badge>
             <Badge variant={roleVariant}>
               <RoleIcon role={group.normalizedRole} />
-              <span>{roleLabel(group.role, group.isRoot)}</span>
+              <span>{formatDelegateRoleLabel(t, group.role, group.isRoot)}</span>
             </Badge>
             {group.isRework && (
               <Badge variant="warm">
                 <RotateCcw className="h-2.5 w-2.5" />
                 <span>
-                  {ts("diag.reworkRound", { round: group.reworkRound })}
+                  {t("diag.reworkRound", { round: group.reworkRound })}
                 </span>
               </Badge>
             )}
             <Badge variant={outcomeBadgeVariant(group.outcome)}>
-              {ts(outcomeKey(group.outcome))}
+              {t(outcomeKey(group.outcome))}
             </Badge>
           </button>
 
@@ -167,7 +166,7 @@ function RunTraceBranch({
               </span>
             )}
             <span>
-              {ts("diag.eventsSummary", { count: group.events.length })}
+              {t("diag.eventsSummary", { count: group.events.length })}
             </span>
           </div>
         </div>
@@ -176,7 +175,7 @@ function RunTraceBranch({
           <span className="truncate max-w-[260px]">{group.runId}</span>
           {group.maxAttempt > 1 && !group.isRework && (
             <Badge variant="neutral">
-              {ts("diag.attemptBadge", { attempt: group.maxAttempt })}
+              {t("diag.attemptBadge", { attempt: group.maxAttempt })}
             </Badge>
           )}
           {group.errorCodes.map((code) => (
@@ -235,7 +234,6 @@ function RunTraceBranch({
 
 export function DiagnosticsDrawer() {
   const { t } = useI18n();
-  const { ts, roleLabel } = useStage6I18n();
   const {
     open,
     loading,
@@ -331,13 +329,13 @@ export function DiagnosticsDrawer() {
             {summary.subRuns > 0 && (
               <Badge variant="cool">
                 <GitBranch className="h-2.5 w-2.5" />
-                {ts("diag.delegatedCount", { count: summary.subRuns })}
+                {t("diag.delegatedCount", { count: summary.subRuns })}
               </Badge>
             )}
             {summary.errorRuns > 0 && (
               <Badge variant="danger">
                 <AlertTriangle className="h-2.5 w-2.5" />
-                {ts("diag.errorCount", { count: summary.errorRuns })}
+                {t("diag.errorCount", { count: summary.errorRuns })}
               </Badge>
             )}
             {selectedRunId && (
@@ -389,15 +387,15 @@ export function DiagnosticsDrawer() {
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={ts("diag.searchPlaceholder")}
+                  placeholder={t("diag.searchPlaceholder")}
                   className="h-7 w-full rounded-lg border border-hairline bg-surface pl-8 pr-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
                 />
               </div>
               <Button size="xs" variant="ghost" onClick={handleExpandAll}>
-                {ts("diag.expandAll")}
+                {t("diag.expandAll")}
               </Button>
               <Button size="xs" variant="ghost" onClick={handleCollapseAll}>
-                {ts("diag.collapseAll")}
+                {t("diag.collapseAll")}
               </Button>
             </div>
 
@@ -414,8 +412,8 @@ export function DiagnosticsDrawer() {
                   }`}
                 >
                   {role === "all"
-                    ? ts("diag.filterAllRoles")
-                    : roleLabel(role, role === "root")}
+                    ? t("diag.filterAllRoles")
+                    : formatDelegateRoleLabel(t, role, role === "root")}
                 </button>
               ))}
 
@@ -430,7 +428,7 @@ export function DiagnosticsDrawer() {
                 }`}
               >
                 <AlertTriangle className="h-2.5 w-2.5" />
-                {ts("diag.filterErrorsOnly")}
+                {t("diag.filterErrorsOnly")}
               </button>
 
               {summary.reworkRuns > 0 && (
@@ -445,7 +443,7 @@ export function DiagnosticsDrawer() {
                   }`}
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
-                  {ts("diag.filterReworkOnly")}
+                  {t("diag.filterReworkOnly")}
                 </button>
               )}
             </div>
@@ -464,7 +462,7 @@ export function DiagnosticsDrawer() {
           </div>
         ) : filteredTree.length === 0 ? (
           <div className="rounded-lg border border-dashed border-hairline px-4 py-8 text-center text-xs text-ink-muted">
-            {ts("diag.noMatchingRuns")}
+            {t("diag.noMatchingRuns")}
           </div>
         ) : (
           <div className="space-y-3">

@@ -1,5 +1,5 @@
 import type { RunTraceEvent } from "@/core/bindings";
-import { normalizeDelegateRole } from "@/core/i18n/stage6Keys";
+import { normalizeDelegateRole } from "@/core/delegateRoles";
 
 export type RunTraceOutcome = "completed" | "failed" | "cancelled" | "running";
 

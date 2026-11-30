@@ -615,14 +615,26 @@ test("[6.3][C-04] locating an off-screen message computes exact virtual scroll o
   assert.match(chatStreamSrc, /clearTimeout\(highlightTimerRef\.current\)/);
 });
 
-test("[6.3] 5 built-in roles, STAGE6_I18N trilingual parity, Rule 4 isolation, and 8/8 ENFORCED gates pass", async () => {
+test("[6.3] 5 built-in roles, merged trilingual i18n parity, Rule 4 isolation, and 8/8 ENFORCED gates pass", async () => {
   const {
     BUILTIN_DELEGATE_ROLES,
-    STAGE6_I18N,
     normalizeDelegateRole,
     getDelegateRoleKey,
-    translateStage6,
-  } = await loadTsModule("src/core/i18n/stage6Keys.ts", "stage6Keys.mjs");
+  } = await loadTsModule("src/core/delegateRoles.ts", "delegateRoles.mjs");
+  const [{ en }, { zhCN }, { zhTW }] = await Promise.all([
+    loadTsModule("src/core/i18n/en.ts", "i18nEn.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "i18nZhCn.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "i18nZhTw.mjs"),
+  ]);
+
+  // Temporary stage6Keys.ts must be deleted after merge into official dictionaries (Rule 9/18)
+  let stage6KeysExists = true;
+  try {
+    await readFile(path.join(rootDir, "src/core/i18n/stage6Keys.ts"), "utf8");
+  } catch {
+    stage6KeysExists = false;
+  }
+  assert.equal(stage6KeysExists, false, "Temporary stage6Keys.ts must be deleted");
 
   assert.deepEqual(BUILTIN_DELEGATE_ROLES, [
     "researcher",
@@ -636,25 +648,33 @@ test("[6.3] 5 built-in roles, STAGE6_I18N trilingual parity, Rule 4 isolation, a
     assert.equal(normalizeDelegateRole(role), role);
     const key = getDelegateRoleKey(role);
     assert.ok(key, `Missing role i18n key for ${role}`);
-    assert.ok(translateStage6("en", key).length > 0);
-    assert.ok(translateStage6("zh-CN", key).length > 0);
-    assert.ok(translateStage6("zh-TW", key).length > 0);
+    assert.ok(en[key] && en[key].length > 0);
+    assert.ok(zhCN[key] && zhCN[key].length > 0);
+    assert.ok(zhTW[key] && zhTW[key].length > 0);
   }
   assert.equal(normalizeDelegateRole("builder:rework1"), "builder");
   assert.equal(normalizeDelegateRole("验收"), "verifier");
 
-  // Trilingual parity + zero forbidden internal terms
-  const enKeys = Object.keys(STAGE6_I18N.en).sort();
-  assert.deepEqual(Object.keys(STAGE6_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(STAGE6_I18N["zh-TW"]).sort(), enKeys);
+  // Full trilingual dictionary parity + zero forbidden internal terms on Stage 6 keys
+  const enKeys = Object.keys(en).sort();
+  assert.deepEqual(Object.keys(zhCN).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTW).sort(), enKeys);
 
+  const stage6Keys = enKeys.filter(
+    (k) => k.startsWith("delegate.") || k.startsWith("diag."),
+  );
+  assert.ok(stage6Keys.length >= 45, "Expected merged Stage 6 i18n keys in official dicts");
   const forbidden = /\b(harness|HITL|offload|Prism|dispatch|RAG|rolling summary)\b/i;
-  for (const locale of ["en", "zh-CN", "zh-TW"]) {
-    for (const [k, val] of Object.entries(STAGE6_I18N[locale])) {
+  for (const [locale, dict] of [
+    ["en", en],
+    ["zh-CN", zhCN],
+    ["zh-TW", zhTW],
+  ]) {
+    for (const k of stage6Keys) {
       assert.doesNotMatch(
-        val,
+        dict[k],
         forbidden,
-        `Forbidden internal term found in STAGE6_I18N[${locale}][${k}]: ${val}`,
+        `Forbidden internal term found in ${locale}[${k}]: ${dict[k]}`,
       );
     }
   }

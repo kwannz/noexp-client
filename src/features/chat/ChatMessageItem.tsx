@@ -11,7 +11,6 @@ import {
 import type { HarnessPhase, MessageNode, ModelSpec } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
-import { useStage6I18n } from "@/core/i18n/stage6Keys";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { DelegateCard } from "@/features/chat/DelegateCard";
@@ -110,7 +109,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   onMeasureHeight,
 }: ChatMessageItemProps) {
   const { t } = useI18n();
-  const { ts } = useStage6I18n();
   const articleRef = useRef<HTMLElement | null>(null);
   const keepActionsVisible = msg.mutedFromContext || isRetryOpen;
   const extractedDelegates = useMemo(
@@ -169,7 +167,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {msg.role === "user"
               ? t("common.you")
               : msg.role === "tool"
-                ? ts("delegate.toolRoleLabel")
+                ? t("delegate.toolRoleLabel")
                 : msg.model ?? t("common.assistant")}
           </span>
           {msg.mutedFromContext && (

@@ -22,10 +22,11 @@ import type { OffloadedRef } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { extractPreviewableArtifacts } from "@/core/markdown";
 import { ipc } from "@/core/transport";
+import { useI18n } from "@/core/i18n";
 import {
+  formatDelegateRoleLabel,
   getDelegateRoleBadgeVariant,
-  useStage6I18n,
-} from "@/core/i18n/stage6Keys";
+} from "@/core/delegateRoles";
 import { copyToClipboard } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
 import type {
@@ -127,7 +128,7 @@ export function DelegateCard({
   onPreviewArtifact,
   onLocateMessage,
 }: DelegateCardProps) {
-  const { ts, roleLabel } = useStage6I18n();
+  const { t } = useI18n();
   const [expandedRefId, setExpandedRefId] = useState<string | null>(null);
   const [evidenceStateByRef, setEvidenceStateByRef] = useState<
     Record<string, EvidenceLoadState>
@@ -207,7 +208,7 @@ export function DelegateCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={roleVariant}>
             <RoleIcon role={result.role} />
-            <span>{roleLabel(result.role, false)}</span>
+            <span>{formatDelegateRoleLabel(t, result.role, false)}</span>
           </Badge>
 
           <Badge variant={statusMeta.variant}>
@@ -218,13 +219,13 @@ export function DelegateCard({
             ) : (
               <AlertTriangle className="h-2.5 w-2.5" />
             )}
-            <span>{ts(statusMeta.key)}</span>
+            <span>{t(statusMeta.key)}</span>
           </Badge>
 
           {verifyMeta && (
             <Badge variant={verifyMeta.variant}>
               <ShieldCheck className="h-2.5 w-2.5" />
-              <span>{ts(verifyMeta.key)}</span>
+              <span>{t(verifyMeta.key)}</span>
             </Badge>
           )}
 
@@ -232,7 +233,7 @@ export function DelegateCard({
             <Badge variant="warm">
               <RotateCcw className="h-2.5 w-2.5" />
               <span>
-                {ts("delegate.reworkBadge", { count: result.reworkCount })}
+                {t("delegate.reworkBadge", { count: result.reworkCount })}
               </span>
             </Badge>
           )}
@@ -249,7 +250,7 @@ export function DelegateCard({
       {result.missingEvidenceDowngraded && (
         <div className="mt-2 flex items-start gap-2 rounded-xl border border-accent-warm/35 bg-[var(--accent-warm-soft)] px-2.5 py-1.5 text-[11.5px] text-accent-warm">
           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-          <span>{ts("delegate.noEvidenceWarning")}</span>
+          <span>{t("delegate.noEvidenceWarning")}</span>
         </div>
       )}
 
@@ -264,7 +265,7 @@ export function DelegateCard({
       {result.verifierNote && (
         <div className="mt-2 rounded-xl border border-hairline bg-subtle/50 px-2.5 py-1.5 text-[11.5px] text-ink-secondary">
           <span className="font-medium text-ink-primary">
-            {ts("delegate.verifierFeedbackLabel")}:{" "}
+            {t("delegate.verifierFeedbackLabel")}:{" "}
           </span>
           <span>{result.verifierNote}</span>
         </div>
@@ -274,7 +275,7 @@ export function DelegateCard({
       {result.evidence.length > 0 && (
         <div className="mt-2.5 border-t border-hairline pt-2">
           <div className="mb-1.5 text-[11px] font-medium text-ink-muted">
-            {ts("delegate.evidenceLabel", { count: result.evidence.length })}
+            {t("delegate.evidenceLabel", { count: result.evidence.length })}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {result.evidence.map((item) => {
@@ -299,8 +300,8 @@ export function DelegateCard({
                     <Eye className="h-2.5 w-2.5" />
                     <span>
                       {isExpanded
-                        ? ts("delegate.hideEvidence")
-                        : ts("delegate.viewEvidence")}
+                        ? t("delegate.hideEvidence")
+                        : t("delegate.viewEvidence")}
                     </span>
                   </button>
                   {isLocatable && onLocateMessage && (
@@ -310,7 +311,7 @@ export function DelegateCard({
                       className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-accent-warm hover:bg-subtle transition-colors"
                     >
                       <MapPin className="h-2.5 w-2.5" />
-                      <span>{ts("delegate.locateMessage")}</span>
+                      <span>{t("delegate.locateMessage")}</span>
                     </button>
                   )}
                 </div>
@@ -329,7 +330,7 @@ export function DelegateCard({
                   {expandedState.ref?.source && (
                     <span>
                       ·{" "}
-                      {ts("delegate.evidenceSource", {
+                      {t("delegate.evidenceSource", {
                         source: expandedState.ref.source,
                       })}
                     </span>
@@ -337,7 +338,7 @@ export function DelegateCard({
                   {expandedState.ref && (
                     <span>
                       ·{" "}
-                      {ts("delegate.evidenceChars", {
+                      {t("delegate.evidenceChars", {
                         chars: expandedState.ref.totalChars,
                       })}
                     </span>
@@ -351,7 +352,7 @@ export function DelegateCard({
                       onClick={() => onPreviewArtifact(previewableArtifacts[0])}
                     >
                       <Play className="h-2.5 w-2.5" />
-                      {ts("delegate.openPreview")}
+                      {t("delegate.openPreview")}
                     </Button>
                   )}
                   <Button
@@ -364,7 +365,7 @@ export function DelegateCard({
                     ) : (
                       <Copy className="h-2.5 w-2.5" />
                     )}
-                    {ts("delegate.copyRefId")}
+                    {t("delegate.copyRefId")}
                   </Button>
                 </div>
               </div>
@@ -372,14 +373,14 @@ export function DelegateCard({
               {expandedState.loading ? (
                 <div className="flex items-center gap-2 py-3 text-ink-muted">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>{ts("delegate.loadingEvidence")}</span>
+                  <span>{t("delegate.loadingEvidence")}</span>
                 </div>
               ) : expandedState.error ? (
                 <div
                   role="alert"
                   className="mt-2 rounded-lg border border-accent-rose/30 bg-[var(--accent-rose-soft)] px-2.5 py-1.5 text-accent-rose"
                 >
-                  {ts("delegate.evidenceError", { error: expandedState.error })}
+                  {t("delegate.evidenceError", { error: expandedState.error })}
                 </div>
               ) : expandedState.ref ? (
                 <pre className="mt-2 max-h-[220px] overflow-auto rounded-lg bg-surface p-2 font-mono text-[11px] leading-relaxed text-ink-secondary whitespace-pre-wrap break-words">

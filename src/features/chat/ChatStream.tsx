@@ -22,7 +22,6 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { useStage6I18n } from "@/core/i18n/stage6Keys";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
@@ -116,7 +115,6 @@ export function ChatStream({
   onQuickPrompt,
 }: ChatStreamProps) {
   const { t } = useI18n();
-  const { ts } = useStage6I18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -708,7 +706,7 @@ export function ChatStream({
                   )}
                   <GitBranch className="h-3.5 w-3.5 text-accent-cool" />
                   <span>
-                    {ts("delegate.liveDelegations", {
+                    {t("delegate.liveDelegations", {
                       count: visibleTraceDelegates.length,
                     })}
                   </span>
