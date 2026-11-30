@@ -57,6 +57,8 @@ pub fn run() {
             bridge::connect_ssh_profile,
             bridge::disconnect_ssh_profile,
             bridge::execute_ssh_command,
+            bridge::get_run_trace,
+            bridge::report_client_log,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -5,9 +5,10 @@ use tauri::{AppHandle, Emitter, State};
 use app::AppContext;
 use kernel::{
     AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult, BrowserSpaceState,
-    Conversation, ConversationTreeView, EnhancePromptResponse, EventSink, GlobalConfig,
-    HarnessEvent, ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, ScenarioPreset,
-    SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
+    ClientLogEntry, Conversation, ConversationTreeView, EnhancePromptResponse, EventSink,
+    GlobalConfig, HarnessEvent, ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse,
+    RunTraceEvent, ScenarioPreset, SendMessageRequest, SshExecRequest, SshExecResult, SshProfile,
+    TokenBudget,
 };
 
 fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
@@ -294,4 +295,22 @@ pub async fn execute_ssh_command(
 ) -> AppResult<SshExecResult> {
     let sink = make_tauri_event_sink(app);
     state.execute_ssh_command(req, sink.as_ref()).await
+}
+
+#[tauri::command]
+pub fn get_run_trace(
+    state: State<'_, AppContext>,
+    run_id: Option<String>,
+    conversation_id: Option<String>,
+    limit: Option<u32>,
+) -> AppResult<Vec<RunTraceEvent>> {
+    state.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)
+}
+
+#[tauri::command]
+pub fn report_client_log(
+    state: State<'_, AppContext>,
+    entry: ClientLogEntry,
+) -> AppResult<bool> {
+    state.report_client_log(&entry)
 }

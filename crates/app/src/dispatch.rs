@@ -7,11 +7,11 @@ use core::{
     assess_browser_actions, assess_ssh_command, enhance_prompt_via_gateway, ApprovalGate,
 };
 use kernel::{
-    default_models, AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
-    BrowserSpaceState, BrowserSpaceStatus, Command, Conversation, ConversationTreeView,
+    AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult, BrowserSpaceState,
+    BrowserSpaceStatus, ClientLogEntry, Command, Conversation, ConversationTreeView,
     EnhancePromptResponse, EventSink, GlobalConfig, HarnessEvent, HitlApprovalResolvedPayload,
-    ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, ScenarioPreset,
-    SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
+    ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, RunTraceEvent,
+    ScenarioPreset, SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
     DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
@@ -37,7 +37,7 @@ impl AppContext {
     }
 
     pub fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
-        Ok(default_models())
+        Ok(net::default_models())
     }
 
     pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {
@@ -349,6 +349,53 @@ impl AppContext {
             .await
     }
 
+    pub fn get_run_trace(
+        &self,
+        run_id: Option<&str>,
+        conversation_id: Option<&str>,
+        limit: Option<u32>,
+    ) -> AppResult<Vec<RunTraceEvent>> {
+        let cap = limit.unwrap_or(200).clamp(1, 2000) as usize;
+        self.store.list_run_trace(run_id, conversation_id, cap)
+    }
+
+    pub fn report_client_log(&self, entry: &ClientLogEntry) -> AppResult<bool> {
+        let level = entry.level.to_ascii_lowercase();
+        let run_id = entry.run_id.as_deref().unwrap_or("");
+        let error_code = entry.error_code.as_deref().unwrap_or("");
+        let detail = entry.detail.as_deref().unwrap_or("");
+        match level.as_str() {
+            "error" => tracing::error!(
+                module = %entry.module,
+                event = %entry.event,
+                run_id = %run_id,
+                error_code = %error_code,
+                detail = %detail,
+                "{}",
+                entry.message
+            ),
+            "warn" | "warning" => tracing::warn!(
+                module = %entry.module,
+                event = %entry.event,
+                run_id = %run_id,
+                error_code = %error_code,
+                detail = %detail,
+                "{}",
+                entry.message
+            ),
+            _ => tracing::info!(
+                module = %entry.module,
+                event = %entry.event,
+                run_id = %run_id,
+                error_code = %error_code,
+                detail = %detail,
+                "{}",
+                entry.message
+            ),
+        }
+        Ok(true)
+    }
+
     /// Unified command dispatch entrypoint shared by `desktop` and `server` shells.
     pub async fn dispatch(
         &self,
@@ -488,6 +535,18 @@ impl AppContext {
             }
             Command::ExecuteSshCommand { req } => {
                 serde_json::to_value(self.execute_ssh_command(req, sink.as_ref()).await?)?
+            }
+            Command::GetRunTrace {
+                run_id,
+                conversation_id,
+                limit,
+            } => serde_json::to_value(self.get_run_trace(
+                run_id.as_deref(),
+                conversation_id.as_deref(),
+                limit,
+            )?)?,
+            Command::ReportClientLog { entry } => {
+                serde_json::to_value(self.report_client_log(&entry)?)?
             }
         };
         Ok(val)
@@ -651,6 +710,39 @@ mod tests {
             .await
             .expect("delete_conversation");
         assert_eq!(deleted_conv, serde_json::Value::Bool(true));
+
+        // 5. Diagnostics & client log reporting
+        let trace = ctx
+            .dispatch(
+                Command::GetRunTrace {
+                    run_id: None,
+                    conversation_id: None,
+                    limit: Some(50),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("get_run_trace");
+        assert_eq!(trace.as_array().map(Vec::len), Some(0));
+
+        let logged = ctx
+            .dispatch(
+                Command::ReportClientLog {
+                    entry: kernel::ClientLogEntry {
+                        level: "info".to_string(),
+                        module: "UI-APP".to_string(),
+                        event: "test_log".to_string(),
+                        message: "client log wired".to_string(),
+                        run_id: None,
+                        error_code: None,
+                        detail: None,
+                    },
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("report_client_log");
+        assert_eq!(logged, serde_json::Value::Bool(true));
         });
     }
 }

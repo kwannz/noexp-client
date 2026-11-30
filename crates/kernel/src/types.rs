@@ -108,6 +108,8 @@ pub struct ModelSpec {
     pub context_window: u32,
     pub input_price_per_1k: f64,
     pub output_price_per_1k: f64,
+    #[serde(default)]
+    pub is_estimated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -126,7 +128,15 @@ pub struct ScenarioPreset {
 #[serde(rename_all = "camelCase")]
 pub struct GlobalConfig {
     pub gateway_base_url: String,
+    #[serde(default)]
     pub api_key: String,
+    #[serde(default)]
+    pub has_api_key: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub api_key_hint: Option<String>,
+    #[serde(default)]
+    pub keychain_degraded: bool,
     pub global_user_rules: String,
     pub balance_usd: f64,
     pub default_model: String,
@@ -138,6 +148,9 @@ impl Default for GlobalConfig {
         Self {
             gateway_base_url: DEFAULT_GATEWAY_URL.to_string(),
             api_key: String::new(),
+            has_api_key: false,
+            api_key_hint: None,
+            keychain_degraded: false,
             global_user_rules: String::new(),
             balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(),
@@ -429,129 +442,4 @@ pub struct SshExecResult {
     pub offloaded_ref_id: Option<String>,
     #[ts(type = "number")]
     pub duration_ms: u64,
-}
-
-pub fn default_models() -> Vec<ModelSpec> {
-    vec![
-        ModelSpec {
-            id: "claude-sonnet-4".to_string(),
-            name: "Claude Sonnet 4".to_string(),
-            provider: "claude".to_string(),
-            tags: vec![
-                "Reasoning".to_string(),
-                "Vision".to_string(),
-                "Tools".to_string(),
-                "Code".to_string(),
-            ],
-            billing_multiplier: 1.0,
-            context_window: 200_000,
-            input_price_per_1k: 0.003,
-            output_price_per_1k: 0.015,
-        },
-        ModelSpec {
-            id: "gpt-4.1".to_string(),
-            name: "GPT-4.1".to_string(),
-            provider: "openai".to_string(),
-            tags: vec![
-                "Vision".to_string(),
-                "Tools".to_string(),
-                "Fast".to_string(),
-            ],
-            billing_multiplier: 1.0,
-            context_window: 128_000,
-            input_price_per_1k: 0.002,
-            output_price_per_1k: 0.008,
-        },
-        ModelSpec {
-            id: "o3-mini".to_string(),
-            name: "o3-mini".to_string(),
-            provider: "openai".to_string(),
-            tags: vec!["Reasoning".to_string(), "Fast".to_string()],
-            billing_multiplier: 0.6,
-            context_window: 200_000,
-            input_price_per_1k: 0.0011,
-            output_price_per_1k: 0.0044,
-        },
-        ModelSpec {
-            id: "deepseek-r1".to_string(),
-            name: "DeepSeek R1".to_string(),
-            provider: "openai".to_string(),
-            tags: vec!["Reasoning".to_string(), "Code".to_string()],
-            billing_multiplier: 0.3,
-            context_window: 128_000,
-            input_price_per_1k: 0.00055,
-            output_price_per_1k: 0.00219,
-        },
-        ModelSpec {
-            id: "gemini-2.5-pro".to_string(),
-            name: "Gemini 2.5 Pro".to_string(),
-            provider: "openai".to_string(),
-            tags: vec![
-                "Reasoning".to_string(),
-                "Vision".to_string(),
-                "Tools".to_string(),
-            ],
-            billing_multiplier: 1.2,
-            context_window: 1_000_000,
-            input_price_per_1k: 0.00125,
-            output_price_per_1k: 0.01,
-        },
-    ]
-}
-
-pub fn find_model(model_id: &str) -> Option<ModelSpec> {
-    default_models().into_iter().find(|m| m.id == model_id)
-}
-
-pub fn default_presets() -> Vec<ScenarioPreset> {
-    vec![
-        ScenarioPreset {
-            id: "code-review".to_string(),
-            title: "Code Review".to_string(),
-            subtitle: "Audit diffs for correctness, safety & performance".to_string(),
-            icon: "code".to_string(),
-            system_prompt: "You are a principal software engineer performing a rigorous code review. \
-Prioritize correctness bugs, race conditions, security flaws, and maintainability issues. \
-Cite concrete lines and provide minimal, idiomatic fixes."
-                .to_string(),
-            enabled_tools: vec![],
-            default_model: "claude-sonnet-4".to_string(),
-        },
-        ScenarioPreset {
-            id: "academic-translation".to_string(),
-            title: "Academic Translation".to_string(),
-            subtitle: "Faithful bilingual scholarly prose & terminology".to_string(),
-            icon: "languages".to_string(),
-            system_prompt: "You are an expert academic translator. Preserve technical terminology, \
-logical precision, and scholarly register across Chinese and English. Highlight any ambiguous \
-domain terms concisely after the translation."
-                .to_string(),
-            enabled_tools: vec![],
-            default_model: "gpt-4.1".to_string(),
-        },
-        ScenarioPreset {
-            id: "architecture-design".to_string(),
-            title: "Architecture Design".to_string(),
-            subtitle: "System boundaries, trade-offs & failure modes".to_string(),
-            icon: "layers".to_string(),
-            system_prompt: "You are a staff systems architect. Design minimal, high-cohesion architectures. \
-State explicit trade-offs, data contracts, concurrency invariants, and failure recovery paths. \
-Avoid speculative over-abstraction."
-                .to_string(),
-            enabled_tools: vec![],
-            default_model: "o3-mini".to_string(),
-        },
-        ScenarioPreset {
-            id: "browser-research".to_string(),
-            title: "Browser Research".to_string(),
-            subtitle: "Live web inspection with ego lite Spaces & HITL guardrails".to_string(),
-            icon: "globe".to_string(),
-            system_prompt: "You are a web research agent operating isolated ego lite browser Spaces. \
-Batch navigation, wait, and semantic snapshot steps into concise compound actions, cite verified URLs, \
-and pause for human approval before any payment, account mutation, submission, or CAPTCHA."
-                .to_string(),
-            enabled_tools: vec!["ego_lite_browser".to_string()],
-            default_model: "claude-sonnet-4".to_string(),
-        },
-    ]
 }

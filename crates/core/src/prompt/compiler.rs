@@ -412,7 +412,8 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use kernel::{default_presets, MessageRole};
+    use kernel::MessageRole;
+    use store::default_presets;
 
     fn make_node(
         id: &str,

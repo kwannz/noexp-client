@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kernel::{
-    ApprovalRequest, Attachment, BrowserAction, BrowserExecRequest, BrowserExecResult,
-    BrowserSpaceState, BrowserSpaceStatus, Command, Conversation, ConversationTreeView,
-    EnhancePromptResponse, GlobalConfig, HarnessDeltaPayload, HarnessDonePayload,
-    HarnessErrorPayload, HarnessEvent, HarnessPhase, HarnessPhasePayload,
-    HitlApprovalResolvedPayload, MessageNode, MessageRole, ModelSpec, OffloadedRef, RagDoc,
-    RetryMessageRequest, RiskCategory, RunStartedResponse, ScenarioPreset, SendMessageRequest,
-    SshExecRequest, SshExecResult, SshProfile, SshStatus, TokenBudget, TokenUsage,
+    AppErrorPayload, ApprovalRequest, Attachment, BrowserAction, BrowserExecRequest,
+    BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry, Command,
+    Conversation, ConversationTreeView, EnhancePromptResponse, ErrorClass, GlobalConfig,
+    HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhase,
+    HarnessPhasePayload, HitlApprovalResolvedPayload, MessageNode, MessageRole, ModelSpec,
+    OffloadedRef, RagDoc, RetryMessageRequest, RiskCategory, RunStartedResponse, RunTraceEvent,
+    ScenarioPreset, SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, SshStatus,
+    TokenBudget, TokenUsage,
 };
 use ts_rs::TS;
 
@@ -51,6 +52,10 @@ fn export_all_to_dir(dir: &Path) {
     HitlApprovalResolvedPayload::export_all_to(dir).expect("export HitlApprovalResolvedPayload");
     HarnessEvent::export_all_to(dir).expect("export HarnessEvent");
     Command::export_all_to(dir).expect("export Command");
+    ErrorClass::export_all_to(dir).expect("export ErrorClass");
+    AppErrorPayload::export_all_to(dir).expect("export AppErrorPayload");
+    RunTraceEvent::export_all_to(dir).expect("export RunTraceEvent");
+    ClientLogEntry::export_all_to(dir).expect("export ClientLogEntry");
 }
 
 fn read_ts_files(dir: &Path) -> BTreeMap<String, String> {

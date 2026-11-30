@@ -29,6 +29,7 @@ pub(super) fn setup_runner_with_gateway(
         balance_usd,
         default_model: "gpt-4.1".to_string(),
         max_self_heal_retries: max_retries,
+        ..GlobalConfig::default()
     };
     sqlite.save_config(&config).expect("save config");
     let store: Arc<dyn Store> = sqlite.clone();

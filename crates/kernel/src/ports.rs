@@ -6,9 +6,8 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult};
-use crate::events::{
-    ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
-};
+use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
+use crate::trace::RunTraceEvent;
 use crate::types::{
     Attachment, BrowserAction, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus,
     Conversation, ConversationTreeView, GlobalConfig, MessageNode, MessageRole, ModelSpec,
@@ -24,12 +23,7 @@ pub trait Store: Send + Sync {
     fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>>;
     fn get_preset(&self, preset_id: &str) -> AppResult<Option<ScenarioPreset>>;
 
-    fn create_conversation(
-        &self,
-        title: Option<String>,
-        active_model: Option<String>,
-        preset_id: Option<String>,
-    ) -> AppResult<Conversation>;
+    fn create_conversation(&self, title: Option<String>, active_model: Option<String>, preset_id: Option<String>) -> AppResult<Conversation>;
     fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
     fn update_conversation_meta(
@@ -41,21 +35,9 @@ pub trait Store: Send + Sync {
         rolling_summary: Option<Option<&str>>,
     ) -> AppResult<Conversation>;
     fn rename_conversation(&self, conversation_id: &str, title: &str) -> AppResult<Conversation>;
-    fn update_conversation_model(
-        &self,
-        conversation_id: &str,
-        model: &str,
-    ) -> AppResult<Conversation>;
-    fn update_conversation_preset(
-        &self,
-        conversation_id: &str,
-        preset_id: Option<&str>,
-    ) -> AppResult<Conversation>;
-    fn update_conversation_rolling_summary(
-        &self,
-        conversation_id: &str,
-        summary: Option<&str>,
-    ) -> AppResult<Conversation>;
+    fn update_conversation_model(&self, conversation_id: &str, model: &str) -> AppResult<Conversation>;
+    fn update_conversation_preset(&self, conversation_id: &str, preset_id: Option<&str>) -> AppResult<Conversation>;
+    fn update_conversation_rolling_summary(&self, conversation_id: &str, summary: Option<&str>) -> AppResult<Conversation>;
     fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool>;
 
     fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode>;
@@ -66,27 +48,12 @@ pub trait Store: Send + Sync {
         reasoning: Option<&str>,
         token_usage: Option<&TokenUsage>,
     ) -> AppResult<MessageNode>;
-    fn update_message_reasoning_duration(
-        &self,
-        message_id: &str,
-        duration_ms: Option<u64>,
-    ) -> AppResult<MessageNode>;
+    fn update_message_reasoning_duration(&self, message_id: &str, duration_ms: Option<u64>) -> AppResult<MessageNode>;
     fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode>;
     fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
-    fn set_active_child(
-        &self,
-        conversation_id: &str,
-        parent_id: &str,
-        child_id: &str,
-    ) -> AppResult<()>;
-    fn set_message_muted(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        muted: bool,
-    ) -> AppResult<MessageNode>;
+    fn set_active_child(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<()>;
+    fn set_message_muted(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<MessageNode>;
 
-    // Message tree operations
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     #[allow(clippy::too_many_arguments)]
@@ -101,27 +68,12 @@ pub trait Store: Send + Sync {
         attachments: Vec<Attachment>,
         token_usage: Option<TokenUsage>,
     ) -> AppResult<MessageNode>;
-    fn switch_branch(
-        &self,
-        conversation_id: &str,
-        parent_id: &str,
-        child_id: &str,
-    ) -> AppResult<ConversationTreeView>;
-    fn fork_conversation(
-        &self,
-        conversation_id: &str,
-        from_message_id: &str,
-    ) -> AppResult<Conversation>;
-    fn set_message_muted_and_budget(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        muted: bool,
-    ) -> AppResult<TokenBudget>;
+    fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView>;
+    fn fork_conversation(&self, conversation_id: &str, from_message_id: &str) -> AppResult<Conversation>;
+    fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
     fn compact_conversation(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
 
-    // Offloaded refs & SSH profiles
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef>;
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef>;
     fn count_offloaded_refs(&self) -> AppResult<usize>;
@@ -137,6 +89,11 @@ pub trait Store: Send + Sync {
         last_error: Option<&str>,
     ) -> AppResult<SshProfile>;
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool>;
+
+    fn append_run_trace(&self, _event: &RunTraceEvent) -> AppResult<()> { Ok(()) }
+    fn list_run_trace(&self, _run_id: Option<&str>, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<RunTraceEvent>> {
+        Ok(Vec::new())
+    }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).
@@ -150,14 +107,8 @@ pub trait ModelClient: Send + Sync {
     ) -> Result<StreamAttemptOutput, StreamAttemptError>;
 
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>>;
-
-    async fn enhance_prompt(
-        &self,
-        config: &GlobalConfig,
-        raw_prompt: &str,
-        preset: Option<&ScenarioPreset>,
-    ) -> AppResult<Option<String>>;
-
+    async fn enhance_prompt(&self, config: &GlobalConfig, raw_prompt: &str, preset: Option<&ScenarioPreset>) -> AppResult<Option<String>>;
+    fn find_model(&self, _model_id: &str) -> Option<ModelSpec> { None }
     fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec;
 }
 
@@ -188,46 +139,24 @@ pub trait MemoryStore: Send + Sync {
 /// 5. Browser automation driver port (`crates/drivers`).
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {
-    async fn allocate_space(
-        &self,
-        conversation_id: Option<String>,
-    ) -> Result<BrowserSpaceState, AppError>;
-
+    async fn allocate_space(&self, conversation_id: Option<String>) -> Result<BrowserSpaceState, AppError>;
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
-
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
-
     async fn execute_compound_actions(
         &self,
         space_id: &str,
         actions: &[BrowserAction],
         task_done_cleanup: bool,
     ) -> Result<BrowserExecResult, AppError>;
-
-    async fn set_space_status(
-        &self,
-        _space_id: &str,
-        _status: BrowserSpaceStatus,
-    ) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    async fn health_check(&self) -> Result<String, AppError> {
-        Ok("browser driver ready".to_string())
-    }
+    async fn set_space_status(&self, _space_id: &str, _status: BrowserSpaceStatus) -> Result<(), AppError> { Ok(()) }
+    async fn health_check(&self) -> Result<String, AppError> { Ok("browser driver ready".to_string()) }
 }
 
 /// 6. OpenSSH command driver port (`crates/drivers`).
 #[async_trait]
 pub trait SshDriver: Send + Sync {
     async fn test_connection(&self, profile: &SshProfile) -> AppResult<()>;
-
-    async fn run_command(
-        &self,
-        profile: &SshProfile,
-        command: &str,
-        timeout: Duration,
-    ) -> AppResult<SshRawOutput>;
+    async fn run_command(&self, profile: &SshProfile, command: &str, timeout: Duration) -> AppResult<SshRawOutput>;
 }
 
 /// 7. MCP plugin host port (`crates/drivers`, activated in Stage 7).

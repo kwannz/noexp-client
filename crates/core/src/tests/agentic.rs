@@ -354,6 +354,7 @@ async fn live_gateway_e2e_from_env() {
         balance_usd: initial_balance,
         default_model: "gpt-6-luna".to_string(),
         max_self_heal_retries: 2,
+        ..GlobalConfig::default()
     };
     let saved_cfg = store.save_config(&config).expect("save_config");
     assert_eq!(saved_cfg.gateway_base_url, live.gateway_base_url.trim());

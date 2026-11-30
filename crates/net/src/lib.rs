@@ -4,7 +4,7 @@ pub mod protocol;
 pub mod sse;
 pub mod think_tags;
 
-pub use catalog::{sync_gateway_models, synthesize_model_spec};
+pub use catalog::{default_models, find_model, sync_gateway_models, synthesize_model_spec};
 pub use protocol::{
     extract_json_error_message, is_claude_provider, is_stream_options_rejection,
     normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,

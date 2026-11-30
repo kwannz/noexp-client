@@ -536,7 +536,8 @@ fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
 
 
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
-use kernel::{calculate_token_budget, default_models, estimate_tokens, BrowserAction, RiskCategory};
+use kernel::{calculate_token_budget, estimate_tokens, BrowserAction, RiskCategory};
+    use net::default_models;
 
 #[test]
 fn token_estimator_and_shared_dto_serialization() {
@@ -562,7 +563,8 @@ fn token_estimator_and_shared_dto_serialization() {
 
     let err_json = serde_json::to_string(&kernel::AppError::NotFound("conv-1".to_string()))
         .expect("serialize AppError");
-    assert!(err_json.contains("\"code\":\"not_found\""));
+    assert!(err_json.contains("\"code\":\"STO-404\""));
+    assert!(err_json.contains("\"class\":\"user_fixable\""));
 
     let ssh_risk_json =
         serde_json::to_string(&RiskCategory::HighRiskSsh).expect("serialize high_risk_ssh");
@@ -570,7 +572,7 @@ fn token_estimator_and_shared_dto_serialization() {
 
     let loop_err_json = serde_json::to_string(&kernel::AppError::LoopBroken("stuck".to_string()))
         .expect("serialize loop_broken");
-    assert!(loop_err_json.contains("\"code\":\"loop_broken\""));
+    assert!(loop_err_json.contains("\"code\":\"RUN-508\""));
 }
 
 #[test]

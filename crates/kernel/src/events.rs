@@ -3,6 +3,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::error::{AppError, AppResult};
+use crate::trace::ClientLogEntry;
 use crate::types::{
     ApprovalRequest, BrowserExecRequest, BrowserSpaceState, GlobalConfig, HarnessPhase,
     RetryMessageRequest, SendMessageRequest, SshExecRequest, SshProfile, TokenBudget, TokenUsage,
@@ -108,18 +109,16 @@ impl HarnessEvent {
     }
 
     pub fn payload_json(&self) -> AppResult<Value> {
-        let value = match self {
+        Ok(match self {
             Self::Phase(p) => serde_json::to_value(p)?,
-            Self::Reasoning(p) => serde_json::to_value(p)?,
-            Self::Delta(p) => serde_json::to_value(p)?,
+            Self::Reasoning(p) | Self::Delta(p) => serde_json::to_value(p)?,
             Self::Done(p) => serde_json::to_value(p)?,
             Self::Error(p) => serde_json::to_value(p)?,
             Self::ApprovalRequired(p) => serde_json::to_value(p)?,
             Self::ApprovalResolved(p) => serde_json::to_value(p)?,
             Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
             Self::SshStatusUpdated(p) => serde_json::to_value(p)?,
-        };
-        Ok(value)
+        })
     }
 }
 
@@ -128,10 +127,7 @@ pub trait EventSink: Send + Sync {
     fn emit(&self, event: HarnessEvent);
 }
 
-impl<F> EventSink for F
-where
-    F: Fn(HarnessEvent) + Send + Sync,
-{
+impl<F: Fn(HarnessEvent) + Send + Sync> EventSink for F {
     fn emit(&self, event: HarnessEvent) {
         (self)(event);
     }
@@ -207,126 +203,60 @@ pub struct ModelStreamRequest<'a> {
 #[serde(tag = "cmd", content = "args", rename_all = "snake_case")]
 pub enum Command {
     GetConfig,
-    SaveConfig {
-        config: GlobalConfig,
-    },
+    SaveConfig { config: GlobalConfig },
     ListModels,
     SyncGatewayModels,
     ListPresets,
-    ListConversations {
-        query: Option<String>,
-    },
+    ListConversations { query: Option<String> },
     #[serde(rename_all = "camelCase")]
-    CreateConversation {
-        title: Option<String>,
-        active_model: Option<String>,
-        preset_id: Option<String>,
-    },
+    CreateConversation { title: Option<String>, active_model: Option<String>, preset_id: Option<String> },
     #[serde(rename_all = "camelCase")]
-    RenameConversation {
-        conversation_id: String,
-        title: String,
-    },
+    RenameConversation { conversation_id: String, title: String },
     #[serde(rename_all = "camelCase")]
-    UpdateConversationModel {
-        conversation_id: String,
-        model: String,
-    },
+    UpdateConversationModel { conversation_id: String, model: String },
     #[serde(rename_all = "camelCase")]
-    UpdateConversationPreset {
-        conversation_id: String,
-        preset_id: Option<String>,
-    },
+    UpdateConversationPreset { conversation_id: String, preset_id: Option<String> },
     #[serde(rename_all = "camelCase")]
-    CompactConversation {
-        conversation_id: String,
-    },
+    CompactConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")]
-    DeleteConversation {
-        conversation_id: String,
-    },
+    DeleteConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")]
-    GetConversationTree {
-        conversation_id: String,
-    },
+    GetConversationTree { conversation_id: String },
     #[serde(rename_all = "camelCase")]
-    SwitchBranch {
-        conversation_id: String,
-        parent_id: String,
-        child_id: String,
-    },
+    SwitchBranch { conversation_id: String, parent_id: String, child_id: String },
     #[serde(rename_all = "camelCase")]
-    ForkConversation {
-        conversation_id: String,
-        from_message_id: String,
-    },
+    ForkConversation { conversation_id: String, from_message_id: String },
     #[serde(rename_all = "camelCase")]
-    SetMessageMuted {
-        conversation_id: String,
-        message_id: String,
-        muted: bool,
-    },
+    SetMessageMuted { conversation_id: String, message_id: String, muted: bool },
     #[serde(rename_all = "camelCase")]
-    GetTokenBudget {
-        conversation_id: String,
-    },
+    GetTokenBudget { conversation_id: String },
     #[serde(rename_all = "camelCase")]
-    FetchOffloadedRef {
-        ref_id: String,
-    },
+    FetchOffloadedRef { ref_id: String },
     #[serde(rename_all = "camelCase")]
-    EnhancePrompt {
-        raw_prompt: String,
-        preset_id: Option<String>,
-        model_id: Option<String>,
-    },
-    SendMessage {
-        req: SendMessageRequest,
-    },
-    RetryMessageWithModel {
-        req: RetryMessageRequest,
-    },
+    EnhancePrompt { raw_prompt: String, preset_id: Option<String>, model_id: Option<String> },
+    SendMessage { req: SendMessageRequest },
+    RetryMessageWithModel { req: RetryMessageRequest },
     #[serde(rename_all = "camelCase")]
-    CancelRun {
-        run_id: String,
-    },
+    CancelRun { run_id: String },
     ListBrowserSpaces,
     #[serde(rename_all = "camelCase")]
-    AllocateBrowserSpace {
-        conversation_id: Option<String>,
-    },
+    AllocateBrowserSpace { conversation_id: Option<String> },
     #[serde(rename_all = "camelCase")]
-    ReleaseBrowserSpace {
-        space_id: String,
-    },
-    ExecuteBrowserScript {
-        req: BrowserExecRequest,
-    },
+    ReleaseBrowserSpace { space_id: String },
+    ExecuteBrowserScript { req: BrowserExecRequest },
     #[serde(rename_all = "camelCase")]
-    ResolveApproval {
-        request_id: String,
-        approved: bool,
-        note: Option<String>,
-    },
+    ResolveApproval { request_id: String, approved: bool, note: Option<String> },
     ListPendingApprovals,
     ListSshProfiles,
-    SaveSshProfile {
-        profile: SshProfile,
-    },
+    SaveSshProfile { profile: SshProfile },
     #[serde(rename_all = "camelCase")]
-    DeleteSshProfile {
-        profile_id: String,
-    },
+    DeleteSshProfile { profile_id: String },
     #[serde(rename_all = "camelCase")]
-    ConnectSshProfile {
-        profile_id: String,
-        read_only_mode: Option<bool>,
-    },
+    ConnectSshProfile { profile_id: String, read_only_mode: Option<bool> },
     #[serde(rename_all = "camelCase")]
-    DisconnectSshProfile {
-        profile_id: String,
-    },
-    ExecuteSshCommand {
-        req: SshExecRequest,
-    },
+    DisconnectSshProfile { profile_id: String },
+    ExecuteSshCommand { req: SshExecRequest },
+    #[serde(rename_all = "camelCase")]
+    GetRunTrace { run_id: Option<String>, conversation_id: Option<String>, limit: Option<u32> },
+    ReportClientLog { entry: ClientLogEntry },
 }

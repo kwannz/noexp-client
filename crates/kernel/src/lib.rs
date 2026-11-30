@@ -1,10 +1,12 @@
 pub mod error;
 pub mod events;
 pub mod ports;
+pub mod secret;
 pub mod text;
+pub mod trace;
 pub mod types;
 
-pub use error::{AppError, AppResult};
+pub use error::{AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
     Command, EventSink, GatewayReportedUsage, HarnessDeltaPayload, HarnessDonePayload,
     HarnessErrorPayload, HarnessEvent, HarnessPhasePayload, HitlApprovalResolvedPayload,
@@ -17,9 +19,11 @@ pub use ports::{
     BrowserDriver, Embedder, HealthProbe, LogSink, MemoryEntry, MemoryStore, ModelClient,
     PluginHost, SshDriver, Store,
 };
+pub use secret::Secret;
 pub use text::{
     calculate_token_budget, calculate_token_budget_with_extras, estimate_message_tokens,
-    estimate_tokens, is_claude_provider, offload_large_output, should_use_native_claude_api,
-    DEFAULT_OFFLOAD_INLINE_CHARS,
+    estimate_tokens, is_claude_provider, known_model_context_window, offload_large_output,
+    should_use_native_claude_api, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
+pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;

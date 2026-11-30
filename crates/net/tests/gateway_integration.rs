@@ -124,6 +124,7 @@ fn test_config(base_url: String, api_key: &str) -> GlobalConfig {
         balance_usd: 0.0,
         default_model: "gpt-6-luna".to_string(),
         max_self_heal_retries: 0,
+        ..GlobalConfig::default()
     }
 }
 

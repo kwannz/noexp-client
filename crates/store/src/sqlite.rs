@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::DbResultExt;
-use kernel::{AppError, AppResult};
-use kernel::{default_presets, GlobalConfig, ScenarioPreset};
+use kernel::{AppError, AppResult, GlobalConfig, ScenarioPreset};
+use crate::presets::default_presets;
 
 #[derive(Clone)]
 pub struct SqliteStore {
@@ -214,9 +214,16 @@ impl SqliteStore {
              FROM global_config WHERE id = 1",
             [],
             |row| {
+                let api_key: String = row.get(1)?;
+                let secret = kernel::Secret::new(api_key.clone());
+                let has_api_key = !secret.is_empty();
+                let api_key_hint = secret.masked_hint();
                 Ok(GlobalConfig {
                     gateway_base_url: row.get(0)?,
-                    api_key: row.get(1)?,
+                    api_key,
+                    has_api_key,
+                    api_key_hint,
+                    keychain_degraded: false,
                     global_user_rules: row.get(2)?,
                     balance_usd: row.get(3)?,
                     default_model: row.get(4)?,

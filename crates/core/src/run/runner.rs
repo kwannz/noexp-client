@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    find_model, should_use_native_claude_api, AppError, AppResult, BrowserDriver, EventSink,
+    should_use_native_claude_api, AppError, AppResult, BrowserDriver, EventSink,
     GatewayReportedUsage, HarnessDonePayload, HarnessEvent, HarnessPhase, MessageRole,
     ModelClient, ModelSpec, RetryMessageRequest, RunStartedResponse, SendMessageRequest,
     SshStatus, Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
@@ -421,7 +421,9 @@ impl HarnessRunner {
         let conversation = self.store.get_conversation(&prepared.conversation_id)?;
         let history_nodes =
             slice_history_before_assistant(&tree_view.active_path, &prepared.assistant_message_id);
-        let model_spec = find_model(&prepared.model_id)
+        let model_spec = self
+            .model_client
+            .find_model(&prepared.model_id)
             .unwrap_or_else(|| self.model_client.synthesize_model_spec(&prepared.model_id));
         let context_window = if model_spec.context_window > 0 {
             model_spec.context_window

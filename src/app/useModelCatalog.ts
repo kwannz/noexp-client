@@ -209,6 +209,9 @@ export function useModelCatalog({
       const cfgToTest: GlobalConfig = {
         gatewayBaseUrl: override.gatewayBaseUrl,
         apiKey: override.apiKey,
+        hasApiKey: Boolean(override.apiKey.trim()) || (config?.hasApiKey ?? false),
+        apiKeyHint: config?.apiKeyHint ?? null,
+        keychainDegraded: config?.keychainDegraded ?? false,
         globalUserRules: config?.globalUserRules ?? "",
         balanceUsd: config?.balanceUsd ?? 0,
         defaultModel: config?.defaultModel ?? selectedModelIdRef.current,

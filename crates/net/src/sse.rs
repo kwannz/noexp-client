@@ -567,6 +567,10 @@ impl ModelClient for HttpModelClient {
         Ok(request_gateway_enhancement(&self.client, config, raw_prompt, preset).await)
     }
 
+    fn find_model(&self, model_id: &str) -> Option<ModelSpec> {
+        crate::catalog::find_model(model_id)
+    }
+
     fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec {
         crate::catalog::synthesize_model_spec(model_id, None, None, None)
     }

@@ -287,9 +287,13 @@ fn app_error_response(err: AppError) -> Response {
         AppError::ApprovalRejected(_) => StatusCode::FORBIDDEN,
         AppError::Cancelled(_) => StatusCode::CONFLICT,
         AppError::Gateway(_) | AppError::Browser(_) | AppError::Ssh(_) => StatusCode::BAD_GATEWAY,
-        AppError::Storage(_) | AppError::LoopBroken(_) | AppError::Internal(_) => {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
+        AppError::Coded { class: kernel::ErrorClass::UserFixable, .. } => StatusCode::BAD_REQUEST,
+        AppError::Coded { class: kernel::ErrorClass::Transient, .. } => StatusCode::BAD_GATEWAY,
+        AppError::Storage(_)
+        | AppError::LoopBroken(_)
+        | AppError::Internal(_)
+        | AppError::Coded { class: kernel::ErrorClass::Bug, .. }
+        | AppError::Bug { .. } => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(err)).into_response()
 }

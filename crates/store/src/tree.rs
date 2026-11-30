@@ -5,10 +5,9 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult};
 use kernel::{
-    calculate_token_budget_with_extras, 
-    find_model, Attachment, Conversation, ConversationTreeView, MessageNode, MessageRole,
-    TokenBudget, TokenUsage, DEFAULT_CONTEXT_WINDOW, DEFAULT_SYSTEM_PROTOCOL,
-
+    calculate_token_budget_with_extras, known_model_context_window, Attachment, Conversation,
+    ConversationTreeView, MessageNode, MessageRole, TokenBudget, TokenUsage,
+    DEFAULT_SYSTEM_PROTOCOL,
 };
 use crate::sqlite::SqliteStore;
 
@@ -259,9 +258,7 @@ impl TreeEngine {
             Some(pid) => self.store.get_preset(pid)?.map(|p| p.system_prompt),
             None => None,
         };
-        let context_window = find_model(&conversation.active_model)
-            .map(|m| m.context_window)
-            .unwrap_or(DEFAULT_CONTEXT_WINDOW);
+        let context_window = known_model_context_window(&conversation.active_model);
         let offloaded_refs_count = self.store.count_offloaded_refs().unwrap_or(0);
 
         Ok(calculate_token_budget_with_extras(

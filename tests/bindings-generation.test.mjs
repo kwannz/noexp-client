@@ -7,6 +7,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const BINDINGS_DIR = path.join(ROOT, "src", "core", "bindings");
 
 const REQUIRED_BINDINGS = [
+  "AppErrorPayload",
   "ApprovalRequest",
   "Attachment",
   "BrowserAction",
@@ -14,10 +15,12 @@ const REQUIRED_BINDINGS = [
   "BrowserExecResult",
   "BrowserSpaceState",
   "BrowserSpaceStatus",
+  "ClientLogEntry",
   "Command",
   "Conversation",
   "ConversationTreeView",
   "EnhancePromptResponse",
+  "ErrorClass",
   "GlobalConfig",
   "HarnessDeltaPayload",
   "HarnessDonePayload",
@@ -34,6 +37,7 @@ const REQUIRED_BINDINGS = [
   "RetryMessageRequest",
   "RiskCategory",
   "RunStartedResponse",
+  "RunTraceEvent",
   "ScenarioPreset",
   "SendMessageRequest",
   "SshExecRequest",

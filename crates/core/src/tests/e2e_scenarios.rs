@@ -184,6 +184,7 @@ fn setup_harness(
         balance_usd: 25.0,
         default_model: "gpt-4.1".to_string(),
         max_self_heal_retries: max_retries,
+        ..GlobalConfig::default()
     };
     store.save_config(&cfg).expect("save config");
         let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());

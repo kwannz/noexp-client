@@ -34,6 +34,7 @@ export function createCustomModelSpec(
     contextWindow: 0,
     inputPricePer1k: 0,
     outputPricePer1k: 0,
+    isEstimated: true,
   };
 }
 
@@ -79,6 +80,8 @@ function sanitizeCustomModel(raw: unknown): ModelSpec | null {
       m.outputPricePer1k >= 0
         ? m.outputPricePer1k
         : fallback.outputPricePer1k,
+    isEstimated:
+      typeof m.isEstimated === "boolean" ? m.isEstimated : fallback.isEstimated,
   };
 }
 

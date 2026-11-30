@@ -5,6 +5,7 @@ import type {
   BrowserExecRequest,
   BrowserExecResult,
   BrowserSpaceState,
+  ClientLogEntry,
   Command,
   Conversation,
   ConversationTreeView,
@@ -14,6 +15,7 @@ import type {
   OffloadedRef,
   RetryMessageRequest,
   RunStartedResponse,
+  RunTraceEvent,
   ScenarioPreset,
   SendMessageRequest,
   SshExecRequest,
@@ -411,6 +413,28 @@ export const ipc = {
     return callCommand<SshExecResult>({
       cmd: "execute_ssh_command",
       args: { req },
+    });
+  },
+
+  async getRunTrace(params?: {
+    runId?: string | null;
+    conversationId?: string | null;
+    limit?: number | null;
+  }): Promise<RunTraceEvent[]> {
+    return callCommand<RunTraceEvent[]>({
+      cmd: "get_run_trace",
+      args: {
+        runId: params?.runId ?? null,
+        conversationId: params?.conversationId ?? null,
+        limit: params?.limit ?? null,
+      },
+    });
+  },
+
+  async reportClientLog(entry: ClientLogEntry): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "report_client_log",
+      args: { entry },
     });
   },
 

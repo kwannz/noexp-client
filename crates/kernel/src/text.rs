@@ -185,3 +185,13 @@ pub fn should_use_native_claude_api(
     }
     false
 }
+
+/// Pure lookup for curated model context windows shared across `store` and `net`.
+pub fn known_model_context_window(model_id: &str) -> u32 {
+    match model_id {
+        "claude-sonnet-4" | "o3-mini" => 200_000,
+        "gpt-4.1" | "deepseek-r1" => 128_000,
+        "gemini-2.5-pro" => 1_000_000,
+        _ => crate::types::DEFAULT_CONTEXT_WINDOW,
+    }
+}

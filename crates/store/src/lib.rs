@@ -2,11 +2,13 @@ mod conversations;
 mod extras;
 pub mod instance_lock;
 mod messages;
+pub mod presets;
 pub mod sqlite;
 mod store_impl;
 pub mod tree;
 
 pub use instance_lock::InstanceLock;
+pub use presets::default_presets;
 pub use sqlite::SqliteStore;
 pub use tree::TreeEngine;
 
