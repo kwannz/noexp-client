@@ -1,4 +1,5 @@
 pub mod browser_ssh;
+pub mod request_capability;
 pub mod spec;
 pub mod ssh_manager;
 pub mod ssh_trust;
