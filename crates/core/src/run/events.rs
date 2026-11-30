@@ -116,6 +116,10 @@ pub(crate) fn emit_terminal_failure_if_missing(
             message: err_msg.clone(),
             retry_attempt: None,
             terminal: true,
+            error_code: Some(err.code().to_string()),
+            source_file: err.source_file().map(ToString::to_string),
+            source_line: err.source_line(),
+            module_path: err.module_path().map(ToString::to_string),
         }));
     }
     if !tracked_sink.terminal_phase_emitted() {
@@ -189,6 +193,10 @@ pub(crate) fn emit_error(
         message: message.to_string(),
         retry_attempt,
         terminal,
+        error_code: None,
+        source_file: None,
+        source_line: None,
+        module_path: None,
     }));
 }
 

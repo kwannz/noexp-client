@@ -1,3 +1,5 @@
+import { enExt } from "./locales/enExt";
+
 export const en = {
   // App / Common
   "app.title": "noexp",
@@ -838,6 +840,7 @@ export const en = {
   "plugins.validationMissingFields": "Plugin ID, display name, launch command, and entry file path are required.",
   "plugins.validationInvalidId": "Plugin ID must use lowercase letters, digits, hyphens, or underscores without spaces or dots.",
   "plugins.validationInvalidJson": "Invalid plugin manifest JSON.",
+  ...enExt,
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -1,4 +1,4 @@
-use kernel::ScenarioPreset;
+use kernel::{ScenarioPreset, SkillCategory};
 
 /// Monotonic version of built-in skill presets; incrementing updates unmodified built-in
 /// rows in existing user databases without overwriting user-customized skills (`D-16`).
@@ -17,6 +17,17 @@ Cite concrete lines and provide minimal, idiomatic fixes."
                 .to_string(),
             enabled_tools: vec![],
             default_model: "claude-sonnet-4".to_string(),
+            category: SkillCategory::Development,
+            tags: vec!["code".to_string(), "review".to_string(), "quality".to_string()],
+            version: "1.0.0".to_string(),
+            recommended_role: Some("software_engineer".to_string()),
+            allowed_tools: vec![],
+            checklist: vec![
+                "Verify correctness & edge cases".to_string(),
+                "Check security boundaries & error handling".to_string(),
+            ],
+            usage_count: 0,
+            updated_at: String::new(),
         },
         ScenarioPreset {
             id: "academic-translation".to_string(),
@@ -29,6 +40,14 @@ domain terms concisely after the translation."
                 .to_string(),
             enabled_tools: vec![],
             default_model: "gpt-4.1".to_string(),
+            category: SkillCategory::Research,
+            tags: vec!["research".to_string(), "translation".to_string()],
+            version: "1.0.0".to_string(),
+            recommended_role: Some("research_scientist".to_string()),
+            allowed_tools: vec![],
+            checklist: vec!["Preserve exact terminology".to_string()],
+            usage_count: 0,
+            updated_at: String::new(),
         },
         ScenarioPreset {
             id: "architecture-design".to_string(),
@@ -41,6 +60,14 @@ Avoid speculative over-abstraction."
                 .to_string(),
             enabled_tools: vec![],
             default_model: "o3-mini".to_string(),
+            category: SkillCategory::Development,
+            tags: vec!["architecture".to_string(), "design".to_string()],
+            version: "1.0.0".to_string(),
+            recommended_role: Some("planner".to_string()),
+            allowed_tools: vec![],
+            checklist: vec!["Document trade-offs & failure modes".to_string()],
+            usage_count: 0,
+            updated_at: String::new(),
         },
         ScenarioPreset {
             id: "browser-research".to_string(),
@@ -53,6 +80,14 @@ and pause for human approval before any payment, account mutation, submission, o
                 .to_string(),
             enabled_tools: vec!["ego_lite_browser".to_string()],
             default_model: "claude-sonnet-4".to_string(),
+            category: SkillCategory::Research,
+            tags: vec!["browser".to_string(), "research".to_string()],
+            version: "1.0.0".to_string(),
+            recommended_role: Some("research_scientist".to_string()),
+            allowed_tools: vec!["ego_lite_browser".to_string()],
+            checklist: vec!["Cite verified URLs".to_string()],
+            usage_count: 0,
+            updated_at: String::new(),
         },
     ]
 }

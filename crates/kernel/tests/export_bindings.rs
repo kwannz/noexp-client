@@ -5,18 +5,21 @@ use kernel::{
     AgentRoleInfo, AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment,
     BrowserAction, BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    Command, CompactionLevel, CompactionSegment, Conversation, ConversationCapability,
-    ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, DiagnoseReport, ErrorClass,
-    GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
-    HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, HealthCheckItem, HealthCheckStatus,
-    HitlApprovalResolvedPayload, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
-    MemorySearchHit, MemorySource, MessageNode, MessageRole, ModelCalibration, ModelSpec,
+    CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
+    ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
+    DiagnoseReport, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus, GlobalConfig,
+    GuardRuleException, GuardRuleSummary, GuardRulesSnapshot, HarnessAttemptResetPayload,
+    HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhase,
+    HarnessPhasePayload, HealthCheckItem, HealthCheckStatus, HitlApprovalResolvedPayload,
+    MemoryBackendKind, MemoryEntry, MemoryRememberedPayload, MemorySearchHit, MemorySource,
+    MessageNode, MessageRole, MetricBucket, ModelCalibration, ModelSpec, MonitorDashboardSnapshot,
     OffloadedRef, PalaceConfig, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
-    PromptEnhanceResult, RetryMessageRequest, RiskCategory, RuleLayer, RunStartedResponse,
-    RunTraceEvent, ScenarioPreset, SendMessageRequest, SitePermission, SshConfigAlias,
+    PromptEnhanceResult, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer,
+    RunStartedResponse, RunTraceEvent, ScenarioPreset, ScheduleJob, ScheduleRunRecord,
+    ScheduleTrigger, SendMessageRequest, SitePermission, SkillCategory, SshConfigAlias,
     SshExecRequest, SshExecResult, SshHostConfig, SshHostState, SshHostSummary, TelemetryConfig,
-    TelemetryMode, TelemetryPreview, TokenBudget, TokenUsage, UserGuardRule, UserRuleAction,
+    TelemetryMode, TelemetryPreview, TodoItem, TodoPriority, TokenBudget, TokenUsage,
+    UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 use ts_rs::TS;
 
@@ -88,6 +91,23 @@ fn export_all_to_dir(dir: &Path) {
     HealthCheckStatus::export_all_to(dir).expect("export HealthCheckStatus");
     HealthCheckItem::export_all_to(dir).expect("export HealthCheckItem");
     DiagnoseReport::export_all_to(dir).expect("export DiagnoseReport");
+
+    SkillCategory::export_all_to(dir).expect("export SkillCategory");
+    FeedbackStatus::export_all_to(dir).expect("export FeedbackStatus");
+    FeedbackReport::export_all_to(dir).expect("export FeedbackReport");
+    ErrorHotspot::export_all_to(dir).expect("export ErrorHotspot");
+    MetricBucket::export_all_to(dir).expect("export MetricBucket");
+    MonitorDashboardSnapshot::export_all_to(dir).expect("export MonitorDashboardSnapshot");
+    VersionMilestone::export_all_to(dir).expect("export VersionMilestone");
+    ScheduleTrigger::export_all_to(dir).expect("export ScheduleTrigger");
+    ScheduleJob::export_all_to(dir).expect("export ScheduleJob");
+    ScheduleRunRecord::export_all_to(dir).expect("export ScheduleRunRecord");
+    TodoPriority::export_all_to(dir).expect("export TodoPriority");
+    TodoItem::export_all_to(dir).expect("export TodoItem");
+    WorkTaskStatus::export_all_to(dir).expect("export WorkTaskStatus");
+    WorkTaskItem::export_all_to(dir).expect("export WorkTaskItem");
+    ReuseMetric::export_all_to(dir).expect("export ReuseMetric");
+    CodeMetricsSnapshot::export_all_to(dir).expect("export CodeMetricsSnapshot");
 
     HarnessPhasePayload::export_all_to(dir).expect("export HarnessPhasePayload");
     HarnessDeltaPayload::export_all_to(dir).expect("export HarnessDeltaPayload");

@@ -47,3 +47,29 @@ fn secret_redacts_debug_and_display_and_produces_safe_hint() {
     assert!(empty.is_empty());
     assert_eq!(empty.masked_hint(), None);
 }
+
+#[test]
+fn app_error_captures_track_caller_location_and_normalizes_separators() {
+    let err = AppError::coded("APP-400", ErrorClass::UserFixable, "bad input")
+        .with_module("kernel::protocol_tests");
+    let payload = err.to_payload();
+    assert!(
+        payload
+            .source_file
+            .as_deref()
+            .is_some_and(|f| f.ends_with("protocol_tests.rs") && !f.contains('\\')),
+        "expected normalized caller file, got: {:?}",
+        payload.source_file
+    );
+    assert!(payload.source_line.is_some_and(|l| l > 0));
+    assert_eq!(payload.module_path.as_deref(), Some("kernel::protocol_tests"));
+
+    let win_err = AppError::Internal("boom".to_string()).with_location(
+        r"crates\net\src\sse.rs",
+        99,
+        Some("net::sse"),
+    );
+    assert_eq!(win_err.source_file(), Some("crates/net/src/sse.rs"));
+    assert_eq!(win_err.source_line(), Some(99));
+    assert_eq!(win_err.module_path(), Some("net::sse"));
+}

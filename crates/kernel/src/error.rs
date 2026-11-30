@@ -1,170 +1,157 @@
+use std::panic::Location;
 use serde::{Deserialize, Serialize, Serializer};
 use thiserror::Error;
 use ts_rs::TS;
 
 pub type AppResult<T> = Result<T, AppError>;
 
+/// Normalize Rust `file!()` / `Location::file()` paths to forward slashes across Win/Unix.
+pub fn normalize_source_file(file: &str) -> String { file.replace('\\', "/") }
+
 /// Classification of every backend error (repair-plan Section 7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum ErrorClass {
-    UserFixable,
-    Transient,
-    Bug,
-}
+pub enum ErrorClass { UserFixable, Transient, Bug }
 
 /// Wire representation of `AppError` shared with the frontend via `ts-rs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AppErrorPayload {
-    pub code: String,
-    pub class: ErrorClass,
-    pub message: String,
-    pub detail: String,
-    pub causes: Vec<String>,
-    #[ts(optional = nullable)]
-    pub run_id: Option<String>,
+    pub code: String, pub class: ErrorClass, pub message: String, pub detail: String, pub causes: Vec<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
+    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
 }
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("Storage error: {0}")]
-    Storage(String),
-    #[error("Not found: {0}")]
-    NotFound(String),
-    #[error("Invalid input: {0}")]
-    InvalidInput(String),
-    #[error("Gateway error: {0}")]
-    Gateway(String),
-    #[error("Browser error: {0}")]
-    Browser(String),
-    #[error("Approval rejected: {0}")]
-    ApprovalRejected(String),
-    #[error("Cancelled: {0}")]
-    Cancelled(String),
-    #[error("Loop broken: {0}")]
-    LoopBroken(String),
-    #[error("SSH error: {0}")]
-    Ssh(String),
-    #[error("Internal error: {0}")]
-    Internal(String),
+    #[error("Storage error: {0}")] Storage(String),
+    #[error("Not found: {0}")] NotFound(String),
+    #[error("Invalid input: {0}")] InvalidInput(String),
+    #[error("Gateway error: {0}")] Gateway(String),
+    #[error("Browser error: {0}")] Browser(String),
+    #[error("Approval rejected: {0}")] ApprovalRejected(String),
+    #[error("Cancelled: {0}")] Cancelled(String),
+    #[error("Loop broken: {0}")] LoopBroken(String),
+    #[error("SSH error: {0}")] Ssh(String),
+    #[error("Internal error: {0}")] Internal(String),
     #[error("[{code}] {detail}")]
-    Coded { code: String, class: ErrorClass, detail: String, causes: Vec<String>, run_id: Option<String> },
+    Coded { code: String, class: ErrorClass, detail: String, causes: Vec<String>, run_id: Option<String>, source_file: Option<String>, source_line: Option<u32>, module_path: Option<String> },
     #[error("Bug [{code}]: {detail}")]
-    Bug { code: String, detail: String, causes: Vec<String>, run_id: Option<String> },
+    Bug { code: String, detail: String, causes: Vec<String>, run_id: Option<String>, source_file: Option<String>, source_line: Option<u32>, module_path: Option<String> },
 }
 
 impl AppError {
+    #[track_caller]
     pub fn coded(code: impl Into<String>, class: ErrorClass, detail: impl Into<String>) -> Self {
-        Self::Coded { code: code.into(), class, detail: detail.into(), causes: Vec::new(), run_id: None }
+        let loc = Location::caller();
+        Self::Coded {
+            code: code.into(), class, detail: detail.into(), causes: Vec::new(), run_id: None,
+            source_file: Some(normalize_source_file(loc.file())), source_line: Some(loc.line()), module_path: None,
+        }
     }
 
     pub fn bug(code: impl Into<String>, detail: impl Into<String>, file: &'static str, line: u32) -> Self {
-        Self::Bug { code: code.into(), detail: detail.into(), causes: vec![format!("at {file}:{line}")], run_id: None }
+        let norm = normalize_source_file(file);
+        Self::Bug {
+            code: code.into(), detail: detail.into(), causes: vec![format!("at {norm}:{line}")], run_id: None,
+            source_file: Some(norm), source_line: Some(line), module_path: None,
+        }
     }
 
-    pub fn with_cause(mut self, cause: impl Into<String>) -> Self {
-        match &mut self {
-            Self::Coded { causes, .. } | Self::Bug { causes, .. } => { causes.push(cause.into()); self }
-            _ => Self::Coded {
-                code: self.code().to_string(),
-                class: self.class(),
-                detail: self.detail().to_string(),
-                causes: vec![cause.into()],
-                run_id: self.run_id().map(ToString::to_string),
+    fn promote_to_coded(self) -> Self {
+        match self {
+            s @ (Self::Coded { .. } | Self::Bug { .. }) => s,
+            other => Self::Coded {
+                code: other.code().to_string(), class: other.class(), detail: other.detail().to_string(),
+                causes: Vec::new(), run_id: None, source_file: None, source_line: None, module_path: None,
             },
         }
     }
 
-    pub fn with_run_id(mut self, id: impl Into<String>) -> Self {
-        match &mut self {
-            Self::Coded { run_id, .. } | Self::Bug { run_id, .. } => { *run_id = Some(id.into()); self }
-            _ => Self::Coded {
-                code: self.code().to_string(),
-                class: self.class(),
-                detail: self.detail().to_string(),
-                causes: Vec::new(),
-                run_id: Some(id.into()),
-            },
+    pub fn with_cause(self, cause: impl Into<String>) -> Self {
+        let mut s = self.promote_to_coded();
+        if let Self::Coded { causes, .. } | Self::Bug { causes, .. } = &mut s { causes.push(cause.into()); }
+        s
+    }
+
+    pub fn with_run_id(self, id: impl Into<String>) -> Self {
+        let mut s = self.promote_to_coded();
+        if let Self::Coded { run_id, .. } | Self::Bug { run_id, .. } = &mut s { *run_id = Some(id.into()); }
+        s
+    }
+
+    pub fn with_location(self, file: &str, line: u32, module: Option<&str>) -> Self {
+        let mut s = self.promote_to_coded();
+        if let Self::Coded { source_file, source_line, module_path, .. }
+            | Self::Bug { source_file, source_line, module_path, .. } = &mut s
+        {
+            *source_file = Some(normalize_source_file(file));
+            *source_line = Some(line);
+            if let Some(m) = module { *module_path = Some(m.to_string()); }
         }
+        s
+    }
+
+    pub fn with_module(self, module: impl Into<String>) -> Self {
+        let mut s = self.promote_to_coded();
+        if let Self::Coded { module_path, .. } | Self::Bug { module_path, .. } = &mut s { *module_path = Some(module.into()); }
+        s
     }
 
     pub fn code(&self) -> &str {
         match self {
-            Self::Storage(_) => "STO-001",
-            Self::NotFound(_) => "STO-404",
-            Self::InvalidInput(_) => "APP-400",
-            Self::Gateway(_) => "NET-001",
-            Self::Browser(_) => "BRW-001",
-            Self::ApprovalRejected(_) => "GRD-001",
-            Self::Cancelled(_) => "RUN-499",
-            Self::LoopBroken(_) => "RUN-508",
-            Self::Ssh(_) => "SSH-001",
-            Self::Internal(_) => "APP-500",
-            Self::Coded { code, .. } | Self::Bug { code, .. } => code.as_str(),
+            Self::Storage(_) => "STO-001", Self::NotFound(_) => "STO-404", Self::InvalidInput(_) => "APP-400",
+            Self::Gateway(_) => "NET-001", Self::Browser(_) => "BRW-001", Self::ApprovalRejected(_) => "GRD-001",
+            Self::Cancelled(_) => "RUN-499", Self::LoopBroken(_) => "RUN-508", Self::Ssh(_) => "SSH-001",
+            Self::Internal(_) => "APP-500", Self::Coded { code, .. } | Self::Bug { code, .. } => code.as_str(),
         }
     }
 
     pub fn class(&self) -> ErrorClass {
         match self {
             Self::InvalidInput(_) | Self::NotFound(_) | Self::ApprovalRejected(_) => ErrorClass::UserFixable,
-            Self::Coded { class, .. } => *class,
-            Self::Bug { .. } => ErrorClass::Bug,
-            _ => ErrorClass::Transient,
+            Self::Coded { class, .. } => *class, Self::Bug { .. } => ErrorClass::Bug, _ => ErrorClass::Transient,
         }
     }
 
     pub fn detail(&self) -> &str {
         match self {
-            Self::Storage(s) | Self::NotFound(s) | Self::InvalidInput(s) | Self::Gateway(s)
-            | Self::Browser(s) | Self::ApprovalRejected(s) | Self::Cancelled(s) | Self::LoopBroken(s)
-            | Self::Ssh(s) | Self::Internal(s) | Self::Coded { detail: s, .. }
-            | Self::Bug { detail: s, .. } => s.as_str(),
+            Self::Storage(s) | Self::NotFound(s) | Self::InvalidInput(s) | Self::Gateway(s) | Self::Browser(s)
+            | Self::ApprovalRejected(s) | Self::Cancelled(s) | Self::LoopBroken(s) | Self::Ssh(s)
+            | Self::Internal(s) | Self::Coded { detail: s, .. } | Self::Bug { detail: s, .. } => s.as_str(),
         }
     }
 
-    pub fn causes(&self) -> &[String] {
-        match self {
-            Self::Coded { causes, .. } | Self::Bug { causes, .. } => causes.as_slice(),
-            _ => &[],
-        }
-    }
-
-    pub fn run_id(&self) -> Option<&str> {
-        match self {
-            Self::Coded { run_id, .. } | Self::Bug { run_id, .. } => run_id.as_deref(),
-            _ => None,
-        }
-    }
+    pub fn causes(&self) -> &[String] { match self { Self::Coded { causes, .. } | Self::Bug { causes, .. } => causes.as_slice(), _ => &[] } }
+    pub fn run_id(&self) -> Option<&str> { match self { Self::Coded { run_id, .. } | Self::Bug { run_id, .. } => run_id.as_deref(), _ => None } }
+    pub fn source_file(&self) -> Option<&str> { match self { Self::Coded { source_file, .. } | Self::Bug { source_file, .. } => source_file.as_deref(), _ => None } }
+    pub fn source_line(&self) -> Option<u32> { match self { Self::Coded { source_line, .. } | Self::Bug { source_line, .. } => *source_line, _ => None } }
+    pub fn module_path(&self) -> Option<&str> { match self { Self::Coded { module_path, .. } | Self::Bug { module_path, .. } => module_path.as_deref(), _ => None } }
 
     pub fn to_payload(&self) -> AppErrorPayload {
         AppErrorPayload {
-            code: self.code().to_string(),
-            class: self.class(),
-            message: self.to_string(),
-            detail: self.detail().to_string(),
-            causes: self.causes().to_vec(),
-            run_id: self.run_id().map(ToString::to_string),
+            code: self.code().to_string(), class: self.class(), message: self.to_string(), detail: self.detail().to_string(),
+            causes: self.causes().to_vec(), run_id: self.run_id().map(ToString::to_string),
+            source_file: self.source_file().map(ToString::to_string), source_line: self.source_line(),
+            module_path: self.module_path().map(ToString::to_string),
         }
     }
 }
 
 impl Serialize for AppError {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_payload().serialize(serializer)
-    }
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> { self.to_payload().serialize(serializer) }
 }
 
 impl From<serde_json::Error> for AppError {
-    fn from(err: serde_json::Error) -> Self {
-        Self::coded("APP-501", ErrorClass::Transient, format!("JSON serialization error: {err}"))
-    }
+    #[track_caller]
+    fn from(err: serde_json::Error) -> Self { Self::coded("APP-501", ErrorClass::Transient, format!("JSON serialization error: {err}")) }
 }
 
 impl From<std::io::Error> for AppError {
-    fn from(err: std::io::Error) -> Self {
-        Self::coded("APP-502", ErrorClass::Transient, format!("I/O error: {err}"))
-    }
+    #[track_caller]
+    fn from(err: std::io::Error) -> Self { Self::coded("APP-502", ErrorClass::Transient, format!("I/O error: {err}")) }
 }
 
 /// Offensive invariant assertion (Rule 13 & Section 7.1).
@@ -175,6 +162,6 @@ macro_rules! bug {
         #[cfg(any(test, debug_assertions))]
         { panic!("BUG [{}]: {} (at {}:{})", $code, detail, file!(), line!()); }
         #[cfg(not(any(test, debug_assertions)))]
-        { $crate::AppError::bug($code, detail, file!(), line!()) }
+        { $crate::AppError::bug($code, detail, file!(), line!()).with_module(module_path!()) }
     }};
 }

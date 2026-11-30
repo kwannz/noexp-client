@@ -4,4 +4,4 @@ import type { ErrorClass } from "./ErrorClass";
 /**
  * Wire representation of `AppError` shared with the frontend via `ts-rs`.
  */
-export type AppErrorPayload = { code: string, class: ErrorClass, message: string, detail: string, causes: Array<string>, runId?: string | null, };
+export type AppErrorPayload = { code: string, class: ErrorClass, message: string, detail: string, causes: Array<string>, runId?: string | null, sourceFile?: string | null, sourceLine?: number | null, modulePath?: string | null, };

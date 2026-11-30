@@ -1,4 +1,5 @@
 import type { Dictionary } from "./en";
+import { zhTWExt } from "./locales/zhTWExt";
 
 export const zhTW: Dictionary = {
   // App / Common
@@ -833,4 +834,5 @@ export const zhTW: Dictionary = {
   "plugins.validationMissingFields": "請填寫外掛 ID、顯示名稱、啟動指令與入口檔案路徑。",
   "plugins.validationInvalidId": "外掛 ID 僅可使用小寫字母、數字、連字號或底線，不可含空白或點號。",
   "plugins.validationInvalidJson": "無效的外掛清單 JSON。",
+  ...zhTWExt,
 };

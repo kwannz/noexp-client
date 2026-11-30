@@ -322,7 +322,9 @@ impl SqliteStore {
     pub fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model
+            "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model,
+                    category, tags_json, version, recommended_role, allowed_tools_json,
+                    checklist_json, usage_count, updated_at
              FROM scenario_presets
              ORDER BY sort_order ASC, id ASC",
         ).db()?;
@@ -338,7 +340,9 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         let preset = conn
             .query_row(
-                "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model
+                "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model,
+                        category, tags_json, version, recommended_role, allowed_tools_json,
+                        checklist_json, usage_count, updated_at
                  FROM scenario_presets
                  WHERE id = ?1",
                 params![preset_id],
@@ -349,26 +353,54 @@ impl SqliteStore {
     }
 }
 
-fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<ScenarioPreset> {
-    let tools_json: String = row.get(5)?;
-    let enabled_tools: Vec<String> = match serde_json::from_str(&tools_json) {
-        Ok(tools) => tools,
+fn parse_string_vec_json(raw: &str, col_name: &str) -> Vec<String> {
+    match serde_json::from_str(raw) {
+        Ok(items) => items,
         Err(err) => {
             tracing::warn!(
                 code = "STO-021",
+                column = col_name,
                 error = %err,
-                "Failed to parse enabled_tools_json in scenario_presets; using empty tool list"
+                "Failed to parse JSON array column in scenario_presets; using empty list"
             );
             Vec::new()
         }
-    };
+    }
+}
+
+fn parse_skill_category(raw: &str) -> kernel::SkillCategory {
+    match raw {
+        "research" => kernel::SkillCategory::Research,
+        "development" => kernel::SkillCategory::Development,
+        "operations" => kernel::SkillCategory::Operations,
+        "analysis" => kernel::SkillCategory::Analysis,
+        "custom" => kernel::SkillCategory::Custom,
+        _ => kernel::SkillCategory::General,
+    }
+}
+
+fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<ScenarioPreset> {
+    let tools_json: String = row.get(5)?;
+    let cat_raw: String = row.get(7)?;
+    let tags_json: String = row.get(8)?;
+    let allowed_json: String = row.get(11)?;
+    let checklist_json: String = row.get(12)?;
+    let usage_i64: i64 = row.get(13)?;
     Ok(ScenarioPreset {
         id: row.get(0)?,
         title: row.get(1)?,
         subtitle: row.get(2)?,
         icon: row.get(3)?,
         system_prompt: row.get(4)?,
-        enabled_tools,
+        enabled_tools: parse_string_vec_json(&tools_json, "enabled_tools_json"),
         default_model: row.get(6)?,
+        category: parse_skill_category(&cat_raw),
+        tags: parse_string_vec_json(&tags_json, "tags_json"),
+        version: row.get(9)?,
+        recommended_role: row.get(10)?,
+        allowed_tools: parse_string_vec_json(&allowed_json, "allowed_tools_json"),
+        checklist: parse_string_vec_json(&checklist_json, "checklist_json"),
+        usage_count: u32::try_from(usage_i64.max(0)).unwrap_or(0),
+        updated_at: row.get(14)?,
     })
 }

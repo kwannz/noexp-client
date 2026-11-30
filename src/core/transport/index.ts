@@ -51,6 +51,7 @@ import {
   type HarnessEventName,
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
+import { createGoalTransport } from "@/core/transport/goalCommands";
 
 export type { HarnessEventName, HarnessEventPayload };
 
@@ -756,6 +757,8 @@ export const ipc = {
   async runDiagnose(): Promise<DiagnoseReport> {
     return callCommand<DiagnoseReport>({ cmd: "run_diagnose" });
   },
+
+  ...createGoalTransport(callCommand),
 
   async listen<K extends HarnessEventName>(
     event: K,

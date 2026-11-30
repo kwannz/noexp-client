@@ -1,0 +1,25 @@
+import type { enExt } from "./enExt";
+
+export const zhCNExt: Record<keyof typeof enExt, string> = {
+  "auth.unlockTitle": "解锁本地 Web 会话",
+  "auth.unlockSubtitle": "粘贴本地服务端终端输出的访问令牌，以验证当前浏览器标签页。",
+  "auth.tokenPlaceholder": "粘贴访问令牌...",
+  "auth.unlockButton": "解锁会话",
+  "auth.invalidToken": "访问令牌无效或已过期。",
+  "feedback.drawerTitle": "问题反馈与上报",
+  "feedback.reportButton": "一键报错",
+  "feedback.titlePlaceholder": "简述遇到的问题",
+  "feedback.descriptionPlaceholder": "描述实际现象与预期行为...",
+  "feedback.submitButton": "提交反馈",
+  "feedback.submittedToast": "已附脱敏诊断信息保存反馈。",
+  "feedback.statusOpen": "待处理",
+  "feedback.statusTriaged": "已定位",
+  "feedback.statusResolved": "已解决",
+  "monitor.drawerTitle": "运行监控与指标",
+  "monitor.hotspotsTitle": "报错源码热区",
+  "monitor.codeMetricsTab": "代码度量",
+  "monitor.versionsTab": "版本里程碑",
+  "skills.drawerTitle": "技能库",
+  "schedules.drawerTitle": "定时任务",
+  "tasks.drawerTitle": "待办与任务清单",
+};

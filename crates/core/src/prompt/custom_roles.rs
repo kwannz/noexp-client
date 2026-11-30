@@ -31,6 +31,14 @@ pub fn custom_role_to_preset(role: &CustomRoleConfig, default_model: &str) -> Sc
         system_prompt: format_custom_role_l3_prompt(role),
         enabled_tools: role.allowed_tools.clone(),
         default_model: default_model.to_string(),
+        category: kernel::SkillCategory::Custom,
+        tags: Vec::new(),
+        version: "1.0.0".to_string(),
+        recommended_role: Some(role.id.clone()),
+        allowed_tools: role.allowed_tools.clone(),
+        checklist: Vec::new(),
+        usage_count: 0,
+        updated_at: role.updated_at.clone(),
     }
 }
 

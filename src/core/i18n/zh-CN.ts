@@ -1,4 +1,5 @@
 import type { Dictionary } from "./en";
+import { zhCNExt } from "./locales/zhCNExt";
 
 export const zhCN: Dictionary = {
   // App / Common
@@ -833,4 +834,5 @@ export const zhCN: Dictionary = {
   "plugins.validationMissingFields": "请填写插件 ID、显示名称、启动命令和入口文件路径。",
   "plugins.validationInvalidId": "插件 ID 只能包含小写字母、数字、短横线或下划线，不能含空格或点号。",
   "plugins.validationInvalidJson": "无效的插件清单 JSON。",
+  ...zhCNExt,
 };

@@ -433,4 +433,128 @@ impl Store for SqliteStore {
     ) -> AppResult<kernel::TelemetryConfig> {
         SqliteStore::save_telemetry_config(self, config)
     }
+
+    fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> {
+        SqliteStore::save_preset(self, preset)
+    }
+    fn delete_preset(&self, preset_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_preset(self, preset_id)
+    }
+    fn increment_preset_usage(&self, preset_id: &str) -> AppResult<()> {
+        SqliteStore::increment_preset_usage(self, preset_id)
+    }
+    fn update_conversation_tags(
+        &self,
+        conversation_id: &str,
+        tags: &[String],
+    ) -> AppResult<Conversation> {
+        SqliteStore::update_conversation_tags(self, conversation_id, tags)
+    }
+
+    fn save_feedback(&self, report: &kernel::FeedbackReport) -> AppResult<kernel::FeedbackReport> {
+        SqliteStore::save_feedback(self, report)
+    }
+    fn list_feedback(
+        &self,
+        status: Option<kernel::FeedbackStatus>,
+        tag: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<kernel::FeedbackReport>> {
+        SqliteStore::list_feedback(self, status, tag, limit)
+    }
+    fn update_feedback_status(
+        &self,
+        feedback_id: &str,
+        status: kernel::FeedbackStatus,
+    ) -> AppResult<kernel::FeedbackReport> {
+        SqliteStore::update_feedback_status(self, feedback_id, status)
+    }
+    fn record_telemetry_metric(
+        &self,
+        event: &str,
+        error_code: Option<&str>,
+        source_file: Option<&str>,
+        source_line: Option<u32>,
+        module_path: Option<&str>,
+        duration_ms: u32,
+        tokens: u32,
+    ) -> AppResult<()> {
+        SqliteStore::record_telemetry_metric(
+            self,
+            event,
+            error_code,
+            source_file,
+            source_line,
+            module_path,
+            duration_ms,
+            tokens,
+        )
+    }
+    fn query_monitor_dashboard(&self, window_hours: u32) -> AppResult<kernel::MonitorDashboardSnapshot> {
+        SqliteStore::query_monitor_dashboard(self, window_hours)
+    }
+
+    fn list_schedule_jobs(&self) -> AppResult<Vec<kernel::ScheduleJob>> {
+        SqliteStore::list_schedule_jobs(self)
+    }
+    fn get_schedule_job(&self, job_id: &str) -> AppResult<kernel::ScheduleJob> {
+        SqliteStore::get_schedule_job(self, job_id)
+    }
+    fn save_schedule_job(&self, job: &kernel::ScheduleJob) -> AppResult<kernel::ScheduleJob> {
+        SqliteStore::save_schedule_job(self, job)
+    }
+    fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_schedule_job(self, job_id)
+    }
+    fn save_schedule_run(
+        &self,
+        record: &kernel::ScheduleRunRecord,
+    ) -> AppResult<kernel::ScheduleRunRecord> {
+        SqliteStore::save_schedule_run(self, record)
+    }
+    fn list_schedule_runs(
+        &self,
+        job_id: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<kernel::ScheduleRunRecord>> {
+        SqliteStore::list_schedule_runs(self, job_id, limit)
+    }
+
+    fn list_todos(&self, include_done: bool, tag: Option<&str>) -> AppResult<Vec<kernel::TodoItem>> {
+        SqliteStore::list_todos(self, include_done, tag)
+    }
+    fn save_todo(&self, todo: &kernel::TodoItem) -> AppResult<kernel::TodoItem> {
+        SqliteStore::save_todo(self, todo)
+    }
+    fn delete_todo(&self, todo_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_todo(self, todo_id)
+    }
+
+    fn list_work_tasks(
+        &self,
+        status: Option<kernel::WorkTaskStatus>,
+        assigned_role: Option<&str>,
+        tag: Option<&str>,
+    ) -> AppResult<Vec<kernel::WorkTaskItem>> {
+        SqliteStore::list_work_tasks(self, status, assigned_role, tag)
+    }
+    fn get_work_task(&self, task_id: &str) -> AppResult<kernel::WorkTaskItem> {
+        SqliteStore::get_work_task(self, task_id)
+    }
+    fn save_work_task(&self, task: &kernel::WorkTaskItem) -> AppResult<kernel::WorkTaskItem> {
+        SqliteStore::save_work_task(self, task)
+    }
+    fn delete_work_task(&self, task_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_work_task(self, task_id)
+    }
+
+    fn list_version_milestones(&self) -> AppResult<Vec<kernel::VersionMilestone>> {
+        SqliteStore::list_version_milestones(self)
+    }
+    fn save_version_milestone(
+        &self,
+        milestone: &kernel::VersionMilestone,
+    ) -> AppResult<kernel::VersionMilestone> {
+        SqliteStore::save_version_milestone(self, milestone)
+    }
 }

@@ -11,11 +11,12 @@ use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
-    CustomRoleConfig, GlobalConfig, GuardRuleException, HealthCheckItem, MemoryEntry,
-    MemorySearchHit, MessageNode, MessageRole, ModelCalibration, ModelSpec, OffloadedRef,
-    PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo, ScenarioPreset, SitePermission,
-    SshConfigAlias, SshHostConfig, SshHostState, TelemetryConfig, TokenBudget, TokenUsage,
-    UserGuardRule,
+    CustomRoleConfig, FeedbackReport, FeedbackStatus, GlobalConfig, GuardRuleException,
+    HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration,
+    ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig, PluginManifest, PluginRecord,
+    PluginToolInfo, ScenarioPreset, ScheduleJob, ScheduleRunRecord, SitePermission, SshConfigAlias,
+    SshHostConfig, SshHostState, TelemetryConfig, TodoItem, TokenBudget, TokenUsage, UserGuardRule,
+    VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 
 /// 1. Persistent storage & message tree port (`crates/store`).
@@ -120,6 +121,40 @@ pub trait Store: Send + Sync {
 
     fn get_telemetry_config(&self) -> AppResult<TelemetryConfig> { Ok(TelemetryConfig::default()) }
     fn save_telemetry_config(&self, config: &TelemetryConfig) -> AppResult<TelemetryConfig> { Ok(config.clone()) }
+
+    // Goal Phase 1-3 persistence ports: Skills/Tags, Feedback/Monitor, Schedules, Todos/Tasks, Versions
+    fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> { Ok(preset.clone()) }
+    fn delete_preset(&self, _preset_id: &str) -> AppResult<bool> { Ok(false) }
+    fn increment_preset_usage(&self, _preset_id: &str) -> AppResult<()> { Ok(()) }
+    fn update_conversation_tags(&self, conversation_id: &str, _tags: &[String]) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
+
+    fn save_feedback(&self, report: &FeedbackReport) -> AppResult<FeedbackReport> { Ok(report.clone()) }
+    fn list_feedback(&self, _status: Option<FeedbackStatus>, _tag: Option<&str>, _limit: usize) -> AppResult<Vec<FeedbackReport>> { Ok(Vec::new()) }
+    fn update_feedback_status(&self, feedback_id: &str, _status: FeedbackStatus) -> AppResult<FeedbackReport> { Err(AppError::NotFound(format!("Feedback not found: {feedback_id}"))) }
+    #[allow(clippy::too_many_arguments)]
+    fn record_telemetry_metric(&self, _event: &str, _error_code: Option<&str>, _source_file: Option<&str>, _source_line: Option<u32>, _module_path: Option<&str>, _duration_ms: u32, _tokens: u32) -> AppResult<()> { Ok(()) }
+    fn query_monitor_dashboard(&self, _window_hours: u32) -> AppResult<MonitorDashboardSnapshot> {
+        Ok(MonitorDashboardSnapshot { total_runs: 0, failed_runs: 0, open_feedback: 0, total_tokens: 0, avg_run_ms: 0, hotspots: Vec::new(), buckets: Vec::new(), recent_feedback: Vec::new(), generated_at: String::new() })
+    }
+
+    fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>> { Ok(Vec::new()) }
+    fn get_schedule_job(&self, job_id: &str) -> AppResult<ScheduleJob> { Err(AppError::NotFound(format!("Schedule job not found: {job_id}"))) }
+    fn save_schedule_job(&self, job: &ScheduleJob) -> AppResult<ScheduleJob> { Ok(job.clone()) }
+    fn delete_schedule_job(&self, _job_id: &str) -> AppResult<bool> { Ok(false) }
+    fn save_schedule_run(&self, record: &ScheduleRunRecord) -> AppResult<ScheduleRunRecord> { Ok(record.clone()) }
+    fn list_schedule_runs(&self, _job_id: Option<&str>, _limit: usize) -> AppResult<Vec<ScheduleRunRecord>> { Ok(Vec::new()) }
+
+    fn list_todos(&self, _include_done: bool, _tag: Option<&str>) -> AppResult<Vec<TodoItem>> { Ok(Vec::new()) }
+    fn save_todo(&self, todo: &TodoItem) -> AppResult<TodoItem> { Ok(todo.clone()) }
+    fn delete_todo(&self, _todo_id: &str) -> AppResult<bool> { Ok(false) }
+
+    fn list_work_tasks(&self, _status: Option<WorkTaskStatus>, _assigned_role: Option<&str>, _tag: Option<&str>) -> AppResult<Vec<WorkTaskItem>> { Ok(Vec::new()) }
+    fn get_work_task(&self, task_id: &str) -> AppResult<WorkTaskItem> { Err(AppError::NotFound(format!("Work task not found: {task_id}"))) }
+    fn save_work_task(&self, task: &WorkTaskItem) -> AppResult<WorkTaskItem> { Ok(task.clone()) }
+    fn delete_work_task(&self, _task_id: &str) -> AppResult<bool> { Ok(false) }
+
+    fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> { Ok(Vec::new()) }
+    fn save_version_milestone(&self, milestone: &VersionMilestone) -> AppResult<VersionMilestone> { Ok(milestone.clone()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).

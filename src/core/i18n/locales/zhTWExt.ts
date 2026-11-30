@@ -1,0 +1,25 @@
+import type { enExt } from "./enExt";
+
+export const zhTWExt: Record<keyof typeof enExt, string> = {
+  "auth.unlockTitle": "解鎖本機 Web 工作階段",
+  "auth.unlockSubtitle": "貼上本機伺服器終端機輸出的存取權杖，以驗證目前瀏覽器分頁。",
+  "auth.tokenPlaceholder": "貼上存取權杖...",
+  "auth.unlockButton": "解鎖工作階段",
+  "auth.invalidToken": "存取權杖無效或已過期。",
+  "feedback.drawerTitle": "問題回報與追蹤",
+  "feedback.reportButton": "一鍵回報",
+  "feedback.titlePlaceholder": "簡述遇到的問題",
+  "feedback.descriptionPlaceholder": "描述實際現象與預期行為...",
+  "feedback.submitButton": "提交回報",
+  "feedback.submittedToast": "已附去敏診斷資訊儲存回報。",
+  "feedback.statusOpen": "待處理",
+  "feedback.statusTriaged": "已定位",
+  "feedback.statusResolved": "已解決",
+  "monitor.drawerTitle": "運行監控與指標",
+  "monitor.hotspotsTitle": "報錯原始碼熱區",
+  "monitor.codeMetricsTab": "程式碼度量",
+  "monitor.versionsTab": "版本里程碑",
+  "skills.drawerTitle": "技能庫",
+  "schedules.drawerTitle": "排程任務",
+  "tasks.drawerTitle": "待辦與任務清單",
+};

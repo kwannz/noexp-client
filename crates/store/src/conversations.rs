@@ -46,6 +46,7 @@ impl SqliteStore {
             rolling_summary: None,
             browser_profile_id: None,
             browser_control_state: BrowserControlState::Idle,
+            tags: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
         };
@@ -55,8 +56,8 @@ impl SqliteStore {
             "INSERT INTO conversations (
                 id, title, active_model, preset_id, root_message_id,
                 rolling_summary, browser_profile_id, browser_control_state,
-                created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                tags_json, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 conversation.id,
                 conversation.title,
@@ -66,6 +67,7 @@ impl SqliteStore {
                 conversation.rolling_summary,
                 conversation.browser_profile_id,
                 "idle",
+                "[]",
                 conversation.created_at,
                 conversation.updated_at,
             ],
@@ -84,11 +86,12 @@ impl SqliteStore {
                 "SELECT DISTINCT c.id, c.title, c.active_model, c.preset_id,
                         c.root_message_id, c.rolling_summary,
                         c.browser_profile_id, c.browser_control_state,
-                        c.created_at, c.updated_at
+                        c.tags_json, c.created_at, c.updated_at
                  FROM conversations c
                  LEFT JOIN message_nodes m ON m.conversation_id = c.id
                  WHERE LOWER(c.title) LIKE ?1
                     OR LOWER(COALESCE(m.content, '')) LIKE ?1
+                    OR LOWER(COALESCE(c.tags_json, '[]')) LIKE ?1
                  ORDER BY c.updated_at DESC, c.created_at DESC",
             ).db()?;
             let rows = stmt.query_map(params![pattern], row_to_conversation).db()?;
@@ -100,7 +103,7 @@ impl SqliteStore {
                 "SELECT id, title, active_model, preset_id,
                         root_message_id, rolling_summary,
                         browser_profile_id, browser_control_state,
-                        created_at, updated_at
+                        tags_json, created_at, updated_at
                  FROM conversations
                  ORDER BY updated_at DESC, created_at DESC",
             ).db()?;
@@ -118,7 +121,7 @@ impl SqliteStore {
             "SELECT id, title, active_model, preset_id,
                     root_message_id, rolling_summary,
                     browser_profile_id, browser_control_state,
-                    created_at, updated_at
+                    tags_json, created_at, updated_at
              FROM conversations WHERE id = ?1",
             params![conversation_id],
             row_to_conversation,
@@ -254,6 +257,14 @@ impl SqliteStore {
 
 fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let state_raw: String = row.get(7)?;
+    let tags_raw: String = row.get(8)?;
+    let tags: Vec<String> = match serde_json::from_str(&tags_raw) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            tracing::warn!(code = "STO-022", error = %err, "Failed to parse conversations.tags_json");
+            Vec::new()
+        }
+    };
     Ok(Conversation {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -263,7 +274,8 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         rolling_summary: row.get(5)?,
         browser_profile_id: row.get(6)?,
         browser_control_state: parse_control_state(&state_raw),
-        created_at: row.get(8)?,
-        updated_at: row.get(9)?,
+        tags,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
     })
 }

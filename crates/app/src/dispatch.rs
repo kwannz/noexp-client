@@ -914,7 +914,12 @@ impl AppContext {
             } => serde_json::to_value(
                 self.revoke_conversation_capability(&conversation_id, capability)?,
             )?,
-            stage7_cmd => return self.dispatch_stage7(stage7_cmd).await,
+            other => {
+                let other = match self.try_dispatch_monitor(other).await { Ok(res) => return res, Err(c) => c };
+                let other = match self.try_dispatch_schedule(other).await { Ok(res) => return res, Err(c) => c };
+                let other = match self.try_dispatch_tasks(other).await { Ok(res) => return res, Err(c) => c };
+                return self.dispatch_stage7(other).await;
+            }
         };
         Ok(val)
     }

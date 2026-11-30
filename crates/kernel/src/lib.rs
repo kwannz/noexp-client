@@ -6,7 +6,7 @@ pub mod text;
 pub mod trace;
 pub mod types;
 
-pub use error::{AppError, AppErrorPayload, AppResult, ErrorClass};
+pub use error::{normalize_source_file, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
     Command, EventSink, GatewayReportedUsage, HarnessAttemptResetPayload, HarnessDeltaPayload,
     HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhasePayload,

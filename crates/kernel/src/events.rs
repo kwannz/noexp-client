@@ -6,10 +6,10 @@ use crate::error::{AppError, AppResult};
 use crate::trace::ClientLogEntry;
 use crate::types::{
     ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserSpaceState, CapabilityKind,
-    CustomRoleConfig, GlobalConfig, GuardRuleException, HarnessPhase, MemoryEntry, MemorySource,
-    PalaceConfig, PluginManifest, RetryMessageRequest, SendMessageRequest, SshExecRequest,
-    SshHostConfig, SshHostSummary, TelemetryConfig, TelemetryMode, TokenBudget, TokenUsage,
-    UserGuardRule,
+    CustomRoleConfig, FeedbackStatus, GlobalConfig, GuardRuleException, HarnessPhase, MemoryEntry,
+    MemorySource, PalaceConfig, PluginManifest, RetryMessageRequest, ScenarioPreset, ScheduleJob,
+    SendMessageRequest, SshExecRequest, SshHostConfig, SshHostSummary, TelemetryConfig,
+    TelemetryMode, TodoItem, TokenBudget, TokenUsage, UserGuardRule, WorkTaskItem, WorkTaskStatus,
 };
 
 pub const EVENT_HARNESS_PHASE: &str = "harness:phase";
@@ -52,6 +52,10 @@ pub struct HarnessDonePayload {
 pub struct HarnessErrorPayload {
     pub run_id: String, pub conversation_id: String, pub message_id: String,
     pub message: String, pub retry_attempt: Option<u32>, pub terminal: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
+    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -222,4 +226,28 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] PreviewTelemetryPayload { #[serde(default)] #[ts(optional = nullable)] mode: Option<TelemetryMode> },
     FlushTelemetryNow,
     RunDiagnose,
+    // Goal Phase 1-3: Feedback, Monitor, Skills/Tags, Schedules, Todos/Tasks, Code Metrics, Versions
+    #[serde(rename_all = "camelCase")] SubmitFeedback { title: String, description: String, #[serde(default)] #[ts(optional = nullable)] error_code: Option<String>, #[serde(default)] #[ts(optional = nullable)] source_file: Option<String>, #[serde(default)] #[ts(optional = nullable)] source_line: Option<u32>, #[serde(default)] #[ts(optional = nullable)] module_path: Option<String>, #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, #[serde(default)] tags: Vec<String> },
+    #[serde(rename_all = "camelCase")] ListFeedback { #[serde(default)] #[ts(optional = nullable)] status: Option<FeedbackStatus>, #[serde(default)] #[ts(optional = nullable)] tag: Option<String>, #[serde(default)] #[ts(optional = nullable)] limit: Option<u32> },
+    #[serde(rename_all = "camelCase")] UpdateFeedbackStatus { feedback_id: String, status: FeedbackStatus },
+    #[serde(rename_all = "camelCase")] GetMonitorDashboard { #[serde(default)] #[ts(optional = nullable)] window_hours: Option<u32> },
+    GetCodeMetrics,
+    ListVersionMilestones,
+    SaveSkillPreset { preset: ScenarioPreset },
+    #[serde(rename_all = "camelCase")] DeleteSkillPreset { preset_id: String },
+    ExportSkillPresets,
+    ImportSkillPresets { presets: Vec<ScenarioPreset> },
+    #[serde(rename_all = "camelCase")] UpdateConversationTags { conversation_id: String, tags: Vec<String> },
+    ListScheduleJobs,
+    SaveScheduleJob { job: ScheduleJob },
+    #[serde(rename_all = "camelCase")] DeleteScheduleJob { job_id: String },
+    #[serde(rename_all = "camelCase")] ToggleScheduleJob { job_id: String, enabled: bool },
+    #[serde(rename_all = "camelCase")] RunScheduleJobNow { job_id: String },
+    #[serde(rename_all = "camelCase")] ListScheduleRuns { #[serde(default)] #[ts(optional = nullable)] job_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] limit: Option<u32> },
+    #[serde(rename_all = "camelCase")] ListTodos { #[serde(default)] #[ts(optional = nullable)] include_done: Option<bool>, #[serde(default)] #[ts(optional = nullable)] tag: Option<String> },
+    SaveTodo { todo: TodoItem },
+    #[serde(rename_all = "camelCase")] DeleteTodo { todo_id: String },
+    #[serde(rename_all = "camelCase")] ListWorkTasks { #[serde(default)] #[ts(optional = nullable)] status: Option<WorkTaskStatus>, #[serde(default)] #[ts(optional = nullable)] assigned_role: Option<String>, #[serde(default)] #[ts(optional = nullable)] tag: Option<String> },
+    SaveWorkTask { task: WorkTaskItem },
+    #[serde(rename_all = "camelCase")] DeleteWorkTask { task_id: String },
 }

@@ -214,6 +214,14 @@ impl HarnessRunner {
             system_prompt: role_prompt_text,
             enabled_tools: Vec::new(),
             default_model: spec.model_id.clone(),
+            category: kernel::SkillCategory::General,
+            tags: Vec::new(),
+            version: "1.0.0".to_string(),
+            recommended_role: Some(role_name.to_string()),
+            allowed_tools: Vec::new(),
+            checklist: Vec::new(),
+            usage_count: 0,
+            updated_at: String::new(),
         };
 
         // Strictly isolated context: ONLY the single task brief message — ZERO parent history.

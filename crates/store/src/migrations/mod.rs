@@ -11,6 +11,7 @@ mod v004_preset_versioning;
 mod v005_stage4_loop_context_ssh;
 mod v006_stage5_palaces_browser_caps;
 mod v007_stage7_plugins_rules_roles_telemetry;
+mod v008_goal_feedback_skills_schedules_tasks;
 
 pub struct Migration {
     pub version: u32,
@@ -54,9 +55,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "stage7_plugins_rules_roles_telemetry",
         apply: v007_stage7_plugins_rules_roles_telemetry::apply,
     },
+    Migration {
+        version: 8,
+        name: "goal_feedback_skills_schedules_tasks",
+        apply: v008_goal_feedback_skills_schedules_tasks::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 7;
+pub const LATEST_SCHEMA_VERSION: u32 = 8;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -372,5 +378,124 @@ mod tests {
             .expect("save telemetry");
         assert_eq!(saved_tel.mode, kernel::TelemetryMode::Stats);
         assert_eq!(saved_tel.endpoint, "https://telemetry.example/ingest");
+
+        // v008 Goal Phase 1-3 tables & columns CRUD smoke test
+        let conv = reopened
+            .create_conversation(Some("Tagged Conv".to_string()), None, None)
+            .expect("create conv");
+        let tagged = reopened
+            .update_conversation_tags(&conv.id, &["Research".to_string(), "p0".to_string()])
+            .expect("tag conv");
+        assert_eq!(tagged.tags, vec!["research".to_string(), "p0".to_string()]);
+
+        let fb = reopened
+            .save_feedback(&kernel::FeedbackReport {
+                id: String::new(),
+                title: "Gateway timeout".to_string(),
+                description: "Hit timeout on stream".to_string(),
+                error_code: Some("NET-010".to_string()),
+                source_file: Some("crates/net/src/sse.rs".to_string()),
+                source_line: Some(88),
+                module_path: Some("net::sse".to_string()),
+                run_id: Some("run-1".to_string()),
+                conversation_id: Some(conv.id.clone()),
+                tags: vec!["network".to_string()],
+                status: kernel::FeedbackStatus::Open,
+                platform: "macos".to_string(),
+                app_version: "0.1.0".to_string(),
+                diagnostics_json: "{}".to_string(),
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .expect("save feedback");
+        assert_eq!(fb.status, kernel::FeedbackStatus::Open);
+        reopened
+            .record_telemetry_metric(
+                "run_failed",
+                Some("NET-010"),
+                Some("crates/net/src/sse.rs"),
+                Some(88),
+                Some("net::sse"),
+                1250,
+                420,
+            )
+            .expect("record metric");
+        let dash = reopened.query_monitor_dashboard(24).expect("query monitor");
+        assert_eq!(dash.total_runs, 1);
+        assert_eq!(dash.failed_runs, 1);
+        assert_eq!(dash.open_feedback, 1);
+        assert_eq!(dash.hotspots.len(), 1);
+        assert_eq!(dash.hotspots[0].source_line, Some(88));
+
+        let job = reopened
+            .save_schedule_job(&kernel::ScheduleJob {
+                id: String::new(),
+                name: "Daily Research".to_string(),
+                prompt: "Summarize updates".to_string(),
+                skill_id: Some("browser-research".to_string()),
+                role_id: Some("research_scientist".to_string()),
+                conversation_id: None,
+                model: None,
+                trigger: kernel::ScheduleTrigger::Interval { secs: 300 },
+                enabled: true,
+                tags: vec!["daily".to_string()],
+                next_run_at: None,
+                last_run_at: None,
+                last_status: None,
+                run_count: 0,
+                updated_at: String::new(),
+            })
+            .expect("save schedule job");
+        assert_eq!(reopened.list_schedule_jobs().expect("list jobs").len(), 1);
+        reopened
+            .save_schedule_run(&kernel::ScheduleRunRecord {
+                id: String::new(),
+                job_id: job.id.clone(),
+                run_id: Some("run-s1".to_string()),
+                status: "completed".to_string(),
+                summary: "ok".to_string(),
+                error_code: None,
+                started_at: String::new(),
+                finished_at: None,
+                duration_ms: 210,
+            })
+            .expect("save schedule run");
+        assert_eq!(reopened.list_schedule_runs(Some(&job.id), 10).expect("list runs").len(), 1);
+
+        let todo = reopened
+            .save_todo(&kernel::TodoItem {
+                id: String::new(),
+                title: "Verify v008".to_string(),
+                done: false,
+                priority: kernel::TodoPriority::High,
+                tags: vec!["phase1a".to_string()],
+                due_at: None,
+                linked_task_id: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .expect("save todo");
+        assert_eq!(reopened.list_todos(true, Some("phase1a")).expect("list todos").len(), 1);
+        assert!(reopened.delete_todo(&todo.id).expect("delete todo"));
+
+        let task = reopened
+            .save_work_task(&kernel::WorkTaskItem {
+                id: String::new(),
+                parent_id: None,
+                title: "Ship Phase 1A".to_string(),
+                description: "Contracts + v008".to_string(),
+                status: kernel::WorkTaskStatus::InProgress,
+                assigned_role: Some("software_engineer".to_string()),
+                tags: vec!["goal".to_string()],
+                acceptance_criteria: vec!["tests green".to_string()],
+                evidence_refs: vec!["ref-1".to_string()],
+                linked_run_id: None,
+                progress_pct: 50,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .expect("save work task");
+        assert_eq!(reopened.list_work_tasks(None, Some("software_engineer"), None).expect("list tasks").len(), 1);
+        assert!(reopened.delete_work_task(&task.id).expect("delete task"));
     }
 }

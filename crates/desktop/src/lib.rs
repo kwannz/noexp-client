@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod bridge_goal;
 pub mod preview;
 
 use tauri::Manager;
@@ -110,6 +111,29 @@ pub fn run() {
             bridge::preview_telemetry_payload,
             bridge::flush_telemetry_now,
             bridge::run_diagnose,
+            bridge_goal::submit_feedback,
+            bridge_goal::list_feedback,
+            bridge_goal::update_feedback_status,
+            bridge_goal::get_monitor_dashboard,
+            bridge_goal::get_code_metrics,
+            bridge_goal::list_version_milestones,
+            bridge_goal::save_skill_preset,
+            bridge_goal::delete_skill_preset,
+            bridge_goal::export_skill_presets,
+            bridge_goal::import_skill_presets,
+            bridge_goal::update_conversation_tags,
+            bridge_goal::list_schedule_jobs,
+            bridge_goal::save_schedule_job,
+            bridge_goal::delete_schedule_job,
+            bridge_goal::toggle_schedule_job,
+            bridge_goal::run_schedule_job_now,
+            bridge_goal::list_schedule_runs,
+            bridge_goal::list_todos,
+            bridge_goal::save_todo,
+            bridge_goal::delete_todo,
+            bridge_goal::list_work_tasks,
+            bridge_goal::save_work_task,
+            bridge_goal::delete_work_task,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
