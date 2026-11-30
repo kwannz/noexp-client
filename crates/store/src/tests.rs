@@ -715,3 +715,82 @@ fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
     assert_eq!(reloaded.api_key, "sk-fallback-secret-7777");
 }
 
+#[test]
+fn r11_run_trace_persists_ordered_events_and_prunes_older_than_30_days() {
+    use chrono::{Duration, Utc};
+    use kernel::RunTraceEvent;
+
+    let store = SqliteStore::open_in_memory().expect("open in-memory store");
+    let old_ts = (Utc::now() - Duration::days(35)).to_rfc3339();
+    let fresh_ts = Utc::now().to_rfc3339();
+
+    // Seed an expired 35-day-old trace event.
+    store
+        .append_run_trace(&RunTraceEvent {
+            run_id: "run-old".to_string(),
+            parent_run_id: None,
+            conversation_id: "conv-1".to_string(),
+            seq: 2,
+            ts: old_ts,
+            phase: "completed".to_string(),
+            turn: 1,
+            attempt: 0,
+            step: 0,
+            role: Some("assistant".to_string()),
+            event: "run_completed".to_string(),
+            error_code: None,
+            summary: "ancient run".to_string(),
+        })
+        .expect("insert old trace");
+
+    // Starting a new run (`seq == 1`) triggers automatic 30-day retention pruning.
+    store
+        .append_run_trace(&RunTraceEvent {
+            run_id: "run-parent".to_string(),
+            parent_run_id: None,
+            conversation_id: "conv-1".to_string(),
+            seq: 1,
+            ts: fresh_ts.clone(),
+            phase: "compiling_prompt".to_string(),
+            turn: 0,
+            attempt: 0,
+            step: 0,
+            role: Some("assistant".to_string()),
+            event: "run_start".to_string(),
+            error_code: None,
+            summary: "model=gpt-4.1".to_string(),
+        })
+        .expect("insert fresh parent trace");
+
+    // Child run linked via `parent_run_id` is returned together when querying parent `run_id`.
+    store
+        .append_run_trace(&RunTraceEvent {
+            run_id: "run-child".to_string(),
+            parent_run_id: Some("run-parent".to_string()),
+            conversation_id: "conv-1".to_string(),
+            seq: 2,
+            ts: fresh_ts,
+            phase: "executing_tool".to_string(),
+            turn: 1,
+            attempt: 0,
+            step: 1,
+            role: Some("subagent".to_string()),
+            event: "tool_done".to_string(),
+            error_code: None,
+            summary: "tool=ego_browser_run".to_string(),
+        })
+        .expect("insert child trace");
+
+    let all = store.list_run_trace(None, None, 100).expect("list all trace");
+    assert_eq!(all.len(), 2, "expired >30d row must be automatically pruned");
+    assert!(all.iter().all(|e| e.run_id != "run-old"));
+
+    let by_parent = store
+        .list_run_trace(Some("run-parent"), None, 100)
+        .expect("list by parent run_id");
+    assert_eq!(by_parent.len(), 2);
+    assert_eq!(by_parent[0].run_id, "run-parent");
+    assert_eq!(by_parent[1].run_id, "run-child");
+    assert_eq!(by_parent[1].parent_run_id.as_deref(), Some("run-parent"));
+}
+

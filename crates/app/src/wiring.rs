@@ -74,7 +74,13 @@ impl AppContext {
     pub fn broadcast_sink(&self) -> Arc<dyn EventSink> {
         let tx = self.events_tx.clone();
         Arc::new(move |event: HarnessEvent| {
-            let _ = tx.send(event);
+            if let Err(err) = tx.send(event) {
+                tracing::debug!(
+                    code = "APP-001",
+                    error = %err,
+                    "Dropped broadcast event because no SSE subscribers are connected"
+                );
+            }
         })
     }
 }

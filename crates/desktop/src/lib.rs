@@ -3,7 +3,7 @@ pub mod preview;
 
 use tauri::Manager;
 
-use app::{AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
+use app::{init_logging, AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -13,6 +13,13 @@ pub fn run() {
         })
         .setup(|app_handle| {
             let data_dir = app_handle.path().app_data_dir()?;
+            if let Err(err) = init_logging(&data_dir) {
+                tracing::warn!(
+                    code = %err.code(),
+                    detail = %err.detail(),
+                    "Failed to initialize file logging in desktop shell"
+                );
+            }
             let instance_lock = InstanceLock::acquire_in_dir(&data_dir)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(&data_dir)
@@ -64,6 +71,6 @@ pub fn run() {
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("noexp Desktop failed to start: {err}");
+        tracing::error!(code = "IPC-001", error = %err, "noexp Desktop failed to start");
     }
 }

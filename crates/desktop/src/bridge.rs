@@ -13,8 +13,26 @@ use kernel::{
 
 fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
     Arc::new(move |event: HarnessEvent| {
-        if let Ok(payload) = event.payload_json() {
-            let _ = app.emit(event.event_name(), payload);
+        let name = event.event_name();
+        match event.payload_json() {
+            Ok(payload) => {
+                if let Err(err) = app.emit(name, payload) {
+                    tracing::warn!(
+                        code = "IPC-002",
+                        event = name,
+                        error = %err,
+                        "Failed to emit Tauri event to webview"
+                    );
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    code = "IPC-003",
+                    event = name,
+                    error = %err,
+                    "Failed to serialize Tauri event payload"
+                );
+            }
         }
     })
 }

@@ -351,7 +351,17 @@ impl SqliteStore {
 
 fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<ScenarioPreset> {
     let tools_json: String = row.get(5)?;
-    let enabled_tools: Vec<String> = serde_json::from_str(&tools_json).unwrap_or_default();
+    let enabled_tools: Vec<String> = match serde_json::from_str(&tools_json) {
+        Ok(tools) => tools,
+        Err(err) => {
+            tracing::warn!(
+                code = "STO-021",
+                error = %err,
+                "Failed to parse enabled_tools_json in scenario_presets; using empty tool list"
+            );
+            Vec::new()
+        }
+    };
     Ok(ScenarioPreset {
         id: row.get(0)?,
         title: row.get(1)?,

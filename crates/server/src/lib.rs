@@ -6,7 +6,7 @@ pub mod routes;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use app::{AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
+use app::{init_logging, AppContext, InstanceLock, DEFAULT_DB_FILE_NAME};
 use kernel::{AppError, AppResult};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -99,6 +99,15 @@ pub fn init_context(db_path: impl AsRef<Path>) -> AppResult<AppContext> {
 /// Acquires the single-instance lock for `config.db_path`, opens `AppContext`,
 /// binds strictly to loopback (`127.0.0.1:<port>`), and starts serving.
 pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
+    if let Some(parent) = config.db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Err(err) = init_logging(parent) {
+            tracing::warn!(
+                code = %err.code(),
+                detail = %err.detail(),
+                "Failed to initialize file logging in HTTP shell"
+            );
+        }
+    }
     let instance_lock = InstanceLock::acquire_for_db(&config.db_path)?;
     if config.db_path.file_name().and_then(|s| s.to_str()) == Some(DEFAULT_DB_FILE_NAME) {
         if let Some(parent) = config.db_path.parent().filter(|p| !p.as_os_str().is_empty()) {

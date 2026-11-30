@@ -187,7 +187,7 @@ impl SqliteStore {
     }
 
     pub fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
-        let _ = self.get_conversation(conversation_id)?;
+        self.get_conversation(conversation_id)?;
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,

@@ -1,10 +1,11 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use chrono::Utc;
 use kernel::{
     AppError, EventSink, HarnessDeltaPayload, HarnessErrorPayload, HarnessEvent,
-    HarnessPhase, HarnessPhasePayload,
+    HarnessPhase, HarnessPhasePayload, RunTraceEvent, Store,
 };
 
 use crate::run::runner::PreparedRun;
@@ -189,4 +190,93 @@ pub(crate) fn emit_error(
         retry_attempt,
         terminal,
     }));
+}
+
+pub(crate) fn phase_label(phase: HarnessPhase) -> &'static str {
+    match phase {
+        HarnessPhase::Idle => "idle",
+        HarnessPhase::CompilingPrompt => "compiling_prompt",
+        HarnessPhase::Streaming => "streaming",
+        HarnessPhase::ExecutingTool => "executing_tool",
+        HarnessPhase::AwaitingApproval => "awaiting_approval",
+        HarnessPhase::SelfHealing => "self_healing",
+        HarnessPhase::Completed => "completed",
+        HarnessPhase::Cancelled => "cancelled",
+        HarnessPhase::Failed => "failed",
+    }
+}
+
+/// Logs full structured `AppError` details (`code`, `class`, `detail`, `causes`) into `tracing`
+/// so diagnostics never lose internal error context (Section 7.1 / 7.2).
+pub(crate) fn log_app_error(run_id: &str, conversation_id: &str, event: &str, err: &AppError) {
+    let payload = err.to_payload();
+    tracing::error!(
+        module = "RUN",
+        event = %event,
+        run_id = %run_id,
+        conversation_id = %conversation_id,
+        error_code = %payload.code,
+        error_class = ?payload.class,
+        detail = %payload.detail,
+        causes = ?payload.causes,
+        "{}",
+        err
+    );
+}
+
+/// Persists ordered `RunTraceEvent` rows into `Store::append_run_trace` for the Diagnostics panel.
+pub(crate) struct RunTraceRecorder<'a> {
+    store: &'a dyn Store,
+    run_id: String,
+    conversation_id: String,
+    seq: AtomicU64,
+}
+
+impl<'a> RunTraceRecorder<'a> {
+    pub(crate) fn new(store: &'a dyn Store, run_id: &str, conversation_id: &str) -> Self {
+        Self {
+            store,
+            run_id: run_id.to_string(),
+            conversation_id: conversation_id.to_string(),
+            seq: AtomicU64::new(0),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record(
+        &self,
+        phase: HarnessPhase,
+        turn: u32,
+        attempt: u32,
+        step: u32,
+        event: &str,
+        error_code: Option<&str>,
+        summary: impl Into<String>,
+    ) {
+        let next_seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let record = RunTraceEvent {
+            run_id: self.run_id.clone(),
+            parent_run_id: None,
+            conversation_id: self.conversation_id.clone(),
+            seq: next_seq,
+            ts: Utc::now().to_rfc3339(),
+            phase: phase_label(phase).to_string(),
+            turn,
+            attempt,
+            step,
+            role: Some("assistant".to_string()),
+            event: event.to_string(),
+            error_code: error_code.map(ToString::to_string),
+            summary: summary.into(),
+        };
+        if let Err(err) = self.store.append_run_trace(&record) {
+            tracing::warn!(
+                code = "RUN-015",
+                run_id = %self.run_id,
+                seq = next_seq,
+                error = %err,
+                "Failed to persist run_trace record"
+            );
+        }
+    }
 }

@@ -65,12 +65,19 @@ impl SshManager {
             }
             Err(err) => {
                 let msg = err.to_string();
-                let _ = self.store.update_ssh_profile_status(
+                if let Err(status_err) = self.store.update_ssh_profile_status(
                     profile_id,
                     SshStatus::Error,
                     Some(read_only_mode),
                     Some(&msg),
-                );
+                ) {
+                    tracing::warn!(
+                        code = "SSH-010",
+                        profile_id = %profile_id,
+                        error = %status_err,
+                        "Failed to persist SSH connection error status"
+                    );
+                }
                 Err(err)
             }
         }

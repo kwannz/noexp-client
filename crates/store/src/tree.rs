@@ -138,7 +138,7 @@ impl TreeEngine {
         )?;
 
         if source.rolling_summary.is_some() {
-            let _ = self.store.update_conversation_meta(
+            self.store.update_conversation_meta(
                 &forked.id,
                 None,
                 None,
@@ -179,8 +179,7 @@ impl TreeEngine {
         message_id: &str,
         muted: bool,
     ) -> AppResult<TokenBudget> {
-        let _ = self
-            .store
+        self.store
             .set_message_muted(conversation_id, message_id, muted)?;
         self.get_token_budget(conversation_id)
     }
@@ -228,14 +227,12 @@ impl TreeEngine {
             overflow_slice,
         );
 
-        let _ = self
-            .store
+        self.store
             .update_conversation_rolling_summary(conversation_id, Some(&summary))?;
 
         if compact_count > 0 {
             for node in &active_unmuted[..compact_count] {
-                let _ = self
-                    .store
+                self.store
                     .set_message_muted(conversation_id, &node.id, true)?;
             }
         }

@@ -4,6 +4,7 @@ pub mod instance_lock;
 mod messages;
 pub mod migrations;
 pub mod presets;
+pub mod run_trace;
 pub mod secrets;
 pub mod sqlite;
 mod store_impl;

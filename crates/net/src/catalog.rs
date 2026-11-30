@@ -117,7 +117,18 @@ pub async fn sync_gateway_models(
     let status = response.status();
     if !status.is_success() {
         let code = status.as_u16();
-        let body = response.text().await.unwrap_or_default();
+        let body = match response.text().await {
+            Ok(text) => text,
+            Err(err) => {
+                tracing::warn!(
+                    code = "NET-010",
+                    status = code,
+                    error = %err,
+                    "Failed to read gateway /v1/models error body"
+                );
+                String::new()
+            }
+        };
         let detail = serde_json::from_str::<Value>(&body)
             .ok()
             .and_then(|v| {

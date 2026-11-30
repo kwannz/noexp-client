@@ -165,7 +165,17 @@ pub fn process_claude_sse_line(
                         .to_string();
                     let initial_args = match block.get("input") {
                         Some(Value::Object(map)) if !map.is_empty() => {
-                            serde_json::to_string(map).unwrap_or_default()
+                            match serde_json::to_string(map) {
+                                Ok(serialized) => serialized,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        code = "NET-011",
+                                        error = %err,
+                                        "Failed to serialize initial Claude tool_use input"
+                                    );
+                                    String::new()
+                                }
+                            }
                         }
                         _ => String::new(),
                     };

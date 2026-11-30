@@ -1,14 +1,17 @@
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use tracing::Instrument;
 
 use kernel::{
-    AppError, EventSink, GatewayReportedUsage, GlobalConfig, HarnessPhase, ModelStreamRequest,
-    StreamAttemptOutput,
+    attempt_span, AppError, EventSink, GatewayReportedUsage, GlobalConfig, HarnessPhase,
+    ModelStreamRequest, StreamAttemptOutput,
 };
 
-use crate::run::events::{emit_delta_pair, emit_error, emit_phase, ReasoningTimer};
+use crate::run::events::{
+    emit_delta_pair, emit_error, emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder,
+};
 use crate::run::runner::{HarnessRunner, PreparedRun};
 
 pub const MAX_SELF_HEAL_RETRIES: u32 = 3;
@@ -17,6 +20,7 @@ impl HarnessRunner {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn stream_turn_with_retry(
         &self,
+        turn: u32,
         is_claude: bool,
         config: &GlobalConfig,
         openai_messages: &[Value],
@@ -27,12 +31,14 @@ impl HarnessRunner {
         max_retries: u32,
         prepared: &mut PreparedRun,
         reasoning_timer: &mut ReasoningTimer,
+        trace: &RunTraceRecorder<'_>,
         sink: &dyn EventSink,
     ) -> Result<StreamAttemptOutput, (AppError, String, String)> {
         let timer_cell = Mutex::new(std::mem::take(reasoning_timer));
 
         let result = self
             .stream_turn_loop(
+                turn,
                 is_claude,
                 config,
                 openai_messages,
@@ -43,6 +49,7 @@ impl HarnessRunner {
                 max_retries,
                 prepared,
                 &timer_cell,
+                trace,
                 sink,
             )
             .await;
@@ -56,6 +63,7 @@ impl HarnessRunner {
     #[allow(clippy::too_many_arguments)]
     async fn stream_turn_loop(
         &self,
+        turn: u32,
         is_claude: bool,
         config: &GlobalConfig,
         openai_messages: &[Value],
@@ -66,6 +74,7 @@ impl HarnessRunner {
         max_retries: u32,
         prepared: &mut PreparedRun,
         reasoning_timer: &Mutex<ReasoningTimer>,
+        trace: &RunTraceRecorder<'_>,
         sink: &dyn EventSink,
     ) -> Result<StreamAttemptOutput, (AppError, String, String)> {
         for attempt in 0..=max_retries {
@@ -87,7 +96,16 @@ impl HarnessRunner {
                     prepared.model_id
                 )
             };
-            emit_phase(sink, prepared, HarnessPhase::Streaming, Some(detail));
+            emit_phase(sink, prepared, HarnessPhase::Streaming, Some(detail.clone()));
+            trace.record(
+                HarnessPhase::Streaming,
+                turn,
+                attempt,
+                0,
+                "attempt_start",
+                None,
+                detail,
+            );
 
             let req = ModelStreamRequest {
                 is_claude,
@@ -106,24 +124,64 @@ impl HarnessRunner {
                 emit_delta_pair(reasoning, content, reasoning_timer, &prepared_snapshot, sink);
             };
 
+            let span = attempt_span(&prepared.run_id, turn, attempt);
+            let started_at = Instant::now();
             let attempt_result = self
                 .model_client
                 .stream_turn(req, &mut prepared.cancel_rx, &on_parsed)
+                .instrument(span.clone())
                 .await;
+            let elapsed_ms = started_at.elapsed().as_millis() as u64;
+            span.record("duration_ms", elapsed_ms);
 
             match attempt_result {
-                Ok(output) => return Ok(output),
+                Ok(output) => {
+                    trace.record(
+                        HarnessPhase::Streaming,
+                        turn,
+                        attempt,
+                        0,
+                        "attempt_done",
+                        None,
+                        format!(
+                            "model={} tool_calls={} cancelled={} duration_ms={elapsed_ms}",
+                            prepared.model_id,
+                            output.tool_calls.len(),
+                            output.cancelled
+                        ),
+                    );
+                    return Ok(output);
+                }
                 Err(attempt_err) => {
+                    let err_code = attempt_err.error.code().to_string();
+                    span.record("error_code", err_code.as_str());
+                    log_app_error(
+                        &prepared.run_id,
+                        &prepared.conversation_id,
+                        "stream_attempt_failed",
+                        &attempt_err.error,
+                    );
+
                     if attempt_err.retryable && attempt < max_retries {
                         let next_attempt = attempt + 1;
+                        let heal_summary = format!(
+                            "Transient gateway error ({}); retrying {next_attempt}/{max_retries}",
+                            attempt_err.error
+                        );
                         emit_phase(
                             sink,
                             prepared,
                             HarnessPhase::SelfHealing,
-                            Some(format!(
-                                "Transient gateway error ({}); retrying {next_attempt}/{max_retries}",
-                                attempt_err.error
-                            )),
+                            Some(heal_summary.clone()),
+                        );
+                        trace.record(
+                            HarnessPhase::SelfHealing,
+                            turn,
+                            attempt,
+                            0,
+                            "attempt_retry",
+                            Some(&err_code),
+                            heal_summary,
                         );
                         emit_error(
                             sink,
@@ -153,6 +211,15 @@ impl HarnessRunner {
                     }
 
                     let retry_opt = if attempt > 0 { Some(attempt) } else { None };
+                    trace.record(
+                        HarnessPhase::Failed,
+                        turn,
+                        attempt,
+                        0,
+                        "attempt_failed",
+                        Some(&err_code),
+                        attempt_err.error.to_string(),
+                    );
                     emit_error(
                         sink,
                         prepared,
@@ -176,6 +243,16 @@ impl HarnessRunner {
         }
 
         let fallback_err = AppError::Gateway("Retry loop terminated unexpectedly".to_string());
+        let fallback_code = fallback_err.code().to_string();
+        trace.record(
+            HarnessPhase::Failed,
+            turn,
+            max_retries,
+            0,
+            "attempt_failed",
+            Some(&fallback_code),
+            fallback_err.to_string(),
+        );
         emit_error(sink, prepared, &fallback_err.to_string(), None, true);
         emit_phase(
             sink,

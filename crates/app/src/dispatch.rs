@@ -222,13 +222,21 @@ impl AppContext {
             });
 
         if let Some(finding) = assess_browser_actions(&req.actions, current_url.as_deref(), None) {
-            let _ = self
+            if let Err(err) = self
                 .browser
                 .set_space_status(&req.space_id, BrowserSpaceStatus::AwaitingApproval)
-                .await;
+                .await
+            {
+                tracing::warn!(
+                    code = "BRW-011",
+                    space_id = %req.space_id,
+                    error = %err,
+                    "Failed to mark browser space as awaiting approval"
+                );
+            }
             self.emit_space_snapshot(sink, &req.space_id).await;
 
-            let conv_id = req.conversation_id.clone().unwrap_or_default();
+            let conv_id = req.conversation_id.clone().unwrap_or_else(String::new);
             let approval = finding.into_approval_request(conv_id, Some(req.space_id.clone()));
             let (pending_req, rx) = self.approval_gate.request_approval(approval);
             let request_id = pending_req.request_id.clone();
@@ -238,10 +246,18 @@ impl AppContext {
                 ApprovalGate::await_decision(rx, Duration::from_secs(APPROVAL_TIMEOUT_SECS)).await;
             if let Err(err) = decision {
                 self.approval_gate.cancel_pending(&request_id);
-                let _ = self
+                if let Err(status_err) = self
                     .browser
                     .set_space_status(&req.space_id, BrowserSpaceStatus::Idle)
-                    .await;
+                    .await
+                {
+                    tracing::warn!(
+                        code = "BRW-011",
+                        space_id = %req.space_id,
+                        error = %status_err,
+                        "Failed to reset browser space to Idle after approval rejection"
+                    );
+                }
                 self.emit_space_snapshot(sink, &req.space_id).await;
                 return Err(err);
             }
@@ -339,7 +355,7 @@ impl AppContext {
         if let Some(finding) =
             assess_ssh_command(&profile.host, &req.command, profile.read_only_mode)
         {
-            let conv_id = req.conversation_id.clone().unwrap_or_default();
+            let conv_id = req.conversation_id.clone().unwrap_or_else(String::new);
             let approval = finding.into_approval_request(conv_id, None);
             let (pending_req, rx) = self.approval_gate.request_approval(approval);
             let request_id = pending_req.request_id.clone();

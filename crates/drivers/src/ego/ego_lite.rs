@@ -166,7 +166,14 @@ impl EgoLiteDriver {
         }
 
         for ego_id in ego_ids_to_close {
-            let _ = self.finish_ego_space_best_effort(ego_id).await;
+            if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
+                tracing::warn!(
+                    code = "BRW-010",
+                    ego_id,
+                    error = %err,
+                    "Best-effort cleanup of stale ego space failed"
+                );
+            }
         }
 
         stale_ids.len()
@@ -362,7 +369,14 @@ impl BrowserDriver for EgoLiteDriver {
         };
 
         if let Some(ego_id) = evicted_ego_id {
-            let _ = self.finish_ego_space_best_effort(ego_id).await;
+            if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
+                tracing::warn!(
+                    code = "BRW-010",
+                    ego_id,
+                    error = %err,
+                    "Best-effort cleanup of evicted ego space failed"
+                );
+            }
         }
 
         Ok(state)
@@ -379,7 +393,15 @@ impl BrowserDriver for EgoLiteDriver {
         };
 
         if let Some(ego_id) = space.ego_task_space_id {
-            let _ = self.finish_ego_space_best_effort(ego_id).await;
+            if let Err(err) = self.finish_ego_space_best_effort(ego_id).await {
+                tracing::warn!(
+                    code = "BRW-010",
+                    ego_id,
+                    space_id = %space_id,
+                    error = %err,
+                    "Best-effort cleanup of released ego space failed"
+                );
+            }
         }
 
         Ok(true)

@@ -1,7 +1,7 @@
 use kernel::{
     AppResult, Attachment, Conversation, ConversationTreeView, GlobalConfig, MessageNode,
-    MessageRole, OffloadedRef, ScenarioPreset, SshProfile, SshStatus, Store, TokenBudget,
-    TokenUsage,
+    MessageRole, OffloadedRef, RunTraceEvent, ScenarioPreset, SshProfile, SshStatus, Store,
+    TokenBudget, TokenUsage,
 };
 
 use crate::sqlite::SqliteStore;
@@ -257,5 +257,18 @@ impl Store for SqliteStore {
 
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
         SqliteStore::delete_ssh_profile(self, profile_id)
+    }
+
+    fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {
+        SqliteStore::append_run_trace(self, event)
+    }
+
+    fn list_run_trace(
+        &self,
+        run_id: Option<&str>,
+        conversation_id: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<RunTraceEvent>> {
+        SqliteStore::list_run_trace(self, run_id, conversation_id, limit)
     }
 }

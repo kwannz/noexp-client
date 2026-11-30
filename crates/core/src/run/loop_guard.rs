@@ -87,6 +87,16 @@ fn canonical_json(value: &Value) -> String {
             let items: Vec<String> = arr.iter().map(canonical_json).collect();
             format!("[{}]", items.join(","))
         }
-        other => serde_json::to_string(other).unwrap_or_default(),
+        other => match serde_json::to_string(other) {
+            Ok(serialized) => serialized,
+            Err(err) => {
+                tracing::warn!(
+                    code = "RUN-010",
+                    error = %err,
+                    "Failed to canonicalize JSON primitive for loop guard"
+                );
+                other.to_string()
+            }
+        },
     }
 }

@@ -74,7 +74,18 @@ impl<'a> ToolExecContext<'a> {
             AppError::InvalidInput(format!("Invalid ego_browser_run arguments: {e}"))
         })?;
 
-        let existing_spaces = self.browser.list_spaces().await.unwrap_or_default();
+        let existing_spaces = match self.browser.list_spaces().await {
+            Ok(spaces) => spaces,
+            Err(err) => {
+                tracing::warn!(
+                    code = "BRW-012",
+                    run_id = %self.run_id,
+                    error = %err,
+                    "Failed to list browser spaces before tool execution; allocating fresh space if needed"
+                );
+                Vec::new()
+            }
+        };
         let (space_id, current_url) = match args.space_id.as_deref().filter(|s| !s.trim().is_empty())
         {
             Some(id) => {
@@ -106,11 +117,27 @@ impl<'a> ToolExecContext<'a> {
             }
         };
 
+        tracing::info!(
+            module = "TOL",
+            run_id = %self.run_id,
+            space_id = %space_id,
+            actions = ?crate::guard::summarize_actions_for_log(&args.actions),
+            "Executing browser compound actions"
+        );
+
         if let Some(finding) = assess_browser_actions(&args.actions, current_url.as_deref(), None) {
-            let _ = self
+            if let Err(err) = self
                 .browser
                 .set_space_status(&space_id, BrowserSpaceStatus::AwaitingApproval)
-                .await;
+                .await
+            {
+                tracing::warn!(
+                    code = "BRW-011",
+                    space_id = %space_id,
+                    error = %err,
+                    "Failed to update browser space to AwaitingApproval"
+                );
+            }
             self.emit_space_state(&space_id, sink).await;
 
             self.emit_phase(
@@ -134,11 +161,19 @@ impl<'a> ToolExecContext<'a> {
 
             match decision_outcome {
                 ApprovalOutcome::Cancelled => {
-                    let _ = self.approvals.cancel_pending(&req_id);
-                    let _ = self
+                    self.approvals.cancel_pending(&req_id);
+                    if let Err(err) = self
                         .browser
                         .set_space_status(&space_id, BrowserSpaceStatus::Idle)
-                        .await;
+                        .await
+                    {
+                        tracing::warn!(
+                            code = "BRW-011",
+                            space_id = %space_id,
+                            error = %err,
+                            "Failed to reset browser space to Idle after cancellation"
+                        );
+                    }
                     self.emit_space_state(&space_id, sink).await;
                     return Ok(ToolExecOutcome::Cancelled);
                 }
@@ -155,10 +190,18 @@ impl<'a> ToolExecContext<'a> {
                         approved: false,
                         note,
                     }));
-                    let _ = self
+                    if let Err(status_err) = self
                         .browser
                         .set_space_status(&space_id, BrowserSpaceStatus::Idle)
-                        .await;
+                        .await
+                    {
+                        tracing::warn!(
+                            code = "BRW-011",
+                            space_id = %space_id,
+                            error = %status_err,
+                            "Failed to reset browser space to Idle after approval rejection"
+                        );
+                    }
                     self.emit_space_state(&space_id, sink).await;
                     return Err(err);
                 }
@@ -228,7 +271,7 @@ impl<'a> ToolExecContext<'a> {
 
             match decision_outcome {
                 ApprovalOutcome::Cancelled => {
-                    let _ = self.approvals.cancel_pending(&req_id);
+                    self.approvals.cancel_pending(&req_id);
                     return Ok(ToolExecOutcome::Cancelled);
                 }
                 ApprovalOutcome::Approved(note) => {

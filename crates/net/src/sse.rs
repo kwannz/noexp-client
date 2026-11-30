@@ -519,7 +519,18 @@ impl HttpModelClient {
         let status = response.status();
         if !status.is_success() {
             let status_code = status.as_u16();
-            let body_text = response.text().await.unwrap_or_default();
+            let body_text = match response.text().await {
+                Ok(text) => text,
+                Err(err) => {
+                    tracing::warn!(
+                        code = "NET-012",
+                        status = status_code,
+                        error = %err,
+                        "Failed to read gateway streaming error body"
+                    );
+                    String::new()
+                }
+            };
             let retryable = matches!(status_code, 408 | 429 | 500..=599);
             let snippet: String = body_text.trim().chars().take(240).collect();
             let detail = if snippet.is_empty() {

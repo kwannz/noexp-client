@@ -713,3 +713,49 @@ use crate::tools::SshManager;
         .expect("disconnect");
     assert_eq!(disconnected.status, SshStatus::Disconnected);
 }
+
+#[tokio::test]
+async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
+    let (store, runner) =
+        setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+    let mut cfg = store.get_config().expect("cfg");
+    cfg.api_key = String::new();
+    cfg.has_api_key = false;
+    store.save_config(&cfg).expect("clear api key");
+
+    let conv = store
+        .create_conversation(Some("Trace Test".to_string()), Some("gpt-4.1".to_string()), None)
+        .expect("conv");
+    let (started, prepared) = runner
+        .prepare_send_message(&SendMessageRequest {
+            conversation_id: conv.id.clone(),
+            parent_id: None,
+            content: "hello".to_string(),
+            model: Some("gpt-4.1".to_string()),
+            preset_id: None,
+            attachments: vec![],
+            enable_thinking: false,
+            enable_browser: false,
+        })
+        .expect("prepare");
+
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let err = runner
+        .execute_run(prepared, sink)
+        .await
+        .expect_err("missing API key must fail");
+    assert_eq!(err.code(), "NET-001");
+
+    let traces = store
+        .list_run_trace(Some(&started.run_id), None, 50)
+        .expect("list run trace");
+    assert!(
+        traces.len() >= 2,
+        "expected run_start and config_error trace events, got: {traces:?}"
+    );
+    assert_eq!(traces[0].event, "run_start");
+    assert_eq!(traces[0].seq, 1);
+    assert_eq!(traces[1].event, "config_error");
+    assert_eq!(traces[1].error_code.as_deref(), Some("NET-001"));
+    assert_eq!(traces[1].phase, "failed");
+}

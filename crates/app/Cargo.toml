@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+chrono = "0.4"
 core = { path = "../core" }
 drivers = { path = "../drivers" }
 kernel = { path = "../kernel" }
@@ -13,3 +14,7 @@ serde_json = "1"
 store = { path = "../store" }
 tokio = { version = "1", features = ["sync", "time"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+
+[dev-dependencies]
+tempfile = "3"
