@@ -5,9 +5,9 @@ use serde_json::{json, Value};
 
 use kernel::{
     normalize_source_file, AppResult, CodeMetricsSnapshot, Command, FeedbackReport, FeedbackStatus,
-    MonitorDashboardSnapshot, RunTraceEvent, VersionMilestone,
+    MonitorDashboardSnapshot, RunTraceEvent, TelemetryMode, VersionMilestone,
 };
-use net::report::sanitize_log_line;
+use net::report::{forward_feedback_report, sanitize_log_line};
 
 use crate::logging::read_recent_log_lines;
 use crate::wiring::AppContext;
@@ -184,6 +184,10 @@ impl AppContext {
             (Some(f), None) => format!(" [{f}]"),
             _ => String::new(),
         };
+        let next_seq = trace_events
+            .last()
+            .map(|e| e.seq.saturating_add(1))
+            .unwrap_or(1);
         if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
             run_id: saved
                 .run_id
@@ -194,7 +198,7 @@ impl AppContext {
                 .conversation_id
                 .clone()
                 .unwrap_or_else(|| "system".to_string()),
-            seq: 1,
+            seq: next_seq,
             ts: now,
             phase: "idle".to_string(),
             turn: 0,
@@ -206,6 +210,24 @@ impl AppContext {
             summary: format!("Feedback {} submitted: {}{}", saved.id, saved.title, loc_note),
         }) {
             tracing::warn!(code = "MON-003", error = %err, "Failed to append feedback_submitted trace");
+        }
+
+        // Non-blocking forward to configured self-hosted monitor endpoint (never blocks local save).
+        if let Ok(tel_cfg) = self.store.get_telemetry_config() {
+            if tel_cfg.mode != TelemetryMode::Off && !tel_cfg.endpoint.trim().is_empty() {
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let report_clone = saved.clone();
+                    handle.spawn(async move {
+                        let forwarded = forward_feedback_report(&tel_cfg, &report_clone).await;
+                        tracing::debug!(
+                            module = "MON",
+                            feedback_id = %report_clone.id,
+                            forwarded,
+                            "Completed background feedback forward attempt"
+                        );
+                    });
+                }
+            }
         }
 
         tracing::info!(

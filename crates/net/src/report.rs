@@ -595,6 +595,81 @@ pub async fn flush_telemetry(
     }
 }
 
+/// Derives the `/api/feedback/ingest` endpoint from a configured telemetry endpoint URL.
+pub fn derive_feedback_ingest_url(endpoint: &str) -> Option<(String, Option<String>)> {
+    let trimmed = endpoint.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return None;
+    }
+    let (base, bearer) = split_endpoint_fragment_token(trimmed);
+    let clean_base = base.trim_end_matches('/');
+    let url = if clean_base.ends_with("/api/feedback/ingest") {
+        clean_base.to_string()
+    } else if let Some(prefix) = clean_base.strip_suffix("/api/telemetry/ingest") {
+        format!("{prefix}/api/feedback/ingest")
+    } else {
+        format!("{clean_base}/api/feedback/ingest")
+    };
+    Some((url, bearer.map(ToString::to_string)))
+}
+
+/// Non-blocking forward of a sanitized `FeedbackReport` to the configured self-hosted endpoint.
+/// Failures are logged and NEVER block local persistence.
+pub async fn forward_feedback_report(
+    config: &TelemetryConfig,
+    report: &kernel::FeedbackReport,
+) -> bool {
+    if config.mode == TelemetryMode::Off {
+        return false;
+    }
+    let Some((post_url, bearer_token)) = derive_feedback_ingest_url(&config.endpoint) else {
+        return false;
+    };
+    let body = match serde_json::to_string(report) {
+        Ok(b) => b,
+        Err(err) => {
+            tracing::warn!(code = "NET-094", error = %err, "Failed to serialize feedback for forwarding");
+            return false;
+        }
+    };
+    let client = match reqwest::Client::builder()
+        .timeout(TELEMETRY_UPLOAD_TIMEOUT)
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            tracing::warn!(code = "NET-094", error = %err, "Failed to build HTTP client for feedback forward");
+            return false;
+        }
+    };
+    let mut req = client
+        .post(&post_url)
+        .header("Content-Type", "application/json")
+        .header("X-Noexp-Reporter", "rust-v1");
+    if let Some(token) = bearer_token {
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+    match req.body(body).send().await {
+        Ok(resp) if resp.status().is_success() => true,
+        Ok(resp) => {
+            tracing::warn!(
+                code = "NET-094",
+                status = resp.status().as_u16(),
+                "Remote feedback ingest rejected; local copy preserved"
+            );
+            false
+        }
+        Err(err) => {
+            tracing::warn!(
+                code = "NET-094",
+                error = %err,
+                "Remote feedback ingest failed; local copy preserved"
+            );
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

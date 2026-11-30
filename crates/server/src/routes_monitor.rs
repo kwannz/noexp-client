@@ -93,85 +93,6 @@ fn sanitize_error_code(raw: Option<&str>) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-fn redact_prefixed_token(input: &str, prefix: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(pos) = rest.find(prefix) {
-        out.push_str(&rest[..pos]);
-        out.push_str("[REDACTED]");
-        let after = &rest[pos + prefix.len()..];
-        let token_len = after
-            .bytes()
-            .take_while(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
-            })
-            .count();
-        rest = &after[token_len..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn redact_kv_secret(input: &str, key_marker: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let lower = input.to_ascii_lowercase();
-    let marker_lower = key_marker.to_ascii_lowercase();
-    let mut cursor = 0;
-    while let Some(rel_pos) = lower[cursor..].find(&marker_lower) {
-        let abs_pos = cursor + rel_pos;
-        let val_start = abs_pos + key_marker.len();
-        out.push_str(&input[cursor..val_start]);
-        let after = &input[val_start..];
-        let trimmed_ws_len = after
-            .bytes()
-            .take_while(|b| *b == b' ' || *b == b'"' || *b == b'\'')
-            .count();
-        out.push_str(&after[..trimmed_ws_len]);
-        let val_body = &after[trimmed_ws_len..];
-        let secret_len = val_body
-            .bytes()
-            .take_while(|b| {
-                !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b'}' | b';')
-            })
-            .count();
-        out.push_str("[REDACTED]");
-        cursor = val_start + trimmed_ws_len + secret_len;
-    }
-    out.push_str(&input[cursor..]);
-    out
-}
-
-/// Strips API keys, Bearer tokens, and secret key-value fields before persisting ingested feedback.
-fn redact_sensitive_text(raw: &str) -> String {
-    let mut s = raw.to_string();
-    for prefix in ["sk-ant-", "sk-proj-", "sk-", "Bearer ", "bearer "] {
-        s = redact_prefixed_token(&s, prefix);
-    }
-    for marker in [
-        "api_key=",
-        "apiKey=",
-        "api_key:",
-        "apiKey:",
-        "\"api_key\":",
-        "\"apiKey\":",
-        "x-api-key:",
-        "x-api-key=",
-        "authorization:",
-        "password=",
-        "\"password\":",
-        "password:",
-        "token=",
-        "\"token\":",
-        "token:",
-        "secret=",
-        "\"secret\":",
-        "secret:",
-    ] {
-        s = redact_kv_secret(&s, marker);
-    }
-    s
-}
-
 /// `POST /api/telemetry/ingest` — persists allowlisted usage/error metrics into local `telemetry_events`.
 pub async fn telemetry_ingest_handler(
     State(state): State<ServerState>,
@@ -275,7 +196,7 @@ pub async fn feedback_ingest_handler(
         }
     };
 
-    let title = redact_sensitive_text(input.title.trim());
+    let title = app::sanitize_log_line(input.title.trim());
     if title.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -287,11 +208,11 @@ pub async fn feedback_ingest_handler(
             .into_response();
     }
 
-    let description = redact_sensitive_text(input.description.trim());
+    let description = app::sanitize_log_line(input.description.trim());
     let diagnostics_json = input
         .diagnostics_json
         .filter(|s| !s.trim().is_empty())
-        .map(|raw| redact_sensitive_text(&raw))
+        .map(|raw| app::sanitize_log_line(&raw))
         .unwrap_or_else(|| "{}".to_string());
 
     let report = FeedbackReport {

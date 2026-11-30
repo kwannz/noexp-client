@@ -206,18 +206,6 @@ impl HealthProbe for BrowserHealthProbe {
     }
 }
 
-fn find_ssh_binary_in_path() -> Option<std::path::PathBuf> {
-    let bin_name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(bin_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 struct SshHealthProbe {
     ssh: Arc<SshManager>,
 }
@@ -235,13 +223,15 @@ impl HealthProbe for SshHealthProbe {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let Some(bin_path) = find_ssh_binary_in_path() else {
+            let resolved = drivers::resolve_ssh_binary("ssh");
+            let bin_path = std::path::PathBuf::from(&resolved);
+            if !bin_path.is_file() {
                 return Err(AppError::coded(
                     "SSH-050",
                     ErrorClass::UserFixable,
-                    "OpenSSH binary 'ssh' not found in PATH",
+                    "OpenSSH binary 'ssh' not found in PATH or standard OS locations",
                 ));
-            };
+            }
             let aliases = self.ssh.list_config_aliases()?;
             let profiles = self.ssh.list_profiles().await?;
             Ok(format!(
