@@ -6,9 +6,10 @@ pub mod think_tags;
 
 pub use catalog::{sync_gateway_models, synthesize_model_spec};
 pub use protocol::{
-    is_claude_provider, is_stream_options_rejection, process_claude_sse_line,
-    process_openai_sse_line, resolve_claude_messages_url, resolve_models_url,
-    resolve_openai_chat_url, should_use_native_claude_api, ANTHROPIC_VERSION,
+    extract_json_error_message, is_claude_provider, is_stream_options_rejection,
+    normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,
+    resolve_claude_messages_url, resolve_models_url, resolve_openai_chat_url,
+    should_use_native_claude_api, ANTHROPIC_VERSION,
 };
 pub use sse::HttpModelClient;
 pub use think_tags::{ParsedChunk, ThinkStreamParser};

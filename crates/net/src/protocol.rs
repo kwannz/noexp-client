@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use kernel::{AppError, AppResult, GatewayReportedUsage, ToolCallRequest};
 
@@ -282,5 +282,103 @@ pub fn resolve_models_url(base_url: &str) -> String {
         format!("{base}/models")
     } else {
         format!("{base}/v1/models")
+    }
+}
+
+/// Extracts an error message from OpenAI or Anthropic JSON error envelopes
+/// (e.g. `{"error":{"message":"..."}}`, `{"error":"..."}`, or `{"type":"error","error":{"message":"..."}}`).
+pub fn extract_json_error_message(value: &Value) -> Option<String> {
+    if let Some(msg) = value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(msg.to_string());
+    }
+    if let Some(msg) = value
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(msg.to_string());
+    }
+    if value.get("type").and_then(Value::as_str) == Some("error") {
+        if let Some(msg) = value
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(msg.to_string());
+        }
+        return Some("Unknown gateway error".to_string());
+    }
+    None
+}
+
+/// Enforces Anthropic Messages API invariants:
+/// 1. Messages must begin with a `"user"` role turn.
+/// 2. Consecutive messages with the same role (e.g. muted assistant between two user turns,
+///    or tool result adjacent to user text) are merged into a single turn preserving all content blocks.
+pub fn normalize_claude_messages(messages: &[Value]) -> Vec<Value> {
+    let mut merged: Vec<(String, Vec<Value>)> = Vec::new();
+
+    for msg in messages {
+        let Some(role) = msg.get("role").and_then(Value::as_str) else {
+            continue;
+        };
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+        let blocks = content_to_claude_blocks(msg.get("content"));
+        if blocks.is_empty() {
+            continue;
+        }
+        if merged.is_empty() && role != "user" {
+            continue;
+        }
+        if let Some((last_role, last_blocks)) = merged.last_mut() {
+            if last_role == role {
+                last_blocks.extend(blocks);
+                continue;
+            }
+        }
+        merged.push((role.to_string(), blocks));
+    }
+
+    merged
+        .into_iter()
+        .map(|(role, blocks)| {
+            if blocks.len() == 1 {
+                if blocks[0].get("type").and_then(Value::as_str) == Some("text") {
+                    if let Some(text) = blocks[0].get("text").and_then(Value::as_str) {
+                        return json!({
+                            "role": role,
+                            "content": text,
+                        });
+                    }
+                }
+            }
+            json!({
+                "role": role,
+                "content": blocks,
+            })
+        })
+        .collect()
+}
+
+fn content_to_claude_blocks(content: Option<&Value>) -> Vec<Value> {
+    match content {
+        Some(Value::String(text)) => {
+            if text.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![json!({ "type": "text", "text": text })]
+            }
+        }
+        Some(Value::Array(items)) => items.clone(),
+        _ => Vec::new(),
     }
 }

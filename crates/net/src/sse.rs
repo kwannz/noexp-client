@@ -15,10 +15,186 @@ use kernel::{
 use crate::catalog::sync_gateway_models;
 use crate::enhancer::request_gateway_enhancement;
 use crate::protocol::{
-    is_stream_options_rejection, process_claude_sse_line, process_openai_sse_line,
-    resolve_claude_messages_url, resolve_openai_chat_url, ANTHROPIC_VERSION,
+    extract_json_error_message, is_stream_options_rejection, normalize_claude_messages,
+    process_claude_sse_line, process_openai_sse_line, resolve_claude_messages_url,
+    resolve_openai_chat_url, ANTHROPIC_VERSION,
 };
-use crate::think_tags::ThinkStreamParser;
+use crate::think_tags::{ParsedChunk, ThinkStreamParser};
+
+const MAX_NON_SSE_BODY_BYTES: usize = 65_536;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StreamProtocol {
+    OpenAi,
+    Claude,
+}
+
+impl StreamProtocol {
+    fn label(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI",
+            Self::Claude => "Claude",
+        }
+    }
+
+    fn tool_call_prefix(self) -> &'static str {
+        match self {
+            Self::OpenAi => "call",
+            Self::Claude => "toolu",
+        }
+    }
+}
+
+fn push_parsed_chunk(
+    parsed: ParsedChunk,
+    content_buf: &mut String,
+    reasoning_buf: &mut String,
+    on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
+) {
+    if !parsed.reasoning.is_empty() {
+        reasoning_buf.push_str(&parsed.reasoning);
+    }
+    if !parsed.content.is_empty() {
+        content_buf.push_str(&parsed.content);
+    }
+    if !parsed.reasoning.is_empty() || !parsed.content.is_empty() {
+        on_parsed(&parsed.reasoning, &parsed.content);
+    }
+}
+
+fn collect_non_sse_line(trimmed: &str, saw_sse_data: &mut bool, non_sse_body: &mut String) {
+    if trimmed.starts_with("data:") {
+        *saw_sse_data = true;
+    } else if !trimmed.is_empty()
+        && !trimmed.starts_with(':')
+        && !trimmed.starts_with("event:")
+        && !trimmed.starts_with("id:")
+        && !trimmed.starts_with("retry:")
+        && non_sse_body.len() < MAX_NON_SSE_BODY_BYTES
+    {
+        non_sse_body.push_str(trimmed);
+    }
+}
+
+fn process_protocol_line(
+    protocol: StreamProtocol,
+    trimmed: &str,
+    parser: &mut ThinkStreamParser,
+    content_buf: &mut String,
+    reasoning_buf: &mut String,
+    tool_calls_map: &mut BTreeMap<usize, ToolCallRequest>,
+    reported_usage: &mut GatewayReportedUsage,
+    on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
+) -> AppResult<Option<bool>> {
+    match protocol {
+        StreamProtocol::OpenAi => process_openai_sse_line(
+            trimmed,
+            parser,
+            content_buf,
+            reasoning_buf,
+            tool_calls_map,
+            reported_usage,
+            on_parsed,
+        ),
+        StreamProtocol::Claude => process_claude_sse_line(
+            trimmed,
+            parser,
+            content_buf,
+            reasoning_buf,
+            tool_calls_map,
+            reported_usage,
+            on_parsed,
+        ),
+    }
+}
+
+fn handle_non_sse_json_body(
+    protocol: StreamProtocol,
+    raw_body: &str,
+    parser: &mut ThinkStreamParser,
+    content_buf: &mut String,
+    reasoning_buf: &mut String,
+    reported_usage: &mut GatewayReportedUsage,
+    on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
+) -> Result<(), StreamAttemptError> {
+    let trimmed = raw_body.trim();
+    if !trimmed.starts_with('{') {
+        return Ok(());
+    }
+    let Ok(json_val) = serde_json::from_str::<Value>(trimmed) else {
+        return Ok(());
+    };
+
+    if let Some(err_msg) = extract_json_error_message(&json_val) {
+        return Err(StreamAttemptError {
+            error: AppError::Gateway(format!("Gateway error: {err_msg}")),
+            retryable: false,
+            partial_content: String::new(),
+            partial_reasoning: String::new(),
+        });
+    }
+
+    match protocol {
+        StreamProtocol::OpenAi => {
+            if let Some(usage_obj) = json_val.get("usage").and_then(Value::as_object) {
+                if let Some(p) = usage_obj.get("prompt_tokens").and_then(Value::as_u64) {
+                    reported_usage.prompt_tokens = Some(p as u32);
+                }
+                if let Some(c) = usage_obj.get("completion_tokens").and_then(Value::as_u64) {
+                    reported_usage.completion_tokens = Some(c as u32);
+                }
+                if let Some(t) = usage_obj.get("total_tokens").and_then(Value::as_u64) {
+                    reported_usage.total_tokens = Some(t as u32);
+                }
+            }
+            if let Some(msg) = json_val.pointer("/choices/0/message") {
+                if let Some(r) = msg
+                    .get("reasoning_content")
+                    .and_then(Value::as_str)
+                    .or_else(|| msg.get("reasoning").and_then(Value::as_str))
+                {
+                    let parsed = parser.push_reasoning(r);
+                    push_parsed_chunk(parsed, content_buf, reasoning_buf, on_parsed);
+                }
+                if let Some(c) = msg.get("content").and_then(Value::as_str) {
+                    let parsed = parser.push_content(c);
+                    push_parsed_chunk(parsed, content_buf, reasoning_buf, on_parsed);
+                }
+            }
+        }
+        StreamProtocol::Claude => {
+            if let Some(usage_obj) = json_val.get("usage").and_then(Value::as_object) {
+                if let Some(p) = usage_obj.get("input_tokens").and_then(Value::as_u64) {
+                    reported_usage.prompt_tokens = Some(p as u32);
+                }
+                if let Some(c) = usage_obj.get("output_tokens").and_then(Value::as_u64) {
+                    reported_usage.completion_tokens = Some(c as u32);
+                }
+            }
+            if let Some(blocks) = json_val.get("content").and_then(Value::as_array) {
+                for block in blocks {
+                    match block.get("type").and_then(Value::as_str).unwrap_or("") {
+                        "thinking" => {
+                            if let Some(t) = block.get("thinking").and_then(Value::as_str) {
+                                let parsed = parser.push_reasoning(t);
+                                push_parsed_chunk(parsed, content_buf, reasoning_buf, on_parsed);
+                            }
+                        }
+                        "text" => {
+                            if let Some(t) = block.get("text").and_then(Value::as_str) {
+                                let parsed = parser.push_content(t);
+                                push_parsed_chunk(parsed, content_buf, reasoning_buf, on_parsed);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct HttpModelClient {
@@ -42,6 +218,153 @@ impl HttpModelClient {
 
     pub fn client(&self) -> &reqwest::Client {
         &self.client
+    }
+
+    async fn read_sse_or_json_stream(
+        &self,
+        protocol: StreamProtocol,
+        response: reqwest::Response,
+        cancel_rx: &mut watch::Receiver<bool>,
+        on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
+    ) -> Result<StreamAttemptOutput, StreamAttemptError> {
+        let mut parser = ThinkStreamParser::new();
+        let mut content_buf = String::new();
+        let mut reasoning_buf = String::new();
+        let mut tool_calls_map: BTreeMap<usize, ToolCallRequest> = BTreeMap::new();
+        let mut reported_usage = GatewayReportedUsage::default();
+        let mut byte_buf: Vec<u8> = Vec::new();
+        let mut byte_stream = response.bytes_stream();
+        let mut cancelled = false;
+        let mut saw_done = false;
+        let mut saw_sse_data = false;
+        let mut non_sse_body = String::new();
+
+        loop {
+            let next_item = tokio::select! {
+                biased;
+                changed = cancel_rx.changed() => {
+                    if changed.is_ok() && *cancel_rx.borrow() {
+                        cancelled = true;
+                        break;
+                    }
+                    if changed.is_err() {
+                        match byte_stream.next().await {
+                            Some(item) => Some(item),
+                            None => None,
+                        }
+                    } else {
+                        continue;
+                    }
+                }
+                chunk = byte_stream.next() => chunk,
+            };
+
+            let Some(chunk_res) = next_item else {
+                break;
+            };
+            let bytes = chunk_res.map_err(|e| StreamAttemptError {
+                error: AppError::Gateway(format!(
+                    "{} SSE stream read error: {e}",
+                    protocol.label()
+                )),
+                retryable: true,
+                partial_content: content_buf.clone(),
+                partial_reasoning: reasoning_buf.clone(),
+            })?;
+            byte_buf.extend_from_slice(&bytes);
+
+            while let Some(newline_pos) = byte_buf.iter().position(|&b| b == b'\n') {
+                let raw_line: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
+                let line = String::from_utf8_lossy(&raw_line);
+                let trimmed = line.trim();
+                collect_non_sse_line(trimmed, &mut saw_sse_data, &mut non_sse_body);
+                if let Some(done) = process_protocol_line(
+                    protocol,
+                    trimmed,
+                    &mut parser,
+                    &mut content_buf,
+                    &mut reasoning_buf,
+                    &mut tool_calls_map,
+                    &mut reported_usage,
+                    on_parsed,
+                )
+                .map_err(|err| StreamAttemptError {
+                    error: err,
+                    retryable: true,
+                    partial_content: content_buf.clone(),
+                    partial_reasoning: reasoning_buf.clone(),
+                })? {
+                    if done {
+                        saw_done = true;
+                        break;
+                    }
+                }
+            }
+            if saw_done {
+                break;
+            }
+        }
+
+        if !cancelled && !saw_done && !byte_buf.is_empty() {
+            let trailing = String::from_utf8_lossy(&byte_buf);
+            let trimmed = trailing.trim();
+            collect_non_sse_line(trimmed, &mut saw_sse_data, &mut non_sse_body);
+            if let Some(done) = process_protocol_line(
+                protocol,
+                trimmed,
+                &mut parser,
+                &mut content_buf,
+                &mut reasoning_buf,
+                &mut tool_calls_map,
+                &mut reported_usage,
+                on_parsed,
+            )
+            .map_err(|err| StreamAttemptError {
+                error: err,
+                retryable: true,
+                partial_content: content_buf.clone(),
+                partial_reasoning: reasoning_buf.clone(),
+            })? {
+                if done {
+                    saw_done = true;
+                }
+            }
+        }
+
+        if !cancelled && !saw_done && !saw_sse_data && content_buf.is_empty() {
+            handle_non_sse_json_body(
+                protocol,
+                &non_sse_body,
+                &mut parser,
+                &mut content_buf,
+                &mut reasoning_buf,
+                &mut reported_usage,
+                on_parsed,
+            )?;
+        }
+
+        let flushed = parser.finish();
+        push_parsed_chunk(flushed, &mut content_buf, &mut reasoning_buf, on_parsed);
+
+        let prefix = protocol.tool_call_prefix();
+        let tool_calls: Vec<ToolCallRequest> = tool_calls_map
+            .into_values()
+            .filter(|tc| !tc.name.trim().is_empty())
+            .map(|mut tc| {
+                if tc.id.trim().is_empty() {
+                    tc.id = format!("{prefix}_{}", Uuid::new_v4());
+                }
+                tc
+            })
+            .collect();
+
+        Ok(StreamAttemptOutput {
+            content: content_buf,
+            reasoning: reasoning_buf,
+            tool_calls,
+            reported_usage,
+            cancelled,
+        })
     }
 
     async fn stream_openai(
@@ -102,204 +425,8 @@ impl HttpModelClient {
             });
         };
 
-        let mut parser = ThinkStreamParser::new();
-        let mut content_buf = String::new();
-        let mut reasoning_buf = String::new();
-        let mut tool_calls_map: BTreeMap<usize, ToolCallRequest> = BTreeMap::new();
-        let mut reported_usage = GatewayReportedUsage::default();
-        let mut byte_buf: Vec<u8> = Vec::new();
-        let mut byte_stream = response.bytes_stream();
-        let mut cancelled = false;
-        let mut saw_done = false;
-        let mut saw_sse_data = false;
-        let mut non_sse_body = String::new();
-
-        loop {
-            let next_item = tokio::select! {
-                biased;
-                _ = cancel_rx.changed() => {
-                    if *cancel_rx.borrow() {
-                        cancelled = true;
-                        break;
-                    }
-                    continue;
-                }
-                chunk = byte_stream.next() => chunk,
-            };
-
-            let Some(chunk_res) = next_item else {
-                break;
-            };
-            let bytes = chunk_res.map_err(|e| StreamAttemptError {
-                error: AppError::Gateway(format!("OpenAI SSE stream read error: {e}")),
-                retryable: true,
-                partial_content: content_buf.clone(),
-                partial_reasoning: reasoning_buf.clone(),
-            })?;
-            byte_buf.extend_from_slice(&bytes);
-
-            while let Some(newline_pos) = byte_buf.iter().position(|&b| b == b'\n') {
-                let raw_line: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
-                let line = String::from_utf8_lossy(&raw_line);
-                let trimmed = line.trim();
-                if trimmed.starts_with("data:") {
-                    saw_sse_data = true;
-                } else if !trimmed.is_empty()
-                    && !trimmed.starts_with(':')
-                    && !trimmed.starts_with("event:")
-                    && !trimmed.starts_with("id:")
-                    && !trimmed.starts_with("retry:")
-                    && non_sse_body.len() < 4_096
-                {
-                    non_sse_body.push_str(trimmed);
-                }
-                if let Some(done) = process_openai_sse_line(
-                    trimmed,
-                    &mut parser,
-                    &mut content_buf,
-                    &mut reasoning_buf,
-                    &mut tool_calls_map,
-                    &mut reported_usage,
-                    on_parsed,
-                )
-                .map_err(|err| StreamAttemptError {
-                    error: err,
-                    retryable: true,
-                    partial_content: content_buf.clone(),
-                    partial_reasoning: reasoning_buf.clone(),
-                })? {
-                    if done {
-                        saw_done = true;
-                        break;
-                    }
-                }
-            }
-            if saw_done {
-                break;
-            }
-        }
-
-        if !cancelled && !saw_done && !byte_buf.is_empty() {
-            let trailing = String::from_utf8_lossy(&byte_buf);
-            let trimmed = trailing.trim();
-            if trimmed.starts_with("data:") {
-                saw_sse_data = true;
-            } else if !trimmed.is_empty()
-                && !trimmed.starts_with(':')
-                && !trimmed.starts_with("event:")
-                && !trimmed.starts_with("id:")
-                && !trimmed.starts_with("retry:")
-                && non_sse_body.len() < 4_096
-            {
-                non_sse_body.push_str(trimmed);
-            }
-            let _ = process_openai_sse_line(
-                trimmed,
-                &mut parser,
-                &mut content_buf,
-                &mut reasoning_buf,
-                &mut tool_calls_map,
-                &mut reported_usage,
-                on_parsed,
-            )
-            .map_err(|err| StreamAttemptError {
-                error: err,
-                retryable: true,
-                partial_content: content_buf.clone(),
-                partial_reasoning: reasoning_buf.clone(),
-            })?;
-        }
-
-        if !cancelled && !saw_done && !saw_sse_data && content_buf.is_empty() {
-            let raw_trimmed = non_sse_body.trim();
-            if raw_trimmed.starts_with('{') {
-                if let Ok(json_val) = serde_json::from_str::<Value>(raw_trimmed) {
-                    if let Some(err_msg) = json_val
-                        .pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .or_else(|| json_val.get("error").and_then(Value::as_str))
-                    {
-                        return Err(StreamAttemptError {
-                            error: AppError::Gateway(format!("Gateway error: {err_msg}")),
-                            retryable: false,
-                            partial_content: String::new(),
-                            partial_reasoning: String::new(),
-                        });
-                    }
-                    if let Some(usage_obj) = json_val.get("usage").and_then(Value::as_object) {
-                        if let Some(p) = usage_obj.get("prompt_tokens").and_then(Value::as_u64) {
-                            reported_usage.prompt_tokens = Some(p as u32);
-                        }
-                        if let Some(c) = usage_obj.get("completion_tokens").and_then(Value::as_u64) {
-                            reported_usage.completion_tokens = Some(c as u32);
-                        }
-                        if let Some(t) = usage_obj.get("total_tokens").and_then(Value::as_u64) {
-                            reported_usage.total_tokens = Some(t as u32);
-                        }
-                    }
-                    if let Some(msg) = json_val.pointer("/choices/0/message") {
-                        if let Some(r) = msg
-                            .get("reasoning_content")
-                            .and_then(Value::as_str)
-                            .or_else(|| msg.get("reasoning").and_then(Value::as_str))
-                        {
-                            let parsed = parser.push_reasoning(r);
-                            if !parsed.reasoning.is_empty() {
-                                reasoning_buf.push_str(&parsed.reasoning);
-                            }
-                            if !parsed.content.is_empty() {
-                                content_buf.push_str(&parsed.content);
-                            }
-                            if !parsed.reasoning.is_empty() || !parsed.content.is_empty() {
-                                on_parsed(&parsed.reasoning, &parsed.content);
-                            }
-                        }
-                        if let Some(c) = msg.get("content").and_then(Value::as_str) {
-                            let parsed = parser.push_content(c);
-                            if !parsed.reasoning.is_empty() {
-                                reasoning_buf.push_str(&parsed.reasoning);
-                            }
-                            if !parsed.content.is_empty() {
-                                content_buf.push_str(&parsed.content);
-                            }
-                            if !parsed.reasoning.is_empty() || !parsed.content.is_empty() {
-                                on_parsed(&parsed.reasoning, &parsed.content);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        let flushed = parser.finish();
-        if !flushed.reasoning.is_empty() {
-            reasoning_buf.push_str(&flushed.reasoning);
-        }
-        if !flushed.content.is_empty() {
-            content_buf.push_str(&flushed.content);
-        }
-        if !flushed.reasoning.is_empty() || !flushed.content.is_empty() {
-            on_parsed(&flushed.reasoning, &flushed.content);
-        }
-
-        let tool_calls: Vec<ToolCallRequest> = tool_calls_map
-            .into_values()
-            .filter(|tc| !tc.name.trim().is_empty())
-            .map(|mut tc| {
-                if tc.id.trim().is_empty() {
-                    tc.id = format!("call_{}", Uuid::new_v4());
-                }
-                tc
-            })
-            .collect();
-
-        Ok(StreamAttemptOutput {
-            content: content_buf,
-            reasoning: reasoning_buf,
-            tool_calls,
-            reported_usage,
-            cancelled,
-        })
+        self.read_sse_or_json_stream(StreamProtocol::OpenAi, response, cancel_rx, on_parsed)
+            .await
     }
 
     async fn stream_claude(
@@ -309,13 +436,14 @@ impl HttpModelClient {
         on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
     ) -> Result<StreamAttemptOutput, StreamAttemptError> {
         let url = resolve_claude_messages_url(&req.config.gateway_base_url);
+        let normalized_messages = normalize_claude_messages(req.claude_messages);
 
         let mut body = json!({
             "model": req.model_id,
             "max_tokens": if req.enable_thinking { 8192 } else { 4096 },
             "stream": true,
             "system": req.claude_system,
-            "messages": req.claude_messages,
+            "messages": normalized_messages,
         });
         if let Some(obj) = body.as_object_mut() {
             if req.enable_thinking {
@@ -351,117 +479,8 @@ impl HttpModelClient {
             });
         };
 
-        let mut parser = ThinkStreamParser::new();
-        let mut content_buf = String::new();
-        let mut reasoning_buf = String::new();
-        let mut tool_calls_map: BTreeMap<usize, ToolCallRequest> = BTreeMap::new();
-        let mut reported_usage = GatewayReportedUsage::default();
-        let mut byte_buf: Vec<u8> = Vec::new();
-        let mut byte_stream = response.bytes_stream();
-        let mut cancelled = false;
-        let mut saw_stop = false;
-
-        loop {
-            let next_item = tokio::select! {
-                biased;
-                _ = cancel_rx.changed() => {
-                    if *cancel_rx.borrow() {
-                        cancelled = true;
-                        break;
-                    }
-                    continue;
-                }
-                chunk = byte_stream.next() => chunk,
-            };
-
-            let Some(chunk_res) = next_item else {
-                break;
-            };
-            let bytes = chunk_res.map_err(|e| StreamAttemptError {
-                error: AppError::Gateway(format!("Claude SSE stream read error: {e}")),
-                retryable: true,
-                partial_content: content_buf.clone(),
-                partial_reasoning: reasoning_buf.clone(),
-            })?;
-            byte_buf.extend_from_slice(&bytes);
-
-            while let Some(newline_pos) = byte_buf.iter().position(|&b| b == b'\n') {
-                let raw_line: Vec<u8> = byte_buf.drain(..=newline_pos).collect();
-                let line = String::from_utf8_lossy(&raw_line);
-                if let Some(done) = process_claude_sse_line(
-                    line.trim(),
-                    &mut parser,
-                    &mut content_buf,
-                    &mut reasoning_buf,
-                    &mut tool_calls_map,
-                    &mut reported_usage,
-                    on_parsed,
-                )
-                .map_err(|err| StreamAttemptError {
-                    error: err,
-                    retryable: true,
-                    partial_content: content_buf.clone(),
-                    partial_reasoning: reasoning_buf.clone(),
-                })? {
-                    if done {
-                        saw_stop = true;
-                        break;
-                    }
-                }
-            }
-            if saw_stop {
-                break;
-            }
-        }
-
-        if !cancelled && !saw_stop && !byte_buf.is_empty() {
-            let trailing = String::from_utf8_lossy(&byte_buf);
-            let _ = process_claude_sse_line(
-                trailing.trim(),
-                &mut parser,
-                &mut content_buf,
-                &mut reasoning_buf,
-                &mut tool_calls_map,
-                &mut reported_usage,
-                on_parsed,
-            )
-            .map_err(|err| StreamAttemptError {
-                error: err,
-                retryable: true,
-                partial_content: content_buf.clone(),
-                partial_reasoning: reasoning_buf.clone(),
-            })?;
-        }
-
-        let flushed = parser.finish();
-        if !flushed.reasoning.is_empty() {
-            reasoning_buf.push_str(&flushed.reasoning);
-        }
-        if !flushed.content.is_empty() {
-            content_buf.push_str(&flushed.content);
-        }
-        if !flushed.reasoning.is_empty() || !flushed.content.is_empty() {
-            on_parsed(&flushed.reasoning, &flushed.content);
-        }
-
-        let tool_calls: Vec<ToolCallRequest> = tool_calls_map
-            .into_values()
-            .filter(|tc| !tc.name.trim().is_empty())
-            .map(|mut tc| {
-                if tc.id.trim().is_empty() {
-                    tc.id = format!("toolu_{}", Uuid::new_v4());
-                }
-                tc
-            })
-            .collect();
-
-        Ok(StreamAttemptOutput {
-            content: content_buf,
-            reasoning: reasoning_buf,
-            tool_calls,
-            reported_usage,
-            cancelled,
-        })
+        self.read_sse_or_json_stream(StreamProtocol::Claude, response, cancel_rx, on_parsed)
+            .await
     }
 
     async fn send_gateway_request(

@@ -2,58 +2,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use kernel::{AppError, AppResult, estimate_tokens, GatewayReportedUsage};
 use crate::protocol::resolve_models_url;
-use kernel::{find_model, GlobalConfig, ModelSpec, TokenUsage};
+use kernel::{find_model, AppError, AppResult, GlobalConfig, ModelSpec};
 
 const FALLBACK_INPUT_PRICE_PER_1K: f64 = 0.002;
 const FALLBACK_OUTPUT_PRICE_PER_1K: f64 = 0.008;
-
-pub fn compute_token_usage(
-    fallback_prompt_tokens: u32,
-    content: &str,
-    reasoning: &str,
-    reported: GatewayReportedUsage,
-    model_spec: Option<&ModelSpec>,
-) -> TokenUsage {
-    let prompt_tokens = reported
-        .prompt_tokens
-        .filter(|&v| v > 0)
-        .unwrap_or(fallback_prompt_tokens);
-    let completion_tokens = reported
-        .completion_tokens
-        .filter(|&v| v > 0)
-        .unwrap_or_else(|| estimate_tokens(content).saturating_add(estimate_tokens(reasoning)));
-    let total_tokens = reported
-        .total_tokens
-        .filter(|&v| v > 0)
-        .unwrap_or_else(|| prompt_tokens.saturating_add(completion_tokens));
-
-    let (input_price, output_price, multiplier) = match model_spec {
-        Some(spec) => (
-            spec.input_price_per_1k,
-            spec.output_price_per_1k,
-            spec.billing_multiplier,
-        ),
-        None => (FALLBACK_INPUT_PRICE_PER_1K, FALLBACK_OUTPUT_PRICE_PER_1K, 1.0),
-    };
-
-    let raw_cost = ((f64::from(prompt_tokens) / 1000.0) * input_price
-        + (f64::from(completion_tokens) / 1000.0) * output_price)
-        * multiplier;
-    let cost_usd = if raw_cost.is_finite() && raw_cost > 0.0 {
-        (raw_cost * 1_000_000.0).round() / 1_000_000.0
-    } else {
-        0.0
-    };
-
-    TokenUsage {
-        prompt_tokens,
-        completion_tokens,
-        total_tokens,
-        cost_usd,
-    }
-}
 
 /// Discovers live models from an OpenAI-compatible gateway (`GET {base}/v1/models`),
 /// merging curated metadata from `default_models()` and synthesizing clean `ModelSpec`
@@ -263,18 +216,5 @@ pub fn synthesize_model_spec(
         context_window,
         input_price_per_1k,
         output_price_per_1k,
-    }
-}
-
-pub fn derive_conversation_title(content: &str) -> Option<String> {
-    let first_line = content.lines().next().unwrap_or("").trim();
-    if first_line.is_empty() {
-        return None;
-    }
-    let truncated: String = first_line.chars().take(48).collect();
-    if first_line.chars().count() > 48 {
-        Some(format!("{}...", truncated.trim_end()))
-    } else {
-        Some(truncated)
     }
 }
