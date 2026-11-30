@@ -1,0 +1,222 @@
+//! Run preparation & background spawn helpers extracted from `runner.rs` (Rule 10).
+
+use std::sync::Arc;
+
+use uuid::Uuid;
+
+use kernel::{
+    AppError, AppResult, EventSink, MessageRole, RetryMessageRequest, RunStartedResponse,
+    SendMessageRequest,
+};
+
+use crate::run::protocol_helpers::derive_conversation_title;
+use crate::run::runner::{HarnessRunner, PreparedRun};
+
+impl HarnessRunner {
+    /// Persists the user message + placeholder assistant node and registers the run so the
+    /// caller can return `RunStartedResponse` immediately and drive `execute_run` asynchronously.
+    pub fn prepare_send_message(
+        &self,
+        req: &SendMessageRequest,
+    ) -> AppResult<(RunStartedResponse, PreparedRun)> {
+        if req.content.trim().is_empty() && req.attachments.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Message content or attachments must be provided".to_string(),
+            ));
+        }
+
+        let conv = self.store.get_conversation(&req.conversation_id)?;
+        let resolved_model = req
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| conv.active_model.clone());
+        let resolved_preset = req.preset_id.clone().or_else(|| conv.preset_id.clone());
+
+        let is_default_title = conv.title.trim().is_empty()
+            || conv.title == "New Conversation"
+            || conv.title == "New Chat";
+        let auto_title = if conv.root_message_id.is_none() && is_default_title {
+            derive_conversation_title(&req.content)
+        } else {
+            None
+        };
+
+        if auto_title.is_some()
+            || resolved_model != conv.active_model
+            || resolved_preset != conv.preset_id
+        {
+            self.store.update_conversation_meta(
+                &req.conversation_id,
+                auto_title.as_deref(),
+                Some(&resolved_model),
+                Some(resolved_preset.as_deref()),
+                None,
+            )?;
+        }
+
+        let effective_parent_id = match &req.parent_id {
+            Some(pid) if !pid.trim().is_empty() => Some(pid.clone()),
+            _ => {
+                if conv.root_message_id.is_some() {
+                    let active_path = self.store.get_active_path(&req.conversation_id)?;
+                    active_path.last().map(|node| node.id.clone())
+                } else {
+                    None
+                }
+            }
+        };
+
+        let user_node = self.store.add_message_branch(
+            &req.conversation_id,
+            effective_parent_id,
+            MessageRole::User,
+            None,
+            req.content.clone(),
+            None,
+            req.attachments.clone(),
+            None,
+        )?;
+
+        let assistant_node = self.store.add_message_branch(
+            &req.conversation_id,
+            Some(user_node.id.clone()),
+            MessageRole::Assistant,
+            Some(resolved_model.clone()),
+            String::new(),
+            None,
+            Vec::new(),
+            None,
+        )?;
+
+        let run_id = Uuid::new_v4().to_string();
+        let cancel_rx = self.register_run(&run_id)?;
+
+        let response = RunStartedResponse {
+            run_id: run_id.clone(),
+            user_message_id: Some(user_node.id),
+            assistant_message_id: assistant_node.id.clone(),
+        };
+        let prepared = PreparedRun {
+            run_id,
+            conversation_id: req.conversation_id.clone(),
+            assistant_message_id: assistant_node.id,
+            model_id: resolved_model,
+            preset_id: resolved_preset,
+            enable_thinking: req.enable_thinking,
+            enable_browser: req.enable_browser,
+            cancel_rx,
+        };
+        Ok((response, prepared))
+    }
+
+    /// Creates a new sibling assistant branch under the target assistant message's parent
+    /// (enabling `< 1/2 >` in-place model comparison) and registers the run.
+    pub fn prepare_retry_message(
+        &self,
+        req: &RetryMessageRequest,
+    ) -> AppResult<(RunStartedResponse, PreparedRun)> {
+        let model_clean = req.model.trim();
+        if model_clean.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Retry model cannot be empty".to_string(),
+            ));
+        }
+
+        let conv = self.store.get_conversation(&req.conversation_id)?;
+        let target = self.store.get_message_node(&req.target_assistant_id)?;
+        if target.conversation_id != req.conversation_id {
+            return Err(AppError::InvalidInput(
+                "Target assistant message does not belong to specified conversation".to_string(),
+            ));
+        }
+        if target.role != MessageRole::Assistant {
+            return Err(AppError::InvalidInput(
+                "Target message for retry must be an assistant message".to_string(),
+            ));
+        }
+        let parent_id = target.parent_id.ok_or_else(|| {
+            AppError::InvalidInput("Target assistant message has no parent message".to_string())
+        })?;
+
+        if model_clean != conv.active_model {
+            self.store.update_conversation_meta(
+                &req.conversation_id,
+                None,
+                Some(model_clean),
+                None,
+                None,
+            )?;
+        }
+
+        let sibling = self.store.add_message_branch(
+            &req.conversation_id,
+            Some(parent_id),
+            MessageRole::Assistant,
+            Some(model_clean.to_string()),
+            String::new(),
+            None,
+            Vec::new(),
+            None,
+        )?;
+
+        let run_id = Uuid::new_v4().to_string();
+        let cancel_rx = self.register_run(&run_id)?;
+
+        let response = RunStartedResponse {
+            run_id: run_id.clone(),
+            user_message_id: None,
+            assistant_message_id: sibling.id.clone(),
+        };
+        let prepared = PreparedRun {
+            run_id,
+            conversation_id: req.conversation_id.clone(),
+            assistant_message_id: sibling.id,
+            model_id: model_clean.to_string(),
+            preset_id: conv.preset_id,
+            enable_thinking: req.enable_thinking,
+            enable_browser: req.enable_browser,
+            cancel_rx,
+        };
+        Ok((response, prepared))
+    }
+
+    /// Spawns `send_message` execution on the Tokio runtime and returns `RunStartedResponse`
+    /// immediately so Tauri IPC never blocks during streaming.
+    pub fn spawn_send_message(
+        &self,
+        req: SendMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+            AppError::Internal(
+                "Tokio runtime is unavailable; spawn_send_message must be called inside an active Tokio runtime"
+                    .to_string(),
+            )
+        })?;
+        let (response, prepared) = self.prepare_send_message(&req)?;
+        let runner = self.clone();
+        handle.spawn(runner.run_spawned(prepared, sink));
+        Ok(response)
+    }
+
+    /// Spawns `retry_message_with_model` execution on the Tokio runtime and returns immediately.
+    pub fn spawn_retry_message(
+        &self,
+        req: RetryMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+            AppError::Internal(
+                "Tokio runtime is unavailable; spawn_retry_message must be called inside an active Tokio runtime"
+                    .to_string(),
+            )
+        })?;
+        let (response, prepared) = self.prepare_retry_message(&req)?;
+        let runner = self.clone();
+        handle.spawn(runner.run_spawned(prepared, sink));
+        Ok(response)
+    }
+}

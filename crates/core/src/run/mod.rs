@@ -2,8 +2,10 @@ pub mod events;
 pub mod finalize;
 pub mod limits;
 pub mod loop_guard;
+pub mod prepare;
 pub mod protocol_helpers;
 pub mod runner;
+pub mod stage5_hooks;
 pub mod streaming;
 
 pub use limits::{
@@ -18,3 +20,5 @@ pub use runner::{HarnessRunner, PreparedRun, RunOutcome};
 mod tests_compactor;
 #[cfg(test)]
 mod tests_stage4;
+#[cfg(test)]
+mod tests_stage5;

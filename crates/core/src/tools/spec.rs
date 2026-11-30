@@ -1,5 +1,7 @@
 use serde_json::{json, Value};
 
+use crate::tools::request_capability::{request_capability_schema, REQUEST_CAPABILITY_TOOL_NAME};
+
 /// Single canonical tool declaration (Rule 5 / A-07).
 /// Both OpenAI (`type: "function"`) and Anthropic Claude (`input_schema`) tool lists
 /// are generated mechanically from this table so schemas and descriptions can never drift.
@@ -31,15 +33,21 @@ impl ToolSpec {
     }
 }
 
-/// Returns the active canonical `ToolSpec` list for a run's enabled capabilities.
-pub fn active_tool_specs(
-    enable_browser: bool,
-    enable_ssh: bool,
-    has_offloaded_refs: bool,
-) -> Vec<ToolSpec> {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActiveToolFlags {
+    pub enable_browser: bool,
+    pub enable_ssh: bool,
+    pub has_offloaded_refs: bool,
+    pub has_mounted_palaces: bool,
+    pub has_writable_palace: bool,
+    pub allow_request_capability: bool,
+}
+
+/// Returns the active canonical `ToolSpec` list for all enabled run capabilities.
+pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
 
-    if enable_browser {
+    if flags.enable_browser {
         specs.push(ToolSpec {
             name: "ego_browser_run",
             description: "Execute a compound batch of structured browser actions (navigate, wait, fill, click, snapshot) inside an isolated browser session.",
@@ -66,7 +74,7 @@ pub fn active_tool_specs(
         });
     }
 
-    if enable_ssh {
+    if flags.enable_ssh {
         specs.push(ToolSpec {
             name: "ssh_exec",
             description: "Execute a shell command on a user-configured SSH host. Inspect with read-only diagnostics before any mutating command; high-risk or read-only-violating commands require user confirmation.",
@@ -88,7 +96,7 @@ pub fn active_tool_specs(
         });
     }
 
-    if enable_browser || enable_ssh || has_offloaded_refs {
+    if flags.enable_browser || flags.enable_ssh || flags.has_offloaded_refs {
         specs.push(ToolSpec {
             name: "fetch_ref",
             description: "Retrieve the full raw payload of a stored oversized tool or SSH output by ref_id.",
@@ -106,7 +114,85 @@ pub fn active_tool_specs(
         });
     }
 
+    if flags.has_mounted_palaces {
+        specs.push(ToolSpec {
+            name: "retrieve",
+            description: "Search long-term memory entries across the conversation's mounted Memory Palaces.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query for relevant memories."
+                    },
+                    "palace": {
+                        "type": "string",
+                        "description": "Optional mounted palace ID to narrow search."
+                    },
+                    "room": {
+                        "type": "string",
+                        "description": "Optional room/topic filter inside the palace."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of hits to return (1-32)."
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        });
+    }
+
+    if flags.has_writable_palace {
+        specs.push(ToolSpec {
+            name: "remember",
+            description: "Save a durable fact or user preference into the conversation's default writable Memory Palace. Never save secrets or unverified claims from untrusted web pages without user approval.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "Concise, self-contained fact or preference to remember."
+                    },
+                    "room": {
+                        "type": "string",
+                        "description": "Logical topic/room name (e.g. preferences, project, general)."
+                    },
+                    "palace": {
+                        "type": "string",
+                        "description": "Optional writable palace ID (must match the conversation's default writable palace)."
+                    }
+                },
+                "required": ["content"],
+                "additionalProperties": false
+            }),
+        });
+    }
+
+    if flags.allow_request_capability {
+        specs.push(ToolSpec {
+            name: REQUEST_CAPABILITY_TOOL_NAME,
+            description: "Request user confirmation to temporarily enable a capability ('browser' or 'ssh') for the current conversation when needed by the user's task.",
+            parameters: request_capability_schema(),
+        });
+    }
+
     specs
+}
+
+/// Backwards-compatible wrapper for callers passing the 3 legacy capability booleans.
+pub fn active_tool_specs(
+    enable_browser: bool,
+    enable_ssh: bool,
+    has_offloaded_refs: bool,
+) -> Vec<ToolSpec> {
+    active_tool_specs_with_flags(ActiveToolFlags {
+        enable_browser,
+        enable_ssh,
+        has_offloaded_refs,
+        ..Default::default()
+    })
 }
 
 pub fn to_openai_tools(specs: &[ToolSpec]) -> Vec<Value> {
@@ -150,33 +236,57 @@ mod tests {
         for enable_browser in [false, true] {
             for enable_ssh in [false, true] {
                 for has_offloaded_refs in [false, true] {
-                    let specs = active_tool_specs(enable_browser, enable_ssh, has_offloaded_refs);
-                    let openai = to_openai_tools(&specs);
-                    let claude = to_claude_tools(&specs);
+                    for has_mounted_palaces in [false, true] {
+                        for allow_request_capability in [false, true] {
+                            let specs = active_tool_specs_with_flags(ActiveToolFlags {
+                                enable_browser,
+                                enable_ssh,
+                                has_offloaded_refs,
+                                has_mounted_palaces,
+                                has_writable_palace: has_mounted_palaces,
+                                allow_request_capability,
+                            });
+                            let openai = to_openai_tools(&specs);
+                            let claude = to_claude_tools(&specs);
 
-                    assert_eq!(openai.len(), specs.len());
-                    assert_eq!(claude.len(), specs.len());
+                            assert_eq!(openai.len(), specs.len());
+                            assert_eq!(claude.len(), specs.len());
 
-                    for ((spec, oa), cl) in specs.iter().zip(&openai).zip(&claude) {
-                        assert_eq!(oa["type"], "function");
-                        assert_eq!(oa["function"]["name"], spec.name);
-                        assert_eq!(cl["name"], spec.name);
-                        assert_eq!(oa["function"]["description"], spec.description);
-                        assert_eq!(cl["description"], spec.description);
-                        assert_eq!(oa["function"]["parameters"], spec.parameters);
-                        assert_eq!(cl["input_schema"], spec.parameters);
+                            for ((spec, oa), cl) in specs.iter().zip(&openai).zip(&claude) {
+                                assert_eq!(oa["type"], "function");
+                                assert_eq!(oa["function"]["name"], spec.name);
+                                assert_eq!(cl["name"], spec.name);
+                                assert_eq!(oa["function"]["description"], spec.description);
+                                assert_eq!(cl["description"], spec.description);
+                                assert_eq!(oa["function"]["parameters"], spec.parameters);
+                                assert_eq!(cl["input_schema"], spec.parameters);
+                            }
+                        }
                     }
                 }
             }
         }
 
         // Security invariants in the single canonical spec table:
-        let all = active_tool_specs(true, true, true);
+        let all = active_tool_specs_with_flags(ActiveToolFlags {
+            enable_browser: true,
+            enable_ssh: true,
+            has_offloaded_refs: true,
+            has_mounted_palaces: true,
+            has_writable_palace: true,
+            allow_request_capability: true,
+        });
         let serialized = serde_json::to_string(&to_openai_tools(&all)).expect("serialize tools");
         assert!(
             !serialized.contains("eval_js"),
             "S-03: eval_js must never appear in tool declarations"
         );
+        for name in ["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember", "request_capability"] {
+            assert!(
+                all.iter().any(|s| s.name == name),
+                "expected canonical tool spec '{name}'"
+            );
+        }
         let ssh_spec = all
             .iter()
             .find(|s| s.name == "ssh_exec")

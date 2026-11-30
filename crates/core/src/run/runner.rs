@@ -5,17 +5,16 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 use tracing::Instrument;
-use uuid::Uuid;
 
 use kernel::{
     run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
-    BrowserDriver, EventSink, GatewayReportedUsage, HarnessPhase, MessageRole, ModelClient,
-    RetryMessageRequest, RunStartedResponse, SendMessageRequest, SshHostState, Store, TokenUsage,
-    DEFAULT_CONTEXT_WINDOW,
+    BrowserDriver, Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore,
+    ModelClient, Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::context::maybe_compact_context;
 use crate::guard::ApprovalGate;
+use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
 use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
@@ -28,11 +27,15 @@ use crate::run::limits::{
 };
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
-    build_claude_tools, build_initial_claude_messages, build_initial_openai_messages,
-    build_openai_tools, derive_conversation_title, is_browser_tool_enabled,
-    slice_history_before_assistant,
+    build_initial_claude_messages, build_initial_openai_messages, slice_history_before_assistant,
+};
+use crate::run::stage5_hooks::{
+    compute_active_tool_flags, finish_conversation_browser_spaces_on_normal_end, is_untrusted_tool,
+    load_mounted_palace_context, maybe_auto_distill_level4_after_compaction,
+    recall_l5_memories_for_turn, resume_handed_off_browser_if_needed,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::spec::{active_tool_specs_with_flags, to_claude_tools, to_openai_tools};
 use crate::tools::SshManager;
 
 #[derive(Debug, Clone)]
@@ -80,6 +83,8 @@ pub struct HarnessRunner {
     pub(crate) browser: Arc<dyn BrowserDriver>,
     pub(crate) approvals: Arc<ApprovalGate>,
     pub(crate) ssh: Arc<SshManager>,
+    pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
+    pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) retry_base_backoff: Duration,
     pub(crate) max_run_duration: Duration,
@@ -99,10 +104,22 @@ impl HarnessRunner {
             browser,
             approvals,
             ssh,
+            memory_store: None,
+            embedder: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
             max_run_duration: DEFAULT_RUN_MAX_DURATION,
         }
+    }
+
+    pub fn with_memory_store(mut self, memory_store: Arc<dyn MemoryStore>) -> Self {
+        self.memory_store = Some(memory_store);
+        self
+    }
+
+    pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
+        self.embedder = Some(embedder);
+        self
     }
 
     pub fn with_retry_base_backoff(mut self, base: Duration) -> Self {
@@ -139,7 +156,7 @@ impl HarnessRunner {
         }
     }
 
-    fn register_run(&self, run_id: &str) -> AppResult<watch::Receiver<bool>> {
+    pub(crate) fn register_run(&self, run_id: &str) -> AppResult<watch::Receiver<bool>> {
         let (tx, rx) = watch::channel(false);
         let mut guard = self
             .active_runs
@@ -147,213 +164,6 @@ impl HarnessRunner {
             .map_err(|e| AppError::Internal(format!("Active runs mutex poisoned: {e}")))?;
         guard.insert(run_id.to_string(), tx);
         Ok(rx)
-    }
-
-    /// Persists the user message + placeholder assistant node and registers the run so the
-    /// caller can return `RunStartedResponse` immediately and drive `execute_run` asynchronously.
-    pub fn prepare_send_message(
-        &self,
-        req: &SendMessageRequest,
-    ) -> AppResult<(RunStartedResponse, PreparedRun)> {
-        if req.content.trim().is_empty() && req.attachments.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Message content or attachments must be provided".to_string(),
-            ));
-        }
-
-        let conv = self.store.get_conversation(&req.conversation_id)?;
-        let resolved_model = req
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| conv.active_model.clone());
-        let resolved_preset = req.preset_id.clone().or_else(|| conv.preset_id.clone());
-
-        let is_default_title = conv.title.trim().is_empty()
-            || conv.title == "New Conversation"
-            || conv.title == "New Chat";
-        let auto_title = if conv.root_message_id.is_none() && is_default_title {
-            derive_conversation_title(&req.content)
-        } else {
-            None
-        };
-
-        if auto_title.is_some()
-            || resolved_model != conv.active_model
-            || resolved_preset != conv.preset_id
-        {
-            self.store.update_conversation_meta(
-                &req.conversation_id,
-                auto_title.as_deref(),
-                Some(&resolved_model),
-                Some(resolved_preset.as_deref()),
-                None,
-            )?;
-        }
-
-        let effective_parent_id = match &req.parent_id {
-            Some(pid) if !pid.trim().is_empty() => Some(pid.clone()),
-            _ => {
-                if conv.root_message_id.is_some() {
-                    let active_path = self.store.get_active_path(&req.conversation_id)?;
-                    active_path.last().map(|node| node.id.clone())
-                } else {
-                    None
-                }
-            }
-        };
-
-        let user_node = self.store.add_message_branch(
-            &req.conversation_id,
-            effective_parent_id,
-            MessageRole::User,
-            None,
-            req.content.clone(),
-            None,
-            req.attachments.clone(),
-            None,
-        )?;
-
-        let assistant_node = self.store.add_message_branch(
-            &req.conversation_id,
-            Some(user_node.id.clone()),
-            MessageRole::Assistant,
-            Some(resolved_model.clone()),
-            String::new(),
-            None,
-            Vec::new(),
-            None,
-        )?;
-
-        let run_id = Uuid::new_v4().to_string();
-        let cancel_rx = self.register_run(&run_id)?;
-
-        let response = RunStartedResponse {
-            run_id: run_id.clone(),
-            user_message_id: Some(user_node.id),
-            assistant_message_id: assistant_node.id.clone(),
-        };
-        let prepared = PreparedRun {
-            run_id,
-            conversation_id: req.conversation_id.clone(),
-            assistant_message_id: assistant_node.id,
-            model_id: resolved_model,
-            preset_id: resolved_preset,
-            enable_thinking: req.enable_thinking,
-            enable_browser: req.enable_browser,
-            cancel_rx,
-        };
-        Ok((response, prepared))
-    }
-
-    /// Creates a new sibling assistant branch under the target assistant message's parent
-    /// (enabling `< 1/2 >` in-place model comparison) and registers the run.
-    pub fn prepare_retry_message(
-        &self,
-        req: &RetryMessageRequest,
-    ) -> AppResult<(RunStartedResponse, PreparedRun)> {
-        let model_clean = req.model.trim();
-        if model_clean.is_empty() {
-            return Err(AppError::InvalidInput(
-                "Retry model cannot be empty".to_string(),
-            ));
-        }
-
-        let conv = self.store.get_conversation(&req.conversation_id)?;
-        let target = self.store.get_message_node(&req.target_assistant_id)?;
-        if target.conversation_id != req.conversation_id {
-            return Err(AppError::InvalidInput(
-                "Target assistant message does not belong to specified conversation".to_string(),
-            ));
-        }
-        if target.role != MessageRole::Assistant {
-            return Err(AppError::InvalidInput(
-                "Target message for retry must be an assistant message".to_string(),
-            ));
-        }
-        let parent_id = target.parent_id.ok_or_else(|| {
-            AppError::InvalidInput("Target assistant message has no parent message".to_string())
-        })?;
-
-        if model_clean != conv.active_model {
-            self.store.update_conversation_meta(
-                &req.conversation_id,
-                None,
-                Some(model_clean),
-                None,
-                None,
-            )?;
-        }
-
-        let sibling = self.store.add_message_branch(
-            &req.conversation_id,
-            Some(parent_id),
-            MessageRole::Assistant,
-            Some(model_clean.to_string()),
-            String::new(),
-            None,
-            Vec::new(),
-            None,
-        )?;
-
-        let run_id = Uuid::new_v4().to_string();
-        let cancel_rx = self.register_run(&run_id)?;
-
-        let response = RunStartedResponse {
-            run_id: run_id.clone(),
-            user_message_id: None,
-            assistant_message_id: sibling.id.clone(),
-        };
-        let prepared = PreparedRun {
-            run_id,
-            conversation_id: req.conversation_id.clone(),
-            assistant_message_id: sibling.id,
-            model_id: model_clean.to_string(),
-            preset_id: conv.preset_id,
-            enable_thinking: req.enable_thinking,
-            enable_browser: req.enable_browser,
-            cancel_rx,
-        };
-        Ok((response, prepared))
-    }
-
-    /// Spawns `send_message` execution on the Tokio runtime and returns `RunStartedResponse`
-    /// immediately so Tauri IPC never blocks during streaming.
-    pub fn spawn_send_message(
-        &self,
-        req: SendMessageRequest,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<RunStartedResponse> {
-        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
-            AppError::Internal(
-                "Tokio runtime is unavailable; spawn_send_message must be called inside an active Tokio runtime"
-                    .to_string(),
-            )
-        })?;
-        let (response, prepared) = self.prepare_send_message(&req)?;
-        let runner = self.clone();
-        handle.spawn(runner.run_spawned(prepared, sink));
-        Ok(response)
-    }
-
-    /// Spawns `retry_message_with_model` execution on the Tokio runtime and returns immediately.
-    pub fn spawn_retry_message(
-        &self,
-        req: RetryMessageRequest,
-        sink: Arc<dyn EventSink>,
-    ) -> AppResult<RunStartedResponse> {
-        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
-            AppError::Internal(
-                "Tokio runtime is unavailable; spawn_retry_message must be called inside an active Tokio runtime"
-                    .to_string(),
-            )
-        })?;
-        let (response, prepared) = self.prepare_retry_message(&req)?;
-        let runner = self.clone();
-        handle.spawn(runner.run_spawned(prepared, sink));
-        Ok(response)
     }
 
     async fn run_guarded_inner(
@@ -431,7 +241,7 @@ impl HarnessRunner {
     /// Runs a background spawned execution whose outcome is delivered entirely through `sink`.
     /// Defers execution briefly so the IPC caller receives `RunStartedResponse` before any
     /// fast-fail error emits terminal events on another Tokio worker thread.
-    async fn run_spawned(self, prepared: PreparedRun, sink: Arc<dyn EventSink>) {
+    pub(crate) async fn run_spawned(self, prepared: PreparedRun, sink: Arc<dyn EventSink>) {
         tokio::time::sleep(Duration::from_millis(SPAWN_START_DEFER_MS)).await;
         let (result, tracked_sink, identity, _guard) =
             self.run_guarded_inner(prepared, sink).await;
@@ -496,7 +306,10 @@ impl HarnessRunner {
             return self.finalize_cancelled(&prepared, "", "", None, None, &trace, sink.as_ref());
         }
 
-        if config.api_key.trim().is_empty() {
+        if config.gateway_base_url.trim().is_empty()
+            || (config.api_key.trim().is_empty()
+                && !is_loopback_gateway_url(&config.gateway_base_url))
+        {
             let err = AppError::Gateway(
                 "Gateway API key is not configured. Please add your API key in Settings."
                     .to_string(),
@@ -522,6 +335,17 @@ impl HarnessRunner {
 
         let tree_view = self.store.get_tree_view(&prepared.conversation_id)?;
         let conversation = self.store.get_conversation(&prepared.conversation_id)?;
+        resume_handed_off_browser_if_needed(
+            self.store.as_ref(),
+            self.browser.as_ref(),
+            &prepared.conversation_id,
+            conversation.browser_control_state,
+            &trace,
+            sink.as_ref(),
+        )
+        .await;
+        let (mounted_palace_ids, keyword_only_palaces) =
+            load_mounted_palace_context(self.store.as_ref(), &prepared.conversation_id);
         let history_nodes =
             slice_history_before_assistant(&tree_view.active_path, &prepared.assistant_message_id);
         let model_spec = self
@@ -592,6 +416,18 @@ impl HarnessRunner {
                     compact_report.segments_created.len()
                 ),
             );
+            maybe_auto_distill_level4_after_compaction(
+                &mounted_palace_ids,
+                &keyword_only_palaces,
+                self.memory_store.as_ref(),
+                self.embedder.as_ref(),
+                &history_nodes,
+                &compact_report.segments_created,
+                &prepared,
+                &trace,
+                sink.as_ref(),
+            )
+            .await;
         }
         if let Some(warning) = compact_report.warning {
             trace.record(
@@ -606,6 +442,16 @@ impl HarnessRunner {
             emit_error(sink.as_ref(), &prepared, &warning, None, false);
         }
 
+        let recalled_memories = recall_l5_memories_for_turn(
+            &mounted_palace_ids,
+            &keyword_only_palaces,
+            self.memory_store.as_ref(),
+            self.embedder.as_ref(),
+            &history_nodes,
+            &trace,
+        )
+        .await;
+
         let segments = self
             .store
             .list_compaction_segments(&prepared.conversation_id)?;
@@ -615,7 +461,7 @@ impl HarnessRunner {
             conversation.rolling_summary.as_deref(),
             &history_nodes,
             &segments,
-            &[],
+            &recalled_memories,
             offloaded_refs_count,
             context_window,
             calibration_factor,
@@ -630,30 +476,22 @@ impl HarnessRunner {
             Some(&model_spec),
             &prepared.model_id,
         );
-        let browser_tool_enabled = is_browser_tool_enabled(preset.as_ref(), prepared.enable_browser);
-        let ssh_tool_enabled = match self.ssh.list_profiles().await {
-            Ok(profiles) => profiles.iter().any(|p| {
-                matches!(
-                    p.state,
-                    SshHostState::Connected | SshHostState::DirectAvailable
-                )
-            }),
-            Err(err) => {
-                tracing::warn!(
-                    code = "SSH-011",
-                    run_id = %prepared.run_id,
-                    error = %err,
-                    "Failed to list SSH profiles while compiling run tools"
-                );
-                false
-            }
-        };
         let has_offloaded_refs = offloaded_refs_count > 0;
-
-        let openai_tools =
-            build_openai_tools(browser_tool_enabled, ssh_tool_enabled, has_offloaded_refs);
-        let claude_tools =
-            build_claude_tools(browser_tool_enabled, ssh_tool_enabled, has_offloaded_refs);
+        let tool_flags = compute_active_tool_flags(
+            self.store.as_ref(),
+            self.browser.as_ref(),
+            self.ssh.as_ref(),
+            &prepared.conversation_id,
+            preset.as_ref(),
+            prepared.enable_browser,
+            has_offloaded_refs,
+            &mounted_palace_ids,
+            self.memory_store.is_some(),
+        )
+        .await;
+        let initial_specs = active_tool_specs_with_flags(tool_flags);
+        let mut openai_tools = to_openai_tools(&initial_specs);
+        let mut claude_tools = to_claude_tools(&initial_specs);
 
         let mut openai_messages = build_initial_openai_messages(&compiled);
         let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
@@ -668,6 +506,7 @@ impl HarnessRunner {
         let mut total_reported_usage = GatewayReportedUsage::default();
         let mut reasoning_timer = ReasoningTimer::default();
         let mut turn: u32 = 0;
+        let mut tainted_by_untrusted = false;
 
         loop {
             turn = turn.saturating_add(1);
@@ -735,6 +574,13 @@ impl HarnessRunner {
             }
 
             if output.tool_calls.is_empty() {
+                finish_conversation_browser_spaces_on_normal_end(
+                    self.store.as_ref(),
+                    self.browser.as_ref(),
+                    &prepared.conversation_id,
+                    &trace,
+                )
+                .await;
                 let dur = reasoning_timer.finish();
                 return self.finalize_completed(
                     &prepared,
@@ -866,6 +712,11 @@ impl HarnessRunner {
                     browser: self.browser.as_ref(),
                     approvals: self.approvals.as_ref(),
                     ssh: self.ssh.as_ref(),
+                    memory_store: self.memory_store.as_deref(),
+                    embedder: self.embedder.as_deref(),
+                    mounted_palace_ids: &mounted_palace_ids,
+                    keyword_only_palaces: &keyword_only_palaces,
+                    tainted_by_untrusted,
                     run_id: &prepared.run_id,
                     conversation_id: &prepared.conversation_id,
                     message_id: &prepared.assistant_message_id,
@@ -893,7 +744,70 @@ impl HarnessRunner {
                             sink.as_ref(),
                         );
                     }
+                    Ok(ToolExecOutcome::HandedOff(info)) => {
+                        trace.record(
+                            HarnessPhase::Completed,
+                            turn,
+                            0,
+                            step,
+                            "browser_handed_off",
+                            None,
+                            format!("space_id={} reason={}", info.space_id, info.reason),
+                        );
+                        if total_content.trim().is_empty() {
+                            total_content = info.instructions;
+                        } else {
+                            total_content.push_str("\n\n");
+                            total_content.push_str(&info.instructions);
+                        }
+                        let dur = reasoning_timer.finish();
+                        return self.finalize_completed(
+                            &prepared,
+                            &compiled,
+                            Some(&model_spec),
+                            total_content,
+                            total_reasoning,
+                            dur,
+                            total_reported_usage,
+                            &trace,
+                            sink.as_ref(),
+                        );
+                    }
+                    Ok(ToolExecOutcome::CapabilityGranted {
+                        capability,
+                        reason,
+                        payload,
+                    }) => {
+                        trace.record(
+                            HarnessPhase::ExecutingTool,
+                            turn,
+                            0,
+                            step,
+                            "capability_requested",
+                            None,
+                            format!("capability={capability:?} granted=true reason={reason}"),
+                        );
+                        let refreshed = compute_active_tool_flags(
+                            self.store.as_ref(),
+                            self.browser.as_ref(),
+                            self.ssh.as_ref(),
+                            &prepared.conversation_id,
+                            preset.as_ref(),
+                            prepared.enable_browser,
+                            has_offloaded_refs,
+                            &mounted_palace_ids,
+                            self.memory_store.is_some(),
+                        )
+                        .await;
+                        let specs = active_tool_specs_with_flags(refreshed);
+                        openai_tools = to_openai_tools(&specs);
+                        claude_tools = to_claude_tools(&specs);
+                        payload
+                    }
                     Ok(ToolExecOutcome::Output(raw)) => {
+                        if is_untrusted_tool(&tc.name) {
+                            tainted_by_untrusted = true;
+                        }
                         trace.record(
                             HarnessPhase::ExecutingTool,
                             turn,

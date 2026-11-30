@@ -17,22 +17,6 @@ pub(crate) fn is_browser_tool_enabled(preset: Option<&ScenarioPreset>, enable_br
     })
 }
 
-pub(crate) fn build_openai_tools(
-    enable_browser: bool,
-    enable_ssh: bool,
-    has_offloaded_refs: bool,
-) -> Vec<Value> {
-    crate::tools::spec::build_openai_tools(enable_browser, enable_ssh, has_offloaded_refs)
-}
-
-pub(crate) fn build_claude_tools(
-    enable_browser: bool,
-    enable_ssh: bool,
-    has_offloaded_refs: bool,
-) -> Vec<Value> {
-    crate::tools::spec::build_claude_tools(enable_browser, enable_ssh, has_offloaded_refs)
-}
-
 pub(crate) fn parse_data_url(data_url: &str) -> Option<(String, String)> {
     let stripped = data_url.trim().strip_prefix("data:")?;
     let (meta, data) = stripped.split_once(";base64,")?;

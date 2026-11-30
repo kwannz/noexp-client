@@ -1,19 +1,28 @@
 #[path = "browser_review.rs"]
 pub mod review;
 
+use std::collections::HashSet;
+
 use chrono::Utc;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::context::offload_large_output;
+use crate::context::recall::DEFAULT_RECALL_BUDGET_TOKENS;
 use kernel::{
-    AppError, AppResult, BrowserAction, BrowserDriver, EventSink, HarnessEvent, HarnessPhase,
-    HarnessPhasePayload, OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppError, AppResult, BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind,
+    Embedder, EventSink, HarnessEvent, HarnessPhase, HarnessPhasePayload, MemoryStore,
+    OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 use crate::guard::guardrails::{assess_ssh_command, ApprovalGate, AskOutcome};
+use crate::tools::remember::{execute_remember_tool, RememberToolContext, RememberToolInput};
+use crate::tools::request_capability::{
+    execute_request_capability_json, REQUEST_CAPABILITY_TOOL_NAME,
+};
+use crate::tools::retrieve::{execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput};
 use crate::tools::SshManager;
 
 pub(crate) struct ToolExecContext<'a> {
@@ -21,6 +30,11 @@ pub(crate) struct ToolExecContext<'a> {
     pub browser: &'a dyn BrowserDriver,
     pub approvals: &'a ApprovalGate,
     pub ssh: &'a SshManager,
+    pub memory_store: Option<&'a dyn MemoryStore>,
+    pub embedder: Option<&'a dyn Embedder>,
+    pub mounted_palace_ids: &'a [String],
+    pub keyword_only_palaces: &'a HashSet<String>,
+    pub tainted_by_untrusted: bool,
     pub run_id: &'a str,
     pub conversation_id: &'a str,
     pub message_id: &'a str,
@@ -50,8 +64,11 @@ impl<'a> ToolExecContext<'a> {
             "ego_browser_run" => self.run_browser_tool(tc, sink).await,
             "ssh_exec" => self.run_ssh_tool(tc, sink).await,
             "fetch_ref" => self.run_fetch_ref_tool(tc),
+            REQUEST_CAPABILITY_TOOL_NAME => self.run_request_capability_tool(tc, sink).await,
+            "retrieve" => self.run_retrieve_tool(tc).await,
+            "remember" => self.run_remember_tool(tc, sink).await,
             other => Ok(ToolExecOutcome::Output(format!(
-                "Unknown tool '{other}'. Available tools: ego_browser_run, ssh_exec, fetch_ref."
+                "Unknown tool '{other}'. Available tools: ego_browser_run, ssh_exec, fetch_ref, retrieve, remember, request_capability."
             ))),
         }
     }
@@ -86,6 +103,10 @@ impl<'a> ToolExecContext<'a> {
                 Vec::new()
             }
         };
+        let preferred_profile = match self.store.get_conversation(self.conversation_id) {
+            Ok(conv) => conv.browser_profile_id,
+            Err(_) => None,
+        };
         let (space_id, current_url, current_snapshot) =
             match args.space_id.as_deref().filter(|s| !s.trim().is_empty()) {
                 Some(id) => {
@@ -98,7 +119,10 @@ impl<'a> ToolExecContext<'a> {
                     } else {
                         let allocated = self
                             .browser
-                            .allocate_space(Some(self.conversation_id.to_string()))
+                            .allocate_space_with_profile(
+                                Some(self.conversation_id.to_string()),
+                                preferred_profile,
+                            )
                             .await?;
                         sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
                         (
@@ -121,7 +145,10 @@ impl<'a> ToolExecContext<'a> {
                     } else {
                         let allocated = self
                             .browser
-                            .allocate_space(Some(self.conversation_id.to_string()))
+                            .allocate_space_with_profile(
+                                Some(self.conversation_id.to_string()),
+                                preferred_profile,
+                            )
                             .await?;
                         sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
                         (
@@ -145,7 +172,7 @@ impl<'a> ToolExecContext<'a> {
             current_snapshot.as_deref(),
             &args.actions,
             args.task_done_cleanup,
-            false,
+            true,
             self.cancel_rx,
             sink,
         )
@@ -153,9 +180,7 @@ impl<'a> ToolExecContext<'a> {
 
         match outcome {
             review::BrowserGuardOutcome::Cancelled(reason) => Ok(ToolExecOutcome::Cancelled(reason)),
-            review::BrowserGuardOutcome::HandedOff(info) => {
-                Ok(ToolExecOutcome::Output(review::format_handoff_tool_payload(&info)?))
-            }
+            review::BrowserGuardOutcome::HandedOff(info) => Ok(ToolExecOutcome::HandedOff(info)),
             review::BrowserGuardOutcome::Completed(exec_res) => {
                 let payload = json!({
                     "spaceId": exec_res.space_id,
@@ -274,6 +299,110 @@ impl<'a> ToolExecContext<'a> {
         Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
     }
 
+    async fn run_request_capability_tool(
+        &mut self,
+        tc: &ToolCallRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<ToolExecOutcome> {
+        let raw_args: Value = serde_json::from_str(&tc.arguments).map_err(|e| {
+            AppError::InvalidInput(format!("Invalid request_capability arguments: {e}"))
+        })?;
+        self.emit_phase(
+            sink,
+            HarnessPhase::AwaitingApproval,
+            Some("Waiting for user confirmation to enable capability".to_string()),
+        );
+        match execute_request_capability_json(
+            self.store,
+            self.approvals,
+            Some(self.run_id),
+            self.conversation_id,
+            raw_args,
+            Some(self.cancel_rx),
+            sink,
+        )
+        .await
+        {
+            Ok((outcome, payload)) => Ok(ToolExecOutcome::CapabilityGranted {
+                capability: outcome.capability,
+                reason: outcome.reason,
+                payload,
+            }),
+            Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn run_retrieve_tool(&self, tc: &ToolCallRequest) -> AppResult<ToolExecOutcome> {
+        let Some(mem_store) = self.memory_store else {
+            return Err(AppError::InvalidInput(
+                "Memory store is not available for retrieve".to_string(),
+            ));
+        };
+        let input: RetrieveToolInput = serde_json::from_str(&tc.arguments)
+            .map_err(|e| AppError::InvalidInput(format!("Invalid retrieve arguments: {e}")))?;
+        let ctx = RetrieveToolContext {
+            mounted_palace_ids: self.mounted_palace_ids,
+            keyword_only_palaces: self.keyword_only_palaces,
+            store: mem_store,
+            embedder: self.embedder,
+            budget_tokens: DEFAULT_RECALL_BUDGET_TOKENS,
+        };
+        let out = execute_retrieve_tool(&input, &ctx).await?;
+        Ok(ToolExecOutcome::Output(out.formatted))
+    }
+
+    async fn run_remember_tool(
+        &mut self,
+        tc: &ToolCallRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<ToolExecOutcome> {
+        let Some(mem_store) = self.memory_store else {
+            return Err(AppError::InvalidInput(
+                "Memory store is not available for remember".to_string(),
+            ));
+        };
+        let input: RememberToolInput = serde_json::from_str(&tc.arguments)
+            .map_err(|e| AppError::InvalidInput(format!("Invalid remember arguments: {e}")))?;
+        let writable_keyword_only = self
+            .mounted_palace_ids
+            .first()
+            .is_some_and(|pid| self.keyword_only_palaces.contains(pid));
+        if self.tainted_by_untrusted {
+            self.emit_phase(
+                sink,
+                HarnessPhase::AwaitingApproval,
+                Some("Confirm saving memory from a turn with external tool output".to_string()),
+            );
+        }
+        let ctx = RememberToolContext {
+            conversation_id: self.conversation_id,
+            message_id: Some(self.message_id),
+            run_id: Some(self.run_id),
+            mounted_palace_ids: self.mounted_palace_ids,
+            tainted_by_untrusted: self.tainted_by_untrusted,
+            keyword_only: writable_keyword_only,
+            store: mem_store,
+            embedder: self.embedder,
+            ask_gate: self.approvals,
+            cancel_rx: Some(self.cancel_rx),
+            sink,
+        };
+        match execute_remember_tool(&input, ctx).await {
+            Ok(out) => {
+                let payload = json!({
+                    "id": out.entry.id,
+                    "palaceId": out.entry.palace_id,
+                    "room": out.entry.room,
+                    "requiredConfirmation": out.required_confirmation,
+                });
+                Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
+            }
+            Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
+            Err(err) => Err(err),
+        }
+    }
+
     pub(crate) fn maybe_offload_tool_output(&self, tool_name: &str, raw: String) -> AppResult<String> {
         // Do not re-offload fetch_ref results (caller explicitly asked for full content).
         if tool_name == "fetch_ref" {
@@ -305,6 +434,12 @@ impl<'a> ToolExecContext<'a> {
 pub(crate) enum ToolExecOutcome {
     Output(String),
     Cancelled(Option<String>),
+    HandedOff(BrowserHandOffInfo),
+    CapabilityGranted {
+        capability: CapabilityKind,
+        reason: String,
+        payload: String,
+    },
 }
 
 #[cfg(test)]
@@ -400,6 +535,12 @@ mod tests {
     #[tokio::test]
     async fn r03_cancelling_in_flight_browser_tool_returns_within_one_second() {
         let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
+        let conv = store
+            .create_conversation(Some("Cancel Test".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("create conv");
+        store
+            .grant_site_permission(&conv.id, "https://example.com")
+            .expect("grant site perm");
         let browser = SlowBrowserDriver;
         let approvals = ApprovalGate::new();
         let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
@@ -412,13 +553,20 @@ mod tests {
         });
 
         let started = Instant::now();
+        let empty_palaces: Vec<String> = Vec::new();
+        let empty_kw: HashSet<String> = HashSet::new();
         let mut ctx = ToolExecContext {
             store: store.as_ref(),
             browser: &browser,
             approvals: &approvals,
             ssh: &ssh,
+            memory_store: None,
+            embedder: None,
+            mounted_palace_ids: &empty_palaces,
+            keyword_only_palaces: &empty_kw,
+            tainted_by_untrusted: false,
             run_id: "run-cancel-tool",
-            conversation_id: "conv-1",
+            conversation_id: &conv.id,
             message_id: "msg-1",
             cancel_rx: &mut cancel_rx,
         };
@@ -451,11 +599,18 @@ mod tests {
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
 
+        let empty_palaces: Vec<String> = Vec::new();
+        let empty_kw: HashSet<String> = HashSet::new();
         let mut ctx = ToolExecContext {
             store: store.as_ref(),
             browser: &browser,
             approvals: &approvals,
             ssh: &ssh,
+            memory_store: None,
+            embedder: None,
+            mounted_palace_ids: &empty_palaces,
+            keyword_only_palaces: &empty_kw,
+            tainted_by_untrusted: false,
             run_id: "run-ssh-guard",
             conversation_id: "conv-1",
             message_id: "msg-1",

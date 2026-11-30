@@ -17,8 +17,8 @@ pub use retrieve::{
     execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput, RetrieveToolOutput,
 };
 pub use spec::{
-    active_tool_specs, build_claude_tools, build_openai_tools, to_claude_tools, to_openai_tools,
-    ToolSpec,
+    active_tool_specs, active_tool_specs_with_flags, build_claude_tools, build_openai_tools,
+    to_claude_tools, to_openai_tools, ActiveToolFlags, ToolSpec,
 };
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{

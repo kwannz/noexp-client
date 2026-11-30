@@ -704,6 +704,9 @@ async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
     let conv = store
         .create_conversation(Some("Tool Loop".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
+    store
+        .grant_site_permission(&conv.id, "https://status.example.org")
+        .expect("pre-grant benign status site for multi-step tool loop");
 
     let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);

@@ -259,8 +259,10 @@ async fn normal_chat_omits_tools_and_routes_claude_through_openai_aggregation_ga
         assert!(req
             .to_ascii_lowercase()
             .contains("authorization: bearer sk-test-gateway-key"));
-        // Idle chat (browser off, SSH disconnected, 0 offloaded refs) must NOT send "tools".
-        assert!(!req.contains("\"tools\""));
+        // Idle chat (browser off, SSH disconnected, 0 offloaded refs) must NOT expose browser/SSH/fetch_ref tools.
+        assert!(!req.contains("\"ego_browser_run\""));
+        assert!(!req.contains("\"ssh_exec\""));
+        assert!(!req.contains("\"fetch_ref\""));
 
         let sse = concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"Routed via OpenAI gateway.\"}}]}\n\n",

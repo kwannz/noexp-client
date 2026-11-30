@@ -11,6 +11,18 @@ use crate::protocol::{
 
 const ENHANCER_TIMEOUT_SECS: u64 = 12;
 
+/// Returns true when `gateway_base_url` points to a local loopback endpoint (e.g. Ollama/vLLM)
+/// where an empty API key is valid.
+pub fn is_loopback_gateway_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    matches!(
+        parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+    )
+}
+
 /// Calls the configured model gateway to enhance `raw_prompt` (T-08 / Section 6.4).
 /// Never silently swallows configuration, network, HTTP, or payload errors.
 pub async fn request_gateway_enhancement(
@@ -19,7 +31,9 @@ pub async fn request_gateway_enhancement(
     raw_prompt: &str,
     preset: Option<&ScenarioPreset>,
 ) -> AppResult<String> {
-    if config.api_key.trim().is_empty() || config.gateway_base_url.trim().is_empty() {
+    if config.gateway_base_url.trim().is_empty()
+        || (config.api_key.trim().is_empty() && !is_loopback_gateway_url(&config.gateway_base_url))
+    {
         return Err(AppError::coded(
             "NET-030",
             ErrorClass::UserFixable,
@@ -84,11 +98,14 @@ async fn request_openai_enhancement(
         ]
     });
 
-    let response = client
+    let mut req_builder = client
         .post(&url)
         .timeout(Duration::from_secs(ENHANCER_TIMEOUT_SECS))
-        .bearer_auth(config.api_key.trim())
-        .json(&body)
+        .json(&body);
+    if !config.api_key.trim().is_empty() {
+        req_builder = req_builder.bearer_auth(config.api_key.trim());
+    }
+    let response = req_builder
         .send()
         .await
         .map_err(|err| {
@@ -157,12 +174,15 @@ async fn request_claude_enhancement(
         ]
     });
 
-    let response = client
+    let mut req_builder = client
         .post(&url)
         .timeout(Duration::from_secs(ENHANCER_TIMEOUT_SECS))
-        .header("x-api-key", config.api_key.trim())
         .header("anthropic-version", ANTHROPIC_VERSION)
-        .json(&body)
+        .json(&body);
+    if !config.api_key.trim().is_empty() {
+        req_builder = req_builder.header("x-api-key", config.api_key.trim());
+    }
+    let response = req_builder
         .send()
         .await
         .map_err(|err| {

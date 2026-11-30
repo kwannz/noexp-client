@@ -28,6 +28,21 @@ impl BrowserDriver for EgoLiteDriver {
             .await
     }
 
+    async fn allocate_space_with_profile(
+        &self,
+        conversation_id: Option<String>,
+        profile_id: Option<String>,
+    ) -> Result<BrowserSpaceState, AppError> {
+        EgoLiteDriver::allocate_space_with_profile(self, conversation_id, profile_id).await
+    }
+
+    async fn is_available(&self) -> bool {
+        if self.cached_version().await.is_some() {
+            return true;
+        }
+        self.health_check().await.is_ok()
+    }
+
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError> {
         let removed = {
             let mut guard = self.spaces.write().await;

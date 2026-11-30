@@ -452,9 +452,31 @@ pub fn compile_prompt_with_segments(
     }
 }
 
+pub(crate) fn is_loopback_gateway_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        after_open.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1"
+    )
+}
+
 /// Calls the configured model gateway to enhance `raw_prompt` (T-08 / Section 6.4).
 /// Never falls back silently to a hardcoded local template when the gateway is unconfigured,
-/// unreachable, or returns an error/empty body.
+/// unreachable, or returns an error/empty body. Loopback gateways (e.g. local Ollama) may
+/// omit `api_key`.
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -469,7 +491,9 @@ pub async fn enhance_prompt_via_gateway(
         });
     }
 
-    if config.api_key.trim().is_empty() || config.gateway_base_url.trim().is_empty() {
+    if config.gateway_base_url.trim().is_empty()
+        || (config.api_key.trim().is_empty() && !is_loopback_gateway_url(&config.gateway_base_url))
+    {
         return Err(AppError::coded(
             "NET-030",
             ErrorClass::UserFixable,

@@ -10,8 +10,8 @@ use net::synthesize_model_spec;
 use kernel::{EventSink, HarnessEvent};
 use crate::run::LoopGuard;
 use kernel::ToolCallRequest;
-use crate::run::protocol_helpers::{build_claude_message_content, build_claude_tools, build_openai_message_content,
-    build_openai_tools,};
+use crate::run::protocol_helpers::{build_claude_message_content, build_openai_message_content};
+use crate::tools::spec::{build_claude_tools, build_openai_tools};
 use crate::run::PreparedRun;
 use super::{read_http_request, setup_runner_with_gateway};
 use net::ThinkStreamParser;
@@ -187,7 +187,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
     );
 
     let (store, runner) =
-        setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
     let conv = store
         .create_conversation(Some("S-03 Test".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
@@ -214,11 +214,18 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         events_clone.lock().unwrap().push(ev);
     };
 
+    let empty_palaces: Vec<String> = Vec::new();
+    let empty_kw = std::collections::HashSet::new();
     let mut tool_ctx = crate::tools::browser_ssh::ToolExecContext {
         store: runner.store.as_ref(),
         browser: runner.browser.as_ref(),
         approvals: runner.approvals.as_ref(),
         ssh: runner.ssh.as_ref(),
+        memory_store: None,
+        embedder: None,
+        mounted_palace_ids: &empty_palaces,
+        keyword_only_palaces: &empty_kw,
+        tainted_by_untrusted: false,
         run_id: &prepared.run_id,
         conversation_id: &prepared.conversation_id,
         message_id: &prepared.assistant_message_id,
@@ -240,7 +247,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
 async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() {
     // Case 1: Pre-compile DB failure (`get_tree_view` fails after prepare because conversation was deleted).
     let (store, runner) =
-        setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
     let conv = store
         .create_conversation(Some("R-01 Pre-Compile".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
@@ -420,7 +427,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     let (store, runner) =
-        setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
@@ -520,7 +527,6 @@ fn a05_production_driver_and_runner_sources_contain_no_mock_structs() {
 fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
     let checks = [
         ("harness/runner.rs", include_str!("../run/runner.rs"), "fn with_client("),
-        ("browser/ego_lite.rs", include_str!("../../../drivers/src/ego/ego_lite.rs"), "fn hand_off_space("),
         ("browser/script.rs", include_str!("../../../drivers/src/ego/script.rs"), "fn build_handoff_script("),
         ("ssh/client.rs", include_str!("../../../drivers/src/ssh/client.rs"), "fn with_binary("),
         ("harness/guardrails.rs", include_str!("../guard/guardrails.rs"), "fn await_request("),
@@ -729,7 +735,7 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
 #[tokio::test]
 async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
     let (store, runner) =
-        setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
