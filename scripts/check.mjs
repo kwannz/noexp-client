@@ -2,10 +2,12 @@
 /**
  * Unified repository static check script (`pnpm check`).
  *
- * Stage 1 enforces blocking `error` gates for:
- *   - File size limit (>1000 lines, Rule 10; temporary Stage-2 deletion exemptions for tauri.ts & gateway.ts)
+ * Stage 2 enforces blocking `error` gates for:
+ *   - File size limit (>1000 lines, Rule 10; temporary exemptions for tauri.ts & gateway.ts removed in Beat 2C)
  *   - Production mock structs (`struct Mock*` outside `#[cfg(test)]` / `/tests/`, Rule 18 / A-05)
- * Remaining checks stay in `warn` mode until their target stages land.
+ *   - Crate dependency allowlist & capability isolation incl. process spawning only in `drivers` (Rules 1 & 2)
+ *   - `core` internal module downward-only layer direction (Rule 3)
+ * Remaining checks stay in `warn` mode until their target stages/beats land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
  */
@@ -56,6 +58,19 @@ export const CRATE_CAPABILITY_RULES = [
   { capability: "network", crates: ["reqwest", "hyper", "axum", "tonic"], allowedIn: ["net", "server"] },
   { capability: "tauri-shell", crates: ["tauri"], allowedIn: ["desktop"] },
 ];
+
+/**
+ * Rule 3: `crates/core/src/` downward-only module hierarchy.
+ * A module may only import modules with strictly lower rank (or itself).
+ */
+export const CORE_LAYER_ORDER = {
+  orchestrate: 3,
+  run: 2,
+  prompt: 1,
+  tools: 1,
+  guard: 0,
+  context: 0,
+};
 
 async function pathExists(p) {
   try {
@@ -180,7 +195,7 @@ export async function checkFileLineLimits(rootDir) {
 }
 
 /**
- * 2. Crate dependency allowlist check (Rules 1 & 2, reserved until `crates/` exists).
+ * 2. Crate dependency allowlist & external capability isolation (Rules 1 & 2) — enforced from Stage 2.
  */
 export async function checkCrateDependencies(rootDir) {
   const cratesDir = path.join(rootDir, "crates");
@@ -194,10 +209,14 @@ export async function checkCrateDependencies(rootDir) {
 
   const findings = [];
   const entries = await readdir(cratesDir, { withFileTypes: true });
+  const processSpawnRe =
+    /\b(?:std|tokio)::process::Command\b|\buse\s+(?:std|tokio)::process(?:::\{[^}]*\bCommand\b|::Command\b|;)/;
+
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const crateName = entry.name;
-    const cargoPath = path.join(cratesDir, crateName, "Cargo.toml");
+    const crateDir = path.join(cratesDir, crateName);
+    const cargoPath = path.join(crateDir, "Cargo.toml");
     if (!(await pathExists(cargoPath))) continue;
 
     const text = await readFile(cargoPath, "utf8");
@@ -226,8 +245,102 @@ export async function checkCrateDependencies(rootDir) {
         }
       }
     }
+
+    // Rule 2: process spawning (std::process::Command / tokio::process::Command) is allowed only in `drivers`.
+    if (crateName !== "drivers") {
+      const srcFiles = await walkFiles(path.join(crateDir, "src"));
+      for (const file of srcFiles) {
+        if (path.extname(file) !== ".rs") continue;
+        if (rel(rootDir, file).includes("/tests/")) continue;
+        const raw = await readFile(file, "utf8");
+        const lines = stripRustTestModules(raw);
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i];
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith("//")) continue;
+          if (processSpawnRe.test(line)) {
+            findings.push({
+              rule: "crate-deps",
+              file: rel(rootDir, file),
+              line: i + 1,
+              message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'`,
+            });
+          }
+        }
+      }
+    }
   }
 
+  return { status: "active", severity: "error", findings };
+}
+
+/**
+ * 2b. `crates/core/src/` downward-only module layer check (Rule 3) — enforced from Stage 2.
+ */
+export async function checkCoreLayerDirection(rootDir) {
+  const coreSrcDir = path.join(rootDir, "crates", "core", "src");
+  if (!(await pathExists(coreSrcDir))) {
+    return {
+      status: "reserved",
+      note: "crates/core/src/ not created yet",
+      findings: [],
+    };
+  }
+
+  const findings = [];
+  const files = await walkFiles(coreSrcDir);
+  const crateRefRe = /\bcrate::([a-z_][a-z0-9_]*)\b/g;
+
+  for (const file of files) {
+    if (path.extname(file) !== ".rs") continue;
+    const relFromCoreSrc = rel(coreSrcDir, file);
+    if (!relFromCoreSrc.includes("/")) continue; // lib.rs
+    const [ownMod] = relFromCoreSrc.split("/");
+    if (ownMod === "tests" || !Object.hasOwn(CORE_LAYER_ORDER, ownMod)) continue;
+
+    const ownRank = CORE_LAYER_ORDER[ownMod];
+    const raw = await readFile(file, "utf8");
+    const lines = stripRustTestModules(raw);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("//")) continue;
+      let match;
+      crateRefRe.lastIndex = 0;
+      while ((match = crateRefRe.exec(line)) !== null) {
+        const targetMod = match[1];
+        if (targetMod === ownMod || !Object.hasOwn(CORE_LAYER_ORDER, targetMod)) continue;
+        const targetRank = CORE_LAYER_ORDER[targetMod];
+        if (targetRank >= ownRank) {
+          findings.push({
+            rule: "core-layers",
+            file: rel(rootDir, file),
+            line: i + 1,
+            message: `core module '${ownMod}' (layer ${ownRank}) must not reference '${targetMod}' (layer ${targetRank}); Rule 3 allows strictly downward calls only`,
+          });
+        }
+      }
+    }
+  }
+
+  return { status: "active", severity: "error", findings };
+}
+
+/**
+ * 2c. Hand-written IPC DTO contract guard (A-04): `src/types/ipc.ts` must not coexist once deleted in Beat 2C.
+ */
+export async function checkHandwrittenIpcTypes(rootDir) {
+  const findings = [];
+  const legacyIpcPath = path.join(rootDir, "src", "types", "ipc.ts");
+  if (await pathExists(legacyIpcPath)) {
+    findings.push({
+      rule: "handwritten-ipc-types",
+      file: "src/types/ipc.ts",
+      line: 1,
+      message: "hand-written src/types/ipc.ts must be replaced by generated src/core/bindings/ (A-04)",
+    });
+  }
   return { status: "active", severity: "warn", findings };
 }
 
@@ -553,6 +666,8 @@ export async function runAllChecks(rootDir) {
     "file-size": await checkFileLineLimits(rootDir),
     "prod-mocks": await checkProdMocks(rootDir),
     "crate-deps": await checkCrateDependencies(rootDir),
+    "core-layers": await checkCoreLayerDirection(rootDir),
+    "handwritten-ipc-types": await checkHandwrittenIpcTypes(rootDir),
     "feature-isolation": await checkFrontendFeatureIsolation(rootDir),
     "swallow-or-placeholder": await checkErrorSwallowingAndPlaceholders(rootDir),
     "ui-internal-terms": await checkUiInternalTerms(rootDir),
@@ -570,8 +685,8 @@ export async function runAllChecks(rootDir) {
   }
 
   return {
-    stage: 1,
-    mode: "stage1-enforced",
+    stage: 2,
+    mode: "stage2-enforced",
     totalErrors,
     totalWarnings,
     totalFindings: totalErrors + totalWarnings,
@@ -583,10 +698,12 @@ function printReport(report) {
   const labels = {
     "file-size": "1. File size limit (>1000 lines, Rule 10) [ENFORCED]",
     "prod-mocks": "2. Production mock implementations (Rule 18 / A-05) [ENFORCED]",
-    "crate-deps": "3. Crate dependency allowlist (Rules 1 & 2)",
-    "feature-isolation": "4. Frontend features/ cross-imports (Rule 4)",
-    "swallow-or-placeholder": "5. Error swallowing, placeholders & debug output (Rules 13/14/18)",
-    "ui-internal-terms": "6. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
+    "crate-deps": "3. Crate dependency allowlist & capability isolation (Rules 1 & 2) [ENFORCED]",
+    "core-layers": "4. Core internal downward-only module direction (Rule 3) [ENFORCED]",
+    "handwritten-ipc-types": "5. No hand-written src/types/ipc.ts (A-04, promoted to ENFORCED in Beat 2C)",
+    "feature-isolation": "6. Frontend features/ cross-imports (Rule 4)",
+    "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18)",
+    "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3)",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

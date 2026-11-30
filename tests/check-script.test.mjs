@@ -6,10 +6,12 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  checkCoreLayerDirection,
   checkCrateDependencies,
   checkErrorSwallowingAndPlaceholders,
   checkFileLineLimits,
   checkFrontendFeatureIsolation,
+  checkHandwrittenIpcTypes,
   checkProdMocks,
   checkUiInternalTerms,
   runAllChecks,
@@ -18,20 +20,24 @@ import {
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/check.mjs");
 
-test("pnpm check CLI enforces Stage 1 gates and passes cleanly on current repository", async () => {
+test("pnpm check CLI enforces Stage 2 gates and passes cleanly on current repository", async () => {
   const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--json"], {
     cwd: path.resolve("."),
   });
   const report = JSON.parse(stdout);
-  assert.equal(report.stage, 1);
-  assert.equal(report.mode, "stage1-enforced");
-  assert.equal(report.totalErrors, 0, "current repository must have zero Stage 1 blocking errors");
+  assert.equal(report.stage, 2);
+  assert.equal(report.mode, "stage2-enforced");
+  assert.equal(report.totalErrors, 0, "current repository must have zero Stage 2 blocking errors");
   assert.equal(report.checks["file-size"].severity, "error");
   assert.equal(report.checks["file-size"].findings.length, 0, "no non-exempt files >1000 lines");
   assert.equal(report.checks["prod-mocks"].severity, "error");
   assert.equal(report.checks["prod-mocks"].findings.length, 0, "no production Mock* structs");
   assert.equal(report.checks["crate-deps"].status, "active");
-  assert.equal(report.checks["crate-deps"].findings.length, 0, "all 8 crates must obey dependency allowlist");
+  assert.equal(report.checks["crate-deps"].severity, "error");
+  assert.equal(report.checks["crate-deps"].findings.length, 0, "all 8 crates must obey Rules 1 & 2");
+  assert.equal(report.checks["core-layers"].status, "active");
+  assert.equal(report.checks["core-layers"].severity, "error");
+  assert.equal(report.checks["core-layers"].findings.length, 0, "crates/core must obey Rule 3 downward-only calls");
   assert.equal(report.checks["feature-isolation"].status, "reserved");
   assert.ok(
     report.checks["swallow-or-placeholder"].findings.length > 0,
@@ -43,9 +49,11 @@ test("pnpm check CLI enforces Stage 1 gates and passes cleanly on current reposi
   );
 });
 
-test("pnpm check CLI blocks (exit code 1) on >1000-line files or prod Mock* without --strict", async () => {
+test("pnpm check CLI blocks (exit code 1) on Stage 1/2 enforced gates without --strict", async () => {
   const tmpFileSize = await mkdtemp(path.join(os.tmpdir(), "noexp-check-size-"));
   const tmpMock = await mkdtemp(path.join(os.tmpdir(), "noexp-check-mock-"));
+  const tmpProc = await mkdtemp(path.join(os.tmpdir(), "noexp-check-proc-"));
+  const tmpCoreLayer = await mkdtemp(path.join(os.tmpdir(), "noexp-check-layer-"));
   const tmpWarnOnly = await mkdtemp(path.join(os.tmpdir(), "noexp-check-warn-"));
   try {
     // 1. Oversized file must fail by default
@@ -58,9 +66,9 @@ test("pnpm check CLI blocks (exit code 1) on >1000-line files or prod Mock* with
     );
 
     // 2. Production Mock* struct must fail by default
-    await mkdir(path.join(tmpMock, "src-tauri", "src"), { recursive: true });
+    await mkdir(path.join(tmpMock, "crates", "core", "src"), { recursive: true });
     await writeFile(
-      path.join(tmpMock, "src-tauri", "src", "driver.rs"),
+      path.join(tmpMock, "crates", "core", "src", "driver.rs"),
       "pub struct MockLeak;\n"
     );
     await assert.rejects(
@@ -69,10 +77,35 @@ test("pnpm check CLI blocks (exit code 1) on >1000-line files or prod Mock* with
       "production Mock* struct must exit 1 without --strict"
     );
 
-    // 3. Stage 3 warning-only violation exits 0 by default, exits 1 under --strict
-    await mkdir(path.join(tmpWarnOnly, "src-tauri", "src"), { recursive: true });
+    // 3. Process spawning outside `drivers` must fail by default (Rule 2)
+    await mkdir(path.join(tmpProc, "crates", "core", "src"), { recursive: true });
+    await writeFile(path.join(tmpProc, "crates", "core", "Cargo.toml"), `[package]\nname = "core"\n`);
     await writeFile(
-      path.join(tmpWarnOnly, "src-tauri", "src", "warn.rs"),
+      path.join(tmpProc, "crates", "core", "src", "bad_spawn.rs"),
+      `pub fn launch() { let _c = std::process::Command::new("sh"); }\n`
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmpProc }),
+      (err) => err.code === 1,
+      "std::process::Command outside drivers must exit 1 without --strict"
+    );
+
+    // 4. Upward call in crates/core (tools -> run) must fail by default (Rule 3)
+    await mkdir(path.join(tmpCoreLayer, "crates", "core", "src", "tools"), { recursive: true });
+    await writeFile(
+      path.join(tmpCoreLayer, "crates", "core", "src", "tools", "bad.rs"),
+      `use crate::run::runner::HarnessRunner;\n`
+    );
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmpCoreLayer }),
+      (err) => err.code === 1,
+      "upward crate::run import from tools must exit 1 without --strict"
+    );
+
+    // 5. Stage 3 warning-only violation exits 0 by default, exits 1 under --strict
+    await mkdir(path.join(tmpWarnOnly, "crates", "app", "src"), { recursive: true });
+    await writeFile(
+      path.join(tmpWarnOnly, "crates", "app", "src", "warn.rs"),
       "pub fn f() { let _ = 1; }\n"
     );
     const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--json"], {
@@ -90,25 +123,47 @@ test("pnpm check CLI blocks (exit code 1) on >1000-line files or prod Mock* with
   } finally {
     await rm(tmpFileSize, { recursive: true, force: true });
     await rm(tmpMock, { recursive: true, force: true });
+    await rm(tmpProc, { recursive: true, force: true });
+    await rm(tmpCoreLayer, { recursive: true, force: true });
     await rm(tmpWarnOnly, { recursive: true, force: true });
   }
 });
 
-test("check scanners accurately detect synthetic violations across all 6 rule groups", async () => {
+test("check scanners accurately detect synthetic violations across all 8 rule groups", async () => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-test-"));
   try {
-    // 1. File size > 1000 lines (including src-tauri/tests and temporary exemption check)
+    // 1. File size > 1000 lines (including crates/tests and temporary exemption check)
     await mkdir(path.join(tmp, "src", "lib"), { recursive: true });
-    await mkdir(path.join(tmp, "src-tauri", "tests"), { recursive: true });
+    await mkdir(path.join(tmp, "src", "types"), { recursive: true });
+    await mkdir(path.join(tmp, "crates", "core", "tests"), { recursive: true });
     await writeFile(path.join(tmp, "src", "huge.ts"), "export const x = 1;\n".repeat(1005));
-    await writeFile(path.join(tmp, "src-tauri", "tests", "huge_test.rs"), "// line\n".repeat(1005));
+    await writeFile(path.join(tmp, "crates", "core", "tests", "huge_test.rs"), "// line\n".repeat(1005));
     await writeFile(path.join(tmp, "src", "lib", "tauri.ts"), "// exempt\n".repeat(1005));
+    await writeFile(path.join(tmp, "src", "types", "ipc.ts"), "export type Old = string;\n");
 
-    // 2. Crate dependency allowlist violation (core depending on store & reqwest)
-    await mkdir(path.join(tmp, "crates", "core"), { recursive: true });
+    // 2. Crate dependency allowlist + process spawn outside drivers (allowed inside drivers & #[cfg(test)])
+    await mkdir(path.join(tmp, "crates", "core", "src", "tools"), { recursive: true });
+    await mkdir(path.join(tmp, "crates", "drivers", "src"), { recursive: true });
     await writeFile(
       path.join(tmp, "crates", "core", "Cargo.toml"),
       `[package]\nname = "core"\n\n[dependencies]\nkernel = { path = "../kernel" }\nstore = { path = "../store" }\nreqwest = "0.12"\n`
+    );
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "tools", "bad_tool.rs"),
+      [
+        `use crate::run::events::emit_phase;`,
+        `pub fn spawn_bad() { let _x = tokio::process::Command::new("ls"); }`,
+        `#[cfg(test)]`,
+        `mod tests { fn ok() { let _c = std::process::Command::new("echo"); } }`,
+      ].join("\n")
+    );
+    await writeFile(
+      path.join(tmp, "crates", "drivers", "Cargo.toml"),
+      `[package]\nname = "drivers"\n\n[dependencies]\nkernel = { path = "../kernel" }\n`
+    );
+    await writeFile(
+      path.join(tmp, "crates", "drivers", "src", "ok.rs"),
+      `pub fn ok_spawn() { let _c = tokio::process::Command::new("ssh"); }\n`
     );
 
     // 3. Frontend features/ cross-import violation
@@ -120,9 +175,9 @@ test("check scanners accurately detect synthetic violations across all 6 rule gr
     );
 
     // 4 & 5. Production Mock*, error swallowing, placeholder, debug output (ignoring #[cfg(test)])
-    await mkdir(path.join(tmp, "src-tauri", "src"), { recursive: true });
+    await mkdir(path.join(tmp, "crates", "app", "src"), { recursive: true });
     await writeFile(
-      path.join(tmp, "src-tauri", "src", "sample.rs"),
+      path.join(tmp, "crates", "app", "src", "sample.rs"),
       [
         "pub struct MockRunner;",
         "pub fn bad() {",
@@ -155,7 +210,7 @@ test("check scanners accurately detect synthetic violations across all 6 rule gr
     );
 
     const fileSize = await checkFileLineLimits(tmp);
-    assert.equal(fileSize.findings.length, 2, "huge.ts and src-tauri/tests/huge_test.rs must be flagged");
+    assert.equal(fileSize.findings.length, 2, "huge.ts and huge_test.rs must be flagged");
     assert.equal(fileSize.exempted.length, 1, "src/lib/tauri.ts should be listed as temporary Stage 2 exemption");
 
     const prodMocks = await checkProdMocks(tmp);
@@ -164,7 +219,16 @@ test("check scanners accurately detect synthetic violations across all 6 rule gr
 
     const crateDeps = await checkCrateDependencies(tmp);
     assert.equal(crateDeps.status, "active");
-    assert.equal(crateDeps.findings.length, 2);
+    assert.equal(crateDeps.severity, "error");
+    assert.equal(crateDeps.findings.length, 3, "store dep + reqwest dep + tokio::process::Command in core");
+
+    const coreLayers = await checkCoreLayerDirection(tmp);
+    assert.equal(coreLayers.status, "active");
+    assert.equal(coreLayers.severity, "error");
+    assert.equal(coreLayers.findings.length, 1, "tools -> run upward reference must be flagged");
+
+    const ipcTypes = await checkHandwrittenIpcTypes(tmp);
+    assert.equal(ipcTypes.findings.length, 1, "src/types/ipc.ts must be flagged");
 
     const featureIso = await checkFrontendFeatureIsolation(tmp);
     assert.equal(featureIso.status, "active");
@@ -184,8 +248,12 @@ test("check scanners accurately detect synthetic violations across all 6 rule gr
     assert.ok(uiTerms.findings.length >= 5, "should flag HITL, Prism, harness, offload + i18n/en.ts Prism");
 
     const full = await runAllChecks(tmp);
-    assert.equal(full.totalErrors, 3, "2 oversized files + 1 prod mock = 3 blocking errors");
-    assert.ok(full.totalWarnings >= 10);
+    assert.equal(
+      full.totalErrors,
+      7,
+      "2 oversized files + 1 prod mock + 3 crate-deps + 1 core-layers = 7 blocking errors"
+    );
+    assert.ok(full.totalWarnings >= 11);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
