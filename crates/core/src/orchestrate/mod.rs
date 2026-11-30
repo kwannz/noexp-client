@@ -3,6 +3,7 @@
 //! Strictly observes Rule 3 (`CORE_LAYER_ORDER = 3`): may depend downwards on `run`,
 //! `tools`, `prompt`, `guard`, and `context`; lower layers never import `orchestrate`.
 
+pub mod cron;
 pub mod delegate_runner;
 pub mod scheduler;
 
@@ -11,6 +12,9 @@ mod tests_stage6;
 
 pub use crate::tools::delegate::{
     BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus, DelegateToolPayload, RoleLimits,
+};
+pub use cron::{
+    compute_next_trigger, compute_next_trigger_rfc3339, validate_schedule_trigger, CronSchedule,
 };
 pub use delegate_runner::{
     collect_verified_evidence, compute_remaining_child_budget, wire_orchestrator,
