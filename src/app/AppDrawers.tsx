@@ -1,0 +1,186 @@
+import type {
+  CompactionSegment,
+  ConversationTreeView,
+  GlobalConfig,
+  ModelSpec,
+  OffloadedRef,
+  SshConfigAlias,
+  SshExecResult,
+  SshHostConfig,
+  SshHostSummary,
+} from "@/core/bindings";
+import type { ThemePreference } from "@/core/theme";
+import type { GatewayTestResult } from "@/core/transport";
+import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
+import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
+import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
+import { SshDrawer } from "@/features/ssh/SshDrawer";
+import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
+import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
+import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
+import { RulesDrawer } from "@/features/rules/RulesDrawer";
+import { RolesDrawer } from "@/features/roles/RolesDrawer";
+
+export interface AppDrawersProps {
+  modelPaletteOpen: boolean;
+  onCloseModelPalette: () => void;
+  catalogModels: ModelSpec[];
+  selectedModelId: string;
+  pinnedModelIds: string[];
+  customModelIds: string[];
+  gatewayBaseUrl?: string;
+  isLiveSynced: boolean;
+  onSelectModel: (modelId: string) => void;
+  onTogglePinModel: (modelId: string) => void;
+  onAddCustomModel: (model: ModelSpec) => void;
+  onRemoveCustomModel: (modelId: string) => void;
+  onSyncModels: () => Promise<void>;
+  isSyncingModels: boolean;
+
+  budgetDrawerOpen: boolean;
+  onCloseBudgetDrawer: () => void;
+  activeConvId: string | null;
+  treeView: ConversationTreeView | null;
+  onToggleMute: (msgId: string, muted: boolean) => void;
+  onCompactHistory: () => Promise<void>;
+  onListCompactionSegments: (conversationId: string) => Promise<CompactionSegment[]>;
+  onRestoreCompactedSegment: (segmentId: string) => Promise<boolean>;
+
+  sshDrawerOpen: boolean;
+  onCloseSshDrawer: () => void;
+  sshProfiles: SshHostSummary[];
+  activeSshProfileId: string | null;
+  onSelectSshProfile: (id: string) => void;
+  onListSshConfigAliases: () => Promise<SshConfigAlias[]>;
+  onSaveSshProfile: (profile: SshHostConfig) => Promise<void>;
+  onDeleteSshProfile: (profileId: string) => Promise<void>;
+  onConnectSshProfile: (
+    profileId: string,
+    readOnlyMode: boolean,
+  ) => Promise<void>;
+  onDisconnectSshProfile: (profileId: string) => Promise<void>;
+  onExecuteSshCommand: (
+    profileId: string,
+    command: string,
+  ) => Promise<SshExecResult | null>;
+  onCancelActiveRun?: () => Promise<void>;
+  onFetchOffloadedRef: (refId: string) => Promise<OffloadedRef | null>;
+
+  settingsDrawerOpen: boolean;
+  onCloseSettingsDrawer: () => void;
+  config: GlobalConfig | null;
+  theme: ThemePreference;
+  onThemeChange: (next: ThemePreference) => void;
+  onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
+  onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
+
+  memoryDrawerOpen: boolean;
+  onCloseMemoryDrawer: () => void;
+
+  rulesDrawerOpen: boolean;
+  onOpenRulesDrawer: () => void;
+  onCloseRulesDrawer: () => void;
+
+  rolesDrawerOpen: boolean;
+  onOpenRolesDrawer: () => void;
+  onCloseRolesDrawer: () => void;
+
+  showToast: (text: string) => void;
+  toast: ToastMessage | null;
+  onDismissToast: () => void;
+  onInspectRun: (runId: string) => void;
+}
+
+export function AppDrawers(props: AppDrawersProps) {
+  return (
+    <>
+      <ModelCommandPalette
+        open={props.modelPaletteOpen}
+        onClose={props.onCloseModelPalette}
+        models={props.catalogModels}
+        activeModelId={props.selectedModelId}
+        pinnedModelIds={props.pinnedModelIds}
+        customModelIds={props.customModelIds}
+        gatewayBaseUrl={props.gatewayBaseUrl}
+        isLiveSynced={props.isLiveSynced}
+        onSelectModel={props.onSelectModel}
+        onTogglePinModel={props.onTogglePinModel}
+        onAddCustomModel={props.onAddCustomModel}
+        onRemoveCustomModel={props.onRemoveCustomModel}
+        onSyncModels={props.onSyncModels}
+        isSyncingModels={props.isSyncingModels}
+      />
+
+      <TokenBudgetDrawer
+        open={props.budgetDrawerOpen}
+        onClose={props.onCloseBudgetDrawer}
+        conversationId={props.activeConvId}
+        budget={props.treeView?.budget ?? null}
+        rollingSummary={props.treeView?.conversation.rollingSummary ?? null}
+        activePath={props.treeView?.activePath ?? []}
+        onToggleMute={props.onToggleMute}
+        onCompactHistory={props.onCompactHistory}
+        onListCompactionSegments={props.onListCompactionSegments}
+        onRestoreCompactedSegment={props.onRestoreCompactedSegment}
+      />
+
+      <SshDrawer
+        open={props.sshDrawerOpen}
+        onClose={props.onCloseSshDrawer}
+        profiles={props.sshProfiles}
+        activeProfileId={props.activeSshProfileId}
+        onSelectProfile={props.onSelectSshProfile}
+        onListConfigAliases={props.onListSshConfigAliases}
+        onSaveProfile={props.onSaveSshProfile}
+        onDeleteProfile={props.onDeleteSshProfile}
+        onConnectProfile={props.onConnectSshProfile}
+        onDisconnectProfile={props.onDisconnectSshProfile}
+        onExecuteCommand={props.onExecuteSshCommand}
+        onCancelActiveRun={props.onCancelActiveRun}
+        onFetchOffloadedRef={props.onFetchOffloadedRef}
+      />
+
+      <SettingsDrawer
+        open={props.settingsDrawerOpen}
+        onClose={props.onCloseSettingsDrawer}
+        config={props.config}
+        models={props.catalogModels}
+        theme={props.theme}
+        onThemeChange={props.onThemeChange}
+        onSaveConfig={props.onSaveConfig}
+        onSyncModels={props.onSyncModels}
+        onTestConnection={props.onTestConnection}
+        isSyncingModels={props.isSyncingModels}
+        onOpenRules={props.onOpenRulesDrawer}
+        onOpenRoles={props.onOpenRolesDrawer}
+      />
+
+      <MemoryPalaceDrawer
+        open={props.memoryDrawerOpen}
+        onClose={props.onCloseMemoryDrawer}
+        conversationId={props.activeConvId}
+        onNotice={props.showToast}
+      />
+
+      <RulesDrawer
+        open={props.rulesDrawerOpen}
+        onClose={props.onCloseRulesDrawer}
+        onNotice={props.showToast}
+      />
+
+      <RolesDrawer
+        open={props.rolesDrawerOpen}
+        onClose={props.onCloseRolesDrawer}
+        onNotice={props.showToast}
+      />
+
+      <DiagnosticsDrawer />
+
+      <ErrorToast
+        toast={props.toast}
+        onDismiss={props.onDismissToast}
+        onInspectRun={props.onInspectRun}
+      />
+    </>
+  );
+}

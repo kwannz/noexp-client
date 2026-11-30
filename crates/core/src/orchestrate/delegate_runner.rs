@@ -19,10 +19,11 @@ use kernel::{AppResult, EventSink, HarnessPhase, Store};
 use crate::run::delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 use crate::run::events::RunTraceRecorder;
 use crate::run::runner::HarnessRunner;
+use crate::run::stage7_hooks::resolve_agent_role;
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
 use crate::tools::delegate::{
     enforce_evidence_requirement_with_store, is_valid_evidence_ref, parse_delegate_args,
-    BuiltInRole, DelegateResult, DelegateStatus, DelegateToolPayload,
+    BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus, DelegateToolPayload,
 };
 
 pub const MAX_REWORK_ATTEMPTS: u32 = 1;
@@ -190,12 +191,55 @@ impl DefaultDelegateExecutor {
         Ok(serialized)
     }
 
+    fn parse_with_custom_role(
+        &self,
+        raw_arguments: &str,
+    ) -> AppResult<(DelegateRequest, Option<kernel::CustomRoleConfig>)> {
+        match parse_delegate_args(raw_arguments) {
+            Ok(req) => Ok((req, None)),
+            Err(builtin_err) => {
+                let raw_val: serde_json::Value = match serde_json::from_str(raw_arguments) {
+                    Ok(v) => v,
+                    Err(_) => return Err(builtin_err),
+                };
+                let Some(raw_role) = raw_val.get("role").and_then(|v| v.as_str()) else {
+                    return Err(builtin_err);
+                };
+                let resolved = resolve_agent_role(self.sub_runner.store.as_ref(), raw_role)?;
+                let Some(custom) = resolved.custom else {
+                    return Err(builtin_err);
+                };
+                let mut patched = raw_val.clone();
+                if let Some(obj) = patched.as_object_mut() {
+                    obj.insert(
+                        "role".to_string(),
+                        serde_json::Value::String("general".to_string()),
+                    );
+                }
+                let mut parsed = parse_delegate_args(&patched.to_string())?;
+                parsed.max_tool_steps = Some(
+                    parsed
+                        .max_tool_steps
+                        .map(|s| s.min(custom.max_tool_steps))
+                        .unwrap_or(custom.max_tool_steps),
+                );
+                parsed.max_duration_secs = Some(
+                    parsed
+                        .max_duration_secs
+                        .map(|d| d.min(custom.max_duration_secs))
+                        .unwrap_or(custom.max_duration_secs),
+                );
+                Ok((parsed, Some(custom)))
+            }
+        }
+    }
+
     async fn run_delegate_inner(
         &self,
         req: DelegateExecutionRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<String> {
-        let parsed = parse_delegate_args(&req.raw_arguments)?;
+        let (parsed, custom_role) = self.parse_with_custom_role(&req.raw_arguments)?;
         let task = parsed.task;
         let role = parsed.role;
         let criteria = parsed.acceptance_criteria;
@@ -285,6 +329,7 @@ impl DefaultDelegateExecutor {
                 parent_run_id: req.parent_run_id.clone(),
                 conversation_id: req.conversation_id.clone(),
                 role,
+                custom_role: custom_role.clone(),
                 task_brief: worker_brief,
                 model_id: req.model_id.clone(),
                 enable_thinking: req.enable_thinking,
@@ -378,6 +423,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     parent_run_id: req.parent_run_id.clone(),
                     conversation_id: req.conversation_id.clone(),
                     role: BuiltInRole::Verifier,
+                    custom_role: None,
                     task_brief: verifier_brief,
                     model_id: req.model_id.clone(),
                     enable_thinking: false,

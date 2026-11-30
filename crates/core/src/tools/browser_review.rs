@@ -9,10 +9,11 @@ use kernel::{
     HarnessPhasePayload, RiskCategory, Store,
 };
 
+use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
     assess_browser_actions, build_site_access_ask_request, check_post_action_navigation,
-    collect_unpermitted_origins, summarize_actions_for_log, validate_navigation_url, ApprovalGate,
-    AskOutcome, PostNavReview, RiskFinding,
+    collect_unpermitted_origins, evaluate_browser_risk_with_policy, summarize_actions_for_log,
+    validate_navigation_url, ApprovalGate, AskOutcome, PostNavReview, RiskFinding,
 };
 
 pub const TAB_URL_LOG_PREFIX: &str = "tab_url: ";
@@ -380,9 +381,15 @@ pub async fn run_guarded_browser_actions(
             "Executing guarded browser action batch"
         );
 
-        // 3. Pre-batch deterministic guardrail check using current/fresh URL + snapshot (S-09).
-        if let Some(finding) =
-            assess_browser_actions(batch, active_url.as_deref(), active_snapshot.as_deref())
+        // 3. Pre-batch deterministic guardrail check using current/fresh URL + snapshot + persisted user policy (S-09 / §6.10).
+        let live_policy = load_guard_policy_for_target(store, "browser");
+        if let Some(finding) = evaluate_browser_risk_with_policy(
+            batch,
+            active_url.as_deref(),
+            active_snapshot.as_deref(),
+            &live_policy,
+        )
+        .finding
         {
             match resolve_guardrail_finding(
                 finding,

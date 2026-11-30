@@ -1,4 +1,5 @@
 pub mod compiler;
+pub mod custom_roles;
 pub mod templates;
 
 #[cfg(test)]

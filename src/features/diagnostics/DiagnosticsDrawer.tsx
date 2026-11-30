@@ -240,9 +240,13 @@ export function DiagnosticsDrawer() {
     error,
     selectedRunId,
     events,
+    diagnoseReport,
+    diagnoseLoading,
+    diagnoseError,
     close,
     refresh,
     openForRun,
+    runDiagnose,
   } = useDiagnosticsStore();
   const [copied, setCopied] = useState(false);
   const [roleFilter, setRoleFilter] = useState<string>("all");
@@ -366,6 +370,15 @@ export function DiagnosticsDrawer() {
             <Button
               size="xs"
               variant="outline"
+              disabled={diagnoseLoading}
+              onClick={() => void runDiagnose()}
+            >
+              <ShieldCheck className="h-3 w-3 text-accent-emerald" />
+              {diagnoseLoading ? t("diagnose.running") : t("diagnose.runCheck")}
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
               disabled={loading}
               onClick={() => void refresh()}
             >
@@ -376,6 +389,71 @@ export function DiagnosticsDrawer() {
             </Button>
           </div>
         </div>
+
+        {/* Section 7.6 System Self-Check Report */}
+        {(diagnoseReport || diagnoseError) && (
+          <div className="rounded-xl border border-hairline bg-subtle/40 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-ink-primary flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-accent-emerald" />
+                {t("diagnose.title")}
+              </span>
+              {diagnoseReport && (
+                <Badge
+                  variant={
+                    diagnoseReport.overall === "ok"
+                      ? "emerald"
+                      : diagnoseReport.overall === "warn"
+                        ? "warm"
+                        : "danger"
+                  }
+                >
+                  {t(`diagnose.status.${diagnoseReport.overall}`)}
+                </Badge>
+              )}
+            </div>
+            {diagnoseError && (
+              <div className="text-[11.5px] text-accent-rose">{diagnoseError}</div>
+            )}
+            {diagnoseReport && (
+              <ul className="space-y-1">
+                {diagnoseReport.items.map((item) => (
+                  <li
+                    key={item.subsystem}
+                    className="flex items-start justify-between gap-2 rounded-lg bg-canvas border border-hairline px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-medium text-ink-primary">
+                        {item.subsystem}
+                      </span>
+                      <div className="text-ink-secondary break-words">
+                        {item.message}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.errorCode && (
+                        <Badge variant="danger" className="font-mono text-[10px]">
+                          {item.errorCode}
+                        </Badge>
+                      )}
+                      <Badge
+                        variant={
+                          item.status === "ok"
+                            ? "emerald"
+                            : item.status === "warn"
+                              ? "warm"
+                              : "danger"
+                        }
+                      >
+                        {t(`diagnose.status.${item.status}`)}
+                      </Badge>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Filter bar: search + role filter + errors/rework toggles + expand/collapse */}
         {tree.length > 0 && (

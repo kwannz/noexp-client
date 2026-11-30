@@ -31,6 +31,7 @@ import {
   Drawer,
   SegmentedControl,
 } from "@/ui/primitives";
+import { TelemetrySection } from "@/features/settings/TelemetrySection";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -43,6 +44,8 @@ interface SettingsDrawerProps {
   onSyncModels: () => Promise<void>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
   isSyncingModels: boolean;
+  onOpenRules?: () => void;
+  onOpenRoles?: () => void;
 }
 
 const PROVIDER_QUICK_PRESETS = [
@@ -78,6 +81,8 @@ export function SettingsDrawer({
   onSyncModels,
   onTestConnection,
   isSyncingModels,
+  onOpenRules,
+  onOpenRoles,
 }: SettingsDrawerProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<GlobalConfig | null>(config);
@@ -526,6 +531,32 @@ export function SettingsDrawer({
             className="w-full p-3 rounded-lg bg-elevated border border-hairline text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 resize-y transition-colors"
           />
         </div>
+
+        {/* Governance quick launchers (Safety Rules & Agent Roles, Section 6.10) */}
+        {(onOpenRules || onOpenRoles) && (
+          <div className="rounded-xl bg-elevated/50 border border-hairline p-3 space-y-2">
+            <div className="text-[12px] font-medium text-ink-primary">
+              {t("settings.governanceTitle")}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {onOpenRules && (
+                <Button size="xs" variant="outline" onClick={onOpenRules}>
+                  <Shield className="h-3 w-3 text-accent-emerald" />
+                  {t("settings.openRules")}
+                </Button>
+              )}
+              {onOpenRoles && (
+                <Button size="xs" variant="outline" onClick={onOpenRoles}>
+                  <Server className="h-3 w-3 text-accent-cool" />
+                  {t("settings.openRoles")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Two-Tier Remote Telemetry (Section 7.3) */}
+        <TelemetrySection open={open} />
 
         {/* Collapsed Advanced Disclosure */}
         <details className="group rounded-xl bg-elevated/50 border border-hairline">

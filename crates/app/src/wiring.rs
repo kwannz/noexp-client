@@ -7,7 +7,8 @@ use uuid::Uuid;
 use core::{ApprovalGate, HarnessRunner, SshManager};
 use drivers::{EgoLiteDriver, SystemSshExecutor};
 use kernel::{
-    AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, SshDriver, Store,
+    AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
+    SshDriver, Store,
 };
 use net::HttpModelClient;
 use store::SqliteStore;
@@ -25,6 +26,8 @@ pub struct AppContext {
     pub ssh: Arc<SshManager>,
     pub memory: Arc<RoutedMemoryStore>,
     pub runner: HarnessRunner,
+    pub data_dir: PathBuf,
+    pub plugin_host: Option<Arc<dyn PluginHost>>,
     events_tx: broadcast::Sender<HarnessEvent>,
 }
 
@@ -96,6 +99,7 @@ impl AppContext {
     ) -> AppResult<Self> {
         let approval_gate = Arc::new(ApprovalGate::new());
         let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
+        let data_dir = secrets_dir.as_ref().to_path_buf();
         let memory = Arc::new(RoutedMemoryStore::open(
             Arc::clone(&store),
             palaces_dir,
@@ -121,8 +125,15 @@ impl AppContext {
             ssh,
             memory,
             runner,
+            data_dir,
+            plugin_host: None,
             events_tx,
         })
+    }
+
+    pub fn with_plugin_host(mut self, host: Arc<dyn PluginHost>) -> Self {
+        self.plugin_host = Some(host);
+        self
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HarnessEvent> {

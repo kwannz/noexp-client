@@ -1,3 +1,4 @@
+pub mod diagnose;
 pub mod dispatch;
 pub mod dispatch_stage7;
 pub mod logging;

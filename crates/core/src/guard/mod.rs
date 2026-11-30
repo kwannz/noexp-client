@@ -2,6 +2,7 @@ pub mod ask_gate;
 pub mod guardrails;
 pub mod rules;
 pub mod site_policy;
+pub mod user_rules;
 
 pub use ask_gate::{ApprovalDecision, AskGate, AskOutcome, PendingAskGuard};
 pub use guardrails::{

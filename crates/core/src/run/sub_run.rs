@@ -18,12 +18,14 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use kernel::{
-    run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult, EventSink,
-    HarnessPhase, MessageNode, MessageRole, OffloadedRef, ScenarioPreset, DEFAULT_CONTEXT_WINDOW,
+    run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
+    CustomRoleConfig, EventSink, HarnessPhase, MessageNode, MessageRole, OffloadedRef,
+    ScenarioPreset, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
+use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::events::{log_app_error, ReasoningTimer, RunTraceRecorder};
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
@@ -47,6 +49,7 @@ pub struct SubRunSpec {
     pub parent_run_id: String,
     pub conversation_id: String,
     pub role: BuiltInRole,
+    pub custom_role: Option<CustomRoleConfig>,
     pub task_brief: String,
     pub model_id: String,
     pub enable_thinking: bool,
@@ -94,13 +97,41 @@ impl HarnessRunner {
         sink: Arc<dyn EventSink>,
         started: Instant,
     ) -> AppResult<SubRunOutcome> {
-        let role_name = spec.role.as_str();
+        let role_name: String = spec
+            .custom_role
+            .as_ref()
+            .map(|c| c.id.clone())
+            .unwrap_or_else(|| spec.role.as_str().to_string());
+        let role_display: String = spec
+            .custom_role
+            .as_ref()
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| spec.role.display_name().to_string());
+        let role_prompt_text: String = spec
+            .custom_role
+            .as_ref()
+            .map(format_custom_role_l3_prompt)
+            .unwrap_or_else(|| spec.role.prompt_template().to_string());
+        let custom_allowlist: Option<Vec<String>> = spec
+            .custom_role
+            .as_ref()
+            .map(|c| c.allowed_tools.clone());
+        let allows_tool_name = |tool_name: &str| -> bool {
+            if tool_name == "delegate" || tool_name == "request_capability" {
+                return false;
+            }
+            match &custom_allowlist {
+                Some(list) => list.iter().any(|allowed| allowed == tool_name),
+                None => spec.role.allows_tool(tool_name),
+            }
+        };
+
         let trace = RunTraceRecorder::with_parent_and_role(
             self.store.as_ref(),
             &spec.run_id,
             Some(&spec.parent_run_id),
             &spec.conversation_id,
-            role_name,
+            &role_name,
         );
         trace.record(
             HarnessPhase::CompilingPrompt,
@@ -176,10 +207,10 @@ impl HarnessRunner {
         // Role template sits strictly at L3 (AFTER immutable L1 & L2 user rules, Section 6.4).
         let role_preset = ScenarioPreset {
             id: format!("role:{role_name}"),
-            title: format!("Role: {}", spec.role.display_name()),
+            title: format!("Role: {role_display}"),
             subtitle: "Delegated sub-agent role".to_string(),
             icon: "bot".to_string(),
-            system_prompt: spec.role.prompt_template().to_string(),
+            system_prompt: role_prompt_text,
             enabled_tools: Vec::new(),
             default_model: spec.model_id.clone(),
         };
@@ -215,7 +246,7 @@ impl HarnessRunner {
             1.0,
             model_spec.is_estimated,
             spec.enable_thinking,
-            spec.enable_browser && spec.role.allows_tool("ego_browser_run"),
+            spec.enable_browser && allows_tool_name("ego_browser_run"),
         );
 
         let base_flags = compute_active_tool_flags(
@@ -224,13 +255,20 @@ impl HarnessRunner {
             self.ssh.as_ref(),
             &spec.conversation_id,
             None,
-            spec.enable_browser && spec.role.allows_tool("ego_browser_run"),
-            offloaded_refs_count > 0 || spec.role.allows_tool("fetch_ref"),
+            spec.enable_browser && allows_tool_name("ego_browser_run"),
+            offloaded_refs_count > 0 || allows_tool_name("fetch_ref"),
             &mounted_palace_ids,
             self.memory_store.is_some(),
         )
         .await;
-        let filtered_specs = active_tool_specs_for_run(base_flags, false, Some(spec.role));
+        let filtered_specs: Vec<_> = if custom_allowlist.is_some() {
+            active_tool_specs_for_run(base_flags, false, None)
+                .into_iter()
+                .filter(|s| allows_tool_name(s.name))
+                .collect()
+        } else {
+            active_tool_specs_for_run(base_flags, false, Some(spec.role))
+        };
         let openai_tools = to_openai_tools(&filtered_specs);
         let claude_tools = to_claude_tools(&filtered_specs);
 
@@ -471,6 +509,8 @@ impl HarnessRunner {
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
             let kw_arc = Arc::new(keyword_only_palaces.clone());
             let role = spec.role;
+            let custom_allow_arc = Arc::new(custom_allowlist.clone());
+            let role_name_arc = Arc::new(role_name.clone());
             let sub_run_id_arc = Arc::new(spec.run_id.clone());
             let conv_id_arc = Arc::new(spec.conversation_id.clone());
             let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
@@ -485,13 +525,22 @@ impl HarnessRunner {
                     let runner = runner_c.clone();
                     let mounted = Arc::clone(&mounted_arc);
                     let kw = Arc::clone(&kw_arc);
+                    let custom_allow = Arc::clone(&custom_allow_arc);
+                    let role_label = Arc::clone(&role_name_arc);
                     let run_id = Arc::clone(&sub_run_id_arc);
                     let conv_id = Arc::clone(&conv_id_arc);
                     let msg_id = Arc::clone(&msg_id_arc);
                     let mut cancel_rx = cancel_rx_proto.clone();
                     let sink_ref = Arc::clone(&sink_c);
                     async move {
-                        if !role.allows_tool(&tc.name) {
+                        let permitted = if tc.name == "delegate" || tc.name == "request_capability" {
+                            false
+                        } else if let Some(ref list) = *custom_allow {
+                            list.iter().any(|n| n == &tc.name)
+                        } else {
+                            role.allows_tool(&tc.name)
+                        };
+                        if !permitted {
                             return (
                                 tc.id,
                                 tc.name.clone(),
@@ -499,7 +548,7 @@ impl HarnessRunner {
                                 Ok(ToolExecOutcome::Output(format!(
                                     "Tool '{}' is not permitted for sub-agent role '{}'.",
                                     tc.name,
-                                    role.as_str()
+                                    role_label
                                 ))),
                                 None,
                             );

@@ -8,6 +8,7 @@ pub mod prepare;
 pub mod protocol_helpers;
 pub mod runner;
 pub mod stage5_hooks;
+pub mod stage7_hooks;
 pub mod streaming;
 pub mod sub_run;
 pub mod tool_batch;

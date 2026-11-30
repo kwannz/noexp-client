@@ -285,6 +285,49 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
     Ok(logs_dir)
 }
 
+/// Reads up to `max_lines` most recent log lines from `<data_dir>/logs/noexp-*.log`
+/// for sanitized Full-Logs telemetry preview & upload (Section 7.3).
+pub fn read_recent_log_lines(data_dir: &Path, max_lines: usize) -> Vec<String> {
+    if max_lines == 0 {
+        return Vec::new();
+    }
+    let logs_dir = data_dir.join(LOG_DIR_NAME);
+    let Ok(read_dir) = fs::read_dir(&logs_dir) else {
+        return Vec::new();
+    };
+    let mut dated_files: Vec<(NaiveDate, PathBuf)> = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+            if let Some(date) = parse_log_file_date(name) {
+                dated_files.push((date, path));
+            }
+        }
+    }
+    dated_files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut collected = Vec::new();
+    for (_, path) in dated_files {
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in raw.lines().rev() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                collected.push(trimmed.to_string());
+                if collected.len() >= max_lines {
+                    collected.reverse();
+                    return collected;
+                }
+            }
+        }
+    }
+    collected.reverse();
+    collected
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;

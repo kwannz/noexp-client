@@ -1,0 +1,394 @@
+//! Section 7.6 unified `diagnose` self-check orchestrating `HealthProbe` across all subsystems:
+//! 1. `store` — SQLite readability & writeability
+//! 2. `keychain` — OS keychain availability vs 0600 fallback
+//! 3. `gateway` — configured gateway reachability (`sync_gateway_models` / URL check)
+//! 4. `memory_palaces` — embedded SQLite / external Qdrant backend connectivity
+//! 5. `browser` — local `ego lite` binary availability & version
+//! 6. `ssh` — local OpenSSH `ssh -V` presence & configured profiles
+//! 7. `plugins` — enabled MCP plugins status & running health
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use chrono::Utc;
+
+use core::SshManager;
+use kernel::{
+    AppError, AppResult, BrowserDriver, DiagnoseReport, ErrorClass, HealthCheckItem,
+    HealthCheckStatus, HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost,
+    PluginStatus, Store,
+};
+
+use crate::wiring::AppContext;
+
+struct StoreHealthProbe {
+    store: Arc<dyn Store>,
+}
+
+impl HealthProbe for StoreHealthProbe {
+    fn name(&self) -> &'static str {
+        "store"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let cfg = self.store.get_config()?;
+            let convs = self.store.list_conversations(None)?;
+            let tel = self.store.get_telemetry_config()?;
+            // Verify writeability via an idempotent save of current telemetry config.
+            let _saved = self.store.save_telemetry_config(&tel)?;
+            Ok(format!(
+                "SQLite readable & writable ({} conversations, default model {})",
+                convs.len(),
+                cfg.default_model
+            ))
+        })
+    }
+}
+
+struct KeychainHealthProbe {
+    store: Arc<dyn Store>,
+}
+
+impl HealthProbe for KeychainHealthProbe {
+    fn name(&self) -> &'static str {
+        "keychain"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let cfg = self.store.get_config()?;
+            if cfg.keychain_degraded {
+                Err(AppError::coded(
+                    "STO-020",
+                    ErrorClass::UserFixable,
+                    "OS keychain unavailable; degraded to restricted 0600 local key file",
+                ))
+            } else {
+                Ok("OS keychain storage available".to_string())
+            }
+        })
+    }
+}
+
+struct GatewayHealthProbe {
+    store: Arc<dyn Store>,
+    model_client: Arc<dyn ModelClient>,
+}
+
+impl HealthProbe for GatewayHealthProbe {
+    fn name(&self) -> &'static str {
+        "gateway"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let cfg = self.store.get_config()?;
+            if cfg.gateway_base_url.trim().is_empty() {
+                return Err(AppError::coded(
+                    "NET-020",
+                    ErrorClass::UserFixable,
+                    "Gateway URL is not configured",
+                ));
+            }
+            let lower_url = cfg.gateway_base_url.trim().to_ascii_lowercase();
+            let is_loopback = lower_url.starts_with("http://127.0.0.1")
+                || lower_url.starts_with("http://localhost")
+                || lower_url.starts_with("http://[::1]");
+            if cfg.api_key.trim().is_empty() && !is_loopback {
+                return Err(AppError::coded(
+                    "NET-021",
+                    ErrorClass::UserFixable,
+                    "Gateway API key is not configured",
+                ));
+            }
+            let models = self.model_client.sync_gateway_models(&cfg).await?;
+            Ok(format!(
+                "Gateway reachable ({}, {} models)",
+                cfg.gateway_base_url,
+                models.len()
+            ))
+        })
+    }
+}
+
+struct MemoryPalacesHealthProbe {
+    store: Arc<dyn Store>,
+    memory: Arc<dyn MemoryStore>,
+}
+
+impl HealthProbe for MemoryPalacesHealthProbe {
+    fn name(&self) -> &'static str {
+        "memory_palaces"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let palaces = self.store.list_palaces()?;
+            if palaces.is_empty() {
+                return Ok("No memory palaces configured yet".to_string());
+            }
+            let mut failed: Vec<String> = Vec::new();
+            for p in &palaces {
+                if let Err(err) = self.memory.list(&p.id, None, None, 1).await {
+                    let kind = match p.backend {
+                        MemoryBackendKind::EmbeddedSqlite => "sqlite",
+                        MemoryBackendKind::Qdrant => "qdrant",
+                    };
+                    failed.push(format!("{} ({kind}): {}", p.name, err));
+                }
+            }
+            if failed.is_empty() {
+                Ok(format!("All {} memory palace backend(s) reachable", palaces.len()))
+            } else {
+                Err(AppError::coded(
+                    "MEM-050",
+                    ErrorClass::Transient,
+                    format!("Unreachable memory palace(s): {}", failed.join("; ")),
+                ))
+            }
+        })
+    }
+}
+
+struct BrowserHealthProbe {
+    browser: Arc<dyn BrowserDriver>,
+}
+
+impl HealthProbe for BrowserHealthProbe {
+    fn name(&self) -> &'static str {
+        "browser"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let available = self.browser.is_available().await;
+            if !available {
+                return Err(AppError::coded(
+                    "BRW-050",
+                    ErrorClass::UserFixable,
+                    "ego lite browser binary not found in PATH or ~/.local/bin",
+                ));
+            }
+            self.browser.health_check().await
+        })
+    }
+}
+
+fn find_ssh_binary_in_path() -> Option<std::path::PathBuf> {
+    let bin_name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+struct SshHealthProbe {
+    ssh: Arc<SshManager>,
+}
+
+impl HealthProbe for SshHealthProbe {
+    fn name(&self) -> &'static str {
+        "ssh"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let Some(bin_path) = find_ssh_binary_in_path() else {
+                return Err(AppError::coded(
+                    "SSH-050",
+                    ErrorClass::UserFixable,
+                    "OpenSSH binary 'ssh' not found in PATH",
+                ));
+            };
+            let aliases = self.ssh.list_config_aliases()?;
+            let profiles = self.ssh.list_profiles().await?;
+            Ok(format!(
+                "OpenSSH binary ready at {} ({} ~/.ssh/config alias(es), {} saved profile(s))",
+                bin_path.display(),
+                aliases.len(),
+                profiles.len()
+            ))
+        })
+    }
+}
+
+struct PluginsHealthProbe {
+    store: Arc<dyn Store>,
+    plugin_host: Option<Arc<dyn PluginHost>>,
+}
+
+impl HealthProbe for PluginsHealthProbe {
+    fn name(&self) -> &'static str {
+        "plugins"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let plugins = self.store.list_plugins()?;
+            let tampered: Vec<String> = plugins
+                .iter()
+                .filter(|p| p.status == PluginStatus::Tampered)
+                .map(|p| p.manifest.id.clone())
+                .collect();
+            if !tampered.is_empty() {
+                return Err(AppError::coded(
+                    "PLG-050",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Plugin(s) disabled due to file hash mismatch: {}",
+                        tampered.join(", ")
+                    ),
+                ));
+            }
+            let enabled: Vec<String> = plugins
+                .iter()
+                .filter(|p| p.status == PluginStatus::Enabled)
+                .map(|p| p.manifest.id.clone())
+                .collect();
+            if enabled.is_empty() {
+                return Ok(format!(
+                    "No enabled plugins ({} registered total)",
+                    plugins.len()
+                ));
+            }
+            if let Some(ref host) = self.plugin_host {
+                let mut not_running = Vec::new();
+                for id in &enabled {
+                    if !host.is_running(id).await {
+                        not_running.push(id.clone());
+                    }
+                }
+                if !not_running.is_empty() {
+                    return Err(AppError::coded(
+                        "PLG-051",
+                        ErrorClass::Transient,
+                        format!(
+                            "Enabled plugin process(es) not running: {}",
+                            not_running.join(", ")
+                        ),
+                    ));
+                }
+            }
+            Ok(format!("{} enabled plugin(s) healthy", enabled.len()))
+        })
+    }
+}
+
+/// Executes every registered `HealthProbe` sequentially and aggregates a `DiagnoseReport`.
+pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport> {
+    let probes: Vec<Box<dyn HealthProbe>> = vec![
+        Box::new(StoreHealthProbe {
+            store: Arc::clone(&ctx.store),
+        }),
+        Box::new(KeychainHealthProbe {
+            store: Arc::clone(&ctx.store),
+        }),
+        Box::new(GatewayHealthProbe {
+            store: Arc::clone(&ctx.store),
+            model_client: Arc::clone(&ctx.model_client),
+        }),
+        Box::new(MemoryPalacesHealthProbe {
+            store: Arc::clone(&ctx.store),
+            memory: Arc::clone(&ctx.memory) as Arc<dyn MemoryStore>,
+        }),
+        Box::new(BrowserHealthProbe {
+            browser: Arc::clone(&ctx.browser),
+        }),
+        Box::new(SshHealthProbe {
+            ssh: Arc::clone(&ctx.ssh),
+        }),
+        Box::new(PluginsHealthProbe {
+            store: Arc::clone(&ctx.store),
+            plugin_host: ctx.plugin_host.clone(),
+        }),
+    ];
+
+    let mut items = Vec::with_capacity(probes.len());
+    for probe in probes {
+        let name = probe.name().to_string();
+        match probe.check().await {
+            Ok(message) => items.push(HealthCheckItem {
+                subsystem: name,
+                status: HealthCheckStatus::Ok,
+                message,
+                error_code: None,
+            }),
+            Err(err) => {
+                let code = err.code().to_string();
+                let status = if matches!(code.as_str(), "STO-020" | "NET-021" | "BRW-050") {
+                    HealthCheckStatus::Warn
+                } else {
+                    HealthCheckStatus::Error
+                };
+                items.push(HealthCheckItem {
+                    subsystem: name,
+                    status,
+                    message: err.to_string(),
+                    error_code: Some(code),
+                });
+            }
+        }
+    }
+
+    let overall = if items.iter().any(|i| i.status == HealthCheckStatus::Error) {
+        HealthCheckStatus::Error
+    } else if items.iter().any(|i| i.status == HealthCheckStatus::Warn) {
+        HealthCheckStatus::Warn
+    } else {
+        HealthCheckStatus::Ok
+    };
+
+    Ok(DiagnoseReport {
+        checked_at: Utc::now().to_rfc3339(),
+        overall,
+        items,
+    })
+}

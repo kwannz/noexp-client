@@ -846,13 +846,33 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
             serde_json::from_value(prev_val).expect("parse preview");
         assert!(prev.warning.is_some());
 
-        // 5. Diagnose report runs cleanly
+        // 5. Diagnose report runs all 7 HealthProbes cleanly & guard rule changes are in run_trace
         let diag_val = ctx
             .dispatch(Command::RunDiagnose, Arc::clone(&sink))
             .await
             .expect("run diagnose");
         let diag: kernel::DiagnoseReport =
             serde_json::from_value(diag_val).expect("parse diagnose");
-        assert!(!diag.items.is_empty());
+        let subsystems: Vec<&str> = diag.items.iter().map(|i| i.subsystem.as_str()).collect();
+        for expected in [
+            "store",
+            "keychain",
+            "gateway",
+            "memory_palaces",
+            "browser",
+            "ssh",
+            "plugins",
+        ] {
+            assert!(
+                subsystems.contains(&expected),
+                "Diagnose report missing HealthProbe '{expected}', got: {subsystems:?}"
+            );
+        }
+        let rule_traces = ctx
+            .store
+            .list_run_trace(None, Some("system"), 50)
+            .expect("rule traces");
+        assert!(rule_traces.iter().any(|t| t.event == "guard_rule_saved"));
+        assert!(rule_traces.iter().any(|t| t.event == "guard_rules_reset"));
     });
 }

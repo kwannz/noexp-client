@@ -17,7 +17,8 @@ use kernel::{
     OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
-use crate::guard::guardrails::{assess_ssh_command, ApprovalGate, AskOutcome};
+use crate::guard::guardrails::{assess_ssh_command_with_policy, ApprovalGate, AskOutcome};
+use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::remember::{execute_remember_tool, RememberToolContext, RememberToolInput};
 use crate::tools::request_capability::{
     execute_request_capability_json, REQUEST_CAPABILITY_TOOL_NAME,
@@ -212,9 +213,13 @@ impl<'a> ToolExecContext<'a> {
             .map_err(|e| AppError::InvalidInput(format!("Invalid ssh_exec arguments: {e}")))?;
 
         let profile = self.ssh.get_profile(&args.profile_id).await?;
-        if let Some(finding) =
-            assess_ssh_command(&profile.alias, &args.command, profile.read_only_mode)
-        {
+        let live_policy = load_guard_policy_for_target(self.store, "ssh");
+        if let Some(finding) = assess_ssh_command_with_policy(
+            &profile.alias,
+            &args.command,
+            profile.read_only_mode,
+            &live_policy,
+        ) {
             if finding.denied_by_policy {
                 return Err(AppError::ApprovalRejected(finding.summary));
             }

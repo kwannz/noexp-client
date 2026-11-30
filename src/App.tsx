@@ -21,62 +21,22 @@ import {
 } from "@/core/markdown";
 import { useTheme } from "@/core/theme";
 import { cn, extractErrorMessage } from "@/ui/utils";
-import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
+import { type ToastMessage } from "@/app/ErrorToast";
+import { AppDrawers } from "@/app/AppDrawers";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useHarnessEvents } from "@/app/useHarnessEvents";
+import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
-import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
-import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
-import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
-import { SshDrawer } from "@/features/ssh/SshDrawer";
-import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
-import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
 } from "@/app/SplitWorkspace";
-
-const SPLIT_WIDTH_KEY = "noexp-split-width";
-const LEGACY_SPLIT_WIDTH_KEY = "prism-split-width";
-
-function getDefaultSplitWidth(): number {
-  if (typeof window === "undefined") return 480;
-  return Math.round(Math.min(640, Math.max(380, window.innerWidth * 0.44)));
-}
-
-function clampSplitWidth(px: number): number {
-  if (typeof window === "undefined") return Math.min(720, Math.max(320, px));
-  const maxAllowed = Math.min(720, Math.round(window.innerWidth * 0.62));
-  return Math.round(Math.min(maxAllowed, Math.max(320, px)));
-}
-
-function readStoredSplitWidth(): number {
-  try {
-    let raw = localStorage.getItem(SPLIT_WIDTH_KEY);
-    if (!raw) {
-      const legacy = localStorage.getItem(LEGACY_SPLIT_WIDTH_KEY);
-      if (legacy) {
-        localStorage.setItem(SPLIT_WIDTH_KEY, legacy);
-        raw = legacy;
-      }
-    }
-    if (raw) {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed) && parsed >= 300) {
-        return clampSplitWidth(parsed);
-      }
-    }
-  } catch (err) {
-    console.warn("[noexp/layout] failed to read stored split width:", err);
-  }
-  return getDefaultSplitWidth();
-}
 
 export function App() {
   const { t } = useI18n();
@@ -84,11 +44,6 @@ export function App() {
   const diagnosticsOpen = useDiagnosticsStore((s) => s.open);
   const openDiagnosticsForRun = useDiagnosticsStore((s) => s.openForRun);
   const closeDiagnostics = useDiagnosticsStore((s) => s.close);
-
-  // Responsive viewport breakpoint (<1024px uses overlay sheets for Sidebar & SplitWorkspace)
-  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth < 1024 : false,
-  );
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -119,21 +74,49 @@ export function App() {
   const [harnessPhase, setHarnessPhase] = useState<HarnessPhase>("idle");
   const [phaseDetail, setPhaseDetail] = useState<string | null>(null);
 
-  // Layout panels & mutually exclusive drawers
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
-  );
-  const [splitOpen, setSplitOpen] = useState(false);
-  const [splitTab, setSplitTab] = useState<"browser" | "preview">("browser");
-  const [splitWidth, setSplitWidth] = useState<number>(() =>
-    readStoredSplitWidth(),
-  );
-  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
-  const [modelPaletteOpen, setModelPaletteOpen] = useState(false);
-  const [budgetDrawerOpen, setBudgetDrawerOpen] = useState(false);
-  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
-  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
-  const [sshDrawerOpen, setSshDrawerOpen] = useState(false);
+  const {
+    isCompactViewport,
+    sidebarOpen,
+    setSidebarOpen,
+    splitOpen,
+    setSplitOpen,
+    splitTab,
+    setSplitTab,
+    splitWidth,
+    isDraggingSplit,
+    startSplitDrag,
+    resetSplitWidth,
+    modelPaletteOpen,
+    setModelPaletteOpen,
+    budgetDrawerOpen,
+    setBudgetDrawerOpen,
+    memoryDrawerOpen,
+    setMemoryDrawerOpen,
+    settingsDrawerOpen,
+    setSettingsDrawerOpen,
+    sshDrawerOpen,
+    setSshDrawerOpen,
+    rulesDrawerOpen,
+    setRulesDrawerOpen,
+    rolesDrawerOpen,
+    setRolesDrawerOpen,
+    anyDrawerOpen,
+    closeAllOverlays,
+    openRulesDrawer,
+    openRolesDrawer,
+    toggleDiagnosticsDrawer,
+    toggleMemoryDrawer,
+    toggleModelPalette,
+    toggleSidebar,
+    toggleBudgetDrawer,
+    toggleSshDrawer,
+    toggleSettingsDrawer,
+  } = useLayoutOverlays({
+    diagnosticsOpen,
+    openDiagnosticsForRun,
+    closeDiagnostics,
+    activeRunIdRef,
+  });
 
   // Right split pane & SSH data
   const [spaces, setSpaces] = useState<BrowserSpaceState[]>([]);
@@ -182,193 +165,6 @@ export function App() {
     },
     [t],
   );
-
-  // Mutually exclusive symmetric toggles for overlays & drawers
-  const closeAllOverlays = useCallback(() => {
-    setModelPaletteOpen(false);
-    setBudgetDrawerOpen(false);
-    setMemoryDrawerOpen(false);
-    setSshDrawerOpen(false);
-    setSettingsDrawerOpen(false);
-    closeDiagnostics();
-  }, [closeDiagnostics]);
-
-  const toggleDiagnosticsDrawer = useCallback(() => {
-    if (diagnosticsOpen) {
-      closeDiagnostics();
-      return;
-    }
-    setModelPaletteOpen(false);
-    setBudgetDrawerOpen(false);
-    setMemoryDrawerOpen(false);
-    setSshDrawerOpen(false);
-    setSettingsDrawerOpen(false);
-    if (isCompactViewport) {
-      setSidebarOpen(false);
-      setSplitOpen(false);
-    }
-    void openDiagnosticsForRun(activeRunIdRef.current);
-  }, [closeDiagnostics, diagnosticsOpen, isCompactViewport, openDiagnosticsForRun]);
-
-  const toggleMemoryDrawer = useCallback(() => {
-    setMemoryDrawerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setModelPaletteOpen(false);
-        setBudgetDrawerOpen(false);
-        setSshDrawerOpen(false);
-        setSettingsDrawerOpen(false);
-        closeDiagnostics();
-        if (isCompactViewport) {
-          setSidebarOpen(false);
-          setSplitOpen(false);
-        }
-      }
-      return next;
-    });
-  }, [closeDiagnostics, isCompactViewport]);
-
-  const toggleModelPalette = useCallback(() => {
-    setModelPaletteOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setBudgetDrawerOpen(false);
-        setMemoryDrawerOpen(false);
-        setSshDrawerOpen(false);
-        setSettingsDrawerOpen(false);
-      }
-      return next;
-    });
-  }, []);
-
-  const toggleSidebar = useCallback(() => {
-    setSidebarOpen((prev) => {
-      const next = !prev;
-      if (next && isCompactViewport) {
-        setSplitOpen(false);
-        setModelPaletteOpen(false);
-        setBudgetDrawerOpen(false);
-        setMemoryDrawerOpen(false);
-        setSshDrawerOpen(false);
-        setSettingsDrawerOpen(false);
-      }
-      return next;
-    });
-  }, [isCompactViewport]);
-
-  const toggleBudgetDrawer = useCallback(() => {
-    setBudgetDrawerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setModelPaletteOpen(false);
-        setMemoryDrawerOpen(false);
-        setSshDrawerOpen(false);
-        setSettingsDrawerOpen(false);
-        if (isCompactViewport) {
-          setSidebarOpen(false);
-          setSplitOpen(false);
-        }
-      }
-      return next;
-    });
-  }, [isCompactViewport]);
-
-  const toggleSshDrawer = useCallback(() => {
-    setSshDrawerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setModelPaletteOpen(false);
-        setBudgetDrawerOpen(false);
-        setMemoryDrawerOpen(false);
-        setSettingsDrawerOpen(false);
-        if (isCompactViewport) {
-          setSidebarOpen(false);
-          setSplitOpen(false);
-        }
-      }
-      return next;
-    });
-  }, [isCompactViewport]);
-
-  const toggleSettingsDrawer = useCallback(() => {
-    setSettingsDrawerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setModelPaletteOpen(false);
-        setBudgetDrawerOpen(false);
-        setMemoryDrawerOpen(false);
-        setSshDrawerOpen(false);
-        if (isCompactViewport) {
-          setSidebarOpen(false);
-          setSplitOpen(false);
-        }
-      }
-      return next;
-    });
-  }, [isCompactViewport]);
-
-  // Responsive viewport listener (auto-collapse Sidebar & Split overlays when crossing <1024px)
-  useEffect(() => {
-    const onResize = () => {
-      const compact = window.innerWidth < 1024;
-      setIsCompactViewport((prev) => {
-        if (!prev && compact) {
-          setSidebarOpen(false);
-          setSplitOpen(false);
-        }
-        return compact;
-      });
-      setSplitWidth((w) => clampSplitWidth(w));
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  // 1:1 Pointer-following draggable split-pane resizer
-  const startSplitDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isCompactViewport || !splitOpen) return;
-    e.preventDefault();
-    setIsDraggingSplit(true);
-    const prevCursor = document.body.style.cursor;
-    const prevSelect = document.body.style.userSelect;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-
-    const onMove = (ev: PointerEvent) => {
-      const nextWidth = clampSplitWidth(window.innerWidth - ev.clientX);
-      setSplitWidth(nextWidth);
-    };
-
-    const onUp = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevSelect;
-      setIsDraggingSplit(false);
-      const finalWidth = clampSplitWidth(window.innerWidth - ev.clientX);
-      setSplitWidth(finalWidth);
-      try {
-        localStorage.setItem(SPLIT_WIDTH_KEY, String(finalWidth));
-      } catch (err) {
-        console.warn("[noexp/layout] failed to persist split width:", err);
-      }
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  };
-
-  const resetSplitWidth = () => {
-    const def = getDefaultSplitWidth();
-    setSplitWidth(def);
-    try {
-      localStorage.setItem(SPLIT_WIDTH_KEY, String(def));
-    } catch (err) {
-      console.warn("[noexp/layout] failed to reset split width:", err);
-    }
-  };
 
   const {
     models,
@@ -627,8 +423,6 @@ export function App() {
     [sshProfiles, activeSshProfileId],
   );
   const isStreaming = activeRunId !== null;
-  const anyDrawerOpen =
-    sshDrawerOpen || budgetDrawerOpen || memoryDrawerOpen || settingsDrawerOpen;
 
   const gatewayConnected = useMemo(() => {
     if (!config) return false;
@@ -891,12 +685,11 @@ export function App() {
         />
       )}
 
-      {/* Cmd/Ctrl + K Model Command Palette */}
-      <ModelCommandPalette
-        open={modelPaletteOpen}
-        onClose={() => setModelPaletteOpen(false)}
-        models={catalogModels}
-        activeModelId={selectedModelId}
+      <AppDrawers
+        modelPaletteOpen={modelPaletteOpen}
+        onCloseModelPalette={() => setModelPaletteOpen(false)}
+        catalogModels={catalogModels}
+        selectedModelId={selectedModelId}
         pinnedModelIds={modelPrefs.pinnedIds}
         customModelIds={modelPrefs.customModels.map((m) => m.id)}
         gatewayBaseUrl={config?.gatewayBaseUrl}
@@ -907,65 +700,45 @@ export function App() {
         onRemoveCustomModel={handleRemoveCustomModel}
         onSyncModels={() => handleSyncModels(false)}
         isSyncingModels={isSyncingModels}
-      />
-
-      {/* Context & Token Budget Drawer */}
-      <TokenBudgetDrawer
-        open={budgetDrawerOpen}
-        onClose={() => setBudgetDrawerOpen(false)}
-        conversationId={activeConvId}
-        budget={treeView?.budget ?? null}
-        rollingSummary={treeView?.conversation.rollingSummary ?? null}
-        activePath={treeView?.activePath ?? []}
+        budgetDrawerOpen={budgetDrawerOpen}
+        onCloseBudgetDrawer={() => setBudgetDrawerOpen(false)}
+        activeConvId={activeConvId}
+        treeView={treeView}
         onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
         onCompactHistory={handleCompactHistory}
         onListCompactionSegments={handleListCompactionSegments}
         onRestoreCompactedSegment={handleRestoreCompactedSegment}
-      />
-
-      {/* Remote SSH Terminal Drawer */}
-      <SshDrawer
-        open={sshDrawerOpen}
-        onClose={() => setSshDrawerOpen(false)}
-        profiles={sshProfiles}
-        activeProfileId={activeSshProfileId}
-        onSelectProfile={setActiveSshProfileId}
-        onListConfigAliases={handleListSshConfigAliases}
-        onSaveProfile={handleSaveSshProfile}
-        onDeleteProfile={handleDeleteSshProfile}
-        onConnectProfile={handleConnectSshProfile}
-        onDisconnectProfile={handleDisconnectSshProfile}
-        onExecuteCommand={handleExecuteSshCommand}
+        sshDrawerOpen={sshDrawerOpen}
+        onCloseSshDrawer={() => setSshDrawerOpen(false)}
+        sshProfiles={sshProfiles}
+        activeSshProfileId={activeSshProfileId}
+        onSelectSshProfile={setActiveSshProfileId}
+        onListSshConfigAliases={handleListSshConfigAliases}
+        onSaveSshProfile={handleSaveSshProfile}
+        onDeleteSshProfile={handleDeleteSshProfile}
+        onConnectSshProfile={handleConnectSshProfile}
+        onDisconnectSshProfile={handleDisconnectSshProfile}
+        onExecuteSshCommand={handleExecuteSshCommand}
         onCancelActiveRun={activeRunId ? handleCancel : undefined}
         onFetchOffloadedRef={handleFetchOffloadedRef}
-      />
-
-      {/* Settings Drawer (Appearance, Gateway & Custom Instructions) */}
-      <SettingsDrawer
-        open={settingsDrawerOpen}
-        onClose={() => setSettingsDrawerOpen(false)}
+        settingsDrawerOpen={settingsDrawerOpen}
+        onCloseSettingsDrawer={() => setSettingsDrawerOpen(false)}
         config={config}
-        models={catalogModels}
         theme={theme}
         onThemeChange={setTheme}
         onSaveConfig={handleSaveConfig}
-        onSyncModels={() => handleSyncModels(false)}
         onTestConnection={handleTestConnection}
-        isSyncingModels={isSyncingModels}
-      />
-
-      <MemoryPalaceDrawer
-        open={memoryDrawerOpen}
-        onClose={() => setMemoryDrawerOpen(false)}
-        conversationId={activeConvId}
-        onNotice={showToast}
-      />
-
-      <DiagnosticsDrawer />
-
-      <ErrorToast
+        memoryDrawerOpen={memoryDrawerOpen}
+        onCloseMemoryDrawer={() => setMemoryDrawerOpen(false)}
+        rulesDrawerOpen={rulesDrawerOpen}
+        onOpenRulesDrawer={openRulesDrawer}
+        onCloseRulesDrawer={() => setRulesDrawerOpen(false)}
+        rolesDrawerOpen={rolesDrawerOpen}
+        onOpenRolesDrawer={openRolesDrawer}
+        onCloseRolesDrawer={() => setRolesDrawerOpen(false)}
+        showToast={showToast}
         toast={toast}
-        onDismiss={() => setToast(null)}
+        onDismissToast={() => setToast(null)}
         onInspectRun={(runId) => void openDiagnosticsForRun(runId)}
       />
     </div>
