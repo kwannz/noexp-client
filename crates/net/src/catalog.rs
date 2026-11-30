@@ -188,6 +188,7 @@ pub async fn sync_gateway_models(
         let explicit_ctx = item
             .get("context_window")
             .or_else(|| item.get("context_length"))
+            .or_else(|| item.get("max_context_tokens"))
             .or_else(|| item.get("max_model_len"))
             .and_then(Value::as_u64)
             .and_then(|v| u32::try_from(v).ok())

@@ -14,8 +14,9 @@ use kernel::{
     DEFAULT_CONTEXT_WINDOW,
 };
 
+use crate::context::maybe_compact_context;
 use crate::guard::ApprovalGate;
-use crate::prompt::compile_prompt_with_rag;
+use crate::prompt::compile_prompt_with_segments;
 use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
     ReasoningTimer, RunIdentity, RunTraceRecorder, TerminalTrackingSink,
@@ -33,8 +34,6 @@ use crate::run::protocol_helpers::{
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::SshManager;
-
-const AUTO_COMPACT_UTILIZATION_THRESHOLD: f64 = 75.0;
 
 #[derive(Debug, Clone)]
 pub struct PreparedRun {
@@ -493,44 +492,6 @@ impl HarnessRunner {
             None => None,
         };
 
-        // Auto-compact conversation history when active context utilization reaches >= 75%.
-        let mut tree_view = self.store.get_tree_view(&prepared.conversation_id)?;
-        let initial_history =
-            slice_history_before_assistant(&tree_view.active_path, &prepared.assistant_message_id);
-        if tree_view.budget.utilization_pct >= AUTO_COMPACT_UTILIZATION_THRESHOLD
-            && initial_history.iter().filter(|n| !n.muted_from_context).count() > 2
-        {
-            if let Ok(compacted) = self.store.compact_conversation(&prepared.conversation_id) {
-                tree_view = compacted;
-            }
-        }
-
-        let conversation = self.store.get_conversation(&prepared.conversation_id)?;
-        let history_nodes =
-            slice_history_before_assistant(&tree_view.active_path, &prepared.assistant_message_id);
-        let model_spec = self
-            .model_client
-            .find_model(&prepared.model_id)
-            .unwrap_or_else(|| self.model_client.synthesize_model_spec(&prepared.model_id));
-        let context_window = if model_spec.context_window > 0 {
-            model_spec.context_window
-        } else {
-            DEFAULT_CONTEXT_WINDOW
-        };
-        let offloaded_refs_count = self.store.count_offloaded_refs().unwrap_or(0);
-
-        let compiled = compile_prompt_with_rag(
-            &config,
-            preset.as_ref(),
-            conversation.rolling_summary.as_deref(),
-            &history_nodes,
-            &[],
-            offloaded_refs_count,
-            context_window,
-            prepared.enable_thinking,
-            prepared.enable_browser,
-        );
-
         if *prepared.cancel_rx.borrow() {
             return self.finalize_cancelled(&prepared, "", "", None, &trace, sink.as_ref());
         }
@@ -558,6 +519,110 @@ impl HarnessRunner {
             );
             return Err(err);
         }
+
+        let tree_view = self.store.get_tree_view(&prepared.conversation_id)?;
+        let conversation = self.store.get_conversation(&prepared.conversation_id)?;
+        let history_nodes =
+            slice_history_before_assistant(&tree_view.active_path, &prepared.assistant_message_id);
+        let model_spec = self
+            .model_client
+            .find_model(&prepared.model_id)
+            .unwrap_or_else(|| self.model_client.synthesize_model_spec(&prepared.model_id));
+        let context_window = if model_spec.context_window > 0 {
+            model_spec.context_window
+        } else {
+            DEFAULT_CONTEXT_WINDOW
+        };
+        let window_is_estimated = model_spec.is_estimated;
+        let calibration_factor = self
+            .store
+            .get_model_calibration(&prepared.model_id)?
+            .map(|c| c.factor)
+            .unwrap_or(1.0);
+        let offloaded_refs_count = self.store.count_offloaded_refs()?;
+
+        let pre_compiled = compile_prompt_with_segments(
+            &config,
+            preset.as_ref(),
+            conversation.rolling_summary.as_deref(),
+            &[],
+            &[],
+            &[],
+            offloaded_refs_count,
+            context_window,
+            calibration_factor,
+            window_is_estimated,
+            prepared.enable_thinking,
+            prepared.enable_browser,
+        );
+        let compact_report = maybe_compact_context(
+            self.store.as_ref(),
+            self.model_client.as_ref(),
+            &config,
+            &pre_compiled.system_prompt,
+            &prepared.conversation_id,
+            &prepared.model_id,
+            Some(&model_spec),
+            conversation.rolling_summary.as_deref(),
+            &history_nodes,
+            offloaded_refs_count,
+            context_window,
+            calibration_factor,
+            window_is_estimated,
+            &mut prepared.cancel_rx,
+        )
+        .await?;
+        if compact_report.cancelled {
+            return self.finalize_cancelled(&prepared, "", "", None, &trace, sink.as_ref());
+        }
+        if !compact_report.segments_created.is_empty() {
+            let saved: u32 = compact_report
+                .segments_created
+                .iter()
+                .fold(0_u32, |acc, s| acc.saturating_add(s.saved_tokens));
+            trace.record(
+                HarnessPhase::CompilingPrompt,
+                0,
+                0,
+                0,
+                "context_compacted",
+                None,
+                format!(
+                    "segments={} saved_tokens={saved}",
+                    compact_report.segments_created.len()
+                ),
+            );
+        }
+        if let Some(warning) = compact_report.warning {
+            trace.record(
+                HarnessPhase::CompilingPrompt,
+                0,
+                0,
+                0,
+                "compaction_failed_continuing",
+                Some("NET-001"),
+                warning.clone(),
+            );
+            emit_error(sink.as_ref(), &prepared, &warning, None, false);
+        }
+
+        let segments = self
+            .store
+            .list_compaction_segments(&prepared.conversation_id)?;
+        let compiled = compile_prompt_with_segments(
+            &config,
+            preset.as_ref(),
+            conversation.rolling_summary.as_deref(),
+            &history_nodes,
+            &segments,
+            &[],
+            offloaded_refs_count,
+            context_window,
+            calibration_factor,
+            window_is_estimated,
+            prepared.enable_thinking,
+            prepared.enable_browser,
+        );
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let is_claude = should_use_native_claude_api(

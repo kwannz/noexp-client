@@ -5,9 +5,9 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult};
 use kernel::{
-    calculate_token_budget_with_extras, known_model_context_window, Attachment, Conversation,
-    ConversationTreeView, MessageNode, MessageRole, TokenBudget, TokenUsage,
-    DEFAULT_SYSTEM_PROTOCOL,
+    calculate_token_budget_with_extras, known_model_context_window, Attachment, CompactionLevel,
+    CompactionSegment, Conversation, ConversationTreeView, MessageNode, MessageRole, TokenBudget,
+    TokenUsage, DEFAULT_SYSTEM_PROTOCOL,
 };
 use crate::sqlite::SqliteStore;
 
@@ -258,34 +258,121 @@ impl TreeEngine {
             None => None,
         };
         let context_window = known_model_context_window(&conversation.active_model);
+        let window_is_estimated = !is_known_curated_model(&conversation.active_model);
         let offloaded_refs_count = self.store.count_offloaded_refs()?;
         let segments = self.store.list_compaction_segments(&conversation.id)?;
-        let active_segments: Vec<_> = segments.into_iter().filter(|s| !s.restored).collect();
-        let compacted_saved_tokens: u32 = active_segments
-            .iter()
-            .fold(0_u32, |acc, seg| acc.saturating_add(seg.saved_tokens));
-        let active_compactions_count = active_segments.len() as u32;
+        let active_segments: Vec<CompactionSegment> =
+            segments.into_iter().filter(|s| !s.restored).collect();
         let calibration_factor = self
             .store
             .get_model_calibration(&conversation.active_model)?
             .map(|c| c.factor)
             .unwrap_or(1.0);
 
+        let summarized_ids = collect_summarized_message_ids(active_path, &active_segments);
+        let effective_path: Vec<MessageNode> = active_path
+            .iter()
+            .filter(|node| !summarized_ids.contains(&node.id))
+            .cloned()
+            .collect();
+
         let mut budget = calculate_token_budget_with_extras(
             DEFAULT_SYSTEM_PROTOCOL,
             &config.global_user_rules,
             preset_prompt.as_deref(),
             conversation.rolling_summary.as_deref(),
-            active_path,
+            &effective_path,
             context_window,
             0,
             offloaded_refs_count,
         );
+
+        let mut summary_segment_tokens: u32 = 0;
+        let mut trim_saved_tokens: u32 = 0;
+        let mut compacted_saved_tokens: u32 = 0;
+        for seg in &active_segments {
+            compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
+            match seg.level {
+                CompactionLevel::ToolOutputTrim => {
+                    trim_saved_tokens = trim_saved_tokens.saturating_add(seg.saved_tokens);
+                }
+                CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary => {
+                    summary_segment_tokens =
+                        summary_segment_tokens.saturating_add(seg.compacted_tokens);
+                }
+            }
+        }
+
+        budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+        budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
         budget.compacted_saved_tokens = compacted_saved_tokens;
-        budget.active_compactions_count = active_compactions_count;
+        budget.active_compactions_count = active_segments.len() as u32;
         budget.calibration_factor = calibration_factor;
+        budget.window_is_estimated = window_is_estimated;
+
+        let raw_total = budget
+            .system_protocol_tokens
+            .saturating_add(budget.global_rules_tokens)
+            .saturating_add(budget.preset_tokens)
+            .saturating_add(budget.summary_tokens)
+            .saturating_add(budget.history_tokens)
+            .saturating_add(u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX));
+        let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
+            ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
+        } else {
+            raw_total
+        };
+        budget.total_context_tokens = calibrated_total;
+        budget.utilization_pct = if context_window > 0 {
+            let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
+            (pct * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
         Ok(budget)
     }
+}
+
+fn is_known_curated_model(model_id: &str) -> bool {
+    matches!(
+        model_id,
+        "claude-sonnet-4" | "o3-mini" | "gpt-4.1" | "deepseek-r1" | "gemini-2.5-pro"
+    )
+}
+
+fn collect_summarized_message_ids(
+    active_path: &[MessageNode],
+    active_segments: &[CompactionSegment],
+) -> HashSet<String> {
+    let mut covered = HashSet::new();
+    if active_segments.is_empty() || active_path.is_empty() {
+        return covered;
+    }
+    let idx_by_id: HashMap<&str, usize> = active_path
+        .iter()
+        .enumerate()
+        .map(|(idx, node)| (node.id.as_str(), idx))
+        .collect();
+    for seg in active_segments {
+        if matches!(seg.level, CompactionLevel::ToolOutputTrim) {
+            continue;
+        }
+        let Some(&start_idx) = idx_by_id.get(seg.start_message_id.as_str()) else {
+            continue;
+        };
+        let Some(&end_idx) = idx_by_id.get(seg.end_message_id.as_str()) else {
+            continue;
+        };
+        let (lo, hi) = if start_idx <= end_idx {
+            (start_idx, end_idx)
+        } else {
+            (end_idx, start_idx)
+        };
+        for node in &active_path[lo..=hi] {
+            covered.insert(node.id.clone());
+        }
+    }
+    covered
 }
 
 fn reconstruct_active_path(

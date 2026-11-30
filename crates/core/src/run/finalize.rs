@@ -5,12 +5,16 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+use chrono::Utc;
 use serde_json::{json, Value};
+use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, EventSink, GatewayReportedUsage, GlobalConfig, HarnessDonePayload,
-    HarnessEvent, HarnessPhase, ModelSpec, ToolCallRequest,
+    AppError, AppResult, ConversationTreeView, EventSink, GatewayReportedUsage, GlobalConfig,
+    HarnessDonePayload, HarnessEvent, HarnessPhase, ModelCalibration, ModelSpec, ToolCallRequest,
 };
+
+use crate::context::compact_conversation_with_model as run_model_compaction;
 
 use crate::prompt::CompiledPrompt;
 use crate::run::events::{
@@ -198,6 +202,12 @@ impl HarnessRunner {
             )?;
         }
         let balance_usd = self.store.deduct_balance(usage.cost_usd)?;
+        self.record_prompt_token_calibration(
+            &prepared.model_id,
+            compiled.budget.total_context_tokens,
+            compiled.budget.calibration_factor,
+            reported_usage.prompt_tokens,
+        );
         let budget = self.store.get_token_budget(&prepared.conversation_id)?;
 
         trace.record(
@@ -234,6 +244,84 @@ impl HarnessRunner {
             usage: Some(usage),
             balance_usd,
         })
+    }
+
+    /// Updates per-model token calibration using actual gateway-reported `prompt_tokens`
+    /// compared against the uncalibrated local estimate (Section 6.5 / C-02).
+    pub(crate) fn record_prompt_token_calibration(
+        &self,
+        model_id: &str,
+        compiled_total_tokens: u32,
+        applied_factor: f64,
+        reported_prompt_tokens: Option<u32>,
+    ) {
+        let Some(actual) = reported_prompt_tokens.filter(|&p| p > 0) else {
+            return;
+        };
+        if compiled_total_tokens == 0 || !applied_factor.is_finite() || applied_factor <= 0.0 {
+            return;
+        }
+        let uncalibrated_estimate = (compiled_total_tokens as f64) / applied_factor;
+        if uncalibrated_estimate <= 0.0 {
+            return;
+        }
+        let sample = ((actual as f64) / uncalibrated_estimate).clamp(0.25, 4.0);
+        let updated = match self.store.get_model_calibration(model_id) {
+            Ok(Some(prev)) => {
+                let n = prev.sample_count.min(9) as f64;
+                let blended = if prev.sample_count < 10 {
+                    ((prev.factor * n) + sample) / (n + 1.0)
+                } else {
+                    prev.factor * 0.8 + sample * 0.2
+                };
+                ModelCalibration {
+                    model_id: model_id.to_string(),
+                    factor: blended.clamp(0.25, 4.0),
+                    sample_count: prev.sample_count.saturating_add(1),
+                    updated_at: Utc::now().to_rfc3339(),
+                }
+            }
+            Ok(None) => ModelCalibration {
+                model_id: model_id.to_string(),
+                factor: sample,
+                sample_count: 1,
+                updated_at: Utc::now().to_rfc3339(),
+            },
+            Err(err) => {
+                tracing::warn!(
+                    code = "CTX-010",
+                    model_id = %model_id,
+                    error = %err,
+                    "Failed to load model token calibration before update"
+                );
+                return;
+            }
+        };
+        if let Err(err) = self.store.upsert_model_calibration(&updated) {
+            tracing::warn!(
+                code = "CTX-011",
+                model_id = %model_id,
+                error = %err,
+                "Failed to persist model token calibration"
+            );
+        }
+    }
+
+    /// Runs manual model-backed compaction for `conversation_id` and returns the refreshed
+    /// `ConversationTreeView` with updated `TokenBudget` (`T-07`).
+    pub async fn compact_conversation_with_model(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<ConversationTreeView> {
+        let (_tx, mut cancel_rx) = watch::channel(false);
+        run_model_compaction(
+            self.store.as_ref(),
+            self.model_client.as_ref(),
+            conversation_id,
+            &mut cancel_rx,
+        )
+        .await?;
+        self.store.get_tree_view(conversation_id)
     }
 
     /// Handles `AppError::LoopBroken` (max steps, repeat signature, or max duration) by

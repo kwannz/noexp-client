@@ -1,8 +1,10 @@
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 use kernel::{
-    calculate_token_budget_with_extras, estimate_tokens, AppResult, Attachment,
-    EnhancePromptResponse, GlobalConfig, MessageNode, ModelClient, RagDoc, ScenarioPreset,
-    TokenBudget,
+    calculate_token_budget_with_extras, estimate_tokens, AppResult, Attachment, CompactionLevel,
+    CompactionSegment, EnhancePromptResponse, GlobalConfig, MessageNode, ModelClient, RagDoc,
+    ScenarioPreset, TokenBudget,
 };
 use crate::context::mmr_select;
 
@@ -216,6 +218,40 @@ pub fn compile_prompt_with_rag(
     enable_thinking: bool,
     enable_browser: bool,
 ) -> CompiledPrompt {
+    compile_prompt_with_segments(
+        config,
+        preset,
+        rolling_summary,
+        active_path,
+        &[],
+        rag_docs,
+        offloaded_refs_count,
+        context_window,
+        1.0,
+        false,
+        enable_thinking,
+        enable_browser,
+    )
+}
+
+/// Compiles the final prompt payload and layered `TokenBudget` respecting active
+/// (non-restored) `CompactionSegment`s and per-model token calibration (Section 6.5 / T-07 / C-02).
+/// Uses stored `MessageNode.token_count` for O(N) turn-time compilation without re-scanning history.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_prompt_with_segments(
+    config: &GlobalConfig,
+    preset: Option<&ScenarioPreset>,
+    rolling_summary: Option<&str>,
+    active_path: &[MessageNode],
+    segments: &[CompactionSegment],
+    rag_docs: &[RagDoc],
+    offloaded_refs_count: usize,
+    context_window: u32,
+    calibration_factor: f64,
+    window_is_estimated: bool,
+    enable_thinking: bool,
+    enable_browser: bool,
+) -> CompiledPrompt {
     let layer1 = build_layer1_protocol(enable_thinking);
     let layer2 = build_layer2_global_rules(&config.global_user_rules);
     let layer3 = build_layer3_preset_and_tools(preset, enable_browser);
@@ -231,19 +267,74 @@ pub fn compile_prompt_with_rag(
 
     let clean_summary = rolling_summary.map(str::trim).filter(|s| !s.is_empty());
 
-    // Calculate base budget before RAG so MMR packing strictly fits remaining context budget.
+    let active_segments: Vec<&CompactionSegment> =
+        segments.iter().filter(|seg| !seg.restored).collect();
+    let idx_by_id: HashMap<&str, usize> = active_path
+        .iter()
+        .enumerate()
+        .map(|(idx, node)| (node.id.as_str(), idx))
+        .collect();
+
+    let mut summarized_ids: HashSet<&str> = HashSet::new();
+    let mut summary_at_start: HashMap<usize, Vec<&CompactionSegment>> = HashMap::new();
+    let mut trimmed_by_id: HashMap<&str, &str> = HashMap::new();
+    let mut summary_segment_tokens: u32 = 0;
+    let mut trim_saved_tokens: u32 = 0;
+    let mut compacted_saved_tokens: u32 = 0;
+
+    for seg in &active_segments {
+        compacted_saved_tokens = compacted_saved_tokens.saturating_add(seg.saved_tokens);
+        let (Some(&s_idx), Some(&e_idx)) = (
+            idx_by_id.get(seg.start_message_id.as_str()),
+            idx_by_id.get(seg.end_message_id.as_str()),
+        ) else {
+            continue;
+        };
+        let (lo, hi) = if s_idx <= e_idx {
+            (s_idx, e_idx)
+        } else {
+            (e_idx, s_idx)
+        };
+        match seg.level {
+            CompactionLevel::ToolOutputTrim => {
+                trim_saved_tokens = trim_saved_tokens.saturating_add(seg.saved_tokens);
+                for node in &active_path[lo..=hi] {
+                    trimmed_by_id.insert(node.id.as_str(), seg.summary_text.as_str());
+                }
+            }
+            CompactionLevel::SegmentSummary | CompactionLevel::DeepSummary => {
+                summary_segment_tokens =
+                    summary_segment_tokens.saturating_add(seg.compacted_tokens);
+                summary_at_start.entry(lo).or_default().push(*seg);
+                for node in &active_path[lo..=hi] {
+                    summarized_ids.insert(node.id.as_str());
+                }
+            }
+        }
+    }
+
+    let effective_nodes: Vec<MessageNode> = active_path
+        .iter()
+        .filter(|node| !summarized_ids.contains(node.id.as_str()))
+        .cloned()
+        .collect();
+
     let base_budget = calculate_token_budget_with_extras(
         &layer1,
         layer2.as_deref().unwrap_or(""),
         layer3.as_deref(),
         clean_summary,
-        active_path,
+        &effective_nodes,
         context_window,
         0,
         offloaded_refs_count,
     );
+    let base_total_with_segments = base_budget
+        .total_context_tokens
+        .saturating_sub(trim_saved_tokens)
+        .saturating_add(summary_segment_tokens);
 
-    let remaining_window = context_window.saturating_sub(base_budget.total_context_tokens);
+    let remaining_window = context_window.saturating_sub(base_total_with_segments);
     let rag_budget_tokens = if context_window > RAG_GENERATION_RESERVE_TOKENS * 2 {
         remaining_window.saturating_sub(RAG_GENERATION_RESERVE_TOKENS) as usize
     } else {
@@ -273,11 +364,26 @@ pub fn compile_prompt_with_rag(
         }
     }
 
-    for node in active_path {
-        if node.muted_from_context {
+    for (idx, node) in active_path.iter().enumerate() {
+        if let Some(segs) = summary_at_start.get(&idx) {
+            for seg in segs {
+                messages.push(CompiledMessage {
+                    role: "system".to_string(),
+                    content: format!(
+                        "[LAYER 4: COMPACTED CONTEXT SUMMARY ({} messages)]\n{}",
+                        seg.message_count, seg.summary_text
+                    ),
+                    attachments: Vec::new(),
+                });
+            }
+        }
+        if summarized_ids.contains(node.id.as_str()) || node.muted_from_context {
             continue;
         }
-        let mut content = node.content.clone();
+        let mut content = match trimmed_by_id.get(node.id.as_str()) {
+            Some(trimmed_text) => (*trimmed_text).to_string(),
+            None => node.content.clone(),
+        };
         if !node.attachments.is_empty() {
             let index = format_attachment_index(&node.attachments);
             if content.trim().is_empty() {
@@ -293,16 +399,42 @@ pub fn compile_prompt_with_rag(
         });
     }
 
-    let budget = calculate_token_budget_with_extras(
+    let mut budget = calculate_token_budget_with_extras(
         &layer1,
         layer2.as_deref().unwrap_or(""),
         layer3.as_deref(),
         clean_summary,
-        active_path,
+        &effective_nodes,
         context_window,
         rag_tokens,
         offloaded_refs_count,
     );
+    budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+    budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
+    budget.compacted_saved_tokens = compacted_saved_tokens;
+    budget.active_compactions_count = active_segments.len() as u32;
+    budget.calibration_factor = calibration_factor;
+    budget.window_is_estimated = window_is_estimated;
+
+    let raw_total = budget
+        .system_protocol_tokens
+        .saturating_add(budget.global_rules_tokens)
+        .saturating_add(budget.preset_tokens)
+        .saturating_add(budget.summary_tokens)
+        .saturating_add(budget.history_tokens)
+        .saturating_add(u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX));
+    let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
+        ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
+    } else {
+        raw_total
+    };
+    budget.total_context_tokens = calibrated_total;
+    budget.utilization_pct = if context_window > 0 {
+        let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
+        (pct * 100.0).round() / 100.0
+    } else {
+        0.0
+    };
 
     CompiledPrompt {
         system_prompt,

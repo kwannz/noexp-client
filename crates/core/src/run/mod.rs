@@ -15,4 +15,6 @@ pub use loop_guard::LoopGuard;
 pub use runner::{HarnessRunner, PreparedRun, RunOutcome};
 
 #[cfg(test)]
+mod tests_compactor;
+#[cfg(test)]
 mod tests_stage4;
