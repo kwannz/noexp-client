@@ -647,3 +647,212 @@ fn stage5_dispatch_palace_secrets_crud_auto_cascade_and_manual_browser_ssrf_guar
     );
     });
 }
+
+#[test]
+fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio rt");
+    rt.block_on(async {
+        let ctx = AppContext::open_in_memory().expect("in-memory ctx");
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+
+        // 1. Plugin two-step registration lifecycle
+        let reg_val = ctx
+            .dispatch(
+                Command::RegisterPluginManifest {
+                    manifest: kernel::PluginManifest {
+                        id: "sample-mcp".to_string(),
+                        name: "Sample MCP".to_string(),
+                        version: "0.1.0".to_string(),
+                        description: "Sample stdio MCP plugin".to_string(),
+                        command: "node".to_string(),
+                        args: vec!["server.mjs".to_string()],
+                        entry_path: "/tmp/server.mjs".to_string(),
+                        env_allowlist: vec!["PATH".to_string()],
+                        manifest_hash: "sha256:111".to_string(),
+                        entry_hash: "sha256:222".to_string(),
+                    },
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("register plugin");
+        let reg: kernel::PluginRecord = serde_json::from_value(reg_val).expect("parse plugin");
+        assert_eq!(reg.status, kernel::PluginStatus::ManifestPending);
+
+        let started_val = ctx
+            .dispatch(
+                Command::ApprovePluginStart {
+                    plugin_id: "sample-mcp".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("approve start");
+        let started: kernel::PluginRecord =
+            serde_json::from_value(started_val).expect("parse started");
+        assert_eq!(started.status, kernel::PluginStatus::ToolsPending);
+
+        let enabled_val = ctx
+            .dispatch(
+                Command::EnablePluginTools {
+                    plugin_id: "sample-mcp".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("enable tools");
+        let enabled: kernel::PluginRecord =
+            serde_json::from_value(enabled_val).expect("parse enabled");
+        assert_eq!(enabled.status, kernel::PluginStatus::Enabled);
+
+        // 2. Guard rules: Fixed rule exceptions MUST be rejected; Default exceptions & Ask/Deny rules pass
+        let fixed_err = ctx
+            .dispatch(
+                Command::SaveRuleException {
+                    exception: kernel::GuardRuleException {
+                        id: String::new(),
+                        rule_id: "floor_payment_keyword".to_string(),
+                        scope: "https://shop.example".to_string(),
+                        note: "Attempted bypass".to_string(),
+                        created_at: String::new(),
+                    },
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect_err("Fixed rule exception must be rejected");
+        assert!(fixed_err.to_string().to_lowercase().contains("fixed"));
+
+        ctx.dispatch(
+            Command::SaveRuleException {
+                exception: kernel::GuardRuleException {
+                    id: String::new(),
+                    rule_id: "default_external_submit_keyword".to_string(),
+                    scope: "https://staging.example".to_string(),
+                    note: "Staging form".to_string(),
+                    created_at: String::new(),
+                },
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("Default rule exception allowed");
+
+        ctx.dispatch(
+            Command::SaveUserGuardRule {
+                rule: kernel::UserGuardRule {
+                    id: String::new(),
+                    name: "Deny drop table".to_string(),
+                    target: "ssh".to_string(),
+                    pattern: "DROP TABLE".to_string(),
+                    action: kernel::UserRuleAction::Deny,
+                    enabled: true,
+                    updated_at: String::new(),
+                },
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("Save user guard rule");
+
+        let rules_val = ctx
+            .dispatch(Command::ListGuardRules, Arc::clone(&sink))
+            .await
+            .expect("list guard rules");
+        let snap: kernel::GuardRulesSnapshot =
+            serde_json::from_value(rules_val).expect("parse guard rules snapshot");
+        assert!(!snap.fixed_rules.is_empty());
+        assert_eq!(snap.exceptions.len(), 1);
+        assert_eq!(snap.user_rules.len(), 1);
+
+        let reset_val = ctx
+            .dispatch(Command::ResetGuardRules, Arc::clone(&sink))
+            .await
+            .expect("reset rules");
+        let reset_snap: kernel::GuardRulesSnapshot =
+            serde_json::from_value(reset_val).expect("parse reset snapshot");
+        assert!(reset_snap.exceptions.is_empty());
+        assert!(reset_snap.user_rules.is_empty());
+
+        // 3. Agent roles: 5 built-ins read-only, unknown tools rejected, valid custom role saved
+        let bad_tool_err = ctx
+            .dispatch(
+                Command::SaveCustomRole {
+                    role: kernel::CustomRoleConfig {
+                        id: "custom-bad".to_string(),
+                        name: "Bad Role".to_string(),
+                        description: "Invalid tool".to_string(),
+                        system_prompt: "Test".to_string(),
+                        allowed_tools: vec!["nonexistent_tool".to_string()],
+                        max_tool_steps: 4,
+                        max_duration_secs: 30,
+                        updated_at: String::new(),
+                    },
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect_err("unknown tool in custom role must be rejected");
+        assert!(bad_tool_err.to_string().contains("nonexistent_tool"));
+
+        ctx.dispatch(
+            Command::SaveCustomRole {
+                role: kernel::CustomRoleConfig {
+                    id: "custom-reviewer".to_string(),
+                    name: "Code Reviewer".to_string(),
+                    description: "Read-only review".to_string(),
+                    system_prompt: "Review carefully.".to_string(),
+                    allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+                    max_tool_steps: 6,
+                    max_duration_secs: 60,
+                    updated_at: String::new(),
+                },
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("save valid custom role");
+
+        let roles_val = ctx
+            .dispatch(Command::ListAgentRoles, Arc::clone(&sink))
+            .await
+            .expect("list roles");
+        let roles: Vec<kernel::AgentRoleInfo> =
+            serde_json::from_value(roles_val).expect("parse roles");
+        assert_eq!(roles.len(), 6);
+        assert_eq!(roles.iter().filter(|r| r.is_builtin).count(), 5);
+
+        // 4. Telemetry defaults to Off & configurable endpoint + preview
+        let tel_val = ctx
+            .dispatch(Command::GetTelemetryConfig, Arc::clone(&sink))
+            .await
+            .expect("get telemetry");
+        let tel: kernel::TelemetryConfig = serde_json::from_value(tel_val).expect("parse tel");
+        assert_eq!(tel.mode, kernel::TelemetryMode::Off);
+
+        let prev_val = ctx
+            .dispatch(
+                Command::PreviewTelemetryPayload {
+                    mode: Some(kernel::TelemetryMode::FullLogs),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("preview telemetry");
+        let prev: kernel::TelemetryPreview =
+            serde_json::from_value(prev_val).expect("parse preview");
+        assert!(prev.warning.is_some());
+
+        // 5. Diagnose report runs cleanly
+        let diag_val = ctx
+            .dispatch(Command::RunDiagnose, Arc::clone(&sink))
+            .await
+            .expect("run diagnose");
+        let diag: kernel::DiagnoseReport =
+            serde_json::from_value(diag_val).expect("parse diagnose");
+        assert!(!diag.items.is_empty());
+    });
+}

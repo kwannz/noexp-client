@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentRoleInfo,
   ApprovalDecision,
   ApprovalRequest,
   BrowserExecRequest,
@@ -15,12 +16,18 @@ import type {
   ConversationCapability,
   ConversationPalaceMount,
   ConversationTreeView,
+  CustomRoleConfig,
+  DiagnoseReport,
   GlobalConfig,
+  GuardRuleException,
+  GuardRulesSnapshot,
   MemoryEntry,
   MemorySource,
   ModelSpec,
   OffloadedRef,
   PalaceConfig,
+  PluginManifest,
+  PluginRecord,
   PromptEnhanceResult,
   RetryMessageRequest,
   RunStartedResponse,
@@ -33,7 +40,11 @@ import type {
   SshExecResult,
   SshHostConfig,
   SshHostSummary,
+  TelemetryConfig,
+  TelemetryMode,
+  TelemetryPreview,
   TokenBudget,
+  UserGuardRule,
 } from "@/core/bindings";
 import {
   createHttpShellClient,
@@ -609,6 +620,141 @@ export const ipc = {
       cmd: "revoke_conversation_capability",
       args: params,
     });
+  },
+
+  // Stage 7: MCP Plugins (6.9), Rules/Roles (6.10), Telemetry (7.3), Diagnose (7.6)
+  async listPlugins(): Promise<PluginRecord[]> {
+    return callCommand<PluginRecord[]>({ cmd: "list_plugins" });
+  },
+
+  async registerPluginManifest(manifest: PluginManifest): Promise<PluginRecord> {
+    return callCommand<PluginRecord>({
+      cmd: "register_plugin_manifest",
+      args: { manifest },
+    });
+  },
+
+  async approvePluginStart(pluginId: string): Promise<PluginRecord> {
+    return callCommand<PluginRecord>({
+      cmd: "approve_plugin_start",
+      args: { pluginId },
+    });
+  },
+
+  async enablePluginTools(pluginId: string): Promise<PluginRecord> {
+    return callCommand<PluginRecord>({
+      cmd: "enable_plugin_tools",
+      args: { pluginId },
+    });
+  },
+
+  async disablePlugin(pluginId: string): Promise<PluginRecord> {
+    return callCommand<PluginRecord>({
+      cmd: "disable_plugin",
+      args: { pluginId },
+    });
+  },
+
+  async deletePlugin(pluginId: string): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "delete_plugin",
+      args: { pluginId },
+    });
+  },
+
+  async setPluginToolAutoApprove(params: {
+    pluginId: string;
+    toolName: string;
+    autoApprove: boolean;
+  }): Promise<PluginRecord> {
+    return callCommand<PluginRecord>({
+      cmd: "set_plugin_tool_auto_approve",
+      args: params,
+    });
+  },
+
+  async listGuardRules(): Promise<GuardRulesSnapshot> {
+    return callCommand<GuardRulesSnapshot>({ cmd: "list_guard_rules" });
+  },
+
+  async saveUserGuardRule(rule: UserGuardRule): Promise<UserGuardRule> {
+    return callCommand<UserGuardRule>({
+      cmd: "save_user_guard_rule",
+      args: { rule },
+    });
+  },
+
+  async deleteUserGuardRule(ruleId: string): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "delete_user_guard_rule",
+      args: { ruleId },
+    });
+  },
+
+  async saveRuleException(
+    exception: GuardRuleException,
+  ): Promise<GuardRuleException> {
+    return callCommand<GuardRuleException>({
+      cmd: "save_rule_exception",
+      args: { exception },
+    });
+  },
+
+  async deleteRuleException(exceptionId: string): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "delete_rule_exception",
+      args: { exceptionId },
+    });
+  },
+
+  async resetGuardRules(): Promise<GuardRulesSnapshot> {
+    return callCommand<GuardRulesSnapshot>({ cmd: "reset_guard_rules" });
+  },
+
+  async listAgentRoles(): Promise<AgentRoleInfo[]> {
+    return callCommand<AgentRoleInfo[]>({ cmd: "list_agent_roles" });
+  },
+
+  async saveCustomRole(role: CustomRoleConfig): Promise<CustomRoleConfig> {
+    return callCommand<CustomRoleConfig>({
+      cmd: "save_custom_role",
+      args: { role },
+    });
+  },
+
+  async deleteCustomRole(roleId: string): Promise<boolean> {
+    return callCommand<boolean>({
+      cmd: "delete_custom_role",
+      args: { roleId },
+    });
+  },
+
+  async getTelemetryConfig(): Promise<TelemetryConfig> {
+    return callCommand<TelemetryConfig>({ cmd: "get_telemetry_config" });
+  },
+
+  async saveTelemetryConfig(config: TelemetryConfig): Promise<TelemetryConfig> {
+    return callCommand<TelemetryConfig>({
+      cmd: "save_telemetry_config",
+      args: { config },
+    });
+  },
+
+  async previewTelemetryPayload(
+    mode?: TelemetryMode | null,
+  ): Promise<TelemetryPreview> {
+    return callCommand<TelemetryPreview>({
+      cmd: "preview_telemetry_payload",
+      args: { mode: mode ?? null },
+    });
+  },
+
+  async flushTelemetryNow(): Promise<boolean> {
+    return callCommand<boolean>({ cmd: "flush_telemetry_now" });
+  },
+
+  async runDiagnose(): Promise<DiagnoseReport> {
+    return callCommand<DiagnoseReport>({ cmd: "run_diagnose" });
   },
 
   async listen<K extends HarnessEventName>(

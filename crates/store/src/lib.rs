@@ -10,6 +10,7 @@ pub mod run_trace;
 pub mod secrets;
 pub mod sqlite;
 mod stage5_state;
+mod stage7_state;
 mod store_impl;
 pub mod tree;
 

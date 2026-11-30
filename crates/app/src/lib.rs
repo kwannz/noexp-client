@@ -1,4 +1,5 @@
 pub mod dispatch;
+pub mod dispatch_stage7;
 pub mod logging;
 pub mod memory_router;
 pub mod preview;

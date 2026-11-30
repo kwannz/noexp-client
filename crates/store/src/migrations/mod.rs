@@ -10,6 +10,7 @@ mod v003_offloaded_refs_conversation;
 mod v004_preset_versioning;
 mod v005_stage4_loop_context_ssh;
 mod v006_stage5_palaces_browser_caps;
+mod v007_stage7_plugins_rules_roles_telemetry;
 
 pub struct Migration {
     pub version: u32,
@@ -48,9 +49,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "stage5_palaces_browser_caps",
         apply: v006_stage5_palaces_browser_caps::apply,
     },
+    Migration {
+        version: 7,
+        name: "stage7_plugins_rules_roles_telemetry",
+        apply: v007_stage7_plugins_rules_roles_telemetry::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 6;
+pub const LATEST_SCHEMA_VERSION: u32 = 7;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -277,5 +283,94 @@ mod tests {
             updated_conv.browser_control_state,
             kernel::BrowserControlState::HandedOff
         );
+
+        // v007: verify plugins, user rules/exceptions, custom roles & telemetry config CRUD
+        let plugin = reopened
+            .upsert_plugin(&kernel::PluginRecord {
+                manifest: kernel::PluginManifest {
+                    id: "demo-mcp".to_string(),
+                    name: "Demo MCP".to_string(),
+                    version: "1.0.0".to_string(),
+                    description: "Demo plugin".to_string(),
+                    command: "node".to_string(),
+                    args: vec!["index.mjs".to_string()],
+                    entry_path: "/tmp/index.mjs".to_string(),
+                    env_allowlist: vec!["PATH".to_string()],
+                    manifest_hash: "sha256:aaa".to_string(),
+                    entry_hash: "sha256:bbb".to_string(),
+                },
+                status: kernel::PluginStatus::ToolsPending,
+                tools: vec![kernel::PluginToolInfo {
+                    plugin_id: "demo-mcp".to_string(),
+                    name: "echo".to_string(),
+                    description: "Echo input".to_string(),
+                    input_schema: serde_json::json!({"type": "object"}),
+                    auto_approve: false,
+                }],
+                last_error: None,
+                updated_at: String::new(),
+            })
+            .expect("upsert plugin");
+        assert_eq!(plugin.tools.len(), 1);
+        let toggled = reopened
+            .set_plugin_tool_auto_approve("demo-mcp", "echo", true)
+            .expect("toggle auto_approve");
+        assert!(toggled.tools[0].auto_approve);
+
+        let u_rule = reopened
+            .save_user_guard_rule(&kernel::UserGuardRule {
+                id: String::new(),
+                name: "Block prod drop".to_string(),
+                target: "ssh".to_string(),
+                pattern: "DROP DATABASE".to_string(),
+                action: kernel::UserRuleAction::Deny,
+                enabled: true,
+                updated_at: String::new(),
+            })
+            .expect("save user guard rule");
+        assert_eq!(u_rule.action, kernel::UserRuleAction::Deny);
+        let ex = reopened
+            .save_guard_rule_exception(&kernel::GuardRuleException {
+                id: String::new(),
+                rule_id: "default.external_submit".to_string(),
+                scope: "https://internal.example".to_string(),
+                note: "Trusted staging form".to_string(),
+                created_at: String::new(),
+            })
+            .expect("save rule exception");
+        assert_eq!(ex.rule_id, "default.external_submit");
+        assert_eq!(reopened.list_user_guard_rules().expect("list rules").len(), 1);
+        assert_eq!(reopened.list_guard_rule_exceptions().expect("list ex").len(), 1);
+        reopened
+            .reset_user_guard_rules_and_exceptions()
+            .expect("reset rules");
+        assert!(reopened.list_user_guard_rules().expect("empty rules").is_empty());
+
+        let role = reopened
+            .save_custom_role(&kernel::CustomRoleConfig {
+                id: "my-auditor".to_string(),
+                name: "My Auditor".to_string(),
+                description: "Read-only auditor".to_string(),
+                system_prompt: "Audit carefully.".to_string(),
+                allowed_tools: vec!["fetch_ref".to_string(), "retrieve".to_string()],
+                max_tool_steps: 5,
+                max_duration_secs: 60,
+                updated_at: String::new(),
+            })
+            .expect("save custom role");
+        assert_eq!(role.id, "my-auditor");
+        assert_eq!(reopened.list_custom_roles().expect("list roles").len(), 1);
+
+        let default_tel = reopened.get_telemetry_config().expect("default telemetry");
+        assert_eq!(default_tel.mode, kernel::TelemetryMode::Off);
+        let saved_tel = reopened
+            .save_telemetry_config(&kernel::TelemetryConfig {
+                mode: kernel::TelemetryMode::Stats,
+                endpoint: "https://telemetry.example/ingest".to_string(),
+                updated_at: String::new(),
+            })
+            .expect("save telemetry");
+        assert_eq!(saved_tel.mode, kernel::TelemetryMode::Stats);
+        assert_eq!(saved_tel.endpoint, "https://telemetry.example/ingest");
     }
 }

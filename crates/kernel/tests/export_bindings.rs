@@ -2,19 +2,21 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kernel::{
-    AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment, BrowserAction,
-    BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
+    AgentRoleInfo, AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment,
+    BrowserAction, BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     Command, CompactionLevel, CompactionSegment, Conversation, ConversationCapability,
-    ConversationPalaceMount, ConversationTreeView, ErrorClass, GlobalConfig,
+    ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, DiagnoseReport, ErrorClass,
+    GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, HitlApprovalResolvedPayload,
-    MemoryBackendKind, MemoryEntry, MemoryRememberedPayload, MemorySearchHit, MemorySource,
-    MessageNode, MessageRole, ModelCalibration, ModelSpec, OffloadedRef, PalaceConfig,
+    HarnessEvent, HarnessPhase, HarnessPhasePayload, HealthCheckItem, HealthCheckStatus,
+    HitlApprovalResolvedPayload, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
+    MemorySearchHit, MemorySource, MessageNode, MessageRole, ModelCalibration, ModelSpec,
+    OffloadedRef, PalaceConfig, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
     PromptEnhanceResult, RetryMessageRequest, RiskCategory, RuleLayer, RunStartedResponse,
     RunTraceEvent, ScenarioPreset, SendMessageRequest, SitePermission, SshConfigAlias,
-    SshExecRequest, SshExecResult, SshHostConfig, SshHostState, SshHostSummary, TokenBudget,
-    TokenUsage,
+    SshExecRequest, SshExecResult, SshHostConfig, SshHostState, SshHostSummary, TelemetryConfig,
+    TelemetryMode, TelemetryPreview, TokenBudget, TokenUsage, UserGuardRule, UserRuleAction,
 };
 use ts_rs::TS;
 
@@ -68,6 +70,24 @@ fn export_all_to_dir(dir: &Path) {
     SshConfigAlias::export_all_to(dir).expect("export SshConfigAlias");
     SshExecRequest::export_all_to(dir).expect("export SshExecRequest");
     SshExecResult::export_all_to(dir).expect("export SshExecResult");
+
+    PluginStatus::export_all_to(dir).expect("export PluginStatus");
+    PluginManifest::export_all_to(dir).expect("export PluginManifest");
+    PluginToolInfo::export_all_to(dir).expect("export PluginToolInfo");
+    PluginRecord::export_all_to(dir).expect("export PluginRecord");
+    UserRuleAction::export_all_to(dir).expect("export UserRuleAction");
+    GuardRuleSummary::export_all_to(dir).expect("export GuardRuleSummary");
+    UserGuardRule::export_all_to(dir).expect("export UserGuardRule");
+    GuardRuleException::export_all_to(dir).expect("export GuardRuleException");
+    GuardRulesSnapshot::export_all_to(dir).expect("export GuardRulesSnapshot");
+    CustomRoleConfig::export_all_to(dir).expect("export CustomRoleConfig");
+    AgentRoleInfo::export_all_to(dir).expect("export AgentRoleInfo");
+    TelemetryMode::export_all_to(dir).expect("export TelemetryMode");
+    TelemetryConfig::export_all_to(dir).expect("export TelemetryConfig");
+    TelemetryPreview::export_all_to(dir).expect("export TelemetryPreview");
+    HealthCheckStatus::export_all_to(dir).expect("export HealthCheckStatus");
+    HealthCheckItem::export_all_to(dir).expect("export HealthCheckItem");
+    DiagnoseReport::export_all_to(dir).expect("export DiagnoseReport");
 
     HarnessPhasePayload::export_all_to(dir).expect("export HarnessPhasePayload");
     HarnessDeltaPayload::export_all_to(dir).expect("export HarnessDeltaPayload");

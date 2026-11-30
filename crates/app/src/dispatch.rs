@@ -914,6 +914,7 @@ impl AppContext {
             } => serde_json::to_value(
                 self.revoke_conversation_capability(&conversation_id, capability)?,
             )?,
+            stage7_cmd => return self.dispatch_stage7(stage7_cmd).await,
         };
         Ok(val)
     }

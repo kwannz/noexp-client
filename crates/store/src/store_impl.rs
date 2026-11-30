@@ -367,4 +367,70 @@ impl Store for SqliteStore {
     ) -> AppResult<Conversation> {
         SqliteStore::update_conversation_browser_state(self, conversation_id, profile_id, state)
     }
+
+    fn list_plugins(&self) -> AppResult<Vec<kernel::PluginRecord>> {
+        SqliteStore::list_plugins(self)
+    }
+    fn get_plugin(&self, plugin_id: &str) -> AppResult<kernel::PluginRecord> {
+        SqliteStore::get_plugin(self, plugin_id)
+    }
+    fn upsert_plugin(&self, record: &kernel::PluginRecord) -> AppResult<kernel::PluginRecord> {
+        SqliteStore::upsert_plugin(self, record)
+    }
+    fn delete_plugin(&self, plugin_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_plugin(self, plugin_id)
+    }
+    fn set_plugin_tool_auto_approve(
+        &self,
+        plugin_id: &str,
+        tool_name: &str,
+        auto_approve: bool,
+    ) -> AppResult<kernel::PluginRecord> {
+        SqliteStore::set_plugin_tool_auto_approve(self, plugin_id, tool_name, auto_approve)
+    }
+
+    fn list_user_guard_rules(&self) -> AppResult<Vec<kernel::UserGuardRule>> {
+        SqliteStore::list_user_guard_rules(self)
+    }
+    fn save_user_guard_rule(&self, rule: &kernel::UserGuardRule) -> AppResult<kernel::UserGuardRule> {
+        SqliteStore::save_user_guard_rule(self, rule)
+    }
+    fn delete_user_guard_rule(&self, rule_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_user_guard_rule(self, rule_id)
+    }
+    fn list_guard_rule_exceptions(&self) -> AppResult<Vec<kernel::GuardRuleException>> {
+        SqliteStore::list_guard_rule_exceptions(self)
+    }
+    fn save_guard_rule_exception(
+        &self,
+        ex: &kernel::GuardRuleException,
+    ) -> AppResult<kernel::GuardRuleException> {
+        SqliteStore::save_guard_rule_exception(self, ex)
+    }
+    fn delete_guard_rule_exception(&self, exception_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_guard_rule_exception(self, exception_id)
+    }
+    fn reset_user_guard_rules_and_exceptions(&self) -> AppResult<()> {
+        SqliteStore::reset_user_guard_rules_and_exceptions(self)
+    }
+
+    fn list_custom_roles(&self) -> AppResult<Vec<kernel::CustomRoleConfig>> {
+        SqliteStore::list_custom_roles(self)
+    }
+    fn save_custom_role(&self, role: &kernel::CustomRoleConfig) -> AppResult<kernel::CustomRoleConfig> {
+        SqliteStore::save_custom_role(self, role)
+    }
+    fn delete_custom_role(&self, role_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_custom_role(self, role_id)
+    }
+
+    fn get_telemetry_config(&self) -> AppResult<kernel::TelemetryConfig> {
+        SqliteStore::get_telemetry_config(self)
+    }
+    fn save_telemetry_config(
+        &self,
+        config: &kernel::TelemetryConfig,
+    ) -> AppResult<kernel::TelemetryConfig> {
+        SqliteStore::save_telemetry_config(self, config)
+    }
 }

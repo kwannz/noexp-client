@@ -10,14 +10,9 @@ use kernel::{
     RuleLayer,
 };
 
-/// Compile-time guarantee (Section 6.10): user-authored rules can ONLY tighten
-/// security (`Ask` or `Deny`). There is intentionally NO `Allow` variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UserRuleAction {
-    Ask,
-    Deny,
-}
+/// Re-exported compile-time guarantee (Section 6.10, Rule 5): user-authored rules can ONLY
+/// tighten security (`Ask` or `Deny`). There is intentionally NO `Allow` variant.
+pub use kernel::UserRuleAction;
 
 /// Per-site or per-host exception that may ONLY target `RuleLayer::Default` rules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

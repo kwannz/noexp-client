@@ -4,13 +4,15 @@ use tauri::{AppHandle, Emitter, State};
 
 use app::AppContext;
 use kernel::{
-    AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
-    BrowserProfileInfo, BrowserSpaceState, CapabilityKind, ClientLogEntry, CompactionSegment,
-    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
-    EventSink, GlobalConfig, HarnessEvent, MemoryEntry, MemorySource, ModelSpec, OffloadedRef,
-    PalaceConfig, PromptEnhanceResult, RetryMessageRequest, RunStartedResponse, RunTraceEvent,
-    ScenarioPreset, SendMessageRequest, SitePermission, SshConfigAlias, SshExecRequest,
-    SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
+    AgentRoleInfo, AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest,
+    BrowserExecResult, BrowserProfileInfo, BrowserSpaceState, CapabilityKind, ClientLogEntry,
+    CompactionSegment, Conversation, ConversationCapability, ConversationPalaceMount,
+    ConversationTreeView, CustomRoleConfig, DiagnoseReport, EventSink, GlobalConfig,
+    GuardRuleException, GuardRulesSnapshot, HarnessEvent, MemoryEntry, MemorySource, ModelSpec,
+    OffloadedRef, PalaceConfig, PluginManifest, PluginRecord, PromptEnhanceResult,
+    RetryMessageRequest, RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest,
+    SitePermission, SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary,
+    TelemetryConfig, TelemetryMode, TelemetryPreview, TokenBudget, UserGuardRule,
 };
 
 fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
@@ -520,4 +522,146 @@ pub fn revoke_conversation_capability(
     capability: CapabilityKind,
 ) -> AppResult<bool> {
     state.revoke_conversation_capability(&conversation_id, capability)
+}
+
+// --- Stage 7 Tauri commands ---
+
+#[tauri::command]
+pub fn list_plugins(state: State<'_, AppContext>) -> AppResult<Vec<PluginRecord>> {
+    state.list_plugins()
+}
+
+#[tauri::command]
+pub fn register_plugin_manifest(
+    state: State<'_, AppContext>,
+    manifest: PluginManifest,
+) -> AppResult<PluginRecord> {
+    state.register_plugin_manifest(manifest)
+}
+
+#[tauri::command]
+pub async fn approve_plugin_start(
+    state: State<'_, AppContext>,
+    plugin_id: String,
+) -> AppResult<PluginRecord> {
+    state.approve_plugin_start(&plugin_id).await
+}
+
+#[tauri::command]
+pub fn enable_plugin_tools(
+    state: State<'_, AppContext>,
+    plugin_id: String,
+) -> AppResult<PluginRecord> {
+    state.enable_plugin_tools(&plugin_id)
+}
+
+#[tauri::command]
+pub async fn disable_plugin(
+    state: State<'_, AppContext>,
+    plugin_id: String,
+) -> AppResult<PluginRecord> {
+    state.disable_plugin(&plugin_id).await
+}
+
+#[tauri::command]
+pub async fn delete_plugin(state: State<'_, AppContext>, plugin_id: String) -> AppResult<bool> {
+    state.delete_plugin(&plugin_id).await
+}
+
+#[tauri::command]
+pub fn set_plugin_tool_auto_approve(
+    state: State<'_, AppContext>,
+    plugin_id: String,
+    tool_name: String,
+    auto_approve: bool,
+) -> AppResult<PluginRecord> {
+    state.set_plugin_tool_auto_approve(&plugin_id, &tool_name, auto_approve)
+}
+
+#[tauri::command]
+pub fn list_guard_rules(state: State<'_, AppContext>) -> AppResult<GuardRulesSnapshot> {
+    state.list_guard_rules()
+}
+
+#[tauri::command]
+pub fn save_user_guard_rule(
+    state: State<'_, AppContext>,
+    rule: UserGuardRule,
+) -> AppResult<UserGuardRule> {
+    state.save_user_guard_rule(rule)
+}
+
+#[tauri::command]
+pub fn delete_user_guard_rule(state: State<'_, AppContext>, rule_id: String) -> AppResult<bool> {
+    state.delete_user_guard_rule(&rule_id)
+}
+
+#[tauri::command]
+pub fn save_rule_exception(
+    state: State<'_, AppContext>,
+    exception: GuardRuleException,
+) -> AppResult<GuardRuleException> {
+    state.save_rule_exception(exception)
+}
+
+#[tauri::command]
+pub fn delete_rule_exception(
+    state: State<'_, AppContext>,
+    exception_id: String,
+) -> AppResult<bool> {
+    state.delete_rule_exception(&exception_id)
+}
+
+#[tauri::command]
+pub fn reset_guard_rules(state: State<'_, AppContext>) -> AppResult<GuardRulesSnapshot> {
+    state.reset_guard_rules()
+}
+
+#[tauri::command]
+pub fn list_agent_roles(state: State<'_, AppContext>) -> AppResult<Vec<AgentRoleInfo>> {
+    state.list_agent_roles()
+}
+
+#[tauri::command]
+pub fn save_custom_role(
+    state: State<'_, AppContext>,
+    role: CustomRoleConfig,
+) -> AppResult<CustomRoleConfig> {
+    state.save_custom_role(role)
+}
+
+#[tauri::command]
+pub fn delete_custom_role(state: State<'_, AppContext>, role_id: String) -> AppResult<bool> {
+    state.delete_custom_role(&role_id)
+}
+
+#[tauri::command]
+pub fn get_telemetry_config(state: State<'_, AppContext>) -> AppResult<TelemetryConfig> {
+    state.get_telemetry_config()
+}
+
+#[tauri::command]
+pub fn save_telemetry_config(
+    state: State<'_, AppContext>,
+    config: TelemetryConfig,
+) -> AppResult<TelemetryConfig> {
+    state.save_telemetry_config(config)
+}
+
+#[tauri::command]
+pub fn preview_telemetry_payload(
+    state: State<'_, AppContext>,
+    mode: Option<TelemetryMode>,
+) -> AppResult<TelemetryPreview> {
+    state.preview_telemetry_payload(mode)
+}
+
+#[tauri::command]
+pub async fn flush_telemetry_now(state: State<'_, AppContext>) -> AppResult<bool> {
+    state.flush_telemetry_now().await
+}
+
+#[tauri::command]
+pub async fn run_diagnose(state: State<'_, AppContext>) -> AppResult<DiagnoseReport> {
+    state.run_diagnose().await
 }

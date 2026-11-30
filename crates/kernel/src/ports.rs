@@ -11,9 +11,11 @@ use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
-    GlobalConfig, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration,
-    ModelSpec, OffloadedRef, PalaceConfig, ScenarioPreset, SitePermission, SshConfigAlias,
-    SshHostConfig, SshHostState, TokenBudget, TokenUsage,
+    CustomRoleConfig, GlobalConfig, GuardRuleException, HealthCheckItem, MemoryEntry,
+    MemorySearchHit, MessageNode, MessageRole, ModelCalibration, ModelSpec, OffloadedRef,
+    PalaceConfig, PluginManifest, PluginRecord, PluginToolInfo, ScenarioPreset, SitePermission,
+    SshConfigAlias, SshHostConfig, SshHostState, TelemetryConfig, TokenBudget, TokenUsage,
+    UserGuardRule,
 };
 
 /// 1. Persistent storage & message tree port (`crates/store`).
@@ -28,14 +30,7 @@ pub trait Store: Send + Sync {
     fn create_conversation(&self, title: Option<String>, active_model: Option<String>, preset_id: Option<String>) -> AppResult<Conversation>;
     fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
-    fn update_conversation_meta(
-        &self,
-        conversation_id: &str,
-        title: Option<&str>,
-        active_model: Option<&str>,
-        preset_id: Option<Option<&str>>,
-        rolling_summary: Option<Option<&str>>,
-    ) -> AppResult<Conversation>;
+    fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, preset_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;
     fn rename_conversation(&self, conversation_id: &str, title: &str) -> AppResult<Conversation>;
     fn update_conversation_model(&self, conversation_id: &str, model: &str) -> AppResult<Conversation>;
     fn update_conversation_preset(&self, conversation_id: &str, preset_id: Option<&str>) -> AppResult<Conversation>;
@@ -43,13 +38,7 @@ pub trait Store: Send + Sync {
     fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool>;
 
     fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode>;
-    fn update_message_content_and_usage(
-        &self,
-        message_id: &str,
-        content: &str,
-        reasoning: Option<&str>,
-        token_usage: Option<&TokenUsage>,
-    ) -> AppResult<MessageNode>;
+    fn update_message_content_and_usage(&self, message_id: &str, content: &str, reasoning: Option<&str>, token_usage: Option<&TokenUsage>) -> AppResult<MessageNode>;
     fn update_message_reasoning_duration(&self, message_id: &str, duration_ms: Option<u64>) -> AppResult<MessageNode>;
     fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode>;
     fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
@@ -59,28 +48,14 @@ pub trait Store: Send + Sync {
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     #[allow(clippy::too_many_arguments)]
-    fn add_message_branch(
-        &self,
-        conversation_id: &str,
-        parent_id: Option<String>,
-        role: MessageRole,
-        model: Option<String>,
-        content: String,
-        reasoning: Option<String>,
-        attachments: Vec<Attachment>,
-        token_usage: Option<TokenUsage>,
-    ) -> AppResult<MessageNode>;
+    fn add_message_branch(&self, conversation_id: &str, parent_id: Option<String>, role: MessageRole, model: Option<String>, content: String, reasoning: Option<String>, attachments: Vec<Attachment>, token_usage: Option<TokenUsage>) -> AppResult<MessageNode>;
     fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView>;
     fn fork_conversation(&self, conversation_id: &str, from_message_id: &str) -> AppResult<Conversation>;
     fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
 
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef>;
-    fn save_offloaded_ref_for_conversation(
-        &self,
-        _conversation_id: Option<&str>,
-        entry: &OffloadedRef,
-    ) -> AppResult<OffloadedRef> {
+    fn save_offloaded_ref_for_conversation(&self, _conversation_id: Option<&str>, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
         self.save_offloaded_ref(entry)
     }
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef>;
@@ -123,18 +98,34 @@ pub trait Store: Send + Sync {
     fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>) -> AppResult<Conversation> {
         self.get_conversation(conversation_id)
     }
+
+    // Stage 7 persistence ports: MCP plugins, user rules/exceptions, custom roles, telemetry config
+    fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> { Ok(Vec::new()) }
+    fn get_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> { Err(AppError::NotFound(format!("Plugin not found: {plugin_id}"))) }
+    fn upsert_plugin(&self, record: &PluginRecord) -> AppResult<PluginRecord> { Ok(record.clone()) }
+    fn delete_plugin(&self, _plugin_id: &str) -> AppResult<bool> { Ok(false) }
+    fn set_plugin_tool_auto_approve(&self, plugin_id: &str, _tool_name: &str, _auto_approve: bool) -> AppResult<PluginRecord> { self.get_plugin(plugin_id) }
+
+    fn list_user_guard_rules(&self) -> AppResult<Vec<UserGuardRule>> { Ok(Vec::new()) }
+    fn save_user_guard_rule(&self, rule: &UserGuardRule) -> AppResult<UserGuardRule> { Ok(rule.clone()) }
+    fn delete_user_guard_rule(&self, _rule_id: &str) -> AppResult<bool> { Ok(false) }
+    fn list_guard_rule_exceptions(&self) -> AppResult<Vec<GuardRuleException>> { Ok(Vec::new()) }
+    fn save_guard_rule_exception(&self, ex: &GuardRuleException) -> AppResult<GuardRuleException> { Ok(ex.clone()) }
+    fn delete_guard_rule_exception(&self, _exception_id: &str) -> AppResult<bool> { Ok(false) }
+    fn reset_user_guard_rules_and_exceptions(&self) -> AppResult<()> { Ok(()) }
+
+    fn list_custom_roles(&self) -> AppResult<Vec<CustomRoleConfig>> { Ok(Vec::new()) }
+    fn save_custom_role(&self, role: &CustomRoleConfig) -> AppResult<CustomRoleConfig> { Ok(role.clone()) }
+    fn delete_custom_role(&self, _role_id: &str) -> AppResult<bool> { Ok(false) }
+
+    fn get_telemetry_config(&self) -> AppResult<TelemetryConfig> { Ok(TelemetryConfig::default()) }
+    fn save_telemetry_config(&self, config: &TelemetryConfig) -> AppResult<TelemetryConfig> { Ok(config.clone()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).
 #[async_trait]
 pub trait ModelClient: Send + Sync {
-    async fn stream_turn(
-        &self,
-        req: ModelStreamRequest<'_>,
-        cancel_rx: &mut watch::Receiver<bool>,
-        on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync),
-    ) -> Result<StreamAttemptOutput, StreamAttemptError>;
-
+    async fn stream_turn(&self, req: ModelStreamRequest<'_>, cancel_rx: &mut watch::Receiver<bool>, on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync)) -> Result<StreamAttemptOutput, StreamAttemptError>;
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>>;
     async fn enhance_prompt(&self, config: &GlobalConfig, raw_prompt: &str, preset: Option<&ScenarioPreset>) -> AppResult<Option<String>>;
     fn find_model(&self, _model_id: &str) -> Option<ModelSpec> { None }
@@ -191,27 +182,23 @@ pub trait SshDriver: Send + Sync {
     async fn check_state(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()>;
-    async fn run_command(
-        &self,
-        host: &SshHostConfig,
-        command: &str,
-        timeout: Duration,
-        cancel_rx: Option<watch::Receiver<bool>>,
-    ) -> AppResult<SshRawOutput>;
+    async fn run_command(&self, host: &SshHostConfig, command: &str, timeout: Duration, cancel_rx: Option<watch::Receiver<bool>>) -> AppResult<SshRawOutput>;
 }
 
-/// 7. MCP plugin host port (`crates/drivers`, activated in Stage 7).
+/// 7. MCP plugin host port (`crates/drivers`, Section 6.9).
 #[async_trait]
 pub trait PluginHost: Send + Sync {
+    async fn start_and_discover(&self, manifest: &PluginManifest) -> AppResult<Vec<PluginToolInfo>>;
+    async fn stop_plugin(&self, plugin_id: &str) -> AppResult<()>;
     async fn call_tool(&self, plugin_id: &str, tool_name: &str, args: Value) -> AppResult<Value>;
+    async fn is_running(&self, _plugin_id: &str) -> bool { false }
+    async fn health_check_plugins(&self, _enabled_ids: &[String]) -> AppResult<Vec<HealthCheckItem>> { Ok(Vec::new()) }
 }
 
-/// 8. Structured log sink port (`crates/app`, `crates/net`, activated in Stage 3).
-pub trait LogSink: Send + Sync {
-    fn write_record(&self, level: &str, module: &str, message: &str);
-}
+/// 8. Structured log sink port (`crates/app`, `crates/net`, Section 7.3).
+pub trait LogSink: Send + Sync { fn write_record(&self, level: &str, module: &str, message: &str); }
 
-/// 9. Subsystem health probe port (implemented per crate, wired in Stage 3/7).
+/// 9. Subsystem health probe port (implemented per crate, wired in Section 7.6).
 #[async_trait]
 pub trait HealthProbe: Send + Sync {
     fn name(&self) -> &'static str;
