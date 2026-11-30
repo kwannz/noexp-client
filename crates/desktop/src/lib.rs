@@ -1,17 +1,24 @@
 pub mod bridge;
+pub mod preview;
 
 use tauri::Manager;
 
-use app::AppContext;
+use app::{AppContext, InstanceLock};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .register_uri_scheme_protocol(preview::PREVIEW_SCHEME, |_ctx, _req| {
+            preview::build_preview_sandbox_response()
+        })
         .setup(|app_handle| {
             let data_dir = app_handle.path().app_data_dir()?;
+            let instance_lock = InstanceLock::acquire_in_dir(&data_dir)
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let db_path = data_dir.join("prism_workspace.db");
             let ctx = AppContext::open(db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            app_handle.manage(instance_lock);
             app_handle.manage(ctx);
             Ok(())
         })
