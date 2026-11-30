@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Code2, Copy, Download, Play, Sparkles } from "lucide-react";
@@ -187,7 +187,7 @@ function CodeBlockView({
   );
 }
 
-export function MarkdownMessage({
+export const MarkdownMessage = memo(function MarkdownMessage({
   content,
   messageId,
   onPreviewArtifact,
@@ -323,4 +323,4 @@ export function MarkdownMessage({
       {content}
     </ReactMarkdown>
   );
-}
+});

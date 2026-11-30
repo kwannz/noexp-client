@@ -1,0 +1,357 @@
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  GitBranch,
+} from "lucide-react";
+import type { HarnessPhase, MessageNode, ModelSpec } from "@/core/bindings";
+import type { ArtifactPreview } from "@/core/artifacts";
+import { useI18n } from "@/core/i18n";
+import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
+import { Badge, Tooltip } from "@/ui/primitives";
+import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
+import {
+  LiveAgentTrace,
+  ReasoningCard,
+} from "@/features/chat/ReasoningAndTrace";
+import { RetryModelPopover } from "@/features/chat/RetryModelPopover";
+
+function CopyMessageButton({ content }: { content: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    if (!content) return;
+    if (await copyToClipboard(content)) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
+  };
+
+  return (
+    <Tooltip
+      label={copied ? t("common.copied") : t("chat.copyMessage")}
+      side="top"
+    >
+      <button
+        type="button"
+        onClick={() => void handleCopy()}
+        className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
+      >
+        {copied ? (
+          <>
+            <Check
+              key="copied"
+              className="h-3 w-3 text-accent-emerald animate-icon-morph"
+            />
+            <span className="text-accent-emerald">{t("common.copied")}</span>
+          </>
+        ) : (
+          <>
+            <Copy key="copy" className="h-3 w-3" />
+            <span>{t("common.copy")}</span>
+          </>
+        )}
+      </button>
+    </Tooltip>
+  );
+}
+
+export interface ChatMessageItemProps {
+  msg: MessageNode;
+  parentId: string | null;
+  siblings: ReadonlyArray<string>;
+  siblingIndex: number;
+  hasSiblings: boolean;
+  branchDir: -1 | 1 | undefined;
+  isStreamingThis: boolean;
+  harnessPhase: HarnessPhase;
+  isRetryOpen: boolean;
+  models: ModelSpec[];
+  onSwitchBranch: (parentId: string, childId: string, dir: -1 | 1) => void;
+  onRetryWithModel: (assistantMessageId: string, modelId: string) => void;
+  onRetryOpenChange: (messageId: string, open: boolean) => void;
+  onForkFromMessage: (messageId: string) => void;
+  onToggleMute: (messageId: string, muted: boolean) => void;
+  onPreviewArtifact: (artifact: ArtifactPreview) => void;
+  onMeasureHeight: (messageId: string, height: number) => void;
+}
+
+export const ChatMessageItem = memo(function ChatMessageItem({
+  msg,
+  parentId,
+  siblings,
+  siblingIndex,
+  hasSiblings,
+  branchDir,
+  isStreamingThis,
+  harnessPhase,
+  isRetryOpen,
+  models,
+  onSwitchBranch,
+  onRetryWithModel,
+  onRetryOpenChange,
+  onForkFromMessage,
+  onToggleMute,
+  onPreviewArtifact,
+  onMeasureHeight,
+}: ChatMessageItemProps) {
+  const { t } = useI18n();
+  const articleRef = useRef<HTMLElement | null>(null);
+  const keepActionsVisible = msg.mutedFromContext || isRetryOpen;
+
+  useEffect(() => {
+    const el = articleRef.current;
+    if (!el) return;
+    const report = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) onMeasureHeight(msg.id, Math.ceil(h));
+    };
+    report();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [msg.id, onMeasureHeight]);
+
+  const handleSelectRetryModel = useCallback(
+    (modelId: string) => onRetryWithModel(msg.id, modelId),
+    [msg.id, onRetryWithModel],
+  );
+
+  const handleRetryOpen = useCallback(
+    (isOpen: boolean) => onRetryOpenChange(msg.id, isOpen),
+    [msg.id, onRetryOpenChange],
+  );
+
+  return (
+    <article
+      ref={articleRef}
+      data-message-id={msg.id}
+      className={cn(
+        "group relative transition-[opacity,border-color] duration-200",
+        msg.mutedFromContext && "opacity-50 hover:opacity-80",
+        branchDir === -1 && "animate-branch-left",
+        branchDir === 1 && "animate-branch-right",
+      )}
+    >
+      {/* Role Header + Excluded Badge + Sibling Switcher */}
+      <div
+        className={cn(
+          "flex items-center justify-between gap-2 mb-1.5",
+          msg.role === "user" && "flex-row-reverse",
+        )}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-[11.5px] font-medium text-ink-muted">
+            {msg.role === "user"
+              ? t("common.you")
+              : msg.model ?? t("common.assistant")}
+          </span>
+          {msg.mutedFromContext && (
+            <Badge variant="neutral" className="text-[10px]">
+              <EyeOff className="h-2.5 w-2.5" />
+              {t("chat.excludedFromContext")}
+            </Badge>
+          )}
+        </div>
+
+        {hasSiblings && parentId && (
+          <div className="inline-flex items-center gap-0.5 rounded-md bg-surface border border-hairline px-1 py-0.5">
+            <button
+              type="button"
+              disabled={siblingIndex <= 0}
+              onClick={() =>
+                onSwitchBranch(parentId, siblings[siblingIndex - 1], -1)
+              }
+              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-all"
+              aria-label={t("chat.previousBranchAria")}
+            >
+              <ChevronLeft className="h-3 w-3" />
+            </button>
+            <span className="font-mono text-[11px] tabular-nums text-ink-primary px-1">
+              {siblingIndex + 1}/{siblings.length}
+            </span>
+            <button
+              type="button"
+              disabled={siblingIndex >= siblings.length - 1}
+              onClick={() =>
+                onSwitchBranch(parentId, siblings[siblingIndex + 1], 1)
+              }
+              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-all"
+              aria-label={t("chat.nextBranchAria")}
+            >
+              <ChevronRight className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Message Body */}
+      {msg.role === "user" ? (
+        <div className="flex justify-end">
+          <div
+            className={cn(
+              "max-w-[88%] sm:max-w-[85%] rounded-2xl px-4 py-3 bg-surface border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap shadow-sm",
+              msg.mutedFromContext
+                ? "border-dashed border-strong"
+                : "border-hairline",
+            )}
+          >
+            {msg.attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-2.5">
+                {msg.attachments.map((att) =>
+                  att.kind === "image" && att.dataUrlOrPath ? (
+                    <img
+                      key={att.id}
+                      src={att.dataUrlOrPath}
+                      alt={att.name}
+                      className="h-24 w-24 object-cover rounded-lg border border-hairline"
+                    />
+                  ) : (
+                    <Badge key={att.id} variant="neutral">
+                      {att.name}
+                    </Badge>
+                  ),
+                )}
+              </div>
+            )}
+            {msg.content}
+          </div>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            "rounded-2xl px-1 py-1 text-[14px] leading-[1.72] text-ink-primary",
+            msg.mutedFromContext &&
+              "pl-3 border-l-2 border-dashed border-strong",
+          )}
+        >
+          {isStreamingThis && (
+            <LiveAgentTrace
+              phase={harnessPhase}
+              contentLength={msg.content.length}
+              reasoningLength={msg.reasoning?.length ?? 0}
+            />
+          )}
+
+          {Boolean(msg.reasoning) && (
+            <ReasoningCard
+              reasoning={msg.reasoning ?? ""}
+              durationMs={msg.reasoningDurationMs}
+              isStreaming={isStreamingThis && !msg.content}
+            />
+          )}
+
+          {!msg.content && isStreamingThis ? null : !msg.content ? (
+            <div className="py-1.5 text-[12.5px] text-ink-muted italic">
+              {t("chat.noResponse")}
+            </div>
+          ) : (
+            <MarkdownMessage
+              content={msg.content}
+              messageId={msg.id}
+              onPreviewArtifact={onPreviewArtifact}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Action Bar & Billing Footer */}
+      <div
+        className={cn(
+          "mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]",
+          msg.role === "user" && "justify-end",
+        )}
+      >
+        <div
+          className={cn(
+            "flex items-center gap-0.5 transition-opacity duration-[150ms]",
+            keepActionsVisible
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+          )}
+        >
+          <CopyMessageButton content={msg.content} />
+
+          {msg.role === "assistant" && (
+            <RetryModelPopover
+              models={models}
+              currentModel={msg.model}
+              onSelect={handleSelectRetryModel}
+              onOpenChange={handleRetryOpen}
+            />
+          )}
+
+          <Tooltip label={t("chat.forkTooltip")} side="top">
+            <button
+              type="button"
+              onClick={() => onForkFromMessage(msg.id)}
+              className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
+            >
+              <GitBranch className="h-3 w-3" />
+              <span>{t("chat.fork")}</span>
+            </button>
+          </Tooltip>
+
+          <Tooltip
+            label={
+              msg.mutedFromContext
+                ? t("chat.restoreContext")
+                : t("chat.excludeContext")
+            }
+            side="top"
+          >
+            <button
+              type="button"
+              onClick={() => onToggleMute(msg.id, !msg.mutedFromContext)}
+              className={cn(
+                "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] transition-all duration-[140ms] active:scale-[0.97]",
+                msg.mutedFromContext
+                  ? "bg-[var(--accent-emerald-soft)] text-accent-emerald border border-accent-emerald/30"
+                  : "text-ink-secondary hover:text-ink-primary hover:bg-subtle",
+              )}
+            >
+              {msg.mutedFromContext ? (
+                <>
+                  <Eye className="h-3 w-3" />
+                  <span>{t("chat.includeInContext")}</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-3 w-3" />
+                  <span>{t("chat.excludeFromContext")}</span>
+                </>
+              )}
+            </button>
+          </Tooltip>
+        </div>
+
+        {msg.role === "assistant" && msg.tokenUsage && (
+          <div className="font-mono text-[10.5px] tabular-nums text-ink-muted flex items-center gap-1.5">
+            <span>
+              {t("chat.tokenUsage", {
+                prompt: formatTokens(msg.tokenUsage.promptTokens),
+                completion: formatTokens(msg.tokenUsage.completionTokens),
+              })}
+            </span>
+            <span>·</span>
+            <span className="text-ink-secondary">
+              {formatUsd(msg.tokenUsage.costUsd, 5)}
+            </span>
+            {msg.model && (
+              <>
+                <span>·</span>
+                <span>{msg.model}</span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+});

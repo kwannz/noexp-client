@@ -1,15 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   Box,
-  Check,
-  ChevronLeft,
-  ChevronRight,
   Code2,
-  Copy,
-  Eye,
-  EyeOff,
-  GitBranch,
   KeyRound,
   Layers,
   Sparkles,
@@ -22,18 +15,18 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
-import { Badge, Button, Tooltip } from "@/ui/primitives";
-import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
-import {
-  LiveAgentTrace,
-  ReasoningCard,
-} from "@/features/chat/ReasoningAndTrace";
-import { RetryModelPopover } from "@/features/chat/RetryModelPopover";
+import { Badge, Button } from "@/ui/primitives";
+import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
 import {
   resolveQuickPromptClick,
   useChatStore,
 } from "@/features/chat/store";
+import {
+  computeVirtualWindow,
+  DEFAULT_MESSAGE_GAP_PX,
+  DEFAULT_OVERSCAN_ITEMS,
+  estimateMessageHeight,
+} from "@/features/chat/virtualList";
 
 interface ChatStreamProps {
   conversationId: string | null;
@@ -53,44 +46,6 @@ interface ChatStreamProps {
   onToggleMute: (messageId: string, muted: boolean) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onQuickPrompt: (prompt: string) => void;
-}
-
-function CopyMessageButton({ content }: { content: string }) {
-  const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    if (!content) return;
-    if (await copyToClipboard(content)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    }
-  };
-
-  return (
-    <Tooltip label={copied ? t("common.copied") : t("chat.copyMessage")} side="top">
-      <button
-        type="button"
-        onClick={() => void handleCopy()}
-        className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
-      >
-        {copied ? (
-          <>
-            <Check
-              key="copied"
-              className="h-3 w-3 text-accent-emerald animate-icon-morph"
-            />
-            <span className="text-accent-emerald">{t("common.copied")}</span>
-          </>
-        ) : (
-          <>
-            <Copy key="copy" className="h-3 w-3" />
-            <span>{t("common.copy")}</span>
-          </>
-        )}
-      </button>
-    </Tooltip>
-  );
 }
 
 const STARTER_CARDS: Array<{
@@ -157,6 +112,71 @@ export function ChatStream({
     Record<string, -1 | 1>
   >({});
 
+  // Virtualized scroll metrics & measured item heights (C-04)
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(720);
+  const measuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const [measureVersion, setMeasureVersion] = useState(0);
+
+  // Keep latest prop callbacks in refs so memoized ChatMessageItem rows never bust on parent re-renders
+  const callbacksRef = useRef({
+    onSwitchBranch,
+    onRetryWithModel,
+    onForkFromMessage,
+    onToggleMute,
+    onPreviewArtifact,
+  });
+  callbacksRef.current = {
+    onSwitchBranch,
+    onRetryWithModel,
+    onForkFromMessage,
+    onToggleMute,
+    onPreviewArtifact,
+  };
+
+  const handleSwitchBranch = useCallback(
+    (parentId: string, childId: string, dir: -1 | 1) => {
+      setBranchDirByParent((prev) => ({ ...prev, [parentId]: dir }));
+      callbacksRef.current.onSwitchBranch(parentId, childId);
+    },
+    [],
+  );
+
+  const handleRetryWithModel = useCallback(
+    (assistantMessageId: string, modelId: string) => {
+      callbacksRef.current.onRetryWithModel(assistantMessageId, modelId);
+    },
+    [],
+  );
+
+  const handleRetryOpenChange = useCallback(
+    (messageId: string, isOpen: boolean) => {
+      setOpenRetryMsgId(isOpen ? messageId : null);
+    },
+    [],
+  );
+
+  const handleForkFromMessage = useCallback((messageId: string) => {
+    callbacksRef.current.onForkFromMessage(messageId);
+  }, []);
+
+  const handleToggleMute = useCallback((messageId: string, muted: boolean) => {
+    callbacksRef.current.onToggleMute(messageId, muted);
+  }, []);
+
+  const handlePreviewArtifact = useCallback((artifact: ArtifactPreview) => {
+    callbacksRef.current.onPreviewArtifact(artifact);
+  }, []);
+
+  const handleMeasureHeight = useCallback((messageId: string, height: number) => {
+    const prev = measuredHeightsRef.current.get(messageId);
+    if (prev !== undefined && Math.abs(prev - height) < 2) {
+      return;
+    }
+    measuredHeightsRef.current.set(messageId, height);
+    setMeasureVersion((v) => v + 1);
+  }, []);
+
   const handleStarterCardClick = (card: { title: string; prompt: string }) => {
     const currentDraft = useChatStore.getState().currentDraft;
     if (resolveQuickPromptClick({ currentDraft }) === "confirm-with-draft") {
@@ -179,8 +199,65 @@ export function ChatStream({
   };
 
   useEffect(() => {
+    measuredHeightsRef.current.clear();
     setAutoFollow(true);
-  }, [conversationId, scrollSignal]);
+    setScrollTop(0);
+  }, [conversationId]);
+
+  useEffect(() => {
+    setAutoFollow(true);
+  }, [scrollSignal]);
+
+  // Track viewport container height via ResizeObserver
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      if (el.clientHeight > 0) {
+        setViewportHeight(el.clientHeight);
+      }
+    };
+    updateHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activePath.length === 0]);
+
+  const itemIds = useMemo(() => activePath.map((m) => m.id), [activePath]);
+  const estimatedHeights = useMemo(
+    () => activePath.map((m) => estimateMessageHeight(m)),
+    [activePath],
+  );
+  const pinnedIndex = useMemo(() => {
+    if (!openRetryMsgId) return null;
+    const idx = itemIds.indexOf(openRetryMsgId);
+    return idx >= 0 ? idx : null;
+  }, [itemIds, openRetryMsgId]);
+
+  const virtualWindow = useMemo(
+    () =>
+      computeVirtualWindow({
+        itemIds,
+        estimatedHeights,
+        measuredHeights: measuredHeightsRef.current,
+        scrollTop,
+        viewportHeight,
+        overscan: DEFAULT_OVERSCAN_ITEMS,
+        gapPx: DEFAULT_MESSAGE_GAP_PX,
+        stickyBottom: autoFollow,
+        pinnedIndex,
+      }),
+    [
+      itemIds,
+      estimatedHeights,
+      measureVersion,
+      scrollTop,
+      viewportHeight,
+      autoFollow,
+      pinnedIndex,
+    ],
+  );
 
   const streamSignature = useMemo(() => {
     const last = activePath[activePath.length - 1];
@@ -188,22 +265,28 @@ export function ChatStream({
     return `${activePath.length}:${last.id}:${last.content.length}:${last.reasoning?.length ?? 0}`;
   }, [activePath]);
 
-  const handleScroll = () => {
+  const handleScroll = useCallback(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    setScrollTop(el.scrollTop);
     const distanceFromBottom =
       el.scrollHeight - el.scrollTop - el.clientHeight;
     setAutoFollow(distanceFromBottom < 72);
-  };
+  }, []);
 
   useEffect(() => {
-    if (autoFollow) {
+    if (!autoFollow) return;
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      setScrollTop(el.scrollTop);
+    } else {
       bottomRef.current?.scrollIntoView({
         behavior: streamingMessageId ? "auto" : "smooth",
         block: "end",
       });
     }
-  }, [streamSignature, streamingMessageId, autoFollow]);
+  }, [streamSignature, streamingMessageId, autoFollow, measureVersion]);
 
   if (activePath.length === 0) {
     return (
@@ -215,7 +298,9 @@ export function ChatStream({
               {activePreset && (
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-hairline text-[12px] text-ink-secondary shadow-sm">
                   <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
-                  <span>{t("chat.skillBadge", { title: activePreset.title })}</span>
+                  <span>
+                    {t("chat.skillBadge", { title: activePreset.title })}
+                  </span>
                 </div>
               )}
               {hasApiKey && (
@@ -235,7 +320,7 @@ export function ChatStream({
             </div>
           )}
 
-          {/* Editorial Hero Title (CREAO-inspired) */}
+          {/* Editorial Hero Title */}
           <div className="space-y-2.5">
             <h1 className="text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink-primary leading-[1.15]">
               {t("chat.heroTitle")}
@@ -346,6 +431,12 @@ export function ChatStream({
     );
   }
 
+  const isPhaseActive =
+    harnessPhase !== "completed" &&
+    harnessPhase !== "cancelled" &&
+    harnessPhase !== "failed" &&
+    harnessPhase !== "idle";
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
       <div
@@ -353,262 +444,60 @@ export function ChatStream({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6 pb-8"
       >
-        <div className="mx-auto w-full max-w-[780px] space-y-6">
-          {activePath.map((msg) => {
-            const parent = msg.parentId ? nodes[msg.parentId] : null;
-            const siblings = parent ? parent.childrenIds : [msg.id];
-            const siblingIndex = siblings.indexOf(msg.id);
-            const hasSiblings = parent !== null && siblings.length > 1;
-            const isStreamingThis =
-              streamingMessageId === msg.id &&
-              harnessPhase !== "completed" &&
-              harnessPhase !== "cancelled" &&
-              harnessPhase !== "failed" &&
-              harnessPhase !== "idle";
-            const branchDir = parent ? branchDirByParent[parent.id] : undefined;
-            const keepActionsVisible =
-              msg.mutedFromContext || openRetryMsgId === msg.id;
+        <div className="mx-auto w-full max-w-[780px]">
+          {virtualWindow.topSpacerPx > 0 && (
+            <div
+              aria-hidden="true"
+              style={{ height: `${virtualWindow.topSpacerPx}px` }}
+            />
+          )}
 
-            return (
-              <article
-                key={msg.id}
-                className={cn(
-                  "group relative transition-[opacity,border-color] duration-200",
-                  msg.mutedFromContext && "opacity-50 hover:opacity-80",
-                  branchDir === -1 && "animate-branch-left",
-                  branchDir === 1 && "animate-branch-right",
-                )}
-              >
-                {/* Role Header + Muted Badge + Sibling Switcher */}
-                <div
-                  className={cn(
-                    "flex items-center justify-between gap-2 mb-1.5",
-                    msg.role === "user" && "flex-row-reverse",
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11.5px] font-medium text-ink-muted">
-                      {msg.role === "user"
-                        ? t("common.you")
-                        : msg.model ?? t("common.assistant")}
-                    </span>
-                    {msg.mutedFromContext && (
-                      <Badge variant="neutral" className="text-[10px]">
-                        <EyeOff className="h-2.5 w-2.5" />
-                        {t("chat.excludedFromContext")}
-                      </Badge>
-                    )}
-                  </div>
+          <div className="space-y-6">
+            {virtualWindow.visibleIndices.map((idx) => {
+              const msg = activePath[idx];
+              if (!msg) return null;
+              const parent = msg.parentId ? nodes[msg.parentId] : null;
+              const siblings = parent ? parent.childrenIds : [msg.id];
+              const siblingIndex = siblings.indexOf(msg.id);
+              const hasSiblings = parent !== null && siblings.length > 1;
+              const isStreamingThis =
+                streamingMessageId === msg.id && isPhaseActive;
+              const branchDir = parent
+                ? branchDirByParent[parent.id]
+                : undefined;
 
-                  {hasSiblings && parent && (
-                    <div className="inline-flex items-center gap-0.5 rounded-md bg-surface border border-hairline px-1 py-0.5">
-                      <button
-                        type="button"
-                        disabled={siblingIndex <= 0}
-                        onClick={() => {
-                          setBranchDirByParent((prev) => ({
-                            ...prev,
-                            [parent.id]: -1,
-                          }));
-                          onSwitchBranch(parent.id, siblings[siblingIndex - 1]);
-                        }}
-                        className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-all"
-                        aria-label={t("chat.previousBranchAria")}
-                      >
-                        <ChevronLeft className="h-3 w-3" />
-                      </button>
-                      <span className="font-mono text-[11px] tabular-nums text-ink-primary px-1">
-                        {siblingIndex + 1}/{siblings.length}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={siblingIndex >= siblings.length - 1}
-                        onClick={() => {
-                          setBranchDirByParent((prev) => ({
-                            ...prev,
-                            [parent.id]: 1,
-                          }));
-                          onSwitchBranch(parent.id, siblings[siblingIndex + 1]);
-                        }}
-                        className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-all"
-                        aria-label={t("chat.nextBranchAria")}
-                      >
-                        <ChevronRight className="h-3 w-3" />
-                      </button>
-                    </div>
-                  )}
-                </div>
+              return (
+                <ChatMessageItem
+                  key={msg.id}
+                  msg={msg}
+                  parentId={parent ? parent.id : null}
+                  siblings={siblings}
+                  siblingIndex={siblingIndex}
+                  hasSiblings={hasSiblings}
+                  branchDir={branchDir}
+                  isStreamingThis={isStreamingThis}
+                  harnessPhase={isStreamingThis ? harnessPhase : "idle"}
+                  isRetryOpen={openRetryMsgId === msg.id}
+                  models={models}
+                  onSwitchBranch={handleSwitchBranch}
+                  onRetryWithModel={handleRetryWithModel}
+                  onRetryOpenChange={handleRetryOpenChange}
+                  onForkFromMessage={handleForkFromMessage}
+                  onToggleMute={handleToggleMute}
+                  onPreviewArtifact={handlePreviewArtifact}
+                  onMeasureHeight={handleMeasureHeight}
+                />
+              );
+            })}
+          </div>
 
-                {/* Message Body */}
-                {msg.role === "user" ? (
-                  <div className="flex justify-end">
-                    <div
-                      className={cn(
-                        "max-w-[88%] sm:max-w-[85%] rounded-2xl px-4 py-3 bg-surface border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap shadow-sm",
-                        msg.mutedFromContext
-                          ? "border-dashed border-strong"
-                          : "border-hairline",
-                      )}
-                    >
-                      {msg.attachments.length > 0 && (
-                        <div className="flex flex-wrap gap-2 mb-2.5">
-                          {msg.attachments.map((att) =>
-                            att.kind === "image" && att.dataUrlOrPath ? (
-                              <img
-                                key={att.id}
-                                src={att.dataUrlOrPath}
-                                alt={att.name}
-                                className="h-24 w-24 object-cover rounded-lg border border-hairline"
-                              />
-                            ) : (
-                              <Badge key={att.id} variant="neutral">
-                                {att.name}
-                              </Badge>
-                            ),
-                          )}
-                        </div>
-                      )}
-                      {msg.content}
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className={cn(
-                      "rounded-2xl px-1 py-1 text-[14px] leading-[1.72] text-ink-primary",
-                      msg.mutedFromContext &&
-                        "pl-3 border-l-2 border-dashed border-strong",
-                    )}
-                  >
-                    {isStreamingThis && (
-                      <LiveAgentTrace
-                        phase={harnessPhase}
-                        contentLength={msg.content.length}
-                        reasoningLength={msg.reasoning?.length ?? 0}
-                      />
-                    )}
+          {virtualWindow.bottomSpacerPx > 0 && (
+            <div
+              aria-hidden="true"
+              style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
+            />
+          )}
 
-                    {Boolean(msg.reasoning) && (
-                      <ReasoningCard
-                        reasoning={msg.reasoning ?? ""}
-                        durationMs={msg.reasoningDurationMs}
-                        isStreaming={isStreamingThis && !msg.content}
-                      />
-                    )}
-
-                    {!msg.content && isStreamingThis ? null : !msg.content ? (
-                      <div className="py-1.5 text-[12.5px] text-ink-muted italic">
-                        {t("chat.noResponse")}
-                      </div>
-                    ) : (
-                      <MarkdownMessage
-                        content={msg.content}
-                        messageId={msg.id}
-                        onPreviewArtifact={onPreviewArtifact}
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* Action Bar & Billing Footer */}
-                <div
-                  className={cn(
-                    "mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]",
-                    msg.role === "user" && "justify-end",
-                  )}
-                >
-                  <div
-                    className={cn(
-                      "flex items-center gap-0.5 transition-opacity duration-[150ms]",
-                      keepActionsVisible
-                        ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
-                    )}
-                  >
-                    <CopyMessageButton content={msg.content} />
-
-                    {msg.role === "assistant" && (
-                      <RetryModelPopover
-                        models={models}
-                        currentModel={msg.model}
-                        onSelect={(modelId) =>
-                          onRetryWithModel(msg.id, modelId)
-                        }
-                        onOpenChange={(isOpen) =>
-                          setOpenRetryMsgId(isOpen ? msg.id : null)
-                        }
-                      />
-                    )}
-
-                    <Tooltip label={t("chat.forkTooltip")} side="top">
-                      <button
-                        type="button"
-                        onClick={() => onForkFromMessage(msg.id)}
-                        className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
-                      >
-                        <GitBranch className="h-3 w-3" />
-                        <span>{t("chat.fork")}</span>
-                      </button>
-                    </Tooltip>
-
-                    <Tooltip
-                      label={
-                        msg.mutedFromContext
-                          ? t("chat.restoreContext")
-                          : t("chat.excludeContext")
-                      }
-                      side="top"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onToggleMute(msg.id, !msg.mutedFromContext)
-                        }
-                        className={cn(
-                          "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] transition-all duration-[140ms] active:scale-[0.97]",
-                          msg.mutedFromContext
-                            ? "bg-[var(--accent-emerald-soft)] text-accent-emerald border border-accent-emerald/30"
-                            : "text-ink-secondary hover:text-ink-primary hover:bg-subtle",
-                        )}
-                      >
-                        {msg.mutedFromContext ? (
-                          <>
-                            <Eye className="h-3 w-3" />
-                            <span>{t("chat.includeInContext")}</span>
-                          </>
-                        ) : (
-                          <>
-                            <EyeOff className="h-3 w-3" />
-                            <span>{t("chat.excludeFromContext")}</span>
-                          </>
-                        )}
-                      </button>
-                    </Tooltip>
-                  </div>
-
-                  {msg.role === "assistant" && msg.tokenUsage && (
-                    <div className="font-mono text-[10.5px] tabular-nums text-ink-muted flex items-center gap-1.5">
-                      <span>
-                        {t("chat.tokenUsage", {
-                          prompt: formatTokens(msg.tokenUsage.promptTokens),
-                          completion: formatTokens(msg.tokenUsage.completionTokens),
-                        })}
-                      </span>
-                      <span>·</span>
-                      <span className="text-ink-secondary">
-                        {formatUsd(msg.tokenUsage.costUsd, 5)}
-                      </span>
-                      {msg.model && (
-                        <>
-                          <span>·</span>
-                          <span>{msg.model}</span>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </article>
-            );
-          })}
           <div ref={bottomRef} className="h-4" />
         </div>
       </div>
@@ -620,10 +509,16 @@ export function ChatStream({
             type="button"
             onClick={() => {
               setAutoFollow(true);
-              bottomRef.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "end",
-              });
+              const el = scrollContainerRef.current;
+              if (el) {
+                el.scrollTop = el.scrollHeight;
+                setScrollTop(el.scrollTop);
+              } else {
+                bottomRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "end",
+                });
+              }
             }}
             className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-all duration-[150ms] active:scale-[0.97] animate-surface-enter"
           >
