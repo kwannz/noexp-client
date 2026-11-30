@@ -27,6 +27,7 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { useI18n } from "@/core/i18n";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
@@ -144,6 +145,7 @@ export function useWorkspaceActions({
   focusComposer,
   showToast,
 }: UseWorkspaceActionsParams) {
+  const { t } = useI18n();
   const sendingRef = useRef(false);
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
@@ -328,7 +330,7 @@ export function useWorkspaceActions({
     try {
       const view = await ipc.compactConversation(activeConvId);
       setTreeView(view);
-      showToast("History compacted into rolling summary");
+      showToast(t("budget.compactedToast"));
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     }
@@ -356,14 +358,14 @@ export function useWorkspaceActions({
           segmentId,
         });
         setTreeView(view);
-        showToast("Compacted segment restored to context");
+        showToast(t("budget.compactionRestoredToast"));
         return true;
       } catch (err) {
         showToast(extractErrorMessage(err), "error", { err });
         return false;
       }
     },
-    [setTreeView, showToast],
+    [setTreeView, showToast, t],
   );
 
   const handleDeleteConversation = async (id: string) => {

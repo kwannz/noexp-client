@@ -17,8 +17,7 @@ import type {
   MessageNode,
   TokenBudget,
 } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
-import { useStage4I18n, type Stage4Key } from "@/core/i18n/stage4Keys";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
@@ -41,7 +40,7 @@ interface TokenBudgetDrawerProps {
   onRestoreCompactedSegment?: (segmentId: string) => Promise<boolean>;
 }
 
-const COMPACTION_LEVEL_KEY: Record<CompactionLevel, Stage4Key> = {
+const COMPACTION_LEVEL_KEY: Record<CompactionLevel, TranslationKey> = {
   tool_output_trim: "budget.compactionLevel.tool_output_trim",
   segment_summary: "budget.compactionLevel.segment_summary",
   deep_summary: "budget.compactionLevel.deep_summary",
@@ -60,7 +59,6 @@ export function TokenBudgetDrawer({
   onRestoreCompactedSegment,
 }: TokenBudgetDrawerProps) {
   const { t } = useI18n();
-  const { t4 } = useStage4I18n();
   const [compacting, setCompacting] = useState(false);
   const [segments, setSegments] = useState<CompactionSegment[]>([]);
   const [loadingSegments, setLoadingSegments] = useState(false);
@@ -184,7 +182,7 @@ export function TokenBudgetDrawer({
               <span>{t("budget.activeContext")}</span>
               {budgetDisplay.isEstimated && (
                 <Badge variant="warm" className="text-[9.5px] normal-case">
-                  {t4("budget.windowEstimated")}
+                  {t("budget.windowEstimated")}
                 </Badge>
               )}
             </div>
@@ -200,7 +198,7 @@ export function TokenBudgetDrawer({
                 {budgetDisplay.calibrationLabel && (
                   <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
                     ·{" "}
-                    {t4("budget.calibration", {
+                    {t("budget.calibration", {
                       factor: budgetDisplay.calibrationLabel,
                     })}
                   </span>
@@ -209,10 +207,10 @@ export function TokenBudgetDrawer({
             ) : (
               <div className="mt-1 space-y-0.5">
                 <div className="text-[13.5px] font-medium text-ink-secondary">
-                  {t4("budget.unavailable")}
+                  {t("budget.unavailable")}
                 </div>
                 <div className="text-[11px] text-ink-muted">
-                  {t4("budget.unavailableHint")}
+                  {t("budget.unavailableHint")}
                 </div>
               </div>
             )}
@@ -276,7 +274,7 @@ export function TokenBudgetDrawer({
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-accent-warm">
                 <Archive className="h-3.5 w-3.5" />
-                {t4("budget.compactionSavedTotal")}
+                {t("budget.compactionSavedTotal")}
               </span>
               <span className="font-mono font-medium tabular-nums text-accent-warm">
                 -{formatTokens(compactedSavedTokens)} tok
@@ -292,7 +290,7 @@ export function TokenBudgetDrawer({
                   key={level}
                   className="flex items-center justify-between pl-5 text-[11px] text-ink-secondary"
                 >
-                  <span>{t4(COMPACTION_LEVEL_KEY[level])}</span>
+                  <span>{t(COMPACTION_LEVEL_KEY[level])}</span>
                   <span className="font-mono tabular-nums text-ink-primary">
                     -{formatTokens(saved)} tok
                   </span>
@@ -369,7 +367,7 @@ export function TokenBudgetDrawer({
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
             <Archive className="h-3.5 w-3.5 text-accent-warm" />
-            {t4("budget.compactionSegments", { count: segments.length })}
+            {t("budget.compactionSegments", { count: segments.length })}
           </div>
           {loadingSegments && (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" />
@@ -378,7 +376,7 @@ export function TokenBudgetDrawer({
 
         {segments.length === 0 ? (
           <div className="rounded-xl bg-canvas border border-hairline px-3.5 py-3 text-[11.5px] text-ink-muted leading-relaxed">
-            {t4("budget.compactionEmpty")}
+            {t("budget.compactionEmpty")}
           </div>
         ) : (
           <div className="space-y-2">
@@ -395,10 +393,10 @@ export function TokenBudgetDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                     <Badge variant="warm" className="text-[10px]">
-                      {t4(COMPACTION_LEVEL_KEY[seg.level])}
+                      {t(COMPACTION_LEVEL_KEY[seg.level])}
                     </Badge>
                     <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-                      {t4("budget.compactionMessages", {
+                      {t("budget.compactionMessages", {
                         count: seg.messageCount,
                       })}
                     </span>
@@ -418,7 +416,7 @@ export function TokenBudgetDrawer({
                   {seg.restored ? (
                     <Badge variant="emerald" className="text-[10px]">
                       <Check className="h-3 w-3" />
-                      {t4("budget.compactionRestored")}
+                      {t("budget.compactionRestored")}
                     </Badge>
                   ) : (
                     <Button
@@ -435,8 +433,8 @@ export function TokenBudgetDrawer({
                         <RotateCcw className="h-3 w-3" />
                       )}
                       {restoringId === seg.id
-                        ? t4("budget.compactionRestoring")
-                        : t4("budget.compactionRestore")}
+                        ? t("budget.compactionRestoring")
+                        : t("budget.compactionRestore")}
                     </Button>
                   )}
                 </div>
@@ -458,7 +456,7 @@ export function TokenBudgetDrawer({
           </span>
         </div>
         <p className="mb-2.5 text-[11px] text-ink-muted">
-          {t4("budget.manualExclusionsHint")}
+          {t("budget.manualExclusionsHint")}
         </p>
 
         {activePath.length === 0 ? (

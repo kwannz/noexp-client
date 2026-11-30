@@ -3,12 +3,12 @@ import type {
   AskKind,
   RuleLayer,
 } from "@/core/bindings";
-import type { Stage4Key } from "@/core/i18n/stage4Keys";
+import type { TranslationKey } from "@/core/i18n";
 
 export interface AskCardViewModel {
   kind: AskKind;
-  kindKey: Stage4Key;
-  layerKey: Stage4Key | null;
+  kindKey: TranslationKey;
+  layerKey: TranslationKey | null;
   layerTone: "danger" | "warm" | "cool" | null;
   ruleId: string | null;
   whyAsked: string;
@@ -18,7 +18,7 @@ export interface AskCardViewModel {
   allowApproveForRun: boolean;
 }
 
-const KIND_KEYS: Record<AskKind, Stage4Key> = {
+const KIND_KEYS: Record<AskKind, TranslationKey> = {
   guard_action: "ask.kind.guard_action",
   site_access: "ask.kind.site_access",
   enable_capability: "ask.kind.enable_capability",
@@ -27,7 +27,7 @@ const KIND_KEYS: Record<AskKind, Stage4Key> = {
 
 const LAYER_META: Record<
   RuleLayer,
-  { key: Stage4Key; tone: "danger" | "warm" | "cool" }
+  { key: TranslationKey; tone: "danger" | "warm" | "cool" }
 > = {
   fixed: { key: "ask.layer.fixed", tone: "danger" },
   default: { key: "ask.layer.default", tone: "warm" },

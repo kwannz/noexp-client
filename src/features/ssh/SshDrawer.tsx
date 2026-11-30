@@ -26,7 +26,6 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { useStage4I18n, type Stage4Key } from "@/core/i18n/stage4Keys";
 import { isImeComposing, type KeyboardEventLike } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
@@ -115,7 +114,6 @@ export function SshDrawer({
   onFetchOffloadedRef,
 }: SshDrawerProps) {
   const { t } = useI18n();
-  const { t4 } = useStage4I18n();
   const selected =
     profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
 
@@ -204,7 +202,7 @@ export function SshDrawer({
         if (res) {
           setLastResult(res);
           if (isSshResultCancelled(res)) {
-            setCancelledNotice(t4("ssh.cancelledRemoteNotice"));
+            setCancelledNotice(t("ssh.cancelledRemoteNotice"));
           }
         }
       } finally {
@@ -219,7 +217,7 @@ export function SshDrawer({
     activeRunTokenRef.current += 1;
     runLockRef.current = false;
     setBusy(false);
-    setCancelledNotice(t4("ssh.cancelledRemoteNotice"));
+    setCancelledNotice(t("ssh.cancelledRemoteNotice"));
     if (onCancelActiveRun) {
       void onCancelActiveRun();
     }
@@ -240,10 +238,7 @@ export function SshDrawer({
     : null;
   const resolveStateLabel = (
     meta: ReturnType<typeof getSshStatePresentation>,
-  ) =>
-    meta.useStage4Key
-      ? t4(meta.labelKey as Stage4Key)
-      : t(meta.labelKey as TranslationKey);
+  ) => t(meta.labelKey);
 
   return (
     <Drawer
@@ -314,7 +309,7 @@ export function SshDrawer({
                   <RefreshCw
                     className={cn("h-3 w-3", loadingAliases && "animate-spin")}
                   />
-                  {t4("ssh.aliasRefresh")}
+                  {t("ssh.aliasRefresh")}
                 </Button>
               )}
             </div>
@@ -322,7 +317,7 @@ export function SshDrawer({
             {/* ~/.ssh/config Alias Picker (6.8) */}
             <div className="space-y-1">
               <label className="text-[11px] text-ink-secondary">
-                {t4("ssh.aliasSelectLabel")}
+                {t("ssh.aliasSelectLabel")}
               </label>
               {configAliases.length > 0 ? (
                 <select
@@ -342,7 +337,7 @@ export function SshDrawer({
                   }}
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
                 >
-                  <option value="">{t4("ssh.aliasSelectPlaceholder")}</option>
+                  <option value="">{t("ssh.aliasSelectPlaceholder")}</option>
                   {configAliases.map((entry) => (
                     <option key={entry.alias} value={entry.alias}>
                       {formatSshAliasOption(entry)}
@@ -351,7 +346,7 @@ export function SshDrawer({
                 </select>
               ) : (
                 <div className="rounded-lg bg-canvas border border-hairline px-2.5 py-2 text-[11px] text-ink-muted leading-relaxed">
-                  {t4("ssh.aliasEmptyHint")}
+                  {t("ssh.aliasEmptyHint")}
                 </div>
               )}
             </div>
@@ -364,7 +359,7 @@ export function SshDrawer({
                 <input
                   value={draft.alias}
                   onChange={(e) => setDraft({ ...draft, alias: e.target.value })}
-                  placeholder={t4("ssh.aliasCustomOption")}
+                  placeholder={t("ssh.aliasCustomOption")}
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
@@ -381,7 +376,7 @@ export function SshDrawer({
               </div>
             </div>
             <p className="text-[11px] leading-relaxed text-ink-muted">
-              {t4("ssh.aliasConfigNote")}
+              {t("ssh.aliasConfigNote")}
             </p>
             <div className="flex items-center justify-between pt-1">
               <span className="text-[12px] text-ink-secondary">
@@ -559,7 +554,7 @@ export function SshDrawer({
 
               {selectedStateMeta?.isDirectAvailable && (
                 <p className="text-[11px] text-ink-muted leading-snug">
-                  {t4("ssh.directAvailableHint")}
+                  {t("ssh.directAvailableHint")}
                 </p>
               )}
             </div>
@@ -604,7 +599,7 @@ export function SshDrawer({
                     onClick={handleStopWaiting}
                   >
                     <Square className="h-3 w-3 fill-current" />
-                    {t4("ssh.stopWaiting")}
+                    {t("ssh.stopWaiting")}
                   </Button>
                 ) : (
                   <Button

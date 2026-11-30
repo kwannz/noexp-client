@@ -516,6 +516,58 @@ export const en = {
   "sidebar.restored": "Conversation restored",
   "models.registerCustomTitle": "Register custom API model ID:",
   "models.registerCustomHint": "Click to review provider & save in your custom model list",
+  "budget.unavailable": "Budget unavailable",
+  "budget.unavailableHint":
+    "Send a message or load a conversation to measure actual context usage.",
+  "budget.windowUnknown": "Window size unavailable",
+  "budget.windowEstimated": "Estimated window",
+  "budget.calibration": "Calibration ×{factor}",
+  "budget.compactionTitle": "Automatic Compaction",
+  "budget.compactionSavedTotal": "Saved by compaction",
+  "budget.compactionLevel.tool_output_trim": "Level 2 · Cleared Tool Outputs",
+  "budget.compactionLevel.segment_summary": "Level 3 · Model Summary",
+  "budget.compactionLevel.deep_summary": "Level 3 · Deep Summary",
+  "budget.compactionSegments": "Compacted Segments ({count})",
+  "budget.compactionEmpty":
+    "No compacted segments yet. Older turns remain intact and can be restored anytime after compaction.",
+  "budget.compactionMessages": "{count} messages",
+  "budget.compactionRestore": "Restore to context",
+  "budget.compactionRestoring": "Restoring…",
+  "budget.compactionRestored": "Restored",
+  "budget.compactionRestoredToast": "Compacted segment restored to context",
+  "budget.compactedToast": "Earlier turns summarized by model",
+  "budget.manualExclusionsHint":
+    "Manual exclusions below are separate from automatic compaction.",
+  "ask.kind.guard_action": "Safety Rule",
+  "ask.kind.site_access": "Site Access",
+  "ask.kind.enable_capability": "Enable Capability",
+  "ask.kind.trust_host": "Trust SSH Host",
+  "ask.layer.fixed": "Fixed Rule",
+  "ask.layer.default": "Default Rule",
+  "ask.layer.custom": "User Rule",
+  "ask.whyLabel": "Why confirmation is required",
+  "ask.ruleLabel": "Matched rule",
+  "ask.matchedContentLabel": "Matched content",
+  "ask.fingerprintLabel": "SSH host fingerprint",
+  "ask.mergedItemsTitle": "Combined items in this run ({count})",
+  "ask.approveOnce": "Approve once",
+  "ask.approveForRun": "Allow for this run",
+  "ask.trustHostApprove": "Trust host & continue",
+  "ssh.aliasSelectLabel": "SSH Config Alias (~/.ssh/config)",
+  "ssh.aliasSelectPlaceholder": "Select an alias from ~/.ssh/config…",
+  "ssh.aliasCustomOption": "Or enter alias manually…",
+  "ssh.aliasRefresh": "Refresh aliases",
+  "ssh.aliasEmptyHint":
+    "No aliases found in ~/.ssh/config. Add a Host block there so noexp can connect using OpenSSH.",
+  "ssh.aliasConfigNote":
+    "Host address, user, and keys are read strictly from ~/.ssh/config. If a key requires a passphrase or 2FA, pre-connect once in your terminal.",
+  "ssh.status.directAvailable": "Available",
+  "ssh.directAvailableHint":
+    "Direct per-command connection on this platform (no persistent background socket needed).",
+  "ssh.stopWaiting": "Stop waiting",
+  "ssh.cancelledTitle": "Stopped waiting",
+  "ssh.cancelledRemoteNotice":
+    "Stopped waiting — the remote command may still be running.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -4,12 +4,10 @@ import type {
   SshHostState,
 } from "@/core/bindings";
 import type { TranslationKey } from "@/core/i18n";
-import type { Stage4Key } from "@/core/i18n/stage4Keys";
 
 export interface SshStatePresentation {
   tone: "emerald" | "cool" | "neutral";
-  useStage4Key: boolean;
-  labelKey: TranslationKey | Stage4Key;
+  labelKey: TranslationKey;
   showConnectButton: boolean;
   showDisconnectButton: boolean;
   isDirectAvailable: boolean;
@@ -43,7 +41,6 @@ export function getSshStatePresentation(
   if (state === "connected") {
     return {
       tone: "emerald",
-      useStage4Key: false,
       labelKey: "ssh.status.connected",
       showConnectButton: false,
       showDisconnectButton: true,
@@ -53,7 +50,6 @@ export function getSshStatePresentation(
   if (state === "direct_available") {
     return {
       tone: "cool",
-      useStage4Key: true,
       labelKey: "ssh.status.directAvailable",
       showConnectButton: false,
       showDisconnectButton: false,
@@ -62,7 +58,6 @@ export function getSshStatePresentation(
   }
   return {
     tone: "neutral",
-    useStage4Key: false,
     labelKey: "ssh.status.disconnected",
     showConnectButton: true,
     showDisconnectButton: false,

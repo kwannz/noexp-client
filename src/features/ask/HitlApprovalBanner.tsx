@@ -14,7 +14,6 @@ import type {
   RiskCategory,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { useStage4I18n } from "@/core/i18n/stage4Keys";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
 import { buildAskCardViewModel } from "@/features/ask/askModel";
@@ -50,7 +49,6 @@ export function HitlApprovalBanner({
   floating?: boolean;
 }) {
   const { t } = useI18n();
-  const { t4 } = useStage4I18n();
   if (approvals.length === 0) return null;
 
   const active = approvals[0];
@@ -79,7 +77,7 @@ export function HitlApprovalBanner({
   return (
     <div
       role="alertdialog"
-      aria-label={t4(vm.kindKey)}
+      aria-label={t(vm.kindKey)}
       className={cn(
         "border-t border-accent-rose/35 bg-danger-surface p-3.5 space-y-2.5 animate-surface-enter",
         floating &&
@@ -91,13 +89,13 @@ export function HitlApprovalBanner({
         <div className="flex items-center gap-2 min-w-0">
           {renderKindIcon()}
           <span className="text-[12.5px] font-semibold text-ink-primary truncate">
-            {t4(vm.kindKey)}
+            {t(vm.kindKey)}
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {vm.layerKey && vm.layerTone && (
             <Badge variant={vm.layerTone} className="text-[9.5px]">
-              {t4(vm.layerKey)}
+              {t(vm.layerKey)}
             </Badge>
           )}
           <Badge variant={badgeTone} className="font-mono text-[9.5px]">
@@ -117,7 +115,7 @@ export function HitlApprovalBanner({
           {vm.whyAsked && (
             <div>
               <span className="text-[10.5px] uppercase tracking-wider text-ink-muted block">
-                {t4("ask.whyLabel")}
+                {t("ask.whyLabel")}
               </span>
               <span className="text-ink-secondary leading-snug">
                 {vm.whyAsked}
@@ -126,7 +124,7 @@ export function HitlApprovalBanner({
           )}
           {vm.ruleId && (
             <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-ink-muted">
-              <span>{t4("ask.ruleLabel")}:</span>
+              <span>{t("ask.ruleLabel")}:</span>
               <code className="font-mono text-ink-primary bg-elevated px-1.5 py-0.5 rounded border border-hairline">
                 {vm.ruleId}
               </code>
@@ -151,8 +149,8 @@ export function HitlApprovalBanner({
             )}
             <span>
               {vm.isFingerprint
-                ? t4("ask.fingerprintLabel")
-                : t4("ask.matchedContentLabel")}
+                ? t("ask.fingerprintLabel")
+                : t("ask.matchedContentLabel")}
             </span>
           </div>
           <pre className="font-mono text-[11px] text-ink-primary whitespace-pre-wrap break-all max-h-[84px] overflow-y-auto">
@@ -178,7 +176,7 @@ export function HitlApprovalBanner({
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-ink-secondary">
             <Layers className="h-3 w-3 text-accent-warm shrink-0" />
             <span>
-              {t4("ask.mergedItemsTitle", { count: vm.mergedItems.length })}
+              {t("ask.mergedItemsTitle", { count: vm.mergedItems.length })}
             </span>
           </div>
           <ul className="space-y-0.5 max-h-[80px] overflow-y-auto font-mono text-[10.5px] text-ink-secondary">
@@ -223,7 +221,7 @@ export function HitlApprovalBanner({
                 })
               }
             >
-              {t4("ask.approveForRun")}
+              {t("ask.approveForRun")}
             </Button>
           )}
           <Button
@@ -235,8 +233,8 @@ export function HitlApprovalBanner({
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             {vm.isFingerprint
-              ? t4("ask.trustHostApprove")
-              : t4("ask.approveOnce")}
+              ? t("ask.trustHostApprove")
+              : t("ask.approveOnce")}
           </Button>
         </div>
       </div>

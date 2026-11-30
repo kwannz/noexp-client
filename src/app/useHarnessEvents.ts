@@ -11,6 +11,7 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { isUserApprovalDecline } from "@/core/errors";
+import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
@@ -73,6 +74,7 @@ export function useHarnessEvents({
   showToast,
   approvalDeclinedText,
 }: UseHarnessEventsParams) {
+  const { t } = useI18n();
   const attemptTrackerRef = useRef(createAttemptRollbackTracker());
 
   useEffect(() => {
@@ -113,6 +115,15 @@ export function useHarnessEvents({
             ev.phase === "cancelled" ||
             ev.phase === "failed"
           ) {
+            if (
+              ev.phase === "cancelled" &&
+              ev.detail &&
+              /remote command may still be running|远端命令可能仍在运行/i.test(
+                ev.detail,
+              )
+            ) {
+              showToast(t("ssh.cancelledRemoteNotice"), "info");
+            }
             if (ev.messageId) {
               attemptTracker.clear(ev.messageId);
             }

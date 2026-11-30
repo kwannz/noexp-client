@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
@@ -457,25 +458,38 @@ test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable hon
   );
 });
 
-test("[Stage4-i18n & Gates] stage4Keys has full trilingual parity and repo passes all 8 ENFORCED checks with 0 errors/0 warnings", async () => {
-  const { STAGE4_I18N, translateStage4 } = await loadTsModule(
-    "src/core/i18n/stage4Keys.ts",
-    "stage4Keys.mjs",
+test("[Stage4-i18n & Gates] Stage 4 keys are merged into en/zh-CN/zh-TW with full parity, stage4Keys.ts is removed, and all 8 ENFORCED checks pass", async () => {
+  assert.equal(
+    existsSync(path.join(rootDir, "src/core/i18n/stage4Keys.ts")),
+    false,
+    "Temporary stage4Keys.ts must be deleted after Beat 4C merge",
   );
 
-  const enKeys = Object.keys(STAGE4_I18N.en).sort();
-  assert.ok(enKeys.length >= 30, "stage4Keys must cover all Stage 4B UI copy");
-  assert.deepEqual(Object.keys(STAGE4_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(STAGE4_I18N["zh-TW"]).sort(), enKeys);
+  const { en } = await loadTsModule("src/core/i18n/en.ts", "i18n-en.mjs");
+  const { zhCN } = await loadTsModule("src/core/i18n/zh-CN.ts", "i18n-zhcn.mjs");
+  const { zhTW } = await loadTsModule("src/core/i18n/zh-TW.ts", "i18n-zhtw.mjs");
+
+  const enKeys = Object.keys(en).sort();
+  assert.deepEqual(Object.keys(zhCN).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTW).sort(), enKeys);
 
   assert.equal(
-    translateStage4("zh-CN", "ssh.cancelledRemoteNotice"),
+    zhCN["ssh.cancelledRemoteNotice"],
     "已停止等待，远端命令可能仍在运行。",
   );
   assert.equal(
-    translateStage4("en", "budget.compactionSegments", { count: 3 }),
-    "Compacted Segments (3)",
+    en["budget.compactionSegments"],
+    "Compacted Segments ({count})",
   );
+  assert.ok(en["budget.compactedToast"]);
+  assert.ok(zhCN["budget.compactedToast"]);
+  assert.ok(zhTW["budget.compactedToast"]);
+
+  const eventsSrc = await readFile(
+    path.join(rootDir, "src/app/useHarnessEvents.ts"),
+    "utf8",
+  );
+  assert.match(eventsSrc, /ssh\.cancelledRemoteNotice/);
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);
