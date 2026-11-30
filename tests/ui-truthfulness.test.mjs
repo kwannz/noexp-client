@@ -150,3 +150,64 @@ test("[T-04] browser panel removes user-facing Test HITL debug button and i18n k
     "i18n must remove browser.testHitl across all three locales",
   );
 });
+
+test("[T-05] browser panel removes hardcoded default URL and blocks running with empty URL", async () => {
+  const [splitSrc, tauriSrc] = await Promise.all([
+    readFile(path.join(rootDir, "src/components/SplitWorkspace.tsx"), "utf8"),
+    readFile(path.join(rootDir, "src/lib/tauri.ts"), "utf8"),
+  ]);
+
+  assert.doesNotMatch(
+    splitSrc,
+    /docs\.tauri\.app/,
+    "SplitWorkspace must not hardcode docs.tauri.app as default URL",
+  );
+  assert.doesNotMatch(
+    tauriSrc,
+    /docs\.tauri\.app/,
+    "tauri.ts web fallback must not seed docs.tauri.app as default Space URL",
+  );
+
+  const tauri = await loadTauriModule();
+  const spaces = await tauri.ipc.listBrowserSpaces();
+  for (const sp of spaces) {
+    assert.equal(
+      sp.url,
+      "",
+      "fresh browser space must not pre-populate a hardcoded external URL",
+    );
+  }
+
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve("src/components/SplitWorkspace.tsx"),
+        output: { format: "es", entryFileNames: "SplitWorkspace.mjs" },
+      },
+    },
+  });
+  const mod = await import(
+    `${path.join(outDir, "SplitWorkspace.mjs")}?t=${Date.now()}`
+  );
+  assert.equal(mod.normalizeBrowserUrlInput(undefined), "");
+  assert.equal(mod.normalizeBrowserUrlInput("about:blank"), "");
+  assert.equal(
+    mod.normalizeBrowserUrlInput("  https://example.org/docs  "),
+    "https://example.org/docs",
+  );
+  assert.equal(mod.buildManualBrowserActions("", ""), null);
+  assert.equal(mod.buildManualBrowserActions("   ", "#submit"), null);
+  assert.deepEqual(
+    mod.buildManualBrowserActions("https://example.org", ""),
+    [
+      { type: "navigate", url: "https://example.org" },
+      { type: "snapshot", max_chars: 2400 },
+    ],
+  );
+});

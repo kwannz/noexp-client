@@ -311,7 +311,7 @@ function createFreshWorkspaceData(): PersistedWebData {
       {
         spaceId: "space-1",
         conversationId: convId,
-        url: "https://docs.tauri.app/v2/",
+        url: "",
         title: "ego lite Space #1",
         status: "idle",
         lastSnapshotSummary:

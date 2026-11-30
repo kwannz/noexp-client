@@ -68,6 +68,26 @@ interface SandboxConsoleEntry {
 
 type ViewportPreset = "full" | "tablet" | "mobile";
 
+export function normalizeBrowserUrlInput(url?: string | null): string {
+  const trimmed = url?.trim() ?? "";
+  if (!trimmed || trimmed.toLowerCase() === "about:blank") return "";
+  return trimmed;
+}
+
+export function buildManualBrowserActions(
+  urlInput: string,
+  selectorInput: string,
+): BrowserAction[] | null {
+  const target = urlInput.trim();
+  if (!target) return null;
+  const selector = selectorInput.trim();
+  return [
+    { type: "navigate", url: target },
+    ...(selector ? [{ type: "click" as const, selector }] : []),
+    { type: "snapshot", max_chars: 2400 },
+  ];
+}
+
 // Reusable Approval Banner (rendered inside SplitWorkspace OR floating z-[70] above drawers)
 export function HitlApprovalBanner({
   approvals,
@@ -223,8 +243,8 @@ export function SplitWorkspace({
     [spaces, activeSpaceId],
   );
 
-  const [urlInput, setUrlInput] = useState(
-    activeSpace?.url ?? "https://docs.tauri.app/v2/",
+  const [urlInput, setUrlInput] = useState(() =>
+    normalizeBrowserUrlInput(activeSpace?.url),
   );
   const [selectorInput, setSelectorInput] = useState("");
   const [cleanupAfterRead, setCleanupAfterRead] = useState(true);
@@ -267,9 +287,7 @@ export function SplitWorkspace({
   }, [isDragging, isMaximized]);
 
   useEffect(() => {
-    if (activeSpace?.url) {
-      setUrlInput(activeSpace.url);
-    }
+    setUrlInput(normalizeBrowserUrlInput(activeSpace?.url));
   }, [activeSpace?.spaceId, activeSpace?.url]);
 
   // Reset to live preview + clear runtime console whenever artifact changes (including to null)
@@ -369,17 +387,11 @@ export function SplitWorkspace({
   }, [resolvedTheme]);
 
   const handleNavigateRun = async () => {
-    if (!activeSpace) return;
+    if (!activeSpace || runningBrowser) return;
+    const actions = buildManualBrowserActions(urlInput, selectorInput);
+    if (!actions) return;
     setRunningBrowser(true);
     try {
-      const target = urlInput.trim() || "https://docs.tauri.app/v2/";
-      const actions: BrowserAction[] = [
-        { type: "navigate", url: target },
-        ...(selectorInput.trim()
-          ? [{ type: "click" as const, selector: selectorInput.trim() }]
-          : []),
-        { type: "snapshot", max_chars: 2400 },
-      ];
       await onRunBrowserActions(activeSpace.spaceId, actions, cleanupAfterRead);
     } finally {
       setRunningBrowser(false);
@@ -621,7 +633,7 @@ export function SplitWorkspace({
                 variant="accent"
                 size="sm"
                 className="h-8 shrink-0"
-                disabled={!activeSpace || runningBrowser}
+                disabled={!activeSpace || runningBrowser || !urlInput.trim()}
                 onClick={() => void handleNavigateRun()}
               >
                 {runningBrowser ? (
