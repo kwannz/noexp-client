@@ -1,3 +1,6 @@
+#[path = "browser_review.rs"]
+pub mod review;
+
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
@@ -6,14 +9,11 @@ use uuid::Uuid;
 
 use crate::context::offload_large_output;
 use kernel::{
-    AppError, AppResult, BrowserAction, BrowserDriver, BrowserSpaceStatus, EventSink,
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, OffloadedRef, Store, ToolCallRequest,
-    DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppError, AppResult, BrowserAction, BrowserDriver, EventSink, HarnessEvent, HarnessPhase,
+    HarnessPhasePayload, OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
-use crate::guard::guardrails::{
-    assess_browser_actions, assess_ssh_command, ApprovalGate, AskOutcome,
-};
+use crate::guard::guardrails::{assess_ssh_command, ApprovalGate, AskOutcome};
 use crate::tools::SshManager;
 
 pub(crate) struct ToolExecContext<'a> {
@@ -117,126 +117,40 @@ impl<'a> ToolExecContext<'a> {
             }
         };
 
-        tracing::info!(
-            module = "TOL",
-            run_id = %self.run_id,
-            space_id = %space_id,
-            actions = ?crate::guard::summarize_actions_for_log(&args.actions),
-            "Executing browser compound actions"
-        );
+        let outcome = review::run_guarded_browser_actions(
+            self.store,
+            self.browser,
+            self.approvals,
+            self.run_id,
+            self.conversation_id,
+            self.message_id,
+            &space_id,
+            current_url.as_deref(),
+            &args.actions,
+            args.task_done_cleanup,
+            false,
+            self.cancel_rx,
+            sink,
+        )
+        .await?;
 
-        if let Some(finding) = assess_browser_actions(&args.actions, current_url.as_deref(), None) {
-            if finding.denied_by_policy {
-                return Err(AppError::ApprovalRejected(finding.summary));
+        match outcome {
+            review::BrowserGuardOutcome::Cancelled(reason) => Ok(ToolExecOutcome::Cancelled(reason)),
+            review::BrowserGuardOutcome::HandedOff(info) => {
+                Ok(ToolExecOutcome::Output(review::format_handoff_tool_payload(&info)?))
             }
-            if let Err(err) = self
-                .browser
-                .set_space_status(&space_id, BrowserSpaceStatus::AwaitingApproval)
-                .await
-            {
-                tracing::warn!(
-                    code = "BRW-011",
-                    space_id = %space_id,
-                    error = %err,
-                    "Failed to update browser space to AwaitingApproval"
-                );
+            review::BrowserGuardOutcome::Completed(exec_res) => {
+                let payload = json!({
+                    "spaceId": exec_res.space_id,
+                    "url": exec_res.url,
+                    "title": exec_res.title,
+                    "cleanedUp": exec_res.cleaned_up,
+                    "stepLogs": exec_res.step_logs,
+                    "semanticSnapshot": exec_res.semantic_snapshot,
+                });
+                Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
             }
-            self.emit_space_state(&space_id, sink).await;
-
-            self.emit_phase(
-                sink,
-                HarnessPhase::AwaitingApproval,
-                Some(finding.summary.clone()),
-            );
-
-            let approval_req =
-                finding.into_approval_request(self.conversation_id.to_string(), Some(space_id.clone()));
-            let decision_outcome = self
-                .approvals
-                .ask_and_wait(Some(self.run_id), approval_req, Some(self.cancel_rx), sink)
-                .await;
-
-            match decision_outcome {
-                AskOutcome::Cancelled => {
-                    if let Err(err) = self
-                        .browser
-                        .set_space_status(&space_id, BrowserSpaceStatus::Idle)
-                        .await
-                    {
-                        tracing::warn!(
-                            code = "BRW-011",
-                            space_id = %space_id,
-                            error = %err,
-                            "Failed to reset browser space to Idle after cancellation"
-                        );
-                    }
-                    self.emit_space_state(&space_id, sink).await;
-                    return Ok(ToolExecOutcome::Cancelled(None));
-                }
-                AskOutcome::Approved { .. } => {}
-                AskOutcome::Denied { error, .. } => {
-                    if let Err(status_err) = self
-                        .browser
-                        .set_space_status(&space_id, BrowserSpaceStatus::Idle)
-                        .await
-                    {
-                        tracing::warn!(
-                            code = "BRW-011",
-                            space_id = %space_id,
-                            error = %status_err,
-                            "Failed to reset browser space to Idle after approval rejection"
-                        );
-                    }
-                    self.emit_space_state(&space_id, sink).await;
-                    return Err(error);
-                }
-            }
-
-            self.emit_phase(
-                sink,
-                HarnessPhase::ExecutingTool,
-                Some("Approval granted; executing ego_browser_run".to_string()),
-            );
         }
-
-        let exec_res = {
-            let mut cancel_watch = self.cancel_rx.clone();
-            tokio::select! {
-                biased;
-                _ = wait_until_cancelled(&mut cancel_watch) => {
-                    if let Err(err) = self
-                        .browser
-                        .set_space_status(&space_id, BrowserSpaceStatus::Idle)
-                        .await
-                    {
-                        tracing::warn!(
-                            code = "BRW-011",
-                            space_id = %space_id,
-                            error = %err,
-                            "Failed to reset browser space to Idle after tool cancellation"
-                        );
-                    }
-                    self.emit_space_state(&space_id, sink).await;
-                    return Ok(ToolExecOutcome::Cancelled(None));
-                }
-                res = self
-                    .browser
-                    .execute_compound_actions(&space_id, &args.actions, args.task_done_cleanup) => {
-                    res?
-                }
-            }
-        };
-        self.emit_space_state(&space_id, sink).await;
-
-        let payload = json!({
-            "spaceId": exec_res.space_id,
-            "url": exec_res.url,
-            "title": exec_res.title,
-            "cleanedUp": exec_res.cleaned_up,
-            "stepLogs": exec_res.step_logs,
-            "semanticSnapshot": exec_res.semantic_snapshot,
-        });
-        Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
     }
 
     async fn run_ssh_tool(
@@ -369,27 +283,11 @@ impl<'a> ToolExecContext<'a> {
             .save_offloaded_ref_for_conversation(Some(self.conversation_id), &entry)?;
         Ok(inline_text)
     }
-
-    async fn emit_space_state(&self, space_id: &str, sink: &dyn EventSink) {
-        if let Ok(spaces) = self.browser.list_spaces().await {
-            if let Some(space) = spaces.into_iter().find(|s| s.space_id == space_id) {
-                sink.emit(HarnessEvent::BrowserSpaceUpdated(space));
-            }
-        }
-    }
 }
 
 pub(crate) enum ToolExecOutcome {
     Output(String),
     Cancelled(Option<String>),
-}
-
-async fn wait_until_cancelled(cancel_rx: &mut watch::Receiver<bool>) {
-    while !*cancel_rx.borrow() {
-        if cancel_rx.changed().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    }
 }
 
 #[cfg(test)]
