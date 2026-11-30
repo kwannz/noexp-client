@@ -1,10 +1,17 @@
 pub mod catalog;
+pub mod embeddings;
 pub mod enhancer;
 pub mod protocol;
+pub mod qdrant;
 pub mod sse;
 pub mod think_tags;
 
 pub use catalog::{default_models, find_model, sync_gateway_models, synthesize_model_spec};
+pub use embeddings::{resolve_embeddings_url, HttpEmbedder};
+pub use qdrant::{
+    qdrant_collection_name, PalaceEndpointResolver, PalaceIdLister, QdrantMemoryStore,
+    QdrantPalaceEndpoint,
+};
 pub use protocol::{
     extract_json_error_message, is_claude_provider, is_stream_options_rejection,
     normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,
