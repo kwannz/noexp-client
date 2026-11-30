@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
 
-use kernel::{AppError, AppResult};
+use kernel::{estimate_message_tokens, AppError, AppResult};
 use kernel::{Attachment, MessageNode, MessageRole, TokenUsage};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -29,13 +29,18 @@ impl SqliteStore {
             None => None,
         };
         let duration_i64 = node.reasoning_duration_ms.map(|d| d as i64);
+        let computed_token_count = if node.token_count > 0 {
+            node.token_count
+        } else {
+            estimate_message_tokens(node)
+        };
 
         tx.execute(
             "INSERT INTO message_nodes (
                 id, conversation_id, parent_id, children_ids_json, active_child_id,
                 role, model, content, reasoning, reasoning_duration_ms, muted_from_context,
-                attachments_json, token_usage_json, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                token_count, attachments_json, token_usage_json, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 node.id,
                 node.conversation_id,
@@ -48,6 +53,7 @@ impl SqliteStore {
                 node.reasoning,
                 duration_i64,
                 if node.muted_from_context { 1_i64 } else { 0_i64 },
+                i64::from(computed_token_count),
                 attachments_json,
                 token_usage_json,
                 node.created_at,
@@ -105,7 +111,9 @@ impl SqliteStore {
         }
 
         tx.commit().db()?;
-        Ok(node.clone())
+        let mut persisted = node.clone();
+        persisted.token_count = computed_token_count;
+        Ok(persisted)
     }
 
     pub fn update_message_content_and_usage(
@@ -124,21 +132,46 @@ impl SqliteStore {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
 
-        let conv_id: Option<String> = tx
+        let existing: Option<(String, String)> = tx
             .query_row(
-                "SELECT conversation_id FROM message_nodes WHERE id = ?1",
+                "SELECT conversation_id, attachments_json FROM message_nodes WHERE id = ?1",
                 params![message_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional().db()?;
-        let conv_id = conv_id
+        let (conv_id, attachments_json) = existing
             .ok_or_else(|| AppError::NotFound(format!("Message not found: {message_id}")))?;
+        let attachments: Vec<Attachment> = serde_json::from_str(&attachments_json)?;
+        let temp_node = MessageNode {
+            id: message_id.to_string(),
+            conversation_id: conv_id.clone(),
+            parent_id: None,
+            children_ids: Vec::new(),
+            active_child_id: None,
+            role: MessageRole::Assistant,
+            model: None,
+            content: content.to_string(),
+            reasoning: None,
+            reasoning_duration_ms: None,
+            muted_from_context: false,
+            token_count: 0,
+            attachments,
+            token_usage: None,
+            created_at: String::new(),
+        };
+        let computed_token_count = estimate_message_tokens(&temp_node);
 
         tx.execute(
             "UPDATE message_nodes
-             SET content = ?1, reasoning = ?2, token_usage_json = ?3
-             WHERE id = ?4",
-            params![content, reasoning, token_usage_json, message_id],
+             SET content = ?1, reasoning = ?2, token_usage_json = ?3, token_count = ?4
+             WHERE id = ?5",
+            params![
+                content,
+                reasoning,
+                token_usage_json,
+                i64::from(computed_token_count),
+                message_id
+            ],
         ).db()?;
         tx.execute(
             "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
@@ -176,7 +209,7 @@ impl SqliteStore {
             .query_row(
                 "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                         role, model, content, reasoning, reasoning_duration_ms,
-                        muted_from_context, attachments_json, token_usage_json, created_at
+                        muted_from_context, token_count, attachments_json, token_usage_json, created_at
                  FROM message_nodes WHERE id = ?1",
                 params![message_id],
                 row_to_raw_message,
@@ -192,7 +225,7 @@ impl SqliteStore {
         let mut stmt = conn.prepare(
             "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                     role, model, content, reasoning, reasoning_duration_ms,
-                    muted_from_context, attachments_json, token_usage_json, created_at
+                    muted_from_context, token_count, attachments_json, token_usage_json, created_at
              FROM message_nodes
              WHERE conversation_id = ?1
              ORDER BY created_at ASC, rowid ASC",
@@ -302,6 +335,7 @@ struct RawMessageRow {
     reasoning: Option<String>,
     reasoning_duration_ms: Option<i64>,
     muted_from_context: i64,
+    token_count: i64,
     attachments_json: String,
     token_usage_json: Option<String>,
     created_at: String,
@@ -320,9 +354,10 @@ fn row_to_raw_message(row: &Row<'_>) -> rusqlite::Result<RawMessageRow> {
         reasoning: row.get(8)?,
         reasoning_duration_ms: row.get(9)?,
         muted_from_context: row.get(10)?,
-        attachments_json: row.get(11)?,
-        token_usage_json: row.get(12)?,
-        created_at: row.get(13)?,
+        token_count: row.get(11)?,
+        attachments_json: row.get(12)?,
+        token_usage_json: row.get(13)?,
+        created_at: row.get(14)?,
     })
 }
 
@@ -334,7 +369,7 @@ fn raw_message_to_node(raw: RawMessageRow) -> AppResult<MessageNode> {
         _ => None,
     };
 
-    Ok(MessageNode {
+    let mut node = MessageNode {
         id: raw.id,
         conversation_id: raw.conversation_id,
         parent_id: raw.parent_id,
@@ -346,8 +381,13 @@ fn raw_message_to_node(raw: RawMessageRow) -> AppResult<MessageNode> {
         reasoning: raw.reasoning,
         reasoning_duration_ms: raw.reasoning_duration_ms.map(|v| v.max(0) as u64),
         muted_from_context: raw.muted_from_context != 0,
+        token_count: raw.token_count.max(0) as u32,
         attachments,
         token_usage,
         created_at: raw.created_at,
-    })
+    };
+    if node.token_count == 0 {
+        node.token_count = estimate_message_tokens(&node);
+    }
+    Ok(node)
 }

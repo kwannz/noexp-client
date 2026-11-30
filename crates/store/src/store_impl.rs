@@ -1,7 +1,7 @@
 use kernel::{
-    AppResult, Attachment, Conversation, ConversationTreeView, GlobalConfig, MessageNode,
-    MessageRole, OffloadedRef, RunTraceEvent, ScenarioPreset, SshProfile, SshStatus, Store,
-    TokenBudget, TokenUsage,
+    AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView, GlobalConfig,
+    MessageNode, MessageRole, ModelCalibration, OffloadedRef, RunTraceEvent, ScenarioPreset,
+    SshHostConfig, Store, TokenBudget, TokenUsage,
 };
 
 use crate::sqlite::SqliteStore;
@@ -233,30 +233,48 @@ impl Store for SqliteStore {
         SqliteStore::count_offloaded_refs(self)
     }
 
-    fn list_ssh_profiles(&self) -> AppResult<Vec<SshProfile>> {
+    fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>> {
         SqliteStore::list_ssh_profiles(self)
     }
 
-    fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshProfile> {
+    fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig> {
         SqliteStore::get_ssh_profile(self, profile_id)
     }
 
-    fn save_ssh_profile(&self, profile: &SshProfile) -> AppResult<SshProfile> {
+    fn save_ssh_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostConfig> {
         SqliteStore::save_ssh_profile(self, profile)
-    }
-
-    fn update_ssh_profile_status(
-        &self,
-        profile_id: &str,
-        status: SshStatus,
-        read_only_mode: Option<bool>,
-        last_error: Option<&str>,
-    ) -> AppResult<SshProfile> {
-        SqliteStore::update_ssh_profile_status(self, profile_id, status, read_only_mode, last_error)
     }
 
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
         SqliteStore::delete_ssh_profile(self, profile_id)
+    }
+
+    fn list_compaction_segments(&self, conversation_id: &str) -> AppResult<Vec<CompactionSegment>> {
+        SqliteStore::list_compaction_segments(self, conversation_id)
+    }
+
+    fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment> {
+        SqliteStore::save_compaction_segment(self, segment)
+    }
+
+    fn set_compaction_segment_restored(
+        &self,
+        conversation_id: &str,
+        segment_id: &str,
+        restored: bool,
+    ) -> AppResult<CompactionSegment> {
+        SqliteStore::set_compaction_segment_restored(self, conversation_id, segment_id, restored)
+    }
+
+    fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>> {
+        SqliteStore::get_model_calibration(self, model_id)
+    }
+
+    fn upsert_model_calibration(
+        &self,
+        calibration: &ModelCalibration,
+    ) -> AppResult<ModelCalibration> {
+        SqliteStore::upsert_model_calibration(self, calibration)
     }
 
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {

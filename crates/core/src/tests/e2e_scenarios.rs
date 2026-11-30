@@ -23,8 +23,8 @@ use crate::guard::ApprovalGate;
 use kernel::{EventSink, HarnessEvent};
 use crate::run::HarnessRunner;
 use kernel::{
-    GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest, SshProfile,
-    SshStatus,
+    GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
+    SshHostConfig,
 };
 use drivers::MockSshExecutor;
 use kernel::{SshDriver, SshRawOutput, Store};
@@ -522,16 +522,11 @@ async fn scenario_approval_approved_and_rejected_flows() {
         let (store, approvals, mock_ssh, ssh, runner) =
             setup_harness(gw.base_url.clone(), 0);
         store
-            .save_ssh_profile(&SshProfile {
+            .save_ssh_profile(&SshHostConfig {
                 id: "e2e-host".to_string(),
+                alias: "e2e-host".to_string(),
                 label: "E2E Host".to_string(),
-                host: "10.0.0.5".to_string(),
-                port: 22,
-                username: "ops".to_string(),
-                identity_file: None,
                 read_only_mode: true,
-                status: SshStatus::Disconnected,
-                last_error: None,
                 updated_at: String::new(),
             })
             .expect("save ssh profile");
@@ -688,16 +683,11 @@ async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
     let (store, approvals, mock_ssh, ssh, runner) =
         setup_harness(gw.base_url.clone(), 0);
     store
-        .save_ssh_profile(&SshProfile {
+        .save_ssh_profile(&SshHostConfig {
             id: "diag-host".to_string(),
+            alias: "diag-host".to_string(),
             label: "Diag Host".to_string(),
-            host: "10.0.0.9".to_string(),
-            port: 22,
-            username: "diag".to_string(),
-            identity_file: None,
             read_only_mode: true,
-            status: SshStatus::Disconnected,
-            last_error: None,
             updated_at: String::new(),
         })
         .expect("save diag profile");

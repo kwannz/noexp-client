@@ -7,7 +7,7 @@ pub mod tools;
 #[cfg(test)]
 mod tests;
 
-pub use context::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
+pub use context::{mmr_select, offload_large_output, rrf_fuse, DEFAULT_RRF_K};
 pub use guard::{
     assess_browser_actions, assess_ssh_command, format_action_log_safe, summarize_actions_for_log,
     ApprovalGate,

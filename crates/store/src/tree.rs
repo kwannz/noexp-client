@@ -75,6 +75,7 @@ impl TreeEngine {
             reasoning,
             reasoning_duration_ms: None,
             muted_from_context: false,
+            token_count: 0,
             attachments,
             token_usage,
             created_at: Utc::now().to_rfc3339(),
@@ -162,6 +163,7 @@ impl TreeEngine {
                 reasoning: original.reasoning,
                 reasoning_duration_ms: original.reasoning_duration_ms,
                 muted_from_context: original.muted_from_context,
+                token_count: original.token_count,
                 attachments: original.attachments,
                 token_usage: original.token_usage,
                 created_at: original.created_at,
@@ -256,9 +258,20 @@ impl TreeEngine {
             None => None,
         };
         let context_window = known_model_context_window(&conversation.active_model);
-        let offloaded_refs_count = self.store.count_offloaded_refs().unwrap_or(0);
+        let offloaded_refs_count = self.store.count_offloaded_refs()?;
+        let segments = self.store.list_compaction_segments(&conversation.id)?;
+        let active_segments: Vec<_> = segments.into_iter().filter(|s| !s.restored).collect();
+        let compacted_saved_tokens: u32 = active_segments
+            .iter()
+            .fold(0_u32, |acc, seg| acc.saturating_add(seg.saved_tokens));
+        let active_compactions_count = active_segments.len() as u32;
+        let calibration_factor = self
+            .store
+            .get_model_calibration(&conversation.active_model)?
+            .map(|c| c.factor)
+            .unwrap_or(1.0);
 
-        Ok(calculate_token_budget_with_extras(
+        let mut budget = calculate_token_budget_with_extras(
             DEFAULT_SYSTEM_PROTOCOL,
             &config.global_user_rules,
             preset_prompt.as_deref(),
@@ -267,7 +280,11 @@ impl TreeEngine {
             context_window,
             0,
             offloaded_refs_count,
-        ))
+        );
+        budget.compacted_saved_tokens = compacted_saved_tokens;
+        budget.active_compactions_count = active_compactions_count;
+        budget.calibration_factor = calibration_factor;
+        Ok(budget)
     }
 }
 

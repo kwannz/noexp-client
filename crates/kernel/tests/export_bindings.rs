@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kernel::{
-    AppErrorPayload, ApprovalRequest, Attachment, BrowserAction, BrowserExecRequest,
-    BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry, Command,
-    Conversation, ConversationTreeView, EnhancePromptResponse, ErrorClass, GlobalConfig,
+    AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment, BrowserAction,
+    BrowserExecRequest, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry,
+    Command, CompactionLevel, CompactionSegment, Conversation, ConversationTreeView,
+    EnhancePromptResponse, ErrorClass, GlobalConfig, HarnessAttemptResetPayload,
     HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhase,
-    HarnessPhasePayload, HitlApprovalResolvedPayload, MessageNode, MessageRole, ModelSpec,
-    OffloadedRef, RagDoc, RetryMessageRequest, RiskCategory, RunStartedResponse, RunTraceEvent,
-    ScenarioPreset, SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, SshStatus,
-    TokenBudget, TokenUsage,
+    HarnessPhasePayload, HitlApprovalResolvedPayload, MessageNode, MessageRole, ModelCalibration,
+    ModelSpec, OffloadedRef, RagDoc, RetryMessageRequest, RiskCategory, RuleLayer,
+    RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest, SshConfigAlias,
+    SshExecRequest, SshExecResult, SshHostConfig, SshHostState, SshHostSummary, TokenBudget,
+    TokenUsage,
 };
 use ts_rs::TS;
 
@@ -25,9 +27,15 @@ fn export_all_to_dir(dir: &Path) {
     ScenarioPreset::export_all_to(dir).expect("export ScenarioPreset");
     GlobalConfig::export_all_to(dir).expect("export GlobalConfig");
     TokenBudget::export_all_to(dir).expect("export TokenBudget");
+    CompactionLevel::export_all_to(dir).expect("export CompactionLevel");
+    CompactionSegment::export_all_to(dir).expect("export CompactionSegment");
+    ModelCalibration::export_all_to(dir).expect("export ModelCalibration");
     ConversationTreeView::export_all_to(dir).expect("export ConversationTreeView");
     HarnessPhase::export_all_to(dir).expect("export HarnessPhase");
     RiskCategory::export_all_to(dir).expect("export RiskCategory");
+    AskKind::export_all_to(dir).expect("export AskKind");
+    RuleLayer::export_all_to(dir).expect("export RuleLayer");
+    ApprovalDecision::export_all_to(dir).expect("export ApprovalDecision");
     ApprovalRequest::export_all_to(dir).expect("export ApprovalRequest");
     BrowserAction::export_all_to(dir).expect("export BrowserAction");
     BrowserSpaceStatus::export_all_to(dir).expect("export BrowserSpaceStatus");
@@ -40,13 +48,16 @@ fn export_all_to_dir(dir: &Path) {
     EnhancePromptResponse::export_all_to(dir).expect("export EnhancePromptResponse");
     RagDoc::export_all_to(dir).expect("export RagDoc");
     OffloadedRef::export_all_to(dir).expect("export OffloadedRef");
-    SshStatus::export_all_to(dir).expect("export SshStatus");
-    SshProfile::export_all_to(dir).expect("export SshProfile");
+    SshHostState::export_all_to(dir).expect("export SshHostState");
+    SshHostConfig::export_all_to(dir).expect("export SshHostConfig");
+    SshHostSummary::export_all_to(dir).expect("export SshHostSummary");
+    SshConfigAlias::export_all_to(dir).expect("export SshConfigAlias");
     SshExecRequest::export_all_to(dir).expect("export SshExecRequest");
     SshExecResult::export_all_to(dir).expect("export SshExecResult");
 
     HarnessPhasePayload::export_all_to(dir).expect("export HarnessPhasePayload");
     HarnessDeltaPayload::export_all_to(dir).expect("export HarnessDeltaPayload");
+    HarnessAttemptResetPayload::export_all_to(dir).expect("export HarnessAttemptResetPayload");
     HarnessDonePayload::export_all_to(dir).expect("export HarnessDonePayload");
     HarnessErrorPayload::export_all_to(dir).expect("export HarnessErrorPayload");
     HitlApprovalResolvedPayload::export_all_to(dir).expect("export HitlApprovalResolvedPayload");

@@ -6,8 +6,9 @@ use serde_json::json;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::context::offload_large_output;
 use kernel::{
-    offload_large_output, AppError, AppResult, BrowserAction, BrowserDriver, BrowserSpaceStatus,
+    AppError, AppResult, BrowserAction, BrowserDriver, BrowserSpaceStatus,
     EventSink, HarnessEvent, HarnessPhase, HarnessPhasePayload, HitlApprovalResolvedPayload,
     OffloadedRef, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
@@ -246,9 +247,9 @@ impl<'a> ToolExecContext<'a> {
         let args: SshToolArgs = serde_json::from_str(&tc.arguments)
             .map_err(|e| AppError::InvalidInput(format!("Invalid ssh_exec arguments: {e}")))?;
 
-        let profile = self.ssh.get_profile(&args.profile_id)?;
+        let profile = self.ssh.get_profile(&args.profile_id).await?;
         if let Some(finding) =
-            assess_ssh_command(&profile.host, &args.command, profile.read_only_mode)
+            assess_ssh_command(&profile.alias, &args.command, profile.read_only_mode)
         {
             self.emit_phase(
                 sink,
@@ -294,7 +295,7 @@ impl<'a> ToolExecContext<'a> {
             self.emit_phase(
                 sink,
                 HarnessPhase::ExecutingTool,
-                Some(format!("Approval granted; executing ssh_exec on {}", profile.host)),
+                Some(format!("Approval granted; executing ssh_exec on {}", profile.alias)),
             );
         }
 
@@ -305,6 +306,7 @@ impl<'a> ToolExecContext<'a> {
                 &profile.id,
                 &args.command,
                 DEFAULT_OFFLOAD_INLINE_CHARS,
+                Some(self.cancel_rx.clone()),
             )
             .await?;
 

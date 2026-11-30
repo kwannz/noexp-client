@@ -10,8 +10,9 @@ use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, Stream
 use crate::trace::RunTraceEvent;
 use crate::types::{
     Attachment, BrowserAction, BrowserExecResult, BrowserSpaceState, BrowserSpaceStatus,
-    Conversation, ConversationTreeView, GlobalConfig, MessageNode, MessageRole, ModelSpec,
-    OffloadedRef, ScenarioPreset, SshProfile, SshStatus, TokenBudget, TokenUsage,
+    CompactionSegment, Conversation, ConversationTreeView, GlobalConfig, MessageNode, MessageRole,
+    ModelCalibration, ModelSpec, OffloadedRef, ScenarioPreset, SshConfigAlias, SshHostConfig,
+    SshHostState, TokenBudget, TokenUsage,
 };
 
 /// 1. Persistent storage & message tree port (`crates/store`).
@@ -85,17 +86,18 @@ pub trait Store: Send + Sync {
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef>;
     fn count_offloaded_refs(&self) -> AppResult<usize>;
 
-    fn list_ssh_profiles(&self) -> AppResult<Vec<SshProfile>>;
-    fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshProfile>;
-    fn save_ssh_profile(&self, profile: &SshProfile) -> AppResult<SshProfile>;
-    fn update_ssh_profile_status(
-        &self,
-        profile_id: &str,
-        status: SshStatus,
-        read_only_mode: Option<bool>,
-        last_error: Option<&str>,
-    ) -> AppResult<SshProfile>;
+    fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>>;
+    fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig>;
+    fn save_ssh_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostConfig>;
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool>;
+
+    fn list_compaction_segments(&self, _conversation_id: &str) -> AppResult<Vec<CompactionSegment>> { Ok(Vec::new()) }
+    fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment> { Ok(segment.clone()) }
+    fn set_compaction_segment_restored(&self, _conversation_id: &str, segment_id: &str, _restored: bool) -> AppResult<CompactionSegment> {
+        Err(AppError::NotFound(format!("Compaction segment not found: {segment_id}")))
+    }
+    fn get_model_calibration(&self, _model_id: &str) -> AppResult<Option<ModelCalibration>> { Ok(None) }
+    fn upsert_model_calibration(&self, calibration: &ModelCalibration) -> AppResult<ModelCalibration> { Ok(calibration.clone()) }
 
     fn append_run_trace(&self, _event: &RunTraceEvent) -> AppResult<()> { Ok(()) }
     fn list_run_trace(&self, _run_id: Option<&str>, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<RunTraceEvent>> {
@@ -159,11 +161,20 @@ pub trait BrowserDriver: Send + Sync {
     async fn health_check(&self) -> Result<String, AppError> { Ok("browser driver ready".to_string()) }
 }
 
-/// 6. OpenSSH command driver port (`crates/drivers`).
+/// 6. OpenSSH command driver port (`crates/drivers`, Section 6.8).
 #[async_trait]
 pub trait SshDriver: Send + Sync {
-    async fn test_connection(&self, profile: &SshProfile) -> AppResult<()>;
-    async fn run_command(&self, profile: &SshProfile, command: &str, timeout: Duration) -> AppResult<SshRawOutput>;
+    fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> { Ok(Vec::new()) }
+    async fn check_state(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
+    async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
+    async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()>;
+    async fn run_command(
+        &self,
+        host: &SshHostConfig,
+        command: &str,
+        timeout: Duration,
+        cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> AppResult<SshRawOutput>;
 }
 
 /// 7. MCP plugin host port (`crates/drivers`, activated in Stage 7).

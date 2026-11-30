@@ -11,7 +11,7 @@ use kernel::{
     run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
     BrowserDriver, EventSink, GatewayReportedUsage, HarnessDonePayload, HarnessEvent,
     HarnessPhase, MessageRole, ModelClient, ModelSpec, RetryMessageRequest, RunStartedResponse,
-    SendMessageRequest, SshStatus, Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
+    SendMessageRequest, SshHostState, Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::guard::ApprovalGate;
@@ -511,10 +511,13 @@ impl HarnessRunner {
             &prepared.model_id,
         );
         let browser_tool_enabled = is_browser_tool_enabled(preset.as_ref(), prepared.enable_browser);
-        let ssh_tool_enabled = match self.ssh.list_profiles() {
-            Ok(profiles) => profiles
-                .iter()
-                .any(|p| matches!(p.status, SshStatus::Connected | SshStatus::Readonly)),
+        let ssh_tool_enabled = match self.ssh.list_profiles().await {
+            Ok(profiles) => profiles.iter().any(|p| {
+                matches!(
+                    p.state,
+                    SshHostState::Connected | SshHostState::DirectAvailable
+                )
+            }),
             Err(err) => {
                 tracing::warn!(
                     code = "SSH-011",

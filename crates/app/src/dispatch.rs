@@ -7,11 +7,12 @@ use core::{
     assess_browser_actions, assess_ssh_command, enhance_prompt_via_gateway, ApprovalGate,
 };
 use kernel::{
-    AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult, BrowserSpaceState,
-    BrowserSpaceStatus, ClientLogEntry, Command, Conversation, ConversationTreeView,
-    EnhancePromptResponse, EventSink, GlobalConfig, HarnessEvent, HitlApprovalResolvedPayload,
-    ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse, RunTraceEvent,
-    ScenarioPreset, SendMessageRequest, SshExecRequest, SshExecResult, SshProfile, TokenBudget,
+    AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
+    BrowserSpaceState, BrowserSpaceStatus, ClientLogEntry, Command, CompactionSegment,
+    Conversation, ConversationTreeView, EnhancePromptResponse, EventSink, GlobalConfig,
+    HarnessEvent, HitlApprovalResolvedPayload, ModelSpec, OffloadedRef, RetryMessageRequest,
+    RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest, SshConfigAlias,
+    SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
     DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
@@ -149,6 +150,24 @@ impl AppContext {
 
     pub fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
         self.store.get_token_budget(conversation_id)
+    }
+
+    pub fn list_compaction_segments(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<CompactionSegment>> {
+        self.store.list_compaction_segments(conversation_id)
+    }
+
+    pub fn restore_compacted_segment(
+        &self,
+        conversation_id: &str,
+        segment_id: &str,
+    ) -> AppResult<ConversationTreeView> {
+        let _restored =
+            self.store
+                .set_compaction_segment_restored(conversation_id, segment_id, true)?;
+        self.store.get_tree_view(conversation_id)
     }
 
     pub fn fetch_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
@@ -309,16 +328,20 @@ impl AppContext {
         self.approval_gate.list_pending()
     }
 
-    pub fn list_ssh_profiles(&self) -> AppResult<Vec<SshProfile>> {
-        self.ssh.list_profiles()
+    pub fn list_ssh_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
+        self.ssh.list_config_aliases()
     }
 
-    pub fn save_ssh_profile(
+    pub async fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostSummary>> {
+        self.ssh.list_profiles().await
+    }
+
+    pub async fn save_ssh_profile(
         &self,
-        profile: &SshProfile,
+        profile: &SshHostConfig,
         sink: &dyn EventSink,
-    ) -> AppResult<SshProfile> {
-        let saved = self.ssh.save_profile(profile)?;
+    ) -> AppResult<SshHostSummary> {
+        let saved = self.ssh.save_profile(profile).await?;
         sink.emit(HarnessEvent::SshStatusUpdated(saved.clone()));
         Ok(saved)
     }
@@ -332,14 +355,15 @@ impl AppContext {
         profile_id: &str,
         read_only_mode: bool,
         sink: &dyn EventSink,
-    ) -> AppResult<SshProfile> {
+    ) -> AppResult<SshHostSummary> {
         match self.ssh.connect_profile(profile_id, read_only_mode).await {
             Ok(profile) => {
                 sink.emit(HarnessEvent::SshStatusUpdated(profile.clone()));
                 Ok(profile)
             }
             Err(err) => {
-                if let Ok(updated) = self.ssh.get_profile(profile_id) {
+                if let Ok(mut updated) = self.ssh.get_profile(profile_id).await {
+                    updated.last_error = Some(err.to_string());
                     sink.emit(HarnessEvent::SshStatusUpdated(updated));
                 }
                 Err(err)
@@ -347,12 +371,12 @@ impl AppContext {
         }
     }
 
-    pub fn disconnect_ssh_profile(
+    pub async fn disconnect_ssh_profile(
         &self,
         profile_id: &str,
         sink: &dyn EventSink,
-    ) -> AppResult<SshProfile> {
-        let profile = self.ssh.disconnect_profile(profile_id)?;
+    ) -> AppResult<SshHostSummary> {
+        let profile = self.ssh.disconnect_profile(profile_id).await?;
         sink.emit(HarnessEvent::SshStatusUpdated(profile.clone()));
         Ok(profile)
     }
@@ -362,10 +386,10 @@ impl AppContext {
         req: SshExecRequest,
         sink: &dyn EventSink,
     ) -> AppResult<SshExecResult> {
-        let profile = self.ssh.get_profile(&req.profile_id)?;
+        let profile = self.ssh.get_profile(&req.profile_id).await?;
 
         if let Some(finding) =
-            assess_ssh_command(&profile.host, &req.command, profile.read_only_mode)
+            assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode)
         {
             let conv_id = req.conversation_id.clone().unwrap_or_else(String::new);
             let approval = finding.into_approval_request(conv_id, None);
@@ -387,6 +411,7 @@ impl AppContext {
                 &req.profile_id,
                 &req.command,
                 DEFAULT_OFFLOAD_INLINE_CHARS,
+                None,
             )
             .await
     }
@@ -513,6 +538,15 @@ impl AppContext {
             Command::GetTokenBudget { conversation_id } => {
                 serde_json::to_value(self.get_token_budget(&conversation_id)?)?
             }
+            Command::ListCompactionSegments { conversation_id } => {
+                serde_json::to_value(self.list_compaction_segments(&conversation_id)?)?
+            }
+            Command::RestoreCompactedSegment {
+                conversation_id,
+                segment_id,
+            } => serde_json::to_value(
+                self.restore_compacted_segment(&conversation_id, &segment_id)?,
+            )?,
             Command::FetchOffloadedRef { ref_id } => {
                 serde_json::to_value(self.fetch_offloaded_ref(&ref_id)?)?
             }
@@ -548,18 +582,33 @@ impl AppContext {
                 request_id,
                 approved,
                 note,
-            } => serde_json::to_value(self.resolve_approval(
-                &request_id,
-                approved,
-                note,
-                sink.as_ref(),
-            )?)?,
+                decision,
+            } => {
+                let (eff_approved, eff_note) = match decision {
+                    Some(ApprovalDecision::ApproveOnce | ApprovalDecision::ApproveForRun) => {
+                        (true, note)
+                    }
+                    Some(ApprovalDecision::Deny { note: deny_note }) => {
+                        (false, deny_note.or(note))
+                    }
+                    None => (approved, note),
+                };
+                serde_json::to_value(self.resolve_approval(
+                    &request_id,
+                    eff_approved,
+                    eff_note,
+                    sink.as_ref(),
+                )?)?
+            }
             Command::ListPendingApprovals => {
                 serde_json::to_value(self.list_pending_approvals())?
             }
-            Command::ListSshProfiles => serde_json::to_value(self.list_ssh_profiles()?)?,
+            Command::ListSshConfigAliases => {
+                serde_json::to_value(self.list_ssh_config_aliases()?)?
+            }
+            Command::ListSshProfiles => serde_json::to_value(self.list_ssh_profiles().await?)?,
             Command::SaveSshProfile { profile } => {
-                serde_json::to_value(self.save_ssh_profile(&profile, sink.as_ref())?)?
+                serde_json::to_value(self.save_ssh_profile(&profile, sink.as_ref()).await?)?
             }
             Command::DeleteSshProfile { profile_id } => {
                 serde_json::to_value(self.delete_ssh_profile(&profile_id)?)?
@@ -575,9 +624,10 @@ impl AppContext {
                 )
                 .await?,
             )?,
-            Command::DisconnectSshProfile { profile_id } => {
-                serde_json::to_value(self.disconnect_ssh_profile(&profile_id, sink.as_ref())?)?
-            }
+            Command::DisconnectSshProfile { profile_id } => serde_json::to_value(
+                self.disconnect_ssh_profile(&profile_id, sink.as_ref())
+                    .await?,
+            )?,
             Command::ExecuteSshCommand { req } => {
                 serde_json::to_value(self.execute_ssh_command(req, sink.as_ref()).await?)?
             }
@@ -602,7 +652,10 @@ impl AppContext {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use kernel::{Command, Conversation, ConversationTreeView, GlobalConfig, HarnessEvent, ModelSpec, SshProfile, SshStatus};
+    use kernel::{
+        Command, Conversation, ConversationTreeView, GlobalConfig, HarnessEvent, ModelSpec,
+        SshHostConfig,
+    };
 
     use crate::wiring::AppContext;
 
@@ -702,17 +755,12 @@ mod tests {
         let tree: ConversationTreeView = serde_json::from_value(tree_val).expect("parse tree");
         assert_eq!(tree.conversation.id, conv.id);
 
-        // 3. SSH profile save & event emission + delete
-        let profile = SshProfile {
+        // 3. SSH host config save & event emission + delete
+        let profile = SshHostConfig {
             id: "ssh-dispatch-1".to_string(),
+            alias: "staging-01".to_string(),
             label: "Staging".to_string(),
-            host: "10.0.0.5".to_string(),
-            port: 22,
-            username: "ops".to_string(),
-            identity_file: None,
             read_only_mode: true,
-            status: SshStatus::Disconnected,
-            last_error: None,
             updated_at: String::new(),
         };
         let saved_ssh = ctx

@@ -15,7 +15,8 @@ use crate::guard::ApprovalGate;
 use crate::run::HarnessRunner;
 use super::{read_http_request, setup_runner_with_gateway};
 use kernel::{
-    GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest, SshStatus,
+    GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
+    SshHostConfig,
 };
 use drivers::MockSshExecutor;
 use kernel::{SshRawOutput, Store};
@@ -86,16 +87,11 @@ async fn openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading() {
     ));
     // Explicitly seed test fixture profile (fresh DB no longer seeds example SSH hosts [T-02]).
     store
-        .save_ssh_profile(&kernel::SshProfile {
+        .save_ssh_profile(&SshHostConfig {
             id: "prod-app-01".to_string(),
+            alias: "prod-app-01".to_string(),
             label: "prod-app-01".to_string(),
-            host: "10.0.1.10".to_string(),
-            port: 22,
-            username: "ops".to_string(),
-            identity_file: None,
             read_only_mode: true,
-            status: SshStatus::Disconnected,
-            last_error: None,
             updated_at: String::new(),
         })
         .expect("save test ssh fixture");

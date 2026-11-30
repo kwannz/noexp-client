@@ -7,7 +7,7 @@ import type {
   ConversationTreeView,
   GlobalConfig,
   HarnessPhase,
-  SshProfile,
+  SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { isUserApprovalDecline } from "@/core/errors";
@@ -42,7 +42,7 @@ interface UseHarnessEventsParams {
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
-  setSshProfiles: Dispatch<SetStateAction<SshProfile[]>>;
+  setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
   showToast: (
     text: string,
     kind?: "info" | "error",

@@ -16,7 +16,13 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import type { OffloadedRef, SshExecResult, SshProfile } from "@/core/bindings";
+import type {
+  OffloadedRef,
+  SshExecResult,
+  SshHostConfig,
+  SshHostState,
+  SshHostSummary,
+} from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing, type KeyboardEventLike } from "@/ui/ime";
 import { cn } from "@/ui/utils";
@@ -25,10 +31,10 @@ import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
 interface SshDrawerProps {
   open: boolean;
   onClose: () => void;
-  profiles: SshProfile[];
+  profiles: SshHostSummary[];
   activeProfileId: string | null;
   onSelectProfile: (profileId: string) => void;
-  onSaveProfile: (profile: SshProfile) => Promise<void>;
+  onSaveProfile: (profile: SshHostConfig) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onConnectProfile: (profileId: string, readOnlyMode: boolean) => Promise<void>;
   onDisconnectProfile: (profileId: string) => Promise<void>;
@@ -47,17 +53,12 @@ const QUICK_COMMANDS: Array<{ labelKey: TranslationKey; cmd: string }> = [
 
 export function createEmptySshProfileDraft(
   now = new Date().toISOString(),
-): SshProfile {
+): SshHostConfig {
   return {
     id: "",
+    alias: "",
     label: "",
-    host: "",
-    port: 22,
-    username: "",
-    identityFile: null,
     readOnlyMode: true,
-    status: "disconnected",
-    lastError: null,
     updatedAt: now,
   };
 }
@@ -106,7 +107,7 @@ export function SshDrawer({
     profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
 
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<SshProfile | null>(null);
+  const [draft, setDraft] = useState<SshHostConfig | null>(null);
   const [command, setCommand] = useState("uptime && df -h");
   const [busy, setBusy] = useState(false);
   const runLockRef = useRef(false);
@@ -117,7 +118,13 @@ export function SshDrawer({
 
   useEffect(() => {
     if (selected && !editing) {
-      setDraft({ ...selected });
+      setDraft({
+        id: selected.id,
+        alias: selected.alias,
+        label: selected.label,
+        readOnlyMode: selected.readOnlyMode,
+        updatedAt: selected.updatedAt,
+      });
     }
   }, [selected, editing]);
 
@@ -134,13 +141,12 @@ export function SshDrawer({
 
   const handleSave = async () => {
     if (!draft) return;
-    const host = draft.host.trim();
-    const username = draft.username.trim();
-    if (!host || !username) return;
-    const label = draft.label.trim() || `${username}@${host}`;
+    const alias = draft.alias.trim();
+    if (!alias) return;
+    const label = draft.label.trim() || alias;
     setBusy(true);
     try {
-      await onSaveProfile({ ...draft, host, username, label });
+      await onSaveProfile({ ...draft, alias, label });
       setEditing(false);
     } finally {
       setBusy(false);
@@ -174,17 +180,15 @@ export function SshDrawer({
     }
   };
 
-  const statusTone = (status: SshProfile["status"]) => {
-    if (status === "connected") return "emerald" as const;
-    if (status === "readonly") return "cool" as const;
-    if (status === "error") return "danger" as const;
+  const statusTone = (state: SshHostState) => {
+    if (state === "connected") return "emerald" as const;
+    if (state === "direct_available") return "cool" as const;
     return "neutral" as const;
   };
 
-  const statusLabel = (status: SshProfile["status"]) => {
-    if (status === "connected") return t("ssh.status.connected");
-    if (status === "readonly") return t("ssh.status.readonly");
-    if (status === "error") return t("ssh.status.error");
+  const statusLabel = (state: SshHostState) => {
+    if (state === "connected") return t("ssh.status.connected");
+    if (state === "direct_available") return t("ssh.status.readonly");
     return t("ssh.status.disconnected");
   };
 
@@ -220,12 +224,12 @@ export function SshDrawer({
                   <span
                     className={cn(
                       "h-1.5 w-1.5 rounded-full",
-                      p.status === "connected"
-                        ? "bg-accent-emerald"
-                        : p.status === "readonly"
-                          ? "bg-accent-cool"
-                          : p.status === "error"
-                            ? "bg-accent-rose"
+                      p.lastError
+                        ? "bg-accent-rose"
+                        : p.state === "connected"
+                          ? "bg-accent-emerald"
+                          : p.state === "direct_available"
+                            ? "bg-accent-cool"
                             : "bg-ink-muted",
                     )}
                   />
@@ -249,6 +253,17 @@ export function SshDrawer({
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
                 <label className="text-[11px] text-ink-secondary">
+                  {t("ssh.host")}
+                </label>
+                <input
+                  value={draft.alias}
+                  onChange={(e) => setDraft({ ...draft, alias: e.target.value })}
+                  placeholder={t("ssh.host")}
+                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-ink-secondary">
                   {t("ssh.label")}
                 </label>
                 <input
@@ -258,61 +273,6 @@ export function SshDrawer({
                   className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">
-                  {t("ssh.port")}
-                </label>
-                <input
-                  type="number"
-                  value={draft.port}
-                  onChange={(e) =>
-                    setDraft({ ...draft, port: Number(e.target.value) || 22 })
-                  }
-                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono tabular-nums text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">
-                  {t("ssh.host")}
-                </label>
-                <input
-                  value={draft.host}
-                  onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-                  placeholder={t("ssh.host")}
-                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">
-                  {t("ssh.username")}
-                </label>
-                <input
-                  value={draft.username}
-                  onChange={(e) =>
-                    setDraft({ ...draft, username: e.target.value })
-                  }
-                  placeholder={t("ssh.username")}
-                  className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
-                />
-              </div>
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-ink-secondary">
-                {t("ssh.identityFile")}
-              </label>
-              <input
-                value={draft.identityFile ?? ""}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    identityFile: e.target.value.trim() || null,
-                  })
-                }
-                placeholder="~/.ssh/id_ed25519"
-                className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
-              />
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-[12px] text-ink-secondary">
@@ -335,7 +295,7 @@ export function SshDrawer({
               <Button
                 variant="accent"
                 size="sm"
-                disabled={busy || !draft.host.trim() || !draft.username.trim()}
+                disabled={busy || !draft.alias.trim()}
                 onClick={() => void handleSave()}
               >
                 <Save className="h-3.5 w-3.5" />
@@ -355,14 +315,14 @@ export function SshDrawer({
                       {selected.label}
                     </span>
                     <Badge
-                      variant={statusTone(selected.status)}
+                      variant={statusTone(selected.state)}
                       className="uppercase font-mono text-[9.5px]"
                     >
-                      {statusLabel(selected.status)}
+                      {statusLabel(selected.state)}
                     </Badge>
                   </div>
                   <div className="font-mono text-[11.5px] tabular-nums text-ink-muted mt-1">
-                    {selected.username}@{selected.host}:{selected.port}
+                    {selected.alias}
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
@@ -370,7 +330,13 @@ export function SshDrawer({
                     variant="ghost"
                     size="xs"
                     onClick={() => {
-                      setDraft({ ...selected });
+                      setDraft({
+                        id: selected.id,
+                        alias: selected.alias,
+                        label: selected.label,
+                        readOnlyMode: selected.readOnlyMode,
+                        updatedAt: selected.updatedAt,
+                      });
                       setEditing(true);
                     }}
                   >
@@ -429,7 +395,13 @@ export function SshDrawer({
                   <Switch
                     checked={selected.readOnlyMode}
                     onCheckedChange={(ro) => {
-                      void onSaveProfile({ ...selected, readOnlyMode: ro });
+                      void onSaveProfile({
+                        id: selected.id,
+                        alias: selected.alias,
+                        label: selected.label,
+                        readOnlyMode: ro,
+                        updatedAt: selected.updatedAt,
+                      });
                     }}
                     label={t("ssh.toggleReadOnlyAria")}
                   />
@@ -448,8 +420,7 @@ export function SshDrawer({
                   </span>
                 </div>
 
-                {selected.status === "disconnected" ||
-                selected.status === "error" ? (
+                {selected.state === "disconnected" ? (
                   <Button
                     variant="accent"
                     size="sm"

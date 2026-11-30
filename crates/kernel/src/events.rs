@@ -5,13 +5,15 @@ use ts_rs::TS;
 use crate::error::{AppError, AppResult};
 use crate::trace::ClientLogEntry;
 use crate::types::{
-    ApprovalRequest, BrowserExecRequest, BrowserSpaceState, GlobalConfig, HarnessPhase,
-    RetryMessageRequest, SendMessageRequest, SshExecRequest, SshProfile, TokenBudget, TokenUsage,
+    ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserSpaceState, GlobalConfig,
+    HarnessPhase, RetryMessageRequest, SendMessageRequest, SshExecRequest, SshHostConfig,
+    SshHostSummary, TokenBudget, TokenUsage,
 };
 
 pub const EVENT_HARNESS_PHASE: &str = "harness:phase";
 pub const EVENT_HARNESS_REASONING: &str = "harness:reasoning";
 pub const EVENT_HARNESS_DELTA: &str = "harness:delta";
+pub const EVENT_HARNESS_ATTEMPT_RESET: &str = "harness:attempt_reset";
 pub const EVENT_HARNESS_DONE: &str = "harness:done";
 pub const EVENT_HARNESS_ERROR: &str = "harness:error";
 pub const EVENT_HITL_APPROVAL_REQUIRED: &str = "hitl:approval_required";
@@ -36,6 +38,16 @@ pub struct HarnessDeltaPayload {
     pub conversation_id: String,
     pub message_id: String,
     pub delta: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessAttemptResetPayload {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub turn: u32,
+    pub attempt: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -79,6 +91,8 @@ pub enum HarnessEvent {
     Reasoning(HarnessDeltaPayload),
     #[serde(rename = "harness:delta")]
     Delta(HarnessDeltaPayload),
+    #[serde(rename = "harness:attempt_reset")]
+    AttemptReset(HarnessAttemptResetPayload),
     #[serde(rename = "harness:done")]
     Done(HarnessDonePayload),
     #[serde(rename = "harness:error")]
@@ -90,7 +104,7 @@ pub enum HarnessEvent {
     #[serde(rename = "browser:space_updated")]
     BrowserSpaceUpdated(BrowserSpaceState),
     #[serde(rename = "ssh:status_updated")]
-    SshStatusUpdated(SshProfile),
+    SshStatusUpdated(SshHostSummary),
 }
 
 impl HarnessEvent {
@@ -99,6 +113,7 @@ impl HarnessEvent {
             Self::Phase(_) => EVENT_HARNESS_PHASE,
             Self::Reasoning(_) => EVENT_HARNESS_REASONING,
             Self::Delta(_) => EVENT_HARNESS_DELTA,
+            Self::AttemptReset(_) => EVENT_HARNESS_ATTEMPT_RESET,
             Self::Done(_) => EVENT_HARNESS_DONE,
             Self::Error(_) => EVENT_HARNESS_ERROR,
             Self::ApprovalRequired(_) => EVENT_HITL_APPROVAL_REQUIRED,
@@ -112,6 +127,7 @@ impl HarnessEvent {
         Ok(match self {
             Self::Phase(p) => serde_json::to_value(p)?,
             Self::Reasoning(p) | Self::Delta(p) => serde_json::to_value(p)?,
+            Self::AttemptReset(p) => serde_json::to_value(p)?,
             Self::Done(p) => serde_json::to_value(p)?,
             Self::Error(p) => serde_json::to_value(p)?,
             Self::ApprovalRequired(p) => serde_json::to_value(p)?,
@@ -232,6 +248,10 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     GetTokenBudget { conversation_id: String },
     #[serde(rename_all = "camelCase")]
+    ListCompactionSegments { conversation_id: String },
+    #[serde(rename_all = "camelCase")]
+    RestoreCompactedSegment { conversation_id: String, segment_id: String },
+    #[serde(rename_all = "camelCase")]
     FetchOffloadedRef { ref_id: String },
     #[serde(rename_all = "camelCase")]
     EnhancePrompt { raw_prompt: String, preset_id: Option<String>, model_id: Option<String> },
@@ -246,10 +266,11 @@ pub enum Command {
     ReleaseBrowserSpace { space_id: String },
     ExecuteBrowserScript { req: BrowserExecRequest },
     #[serde(rename_all = "camelCase")]
-    ResolveApproval { request_id: String, approved: bool, note: Option<String> },
+    ResolveApproval { request_id: String, approved: bool, note: Option<String>, #[serde(default)] #[ts(optional = nullable)] decision: Option<ApprovalDecision> },
     ListPendingApprovals,
+    ListSshConfigAliases,
     ListSshProfiles,
-    SaveSshProfile { profile: SshProfile },
+    SaveSshProfile { profile: SshHostConfig },
     #[serde(rename_all = "camelCase")]
     DeleteSshProfile { profile_id: String },
     #[serde(rename_all = "camelCase")]

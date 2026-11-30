@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ScenarioPreset, SshProfile } from "@/core/bindings";
+import type { ScenarioPreset, SshHostState } from "@/core/bindings";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
@@ -226,16 +226,14 @@ export function translateModelTag(tag: string, t: TranslateFn): string {
 }
 
 export function translateSshStatus(
-  status: SshProfile["status"],
+  status: SshHostState,
   t: TranslateFn,
 ): string {
   switch (status) {
     case "connected":
       return t("ssh.status.connected");
-    case "readonly":
+    case "direct_available":
       return t("ssh.status.readonly");
-    case "error":
-      return t("ssh.status.error");
     case "disconnected":
     default:
       return t("ssh.status.disconnected");

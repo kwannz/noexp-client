@@ -8,6 +8,7 @@ mod v001_initial;
 mod v002_run_trace;
 mod v003_offloaded_refs_conversation;
 mod v004_preset_versioning;
+mod v005_stage4_loop_context_ssh;
 
 pub struct Migration {
     pub version: u32,
@@ -36,9 +37,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "preset_versioning",
         apply: v004_preset_versioning::apply,
     },
+    Migration {
+        version: 5,
+        name: "stage4_loop_context_ssh",
+        apply: v005_stage4_loop_context_ssh::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 4;
+pub const LATEST_SCHEMA_VERSION: u32 = 5;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -105,6 +111,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteStore;
+    use kernel::Store;
 
     #[test]
     fn legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations() {
@@ -172,5 +179,51 @@ mod tests {
         );
         let applied = reopened.applied_migrations().expect("applied list");
         assert_eq!(applied.len(), MIGRATIONS.len());
+
+        // v005: verify token_count persistence, compaction_segments restore & model_calibration CRUD
+        assert!(node.token_count > 0, "legacy message must compute token_count");
+        let seg = reopened
+            .save_compaction_segment(&kernel::CompactionSegment {
+                id: "seg-1".to_string(),
+                conversation_id: "c-legacy".to_string(),
+                level: kernel::CompactionLevel::SegmentSummary,
+                start_message_id: "m-legacy".to_string(),
+                end_message_id: "m-legacy".to_string(),
+                message_count: 1,
+                original_tokens: 400,
+                compacted_tokens: 80,
+                saved_tokens: 320,
+                summary_text: "Summary of turn 1".to_string(),
+                restored: false,
+                created_at: String::new(),
+            })
+            .expect("save compaction segment");
+        assert_eq!(seg.saved_tokens, 320);
+        let budget = reopened.get_tree_view("c-legacy").expect("tree view").budget;
+        assert_eq!(budget.compacted_saved_tokens, 320);
+        assert_eq!(budget.active_compactions_count, 1);
+
+        let restored = reopened
+            .set_compaction_segment_restored("c-legacy", "seg-1", true)
+            .expect("restore segment");
+        assert!(restored.restored);
+        let budget_after = reopened.get_tree_view("c-legacy").expect("tree view after restore").budget;
+        assert_eq!(budget_after.compacted_saved_tokens, 0);
+        assert_eq!(budget_after.active_compactions_count, 0);
+
+        let cal = reopened
+            .upsert_model_calibration(&kernel::ModelCalibration {
+                model_id: "gpt-4.1".to_string(),
+                factor: 1.15,
+                sample_count: 3,
+                updated_at: String::new(),
+            })
+            .expect("upsert calibration");
+        assert!((cal.factor - 1.15).abs() < 1e-6);
+        let loaded_cal = reopened
+            .get_model_calibration("gpt-4.1")
+            .expect("get calibration")
+            .expect("calibration exists");
+        assert_eq!(loaded_cal.sample_count, 3);
     }
 }

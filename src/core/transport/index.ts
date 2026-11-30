@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ApprovalDecision,
   ApprovalRequest,
   BrowserExecRequest,
   BrowserExecResult,
   BrowserSpaceState,
   ClientLogEntry,
   Command,
+  CompactionSegment,
   Conversation,
   ConversationTreeView,
   EnhancePromptResponse,
@@ -18,9 +20,11 @@ import type {
   RunTraceEvent,
   ScenarioPreset,
   SendMessageRequest,
+  SshConfigAlias,
   SshExecRequest,
   SshExecResult,
-  SshProfile,
+  SshHostConfig,
+  SshHostSummary,
   TokenBudget,
 } from "@/core/bindings";
 import {
@@ -272,6 +276,25 @@ export const ipc = {
     });
   },
 
+  async listCompactionSegments(
+    conversationId: string,
+  ): Promise<CompactionSegment[]> {
+    return callCommand<CompactionSegment[]>({
+      cmd: "list_compaction_segments",
+      args: { conversationId },
+    });
+  },
+
+  async restoreCompactedSegment(params: {
+    conversationId: string;
+    segmentId: string;
+  }): Promise<ConversationTreeView> {
+    return callCommand<ConversationTreeView>({
+      cmd: "restore_compacted_segment",
+      args: params,
+    });
+  },
+
   async fetchOffloadedRef(refId: string): Promise<OffloadedRef> {
     return callCommand<OffloadedRef>({
       cmd: "fetch_offloaded_ref",
@@ -350,6 +373,7 @@ export const ipc = {
     requestId: string;
     approved: boolean;
     note?: string | null;
+    decision?: ApprovalDecision | null;
   }): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "resolve_approval",
@@ -357,6 +381,7 @@ export const ipc = {
         requestId: params.requestId,
         approved: params.approved,
         note: params.note ?? null,
+        decision: params.decision ?? null,
       },
     });
   },
@@ -365,12 +390,16 @@ export const ipc = {
     return callCommand<ApprovalRequest[]>({ cmd: "list_pending_approvals" });
   },
 
-  async listSshProfiles(): Promise<SshProfile[]> {
-    return callCommand<SshProfile[]>({ cmd: "list_ssh_profiles" });
+  async listSshConfigAliases(): Promise<SshConfigAlias[]> {
+    return callCommand<SshConfigAlias[]>({ cmd: "list_ssh_config_aliases" });
   },
 
-  async saveSshProfile(profile: SshProfile): Promise<SshProfile> {
-    return callCommand<SshProfile>({
+  async listSshProfiles(): Promise<SshHostSummary[]> {
+    return callCommand<SshHostSummary[]>({ cmd: "list_ssh_profiles" });
+  },
+
+  async saveSshProfile(profile: SshHostConfig): Promise<SshHostSummary> {
+    return callCommand<SshHostSummary>({
       cmd: "save_ssh_profile",
       args: { profile },
     });
@@ -386,15 +415,15 @@ export const ipc = {
   async connectSshProfile(params: {
     profileId: string;
     readOnlyMode: boolean;
-  }): Promise<SshProfile> {
-    return callCommand<SshProfile>({
+  }): Promise<SshHostSummary> {
+    return callCommand<SshHostSummary>({
       cmd: "connect_ssh_profile",
       args: params,
     });
   },
 
-  async disconnectSshProfile(profileId: string): Promise<SshProfile> {
-    return callCommand<SshProfile>({
+  async disconnectSshProfile(profileId: string): Promise<SshHostSummary> {
+    return callCommand<SshHostSummary>({
       cmd: "disconnect_ssh_profile",
       args: { profileId },
     });

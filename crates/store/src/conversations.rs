@@ -225,6 +225,11 @@ impl SqliteStore {
             params![conversation_id],
         )
         .db()?;
+        tx.execute(
+            "DELETE FROM compaction_segments WHERE conversation_id = ?1",
+            params![conversation_id],
+        )
+        .db()?;
         let affected = tx
             .execute(
                 "DELETE FROM conversations WHERE id = ?1",

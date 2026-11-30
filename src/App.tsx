@@ -9,7 +9,7 @@ import type {
   GlobalConfig,
   HarnessPhase,
   ScenarioPreset,
-  SshProfile,
+  SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
@@ -143,7 +143,7 @@ export function App() {
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>(
     [],
   );
-  const [sshProfiles, setSshProfiles] = useState<SshProfile[]>([]);
+  const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
   const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(
     null,
   );
@@ -464,7 +464,7 @@ export function App() {
             ipc.listConversations(null),
             ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
             ipc.listPendingApprovals().catch(() => [] as ApprovalRequest[]),
-            ipc.listSshProfiles().catch(() => [] as SshProfile[]),
+            ipc.listSshProfiles().catch(() => [] as SshHostSummary[]),
           ]);
         if (!mounted) return;
         setConfig(cfg);

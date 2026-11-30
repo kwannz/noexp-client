@@ -3,4 +3,4 @@ import type { Attachment } from "./Attachment";
 import type { MessageRole } from "./MessageRole";
 import type { TokenUsage } from "./TokenUsage";
 
-export type MessageNode = { id: string, conversationId: string, parentId: string | null, childrenIds: Array<string>, activeChildId: string | null, role: MessageRole, model: string | null, content: string, reasoning: string | null, reasoningDurationMs?: number | null, mutedFromContext: boolean, attachments: Array<Attachment>, tokenUsage: TokenUsage | null, createdAt: string, };
+export type MessageNode = { id: string, conversationId: string, parentId: string | null, childrenIds: Array<string>, activeChildId: string | null, role: MessageRole, model: string | null, content: string, reasoning: string | null, reasoningDurationMs?: number | null, mutedFromContext: boolean, tokenCount: number, attachments: Array<Attachment>, tokenUsage: TokenUsage | null, createdAt: string, };

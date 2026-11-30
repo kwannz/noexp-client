@@ -20,7 +20,8 @@ import type {
   OffloadedRef,
   ScenarioPreset,
   SshExecResult,
-  SshProfile,
+  SshHostConfig,
+  SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
@@ -79,7 +80,7 @@ interface UseWorkspaceActionsParams {
   setSplitTab: Dispatch<SetStateAction<"browser" | "preview">>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
-  setSshProfiles: Dispatch<SetStateAction<SshProfile[]>>;
+  setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
   activeSshProfileId: string | null;
   setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
   handleSyncModels: (silent?: boolean) => Promise<void>;
@@ -749,7 +750,7 @@ export function useWorkspaceActions({
   };
 
   // SSH Handlers
-  const handleSaveSshProfile = async (profile: SshProfile) => {
+  const handleSaveSshProfile = async (profile: SshHostConfig) => {
     try {
       const saved = await ipc.saveSshProfile(profile);
       setSshProfiles((prev) => {
@@ -790,7 +791,7 @@ export function useWorkspaceActions({
       setSshProfiles((prev) =>
         prev.map((p) => (p.id === updated.id ? updated : p)),
       );
-      showToast(`SSH ${updated.label}: ${updated.status}`);
+      showToast(`SSH ${updated.label}: ${updated.state}`);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     }

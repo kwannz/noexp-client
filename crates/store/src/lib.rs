@@ -1,3 +1,4 @@
+mod compaction;
 mod conversations;
 mod extras;
 pub mod instance_lock;

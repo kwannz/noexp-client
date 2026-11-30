@@ -2,11 +2,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::context::offload_large_output;
 use kernel::{
-    offload_large_output, AppError, AppResult, OffloadedRef, SshDriver, SshExecResult, SshProfile,
-    SshStatus, Store, DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppError, AppResult, OffloadedRef, SshConfigAlias, SshDriver, SshExecResult, SshHostConfig,
+    SshHostState, SshHostSummary, Store, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
@@ -27,16 +29,55 @@ impl SshManager {
         }
     }
 
-    pub fn list_profiles(&self) -> AppResult<Vec<SshProfile>> {
-        self.store.list_ssh_profiles()
+    pub fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
+        self.executor.list_config_aliases()
     }
 
-    pub fn get_profile(&self, profile_id: &str) -> AppResult<SshProfile> {
-        self.store.get_ssh_profile(profile_id)
+    async fn build_summary(
+        &self,
+        cfg: SshHostConfig,
+        last_error: Option<String>,
+    ) -> SshHostSummary {
+        let state = match self.executor.check_state(&cfg).await {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!(
+                    code = "SSH-011",
+                    alias = %cfg.alias,
+                    error = %err,
+                    "Failed to query live SSH host state"
+                );
+                SshHostState::Disconnected
+            }
+        };
+        SshHostSummary {
+            id: cfg.id,
+            alias: cfg.alias,
+            label: cfg.label,
+            read_only_mode: cfg.read_only_mode,
+            state,
+            last_error,
+            updated_at: cfg.updated_at,
+        }
     }
 
-    pub fn save_profile(&self, profile: &SshProfile) -> AppResult<SshProfile> {
-        self.store.save_ssh_profile(profile)
+    pub async fn list_profiles(&self) -> AppResult<Vec<SshHostSummary>> {
+        let hosts = self.store.list_ssh_profiles()?;
+        let mut out = Vec::with_capacity(hosts.len());
+        for cfg in hosts {
+            out.push(self.build_summary(cfg, None).await);
+        }
+        Ok(out)
+    }
+
+    pub async fn get_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
+        let cfg = self.store.get_ssh_profile(profile_id)?;
+        Ok(self.build_summary(cfg, None).await)
+    }
+
+    pub async fn save_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostSummary> {
+        let saved = self.store.save_ssh_profile(profile)?;
+        Ok(self.build_summary(saved, None).await)
     }
 
     pub fn delete_profile(&self, profile_id: &str) -> AppResult<bool> {
@@ -47,45 +88,28 @@ impl SshManager {
         &self,
         profile_id: &str,
         read_only_mode: bool,
-    ) -> AppResult<SshProfile> {
-        let profile = self.store.get_ssh_profile(profile_id)?;
-        match self.executor.test_connection(&profile).await {
-            Ok(()) => {
-                let target_status = if read_only_mode {
-                    SshStatus::Readonly
-                } else {
-                    SshStatus::Connected
-                };
-                self.store.update_ssh_profile_status(
-                    profile_id,
-                    target_status,
-                    Some(read_only_mode),
-                    None,
-                )
-            }
-            Err(err) => {
-                let msg = err.to_string();
-                if let Err(status_err) = self.store.update_ssh_profile_status(
-                    profile_id,
-                    SshStatus::Error,
-                    Some(read_only_mode),
-                    Some(&msg),
-                ) {
-                    tracing::warn!(
-                        code = "SSH-010",
-                        profile_id = %profile_id,
-                        error = %status_err,
-                        "Failed to persist SSH connection error status"
-                    );
-                }
-                Err(err)
-            }
+    ) -> AppResult<SshHostSummary> {
+        let mut cfg = self.store.get_ssh_profile(profile_id)?;
+        if cfg.read_only_mode != read_only_mode {
+            cfg.read_only_mode = read_only_mode;
+            cfg = self.store.save_ssh_profile(&cfg)?;
         }
+        let state = self.executor.connect(&cfg).await?;
+        Ok(SshHostSummary {
+            id: cfg.id,
+            alias: cfg.alias,
+            label: cfg.label,
+            read_only_mode: cfg.read_only_mode,
+            state,
+            last_error: None,
+            updated_at: cfg.updated_at,
+        })
     }
 
-    pub fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshProfile> {
-        self.store
-            .update_ssh_profile_status(profile_id, SshStatus::Disconnected, None, None)
+    pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
+        let cfg = self.store.get_ssh_profile(profile_id)?;
+        self.executor.disconnect(&cfg).await?;
+        Ok(self.build_summary(cfg, None).await)
     }
 
     /// Executes a command over SSH and automatically offloads oversized stdout/stderr
@@ -96,7 +120,7 @@ impl SshManager {
         command: &str,
         max_inline_chars: usize,
     ) -> AppResult<SshExecResult> {
-        self.execute_command_for_conversation(None, profile_id, command, max_inline_chars)
+        self.execute_command_for_conversation(None, profile_id, command, max_inline_chars, None)
             .await
     }
 
@@ -106,6 +130,7 @@ impl SshManager {
         profile_id: &str,
         command: &str,
         max_inline_chars: usize,
+        cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<SshExecResult> {
         let clean_cmd = command.trim();
         if clean_cmd.is_empty() {
@@ -113,10 +138,10 @@ impl SshManager {
                 "SSH command cannot be empty".to_string(),
             ));
         }
-        let profile = self.store.get_ssh_profile(profile_id)?;
+        let host = self.store.get_ssh_profile(profile_id)?;
         let raw = self
             .executor
-            .run_command(&profile, clean_cmd, self.command_timeout)
+            .run_command(&host, clean_cmd, self.command_timeout, cancel_rx)
             .await?;
 
         let limit = if max_inline_chars > 0 {
@@ -157,7 +182,7 @@ impl SshManager {
                 let total_chars = full_payload.chars().count();
                 let entry = OffloadedRef {
                     ref_id: ref_id.clone(),
-                    source: format!("ssh:{}@{}: {}", profile.username, profile.host, clean_cmd),
+                    source: format!("ssh:{}: {}", host.alias, clean_cmd),
                     preview,
                     content: full_payload,
                     total_chars,
@@ -171,8 +196,8 @@ impl SshManager {
             };
 
         Ok(SshExecResult {
-            profile_id: profile.id,
-            host: profile.host,
+            profile_id: host.id,
+            host: host.alias,
             command: clean_cmd.to_string(),
             exit_code: raw.exit_code,
             stdout: final_stdout,
@@ -182,4 +207,3 @@ impl SshManager {
         })
     }
 }
-

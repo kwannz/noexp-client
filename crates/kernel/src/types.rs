@@ -14,23 +14,12 @@ and use fenced code blocks with explicit language tags when outputting code or p
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
-pub enum MessageRole {
-    System,
-    User,
-    Assistant,
-    Tool,
-}
+pub enum MessageRole { System, User, Assistant, Tool }
 
 impl MessageRole {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::User => "user",
-            Self::Assistant => "assistant",
-            Self::Tool => "tool",
-        }
+        match self { Self::System => "system", Self::User => "user", Self::Assistant => "assistant", Self::Tool => "tool" }
     }
-
     pub fn parse(value: &str) -> Result<Self, AppError> {
         match value {
             "system" => Ok(Self::System),
@@ -79,6 +68,8 @@ pub struct MessageNode {
     #[ts(optional = nullable, type = "number | null")]
     pub reasoning_duration_ms: Option<u64>,
     pub muted_from_context: bool,
+    #[serde(default)]
+    pub token_count: u32,
     pub attachments: Vec<Attachment>,
     pub token_usage: Option<TokenUsage>,
     pub created_at: String,
@@ -159,6 +150,9 @@ impl Default for GlobalConfig {
     }
 }
 
+fn default_true() -> bool { true }
+fn default_calibration_factor() -> f64 { 1.0 }
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenBudget {
@@ -167,6 +161,10 @@ pub struct TokenBudget {
     pub preset_tokens: u32,
     pub history_tokens: u32,
     pub muted_saved_tokens: u32,
+    #[serde(default)]
+    pub compacted_saved_tokens: u32,
+    #[serde(default)]
+    pub active_compactions_count: u32,
     pub summary_tokens: u32,
     #[serde(default)]
     #[ts(type = "number")]
@@ -177,6 +175,41 @@ pub struct TokenBudget {
     pub total_context_tokens: u32,
     pub context_window: u32,
     pub utilization_pct: f64,
+    #[serde(default = "default_calibration_factor")]
+    pub calibration_factor: f64,
+    #[serde(default)]
+    pub window_is_estimated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionLevel { ToolOutputTrim, SegmentSummary, DeepSummary }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSegment {
+    pub id: String,
+    pub conversation_id: String,
+    pub level: CompactionLevel,
+    pub start_message_id: String,
+    pub end_message_id: String,
+    pub message_count: u32,
+    pub original_tokens: u32,
+    pub compacted_tokens: u32,
+    pub saved_tokens: u32,
+    pub summary_text: String,
+    #[serde(default)]
+    pub restored: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCalibration {
+    pub model_id: String,
+    pub factor: f64,
+    pub sample_count: u32,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -193,28 +226,26 @@ pub struct ConversationTreeView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum HarnessPhase {
-    Idle,
-    CompilingPrompt,
-    Streaming,
-    ExecutingTool,
-    AwaitingApproval,
-    SelfHealing,
-    Completed,
-    Cancelled,
-    Failed,
-}
+pub enum HarnessPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum RiskCategory {
-    Payment,
-    SendCommunication,
-    DeleteData,
-    #[serde(rename = "captcha_or_2fa")]
-    CaptchaOr2fa,
-    ExternalSubmit,
-    HighRiskSsh,
+pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind { #[default] GuardAction, SiteAccess, EnableCapability, TrustHost }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleLayer { Fixed, Default, Custom }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "decision", rename_all = "snake_case")]
+pub enum ApprovalDecision {
+    ApproveOnce,
+    ApproveForRun,
+    Deny { #[serde(default)] #[ts(optional = nullable)] note: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -223,8 +254,23 @@ pub struct ApprovalRequest {
     pub request_id: String,
     pub conversation_id: String,
     pub space_id: Option<String>,
+    #[serde(default)]
+    pub kind: AskKind,
     pub category: RiskCategory,
     pub summary: String,
+    #[serde(default)]
+    pub why_asked: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub rule_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub rule_layer: Option<RuleLayer>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub matched_snippet: Option<String>,
+    #[serde(default)]
+    pub merged_items: Vec<String>,
     pub target_url: Option<String>,
     pub actions_preview: Vec<String>,
     pub created_at: String,
@@ -233,22 +279,15 @@ pub struct ApprovalRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BrowserAction {
-    Navigate {
-        url: String,
-    },
+    Navigate { url: String },
     Wait {
         #[ts(optional = nullable)]
         selector: Option<String>,
         #[ts(optional = nullable, type = "number | null")]
         ms: Option<u64>,
     },
-    Fill {
-        selector: String,
-        value: String,
-    },
-    Click {
-        selector: String,
-    },
+    Fill { selector: String, value: String },
+    Click { selector: String },
     Snapshot {
         #[serde(alias = "maxChars")]
         #[ts(optional = nullable, type = "number | null")]
@@ -258,12 +297,7 @@ pub enum BrowserAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum BrowserSpaceStatus {
-    Idle,
-    Busy,
-    AwaitingApproval,
-    Closed,
-}
+pub enum BrowserSpaceStatus { Idle, Busy, AwaitingApproval, Closed }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -375,51 +409,39 @@ pub struct OffloadedRef {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum SshStatus {
-    #[default]
-    Disconnected,
-    Connected,
-    Readonly,
-    Error,
-}
+pub enum SshHostState { #[default] Disconnected, Connected, DirectAvailable }
 
-impl SshStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Disconnected => "disconnected",
-            Self::Connected => "connected",
-            Self::Readonly => "readonly",
-            Self::Error => "error",
-        }
-    }
-
-    pub fn parse(value: &str) -> Result<Self, AppError> {
-        match value {
-            "disconnected" => Ok(Self::Disconnected),
-            "connected" => Ok(Self::Connected),
-            "readonly" => Ok(Self::Readonly),
-            "error" => Ok(Self::Error),
-            other => Err(AppError::Storage(format!("Unknown SSH status: {other}"))),
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SshHostConfig {
+    pub id: String,
+    pub alias: String,
+    pub label: String,
+    #[serde(default = "default_true")]
+    pub read_only_mode: bool,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct SshProfile {
+pub struct SshHostSummary {
     pub id: String,
+    pub alias: String,
     pub label: String,
-    pub host: String,
-    pub port: u16,
-    pub username: String,
-    pub identity_file: Option<String>,
-    #[serde(default)]
     pub read_only_mode: bool,
-    #[serde(default)]
-    pub status: SshStatus,
+    pub state: SshHostState,
     pub last_error: Option<String>,
-    #[serde(default)]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfigAlias {
+    pub alias: String,
+    pub host_name: Option<String>,
+    pub user: Option<String>,
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

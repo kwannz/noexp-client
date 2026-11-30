@@ -4,11 +4,11 @@ use tauri::{AppHandle, Emitter, State};
 
 use app::AppContext;
 use kernel::{
-    AppResult, ApprovalRequest, BrowserExecRequest, BrowserExecResult, BrowserSpaceState,
-    ClientLogEntry, Conversation, ConversationTreeView, EnhancePromptResponse, EventSink,
-    GlobalConfig, HarnessEvent, ModelSpec, OffloadedRef, RetryMessageRequest, RunStartedResponse,
-    RunTraceEvent, ScenarioPreset, SendMessageRequest, SshExecRequest, SshExecResult, SshProfile,
-    TokenBudget,
+    AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
+    BrowserSpaceState, ClientLogEntry, CompactionSegment, Conversation, ConversationTreeView,
+    EnhancePromptResponse, EventSink, GlobalConfig, HarnessEvent, ModelSpec, OffloadedRef,
+    RetryMessageRequest, RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest,
+    SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
 };
 
 fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
@@ -252,15 +252,38 @@ pub async fn execute_browser_script(
 }
 
 #[tauri::command]
+pub fn list_compaction_segments(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<Vec<CompactionSegment>> {
+    state.list_compaction_segments(&conversation_id)
+}
+
+#[tauri::command]
+pub fn restore_compacted_segment(
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    segment_id: String,
+) -> AppResult<ConversationTreeView> {
+    state.restore_compacted_segment(&conversation_id, &segment_id)
+}
+
+#[tauri::command]
 pub async fn resolve_approval(
     app: AppHandle,
     state: State<'_, AppContext>,
     request_id: String,
     approved: bool,
     note: Option<String>,
+    decision: Option<ApprovalDecision>,
 ) -> AppResult<bool> {
     let sink = make_tauri_event_sink(app);
-    state.resolve_approval(&request_id, approved, note, sink.as_ref())
+    let (eff_approved, eff_note) = match decision {
+        Some(ApprovalDecision::ApproveOnce | ApprovalDecision::ApproveForRun) => (true, note),
+        Some(ApprovalDecision::Deny { note: deny_note }) => (false, deny_note.or(note)),
+        None => (approved, note),
+    };
+    state.resolve_approval(&request_id, eff_approved, eff_note, sink.as_ref())
 }
 
 #[tauri::command]
@@ -271,18 +294,23 @@ pub async fn list_pending_approvals(
 }
 
 #[tauri::command]
-pub fn list_ssh_profiles(state: State<'_, AppContext>) -> AppResult<Vec<SshProfile>> {
-    state.list_ssh_profiles()
+pub fn list_ssh_config_aliases(state: State<'_, AppContext>) -> AppResult<Vec<SshConfigAlias>> {
+    state.list_ssh_config_aliases()
 }
 
 #[tauri::command]
-pub fn save_ssh_profile(
+pub async fn list_ssh_profiles(state: State<'_, AppContext>) -> AppResult<Vec<SshHostSummary>> {
+    state.list_ssh_profiles().await
+}
+
+#[tauri::command]
+pub async fn save_ssh_profile(
     app: AppHandle,
     state: State<'_, AppContext>,
-    profile: SshProfile,
-) -> AppResult<SshProfile> {
+    profile: SshHostConfig,
+) -> AppResult<SshHostSummary> {
     let sink = make_tauri_event_sink(app);
-    state.save_ssh_profile(&profile, sink.as_ref())
+    state.save_ssh_profile(&profile, sink.as_ref()).await
 }
 
 #[tauri::command]
@@ -296,7 +324,7 @@ pub async fn connect_ssh_profile(
     state: State<'_, AppContext>,
     profile_id: String,
     read_only_mode: bool,
-) -> AppResult<SshProfile> {
+) -> AppResult<SshHostSummary> {
     let sink = make_tauri_event_sink(app);
     state
         .connect_ssh_profile(&profile_id, read_only_mode, sink.as_ref())
@@ -304,13 +332,15 @@ pub async fn connect_ssh_profile(
 }
 
 #[tauri::command]
-pub fn disconnect_ssh_profile(
+pub async fn disconnect_ssh_profile(
     app: AppHandle,
     state: State<'_, AppContext>,
     profile_id: String,
-) -> AppResult<SshProfile> {
+) -> AppResult<SshHostSummary> {
     let sink = make_tauri_event_sink(app);
-    state.disconnect_ssh_profile(&profile_id, sink.as_ref())
+    state
+        .disconnect_ssh_profile(&profile_id, sink.as_ref())
+        .await
 }
 
 #[tauri::command]

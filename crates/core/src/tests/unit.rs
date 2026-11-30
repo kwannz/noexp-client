@@ -579,7 +579,7 @@ fn token_estimator_and_shared_dto_serialization() {
 
 #[test]
 fn rag_rrf_mmr_and_utf8_offload() {
-    use kernel::offload_large_output;
+    use crate::context::offload_large_output;
 use crate::context::{mmr_select, rrf_fuse};
     use kernel::RagDoc;
 
@@ -646,9 +646,9 @@ use crate::context::{mmr_select, rrf_fuse};
 #[tokio::test]
 async fn ssh_manager_crud_connect_and_auto_offload() {
     use std::sync::Arc;
-    use kernel::{SshDriver, SshProfile, SshRawOutput, SshStatus, Store};
+    use kernel::{SshDriver, SshHostConfig, SshHostState, SshRawOutput, Store};
     use drivers::MockSshExecutor;
-use crate::tools::SshManager;
+    use crate::tools::SshManager;
 
     let sqlite = Arc::new(store::SqliteStore::open_in_memory().expect("in-memory store"));
     let store: Arc<dyn Store> = sqlite.clone();
@@ -656,32 +656,28 @@ use crate::tools::SshManager;
     let mgr = SshManager::new(Arc::clone(&store), mock.clone() as Arc<dyn SshDriver>);
 
     // Fresh storage must start with zero SSH hosts ([T-02]); create test fixture explicitly.
-    assert!(mgr.list_profiles().expect("list initial profiles").is_empty());
-    mgr.save_profile(&SshProfile {
+    assert!(mgr.list_profiles().await.expect("list initial profiles").is_empty());
+    mgr.save_profile(&SshHostConfig {
         id: "prod-app-01".to_string(),
+        alias: "prod-app-01".to_string(),
         label: "prod-app-01".to_string(),
-        host: "10.0.1.42".to_string(),
-        port: 22,
-        username: "ops".to_string(),
-        identity_file: None,
         read_only_mode: true,
-        status: SshStatus::Disconnected,
-        last_error: None,
         updated_at: String::new(),
     })
+    .await
     .expect("save test ssh profile");
 
-    let profiles = mgr.list_profiles().expect("list profiles");
+    let profiles = mgr.list_profiles().await.expect("list profiles");
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].id, "prod-app-01");
-    assert_eq!(profiles[0].status, SshStatus::Disconnected);
+    assert_eq!(profiles[0].state, SshHostState::Disconnected);
 
     // Connect in readonly mode
     let connected = mgr
         .connect_profile("prod-app-01", true)
         .await
         .expect("connect readonly");
-    assert_eq!(connected.status, SshStatus::Readonly);
+    assert_eq!(connected.state, SshHostState::Connected);
     assert!(connected.read_only_mode);
 
     // Execute large output -> auto-offloaded to SQLite offloaded_refs
@@ -710,8 +706,9 @@ use crate::tools::SshManager;
     // Disconnect
     let disconnected = mgr
         .disconnect_profile("prod-app-01")
+        .await
         .expect("disconnect");
-    assert_eq!(disconnected.status, SshStatus::Disconnected);
+    assert_eq!(disconnected.state, SshHostState::Disconnected);
 }
 
 #[tokio::test]

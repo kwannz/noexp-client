@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tokio::process::Command;
+use tokio::sync::watch;
 
-use kernel::{AppError, AppResult, SshDriver, SshProfile, SshRawOutput};
+use kernel::{AppError, AppResult, SshConfigAlias, SshDriver, SshHostConfig, SshHostState, SshRawOutput};
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 const SSH_PROBE_TIMEOUT_SECS: u64 = 10;
@@ -25,55 +26,48 @@ impl Default for SystemSshExecutor {
 }
 
 impl SystemSshExecutor {
-    fn build_args(&self, profile: &SshProfile, command: &str) -> Vec<String> {
-        let mut args = vec![
+    fn build_args(&self, host: &SshHostConfig, command: &str) -> Vec<String> {
+        vec![
             "-o".to_string(),
             "BatchMode=yes".to_string(),
             "-o".to_string(),
             format!("ConnectTimeout={}", self.connect_timeout_secs),
-            "-o".to_string(),
-            "StrictHostKeyChecking=accept-new".to_string(),
-            "-p".to_string(),
-            profile.port.to_string(),
-        ];
-
-        if let Some(identity) = profile
-            .identity_file
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            args.push("-i".to_string());
-            args.push(expand_tilde(identity));
-        }
-
-        args.push(format!("{}@{}", profile.username, profile.host));
-        args.push(command.to_string());
-        args
+            "--".to_string(),
+            host.alias.clone(),
+            command.to_string(),
+        ]
     }
-}
-
-fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return format!("{home}/{rest}");
-        }
-    }
-    path.to_string()
 }
 
 #[async_trait]
 impl SshDriver for SystemSshExecutor {
-    async fn test_connection(&self, profile: &SshProfile) -> AppResult<()> {
+    fn list_config_aliases(&self) -> AppResult<Vec<SshConfigAlias>> {
+        Ok(Vec::new())
+    }
+
+    async fn check_state(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
+        Ok(if cfg!(windows) {
+            SshHostState::DirectAvailable
+        } else {
+            SshHostState::Disconnected
+        })
+    }
+
+    async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState> {
         let out = self
             .run_command(
-                profile,
+                host,
                 "echo noexp_ssh_ok",
                 Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
+                None,
             )
             .await?;
         if out.exit_code == 0 {
-            Ok(())
+            Ok(if cfg!(windows) {
+                SshHostState::DirectAvailable
+            } else {
+                SshHostState::Connected
+            })
         } else {
             let detail = if !out.stderr.trim().is_empty() {
                 out.stderr.trim().to_string()
@@ -81,19 +75,29 @@ impl SshDriver for SystemSshExecutor {
                 format!("exit code {}", out.exit_code)
             };
             Err(AppError::Ssh(format!(
-                "SSH connection test failed for {}@{}: {detail}",
-                profile.username, profile.host
+                "SSH connection test failed for {}: {detail}",
+                host.alias
             )))
         }
     }
 
+    async fn disconnect(&self, _host: &SshHostConfig) -> AppResult<()> {
+        Ok(())
+    }
+
     async fn run_command(
         &self,
-        profile: &SshProfile,
+        host: &SshHostConfig,
         command: &str,
         timeout: Duration,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<SshRawOutput> {
-        let args = self.build_args(profile, command);
+        if host.alias.trim().is_empty() || host.alias.trim().starts_with('-') {
+            return Err(AppError::InvalidInput(
+                "Invalid OpenSSH host alias".to_string(),
+            ));
+        }
+        let args = self.build_args(host, command);
         let started = Instant::now();
 
         let child = Command::new(&self.binary)
@@ -110,16 +114,35 @@ impl SshDriver for SystemSshExecutor {
                 ))
             })?;
 
-        let output = tokio::time::timeout(timeout, child.wait_with_output())
-            .await
-            .map_err(|_| {
-                AppError::Ssh(format!(
-                    "SSH command timed out after {}ms on {}",
-                    timeout.as_millis(),
-                    profile.host
-                ))
-            })?
-            .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?;
+        let wait_fut = child.wait_with_output();
+        let output = if let Some(ref mut rx) = cancel_rx {
+            tokio::select! {
+                res = tokio::time::timeout(timeout, wait_fut) => {
+                    res.map_err(|_| AppError::Ssh(format!("SSH command timed out after {}ms on {}", timeout.as_millis(), host.alias)))?
+                        .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
+                }
+                _ = async {
+                    while !*rx.borrow() {
+                        if rx.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => {
+                    return Err(AppError::Cancelled("SSH command cancelled".to_string()));
+                }
+            }
+        } else {
+            tokio::time::timeout(timeout, wait_fut)
+                .await
+                .map_err(|_| {
+                    AppError::Ssh(format!(
+                        "SSH command timed out after {}ms on {}",
+                        timeout.as_millis(),
+                        host.alias
+                    ))
+                })?
+                .map_err(|err| AppError::Ssh(format!("SSH process wait failed: {err}")))?
+        };
 
         let duration_ms = started.elapsed().as_millis() as u64;
         let exit_code = output.status.code().unwrap_or(-1);

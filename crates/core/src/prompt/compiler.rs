@@ -434,6 +434,7 @@ mod tests {
             reasoning: None,
             reasoning_duration_ms: None,
             muted_from_context: muted,
+            token_count: 0,
             attachments,
             token_usage: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),

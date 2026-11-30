@@ -9,7 +9,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use kernel::AppError;
-use kernel::{ApprovalRequest, BrowserAction, RiskCategory};
+use kernel::{ApprovalRequest, AskKind, BrowserAction, RiskCategory, RuleLayer};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,8 +31,14 @@ impl RiskFinding {
             request_id: Uuid::new_v4().to_string(),
             conversation_id,
             space_id,
+            kind: AskKind::GuardAction,
             category: self.category,
             summary: self.summary.clone(),
+            why_asked: self.summary.clone(),
+            rule_id: Some(self.matched_rule.clone()),
+            rule_layer: Some(RuleLayer::Default),
+            matched_snippet: self.actions_preview.first().cloned(),
+            merged_items: Vec::new(),
             target_url: self.target_url.clone(),
             actions_preview: self.actions_preview.clone(),
             created_at: Utc::now().to_rfc3339(),
@@ -768,8 +774,14 @@ mod tests {
             request_id: String::new(),
             conversation_id: "conv-2".to_string(),
             space_id: Some("space-2".to_string()),
+            kind: AskKind::GuardAction,
             category: RiskCategory::DeleteData,
             summary: "Delete workspace".to_string(),
+            why_asked: "Delete workspace".to_string(),
+            rule_id: Some("delete_data".to_string()),
+            rule_layer: Some(RuleLayer::Default),
+            matched_snippet: None,
+            merged_items: Vec::new(),
             target_url: Some("https://app.example.com/danger".to_string()),
             actions_preview: vec!["click -> button.delete".to_string()],
             created_at: String::new(),
@@ -797,8 +809,14 @@ mod tests {
             request_id: "req-timeout".to_string(),
             conversation_id: "conv-3".to_string(),
             space_id: None,
+            kind: AskKind::GuardAction,
             category: RiskCategory::CaptchaOr2fa,
             summary: "Solve CAPTCHA".to_string(),
+            why_asked: "Solve CAPTCHA".to_string(),
+            rule_id: Some("captcha_or_2fa".to_string()),
+            rule_layer: Some(RuleLayer::Fixed),
+            matched_snippet: None,
+            merged_items: Vec::new(),
             target_url: None,
             actions_preview: vec![],
             created_at: Utc::now().to_rfc3339(),

@@ -16,7 +16,7 @@ import {
 import type {
   GlobalConfig,
   ModelSpec,
-  SshProfile,
+  SshHostSummary,
   TokenBudget,
 } from "@/core/bindings";
 import type { ResolvedTheme } from "@/core/theme";
@@ -53,7 +53,7 @@ interface TopNavProps {
   onToggleBudgetDrawer: () => void;
   diagnosticsOpen?: boolean;
   onToggleDiagnostics?: () => void;
-  activeSshProfile: SshProfile | null;
+  activeSshProfile: SshHostSummary | null;
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
   splitOpen: boolean;
@@ -142,18 +142,17 @@ export function TopNav({
 
   const sshActive =
     activeSshProfile !== null &&
-    (activeSshProfile.status === "connected" ||
-      activeSshProfile.status === "readonly" ||
-      activeSshProfile.status === "error");
+    (activeSshProfile.state === "connected" ||
+      activeSshProfile.state === "direct_available" ||
+      Boolean(activeSshProfile.lastError));
 
-  const sshDotColor =
-    activeSshProfile?.status === "connected"
+  const sshDotColor = activeSshProfile?.lastError
+    ? "bg-accent-rose"
+    : activeSshProfile?.state === "connected"
       ? "bg-accent-emerald"
-      : activeSshProfile?.status === "readonly"
+      : activeSshProfile?.state === "direct_available"
         ? "bg-accent-cool"
-        : activeSshProfile?.status === "error"
-          ? "bg-accent-rose"
-          : "bg-ink-muted";
+        : "bg-ink-muted";
 
   const budgetTooltip = budget
     ? t("nav.contextTooltip", {
@@ -249,7 +248,7 @@ export function TopNav({
             sshActive && activeSshProfile
               ? t("nav.sshActiveTooltip", {
                   label: activeSshProfile.label,
-                  status: translateSshStatus(activeSshProfile.status, t),
+                  status: translateSshStatus(activeSshProfile.state, t),
                 })
               : t("nav.sshIdleTooltip")
           }

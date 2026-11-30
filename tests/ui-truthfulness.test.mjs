@@ -124,11 +124,8 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
   );
   const draft = mod.createEmptySshProfileDraft("2026-01-01T00:00:00.000Z");
   assert.equal(draft.id, "");
+  assert.equal(draft.alias, "");
   assert.equal(draft.label, "");
-  assert.equal(draft.host, "");
-  assert.equal(draft.username, "");
-  assert.equal(draft.identityFile, null);
-  assert.equal(draft.port, 22);
   assert.equal(draft.readOnlyMode, true);
 });
 
