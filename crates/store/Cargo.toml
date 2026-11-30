@@ -6,9 +6,11 @@ edition.workspace = true
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 kernel = { path = "../kernel" }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

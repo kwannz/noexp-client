@@ -19,6 +19,13 @@ use crate::wiring::AppContext;
 
 const APPROVAL_TIMEOUT_SECS: u64 = 300;
 
+/// S-04: Never return the plaintext gateway API key to frontend shells.
+/// Frontend only receives `has_api_key`, `api_key_hint`, and `keychain_degraded`.
+fn sanitize_config_for_client(mut cfg: GlobalConfig) -> GlobalConfig {
+    cfg.api_key.clear();
+    cfg
+}
+
 impl AppContext {
     async fn emit_space_snapshot(&self, sink: &dyn EventSink, space_id: &str) {
         if let Ok(spaces) = self.browser.list_spaces().await {
@@ -29,11 +36,13 @@ impl AppContext {
     }
 
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
-        self.store.get_config()
+        self.store.get_config().map(sanitize_config_for_client)
     }
 
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
-        self.store.save_config(config)
+        self.store
+            .save_config(config)
+            .map(sanitize_config_for_client)
     }
 
     pub fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
@@ -589,12 +598,25 @@ mod tests {
         assert_eq!(cfg.balance_usd, 0.0);
 
         cfg.global_user_rules = "Be concise".to_string();
+        cfg.api_key = "sk-secret-dispatch-9911".to_string();
         let saved_val = ctx
             .dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
             .await
             .expect("save_config");
         let saved: GlobalConfig = serde_json::from_value(saved_val).expect("parse saved config");
         assert_eq!(saved.global_user_rules, "Be concise");
+        assert_eq!(saved.api_key, "", "S-04: save_config must never echo plaintext api_key to client");
+        assert!(saved.has_api_key);
+        assert_eq!(saved.api_key_hint.as_deref(), Some("sk-...9911"));
+
+        let fetched_val = ctx
+            .dispatch(Command::GetConfig, Arc::clone(&sink))
+            .await
+            .expect("get_config after save");
+        let fetched: GlobalConfig = serde_json::from_value(fetched_val).expect("parse fetched");
+        assert_eq!(fetched.api_key, "", "S-04: get_config must never return plaintext api_key to client");
+        assert!(fetched.has_api_key);
+        assert_eq!(fetched.api_key_hint.as_deref(), Some("sk-...9911"));
 
         let models_val = ctx
             .dispatch(Command::ListModels, Arc::clone(&sink))

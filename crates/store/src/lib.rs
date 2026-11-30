@@ -4,12 +4,14 @@ pub mod instance_lock;
 mod messages;
 pub mod migrations;
 pub mod presets;
+pub mod secrets;
 pub mod sqlite;
 mod store_impl;
 pub mod tree;
 
 pub use instance_lock::InstanceLock;
 pub use presets::default_presets;
+pub use secrets::{KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend};
 pub use sqlite::SqliteStore;
 pub use tree::TreeEngine;
 

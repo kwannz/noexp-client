@@ -3,13 +3,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::presets::{default_presets, BUILTIN_PRESETS_VERSION};
+use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend};
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, ScenarioPreset};
-use crate::presets::{default_presets, BUILTIN_PRESETS_VERSION};
 
 #[derive(Clone)]
 pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
+    secrets: Arc<dyn SecretBackend>,
 }
 
 impl SqliteStore {
@@ -20,9 +22,24 @@ impl SqliteStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
+        let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::for_db_path(path_ref));
+        Self::open_with_secret_backend(path_ref, secrets)
+    }
+
+    pub fn open_with_secret_backend(
+        path: impl AsRef<Path>,
+        secrets: Arc<dyn SecretBackend>,
+    ) -> AppResult<Self> {
+        let path_ref = path.as_ref();
+        if let Some(parent) = path_ref.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
         let conn = Connection::open(path_ref).db()?;
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
+            secrets,
         };
         store.configure_pragmas(false)?;
         store.init_schema()?;
@@ -33,6 +50,7 @@ impl SqliteStore {
         let conn = Connection::open_in_memory().db()?;
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
+            secrets: Arc::new(MemorySecretStore::default()),
         };
         store.configure_pragmas(true)?;
         store.init_schema()?;
@@ -70,16 +88,36 @@ impl SqliteStore {
                 "INSERT INTO global_config (
                     id, gateway_base_url, api_key, global_user_rules,
                     balance_usd, default_model, max_self_heal_retries
-                ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
+                ) VALUES (1, ?1, '', ?2, ?3, ?4, ?5)",
                 params![
                     defaults.gateway_base_url,
-                    defaults.api_key,
                     defaults.global_user_rules,
                     defaults.balance_usd,
                     defaults.default_model,
                     defaults.max_self_heal_retries,
                 ],
-            ).db()?;
+            )
+            .db()?;
+        } else {
+            // S-04: migrate any legacy plaintext gateway API key out of SQLite and scrub the column.
+            let legacy_key: String = conn
+                .query_row(
+                    "SELECT api_key FROM global_config WHERE id = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .db()?;
+            let trimmed_legacy = legacy_key.trim();
+            if !trimmed_legacy.is_empty() {
+                self.secrets.set_api_key(trimmed_legacy)?;
+                conn.execute("UPDATE global_config SET api_key = '' WHERE id = 1", [])
+                    .db()?;
+                tracing::info!(
+                    code = "STO-011",
+                    keychain_degraded = self.secrets.is_degraded(),
+                    "Migrated legacy plaintext gateway API key from SQLite to secret backend"
+                );
+            }
         }
 
         for (idx, preset) in default_presets().iter().enumerate() {
@@ -169,27 +207,32 @@ impl SqliteStore {
     }
 
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
+        let stored_key = match self.secrets.get_api_key()? {
+            Some(key) => key,
+            None => String::new(),
+        };
+        let secret = kernel::Secret::new(stored_key.clone());
+        let has_api_key = !secret.is_empty();
+        let api_key_hint = secret.masked_hint();
+        let keychain_degraded = self.secrets.is_degraded();
+
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT gateway_base_url, api_key, global_user_rules,
+            "SELECT gateway_base_url, global_user_rules,
                     balance_usd, default_model, max_self_heal_retries
              FROM global_config WHERE id = 1",
             [],
             |row| {
-                let api_key: String = row.get(1)?;
-                let secret = kernel::Secret::new(api_key.clone());
-                let has_api_key = !secret.is_empty();
-                let api_key_hint = secret.masked_hint();
                 Ok(GlobalConfig {
                     gateway_base_url: row.get(0)?,
-                    api_key,
+                    api_key: stored_key.clone(),
                     has_api_key,
-                    api_key_hint,
-                    keychain_degraded: false,
-                    global_user_rules: row.get(2)?,
-                    balance_usd: row.get(3)?,
-                    default_model: row.get(4)?,
-                    max_self_heal_retries: row.get(5)?,
+                    api_key_hint: api_key_hint.clone(),
+                    keychain_degraded,
+                    global_user_rules: row.get(1)?,
+                    balance_usd: row.get(2)?,
+                    default_model: row.get(3)?,
+                    max_self_heal_retries: row.get(4)?,
                 })
             },
         )
@@ -220,25 +263,36 @@ impl SqliteStore {
             ));
         }
 
+        // S-04: Never persist plaintext API keys in SQLite.
+        // - Non-empty `api_key`: store/replace in secret backend.
+        // - Empty `api_key` + `has_api_key == false`: explicitly clear stored secret.
+        // - Empty `api_key` + `has_api_key == true`: preserve existing secret when editing other settings.
+        let trimmed_key = config.api_key.trim();
+        if !trimmed_key.is_empty() {
+            self.secrets.set_api_key(trimmed_key)?;
+        } else if !config.has_api_key {
+            self.secrets.delete_api_key()?;
+        }
+
         let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE global_config
              SET gateway_base_url = ?1,
-                 api_key = ?2,
-                 global_user_rules = ?3,
-                 balance_usd = ?4,
-                 default_model = ?5,
-                 max_self_heal_retries = ?6
+                 api_key = '',
+                 global_user_rules = ?2,
+                 balance_usd = ?3,
+                 default_model = ?4,
+                 max_self_heal_retries = ?5
              WHERE id = 1",
             params![
                 normalized_url,
-                config.api_key,
                 config.global_user_rules,
                 config.balance_usd,
                 config.default_model.trim(),
                 config.max_self_heal_retries,
             ],
-        ).db()?;
+        )
+        .db()?;
         drop(conn);
         self.get_config()
     }

@@ -372,6 +372,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
         setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
     let mut cfg3 = store3.get_config().expect("cfg3");
     cfg3.api_key = String::new();
+    cfg3.has_api_key = false;
     store3.save_config(&cfg3).expect("save cfg3");
     let conv3 = store3
         .create_conversation(Some("R-01 NoDup".to_string()), Some("gpt-4.1".to_string()), None)
@@ -422,6 +423,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
         setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
+    cfg.has_api_key = false;
     store.save_config(&cfg).expect("save empty api_key");
     let conv = store
         .create_conversation(Some("R-01 Spawn Defer".to_string()), Some("gpt-4.1".to_string()), None)

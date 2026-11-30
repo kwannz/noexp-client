@@ -1,0 +1,373 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use kernel::{AppError, AppResult, ErrorClass};
+
+use crate::instance_lock::InstanceLock;
+
+pub const KEYRING_SERVICE: &str = "ai.noexp.workspace";
+pub const DEFAULT_KEYRING_ACCOUNT: &str = "gateway_api_key";
+pub const FALLBACK_SECRET_FILE_NAME: &str = ".noexp_secret";
+
+/// Storage abstraction for the gateway API key so SQLite never stores plaintext secrets.
+pub trait SecretBackend: Send + Sync {
+    fn get_api_key(&self) -> AppResult<Option<String>>;
+    fn set_api_key(&self, key: &str) -> AppResult<()>;
+    fn delete_api_key(&self) -> AppResult<()>;
+    fn is_degraded(&self) -> bool;
+}
+
+/// Low-level OS keychain provider, abstracted for deterministic fallback testing.
+pub trait KeyringProvider: Send + Sync {
+    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String>;
+    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String>;
+    fn delete_password(&self, service: &str, account: &str) -> Result<(), String>;
+}
+
+struct OsKeyringProvider;
+
+impl KeyringProvider for OsKeyringProvider {
+    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        match entry.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        entry.set_password(secret).map_err(|e| e.to_string())
+    }
+
+    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+}
+
+/// In-memory secret backend used by `SqliteStore::open_in_memory()` so unit tests
+/// remain completely isolated from the host OS keychain.
+#[derive(Default)]
+pub struct MemorySecretStore {
+    value: Mutex<Option<String>>,
+}
+
+impl SecretBackend for MemorySecretStore {
+    fn get_api_key(&self) -> AppResult<Option<String>> {
+        let guard = self
+            .value
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
+        Ok(guard.clone())
+    }
+
+    fn set_api_key(&self, key: &str) -> AppResult<()> {
+        let mut guard = self
+            .value
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
+        let trimmed = key.trim();
+        *guard = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        Ok(())
+    }
+
+    fn delete_api_key(&self) -> AppResult<()> {
+        let mut guard = self
+            .value
+            .lock()
+            .map_err(|e| AppError::Storage(format!("Secret mutex poisoned: {e}")))?;
+        *guard = None;
+        Ok(())
+    }
+
+    fn is_degraded(&self) -> bool {
+        false
+    }
+}
+
+/// OS keychain secret store with explicit `0600` local-file degradation when the
+/// platform keychain service is unavailable (Rule 15 + S-04).
+pub struct KeyringSecretStore {
+    service: String,
+    account: String,
+    fallback_path: PathBuf,
+    degraded: AtomicBool,
+    provider: Arc<dyn KeyringProvider>,
+}
+
+impl KeyringSecretStore {
+    pub fn for_db_path(db_path: &Path) -> Self {
+        let data_dir = db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let account = derive_account_name(data_dir);
+        Self::with_provider(
+            KEYRING_SERVICE,
+            account,
+            data_dir.join(FALLBACK_SECRET_FILE_NAME),
+            Arc::new(OsKeyringProvider),
+        )
+    }
+
+    pub fn with_provider(
+        service: impl Into<String>,
+        account: impl Into<String>,
+        fallback_path: PathBuf,
+        provider: Arc<dyn KeyringProvider>,
+    ) -> Self {
+        Self {
+            service: service.into(),
+            account: account.into(),
+            fallback_path,
+            degraded: AtomicBool::new(false),
+            provider,
+        }
+    }
+
+    pub fn fallback_path(&self) -> &Path {
+        &self.fallback_path
+    }
+
+    fn read_fallback_file(&self) -> AppResult<Option<String>> {
+        match fs::read_to_string(&self.fallback_path) {
+            Ok(raw) => {
+                let trimmed = raw.trim().to_string();
+                if trimmed.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(trimmed))
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(AppError::coded(
+                "STO-012",
+                ErrorClass::UserFixable,
+                format!(
+                    "Failed to read local secret fallback file '{}'",
+                    self.fallback_path.display()
+                ),
+            )
+            .with_cause(err.to_string())),
+        }
+    }
+
+    fn write_fallback_file(&self, key: &str) -> AppResult<()> {
+        if let Some(parent) = self.fallback_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+
+        let mut file = opts.open(&self.fallback_path).map_err(|err| {
+            AppError::coded(
+                "STO-013",
+                ErrorClass::UserFixable,
+                format!(
+                    "Failed to create local secret fallback file '{}'",
+                    self.fallback_path.display()
+                ),
+            )
+            .with_cause(err.to_string())
+        })?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = fs::Permissions::from_mode(0o600);
+            fs::set_permissions(&self.fallback_path, perms).map_err(|err| {
+                AppError::coded(
+                    "STO-013",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Failed to tighten permissions on '{}'",
+                        self.fallback_path.display()
+                    ),
+                )
+                .with_cause(err.to_string())
+            })?;
+        }
+
+        file.write_all(key.as_bytes()).map_err(|err| {
+            AppError::coded(
+                "STO-013",
+                ErrorClass::UserFixable,
+                format!(
+                    "Failed to write local secret fallback file '{}'",
+                    self.fallback_path.display()
+                ),
+            )
+            .with_cause(err.to_string())
+        })?;
+        file.flush()?;
+        Ok(())
+    }
+
+    fn remove_fallback_file(&self) -> AppResult<()> {
+        match fs::remove_file(&self.fallback_path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(AppError::coded(
+                "STO-014",
+                ErrorClass::UserFixable,
+                format!(
+                    "Failed to remove local secret fallback file '{}'",
+                    self.fallback_path.display()
+                ),
+            )
+            .with_cause(err.to_string())),
+        }
+    }
+}
+
+impl SecretBackend for KeyringSecretStore {
+    fn get_api_key(&self) -> AppResult<Option<String>> {
+        match self.provider.get_password(&self.service, &self.account) {
+            Ok(Some(secret)) => {
+                let trimmed = secret.trim().to_string();
+                self.degraded.store(false, Ordering::Relaxed);
+                if trimmed.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(trimmed))
+                }
+            }
+            Ok(None) => {
+                // Keyring is healthy; if a fallback file exists from a previous degraded run,
+                // promote it into the OS keychain and remove the local fallback file.
+                if let Some(fallback_secret) = self.read_fallback_file()? {
+                    match self
+                        .provider
+                        .set_password(&self.service, &self.account, &fallback_secret)
+                    {
+                        Ok(()) => {
+                            self.degraded.store(false, Ordering::Relaxed);
+                            if let Err(err) = self.remove_fallback_file() {
+                                tracing::warn!(
+                                    code = "STO-014",
+                                    error = %err,
+                                    "Promoted API key to OS keychain but failed to remove fallback file"
+                                );
+                            }
+                            Ok(Some(fallback_secret))
+                        }
+                        Err(err) => {
+                            self.degraded.store(true, Ordering::Relaxed);
+                            tracing::warn!(
+                                code = "STO-010",
+                                error = %err,
+                                fallback = %self.fallback_path.display(),
+                                "OS keychain unavailable during secret promotion; continuing in degraded 0600 file mode"
+                            );
+                            Ok(Some(fallback_secret))
+                        }
+                    }
+                } else {
+                    self.degraded.store(false, Ordering::Relaxed);
+                    Ok(None)
+                }
+            }
+            Err(err) => {
+                self.degraded.store(true, Ordering::Relaxed);
+                tracing::warn!(
+                    code = "STO-010",
+                    error = %err,
+                    fallback = %self.fallback_path.display(),
+                    "OS keychain unavailable; falling back to local 0600 secret file"
+                );
+                self.read_fallback_file()
+            }
+        }
+    }
+
+    fn set_api_key(&self, key: &str) -> AppResult<()> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return self.delete_api_key();
+        }
+        match self
+            .provider
+            .set_password(&self.service, &self.account, trimmed)
+        {
+            Ok(()) => {
+                self.degraded.store(false, Ordering::Relaxed);
+                if let Err(err) = self.remove_fallback_file() {
+                    tracing::warn!(
+                        code = "STO-014",
+                        error = %err,
+                        "Stored API key in OS keychain but failed to remove old fallback file"
+                    );
+                }
+                Ok(())
+            }
+            Err(err) => {
+                self.degraded.store(true, Ordering::Relaxed);
+                tracing::warn!(
+                    code = "STO-010",
+                    error = %err,
+                    fallback = %self.fallback_path.display(),
+                    "OS keychain unavailable; storing API key in local 0600 fallback file"
+                );
+                self.write_fallback_file(trimmed)
+            }
+        }
+    }
+
+    fn delete_api_key(&self) -> AppResult<()> {
+        if let Err(err) = self.provider.delete_password(&self.service, &self.account) {
+            self.degraded.store(true, Ordering::Relaxed);
+            tracing::warn!(
+                code = "STO-010",
+                error = %err,
+                "OS keychain unavailable while deleting API key; clearing fallback file"
+            );
+        }
+        self.remove_fallback_file()
+    }
+
+    fn is_degraded(&self) -> bool {
+        self.degraded.load(Ordering::Relaxed)
+    }
+}
+
+fn derive_account_name(data_dir: &Path) -> String {
+    let default_dir = InstanceLock::default_data_dir();
+    if data_dir == default_dir {
+        return DEFAULT_KEYRING_ACCOUNT.to_string();
+    }
+    let normalized = fs::canonicalize(data_dir)
+        .unwrap_or_else(|_| data_dir.to_path_buf())
+        .to_string_lossy()
+        .to_string();
+    let hash = fnv1a_64(normalized.as_bytes());
+    format!("{DEFAULT_KEYRING_ACCOUNT}:{hash:016x}")
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}

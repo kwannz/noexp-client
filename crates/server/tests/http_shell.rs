@@ -548,6 +548,10 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
     )
     .await;
     assert_eq!(cfg_resp.status, 200, "save_config failed: {}", cfg_resp.body);
+    let saved_cfg_json: Value = serde_json::from_str(&cfg_resp.body).expect("saved cfg json");
+    assert_eq!(saved_cfg_json["apiKey"].as_str(), Some(""));
+    assert_eq!(saved_cfg_json["hasApiKey"].as_bool(), Some(true));
+    assert_eq!(saved_cfg_json["apiKeyHint"].as_str(), Some("sk-...-e2e"));
 
     // 4. Create conversation via POST /api/command.
     let create_conv_body = json!({
@@ -726,6 +730,33 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
         active_path[1]["content"].as_str(),
         Some("Hello from noexp HTTP shell!")
     );
+
+    // Clean up test API key from host keychain/fallback before shutting down.
+    let clear_cfg_body = json!({
+        "cmd": "save_config",
+        "args": {
+            "config": {
+                "gatewayBaseUrl": format!("http://{gw_addr}/v1"),
+                "apiKey": "",
+                "hasApiKey": false,
+                "globalUserRules": "Be concise.",
+                "balanceUsd": 0.0,
+                "defaultModel": "gpt-4.1",
+                "maxSelfHealRetries": 1
+            }
+        }
+    })
+    .to_string();
+    let clear_resp = send_raw_http(
+        port,
+        "POST",
+        "/api/command",
+        Some(&host),
+        &auth_headers,
+        Some(&clear_cfg_body),
+    )
+    .await;
+    assert_eq!(clear_resp.status, 200);
 
     srv.shutdown().await.expect("shutdown");
 }

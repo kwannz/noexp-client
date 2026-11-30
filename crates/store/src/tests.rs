@@ -49,7 +49,18 @@ fn schema_init_config_balance_and_presets() {
     let reopened = SqliteStore::open(&db_path).expect("reopen sqlite store");
     let persisted = reopened.get_config().expect("read persisted config");
     assert_eq!(persisted.gateway_base_url, "https://gateway.prism.local/v1");
+    assert_eq!(persisted.api_key, "sk-test-12345");
+    assert!(persisted.has_api_key);
+    assert_eq!(persisted.api_key_hint.as_deref(), Some("sk-...2345"));
     assert!((persisted.balance_usd - 0.0).abs() < 1e-9);
+
+    // Clean up test credential from host keychain/fallback.
+    let mut cleared = persisted;
+    cleared.api_key.clear();
+    cleared.has_api_key = false;
+    let cleared = reopened.save_config(&cleared).expect("clear test api key");
+    assert!(!cleared.has_api_key);
+    assert!(cleared.api_key.is_empty());
 }
 
 #[test]
@@ -508,5 +519,199 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
         .expect("exists");
     assert_eq!(custom.title, "Custom Skill");
     assert!(store.get_preset("browser-research").expect("get").is_some());
+}
+
+#[test]
+fn s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_back() {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use crate::{KeyringProvider, KeyringSecretStore};
+
+    #[derive(Default)]
+    struct FakeKeyring {
+        entries: Mutex<HashMap<(String, String), String>>,
+    }
+
+    impl KeyringProvider for FakeKeyring {
+        fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+            Ok(self
+                .entries
+                .lock()
+                .unwrap()
+                .get(&(service.to_string(), account.to_string()))
+                .cloned())
+        }
+
+        fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert((service.to_string(), account.to_string()), secret.to_string());
+            Ok(())
+        }
+
+        fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
+            self.entries
+                .lock()
+                .unwrap()
+                .remove(&(service.to_string(), account.to_string()));
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("legacy_secret.db");
+
+    // Seed a legacy DB with a plaintext API key stored directly in SQLite.
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw db");
+        conn.execute_batch(
+            "
+            CREATE TABLE global_config (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                gateway_base_url TEXT NOT NULL,
+                api_key TEXT NOT NULL,
+                global_user_rules TEXT NOT NULL,
+                balance_usd REAL NOT NULL,
+                default_model TEXT NOT NULL,
+                max_self_heal_retries INTEGER NOT NULL DEFAULT 2
+            );
+            INSERT INTO global_config (id, gateway_base_url, api_key, global_user_rules, balance_usd, default_model, max_self_heal_retries)
+            VALUES (1, 'https://api.openai.com/v1', 'sk-legacy-plaintext-9988', 'rules', 5.0, 'gpt-4.1', 2);
+            ",
+        )
+        .expect("seed legacy config");
+    }
+
+    let fake_keyring = Arc::new(FakeKeyring::default());
+    let backend = Arc::new(KeyringSecretStore::with_provider(
+        "ai.noexp.workspace",
+        "test_account",
+        dir.path().join(".noexp_secret"),
+        fake_keyring.clone(),
+    ));
+
+    let store = SqliteStore::open_with_secret_backend(&db_path, backend).expect("open migrated db");
+    let cfg = store.get_config().expect("get migrated config");
+    assert_eq!(cfg.api_key, "sk-legacy-plaintext-9988");
+    assert!(cfg.has_api_key);
+    assert_eq!(cfg.api_key_hint.as_deref(), Some("sk-...9988"));
+    assert!(!cfg.keychain_degraded);
+
+    // SQLite column MUST be scrubbed immediately upon migration.
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("inspect raw sqlite");
+        let raw_key: String = conn
+            .query_row("SELECT api_key FROM global_config WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("query raw api_key");
+        assert_eq!(raw_key, "", "legacy plaintext api_key must be scrubbed from SQLite");
+    }
+
+    // Editing other settings with empty api_key + has_api_key=true preserves the stored key.
+    let mut updated = cfg.clone();
+    updated.api_key.clear();
+    updated.has_api_key = true;
+    updated.global_user_rules = "Updated rules".to_string();
+    let after_rules = store.save_config(&updated).expect("save rules");
+    assert_eq!(after_rules.api_key, "sk-legacy-plaintext-9988");
+    assert!(after_rules.has_api_key);
+
+    // Saving a new API key updates keyring and keeps SQLite column empty.
+    let mut rotated = after_rules.clone();
+    rotated.api_key = "sk-rotated-key-4321".to_string();
+    let after_rotate = store.save_config(&rotated).expect("rotate key");
+    assert_eq!(after_rotate.api_key, "sk-rotated-key-4321");
+    assert_eq!(after_rotate.api_key_hint.as_deref(), Some("sk-...4321"));
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("inspect raw sqlite");
+        let raw_key: String = conn
+            .query_row("SELECT api_key FROM global_config WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("query raw api_key");
+        assert_eq!(raw_key, "", "save_config must never write plaintext api_key into SQLite");
+    }
+
+    // Explicitly clearing with empty api_key + has_api_key=false removes the secret.
+    let mut cleared = after_rotate;
+    cleared.api_key.clear();
+    cleared.has_api_key = false;
+    let after_clear = store.save_config(&cleared).expect("clear key");
+    assert!(!after_clear.has_api_key);
+    assert!(after_clear.api_key.is_empty());
+    assert!(after_clear.api_key_hint.is_none());
+}
+
+#[test]
+fn s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag() {
+    use std::sync::Arc;
+
+    use crate::{KeyringProvider, KeyringSecretStore};
+
+    struct UnavailableKeyring;
+
+    impl KeyringProvider for UnavailableKeyring {
+        fn get_password(&self, _service: &str, _account: &str) -> Result<Option<String>, String> {
+            Err("D-Bus secret service unavailable".to_string())
+        }
+
+        fn set_password(&self, _service: &str, _account: &str, _secret: &str) -> Result<(), String> {
+            Err("D-Bus secret service unavailable".to_string())
+        }
+
+        fn delete_password(&self, _service: &str, _account: &str) -> Result<(), String> {
+            Err("D-Bus secret service unavailable".to_string())
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("degraded.db");
+    let fallback_path = dir.path().join(".noexp_secret");
+    let backend = Arc::new(KeyringSecretStore::with_provider(
+        "ai.noexp.workspace",
+        "degraded_test",
+        fallback_path.clone(),
+        Arc::new(UnavailableKeyring),
+    ));
+
+    let store = SqliteStore::open_with_secret_backend(&db_path, backend).expect("open store");
+    let mut cfg = store.get_config().expect("get initial config");
+    assert!(cfg.keychain_degraded, "unavailable keyring must surface keychain_degraded=true");
+
+    cfg.api_key = "sk-fallback-secret-7777".to_string();
+    let saved = store.save_config(&cfg).expect("save via fallback");
+    assert!(saved.keychain_degraded);
+    assert!(saved.has_api_key);
+    assert_eq!(saved.api_key, "sk-fallback-secret-7777");
+    assert_eq!(saved.api_key_hint.as_deref(), Some("sk-...7777"));
+    assert!(fallback_path.exists(), "fallback secret file must be created");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&fallback_path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "fallback secret file must enforce 0600 permissions");
+    }
+
+    // Reopening with the same degraded provider reads the secret back from the 0600 file.
+    drop(store);
+    let backend2 = Arc::new(KeyringSecretStore::with_provider(
+        "ai.noexp.workspace",
+        "degraded_test",
+        fallback_path.clone(),
+        Arc::new(UnavailableKeyring),
+    ));
+    let reopened =
+        SqliteStore::open_with_secret_backend(&db_path, backend2).expect("reopen store");
+    let reloaded = reopened.get_config().expect("reload config");
+    assert!(reloaded.keychain_degraded);
+    assert_eq!(reloaded.api_key, "sk-fallback-secret-7777");
 }
 
