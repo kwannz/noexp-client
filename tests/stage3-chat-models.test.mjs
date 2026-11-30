@@ -737,3 +737,72 @@ test("[D-09] voice dictation merges transcripts incrementally without clobbering
   assert.match(composerSrc, /mergeVoiceRecognitionResults/);
   assert.doesNotMatch(composerSrc, /voiceBaseValueRef/);
 });
+
+test("[D-13] attachments enforce per-file/total/count limits and surface read errors without dropping valid files", async () => {
+  const {
+    MAX_ATTACHMENT_BYTES,
+    MAX_TOTAL_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_COUNT,
+    processAttachmentFiles,
+  } = await loadTsModule("src/features/chat/attachments.ts", "attachments.mjs");
+
+  assert.ok(MAX_ATTACHMENT_BYTES > 0);
+  assert.ok(MAX_TOTAL_ATTACHMENT_BYTES >= MAX_ATTACHMENT_BYTES);
+  assert.ok(MAX_ATTACHMENT_COUNT > 0);
+
+  const okFile = { name: "notes.md", type: "text/markdown", size: 2048 };
+  const hugeFile = {
+    name: "movie.mp4",
+    type: "video/mp4",
+    size: MAX_ATTACHMENT_BYTES + 1,
+  };
+  const brokenFile = { name: "corrupt.png", type: "image/png", size: 1024 };
+
+  const res = await processAttachmentFiles(
+    [okFile, hugeFile, brokenFile],
+    [],
+    async (f) => {
+      if (f.name === "corrupt.png") {
+        throw new Error("Permission denied");
+      }
+      return {
+        id: `att-${f.name}`,
+        kind: f.type.startsWith("image/") ? "image" : "file",
+        name: f.name,
+        mimeType: f.type,
+        dataUrlOrPath: "data:text/plain;base64,QQ==",
+        sizeBytes: f.size,
+      };
+    },
+  );
+
+  // Valid file accepted even when sibling files fail validation or reading
+  assert.equal(res.accepted.length, 1);
+  assert.equal(res.accepted[0].name, "notes.md");
+  // Both oversized and read-failed files produce explicit user-facing errors
+  assert.equal(res.errors.length, 2);
+  assert.match(res.errors[0], /movie\.mp4/);
+  assert.match(res.errors[1], /corrupt\.png/);
+
+  // Count limit enforced
+  const existingMax = Array.from({ length: MAX_ATTACHMENT_COUNT }, (_, i) => ({
+    sizeBytes: 100,
+    id: `e-${i}`,
+  }));
+  const overCount = await processAttachmentFiles(
+    [okFile],
+    existingMax,
+    async () => {
+      throw new Error("should not read over-count file");
+    },
+  );
+  assert.equal(overCount.accepted.length, 0);
+  assert.equal(overCount.errors.length, 1);
+
+  const composerSrc = await readFile(
+    path.join(rootDir, "src/features/chat/Composer.tsx"),
+    "utf8",
+  );
+  assert.match(composerSrc, /processAttachmentFiles/);
+  assert.match(composerSrc, /attachmentError/);
+});

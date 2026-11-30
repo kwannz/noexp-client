@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowUp,
   AtSign,
   Brain,
@@ -27,6 +28,10 @@ import { isImeComposing } from "@/ui/ime";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { useChatStore } from "@/features/chat/store";
+import {
+  processAttachmentFiles,
+  readFileAsAttachment,
+} from "@/features/chat/attachments";
 import {
   createVoiceMergeState,
   mergeVoiceRecognitionResults,
@@ -59,24 +64,6 @@ interface ComposerProps {
   onEnhancePrompt: () => void;
   onSend: () => void;
   onCancel: () => void;
-}
-
-function readFileAsAttachment(file: File): Promise<Attachment> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      resolve({
-        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        kind: file.type.startsWith("image/") ? "image" : "file",
-        name: file.name || "pasted-file",
-        mimeType: file.type || "text/plain",
-        dataUrlOrPath: String(reader.result ?? ""),
-        sizeBytes: file.size,
-      });
-    };
-    reader.onerror = () => reject(new Error("Failed to read file"));
-    reader.readAsDataURL(file);
-  });
 }
 
 const PHASE_LABELS: Record<HarnessPhase, string> = {
@@ -161,6 +148,7 @@ export function Composer({
   }, [value]);
 
   const [isDragOver, setIsDragOver] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
 
@@ -336,8 +324,19 @@ export function Composer({
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
-    const loaded = await Promise.all(files.map(readFileAsAttachment));
-    onAddAttachments(loaded);
+    const { accepted, errors } = await processAttachmentFiles(
+      files,
+      attachments,
+      readFileAsAttachment,
+    );
+    if (accepted.length > 0) {
+      onAddAttachments(accepted);
+    }
+    if (errors.length > 0) {
+      setAttachmentError(errors.join(" "));
+    } else {
+      setAttachmentError(null);
+    }
   };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -448,6 +447,27 @@ export function Composer({
                 </Badge>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Attachment Validation / Read Error Banner (D-13) */}
+        {attachmentError && (
+          <div
+            role="alert"
+            className="mb-2 flex items-start justify-between gap-2 rounded-xl bg-[var(--bg-danger-surface)] border border-accent-rose/40 px-3 py-2 text-[11.5px] text-accent-rose shadow-sm animate-surface-enter"
+          >
+            <div className="flex items-start gap-1.5 min-w-0">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span className="leading-snug">{attachmentError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAttachmentError(null)}
+              aria-label="Dismiss attachment error"
+              className="p-0.5 rounded text-accent-rose/80 hover:text-accent-rose transition-colors shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
