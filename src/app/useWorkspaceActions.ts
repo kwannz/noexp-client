@@ -84,7 +84,11 @@ interface UseWorkspaceActionsParams {
   setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
   handleSyncModels: (silent?: boolean) => Promise<void>;
   focusComposer: () => void;
-  showToast: (text: string, kind?: "info" | "error") => void;
+  showToast: (
+    text: string,
+    kind?: "info" | "error",
+    meta?: { err?: unknown; runId?: string | null },
+  ) => void;
 }
 
 export function useWorkspaceActions({
@@ -153,7 +157,7 @@ export function useWorkspaceActions({
         setConversations(list);
         return list;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error");
+        showToast(extractErrorMessage(err), "error", { err });
         return [];
       }
     },
@@ -182,7 +186,7 @@ export function useWorkspaceActions({
         }
         setArtifact(latestArtifact);
       } catch (err) {
-        showToast(extractErrorMessage(err), "error");
+        showToast(extractErrorMessage(err), "error", { err });
       }
     },
     [
@@ -227,7 +231,7 @@ export function useWorkspaceActions({
         }
         focusComposer();
       } catch (err) {
-        showToast(extractErrorMessage(err), "error");
+        showToast(extractErrorMessage(err), "error", { err });
       }
     },
     [
@@ -260,7 +264,7 @@ export function useWorkspaceActions({
       );
       setActiveSpaceId(created.spaceId);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
 
@@ -290,7 +294,7 @@ export function useWorkspaceActions({
         const view = await ipc.getConversationTree(activeConvId);
         setTreeView(view);
       } catch (err) {
-        showToast(extractErrorMessage(err), "error");
+        showToast(extractErrorMessage(err), "error", { err });
       }
     }
     showToast(`Preset active: ${preset.title}`);
@@ -309,7 +313,7 @@ export function useWorkspaceActions({
         setTreeView(view);
         showToast("Preset cleared");
       } catch (err) {
-        showToast(extractErrorMessage(err), "error");
+        showToast(extractErrorMessage(err), "error", { err });
       }
     }
     focusComposer();
@@ -322,7 +326,7 @@ export function useWorkspaceActions({
       setTreeView(view);
       showToast("History compacted into rolling summary");
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -366,7 +370,7 @@ export function useWorkspaceActions({
         }
       }
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
       return;
     }
 
@@ -407,7 +411,7 @@ export function useWorkspaceActions({
             }
           }
         } catch (err) {
-          showToast(extractErrorMessage(err), "error");
+          showToast(extractErrorMessage(err), "error", { err });
           await refreshConversations(searchQueryRef.current);
         }
       },
@@ -432,7 +436,7 @@ export function useWorkspaceActions({
         showToast("Thread renamed");
       }
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -464,7 +468,7 @@ export function useWorkspaceActions({
       );
       showToast("Exported conversation as Markdown");
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -542,7 +546,7 @@ export function useWorkspaceActions({
       setActiveRunId(null);
       setStreamingMessageId(null);
       setHarnessPhase("failed");
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     } finally {
       sendingRef.current = false;
     }
@@ -578,7 +582,7 @@ export function useWorkspaceActions({
     } catch (err) {
       setActiveRunId(null);
       setStreamingMessageId(null);
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -590,7 +594,7 @@ export function useWorkspaceActions({
       setStreamingMessageId(null);
       setHarnessPhase("cancelled");
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -604,7 +608,7 @@ export function useWorkspaceActions({
       });
       setTreeView(view);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -619,7 +623,7 @@ export function useWorkspaceActions({
       await loadConversationTree(forked.id);
       showToast(`Forked to "${forked.title}"`);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -646,7 +650,7 @@ export function useWorkspaceActions({
         };
       });
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -673,7 +677,7 @@ export function useWorkspaceActions({
       );
       focusComposer();
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     } finally {
       setIsEnhancing(false);
     }
@@ -696,7 +700,7 @@ export function useWorkspaceActions({
       }
       return true;
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
       return false;
     }
   };
@@ -718,7 +722,7 @@ export function useWorkspaceActions({
         return next;
       });
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -739,7 +743,7 @@ export function useWorkspaceActions({
       setSpaces(updated);
       return res;
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
       return null;
     }
   };
@@ -758,7 +762,7 @@ export function useWorkspaceActions({
       setActiveSshProfileId(saved.id);
       showToast(`Saved host "${saved.label}"`);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -773,7 +777,7 @@ export function useWorkspaceActions({
         return next;
       });
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -788,7 +792,7 @@ export function useWorkspaceActions({
       );
       showToast(`SSH ${updated.label}: ${updated.status}`);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -800,7 +804,7 @@ export function useWorkspaceActions({
       );
       showToast(`Disconnected ${updated.label}`);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
@@ -820,7 +824,7 @@ export function useWorkspaceActions({
       }
       return res;
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
       return null;
     }
   };
@@ -831,7 +835,7 @@ export function useWorkspaceActions({
     try {
       return await ipc.fetchOffloadedRef(refId);
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
       return null;
     }
   };
@@ -852,7 +856,7 @@ export function useWorkspaceActions({
         approved ? "info" : "error",
       );
     } catch (err) {
-      showToast(extractErrorMessage(err), "error");
+      showToast(extractErrorMessage(err), "error", { err });
     }
   };
 

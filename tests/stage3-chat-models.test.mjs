@@ -470,7 +470,7 @@ test("[U-02] retry action provides 1-click same-model retry alongside model-swit
   assert.match(popoverSrc, /resolveQuickRetryModel\s*\(/);
   assert.match(
     popoverSrc,
-    /aria-label="Switch model and retry"/,
+    /aria-label=\{t\("chat\.switchModelRetry"\)\}/,
     "Model switcher chevron must be a distinct secondary button",
   );
 });
@@ -651,7 +651,7 @@ test("[D-03] clicking a quick starter prompt protects in-progress composer draft
   assert.match(streamSrc, /resolveQuickPromptClick\s*\(/);
   assert.match(streamSrc, /stashDraft/);
   assert.match(composerSrc, /stashedDraft/);
-  assert.match(composerSrc, /Restore draft/);
+  assert.match(composerSrc, /t\("chat\.restoreDraft"\)/);
 });
 
 test("[D-08] enhancing a prompt stores original draft for 1-click undo", async () => {
@@ -682,7 +682,7 @@ test("[D-08] enhancing a prompt stores original draft for 1-click undo", async (
   );
   assert.match(actionsSrc, /setEnhancedSnapshot\s*\(/);
   assert.match(composerSrc, /enhancedSnapshot/);
-  assert.match(composerSrc, /Undo enhance/);
+  assert.match(composerSrc, /t\("chat\.undoEnhance"\)/);
 });
 
 test("[D-09] voice dictation merges transcripts incrementally without clobbering manual edits", async () => {
@@ -907,15 +907,17 @@ test("[R-11] exclusive Stage 3B files have zero error-swallowing or forbidden UI
   const isolationHits = report.checks["feature-isolation"]?.findings ?? [];
   assert.deepEqual(isolationHits, [], "Feature isolation must remain 0 errors");
 
-  // Verify standalone Stage 3B i18n keys have identical keys across en / zh-CN / zh-TW
-  const { CHAT_MODELS_I18N } = await loadTsModule(
-    "src/core/i18n/chatModelsKeys.ts",
-    "chatModelsKeys.mjs",
-  );
-  const enKeys = Object.keys(CHAT_MODELS_I18N.en).sort();
-  assert.ok(enKeys.length >= 15, "chatModelsKeys must cover new Stage 3B UI copy");
-  assert.deepEqual(Object.keys(CHAT_MODELS_I18N["zh-CN"]).sort(), enKeys);
-  assert.deepEqual(Object.keys(CHAT_MODELS_I18N["zh-TW"]).sort(), enKeys);
+  // Verify merged Stage 3 i18n dictionaries have identical keys across en / zh-CN / zh-TW
+  const [enMod, zhCnMod, zhTwMod] = await Promise.all([
+    loadTsModule("src/core/i18n/en.ts", "i18nEn.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "i18nZhCn.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "i18nZhTw.mjs"),
+  ]);
+  const enKeys = Object.keys(enMod.en).sort();
+  assert.ok(enKeys.includes("chat.undoEnhance"), "merged en.ts must contain Stage 3B keys");
+  assert.ok(enKeys.includes("sidebar.deletedUndo"), "merged en.ts must contain sidebar undo keys");
+  assert.deepEqual(Object.keys(zhCnMod.zhCN).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTwMod.zhTW).sort(), enKeys);
 });
 
 test("[D-05] handleDeleteConversation avoids React reducer side-effects and uses live refs in delayed callbacks", async () => {

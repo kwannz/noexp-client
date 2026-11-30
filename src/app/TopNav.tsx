@@ -389,44 +389,46 @@ export function TopNav({
           />
         </div>
 
-        {/* Live Gateway Status Capsule */}
-        <Tooltip
-          label={
-            !gatewayConnected
-              ? t("nav.gatewayNotConfigured")
-              : t("nav.gatewayConnected", {
-                  host: config?.gatewayBaseUrl || t("common.live"),
-                })
-          }
-          align="end"
-        >
-          <button
-            type="button"
-            onClick={onToggleSettings}
-            className={cn(
-              "hidden md:flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+        {/* Live Gateway Status Capsule (U-04: hide duplicate CTA on empty-chat welcome screen) */}
+        {(gatewayConnected || hasMessages) && (
+          <Tooltip
+            label={
               !gatewayConnected
-                ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
-                : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
-            )}
+                ? t("nav.gatewayNotConfigured")
+                : t("nav.gatewayConnected", {
+                    host: config?.gatewayBaseUrl || t("common.live"),
+                  })
+            }
+            align="end"
           >
-            {!gatewayConnected ? (
-              <>
-                <span className="h-2 w-2 rounded-full bg-accent-warm" />
-                <span className="text-[11.5px] font-medium">
-                  {t("nav.connectApi")}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="h-1.5 w-1.5 rounded-full bg-accent-emerald shrink-0" />
-                <span className="font-mono text-[11.5px] font-medium truncate max-w-[130px]">
-                  {gatewayHost}
-                </span>
-              </>
-            )}
-          </button>
-        </Tooltip>
+            <button
+              type="button"
+              onClick={onToggleSettings}
+              className={cn(
+                "hidden md:flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                !gatewayConnected
+                  ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
+                  : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
+              )}
+            >
+              {!gatewayConnected ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-accent-warm" />
+                  <span className="text-[11.5px] font-medium">
+                    {t("nav.connectApi")}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-emerald shrink-0" />
+                  <span className="font-mono text-[11.5px] font-medium truncate max-w-[130px]">
+                    {gatewayHost}
+                  </span>
+                </>
+              )}
+            </button>
+          </Tooltip>
+        )}
 
         {/* Compact Language Switcher Pill (EN / 简 / 繁) */}
         <div ref={langWrapRef} className="relative">

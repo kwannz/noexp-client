@@ -113,11 +113,13 @@ test("[U-11][U-09] 7.1 three-part error translator localizes structured errors &
 
   const netErr = {
     code: "NET-001",
-    errorClass: "Transient",
+    class: "transient",
     message: "raw upstream socket reset 10.0.0.1:443",
-    hint: "check gateway",
+    detail: "gateway connect error: tcp reset 10.0.0.1:443",
+    causes: ["connection reset by peer"],
+    runId: "run-42",
   };
-  const describedNet = errorsMod.describeAppError(netErr, tZh, "run-42");
+  const describedNet = errorsMod.describeAppError(netErr, tZh);
   assert.equal(describedNet.code, "NET-001");
   assert.equal(describedNet.runId, "run-42");
   assert.ok(describedNet.summary.length > 0);
@@ -131,11 +133,27 @@ test("[U-11][U-09] 7.1 three-part error translator localizes structured errors &
   assert.match(describedNet.diagnosticText, /run-42/);
   assert.equal(errorsMod.isUserApprovalDecline(netErr), false);
 
+  const bugErr = {
+    code: "BUG-001",
+    class: "bug",
+    message: "invariant violated",
+    detail: "assertion failed in state machine",
+    causes: [],
+    runId: "run-99",
+  };
+  const describedBug = errorsMod.describeAppError(bugErr, tZh);
+  assert.equal(describedBug.code, "BUG-001");
+  assert.equal(describedBug.class, "bug");
+  assert.equal(describedBug.summary, tZh("error.bug.summary"));
+  assert.equal(describedBug.nextStep, tZh("error.bug.next"));
+
   const grdErr = {
     code: "GRD-001",
-    errorClass: "UserActionable",
+    class: "user_fixable",
     message: "Approval rejected by user",
-    hint: null,
+    detail: "Approval rejected by user",
+    causes: [],
+    runId: null,
   };
   assert.equal(errorsMod.isUserApprovalDecline(grdErr), true);
   assert.equal(
@@ -189,6 +207,13 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard, single-click 
   assert.equal(
     settingsMod.isSettingsDraftDirty(
       { ...baseConfig, globalUserRules: "Be concise." },
+      baseConfig,
+    ),
+    true,
+  );
+  assert.equal(
+    settingsMod.isSettingsDraftDirty(
+      { ...baseConfig, hasApiKey: false, apiKeyHint: null },
       baseConfig,
     ),
     true,
@@ -276,37 +301,49 @@ test("[Diagnostics][7.4] buildRunTraceTree nests child runs under parent runs an
 
   const groups = diagMod.buildRunTraceTree([
     {
-      id: 1,
       runId: "run-parent",
       parentRunId: null,
       conversationId: "conv-1",
       seq: 1,
-      kind: "run_started",
-      payloadJson: "{}",
-      durationMs: null,
-      createdAt: "2026-12-01T00:00:01Z",
+      ts: "2026-12-01T00:00:01Z",
+      phase: "compiling_prompt",
+      turn: 1,
+      attempt: 1,
+      step: 0,
+      role: "assistant",
+      event: "run_started",
+      errorCode: null,
+      summary: "Run started",
     },
     {
-      id: 2,
       runId: "run-child",
       parentRunId: "run-parent",
       conversationId: "conv-1",
       seq: 1,
-      kind: "tool_called",
-      payloadJson: '{"tool":"browser"}',
-      durationMs: 42,
-      createdAt: "2026-12-01T00:00:02Z",
+      ts: "2026-12-01T00:00:02Z",
+      phase: "executing_tool",
+      turn: 1,
+      attempt: 1,
+      step: 1,
+      role: "tool",
+      event: "tool_called",
+      errorCode: null,
+      summary: "browser navigate",
     },
     {
-      id: 3,
       runId: "run-parent",
       parentRunId: null,
       conversationId: "conv-1",
       seq: 2,
-      kind: "run_finished",
-      payloadJson: "{}",
-      durationMs: 120,
-      createdAt: "2026-12-01T00:00:03Z",
+      ts: "2026-12-01T00:00:03Z",
+      phase: "completed",
+      turn: 1,
+      attempt: 1,
+      step: 2,
+      role: "assistant",
+      event: "run_finished",
+      errorCode: null,
+      summary: "Completed",
     },
   ]);
 
@@ -315,7 +352,8 @@ test("[Diagnostics][7.4] buildRunTraceTree nests child runs under parent runs an
   assert.equal(groups[0].events.length, 2);
   assert.equal(groups[0].children.length, 1);
   assert.equal(groups[0].children[0].runId, "run-child");
-  assert.equal(groups[0].children[0].events[0].durationMs, 42);
+  assert.equal(groups[0].children[0].events[0].event, "tool_called");
+  assert.equal(groups[0].children[0].events[0].phase, "executing_tool");
 
   assert.match(toastSrc, /diag\.whatHappened/);
   assert.match(toastSrc, /diag\.copyDiagnostics/);
@@ -323,7 +361,7 @@ test("[Diagnostics][7.4] buildRunTraceTree nests child runs under parent runs an
   assert.match(appSrc, /openDiagnosticsForRun/);
 });
 
-test("[U-19][R-11] Track 3 panels use useI18n and contain zero empty catch blocks", async () => {
+test("[U-19][R-11] all feature panels use useI18n and contain zero empty catch blocks", async () => {
   const localizedPanels = [
     "src/features/settings/SettingsDrawer.tsx",
     "src/features/diagnostics/DiagnosticsDrawer.tsx",
@@ -332,6 +370,13 @@ test("[U-19][R-11] Track 3 panels use useI18n and contain zero empty catch block
     "src/features/browser/BrowserPane.tsx",
     "src/features/preview/LiveStudioPane.tsx",
     "src/features/ssh/SshDrawer.tsx",
+    "src/features/chat/ChatStream.tsx",
+    "src/features/chat/Composer.tsx",
+    "src/features/chat/RetryModelPopover.tsx",
+    "src/features/chat/ReasoningAndTrace.tsx",
+    "src/features/chat/MarkdownMessage.tsx",
+    "src/features/models/ModelCommandPalette.tsx",
+    "src/features/sidebar/Sidebar.tsx",
     "src/app/SplitWorkspace.tsx",
     "src/app/ErrorToast.tsx",
   ];
@@ -345,4 +390,11 @@ test("[U-19][R-11] Track 3 panels use useI18n and contain zero empty catch block
       `${rel} must not contain empty catch blocks`,
     );
   }
+
+  // U-04: ChatStream welcome screen must not show pulsing disconnected gateway CTA
+  const chatStreamSrc = await readFile(
+    path.join(rootDir, "src/features/chat/ChatStream.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(chatStreamSrc, /animate-pulse/);
 });

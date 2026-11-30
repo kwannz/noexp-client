@@ -21,6 +21,7 @@ import type {
   ScenarioPreset,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Button, Tooltip } from "@/ui/primitives";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
@@ -55,6 +56,7 @@ interface ChatStreamProps {
 }
 
 function CopyMessageButton({ content }: { content: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -66,7 +68,7 @@ function CopyMessageButton({ content }: { content: string }) {
   };
 
   return (
-    <Tooltip label={copied ? "Copied" : "Copy message"} side="top">
+    <Tooltip label={copied ? t("common.copied") : t("chat.copyMessage")} side="top">
       <button
         type="button"
         onClick={() => void handleCopy()}
@@ -78,12 +80,12 @@ function CopyMessageButton({ content }: { content: string }) {
               key="copied"
               className="h-3 w-3 text-accent-emerald animate-icon-morph"
             />
-            <span className="text-accent-emerald">Copied</span>
+            <span className="text-accent-emerald">{t("common.copied")}</span>
           </>
         ) : (
           <>
             <Copy key="copy" className="h-3 w-3" />
-            <span>Copy</span>
+            <span>{t("common.copy")}</span>
           </>
         )}
       </button>
@@ -91,34 +93,35 @@ function CopyMessageButton({ content }: { content: string }) {
   );
 }
 
-const STARTER_CARDS = [
+const STARTER_CARDS: Array<{
+  icon: typeof Box;
+  badgeKey: TranslationKey;
+  titleKey: TranslationKey;
+  promptKey: TranslationKey;
+}> = [
   {
     icon: Box,
-    badge: "3D WebGL",
-    title: "Interactive 3D Shenron",
-    prompt:
-      "Build a self-contained single-file HTML Three.js / WebGL interactive 3D Dragon Ball Shenron scene with glowing emerald scales, undulating serpentine body, 7 orbiting Dragon Balls, atmospheric lightning, and mouse orbit camera controls.",
+    badgeKey: "starter.shenron.badge",
+    titleKey: "starter.shenron.title",
+    promptKey: "starter.shenron.prompt",
   },
   {
     icon: Sparkles,
-    badge: "Live UI",
-    title: "Telemetry Dashboard",
-    prompt:
-      "Design a sleek interactive HTML/CSS/JS workspace metrics dashboard with live animated charts, theme support, and interactive filter controls.",
+    badgeKey: "starter.dashboard.badge",
+    titleKey: "starter.dashboard.title",
+    promptKey: "starter.dashboard.prompt",
   },
   {
     icon: Code2,
-    badge: "React TSX",
-    title: "Offline React Component",
-    prompt:
-      "Build a concise React TSX task board widget with drag-free status toggles, live counters, and clean styling.",
+    badgeKey: "starter.react.badge",
+    titleKey: "starter.react.title",
+    promptKey: "starter.react.prompt",
   },
   {
     icon: Layers,
-    badge: "Architecture",
-    title: "System Diagram (SVG)",
-    prompt:
-      "Generate a crisp dark/light adaptable SVG architecture diagram for a multi-agent workspace with streaming SSE and isolated sandbox execution.",
+    badgeKey: "starter.svg.badge",
+    titleKey: "starter.svg.title",
+    promptKey: "starter.svg.prompt",
   },
 ];
 
@@ -141,6 +144,7 @@ export function ChatStream({
   onPreviewArtifact,
   onQuickPrompt,
 }: ChatStreamProps) {
+  const { t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -205,44 +209,45 @@ export function ChatStream({
     return (
       <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-10 flex items-center justify-center">
         <div className="w-full max-w-[700px] text-center space-y-6 animate-surface-enter">
-          {/* Status / Preset Pill */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {activePreset && (
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-hairline text-[12px] text-ink-secondary shadow-sm">
-                <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
-                <span>Skill: {activePreset.title}</span>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface hover:bg-elevated border border-hairline text-[12px] text-ink-secondary transition-colors shadow-sm"
-            >
-              <span
-                className={cn(
-                  "h-2 w-2 rounded-full",
-                  hasApiKey ? "bg-accent-emerald" : "bg-accent-warm animate-pulse",
-                )}
-              />
-              <span>
-                {hasApiKey
-                  ? `Gateway · ${gatewayLabel || "Connected"}`
-                  : "Connect Gateway to stream live"}
-              </span>
-            </button>
-          </div>
+          {/* Status / Preset Pill (U-04: never show duplicate pulsing CTA when disconnected) */}
+          {(activePreset || hasApiKey) && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {activePreset && (
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-hairline text-[12px] text-ink-secondary shadow-sm">
+                  <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
+                  <span>{t("chat.skillBadge", { title: activePreset.title })}</span>
+                </div>
+              )}
+              {hasApiKey && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface hover:bg-elevated border border-hairline text-[12px] text-ink-secondary transition-colors shadow-sm"
+                >
+                  <span className="h-2 w-2 rounded-full bg-accent-emerald" />
+                  <span>
+                    {t("chat.gatewayBadge", {
+                      label: gatewayLabel || t("chat.connected"),
+                    })}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Editorial Hero Title (CREAO-inspired) */}
           <div className="space-y-2.5">
             <h1 className="text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink-primary leading-[1.15]">
-              What are we creating today?
+              {t("chat.heroTitle")}
             </h1>
             <p className="text-[14px] text-ink-secondary max-w-[520px] mx-auto leading-relaxed">
-              Stream live from any OpenAI or Anthropic gateway, render 3D WebGL
-              &amp; React apps directly in{" "}
-              <span className="font-medium text-ink-primary">Live Studio</span>,
-              or type <span className="font-mono text-accent-warm">@</span> to
-              attach skills and browser Spaces.
+              {t("chat.heroDescBeforeStudio")}
+              <span className="font-medium text-ink-primary">
+                {t("studio.title")}
+              </span>
+              {t("chat.heroDescBetween")}
+              <span className="font-mono text-accent-warm">@</span>
+              {t("chat.heroDescAfterAt")}
             </p>
           </div>
 
@@ -254,15 +259,15 @@ export function ChatStream({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[12.5px] font-semibold text-ink-primary truncate">
-                    Configure your AI Gateway
+                    {t("chat.configureGatewayTitle")}
                   </div>
                   <div className="text-[11.5px] text-ink-muted truncate">
-                    Add Gateway URL &amp; API Key (or local Ollama) for live runs
+                    {t("chat.configureGatewaySubtitle")}
                   </div>
                 </div>
               </div>
               <Button variant="accent" size="sm" onClick={onOpenSettings}>
-                Connect
+                {t("common.connect")}
               </Button>
             </div>
           )}
@@ -273,11 +278,17 @@ export function ChatStream({
               className="mx-auto max-w-[560px] flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-surface border border-accent-warm/45 px-4 py-2.5 text-left shadow-sm animate-surface-enter"
             >
               <div className="text-[12px] text-ink-primary min-w-0">
-                <span className="font-medium">Unsent draft in composer.</span>{" "}
+                <span className="font-medium">
+                  {t("chat.unsentDraftNotice")}
+                </span>{" "}
                 <span className="text-ink-secondary">
                   {hasApiKey
-                    ? `Send "${pendingStarter.title}" while keeping your draft?`
-                    : `Load "${pendingStarter.title}"? Your current draft will be saved for 1-click restore.`}
+                    ? t("chat.sendStarterConfirm", {
+                        title: pendingStarter.title,
+                      })
+                    : t("chat.loadStarterConfirm", {
+                        title: pendingStarter.title,
+                      })}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -286,14 +297,16 @@ export function ChatStream({
                   size="xs"
                   onClick={confirmPendingStarter}
                 >
-                  {hasApiKey ? "Send & keep draft" : "Use starter"}
+                  {hasApiKey
+                    ? t("chat.sendStarterKeepDraft")
+                    : t("chat.useStarter")}
                 </Button>
                 <Button
                   variant="ghost"
                   size="xs"
                   onClick={() => setPendingStarter(null)}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
               </div>
             </div>
@@ -303,24 +316,26 @@ export function ChatStream({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-left">
             {STARTER_CARDS.map((card) => {
               const Icon = card.icon;
+              const title = t(card.titleKey);
+              const prompt = t(card.promptKey);
               return (
                 <button
-                  key={card.title}
+                  key={card.titleKey}
                   type="button"
-                  onClick={() => handleStarterCardClick(card)}
+                  onClick={() => handleStarterCardClick({ title, prompt })}
                   className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-all duration-[160ms] ease-spring active:scale-[0.985] space-y-2 shadow-sm"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
                       <Icon className="h-4 w-4 text-accent-warm shrink-0" />
-                      <span>{card.title}</span>
+                      <span>{title}</span>
                     </div>
                     <Badge variant="neutral" className="text-[10px]">
-                      {card.badge}
+                      {t(card.badgeKey)}
                     </Badge>
                   </div>
                   <p className="text-[12px] leading-relaxed text-ink-secondary line-clamp-2">
-                    {card.prompt}
+                    {prompt}
                   </p>
                 </button>
               );
@@ -373,12 +388,14 @@ export function ChatStream({
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-[11.5px] font-medium text-ink-muted">
-                      {msg.role === "user" ? "You" : msg.model ?? "Assistant"}
+                      {msg.role === "user"
+                        ? t("common.you")
+                        : msg.model ?? t("common.assistant")}
                     </span>
                     {msg.mutedFromContext && (
                       <Badge variant="neutral" className="text-[10px]">
                         <EyeOff className="h-2.5 w-2.5" />
-                        Excluded from context
+                        {t("chat.excludedFromContext")}
                       </Badge>
                     )}
                   </div>
@@ -396,7 +413,7 @@ export function ChatStream({
                           onSwitchBranch(parent.id, siblings[siblingIndex - 1]);
                         }}
                         className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-all"
-                        aria-label="Previous branch"
+                        aria-label={t("chat.previousBranchAria")}
                       >
                         <ChevronLeft className="h-3 w-3" />
                       </button>
@@ -414,7 +431,7 @@ export function ChatStream({
                           onSwitchBranch(parent.id, siblings[siblingIndex + 1]);
                         }}
                         className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-all"
-                        aria-label="Next branch"
+                        aria-label={t("chat.nextBranchAria")}
                       >
                         <ChevronRight className="h-3 w-3" />
                       </button>
@@ -480,7 +497,7 @@ export function ChatStream({
 
                     {!msg.content && isStreamingThis ? null : !msg.content ? (
                       <div className="py-1.5 text-[12.5px] text-ink-muted italic">
-                        No response received — click Retry to switch models or try again.
+                        {t("chat.noResponse")}
                       </div>
                     ) : (
                       <MarkdownMessage
@@ -522,22 +539,22 @@ export function ChatStream({
                       />
                     )}
 
-                    <Tooltip label="Fork into a new conversation" side="top">
+                    <Tooltip label={t("chat.forkTooltip")} side="top">
                       <button
                         type="button"
                         onClick={() => onForkFromMessage(msg.id)}
                         className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
                       >
                         <GitBranch className="h-3 w-3" />
-                        <span>Fork</span>
+                        <span>{t("chat.fork")}</span>
                       </button>
                     </Tooltip>
 
                     <Tooltip
                       label={
                         msg.mutedFromContext
-                          ? "Restore to context"
-                          : "Exclude from future prompts"
+                          ? t("chat.restoreContext")
+                          : t("chat.excludeContext")
                       }
                       side="top"
                     >
@@ -556,12 +573,12 @@ export function ChatStream({
                         {msg.mutedFromContext ? (
                           <>
                             <Eye className="h-3 w-3" />
-                            <span>Include</span>
+                            <span>{t("chat.includeInContext")}</span>
                           </>
                         ) : (
                           <>
                             <EyeOff className="h-3 w-3" />
-                            <span>Exclude</span>
+                            <span>{t("chat.excludeFromContext")}</span>
                           </>
                         )}
                       </button>
@@ -571,8 +588,10 @@ export function ChatStream({
                   {msg.role === "assistant" && msg.tokenUsage && (
                     <div className="font-mono text-[10.5px] tabular-nums text-ink-muted flex items-center gap-1.5">
                       <span>
-                        {formatTokens(msg.tokenUsage.promptTokens)} +{" "}
-                        {formatTokens(msg.tokenUsage.completionTokens)} tok
+                        {t("chat.tokenUsage", {
+                          prompt: formatTokens(msg.tokenUsage.promptTokens),
+                          completion: formatTokens(msg.tokenUsage.completionTokens),
+                        })}
                       </span>
                       <span>·</span>
                       <span className="text-ink-secondary">
@@ -609,7 +628,7 @@ export function ChatStream({
             className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-all duration-[150ms] active:scale-[0.97] animate-surface-enter"
           >
             <ArrowDown className="h-3 w-3 text-accent-warm" />
-            <span>Jump to latest</span>
+            <span>{t("chat.jumpToLatest")}</span>
           </button>
         </div>
       )}

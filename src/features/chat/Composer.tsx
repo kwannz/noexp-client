@@ -24,6 +24,7 @@ import type {
   ModelSpec,
   ScenarioPreset,
 } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
@@ -123,6 +124,7 @@ export function Composer({
   onSend,
   onCancel,
 }: ComposerProps) {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
@@ -190,17 +192,17 @@ export function Composer({
       ...spaces.map((s, i) => ({
         id: `space:${s.spaceId}`,
         kind: "space" as const,
-        label: `Space #${i + 1}`,
+        label: t("browser.spaceNumber", { index: i + 1 }),
         subtitle: s.title || s.url,
         spaceId: s.spaceId,
       })),
       {
         id: "tool:thinking",
         kind: "tool",
-        label: "Thinking",
+        label: t("composer.thinking"),
         subtitle: enableThinking
-          ? "Reasoning trace enabled"
-          : "Enable reasoning trace",
+          ? t("composer.thinkingEnabled")
+          : t("composer.thinkingEnable"),
         tool: "thinking",
       },
       {
@@ -208,8 +210,8 @@ export function Composer({
         kind: "tool",
         label: "ego lite",
         subtitle: enableBrowser
-          ? "Browser tool enabled"
-          : "Enable browser tool",
+          ? t("composer.browserEnabled")
+          : t("composer.browserEnable"),
         tool: "browser",
       },
     ];
@@ -217,7 +219,7 @@ export function Composer({
     return list.filter((item) =>
       `${item.label} ${item.subtitle}`.toLowerCase().includes(q),
     );
-  }, [mentionQuery, presets, spaces, enableThinking, enableBrowser]);
+  }, [mentionQuery, presets, spaces, enableThinking, enableBrowser, t]);
 
   useEffect(() => {
     if (mentionIndex >= mentionItems.length) {
@@ -387,7 +389,7 @@ export function Composer({
   };
 
   const showPhaseChip = shouldShowComposerPhaseChip(harnessPhase, isStreaming);
-  const phaseLabel = getRunPhaseLabel(harnessPhase);
+  const phaseLabel = getRunPhaseLabel(harnessPhase, { t });
 
   const formattedVoiceTime = `${String(Math.floor(voiceSecs / 60)).padStart(2, "0")}:${String(voiceSecs % 60).padStart(2, "0")}`;
 
@@ -398,7 +400,7 @@ export function Composer({
         {mentionQuery !== null && mentionItems.length > 0 && (
           <div className="absolute bottom-full left-0 mb-2 z-40 w-[300px] max-w-full rounded-xl bg-surface border border-strong shadow-popover p-1.5 space-y-0.5 animate-surface-enter">
             <div className="px-2 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-ink-muted">
-              <span>Attach Skill, Space or Tool</span>
+              <span>{t("composer.mentionHeader")}</span>
               <span className="font-mono">↑↓ · ↵</span>
             </div>
             {mentionItems.map((item, idx) => (
@@ -469,7 +471,7 @@ export function Composer({
             className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-surface border border-accent-warm/40 px-3 py-1.5 text-[11.5px] shadow-sm animate-surface-enter"
           >
             <span className="text-ink-secondary truncate">
-              Previous draft saved before loading starter prompt.
+              {t("chat.previousDraftSaved")}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -482,12 +484,12 @@ export function Composer({
                 className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Restore draft</span>
+                <span>{t("chat.restoreDraft")}</span>
               </button>
               <button
                 type="button"
                 onClick={clearStashedDraft}
-                aria-label="Dismiss saved draft notice"
+                aria-label={t("common.close")}
                 className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
               >
                 <X className="h-3.5 w-3.5" />
@@ -507,8 +509,8 @@ export function Composer({
               <Wand2 className="h-3.5 w-3.5 text-accent-warm shrink-0" />
               <span className="truncate">
                 {enhancedSnapshot.usedGateway
-                  ? "Prompt enhanced via gateway"
-                  : "Prompt structured"}
+                  ? t("chat.promptEnhancedGateway")
+                  : t("chat.promptStructured")}
               </span>
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -522,12 +524,12 @@ export function Composer({
                 className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Undo enhance</span>
+                <span>{t("chat.undoEnhance")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setEnhancedSnapshot(null)}
-                aria-label="Keep enhanced prompt"
+                aria-label={t("common.close")}
                 className="p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
               >
                 <X className="h-3.5 w-3.5" />
@@ -589,7 +591,7 @@ export function Composer({
           {isDragOver && (
             <div className="pointer-events-none absolute inset-0 z-20 rounded-2xl bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
               <Upload className="h-4 w-4" />
-              <span>Drop images or code files to attach</span>
+              <span>{t("composer.dropFiles")}</span>
             </div>
           )}
 
@@ -647,7 +649,7 @@ export function Composer({
             }}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
-            placeholder="Ask noexp to build, analyze, or render live… (Type @ for skills, drop files or paste images)"
+            placeholder={t("chat.placeholder")}
             className="w-full max-h-48 min-h-[56px] overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
           />
 
@@ -662,18 +664,18 @@ export function Composer({
                 onChange={handleFileChange}
                 className="hidden"
               />
-              <Tooltip label="Attach images or code files" side="top" align="start">
+              <Tooltip label={t("composer.attachTooltip")} side="top" align="start">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
-                  aria-label="Attach files"
+                  aria-label={t("composer.attachAria")}
                 >
                   <Paperclip className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>
 
-              <Tooltip label="Mention skill or Space (@)" side="top" align="start">
+              <Tooltip label={t("composer.mentionTooltip")} side="top" align="start">
                 <button
                   type="button"
                   onClick={() => {
@@ -683,14 +685,14 @@ export function Composer({
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
                   className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
-                  aria-label="Insert @ mention"
+                  aria-label={t("composer.mentionAria")}
                 >
                   <AtSign className="h-3.5 w-3.5" />
                 </button>
               </Tooltip>
 
               {/* Thinking Toggle Pill */}
-              <Tooltip label="Toggle reasoning trace" side="top">
+              <Tooltip label={t("composer.toggleThinkingTooltip")} side="top">
                 <button
                   type="button"
                   aria-pressed={enableThinking}
@@ -703,12 +705,14 @@ export function Composer({
                   )}
                 >
                   <Brain className="h-3.5 w-3.5" />
-                  <span className="hidden min-[400px]:inline">Thinking</span>
+                  <span className="hidden min-[400px]:inline">
+                    {t("composer.thinking")}
+                  </span>
                 </button>
               </Tooltip>
 
               {/* ego lite Browser Toggle Pill */}
-              <Tooltip label="Enable ego lite browser tool" side="top">
+              <Tooltip label={t("composer.toggleBrowserTooltip")} side="top">
                 <button
                   type="button"
                   aria-pressed={enableBrowser}
@@ -739,7 +743,7 @@ export function Composer({
                     type="button"
                     onClick={onClearPreset}
                     className="hover:opacity-75"
-                    aria-label="Remove preset"
+                    aria-label={t("composer.removePresetAria")}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -758,14 +762,22 @@ export function Composer({
 
               {speechSupported && (
                 <Tooltip
-                  label={isListening ? "Stop voice dictation" : "Voice dictation"}
+                  label={
+                    isListening
+                      ? t("composer.stopVoice")
+                      : t("composer.startVoice")
+                  }
                   side="top"
                   align="end"
                 >
                   <button
                     type="button"
                     onClick={toggleVoiceInput}
-                    aria-label={isListening ? "Stop voice dictation" : "Voice dictation"}
+                    aria-label={
+                      isListening
+                        ? t("composer.stopVoice")
+                        : t("composer.startVoice")
+                    }
                     className={cn(
                       "inline-flex items-center justify-center gap-1 h-8 rounded-lg border text-[11.5px] transition-all duration-[140ms] active:scale-[0.96]",
                       isListening
@@ -787,7 +799,7 @@ export function Composer({
                 </Tooltip>
               )}
 
-              <Tooltip label="Polish prompt via gateway" side="top" align="end">
+              <Tooltip label={t("composer.enhanceTooltip")} side="top" align="end">
                 <button
                   type="button"
                   disabled={!value.trim() || isEnhancing || isStreaming}
@@ -799,7 +811,9 @@ export function Composer({
                   ) : (
                     <Wand2 className="h-3.5 w-3.5 text-accent-warm" />
                   )}
-                  <span className="hidden sm:inline">Enhance</span>
+                  <span className="hidden sm:inline">
+                    {t("composer.enhance")}
+                  </span>
                 </button>
               </Tooltip>
 
@@ -809,7 +823,7 @@ export function Composer({
                   type="button"
                   onClick={onCancel}
                   className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph"
-                  aria-label="Stop response"
+                  aria-label={t("composer.stopResponseAria")}
                 >
                   <Square className="h-3.5 w-3.5 fill-current" />
                 </button>
@@ -821,8 +835,8 @@ export function Composer({
                   onClick={onSend}
                   title={
                     gatewayConfigured
-                      ? "Send message"
-                      : "Connect a gateway in Settings to send"
+                      ? t("composer.sendMessageAria")
+                      : t("chat.gatewayRequiredSend")
                   }
                   className={cn(
                     "inline-flex items-center justify-center h-8 w-8 rounded-lg hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph",
@@ -830,7 +844,7 @@ export function Composer({
                       ? "bg-accent-warm text-accent-warm-ink"
                       : "bg-subtle text-ink-secondary border border-hairline",
                   )}
-                  aria-label="Send message"
+                  aria-label={t("composer.sendMessageAria")}
                 >
                   <ArrowUp className="h-4 w-4 stroke-[2.2]" />
                 </button>

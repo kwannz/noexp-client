@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
+import { translateModelTag, useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { createCustomModelSpec, extractGatewayHost } from "@/core/models";
 import {
@@ -77,6 +78,7 @@ export function ModelCommandPalette({
   onSyncModels,
   isSyncingModels,
 }: ModelCommandPaletteProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterChip>("All");
   const [cursor, setCursor] = useState(0);
@@ -218,7 +220,7 @@ export function ModelCommandPalette({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Search by name or exact API model ID (e.g. gpt-6.2-astra)…"
+          placeholder={t("models.searchPlaceholder")}
           className="w-full bg-transparent text-[13.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none"
         />
         <Button
@@ -231,10 +233,10 @@ export function ModelCommandPalette({
             }
           }}
           className="shrink-0"
-          title="Register a persistent custom API model ID"
+          title={t("models.customIdTitle")}
         >
           <Plus className="h-3 w-3 text-accent-warm" />
-          <span className="hidden sm:inline">Custom ID</span>
+          <span className="hidden sm:inline">{t("models.customId")}</span>
         </Button>
         <Button
           variant="outline"
@@ -242,7 +244,7 @@ export function ModelCommandPalette({
           disabled={isSyncingModels}
           onClick={() => void onSyncModels()}
           className="shrink-0"
-          title="Refresh available models from your gateway"
+          title={t("models.syncTitle")}
         >
           <RefreshCw
             className={cn(
@@ -250,7 +252,7 @@ export function ModelCommandPalette({
               isSyncingModels && "animate-spin",
             )}
           />
-          <span>{isSyncingModels ? "Syncing" : "Sync"}</span>
+          <span>{isSyncingModels ? t("models.syncing") : t("models.sync")}</span>
         </Button>
         <span className="hidden sm:inline font-mono text-[10px] text-ink-muted px-1.5 py-0.5 rounded bg-subtle border border-hairline">
           ESC
@@ -262,13 +264,13 @@ export function ModelCommandPalette({
         <div className="px-4 py-3 border-b border-hairline bg-elevated/60 space-y-2.5 animate-surface-enter">
           <div className="flex items-center justify-between">
             <span className="text-[11.5px] font-medium text-ink-primary">
-              Register Custom API Model ID
+              {t("models.registerTitle")}
             </span>
             <button
               type="button"
               onClick={() => setShowCustomForm(false)}
               className="text-ink-muted hover:text-ink-primary"
-              aria-label="Close custom model form"
+              aria-label={t("models.closeFormAria")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -277,13 +279,13 @@ export function ModelCommandPalette({
             <input
               value={customIdInput}
               onChange={(e) => setCustomIdInput(e.target.value)}
-              placeholder="Exact API ID (e.g. gpt-6.2-astra)"
+              placeholder={t("models.exactIdPlaceholder")}
               className="sm:col-span-6 h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
             />
             <input
               value={customNameInput}
               onChange={(e) => setCustomNameInput(e.target.value)}
-              placeholder="Display name (optional)"
+              placeholder={t("models.displayNamePlaceholder")}
               className="sm:col-span-4 h-8 px-2.5 rounded-lg bg-canvas border border-hairline text-[12px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
             />
             <select
@@ -315,7 +317,7 @@ export function ModelCommandPalette({
               }
             >
               <Plus className="h-3 w-3" />
-              Save &amp; Use Model
+              {t("models.saveUseModel")}
             </Button>
           </div>
         </div>
@@ -349,7 +351,7 @@ export function ModelCommandPalette({
               {chip === "Pinned" && (
                 <Star className="h-2.5 w-2.5 text-accent-warm fill-current" />
               )}
-              <span>{chip}</span>
+              <span>{t(`models.filter.${chip}` as TranslationKey)}</span>
               {count !== null && count > 0 && (
                 <span className="font-mono text-[10px] tabular-nums text-ink-muted">
                   {count}
@@ -364,7 +366,7 @@ export function ModelCommandPalette({
       <div className="max-h-[360px] overflow-y-auto p-2 space-y-1">
         {filtered.length === 0 && !showQuickCustomOption && (
           <div className="py-10 text-center text-[12.5px] text-ink-muted">
-            No models match this filter.
+            {t("models.noMatch")}
           </div>
         )}
 
@@ -412,8 +414,8 @@ export function ModelCommandPalette({
                         e.stopPropagation();
                       }
                     }}
-                    title={isPinned ? "Unpin model" : "Pin favorite model"}
-                    aria-label={isPinned ? "Unpin model" : "Pin model"}
+                    title={isPinned ? t("models.unpin") : t("models.pinFavorite")}
+                    aria-label={isPinned ? t("models.unpin") : t("models.pinAria")}
                     className={cn(
                       "p-0.5 rounded transition-colors shrink-0",
                       isPinned
@@ -449,11 +451,13 @@ export function ModelCommandPalette({
                 <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-5">
                   {model.tags.map((tag) => (
                     <Badge key={tag} variant="neutral" className="text-[10px]">
-                      {tag}
+                      {translateModelTag(tag, t)}
                     </Badge>
                   ))}
                   <span className="font-mono text-[10.5px] tabular-nums text-ink-muted ml-1">
-                    {formatContextWindow(model.contextWindow)} ctx
+                    {t("models.ctxWindow", {
+                      size: formatContextWindow(model.contextWindow),
+                    })}
                   </span>
                 </div>
               </div>
@@ -468,8 +472,8 @@ export function ModelCommandPalette({
                         e.stopPropagation();
                       }
                     }}
-                    title="Copy exact API model ID"
-                    aria-label={`Copy model ID ${model.id}`}
+                    title={t("models.copyIdTitle")}
+                    aria-label={t("models.copyIdAria", { id: model.id })}
                     className="inline-flex items-center justify-center h-6 w-6 rounded text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors shrink-0"
                   >
                     {isCopied ? (
@@ -490,8 +494,8 @@ export function ModelCommandPalette({
                           e.stopPropagation();
                         }
                       }}
-                      title="Remove custom model"
-                      aria-label={`Remove custom model ${model.id}`}
+                      title={t("models.removeCustomTitle")}
+                      aria-label={t("models.removeCustomAria", { id: model.id })}
                       className="inline-flex items-center justify-center h-6 w-6 rounded text-ink-muted hover:text-accent-rose hover:bg-[var(--accent-rose-soft)] transition-colors shrink-0"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -507,6 +511,7 @@ export function ModelCommandPalette({
                           : "bg-subtle text-ink-primary border-hairline",
                     )}
                   >
+                    {model.isEstimated ? "~" : ""}
                     {formatMultiplier(model.billingMultiplier)}
                   </span>
                 </div>
@@ -533,18 +538,18 @@ export function ModelCommandPalette({
               <Plus className="h-4 w-4 text-accent-warm shrink-0" />
               <div className="min-w-0">
                 <div className="text-[13px] font-medium text-ink-primary truncate">
-                  Register custom API model ID:{" "}
+                  {t("models.registerCustomTitle")}{" "}
                   <span className="font-mono text-accent-warm">
                     {trimmedQuery}
                   </span>
                 </div>
                 <div className="text-[11px] text-ink-muted">
-                  Click to review provider &amp; save in your custom model list
+                  {t("models.registerCustomHint")}
                 </div>
               </div>
             </div>
             <Badge variant="warm" className="uppercase text-[9.5px] shrink-0">
-              Custom
+              {t("common.custom")}
             </Badge>
           </button>
         )}
@@ -554,15 +559,19 @@ export function ModelCommandPalette({
       <div className="flex items-center justify-between px-4 py-2 border-t border-hairline bg-canvas/70 text-[11px] text-ink-muted gap-2">
         <span className="inline-flex items-center gap-1.5 truncate">
           <Sparkles className="h-3 w-3 text-accent-warm shrink-0" />
-          <span className="tabular-nums">{models.length} models</span>
+          <span className="tabular-nums">
+            {t(models.length === 1 ? "models.countOne" : "models.countOther", {
+              count: models.length,
+            })}
+          </span>
           {gatewayHost && (
             <span className="font-mono text-[10.5px] text-ink-secondary truncate">
-              · {isLiveSynced ? "Live" : "Catalog"} ({gatewayHost})
+              · {isLiveSynced ? t("common.live") : t("models.catalog")} ({gatewayHost})
             </span>
           )}
         </span>
         <span className="font-mono tabular-nums shrink-0">
-          ↑↓ move · ↵ select
+          {t("models.keyboardHint")}
         </span>
       </div>
     </Dialog>

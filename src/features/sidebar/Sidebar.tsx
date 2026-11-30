@@ -354,7 +354,7 @@ export function Sidebar({
           className="mx-2 mb-2 px-2.5 py-2 rounded-xl bg-elevated border border-accent-warm/40 flex items-center justify-between gap-2 text-[11.5px] shadow-sm animate-surface-enter"
         >
           <span className="text-ink-primary truncate min-w-0">
-            Deleted &ldquo;{pendingDelete.title}&rdquo;
+            {t("sidebar.deletedUndo", { title: pendingDelete.title })}
           </span>
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -363,12 +363,12 @@ export function Sidebar({
               className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[var(--accent-warm-soft)] text-accent-warm font-medium hover:opacity-90 transition-opacity"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>Undo</span>
+              <span>{t("sidebar.undo")}</span>
             </button>
             <button
               type="button"
               onClick={() => void commitPendingDelete()}
-              aria-label="Dismiss undo delete"
+              aria-label={t("common.close")}
               className="p-1 rounded text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
             >
               <X className="h-3 w-3" />

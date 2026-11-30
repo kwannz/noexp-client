@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Code2, Copy, Download, Play, Sparkles } from "lucide-react";
 import type { ArtifactPreview } from "@/core/artifacts";
+import { useI18n } from "@/core/i18n";
 import {
   extractArtifactTitle,
   extractPreviewableArtifacts,
@@ -25,6 +26,7 @@ function CodeBlockView({
   resolvedArtifact?: ArtifactPreview | null;
   onPreview: (artifact: ArtifactPreview) => void;
 }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const previewable = isPreviewableLanguage(language);
   const lineCount = useMemo(() => code.split("\n").length, [code]);
@@ -73,9 +75,13 @@ function CodeBlockView({
               <div className="flex items-center gap-2 text-[11px] font-mono text-ink-muted">
                 <span className="uppercase">{language}</span>
                 <span>·</span>
-                <span className="tabular-nums">{lineCount} lines</span>
+                <span className="tabular-nums">
+                  {t(lineCount === 1 ? "artifact.lineOne" : "artifact.lineOther", {
+                    count: lineCount,
+                  })}
+                </span>
                 <span>·</span>
-                <span>Interactive Artifact</span>
+                <span>{t("artifact.interactive")}</span>
               </div>
             </div>
           </div>
@@ -98,7 +104,7 @@ function CodeBlockView({
               className="h-7 px-2.5"
             >
               <Play className="h-3 w-3 fill-current" />
-              Open Live Studio
+              {t("artifact.openStudio")}
             </Button>
 
             <Button
@@ -108,16 +114,16 @@ function CodeBlockView({
               className="h-7 px-2"
             >
               <Code2 className="h-3 w-3" />
-              {expanded ? "Hide" : "Code"}
+              {expanded ? t("common.hide") : t("common.code")}
             </Button>
 
-            <Tooltip label="Download file" side="top">
+            <Tooltip label={t("artifact.downloadFile")} side="top">
               <Button
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7"
                 onClick={handleDownload}
-                aria-label="Download artifact code"
+                aria-label={t("artifact.downloadAria")}
               >
                 <Download className="h-3.5 w-3.5" />
               </Button>
@@ -130,12 +136,12 @@ function CodeBlockView({
                     key="copied"
                     className="h-3 w-3 text-accent-emerald animate-icon-morph"
                   />
-                  <span className="text-accent-emerald">Copied</span>
+                  <span className="text-accent-emerald">{t("common.copied")}</span>
                 </>
               ) : (
                 <>
                   <Copy key="copy" className="h-3 w-3" />
-                  Copy
+                  {t("common.copy")}
                 </>
               )}
             </Button>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import type { ModelSpec } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { cn, formatMultiplier } from "@/ui/utils";
 import { Tooltip } from "@/ui/primitives";
@@ -20,6 +21,7 @@ export function RetryModelPopover({
   onSelect: (modelId: string) => void;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -87,8 +89,8 @@ export function RetryModelPopover({
       <Tooltip
         label={
           quickRetryModelId
-            ? `Retry with ${quickRetryModelId}`
-            : "Retry response"
+            ? t("chat.retryWithModel", { model: quickRetryModelId })
+            : t("chat.retry")
         }
         side="top"
       >
@@ -104,14 +106,14 @@ export function RetryModelPopover({
           className="inline-flex items-center gap-1 h-6 pl-2 pr-1.5 rounded-l-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
         >
           <RefreshCw className="h-3 w-3" />
-          <span>Retry</span>
+          <span>{t("chat.retry")}</span>
         </button>
       </Tooltip>
-      <Tooltip label="Switch model & retry" side="top">
+      <Tooltip label={t("chat.switchModelRetry")} side="top">
         <button
           type="button"
           onClick={() => updateOpen(!open)}
-          aria-label="Switch model and retry"
+          aria-label={t("chat.switchModelRetry")}
           aria-expanded={open}
           aria-haspopup="menu"
           className="inline-flex items-center justify-center h-6 w-5 rounded-r-md text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.97]"
@@ -128,7 +130,7 @@ export function RetryModelPopover({
       {open && (
         <div className="absolute left-0 bottom-full mb-1.5 z-40 w-[268px] rounded-xl bg-surface border border-hairline shadow-popover p-1.5 space-y-1 animate-surface-enter">
           <div className="px-1.5 pt-1 text-[10px] uppercase tracking-wider text-ink-muted">
-            Switch Model &amp; Retry
+            {t("chat.switchModelRetry")}
           </div>
           <div className="px-1">
             <input
@@ -145,7 +147,7 @@ export function RetryModelPopover({
                   }
                 }
               }}
-              placeholder="Filter or type exact API ID…"
+              placeholder={t("chat.filterModelPlaceholder")}
               className="w-full h-7 px-2 rounded-lg bg-canvas border border-hairline font-mono text-[11px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60"
             />
           </div>
@@ -162,7 +164,7 @@ export function RetryModelPopover({
                     <span className="truncate">{m.name}</span>
                     {m.id === currentModel && (
                       <span className="text-[10px] text-ink-muted shrink-0">
-                        (same)
+                        {t("chat.sameModel")}
                       </span>
                     )}
                   </div>
@@ -183,11 +185,8 @@ export function RetryModelPopover({
                 className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left text-[11.5px] bg-subtle/80 hover:bg-elevated border border-accent-warm/30 text-ink-primary transition-colors"
               >
                 <span className="truncate">
-                  Use custom ID{" "}
+                  {t("chat.useCustomModelId")}{" "}
                   <span className="font-mono text-accent-warm">{trimmed}</span>
-                </span>
-                <span className="font-mono text-[10px] text-ink-muted shrink-0">
-                  Click
                 </span>
               </button>
             )}

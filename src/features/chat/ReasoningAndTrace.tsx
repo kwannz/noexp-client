@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Brain, ChevronDown } from "lucide-react";
 import type { HarnessPhase } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { getRunPhaseLabel } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
 
@@ -13,6 +14,7 @@ export function LiveAgentTrace({
   contentLength: number;
   reasoningLength: number;
 }) {
+  const { t } = useI18n();
   const startedAtRef = useRef<number>(Date.now());
   const [elapsedMs, setElapsedMs] = useState(0);
 
@@ -34,6 +36,7 @@ export function LiveAgentTrace({
   const label = getRunPhaseLabel(phase, {
     hasContent: contentLength > 0,
     hasReasoning: reasoningLength > 0,
+    t,
   });
 
   return (
@@ -62,6 +65,7 @@ export function ReasoningCard({
   durationMs: number | null | undefined;
   isStreaming: boolean;
 }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(isStreaming);
   const [elapsedMs, setElapsedMs] = useState<number>(durationMs ?? 0);
   const startedAtRef = useRef<number | null>(null);
@@ -120,10 +124,10 @@ export function ReasoningCard({
             )}
           >
             {isStreaming
-              ? `Thinking · ${secondsText}`
+              ? t("reasoning.thinking", { seconds: secondsText })
               : displayMs > 0
-                ? `Thought for ${secondsText}`
-                : "Reasoning"}
+                ? t("reasoning.thoughtFor", { seconds: secondsText })
+                : t("reasoning.label")}
           </span>
           <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
             ~{formatTokens(tokenHint)} tok

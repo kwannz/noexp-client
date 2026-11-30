@@ -3,6 +3,18 @@ import type { HarnessPhase } from "@/core/bindings";
 export interface PhaseLabelOptions {
   hasContent?: boolean;
   hasReasoning?: boolean;
+  t?: (key:
+    | "phase.preparingContext"
+    | "phase.generatingResponse"
+    | "phase.thinking"
+    | "phase.waitingResponse"
+    | "phase.runningTool"
+    | "phase.retryingConnection"
+    | "phase.waitingConfirmation"
+    | "phase.completed"
+    | "phase.stopped"
+    | "phase.failed",
+  ) => string;
 }
 
 /**
@@ -13,25 +25,30 @@ export function getRunPhaseLabel(
   phase: HarnessPhase,
   options?: PhaseLabelOptions,
 ): string {
+  const tr = options?.t;
   switch (phase) {
     case "compiling_prompt":
-      return "Preparing context";
+      return tr ? tr("phase.preparingContext") : "Preparing context";
     case "streaming":
-      if (options?.hasContent) return "Generating response";
-      if (options?.hasReasoning) return "Thinking";
-      return "Waiting for response";
+      if (options?.hasContent) {
+        return tr ? tr("phase.generatingResponse") : "Generating response";
+      }
+      if (options?.hasReasoning) {
+        return tr ? tr("phase.thinking") : "Thinking";
+      }
+      return tr ? tr("phase.waitingResponse") : "Waiting for response";
     case "executing_tool":
-      return "Running tool";
+      return tr ? tr("phase.runningTool") : "Running tool";
     case "self_healing":
-      return "Retrying connection";
+      return tr ? tr("phase.retryingConnection") : "Retrying connection";
     case "awaiting_approval":
-      return "Waiting for confirmation";
+      return tr ? tr("phase.waitingConfirmation") : "Waiting for confirmation";
     case "completed":
-      return "Completed";
+      return tr ? tr("phase.completed") : "Completed";
     case "cancelled":
-      return "Stopped";
+      return tr ? tr("phase.stopped") : "Stopped";
     case "failed":
-      return "Request failed";
+      return tr ? tr("phase.failed") : "Request failed";
     case "idle":
     default:
       return "";
