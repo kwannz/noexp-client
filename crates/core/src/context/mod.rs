@@ -2,6 +2,7 @@ pub mod budget;
 pub mod compactor;
 pub mod offload;
 pub mod rag;
+pub mod recall;
 
 pub use budget::{calculate_token_budget, calculate_token_budget_with_extras};
 pub use compactor::{
@@ -10,3 +11,9 @@ pub use compactor::{
 };
 pub use offload::offload_large_output;
 pub use rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
+pub use recall::{
+    auto_distill_pure_user_memories, extract_pure_user_distill_candidates,
+    format_recalled_memories_block, recall_mounted_memories, sanitize_memory_content,
+    DistillCandidate, DistillableTurn, DEFAULT_MEMORY_ROOM, DEFAULT_RECALL_BUDGET_TOKENS,
+    DEFAULT_RECALL_LIMIT,
+};

@@ -1,9 +1,21 @@
 pub mod browser_ssh;
+pub mod remember;
 pub mod request_capability;
+pub mod retrieve;
 pub mod spec;
 pub mod ssh_manager;
 pub mod ssh_trust;
 
+pub use remember::{
+    execute_remember_tool, RememberToolContext, RememberToolInput, RememberToolOutput,
+};
+pub use request_capability::{
+    execute_request_capability, execute_request_capability_json, request_capability_schema,
+    RequestCapabilityArgs, RequestCapabilityOutcome, REQUEST_CAPABILITY_TOOL_NAME,
+};
+pub use retrieve::{
+    execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput, RetrieveToolOutput,
+};
 pub use spec::{
     active_tool_specs, build_claude_tools, build_openai_tools, to_claude_tools, to_openai_tools,
     ToolSpec,
