@@ -1,5 +1,5 @@
 {
-  "name": "prism-ai-workspace",
+  "name": "noexp",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -12,7 +12,10 @@
     "test:rust": "cargo test --workspace",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
     "check": "node scripts/check.mjs",
-    "gen:bindings": "node scripts/gen-bindings.mjs"
+    "gen:bindings": "node scripts/gen-bindings.mjs",
+    "tauri": "cd crates/desktop && tauri",
+    "tauri:dev": "cd crates/desktop && tauri dev",
+    "tauri:build": "cd crates/desktop && tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
@@ -27,6 +30,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",

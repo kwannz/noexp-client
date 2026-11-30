@@ -1,0 +1,142 @@
+name: Release Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-installers:
+    name: Build & Smoke Test (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            artifact_name: noexp-macos
+            bundle_glob: target/release/bundle/dmg/*.dmg,target/release/bundle/macos/*.app
+          - platform: ubuntu-22.04
+            artifact_name: noexp-linux
+            bundle_glob: target/release/bundle/deb/*.deb,target/release/bundle/appimage/*.AppImage
+          - platform: windows-latest
+            artifact_name: noexp-windows
+            bundle_glob: target/release/bundle/msi/*.msi,target/release/bundle/nsis/*.exe
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            pkg-config \
+            file \
+            wget \
+            libxdo-dev \
+            xvfb
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Static checks and typecheck
+        run: |
+          pnpm check
+          pnpm typecheck
+
+      - name: Build Tauri desktop installers
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: pnpm tauri:build
+
+      - name: Verify macOS bundle and startup smoke check
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d target/release/bundle/macos/noexp.app
+          test -x target/release/bundle/macos/noexp.app/Contents/MacOS/desktop
+          ls -lh target/release/bundle/dmg/*.dmg
+          cargo build --release -p server --locked
+          ./target/release/server --port 0 --db /tmp/noexp-smoke.db --dist ./dist > /tmp/noexp-smoke.log 2>&1 &
+          SRV_PID=$!
+          sleep 2
+          kill -0 "$SRV_PID"
+          grep -q "noexp HTTP shell listening at" /tmp/noexp-smoke.log
+          kill "$SRV_PID" || true
+
+      - name: Verify Linux bundle and startup smoke check
+        if: matrix.platform == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x target/release/desktop
+          ls -lh target/release/bundle/deb/*.deb
+          cargo build --release -p server --locked
+          ./target/release/server --port 0 --db /tmp/noexp-smoke.db --dist ./dist > /tmp/noexp-smoke.log 2>&1 &
+          SRV_PID=$!
+          sleep 2
+          kill -0 "$SRV_PID"
+          grep -q "noexp HTTP shell listening at" /tmp/noexp-smoke.log
+          kill "$SRV_PID" || true
+
+      - name: Verify Windows bundle and startup smoke check
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "target/release/desktop.exe")) { throw "Missing target/release/desktop.exe" }
+          $bundles = Get-ChildItem -Path "target/release/bundle" -Recurse -Include *.msi,*.exe
+          if ($bundles.Count -eq 0) { throw "No Windows installer bundle produced" }
+          $bundles | Format-Table Name, Length
+          cargo build --release -p server --locked
+          $logFile = Join-Path $env:TEMP "noexp-smoke.log"
+          $dbFile = Join-Path $env:TEMP "noexp-smoke.db"
+          $proc = Start-Process -FilePath "target/release/server.exe" -ArgumentList "--port","0","--db",$dbFile,"--dist","./dist" -RedirectStandardOutput $logFile -PassThru -NoNewWindow
+          Start-Sleep -Seconds 2
+          if ($proc.HasExited) { throw "noexp server exited unexpectedly during smoke test" }
+          Stop-Process -Id $proc.Id -Force
+          $content = Get-Content $logFile -Raw
+          if ($content -notmatch "noexp HTTP shell listening at") { throw "Smoke test missing expected startup banner" }
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.app
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+          if-no-files-found: error
