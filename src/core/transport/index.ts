@@ -40,9 +40,6 @@ import type {
   SshExecResult,
   SshHostConfig,
   SshHostSummary,
-  TelemetryConfig,
-  TelemetryMode,
-  TelemetryPreview,
   TokenBudget,
   UserGuardRule,
 } from "@/core/bindings";
@@ -626,7 +623,7 @@ export const ipc = {
     });
   },
 
-  // Stage 7: MCP Plugins (6.9), Rules/Roles (6.10), Telemetry (7.3), Diagnose (7.6)
+  // MCP Plugins (6.9), Rules/Roles (6.10), Diagnose (7.6)
   async listPlugins(): Promise<PluginRecord[]> {
     return callCommand<PluginRecord[]>({ cmd: "list_plugins" });
   },
@@ -731,30 +728,6 @@ export const ipc = {
       cmd: "delete_custom_role",
       args: { roleId },
     });
-  },
-
-  async getTelemetryConfig(): Promise<TelemetryConfig> {
-    return callCommand<TelemetryConfig>({ cmd: "get_telemetry_config" });
-  },
-
-  async saveTelemetryConfig(config: TelemetryConfig): Promise<TelemetryConfig> {
-    return callCommand<TelemetryConfig>({
-      cmd: "save_telemetry_config",
-      args: { config },
-    });
-  },
-
-  async previewTelemetryPayload(
-    mode?: TelemetryMode | null,
-  ): Promise<TelemetryPreview> {
-    return callCommand<TelemetryPreview>({
-      cmd: "preview_telemetry_payload",
-      args: { mode: mode ?? null },
-    });
-  },
-
-  async flushTelemetryNow(): Promise<boolean> {
-    return callCommand<boolean>({ cmd: "flush_telemetry_now" });
   },
 
   async runDiagnose(): Promise<DiagnoseReport> {

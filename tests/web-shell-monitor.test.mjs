@@ -382,7 +382,7 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
     }
   }
 
-  // Feature isolation (Rule 4), IME guard (D-01), §7.3 FullLogs confirm gate, and Rule 1 honest flush status
+  // Feature isolation (Rule 4), IME guard (D-01), and remote telemetry removal (Card 2 #6)
   const [authSrc, fbSrc, monSrc, monStoreSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/features/auth/WebUnlockScreen.tsx"), "utf8"),
     readFile(path.join(rootDir, "src/features/feedback/FeedbackDrawer.tsx"), "utf8"),
@@ -394,26 +394,8 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
   assert.doesNotMatch(authSrc, /@\/features\/(feedback|monitor|diagnostics|chat)/);
   assert.doesNotMatch(fbSrc, /@\/features\/(auth|monitor|diagnostics|chat)/);
   assert.doesNotMatch(monSrc, /@\/features\/(auth|feedback|diagnostics|chat)/);
-  assert.match(
-    monSrc,
-    /pendingFullLogsConfirm/,
-    "MonitorDrawer must gate full_logs behind explicit confirmation before saving",
-  );
-  assert.match(
-    monSrc,
-    /loadTelemetryPreview\("full_logs"\)/,
-    "MonitorDrawer must support previewing full_logs payload before enabling",
-  );
-  assert.match(
-    monStoreSrc,
-    /const sent = await ipc\.flushTelemetryNow\(\)/,
-    "monitor store must check boolean result of flushTelemetryNow",
-  );
-  assert.match(
-    monStoreSrc,
-    /sent \? "flushed" : "skipped"/,
-    "monitor store must honestly distinguish flushed vs skipped",
-  );
+  assert.doesNotMatch(monSrc, /telemetry/i, "MonitorDrawer must not contain removed remote telemetry controls");
+  assert.doesNotMatch(monStoreSrc, /telemetry/i, "monitor store must not contain removed remote telemetry state");
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);

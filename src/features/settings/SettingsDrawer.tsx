@@ -31,7 +31,6 @@ import {
   Drawer,
   SegmentedControl,
 } from "@/ui/primitives";
-import { TelemetrySection } from "@/features/settings/TelemetrySection";
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 
 interface SettingsDrawerProps {
@@ -603,9 +602,6 @@ export function SettingsDrawer({
             setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
           }
         />
-
-        {/* Two-Tier Remote Telemetry (Section 7.3) */}
-        <TelemetrySection open={open} />
 
         {/* Collapsed Advanced Disclosure */}
         <details className="group rounded-xl bg-elevated/50 border border-hairline">

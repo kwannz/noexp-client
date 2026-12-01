@@ -5,16 +5,13 @@ import {
   BarChart3,
   Bug,
   Clock,
-  Eye,
   FileCode2,
   Flame,
   Loader2,
-  Radio,
   RefreshCw,
-  Send,
   Sparkles,
 } from "lucide-react";
-import type { ErrorHotspot, TelemetryMode } from "@/core/bindings";
+import type { ErrorHotspot } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { formatTokens } from "@/ui/utils";
@@ -44,8 +41,6 @@ const WINDOW_OPTIONS: Array<{
   { hours: 720, key: "monitor.window30d" },
 ];
 
-const TELEMETRY_MODES: TelemetryMode[] = ["off", "stats", "full_logs"];
-
 function formatLatency(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(1)}s`;
@@ -69,38 +64,10 @@ export function MonitorDrawer({
     error,
     snapshot,
     recentTrace,
-    telemetryConfig,
-    telemetryPreview,
-    loadingPreview,
-    savingTelemetry,
-    flushingTelemetry,
-    telemetryNotice,
     close,
     setWindowHours,
     refresh,
-    setTelemetryMode,
-    loadTelemetryPreview,
-    clearTelemetryPreview,
-    flushTelemetry,
   } = useMonitorStore();
-  const [pendingFullLogsConfirm, setPendingFullLogsConfirm] = useState(false);
-
-  const handleSelectTelemetryMode = (mode: TelemetryMode) => {
-    const currentMode = telemetryConfig?.mode ?? "off";
-    if (mode === "full_logs" && currentMode !== "full_logs") {
-      setPendingFullLogsConfirm(true);
-      clearTelemetryPreview();
-      return;
-    }
-    setPendingFullLogsConfirm(false);
-    clearTelemetryPreview();
-    void setTelemetryMode(mode);
-  };
-
-  const handleConfirmFullLogs = async () => {
-    await setTelemetryMode("full_logs");
-    setPendingFullLogsConfirm(false);
-  };
 
   const kpis = useMemo(() => computeMonitorKpis(snapshot), [snapshot]);
   const buckets = snapshot?.buckets ?? [];
@@ -475,135 +442,6 @@ export function MonitorDrawer({
                 </ul>
               </section>
             )}
-
-            {/* Telemetry Quick Switcher */}
-            <section className="rounded-xl border border-hairline bg-subtle/40 p-3 space-y-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-semibold text-ink-primary">
-                  <Radio className="h-3.5 w-3.5 text-accent-cool" />
-                  <span>{tg("monitor.telemetryTitle")}</span>
-                </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={
-                    flushingTelemetry ||
-                    !telemetryConfig ||
-                    telemetryConfig.mode === "off"
-                  }
-                  onClick={() => void flushTelemetry()}
-                >
-                  <Send className="h-3 w-3" />
-                  {tg("monitor.telemetryFlush")}
-                </Button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {TELEMETRY_MODES.map((mode) => {
-                  const active = (telemetryConfig?.mode ?? "off") === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      disabled={savingTelemetry}
-                      onClick={() => handleSelectTelemetryMode(mode)}
-                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        active
-                          ? "border-accent-warm/50 bg-[var(--accent-warm-soft)] text-accent-warm"
-                          : "border-hairline bg-surface text-ink-secondary hover:text-ink-primary"
-                      }`}
-                    >
-                      {tg(`monitor.telemetry.${mode}`)}
-                    </button>
-                  );
-                })}
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={loadingPreview}
-                  onClick={() =>
-                    void loadTelemetryPreview(
-                      pendingFullLogsConfirm
-                        ? "full_logs"
-                        : (telemetryConfig?.mode ?? "stats"),
-                    )
-                  }
-                >
-                  <Eye className="h-3 w-3" />
-                  {tg("monitor.telemetryPreview")}
-                </Button>
-              </div>
-
-              {pendingFullLogsConfirm && (
-                <div
-                  role="alertdialog"
-                  data-testid="monitor-full-logs-confirm"
-                  className="rounded-lg border border-accent-warm/40 bg-[var(--accent-warm-soft)] p-2.5 space-y-2"
-                >
-                  <p className="text-[11px] text-accent-warm leading-relaxed">
-                    {tg("monitor.telemetryFullWarning")}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={loadingPreview}
-                      onClick={() => void loadTelemetryPreview("full_logs")}
-                    >
-                      <Eye className="h-3 w-3" />
-                      {tg("monitor.telemetryPreview")}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="accent"
-                      disabled={savingTelemetry}
-                      onClick={() => void handleConfirmFullLogs()}
-                    >
-                      {tg("monitor.telemetryConfirmEnable")}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => {
-                        setPendingFullLogsConfirm(false);
-                        clearTelemetryPreview();
-                      }}
-                    >
-                      {tg("monitor.telemetryCancel")}
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {telemetryConfig?.mode === "full_logs" &&
-                !pendingFullLogsConfirm && (
-                  <p className="text-[11px] text-accent-warm">
-                    {tg("monitor.telemetryFullWarning")}
-                  </p>
-                )}
-
-              {telemetryPreview && (
-                <pre className="max-h-40 overflow-auto rounded-lg border border-hairline bg-surface p-2 font-mono text-[10.5px] text-ink-secondary">
-                  {telemetryPreview.payloadJson}
-                </pre>
-              )}
-
-              {telemetryNotice && (
-                <p
-                  className={`text-[11px] ${
-                    telemetryNotice === "skipped"
-                      ? "text-accent-warm"
-                      : "text-accent-emerald"
-                  }`}
-                >
-                  {telemetryNotice === "flushed"
-                    ? tg("monitor.telemetryFlushed")
-                    : telemetryNotice === "skipped"
-                      ? tg("monitor.telemetrySkipped")
-                      : tg("monitor.telemetrySaved")}
-                </p>
-              )}
-            </section>
           </>
         )}
           </>
