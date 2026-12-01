@@ -115,6 +115,7 @@ function verificationBadgeProps(status: VerificationStatusKind): {
 
 export interface DelegateCardProps {
   result: ParsedDelegateResult;
+  conversationId?: string | null;
   messageId?: string;
   locatableMessageIds?: ReadonlySet<string>;
   onPreviewArtifact?: (artifact: ArtifactPreview) => void;
@@ -123,6 +124,7 @@ export interface DelegateCardProps {
 
 export function DelegateCard({
   result,
+  conversationId,
   messageId,
   locatableMessageIds,
   onPreviewArtifact,
@@ -157,7 +159,7 @@ export function DelegateCard({
         [item.refId]: { loading: true, ref: null, error: null },
       }));
       try {
-        const fetched = await ipc.fetchStoredOutput(item.refId);
+        const fetched = await ipc.fetchStoredOutput(item.refId, conversationId);
         setEvidenceStateByRef((prev) => ({
           ...prev,
           [item.refId]: { loading: false, ref: fetched, error: null },
@@ -170,7 +172,7 @@ export function DelegateCard({
         }));
       }
     },
-    [expandedRefId, evidenceStateByRef],
+    [conversationId, expandedRefId, evidenceStateByRef],
   );
 
   const handleCopyRefId = useCallback(async (refId: string) => {

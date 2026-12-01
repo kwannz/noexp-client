@@ -370,14 +370,15 @@ pub(crate) fn inject_project_context_message(compiled: &mut CompiledPrompt, bloc
 
 /// Loads `<untrusted_project_context layer="L4">` and injects it as a `role: "user"` message
 /// when bound to a workspace (never into `compiled.system_prompt`, S-08 / M20 §1).
+/// Returns the injected block so callers can include it in `remember` untrusted overlap checks (F4b).
 pub(crate) async fn attach_project_context(
     conv: &Conversation,
     workspace_host: Option<&dyn WorkspaceHost>,
     compiled: &mut CompiledPrompt,
-) {
-    if let Some(block) = load_project_context_for_conversation(conv, workspace_host).await {
-        inject_project_context_message(compiled, block);
-    }
+) -> Option<String> {
+    let block = load_project_context_for_conversation(conv, workspace_host).await?;
+    inject_project_context_message(compiled, block.clone());
+    Some(block)
 }
 
 /// Evaluates the full accumulated reply (`total_content`) against `RunGroundingLedger`.

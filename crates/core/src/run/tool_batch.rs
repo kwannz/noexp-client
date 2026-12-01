@@ -59,6 +59,7 @@ impl RunEngine {
         plugin_snapshot: Arc<PluginToolSnapshot>,
         grounding_ledger: Arc<Mutex<RunGroundingLedger>>,
         tainted_by_untrusted: bool,
+        untrusted_sources: &[String],
         trace: &RunTraceRecorder<'_>,
         sink: Arc<dyn EventSink>,
     ) -> TurnBatchSchedule {
@@ -128,6 +129,7 @@ impl RunEngine {
         let runner_c = self.clone();
         let mounted_arc = Arc::new(mounted_palace_ids.to_vec());
         let kw_arc = Arc::new(keyword_only_palaces.clone());
+        let untrusted_arc = Arc::new(untrusted_sources.to_vec());
         let run_id_arc = Arc::new(prepared.run_id.clone());
         let conv_id_arc = Arc::new(prepared.conversation_id.clone());
         let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
@@ -161,6 +163,7 @@ impl RunEngine {
                 let runner = runner_c.clone();
                 let mounted = Arc::clone(&mounted_arc);
                 let kw = Arc::clone(&kw_arc);
+                let untrusted = Arc::clone(&untrusted_arc);
                 let plugin_snap = Arc::clone(&plugin_snapshot);
                 let ledger_ref = Arc::clone(&grounding_ledger);
                 let run_id = Arc::clone(&run_id_arc);
@@ -227,6 +230,7 @@ impl RunEngine {
                             mounted_palace_ids: mounted.as_slice(),
                             keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,
+                            untrusted_sources: untrusted.as_slice(),
                             run_id: &run_id,
                             conversation_id: &conv_id,
                             message_id: &msg_id,

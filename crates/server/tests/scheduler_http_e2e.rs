@@ -150,8 +150,9 @@ fn sse_text_reply(content: &str) -> String {
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-async fn spawn_phase2b_scripted_gateway() -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>)
-{
+async fn spawn_phase2b_scripted_gateway(
+    store_ref: Arc<dyn kernel::Store>,
+) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind scripted gateway");
@@ -197,6 +198,26 @@ async fn spawn_phase2b_scripted_gateway() -> (String, Arc<AtomicUsize>, tokio::t
                 continue;
             }
             let idx = counter_clone.fetch_add(1, Ordering::SeqCst);
+            // Bind primary source evidence strictly to the auto-created scheduled conversation (P1 ownership).
+            if idx == 0 {
+                if let Ok(convs) = store_ref.list_conversations(Some("scheduled")) {
+                    if let Some(conv) = convs.first() {
+                        store_ref
+                            .save_stored_output_for_conversation(
+                                Some(&conv.id),
+                                &StoredOutput {
+                                    ref_id: "ref_phase2b_primary_01".to_string(),
+                                    source: "benchmark_paper_2026".to_string(),
+                                    preview: "Controlled latency benchmark report".to_string(),
+                                    content: "Primary measurement: p95 latency decreased 38% across 5 independent trials.".to_string(),
+                                    total_chars: 78,
+                                    created_at: "2026-12-01T00:00:00Z".to_string(),
+                                },
+                            )
+                            .expect("seed scheduled ref");
+                    }
+                }
+            }
             let sse_body = scripts
                 .get(idx)
                 .cloned()
@@ -252,7 +273,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
     let origin = format!("http://127.0.0.1:{port}");
     let access_code = srv.access_code().to_string();
 
-    let (gw_url, gw_calls, gw_task) = spawn_phase2b_scripted_gateway().await;
+    let (gw_url, gw_calls, gw_task) = spawn_phase2b_scripted_gateway(Arc::clone(&store_ref)).await;
 
     // Unlock HTTP shell via access_code
     let ex_resp = raw_http(
@@ -289,19 +310,6 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
     cfg.max_self_heal_retries = 0;
     let save_cfg = post_cmd(port, &auth_headers, &Command::SaveConfig { config: cfg }).await;
     assert_eq!(save_cfg.status, 200);
-
-    // Pre-store verifiable primary source evidence in SQLite offloaded_refs
-    store_ref
-        .save_stored_output(&StoredOutput {
-            ref_id: "ref_phase2b_primary_01".to_string(),
-            source: "benchmark_paper_2026".to_string(),
-            preview: "Controlled latency benchmark report".to_string(),
-            content: "Primary measurement: p95 latency decreased 38% across 5 independent trials."
-                .to_string(),
-            total_chars: 78,
-            created_at: "2026-12-01T00:00:00Z".to_string(),
-        })
-        .expect("seed offloaded ref");
 
     // 1. Import a custom Research Skill via HTTP shell and verify ExportSkills
     let imported_skill = Skill {

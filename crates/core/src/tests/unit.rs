@@ -231,6 +231,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         mounted_palace_ids: &empty_palaces,
         keyword_only_palaces: &empty_kw,
         tainted_by_untrusted: false,
+        untrusted_sources: &[],
         run_id: &prepared.run_id,
         conversation_id: &prepared.conversation_id,
         message_id: &prepared.assistant_message_id,

@@ -282,29 +282,25 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     cfg.max_self_heal_retries = 0;
     assert_eq!(post_cmd(port, &auth_headers, &Command::SaveConfig { config: cfg }).await.status, 200);
 
-    for (ref_id, source, content) in [
-        ("ref_research_paper_01", "arxiv_2026_study", "Controlled study n=1200: p99 error rate fell from 1.8% to 0.2%."),
-        ("ref_build_log_01", "cargo_test_workspace", "test result: ok. 428 passed; 0 failed; 0 warnings."),
-        ("ref_ops_metrics_01", "prod_slo_snapshot", "availability=99.98% p95_ms=42 queue_depth=0 rollback_plan=verified"),
-    ] {
-        store_ref
-            .save_stored_output(&StoredOutput {
-                ref_id: ref_id.to_string(),
-                source: source.to_string(),
-                preview: content.to_string(),
-                content: content.to_string(),
-                total_chars: content.len(),
-                created_at: "2026-12-01T00:00:00Z".to_string(),
-            })
-            .expect("seed offloaded_ref");
-    }
-
     // === Scenario 1: Research Scientist ===
     let c1: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
             title: Some("Research Audit".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
         }).await.body,
     ).expect("parse conv1");
+    store_ref
+        .save_stored_output_for_conversation(
+            Some(&c1.id),
+            &StoredOutput {
+                ref_id: "ref_research_paper_01".to_string(),
+                source: "arxiv_2026_study".to_string(),
+                preview: "Controlled study n=1200: p99 error rate fell from 1.8% to 0.2%.".to_string(),
+                content: "Controlled study n=1200: p99 error rate fell from 1.8% to 0.2%.".to_string(),
+                total_chars: 64,
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+            },
+        )
+        .expect("seed c1 ref");
     let send1 = post_cmd(port, &auth_headers, &Command::SendMessage {
         req: SendMessageRequest {
             conversation_id: c1.id.clone(), parent_id: None,
@@ -331,6 +327,19 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
             title: Some("Engineering Rework".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
         }).await.body,
     ).expect("parse conv2");
+    store_ref
+        .save_stored_output_for_conversation(
+            Some(&c2.id),
+            &StoredOutput {
+                ref_id: "ref_build_log_01".to_string(),
+                source: "cargo_test_workspace".to_string(),
+                preview: "test result: ok. 428 passed; 0 failed; 0 warnings.".to_string(),
+                content: "test result: ok. 428 passed; 0 failed; 0 warnings.".to_string(),
+                total_chars: 50,
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+            },
+        )
+        .expect("seed c2 ref");
     let send2 = post_cmd(port, &auth_headers, &Command::SendMessage {
         req: SendMessageRequest {
             conversation_id: c2.id.clone(), parent_id: None,
@@ -358,12 +367,30 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     assert!(conv2_traces.iter().any(|t| t.event == "verifier_rejected" && t.role.as_deref() == Some("verifier")));
 
     // === Scenario 3: Operations Specialist via 5-field Cron ScheduleJob ===
+    let c3: Conversation = serde_json::from_str(
+        &post_cmd(port, &auth_headers, &Command::CreateConversation {
+            title: Some("Ops SLO Audit".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
+        }).await.body,
+    ).expect("parse conv3");
+    store_ref
+        .save_stored_output_for_conversation(
+            Some(&c3.id),
+            &StoredOutput {
+                ref_id: "ref_ops_metrics_01".to_string(),
+                source: "prod_slo_snapshot".to_string(),
+                preview: "availability=99.98% p95_ms=42 queue_depth=0 rollback_plan=verified".to_string(),
+                content: "availability=99.98% p95_ms=42 queue_depth=0 rollback_plan=verified".to_string(),
+                total_chars: 66,
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+            },
+        )
+        .expect("seed c3 ref");
     let save_job = post_cmd(port, &auth_headers, &Command::SaveScheduleJob {
         job: ScheduleJob {
             id: String::new(), name: "Ops SLO 5-min Audit".to_string(),
             prompt: "Audit production SLO metrics from ref_ops_metrics_01.".to_string(),
             skill_id: None, role_id: Some("operations_specialist".to_string()),
-            conversation_id: None, model: Some("gpt-4.1".to_string()), timeout_secs: None,
+            conversation_id: Some(c3.id.clone()), model: Some("gpt-4.1".to_string()), timeout_secs: None,
             trigger: ScheduleTrigger::Cron { expr: "*/5 * * * *".to_string() },
             enabled: true, tags: vec!["ops".to_string(), "cron".to_string()],
             next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),

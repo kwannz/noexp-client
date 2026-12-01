@@ -45,8 +45,9 @@ use crate::run::browser_lifecycle::{
     finish_conversation_browser_spaces_on_normal_end, resume_handed_off_browser_if_needed,
 };
 use crate::run::memory_recall::{
-    compute_active_tool_flags, load_mounted_palace_context,
-    maybe_auto_distill_level4_after_compaction,
+    clear_untrusted_snippets, compute_active_tool_flags, init_run_untrusted_state,
+    load_mounted_palace_context, maybe_auto_distill_level4_after_compaction,
+    record_tool_untrusted_if_needed, UntrustedCorpusRegistry,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
@@ -122,6 +123,7 @@ pub struct RunEngine {
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) run_ledgers: RunLedgerRegistry,
+    pub(crate) untrusted_corpus: UntrustedCorpusRegistry,
     pub(crate) compacting_conversations: CompactionInFlightRegistry,
     pub(crate) retry_base_backoff: Duration,
     pub(crate) max_run_duration: Duration,
@@ -150,6 +152,7 @@ impl RunEngine {
             delegate_executor: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             run_ledgers: Arc::new(Mutex::new(HashMap::new())),
+            untrusted_corpus: Arc::new(Mutex::new(HashMap::new())),
             compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
             max_run_duration: DEFAULT_RUN_MAX_DURATION,
@@ -192,9 +195,8 @@ impl RunEngine {
         self
     }
 
-    pub fn model_client(&self) -> &Arc<dyn ModelClient> {
-        &self.model_client
-    }
+    pub fn model_client(&self) -> &Arc<dyn ModelClient> { &self.model_client }
+    pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); }
 
     /// Signals immediate cancellation for an in-flight run.
     pub fn cancel_run(&self, run_id: &str) -> bool {
@@ -444,7 +446,7 @@ impl RunEngine {
             Some(c) => c.factor,
             None => 1.0,
         };
-        let stored_outputs_count = self.store.count_stored_outputs()?;
+        let stored_outputs_count = self.store.count_stored_outputs_for_conversation(&prepared.conversation_id)?;
         timings.read_history_ms = PreRequestTimings::elapsed_ms(t_hist);
 
         let t_compile_base = Instant::now();
@@ -523,6 +525,10 @@ impl RunEngine {
             &gathered.segments, &recalled_memories, stored_outputs_count, context_window,
             calibration_factor, window_is_estimated,
         );
+        let (mut untrusted_sources, mut tainted_by_untrusted) = init_run_untrusted_state(
+            self.store.as_ref(), &self.untrusted_corpus, &prepared.conversation_id,
+            gathered.project_context_block.as_deref(), &history_nodes,
+        );
         if let Some(block) = gathered.project_context_block {
             inject_project_context_message(&mut compiled, block);
         }
@@ -554,7 +560,6 @@ impl RunEngine {
         let mut total_reported_usage = GatewayReportedUsage::default();
         let mut reasoning_timer = ReasoningTimer::default();
         let mut turn: u32 = 0;
-        let mut tainted_by_untrusted = false;
         let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
         let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
@@ -737,6 +742,7 @@ impl RunEngine {
                     Arc::clone(&plugin_snapshot),
                     Arc::clone(&grounding_ledger),
                     tainted_by_untrusted,
+                    &untrusted_sources,
                     &trace,
                     Arc::clone(&sink),
                 )
@@ -826,6 +832,7 @@ impl RunEngine {
                     }
                     Ok(ToolExecOutcome::Output(raw)) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
+                        record_tool_untrusted_if_needed(&self.untrusted_corpus, &prepared.conversation_id, &tc.name, &raw, &mut untrusted_sources);
                         trace.record(
                             RunPhase::ExecutingTool,
                             turn,

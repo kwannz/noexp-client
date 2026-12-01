@@ -877,19 +877,29 @@ async fn scenario4_simple_greeting_triggers_zero_delegation() {
 #[test]
 fn evidence_collector_accepts_only_real_stored_refs() {
     let store = SqliteStore::open_in_memory().expect("db");
+    let conv_a = store
+        .create_conversation(Some("Evidence A".to_string()), None, None)
+        .expect("conv A");
+    let conv_b = store
+        .create_conversation(Some("Evidence B".to_string()), None, None)
+        .expect("conv B");
     store
-        .save_stored_output(&StoredOutput {
-            ref_id: "ref_sub_real01".to_string(),
-            source: "sub_run:test:ssh_exec".to_string(),
-            preview: "ok".to_string(),
-            content: "full output".to_string(),
-            total_chars: 11,
-            created_at: Utc::now().to_rfc3339(),
-        })
+        .save_stored_output_for_conversation(
+            Some(&conv_a.id),
+            &StoredOutput {
+                ref_id: "ref_sub_real01".to_string(),
+                source: "sub_run:test:ssh_exec".to_string(),
+                preview: "ok".to_string(),
+                content: "full output".to_string(),
+                total_chars: 11,
+                created_at: Utc::now().to_rfc3339(),
+            },
+        )
         .expect("save ref");
 
     let refs = crate::orchestrate::collect_verified_evidence(
         &store,
+        &conv_a.id,
         &[
             "ref_sub_fake99".to_string(),
             "artifact_fake_01".to_string(),
@@ -898,4 +908,15 @@ fn evidence_collector_accepts_only_real_stored_refs() {
         "Verified via ref_sub_real01 and hallucinated ref_tool_fake00 and artifact_hallucinated_9.",
     );
     assert_eq!(refs, vec!["ref_sub_real01".to_string()]);
+
+    let cross_refs = crate::orchestrate::collect_verified_evidence(
+        &store,
+        &conv_b.id,
+        &["ref_sub_real01".to_string()],
+        "Attempted cross-conv evidence citation ref_sub_real01.",
+    );
+    assert!(
+        cross_refs.is_empty(),
+        "conversation B must never validate conversation A's stored ref as evidence"
+    );
 }

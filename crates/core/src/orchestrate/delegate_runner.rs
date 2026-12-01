@@ -62,10 +62,12 @@ pub fn compute_remaining_child_budget(
 }
 
 /// Collects candidate evidence reference IDs from sub-run produced refs and conclusion text,
-/// then verifies every single candidate against `store.get_stored_output` via the canonical
-/// `enforce_evidence_requirement_with_store` guard so fabricated IDs of any prefix are rejected.
+/// then verifies every single candidate against `store.get_stored_output_for_conversation`
+/// via the canonical `enforce_evidence_requirement_with_store` guard so fabricated or
+/// cross-conversation IDs of any prefix are rejected (P1).
 pub fn collect_verified_evidence(
     store: &dyn Store,
+    conversation_id: &str,
     produced_refs: &[String],
     text: &str,
 ) -> Vec<String> {
@@ -91,6 +93,7 @@ pub fn collect_verified_evidence(
     let checked = enforce_evidence_requirement_with_store(
         DelegateResult::new(DelegateStatus::Completed, String::new(), candidates),
         store,
+        conversation_id,
     );
     checked.evidence
 }
@@ -156,6 +159,7 @@ impl DefaultDelegateExecutor {
     fn finalize_payload(
         &self,
         parent_trace: &RunTraceRecorder<'_>,
+        conversation_id: &str,
         role: BuiltInRole,
         status: DelegateStatus,
         conclusion: String,
@@ -169,6 +173,7 @@ impl DefaultDelegateExecutor {
         let enforced = enforce_evidence_requirement_with_store(
             DelegateResult::new(status, conclusion, evidence),
             self.sub_runner.store.as_ref(),
+            conversation_id,
         );
         let payload = DelegateToolPayload {
             result: enforced,
@@ -272,6 +277,7 @@ impl DefaultDelegateExecutor {
             if *req.cancel_rx.borrow() {
                 return self.finalize_payload(
                     &parent_trace,
+                    &req.conversation_id,
                     role,
                     DelegateStatus::Cancelled,
                     last_conclusion,
@@ -302,6 +308,7 @@ impl DefaultDelegateExecutor {
                 };
                 return self.finalize_payload(
                     &parent_trace,
+                    &req.conversation_id,
                     role,
                     DelegateStatus::Incomplete,
                     last_conclusion,
@@ -355,6 +362,7 @@ impl DefaultDelegateExecutor {
 
             let verified_refs = collect_verified_evidence(
                 self.sub_runner.store.as_ref(),
+                &req.conversation_id,
                 &worker_outcome.produced_refs,
                 &last_conclusion,
             );
@@ -367,6 +375,7 @@ impl DefaultDelegateExecutor {
             if worker_outcome.cancelled {
                 return self.finalize_payload(
                     &parent_trace,
+                    &req.conversation_id,
                     role,
                     DelegateStatus::Cancelled,
                     last_conclusion,
@@ -393,6 +402,7 @@ impl DefaultDelegateExecutor {
                 ) else {
                     return self.finalize_payload(
                         &parent_trace,
+                        &req.conversation_id,
                         role,
                         DelegateStatus::Incomplete,
                         last_conclusion,
@@ -448,6 +458,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                 if v_outcome.cancelled {
                     return self.finalize_payload(
                         &parent_trace,
+                        &req.conversation_id,
                         role,
                         DelegateStatus::Cancelled,
                         last_conclusion,
@@ -500,6 +511,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                 if verdict.passed && has_evidence {
                     return self.finalize_payload(
                         &parent_trace,
+                        &req.conversation_id,
                         role,
                         DelegateStatus::Completed,
                         last_conclusion,
@@ -535,6 +547,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     {
                         return self.finalize_payload(
                             &parent_trace,
+                            &req.conversation_id,
                             role,
                             DelegateStatus::Incomplete,
                             last_conclusion,
@@ -568,6 +581,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                 // Exhausted max 1 rework -> Incomplete (never infinite loop)
                 return self.finalize_payload(
                     &parent_trace,
+                    &req.conversation_id,
                     role,
                     DelegateStatus::Incomplete,
                     last_conclusion,
@@ -590,6 +604,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                 };
                 return self.finalize_payload(
                     &parent_trace,
+                    &req.conversation_id,
                     role,
                     if has_evidence {
                         DelegateStatus::Completed

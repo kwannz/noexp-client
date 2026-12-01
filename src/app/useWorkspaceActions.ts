@@ -947,7 +947,7 @@ export function useWorkspaceActions({
     refId: string,
   ): Promise<StoredOutput | null> => {
     try {
-      return await ipc.fetchStoredOutput(refId);
+      return await ipc.fetchStoredOutput(refId, activeConvId);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
       return null;

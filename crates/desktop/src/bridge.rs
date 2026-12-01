@@ -270,8 +270,17 @@ pub async fn fetch_stored_output(
     app: AppHandle,
     state: State<'_, AppContext>,
     ref_id: String,
+    conversation_id: Option<String>,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::FetchStoredOutput { ref_id }).await
+    dispatch_tauri(
+        app,
+        state,
+        Command::FetchStoredOutput {
+            ref_id,
+            conversation_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]

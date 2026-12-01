@@ -761,6 +761,7 @@ export function ChatStream({
                     <DelegateCard
                       key={card.id}
                       result={card}
+                      conversationId={conversationId}
                       locatableMessageIds={locatableMessageIds}
                       onPreviewArtifact={handlePreviewArtifact}
                       onLocateMessage={handleLocateMessage}

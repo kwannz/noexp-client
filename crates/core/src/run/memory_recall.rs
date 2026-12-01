@@ -4,7 +4,7 @@
 //! - Dynamic active tool flags combining conversation capabilities, browser availability & palaces
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use kernel::{
     BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment, Embedder, EventSink,
@@ -23,14 +23,174 @@ use crate::tools::plugin_tool::{LEGACY_PLUGIN_TOOL_PREFIX, PLUGIN_TOOL_PREFIX};
 use crate::tools::spec::ActiveToolFlags;
 use crate::tools::SshManager;
 
-/// Returns true for tools whose output comes from untrusted external sources (browser pages,
-/// remote SSH hosts, stored external tool outputs, or third-party MCP plugins). Executing any of
-/// these marks the current run as `tainted_by_untrusted = true` so subsequent `remember` calls
-/// require `AskGate`.
+/// Bounded per-conversation store of untrusted texts observed during tool runs
+/// (workspace files, terminal outputs, browser pages, SSH outputs, plugins).
+pub(crate) type UntrustedCorpusRegistry = Arc<Mutex<HashMap<String, Vec<String>>>>;
+
+const MAX_UNTRUSTED_SNIPPETS_PER_CONV: usize = 32;
+const MAX_UNTRUSTED_SNIPPET_CHARS: usize = 8_000;
+
+/// Returns true for tools whose output comes from untrusted external or repository sources
+/// (browser pages, remote SSH hosts, stored outputs, workspace files/commands, or third-party
+/// MCP plugins). Executing any of these marks the current run as `tainted_by_untrusted = true`
+/// and records its output for cross-turn overlap detection so `remember` requires `AskGate` (F4b).
 pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
-    matches!(tool_name, "ego_browser_run" | "ssh_exec" | "fetch_ref")
-        || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
+    matches!(
+        tool_name,
+        "ego_browser_run"
+            | "ssh_exec"
+            | "fetch_ref"
+            | "workspace_read_file"
+            | "workspace_terminal_exec"
+            | "workspace_glob"
+            | "workspace_grep"
+    ) || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
         || tool_name.starts_with(LEGACY_PLUGIN_TOOL_PREFIX)
+}
+
+/// Appends a bounded untrusted tool output snippet to a conversation's in-memory corpus
+/// so subsequent turns (and later runs in the same conversation) detect overlap in `remember` (F4b).
+pub(crate) fn record_untrusted_snippet(
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+    text: &str,
+) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let clipped: String = trimmed.chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect();
+    let mut guard = corpus
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let list = guard.entry(conversation_id.to_string()).or_default();
+    if list.len() >= MAX_UNTRUSTED_SNIPPETS_PER_CONV {
+        list.remove(0);
+    }
+    list.push(clipped);
+}
+
+/// Removes all recorded untrusted snippets for a conversation (called on conversation delete).
+pub(crate) fn clear_untrusted_snippets(
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+) {
+    let mut guard = corpus
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.remove(conversation_id);
+}
+
+/// Builds the full list of untrusted texts for `remember` overlap checking:
+/// prior untrusted tool outputs recorded for this conversation, current `<untrusted_project_context>`,
+/// and any persisted `MessageRole::Tool` nodes in conversation history.
+pub(crate) fn snapshot_untrusted_sources(
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+    project_context_block: Option<&str>,
+    history_nodes: &[MessageNode],
+) -> Vec<String> {
+    let mut sources = {
+        let guard = corpus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.get(conversation_id) {
+            Some(list) => list.clone(),
+            None => Vec::new(),
+        }
+    };
+    if let Some(block) = project_context_block {
+        let trimmed = block.trim();
+        if !trimmed.is_empty() {
+            sources.push(trimmed.chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect());
+        }
+    }
+    for node in history_nodes {
+        if node.role == MessageRole::Tool {
+            let trimmed = node.content.trim();
+            if !trimmed.is_empty() {
+                sources.push(trimmed.chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect());
+            }
+        }
+    }
+    sources
+}
+
+/// Checks whether a conversation executed any untrusted tool in an earlier run (via `run_trace`)
+/// when the in-memory corpus has no snippets (for example after a server restart).
+pub(crate) fn has_prior_untrusted_tool_trace_without_corpus(
+    store: &dyn Store,
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+) -> bool {
+    let has_in_memory = {
+        let guard = corpus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .get(conversation_id)
+            .is_some_and(|list| !list.is_empty())
+    };
+    if has_in_memory {
+        return false;
+    }
+    match store.list_run_trace(None, Some(conversation_id), 200) {
+        Ok(traces) => traces.iter().any(|ev| {
+            if ev.event != "tool_done" && ev.event != "tool_start" && ev.event != "sub_tool_done" {
+                return false;
+            }
+            ev.summary
+                .split_whitespace()
+                .find_map(|tok| tok.strip_prefix("tool="))
+                .is_some_and(is_untrusted_tool)
+        }),
+        Err(err) => {
+            tracing::warn!(
+                code = "MEM-022",
+                conversation_id = %conversation_id,
+                error = %err,
+                "Failed to inspect run_trace for prior untrusted tools; failing closed for remember"
+            );
+            true
+        }
+    }
+}
+
+/// Initializes a run's `(untrusted_sources, tainted_by_untrusted)` pair from the per-conversation
+/// corpus, `<untrusted_project_context>`, history tool nodes, and post-restart `run_trace` fallback.
+pub(crate) fn init_run_untrusted_state(
+    store: &dyn Store,
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+    project_context_block: Option<&str>,
+    history_nodes: &[MessageNode],
+) -> (Vec<String>, bool) {
+    let sources = snapshot_untrusted_sources(
+        corpus,
+        conversation_id,
+        project_context_block,
+        history_nodes,
+    );
+    let tainted = has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
+    (sources, tainted)
+}
+
+/// Records an untrusted tool output into both the per-conversation corpus and the active run's
+/// `untrusted_sources` slice when `tool_name` produces untrusted external/repository content.
+pub(crate) fn record_tool_untrusted_if_needed(
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+    tool_name: &str,
+    raw: &str,
+    untrusted_sources: &mut Vec<String>,
+) {
+    if is_untrusted_tool(tool_name) || tool_name == "delegate" {
+        record_untrusted_snippet(corpus, conversation_id, raw);
+        let clipped: String = raw.trim().chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect();
+        if !clipped.is_empty() {
+            untrusted_sources.push(clipped);
+        }
+    }
 }
 
 /// Resolves mounted palaces for a conversation and identifies which ones are `keyword_only`.

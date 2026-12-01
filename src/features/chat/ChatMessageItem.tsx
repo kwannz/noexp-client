@@ -308,6 +308,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <DelegateCard
                 key={card.id}
                 result={card}
+                conversationId={msg.conversationId}
                 messageId={msg.id}
                 locatableMessageIds={locatableMessageIds}
                 onPreviewArtifact={onPreviewArtifact}

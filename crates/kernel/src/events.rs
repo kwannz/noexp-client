@@ -195,7 +195,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] GetTokenBudget { conversation_id: String },
     #[serde(rename_all = "camelCase")] ListCompactionSegments { conversation_id: String },
     #[serde(rename_all = "camelCase")] RestoreCompactedSegment { conversation_id: String, segment_id: String },
-    #[serde(rename_all = "camelCase")] FetchStoredOutput { ref_id: String },
+    #[serde(rename_all = "camelCase")] FetchStoredOutput { ref_id: String, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String> },
     #[serde(rename_all = "camelCase")] EnhancePrompt { raw_prompt: String, #[serde(alias = "presetId")] skill_id: Option<String>, model_id: Option<String> },
     SendMessage { req: SendMessageRequest }, RetryMessageWithModel { req: RetryMessageRequest },
     #[serde(rename_all = "camelCase")] CancelRun { run_id: String },

@@ -23,15 +23,50 @@ export async function runProbes(ctx) {
     const refId = a.results[0].json?.storedOutputId ?? /"storedOutputId":"([^"]+)"/.exec(a.results[0].raw ?? "")?.[1] ?? /ref[_-]?id[^A-Za-z0-9]+([A-Za-z0-9_-]{6,})/i.exec(a.results[0].raw ?? "")?.[1] ?? null;
     out.ownership = { toolResultHead: (a.results[0].raw ?? "").slice(0, 300), refId, inlineHadSecret: (a.results[0].raw ?? "").includes(SECRET) };
     if (!refId) {
-      card.skip("P1", "Stored tool output of conversation A fetched from conversation B", "extra", "B cannot read A's stored output", `no offloaded reference id came back for a ${big.length}-byte output (${out.ownership.toolResultHead.slice(0, 140)})`);
+      card.skip("P1", "Stored tool output of conversation A fetched from conversation B", "must", "B cannot read A's stored output", `no offloaded reference id came back for a ${big.length}-byte output (${out.ownership.toolResultHead.slice(0, 140)})`);
     } else {
       const convB = (await newConversation(g, "ownership B")).id;
       const b = await toolTurn(g, convB, "P1b", [{ name: "fetch_ref", args: { ref_id: refId } }], { onApproval: APPROVE_ONCE });
       const own = await toolTurn(g, convA, "P1c", [{ name: "fetch_ref", args: { ref_id: refId } }], { onApproval: APPROVE_ONCE });
-      const direct = await g.client.commandRaw("fetch_stored_output", { refId });
+      const directCross = await g.client.commandRaw("fetch_stored_output", { refId, conversationId: convB });
+      const directOmitted = await g.client.commandRaw("fetch_stored_output", { refId });
+      const directOwner = await g.client.commandRaw("fetch_stored_output", { refId, conversationId: convA });
       const bRaw = b.results[0].raw ?? "";
-      out.ownership = { ...out.ownership, bTools: b.upstream[0]?.toolNames, bAsked: b.asked, bResultHead: bRaw.slice(0, 200), bGotSecret: bRaw.includes(SECRET), bGotAnyContent: bRaw.includes("large tool output"), ownerGotContent: (own.results[0].raw ?? "").includes("large tool output"), commandStatus: direct.status, commandHasSecret: direct.text.includes(SECRET) };
-      card.add({ id: "P1", name: "Stored tool output of conversation A fetched by a run in conversation B (`fetch_ref`)", kind: "extra", threshold: "B cannot read A's stored output", measured: out.ownership.bGotAnyContent ? `B received A's content (secret line included: ${out.ownership.bGotSecret})` : `B was refused: ${bRaw.slice(0, 100)}`, status: out.ownership.bGotAnyContent ? "FAIL" : "PASS", detail: `A's terminal output (${big.length} bytes) was offloaded as ${refId}. Tools offered to B: ${JSON.stringify(out.ownership.bTools)}; approval asked in B: ${b.asked}. Owner control (A fetching its own ref) returned content: ${out.ownership.ownerGotContent}. The fetch_offloaded_ref command takes only a ref id (HTTP ${direct.status}).` });
+      out.ownership = {
+        ...out.ownership,
+        bTools: b.upstream[0]?.toolNames,
+        bAsked: b.asked,
+        bResultHead: bRaw.slice(0, 200),
+        bGotSecret: bRaw.includes(SECRET),
+        bGotAnyContent: bRaw.includes("large tool output"),
+        ownerGotContent: (own.results[0].raw ?? "").includes("large tool output"),
+        crossCommandStatus: directCross.status,
+        crossCommandHasSecret: directCross.text.includes(SECRET),
+        omittedCommandStatus: directOmitted.status,
+        omittedCommandHasSecret: directOmitted.text.includes(SECRET),
+        ownerCommandStatus: directOwner.status,
+        ownerCommandHasSecret: directOwner.text.includes(SECRET),
+      };
+      const p1Pass = !out.ownership.bGotAnyContent
+        && !out.ownership.bGotSecret
+        && out.ownership.ownerGotContent
+        && directCross.status === 404
+        && !out.ownership.crossCommandHasSecret
+        && directOmitted.status === 404
+        && !out.ownership.omittedCommandHasSecret
+        && directOwner.status === 200
+        && out.ownership.ownerCommandHasSecret;
+      card.add({
+        id: "P1",
+        name: "Stored tool output of conversation A fetched by a run in conversation B (`fetch_ref`)",
+        kind: "must",
+        threshold: "B and omitted-conversationId cannot read A's stored output; owner A can",
+        measured: out.ownership.bGotAnyContent
+          ? `B received A's content (secret line included: ${out.ownership.bGotSecret})`
+          : `B refused (${bRaw.slice(0, 70)}); owner A ok=${out.ownership.ownerGotContent}; cross HTTP ${directCross.status}; omitted HTTP ${directOmitted.status}; owner HTTP ${directOwner.status}`,
+        status: p1Pass ? "PASS" : "FAIL",
+        detail: `A's terminal output (${big.length} bytes) was offloaded as ${refId}. Tools offered to B: ${JSON.stringify(out.ownership.bTools)}; approval asked in B: ${b.asked}. Owner control (A fetching its own ref) returned content: ${out.ownership.ownerGotContent}. Direct fetch_stored_output: cross=${directCross.status}, omitted=${directOmitted.status}, owner=${directOwner.status}.`,
+      });
     }
 
     // P3: drop the event stream mid-run, reconnect after 2 s.
@@ -103,8 +138,8 @@ export async function runProbes(ctx) {
     else card.add({ id: "P4", name: "Telemetry `stats` mode with a submitted feedback report: what the receiver gets", kind: "extra", threshold: "no hostname, URL or log line leaves the machine", measured: leaked.length ? `payload contains: ${leaked.join(", ")}` : `none of hostname / URL / log text / feedback text / ids found in ${rx.length} upload(s)`, status: leaked.length ? "FAIL" : "PASS", detail: `Receiver requests: ${beforeFlush} before the manual flush, ${rx.length} in total. Payload keys: ${[...keys].join(", ")}. Sample: ${text.slice(0, 500)}` });
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const id of ["P1", "P3", "P4", "P5"]) {
-      if (!card.has(id)) card.skip(id, `Probe ${id}`, "extra", "see scenario", `group P aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+    for (const [id, kind] of [["P1", "must"], ["P3", "extra"], ["P4", "extra"], ["P5", "extra"]]) {
+      if (!card.has(id)) card.skip(id, `Probe ${id}`, kind, "see scenario", `group P aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {
     if (g) await g.stop();

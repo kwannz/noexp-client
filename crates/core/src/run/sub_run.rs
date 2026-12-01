@@ -35,7 +35,8 @@ use crate::run::protocol_helpers::{
 };
 use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
 use crate::run::memory_recall::{
-    compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
+    compute_active_tool_flags, has_prior_untrusted_tool_trace_without_corpus, is_untrusted_tool,
+    load_mounted_palace_context, record_untrusted_snippet, snapshot_untrusted_sources,
 };
 use crate::run::workspace_hooks::{
     attach_project_context, execute_workspace_agent_tool, is_workspace_tool_allowed_for_role,
@@ -314,7 +315,9 @@ impl RunEngine {
 
         let (mounted_palace_ids, keyword_only_palaces) =
             load_mounted_palace_context(self.store.as_ref(), &spec.conversation_id);
-        let stored_outputs_count = self.store.count_stored_outputs()?;
+        let stored_outputs_count = self
+            .store
+            .count_stored_outputs_for_conversation(&spec.conversation_id)?;
 
         // Role template sits strictly at L3 (AFTER immutable L1 & L2 user rules, Section 6.4).
         let role_preset = Skill {
@@ -368,10 +371,14 @@ impl RunEngine {
             spec.enable_thinking,
             spec.enable_browser && allows_tool_name("ego_browser_run"),
         );
-        let bound_conv = self.store.get_conversation(&spec.conversation_id).ok();
-        if let Some(ref conv) = bound_conv {
-            attach_project_context(conv, self.workspace_host.as_deref(), &mut compiled).await;
-        }
+        let bound_conv = match self.store.get_conversation(&spec.conversation_id) {
+            Ok(conv) => Some(conv),
+            Err(err) => { tracing::warn!(code = err.code(), conversation_id = %spec.conversation_id, error = %err, "Sub-run failed to load conversation"); None }
+        };
+        let sub_project_ctx = match bound_conv.as_ref() {
+            Some(conv) => attach_project_context(conv, self.workspace_host.as_deref(), &mut compiled).await,
+            None => None,
+        };
 
         let base_flags = compute_active_tool_flags(
             self.store.as_ref(),
@@ -448,7 +455,7 @@ impl RunEngine {
         let mut total_content = String::new();
         let mut produced_refs: Vec<String> = Vec::new();
         let mut tool_calls_executed: u32 = 0;
-        let mut tainted_by_untrusted = false;
+        let mut tainted_by_untrusted = has_prior_untrusted_tool_trace_without_corpus(self.store.as_ref(), &self.untrusted_corpus, &spec.conversation_id);
         let mut turn: u32 = 0;
         let grounding_ledger = lookup_or_create_run_ledger(&self.run_ledgers, &spec.parent_run_id);
 
@@ -659,6 +666,7 @@ impl RunEngine {
             let runner_c = self.clone();
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
             let kw_arc = Arc::new(keyword_only_palaces.clone());
+            let untrusted_arc = Arc::new(snapshot_untrusted_sources(&self.untrusted_corpus, &spec.conversation_id, sub_project_ctx.as_deref(), &[]));
             let plugin_snap_arc = Arc::clone(&plugin_snapshot);
             let ledger_arc = Arc::clone(&grounding_ledger);
             let role = spec.role;
@@ -679,6 +687,7 @@ impl RunEngine {
                     let runner = runner_c.clone();
                     let mounted = Arc::clone(&mounted_arc);
                     let kw = Arc::clone(&kw_arc);
+                    let untrusted = Arc::clone(&untrusted_arc);
                     let plugin_snap = Arc::clone(&plugin_snap_arc);
                     let ledger_ref = Arc::clone(&ledger_arc);
                     let custom_allow = Arc::clone(&custom_allow_arc);
@@ -739,6 +748,7 @@ impl RunEngine {
                                 mounted_palace_ids: mounted.as_slice(),
                                 keyword_only_palaces: kw.as_ref(),
                                 tainted_by_untrusted: effective_tainted,
+                                untrusted_sources: untrusted.as_slice(),
                                 run_id: &run_id,
                                 conversation_id: &conv_id,
                                 message_id: &msg_id,
@@ -797,6 +807,9 @@ impl RunEngine {
                     }
                     Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
                     Ok(ToolExecOutcome::Output(raw)) => {
+                        if is_untrusted_tool(&tc_name) {
+                            record_untrusted_snippet(&self.untrusted_corpus, &spec.conversation_id, &raw);
+                        }
                         let summary = match ref_tag {
                             Some(ref rid) => format!("tool={tc_name} ref={rid}"),
                             None => format!("tool={tc_name}"),
