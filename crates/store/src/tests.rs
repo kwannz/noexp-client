@@ -9,7 +9,7 @@ use crate::SqliteStore;
 fn schema_init_config_balance_and_presets() {
     let dir = tempdir().expect("tempdir");
     let db_path = dir.path().join("test.db");
-    let store = SqliteStore::open(&db_path).expect("open sqlite store");
+    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("open sqlite store");
 
     let presets = store.list_skills().expect("list presets");
     assert_eq!(presets.len(), 8);
@@ -21,12 +21,12 @@ fn schema_init_config_balance_and_presets() {
     let mut cfg = store.get_config().expect("get default config");
     assert!((cfg.balance_usd - 0.0).abs() < 1e-9);
 
-    cfg.gateway_base_url = "https://gateway.prism.local/v1///".to_string();
+    cfg.gateway_base_url = "https://ai.noexp.net/v1///".to_string();
     cfg.api_key = "sk-test-12345".to_string();
     cfg.global_user_rules = "Respond concisely in Markdown.".to_string();
     cfg.balance_usd = 10.0;
     let saved = store.save_config(&cfg).expect("save config");
-    assert_eq!(saved.gateway_base_url, "https://gateway.prism.local/v1");
+    assert_eq!(saved.gateway_base_url, kernel::DEFAULT_GATEWAY_URL);
     assert_eq!(saved.api_key, "sk-test-12345");
     assert_eq!(saved.global_user_rules, "Respond concisely in Markdown.");
 
@@ -48,9 +48,9 @@ fn schema_init_config_balance_and_presets() {
 
     // Re-open from disk to confirm persistence.
     drop(store);
-    let reopened = SqliteStore::open(&db_path).expect("reopen sqlite store");
+    let reopened = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("reopen sqlite store");
     let persisted = reopened.get_config().expect("read persisted config");
-    assert_eq!(persisted.gateway_base_url, "https://gateway.prism.local/v1");
+    assert_eq!(persisted.gateway_base_url, kernel::DEFAULT_GATEWAY_URL);
     assert_eq!(persisted.api_key, "sk-test-12345");
     assert!(persisted.has_api_key);
     assert_eq!(persisted.api_key_hint.as_deref(), Some("sk-...2345"));
@@ -73,7 +73,7 @@ fn message_tree_crud_and_sibling_branch_switching() {
     let conv = store
         .create_conversation(
             Some("Rust Lifetime Question".to_string()),
-            Some("claude-sonnet-4".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             Some("code-review".to_string()),
         )
         .expect("create conversation");
@@ -91,31 +91,31 @@ fn message_tree_crud_and_sibling_branch_switching() {
         )
         .expect("add user root");
 
-    let reply_claude = tree
+    let first_reply = tree
         .add_message_branch(
             &conv.id,
             Some(user_msg.id.clone()),
             MessageRole::Assistant,
-            Some("claude-sonnet-4".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             "Claude explanation of lifetimes.".to_string(),
             Some("Thinking about variance and regions...".to_string()),
             vec![],
             Some(TokenUsage {
-                prompt_tokens: 120,
-                completion_tokens: 80,
-                total_tokens: 200,
-                cost_usd: 0.00156,
+                prompt_tokens: Some(120),
+                completion_tokens: Some(80),
+                total_tokens: Some(200),
+                cost_usd: Some(0.00156),
             }),
         )
         .expect("add claude reply");
 
     // In-place model retry creates sibling branch (< 1/2 >) under same user message
-    let reply_gpt = tree
+    let retry_reply = tree
         .add_message_branch(
             &conv.id,
             Some(user_msg.id.clone()),
             MessageRole::Assistant,
-            Some("gpt-4.1".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             "GPT-4.1 explanation of lifetimes.".to_string(),
             None,
             vec![],
@@ -127,29 +127,29 @@ fn message_tree_crud_and_sibling_branch_switching() {
     let parent_node = view.nodes.get(&user_msg.id).expect("user parent in map");
     assert_eq!(
         parent_node.children_ids,
-        vec![reply_claude.id.clone(), reply_gpt.id.clone()]
+        vec![first_reply.id.clone(), retry_reply.id.clone()]
     );
-    assert_eq!(parent_node.active_child_id.as_deref(), Some(reply_gpt.id.as_str()));
+    assert_eq!(parent_node.active_child_id.as_deref(), Some(retry_reply.id.as_str()));
     assert_eq!(view.active_path.len(), 2);
-    assert_eq!(view.active_path[1].id, reply_gpt.id);
+    assert_eq!(view.active_path[1].id, retry_reply.id);
 
     // M13 #2: active-path-only loader returns only the active branch + persisted token_count,
-    // excluding inactive sibling branches (`reply_claude`).
+    // excluding inactive sibling branches (`first_reply`).
     let active_only = store
         .get_active_path_nodes(&conv.id)
         .expect("get_active_path_nodes");
     assert_eq!(active_only.len(), 2);
     assert_eq!(active_only[0].id, user_msg.id);
-    assert_eq!(active_only[1].id, reply_gpt.id);
+    assert_eq!(active_only[1].id, retry_reply.id);
     assert!(active_only.iter().all(|n| n.token_count > 0));
-    assert!(!active_only.iter().any(|n| n.id == reply_claude.id));
+    assert!(!active_only.iter().any(|n| n.id == first_reply.id));
 
     // Switch back to branch 1/2 (Claude)
     let switched = tree
-        .switch_branch(&conv.id, &user_msg.id, &reply_claude.id)
+        .switch_branch(&conv.id, &user_msg.id, &first_reply.id)
         .expect("switch to claude branch");
     assert_eq!(switched.active_path.len(), 2);
-    assert_eq!(switched.active_path[1].id, reply_claude.id);
+    assert_eq!(switched.active_path[1].id, first_reply.id);
 
     // Invalid child switch returns InvalidInput
     let err = tree
@@ -199,7 +199,7 @@ fn fork_conversation_is_isolated_and_preserves_metadata() {
             &orig.id,
             Some(u1.id.clone()),
             MessageRole::Assistant,
-            Some("claude-sonnet-4".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             "Use parent_id + children_ids + active_child_id.".to_string(),
             Some("Considering DAG vs tree.".to_string()),
             vec![],
@@ -225,7 +225,7 @@ fn fork_conversation_is_isolated_and_preserves_metadata() {
         .expect("mute u1");
 
     let forked = tree
-        .fork_conversation(&orig.id, &a1.id)
+        .fork_conversation(&orig.id, Some(&a1.id), &Vec::new)
         .expect("fork from a1");
     assert_ne!(forked.id, orig.id);
     assert_eq!(forked.title, "Architecture (Fork)");
@@ -282,7 +282,7 @@ fn mute_from_context_and_layered_token_budget() {
     let conv = store
         .create_conversation(
             Some("Context Test".to_string()),
-            Some("claude-sonnet-4".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             Some("architecture-design".to_string()),
         )
         .expect("create conv");
@@ -315,7 +315,7 @@ fn mute_from_context_and_layered_token_budget() {
             &conv.id,
             Some(m1.id.clone()),
             MessageRole::Assistant,
-            Some("claude-sonnet-4".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             "Here is a thorough breakdown of the storage engine and context pipeline.".to_string(),
             None,
             vec![],
@@ -590,7 +590,7 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
         .expect("seed old presets");
     }
 
-    let store = SqliteStore::open(&db_path).expect("open & upgrade presets");
+    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("open & upgrade presets");
     let latest_code_review = crate::builtin_skills::default_skills()
         .into_iter()
         .find(|p| p.id == "code-review")
@@ -623,43 +623,6 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
 
 #[test]
 fn s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_back() {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
-
-    use crate::{KeyringProvider, KeyringSecretStore};
-
-    #[derive(Default)]
-    struct FakeKeyring {
-        entries: Mutex<HashMap<(String, String), String>>,
-    }
-
-    impl KeyringProvider for FakeKeyring {
-        fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_string(), account.to_string()))
-                .cloned())
-        }
-
-        fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-            self.entries
-                .lock()
-                .unwrap()
-                .insert((service.to_string(), account.to_string()), secret.to_string());
-            Ok(())
-        }
-
-        fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-            self.entries
-                .lock()
-                .unwrap()
-                .remove(&(service.to_string(), account.to_string()));
-            Ok(())
-        }
-    }
-
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("legacy_secret.db");
 
@@ -684,20 +647,13 @@ fn s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_ba
         .expect("seed legacy config");
     }
 
-    let fake_keyring = Arc::new(FakeKeyring::default());
-    let backend = Arc::new(KeyringSecretStore::with_provider(
-        "ai.noexp.workspace",
-        "test_account",
-        dir.path().join(".noexp_secret"),
-        fake_keyring.clone(),
-    ));
-
-    let store = SqliteStore::open_with_secret_backend(&db_path, backend).expect("open migrated db");
+    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File)
+        .expect("migrate legacy binding into temporary secret storage");
     let cfg = store.get_config().expect("get migrated config");
-    assert_eq!(cfg.api_key, "sk-legacy-plaintext-9988");
-    assert!(cfg.has_api_key);
-    assert_eq!(cfg.api_key_hint.as_deref(), Some("sk-...9988"));
-    assert!(!cfg.keychain_degraded);
+    assert!(cfg.gateway_migration_notice);
+    assert!(cfg.api_key.is_empty());
+    assert!(!cfg.has_api_key);
+    assert!(cfg.api_key_hint.is_none());
 
     // SQLite column MUST be scrubbed immediately upon migration.
     {
@@ -710,16 +666,17 @@ fn s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_ba
         assert_eq!(raw_key, "", "legacy plaintext api_key must be scrubbed from SQLite");
     }
 
-    // Editing other settings with empty api_key + has_api_key=true preserves the stored key.
+    // Editing other settings must not activate the credential from the previous gateway.
     let mut updated = cfg.clone();
     updated.api_key.clear();
     updated.has_api_key = true;
     updated.global_user_rules = "Updated rules".to_string();
     let after_rules = store.save_config(&updated).expect("save rules");
-    assert_eq!(after_rules.api_key, "sk-legacy-plaintext-9988");
-    assert!(after_rules.has_api_key);
+    assert!(after_rules.api_key.is_empty());
+    assert!(!after_rules.has_api_key);
+    assert!(after_rules.gateway_migration_notice);
 
-    // Saving a new API key updates keyring and keeps SQLite column empty.
+    // A newly supplied key belongs to NOEXP and still stays outside SQLite.
     let mut rotated = after_rules.clone();
     rotated.api_key = "sk-rotated-key-4321".to_string();
     let after_rotate = store.save_config(&rotated).expect("rotate key");

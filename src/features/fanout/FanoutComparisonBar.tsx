@@ -297,7 +297,7 @@ export function FanoutComparisonBar({
         aria-label={t("fanout.title")}
         className="flex flex-wrap items-center gap-1.5"
       >
-        {session.branches.map((branch) => {
+        {session.branches.map((branch, index) => {
           const isSelected = branch.branchId === activeBranch?.branchId;
           const branchTokens = branch.promptTokens + branch.completionTokens;
           return (
@@ -323,7 +323,7 @@ export function FanoutComparisonBar({
                 }
               />
               <span className="font-mono text-[11px] font-medium max-w-[160px] truncate">
-                {branch.modelId}
+                {t("fanout.workerLabel", { index: index + 1 })} · {branch.modelId}
               </span>
               <span className="text-[10.5px] text-ink-muted">
                 {formatDuration(branch.durationMs)}

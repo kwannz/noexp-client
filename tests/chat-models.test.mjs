@@ -319,142 +319,23 @@ test("[D-05] conversation deletion is staged with an undo window before committi
   assert.equal(useSidebarStore.getState().pendingDelete, null);
 });
 
-test("[D-11] model palette search Enter selects matched models only and never registers arbitrary strings", async () => {
-  const { resolvePaletteEnter } = await loadTsModule(
-    "src/features/models/paletteLogic.ts",
-    "paletteLogic.mjs",
-  );
-
-  const models = [
-    { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
-    { id: "gpt-4o", name: "GPT-4o" },
-  ];
-
-  assert.deepEqual(resolvePaletteEnter(models, 0), {
-    type: "select",
-    modelId: "claude-sonnet-4",
-  });
-  assert.deepEqual(resolvePaletteEnter(models, 1), {
-    type: "select",
-    modelId: "gpt-4o",
-  });
-  assert.deepEqual(resolvePaletteEnter(models, 5), {
-    type: "select",
-    modelId: "claude-sonnet-4",
-  });
-  assert.deepEqual(resolvePaletteEnter([], 0), { type: "noop" });
-});
-
-test("[U-15] model palette ignores bubbled keydown from inline buttons", async () => {
-  const { shouldRowHandleActivationKey } = await loadTsModule(
-    "src/features/models/paletteLogic.ts",
-    "paletteLogicU15.mjs",
-  );
-
-  const rowEl = { tagName: "DIV" };
-  const pinBtnEl = { tagName: "BUTTON" };
-
-  assert.equal(
-    shouldRowHandleActivationKey({
-      key: "Enter",
-      target: rowEl,
-      currentTarget: rowEl,
+test("[U-02] an assistant reply exposes exactly one retry button and a user message has none", async () => {
+  const ui = await bundleHarness(outDir, "terra-message-retry", [
+    'export { ChatMessageItem } from "@/features/chat/ChatMessageItem";',
+    'export { I18nProvider } from "@/core/i18n";',
+  ]);
+  const renderMessage = (role) => renderToStaticMarkup(React.createElement(ui.I18nProvider, null,
+    React.createElement(ui.ChatMessageItem, {
+      msg: {
+        id: "reply", conversationId: "conversation", parentId: null, childrenIds: [], activeChildId: null,
+        role, model: role === "assistant" ? "gpt-6.1-terra" : null, content: "Finished", reasoning: null,
+        mutedFromContext: false, tokenCount: 0, attachments: [], tokenUsage: null, createdAt: "2026-12-02T03:00:00Z",
+      },
+      parentId: null, siblings: [], siblingIndex: 0, hasSiblings: false, isStreamingThis: false, harnessPhase: "idle",
     }),
-    true,
-  );
-  assert.equal(
-    shouldRowHandleActivationKey({
-      key: " ",
-      target: rowEl,
-      currentTarget: rowEl,
-    }),
-    true,
-  );
-  assert.equal(
-    shouldRowHandleActivationKey({
-      key: "Enter",
-      target: pinBtnEl,
-      currentTarget: rowEl,
-    }),
-    false,
-  );
-  assert.equal(
-    shouldRowHandleActivationKey({
-      key: " ",
-      target: pinBtnEl,
-      currentTarget: rowEl,
-    }),
-    false,
-  );
-});
-
-test("[D-12] retry popover Enter selects top matched model and never sends partial filter text", async () => {
-  const { resolveRetryEnterModel } = await loadTsModule(
-    "src/features/chat/retryLogic.ts",
-    "retryLogic.mjs",
-  );
-
-  const matched = [
-    { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
-    { id: "claude-opus-4", name: "Claude Opus 4" },
-  ];
-
-  assert.equal(resolveRetryEnterModel(matched), "claude-sonnet-4");
-  assert.equal(resolveRetryEnterModel([]), null);
-});
-
-test("[U-02] retry action provides 1-click same-model retry alongside model-switch dropdown", async () => {
-  const retryHarness = await bundleHarness(
-    outDir,
-    "retry-popover-u02",
-    [
-      `export { resolveQuickRetryModel } from "@/features/chat/retryLogic";`,
-      `export { RetryModelPopover } from "@/features/chat/RetryModelPopover";`,
-      `export { I18nProvider, createTranslator } from "@/core/i18n";`,
-    ],
-    { liveZustand: true },
-  );
-
-  assert.equal(
-    retryHarness.resolveQuickRetryModel("claude-sonnet-4", [{ id: "gpt-4o" }]),
-    "claude-sonnet-4",
-  );
-  assert.equal(
-    retryHarness.resolveQuickRetryModel(null, [{ id: "gpt-4o" }]),
-    "gpt-4o",
-  );
-  assert.equal(retryHarness.resolveQuickRetryModel("", []), null);
-
-  const tEn = retryHarness.createTranslator("en");
-  const html = renderToStaticMarkup(
-    React.createElement(
-      retryHarness.I18nProvider,
-      null,
-      React.createElement(retryHarness.RetryModelPopover, {
-        models: [
-          {
-            id: "claude-sonnet-4",
-            name: "Claude Sonnet 4",
-            provider: "claude",
-            contextWindow: 200000,
-            billingMultiplier: 1,
-            inputPricePer1k: 0.003,
-            outputPricePer1k: 0.015,
-            isEstimated: false,
-            tags: [],
-          },
-        ],
-        currentModel: "claude-sonnet-4",
-        onSelect: () => {},
-        onOpenChange: () => {},
-      }),
-    ),
-  );
-  const escapedLabel = tEn("chat.switchModelRetry").replaceAll("&", "&amp;");
-  assert.ok(
-    html.includes(`aria-label="${escapedLabel}"`) && html.includes('aria-haspopup="menu"'),
-    "Model switcher chevron must render as distinct secondary button",
-  );
+  ));
+  assert.equal([...renderMessage("assistant").matchAll(/<span>Retry<\/span>/g)].length, 1);
+  assert.doesNotMatch(renderMessage("user"), /<span>Retry<\/span>/);
 });
 
 test("[U-07] handleNewChat reuses an already-empty active conversation with matching preset", async () => {
@@ -480,51 +361,25 @@ test("[U-07] handleNewChat reuses an already-empty active conversation with matc
   };
 
   assert.equal(shouldReuseEmptyConversation(emptyTree, null), true);
+  assert.equal(shouldReuseEmptyConversation({ ...emptyTree, conversation: { ...emptyTree.conversation, workspaceRoot: "/project" } }, null), false,
+    "An existing project must remain attached to its chat when starting a separate conversation");
   assert.equal(shouldReuseEmptyConversation(emptyTree, "coder"), false);
   assert.equal(shouldReuseEmptyConversation(presetTree, "coder"), true);
   assert.equal(shouldReuseEmptyConversation(nonEmptyTree, null), false);
   assert.equal(shouldReuseEmptyConversation(null, null), false);
 });
 
-test("[U-01] isGatewayConfigured accurately distinguishes unconfigured, keychain-backed, and local loopback gateways", async () => {
-  const { isGatewayConfigured } = await loadTsModule(
-    "src/features/chat/store.ts",
-    "chatStoreU01.mjs",
-  );
-
+test("[U-01] only credentials configured for the NOEXP gateway enable sending", async () => {
+  const { isGatewayConfigured } = await loadTsModule("src/core/transport/index.ts", "gateway-configured.mjs");
+  const config = { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: false };
   assert.equal(isGatewayConfigured(null), false);
-  assert.equal(
-    isGatewayConfigured({
-      gatewayBaseUrl: "   ",
-      apiKey: "sk-123",
-      hasApiKey: true,
-    }),
-    false,
-  );
-  assert.equal(
-    isGatewayConfigured({
-      gatewayBaseUrl: "https://api.openai.com/v1",
-      apiKey: "",
-      hasApiKey: false,
-    }),
-    false,
-  );
-  assert.equal(
-    isGatewayConfigured({
-      gatewayBaseUrl: "https://api.openai.com/v1",
-      apiKey: "",
-      hasApiKey: true,
-    }),
-    true,
-  );
-  assert.equal(
-    isGatewayConfigured({
-      gatewayBaseUrl: "http://127.0.0.1:11434/v1",
-      apiKey: "",
-      hasApiKey: false,
-    }),
-    true,
-  );
+  assert.equal(isGatewayConfigured(config), false);
+  assert.equal(isGatewayConfigured({ ...config, apiKey: "  " }), false);
+  assert.equal(isGatewayConfigured({ ...config, hasApiKey: true }), true);
+  assert.equal(isGatewayConfigured({ ...config, apiKey: "unsaved-input" }), true);
+  for (const gatewayBaseUrl of ["https://api.openai.com/v1", "http://127.0.0.1:8180/v1"]) {
+    assert.equal(isGatewayConfigured({ ...config, gatewayBaseUrl, hasApiKey: true }), false);
+  }
 });
 
 test("[D-03] clicking a quick starter prompt protects in-progress composer draft and Composer renders Restore bar", async () => {
@@ -548,9 +403,9 @@ test("[D-03] clicking a quick starter prompt protects in-progress composer draft
     "confirm-with-draft",
   );
 
-  draftHarness.useChatStore.getState().stashDraft("My carefully written prompt");
+  draftHarness.useChatStore.getState().updateDraft(null, { stashedDraft: "My carefully written prompt" });
   assert.equal(
-    draftHarness.useChatStore.getState().stashedDraft,
+    draftHarness.useChatStore.getState().drafts[""].stashedDraft,
     "My carefully written prompt",
   );
 
@@ -585,8 +440,8 @@ test("[D-03] clicking a quick starter prompt protects in-progress composer draft
   );
   assert.ok(html.includes(tEn("chat.restoreDraft")));
 
-  draftHarness.useChatStore.getState().clearStashedDraft();
-  assert.equal(draftHarness.useChatStore.getState().stashedDraft, null);
+  draftHarness.useChatStore.getState().updateDraft(null, { stashedDraft: null });
+  assert.equal(draftHarness.useChatStore.getState().drafts[""].stashedDraft, null);
 });
 
 test("[D-08] enhancing a prompt stores original draft for 1-click undo", async () => {
@@ -595,17 +450,17 @@ test("[D-08] enhancing a prompt stores original draft for 1-click undo", async (
     "chatStoreD08.mjs",
   );
 
-  useChatStore.getState().setEnhancedSnapshot({
+  useChatStore.getState().updateDraft(null, { enhancedSnapshot: {
     originalPrompt: "fix login bug",
     enhancedPrompt: "Please investigate and fix the authentication bug in login.",
     usedGateway: true,
-  });
+  } });
   assert.equal(
-    useChatStore.getState().enhancedSnapshot?.originalPrompt,
+    useChatStore.getState().drafts[""].enhancedSnapshot?.originalPrompt,
     "fix login bug",
   );
-  useChatStore.getState().setEnhancedSnapshot(null);
-  assert.equal(useChatStore.getState().enhancedSnapshot, null);
+  useChatStore.getState().updateDraft(null, { enhancedSnapshot: null });
+  assert.equal(useChatStore.getState().drafts[""].enhancedSnapshot, null);
 });
 
 test("[D-09] voice dictation merges transcripts incrementally without clobbering manual edits", async () => {

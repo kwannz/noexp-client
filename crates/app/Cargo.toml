@@ -3,6 +3,10 @@ name = "app"
 version.workspace = true
 edition.workspace = true
 
+[features]
+desktop-updates = ["net/desktop-updates"]
+test-gateway = ["net/test-gateway"]
+
 [dependencies]
 chrono = "0.4"
 core = { path = "../core" }
@@ -18,4 +22,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"]
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+net = { path = "../net", features = ["test-gateway"] }
 tempfile = "3"
+
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+dirs = "7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSFileManager", "NSPathUtilities", "NSString", "NSURL"] }

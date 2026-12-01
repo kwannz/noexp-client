@@ -297,6 +297,11 @@ pub struct ResourceLockScope<'a> {
     pub default_palace_id: Option<&'a str>,
 }
 
+/// Share the same lock for direct edits and model tools targeting one worktree.
+pub fn workspace_write_lock_key(root: &str) -> String {
+    format!("workspace:worktree:{root}")
+}
+
 /// Derives the M14 resource lock key for a tool call:
 /// - Browser: `browser:space:{sid}:page:{label}` (per-page parallelism inside one space)
 /// - Workspace reads (`workspace_read_file`, `workspace_glob`, `workspace_grep`): unlocked (`None`)
@@ -370,9 +375,12 @@ pub fn extract_resource_lock_key_scoped(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                Some(root) => Some(format!("workspace:worktree:{root}")),
-                None => Some(format!("workspace:conv:{}", scope.conversation_id)),
+                Some(root) => Some(workspace_write_lock_key(root)),
+                None => None,
             }
+        }
+        "computer_observe" | "computer_act" | "computer_screenshot" => {
+            Some("computer:host".to_string())
         }
         _ => None,
     }
@@ -392,7 +400,7 @@ pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) ->
     )
 }
 
-async fn run_with_optional_resource_lock<R, Fut>(
+pub(crate) async fn run_with_optional_resource_lock<R, Fut>(
     locks: Arc<KeyedResourceLocks>,
     run_id: Option<String>,
     key: Option<String>,
@@ -444,38 +452,27 @@ where
         return Vec::new();
     }
     let effective_cap = cap.max(MIN_TOOL_CONCURRENCY);
-    if effective_cap == 1 || total == 1 {
-        let mut results = Vec::with_capacity(total);
-        for (idx, (key, item)) in items.into_iter().enumerate() {
-            let out = run_with_optional_resource_lock(
-                Arc::clone(&locks),
-                run_id.clone(),
-                key,
-                worker(idx, item),
-            )
-            .await;
-            results.push(Ok(out));
-        }
-        return results;
-    }
-
     let sem = Arc::new(Semaphore::new(effective_cap));
     let worker = Arc::new(worker);
     let mut handles = Vec::with_capacity(total);
     let mut key_tails: HashMap<String, oneshot::Receiver<()>> = HashMap::new();
+    let mut serial_tail = None;
 
     for (idx, (key, item)) in items.into_iter().enumerate() {
         let sem_c = Arc::clone(&sem);
         let locks_c = Arc::clone(&locks);
         let worker_c = Arc::clone(&worker);
         let run_id_c = run_id.clone();
-        let prev_rx = key.as_ref().and_then(|k| key_tails.remove(k));
-        let next_tx = if let Some(ref k) = key {
+        // Run every worker on its own Tokio task, including one-item batches.
+        // A serial batch preserves submission order even across different resource keys.
+        let (prev_rx, next_tx) = if effective_cap == 1 {
             let (tx, rx) = oneshot::channel();
-            key_tails.insert(k.clone(), rx);
-            Some(tx)
+            (serial_tail.replace(rx), Some(tx))
+        } else if let Some(k) = &key {
+            let (tx, rx) = oneshot::channel();
+            (key_tails.insert(k.clone(), rx), Some(tx))
         } else {
-            None
+            (None, None)
         };
         handles.push((
             idx,

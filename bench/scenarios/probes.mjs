@@ -1,5 +1,6 @@
 // P · Cross-cutting probes: stored-output ownership, event-stream gap, feedback forwarding,
 // empty assistant message after a failed run. (P2, rate-limit recovery, lives with delegation.)
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { performance } from "node:perf_hooks";
 import { sleep, summariseRun } from "../lib/client.mjs";
 import { newConversation, runTracked, startGroup } from "../lib/group.mjs";
@@ -73,7 +74,7 @@ export async function runProbes(ctx) {
     const chunks = Array.from({ length: 120 }, (_, i) => `k${i} `);
     g.gateway.on("P3", { chunks, chunkDelayMs: 40 });
     const conv3 = (await newConversation(g, "stream gap")).id;
-    const s3 = await g.client.send(conv3, "[[P3]] stream slowly", { model: "gpt-4.1" });
+    const s3 = await g.client.send(conv3, "[[P3]] stream slowly", { model: BENCH_MODEL });
     const run3 = s3.started.runId;
     const deltas = () => g.client.runEvents(run3).filter((e) => e.event === "run:delta");
     while (deltas().length < 10) await sleep(5);

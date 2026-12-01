@@ -80,7 +80,7 @@ export function MessageQueueBar({
             </span>
             {queue.pauseReason && (
               <span className="text-ink-muted truncate hidden sm:inline">
-                · {queue.pauseReason}
+                · {queue.pauseReason === "input_delivery_unconfirmed" ? t("queue.deliveryUnconfirmed") : queue.pauseReason}
               </span>
             )}
           </div>
@@ -224,7 +224,7 @@ export function MessageQueueBar({
                   </>
                 ) : (
                   <span className="text-[10.5px] font-mono text-accent-warm">
-                    {t("queue.dispatchedBadge")}
+                    {t(item.status === "awaiting_confirmation" ? "queue.awaitingConfirmation" : "queue.dispatchedBadge")}
                   </span>
                 )}
               </div>

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +5,7 @@ use crate::context::recall::{
     format_recalled_memories_block, recall_mounted_memories, DEFAULT_RECALL_BUDGET_TOKENS,
     DEFAULT_RECALL_LIMIT,
 };
-use kernel::{AppError, AppResult, Embedder, MemorySearchHit, MemoryStore};
+use kernel::{AppError, AppResult, MemorySearchHit, MemoryStore};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,9 +28,7 @@ pub struct RetrieveToolOutput {
 
 pub struct RetrieveToolContext<'a> {
     pub mounted_palace_ids: &'a [String],
-    pub keyword_only_palaces: &'a HashSet<String>,
     pub store: &'a dyn MemoryStore,
-    pub embedder: Option<&'a dyn Embedder>,
     pub budget_tokens: usize,
 }
 
@@ -75,9 +72,7 @@ pub async fn execute_retrieve_tool(
 
     let hits = recall_mounted_memories(
         &target_palaces,
-        ctx.keyword_only_palaces,
         ctx.store,
-        ctx.embedder,
         query,
         input.room.as_deref(),
         budget,

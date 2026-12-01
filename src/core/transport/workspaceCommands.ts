@@ -12,11 +12,42 @@ import type {
   WorkflowState,
   WorkspaceHookSummary,
   WorkspaceStatus,
+  BrowseLocalDirsResult,
+  WorkspaceFileContent,
+  WorkspaceFileEntry,
+  WorkspaceEntryOp,
 } from "@/core/bindings";
 import type { CommandInvoker } from "@/core/transport/types";
 
 export function createWorkspaceTransport(callCommand: CommandInvoker) {
   return {
+    browseLocalDirectories(path: string | null = null): Promise<BrowseLocalDirsResult> {
+      return callCommand({ cmd: "browse_local_directories", args: { path } });
+    },
+    pickNativeFolder(): Promise<string | null> {
+      return callCommand({ cmd: "pick_native_folder" });
+    },
+    listWorkspaceEntries(conversationId: string, relDir: string): Promise<WorkspaceFileEntry[]> {
+      return callCommand({ cmd: "list_workspace_entries", args: { conversationId, relDir } });
+    },
+    readWorkspaceFile(conversationId: string, relPath: string): Promise<WorkspaceFileContent> {
+      return callCommand({ cmd: "read_workspace_file", args: { conversationId, relPath } });
+    },
+    writeWorkspaceFile(conversationId: string, relPath: string, content: string, expectedRevision: string | null): Promise<WorkspaceFileContent> {
+      return callCommand({ cmd: "write_workspace_file", args: { conversationId, relPath, content, expectedRevision } });
+    },
+    mutateWorkspaceEntry(conversationId: string, op: WorkspaceEntryOp, relPath: string, targetRelPath: string | null, confirmRecursive: boolean): Promise<boolean> {
+      return callCommand({ cmd: "mutate_workspace_entry", args: { conversationId, op, relPath, targetRelPath, confirmRecursive } });
+    },
+    initWorkspaceGit(conversationId: string): Promise<WorkspaceStatus> {
+      return callCommand({ cmd: "init_workspace_git", args: { conversationId } });
+    },
+    createWorkspace(conversationId: string, name: string | null = null): Promise<WorkspaceStatus> {
+      return callCommand({ cmd: "create_workspace", args: { conversationId, name } });
+    },
+    revealWorkspace(conversationId: string): Promise<boolean> {
+      return callCommand({ cmd: "reveal_workspace", args: { conversationId } });
+    },
     async bindWorkspace(
       conversationId: string,
       workspaceRoot: string | null,

@@ -1,6 +1,6 @@
 //! On-demand capability request tool (`request_capability`, Section 6.4).
 //!
-//! When the model needs a non-default capability (`browser` or `ssh`) that is not yet enabled
+//! When the model needs a non-default capability offered by the current shell that is not yet enabled
 //! for the current conversation, it invokes `request_capability` with a concrete `reason`.
 //! The request routes through the unified `AskGate(AskKind::EnableCapability)`. Once approved,
 //! the capability is persisted to `conversation_capabilities` so subsequent turns in the same
@@ -13,9 +13,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::guard::{AskGate, AskOutcome};
+use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, CapabilityKind, EventSink, RiskCategory,
-    RuleLayer, Store,
+    RuleLayer, RunEvent, RunPhase, Store, ToolCallRequest,
 };
 
 pub const REQUEST_CAPABILITY_TOOL_NAME: &str = "request_capability";
@@ -37,15 +38,28 @@ pub struct RequestCapabilityOutcome {
     pub note: Option<String>,
 }
 
-/// JSON Schema shared by both OpenAI and Claude tool specs for `request_capability`.
-pub fn request_capability_schema() -> Value {
+pub(crate) async fn computer_available(driver: Option<&dyn kernel::ComputerDriver>) -> bool {
+    match driver {
+        Some(driver) => driver.is_available().await,
+        None => false,
+    }
+}
+
+fn requestable_capabilities(allow_computer: bool) -> impl Iterator<Item = CapabilityKind> {
+    [CapabilityKind::Browser, CapabilityKind::Ssh]
+        .into_iter()
+        .chain(allow_computer.then_some(CapabilityKind::Computer))
+}
+
+/// JSON Schema shared by both provider formats and filtered by the current shell.
+pub fn request_capability_schema(allow_computer: bool) -> Value {
     json!({
         "type": "object",
         "properties": {
             "capability": {
                 "type": "string",
-                "enum": ["browser", "ssh"],
-                "description": "The conversation capability to request ('browser' for ego lite browser, 'ssh' for remote SSH diagnostics)."
+                "enum": requestable_capabilities(allow_computer).collect::<Vec<_>>(),
+                "description": "The conversation capability needed for this task."
             },
             "reason": {
                 "type": "string",
@@ -61,6 +75,7 @@ fn capability_label(capability: CapabilityKind) -> &'static str {
     match capability {
         CapabilityKind::Browser => "ego lite browser",
         CapabilityKind::Ssh => "SSH remote diagnostics",
+        CapabilityKind::Computer => "desktop automation (Computer Use)",
     }
 }
 
@@ -68,6 +83,7 @@ fn capability_rule_id(capability: CapabilityKind) -> &'static str {
     match capability {
         CapabilityKind::Browser => "capability_enable_browser",
         CapabilityKind::Ssh => "capability_enable_ssh",
+        CapabilityKind::Computer => "capability_enable_computer",
     }
 }
 
@@ -75,6 +91,7 @@ fn capability_risk_category(capability: CapabilityKind) -> RiskCategory {
     match capability {
         CapabilityKind::Browser => RiskCategory::ExternalSubmit,
         CapabilityKind::Ssh => RiskCategory::HighRiskSsh,
+        CapabilityKind::Computer => RiskCategory::ComputerControl,
     }
 }
 
@@ -111,6 +128,7 @@ pub fn build_enable_capability_ask_request(
 /// Checks whether `args.capability` is already granted in `conversation_id`; if not, routes
 /// an `AskKind::EnableCapability` request through `AskGate` and persists the grant on approval.
 pub async fn execute_request_capability(
+    allow_computer: bool,
     store: &dyn Store,
     gate: &AskGate,
     run_id: Option<&str>,
@@ -119,6 +137,13 @@ pub async fn execute_request_capability(
     cancel_rx: Option<&mut watch::Receiver<bool>>,
     sink: &dyn EventSink,
 ) -> AppResult<RequestCapabilityOutcome> {
+    if !requestable_capabilities(allow_computer).any(|kind| kind == args.capability) {
+        return Err(AppError::coded(
+            "CMP-044",
+            kernel::ErrorClass::UserFixable,
+            "The requested capability is unavailable in this shell",
+        ));
+    }
     let reason = args.reason.trim().to_string();
     if reason.is_empty() {
         return Err(AppError::InvalidInput(
@@ -159,6 +184,7 @@ pub async fn execute_request_capability(
 /// Parses raw tool JSON arguments and executes `execute_request_capability`, returning a
 /// serialized JSON payload suitable for tool output recording.
 pub async fn execute_request_capability_json(
+    allow_computer: bool,
     store: &dyn Store,
     gate: &AskGate,
     run_id: Option<&str>,
@@ -171,6 +197,7 @@ pub async fn execute_request_capability_json(
         AppError::InvalidInput(format!("Invalid request_capability arguments: {err}"))
     })?;
     let outcome = execute_request_capability(
+        allow_computer,
         store,
         gate,
         run_id,
@@ -186,6 +213,48 @@ pub async fn execute_request_capability_json(
         ))
     })?;
     Ok((outcome, payload))
+}
+
+impl ToolExecContext<'_> {
+    pub(crate) async fn run_request_capability_tool(
+        &mut self,
+        tc: &ToolCallRequest,
+        sink: &dyn EventSink,
+    ) -> AppResult<ToolExecOutcome> {
+        let raw_args: Value = serde_json::from_str(&tc.arguments).map_err(|e| {
+            AppError::InvalidInput(format!("Invalid request_capability arguments: {e}"))
+        })?;
+        let waiting = self.phase_event(
+            RunPhase::AwaitingApproval,
+            Some("Waiting for user confirmation to enable capability".to_string()),
+        );
+        let forward = |event: RunEvent| {
+            if matches!(&event, RunEvent::AskRequired(_)) {
+                sink.emit(waiting.clone());
+            }
+            sink.emit(event);
+        };
+        match execute_request_capability_json(
+            computer_available(self.computer).await,
+            self.store,
+            self.approvals,
+            Some(self.run_id),
+            self.conversation_id,
+            raw_args,
+            Some(self.cancel_rx),
+            &forward,
+        )
+        .await
+        {
+            Ok((outcome, payload)) => Ok(ToolExecOutcome::CapabilityGranted {
+                capability: outcome.capability,
+                reason: outcome.reason,
+                payload,
+            }),
+            Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -211,12 +280,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn headless_requests_cannot_create_or_reuse_a_computer_grant() {
+        let (db, conv_id) = setup_store();
+        let gate = AskGate::new();
+        let sink = |_event: RunEvent| panic!("an unavailable capability opened an approval");
+        let args = json!({ "capability": "computer", "reason": "Read a window" });
+        let web_schema = request_capability_schema(false);
+        let desktop_schema = request_capability_schema(true);
+        assert_eq!(web_schema["properties"]["capability"]["enum"], json!(["browser", "ssh"]));
+        assert_eq!(desktop_schema["properties"]["capability"]["enum"], json!(["browser", "ssh", "computer"]));
+
+        for persisted in [false, true] {
+            if persisted {
+                db.grant_conversation_capability(&conv_id, CapabilityKind::Computer).unwrap();
+            }
+            let before = db.list_conversation_capabilities(&conv_id).unwrap();
+            let err = execute_request_capability_json(
+                false, &db, &gate, Some("headless"), &conv_id, args.clone(), None, &sink,
+            ).await.expect_err("a desktop grant cannot authorize this shell");
+            assert_eq!(err.code(), "CMP-044");
+            assert_eq!(db.list_conversation_capabilities(&conv_id).unwrap(), before);
+            assert!(gate.list_pending().is_empty());
+        }
+    }
+
+    #[tokio::test]
     async fn rejects_empty_reason_and_unknown_fields() {
         let (db, conv_id) = setup_store();
         let gate = AskGate::new();
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let empty_err = execute_request_capability_json(
+            false,
             &db,
             &gate,
             Some("run-cap-0"),
@@ -230,6 +325,7 @@ mod tests {
         assert!(matches!(empty_err, AppError::InvalidInput(_)));
 
         let unknown_err = execute_request_capability_json(
+            false,
             &db,
             &gate,
             Some("run-cap-0"),
@@ -262,6 +358,7 @@ mod tests {
 
         let task = tokio::spawn(async move {
             execute_request_capability_json(
+                false,
                 db_c.as_ref(),
                 &gate_c,
                 Some("run-cap-1"),
@@ -303,6 +400,7 @@ mod tests {
 
         // 2. Second request in same conversation reuses grant immediately without prompting.
         let (reused, _) = execute_request_capability_json(
+            false,
             db.as_ref(),
             &gate,
             Some("run-cap-2"),
@@ -324,6 +422,7 @@ mod tests {
         let (cancel_tx, mut cancel_rx) = watch::channel(true);
         let _keep_tx = cancel_tx;
         let ssh_err = execute_request_capability_json(
+            false,
             db.as_ref(),
             &gate,
             Some("run-cap-3"),
@@ -351,6 +450,7 @@ mod tests {
 
         let task = tokio::spawn(async move {
             execute_request_capability_json(
+                false,
                 db_c.as_ref(),
                 &gate_c,
                 Some("run-cap-deny"),

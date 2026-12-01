@@ -8,7 +8,9 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use app::AppContext;
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use chrono::Utc;
 use kernel::{
     Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig, RunEvent,
@@ -16,45 +18,20 @@ use kernel::{
 };
 use serde_json::Value;
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-async fn spawn_corrupt_and_ok_gateway() -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind local gateway");
-    let addr = listener.local_addr().expect("gateway addr");
+async fn spawn_corrupt_and_ok_gateway() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("local gateway");
+    let addr = listener.local_addr().expect("gateway address");
     let handle = tokio::spawn(async move {
-        // Request 1: corrupted SSE JSON -> deterministic Bug (NET-020 / NET-021) with file:line
-        if let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 8192];
-            let _n = sock.read(&mut buf).await;
-            let body = "data: {corrupt-json-frame\n\n";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _w = sock.write_all(resp.as_bytes()).await;
-        }
-        // Request 2: healthy SSE response with usage tokens
-        if let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 8192];
-            let _n = sock.read(&mut buf).await;
-            let body = concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"All healthy!\"}}]}\n\n",
-                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":12}}\n\n",
-                "data: [DONE]\n\n"
-            );
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _w = sock.write_all(resp.as_bytes()).await;
-        }
+        let failure = responses::serve(&listener, "200 OK", "text/event-stream", "data: {corrupt-json-frame\n\n").await;
+        assert!(failure.has_bearer);
+        let event = serde_json::json!({"type":"response.completed","response":{"id":"healthy","status":"completed",
+            "output":responses::message("All healthy!"),"usage":{"input_tokens":30,"output_tokens":12,"total_tokens":42}}});
+        let success = responses::serve(&listener, "200 OK", "text/event-stream", &format!("data: {event}\n\n")).await;
+        assert_eq!(success.body["model"], kernel::DEFAULT_MODEL_ID);
     });
-    (format!("http://{addr}/v1"), handle)
+    (addr, handle)
 }
 
 #[test]
@@ -66,7 +43,6 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
-        let db_path = dir.path().join("phase1b.db");
 
         // Plant a dated log file containing sensitive tokens to prove SubmitFeedback redacts them.
         let logs_dir = dir.path().join("logs");
@@ -81,8 +57,8 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
         )
         .expect("write log file");
 
-        let ctx = AppContext::open(&db_path).expect("open AppContext");
-        let (gw_url, gw_task) = spawn_corrupt_and_ok_gateway().await;
+        let (address, gw_task) = spawn_corrupt_and_ok_gateway().await;
+        let ctx = support::context(dir.path(), address, "loopback-test");
 
         let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_clone = Arc::clone(&events);
@@ -90,14 +66,13 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
             events_clone.lock().unwrap().push(ev);
         });
 
-        // Configure local loopback gateway (no API key needed for loopback).
+        // Surface the first protocol error to the real monitor.
         let mut cfg: GlobalConfig = serde_json::from_value(
             ctx.dispatch(Command::GetConfig, Arc::clone(&sink))
                 .await
                 .expect("get config"),
         )
         .expect("parse config");
-        cfg.gateway_base_url = gw_url;
         cfg.max_self_heal_retries = 0;
         ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
             .await
@@ -107,7 +82,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
             ctx.dispatch(
                 Command::CreateConversation {
                     title: Some("Monitor Test".to_string()),
-                    active_model: Some("gpt-4.1".to_string()),
+                    active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                     skill_id: None,
                 },
                 Arc::clone(&sink),
@@ -126,7 +101,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                         conversation_id: conv.id.clone(),
                         parent_id: None,
                         content: private_prompt.to_string(),
-                        model: Some("gpt-4.1".to_string()),
+                        model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                         skill_id: None,
                         attachments: Vec::new(),
                         enable_thinking: false,
@@ -189,7 +164,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                         conversation_id: conv.id.clone(),
                         parent_id: None,
                         content: "Healthy turn".to_string(),
-                        model: Some("gpt-4.1".to_string()),
+                        model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                         skill_id: None,
                         attachments: Vec::new(),
                         enable_thinking: false,

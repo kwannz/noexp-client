@@ -72,19 +72,14 @@ impl AppError {
         }
     }
     pub fn with_cause(self, cause: impl Into<String>) -> Self {
-        let mut s = self.promote_to_coded();
-        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.causes.push(cause.into()); }
-        s
+        let mut s = self.promote_to_coded(); if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.causes.push(cause.into()); } s
     }
     pub fn with_run_id(self, id: impl Into<String>) -> Self {
-        let mut s = self.promote_to_coded();
-        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.run_id = Some(id.into()); }
-        s
+        let mut s = self.promote_to_coded(); if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.run_id = Some(id.into()); } s
     }
+
     pub fn with_module(self, module: impl Into<String>) -> Self {
-        let mut s = self.promote_to_coded();
-        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.module_path = Some(module.into()); }
-        s
+        let mut s = self.promote_to_coded(); if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.module_path = Some(module.into()); } s
     }
 
     pub fn code(&self) -> &str {

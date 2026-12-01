@@ -1,3 +1,4 @@
+import { NOEXP_MODEL_ID } from "@/core/models";
 /**
  * Send-message main path (M12 #3):
  * 1. `src/features/chat/Composer.tsx` -> triggers `onSend` wired in `src/App.tsx`.
@@ -16,7 +17,6 @@ import {
   useEffect,
   useRef,
   type Dispatch,
-  type MutableRefObject,
   type SetStateAction,
 } from "react";
 import { parseAtMentions } from "@/core/atMentions";
@@ -31,18 +31,17 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  ModelSpec,
-  ReasoningEffort,
   StoredOutput,
   Skill,
   SshHostSummary,
 } from "@/core/bindings";
+import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useSshWorkspaceActions } from "@/app/useSshWorkspaceActions";
 import type { ArtifactPreview } from "@/core/artifacts";
+import type { SplitPaneTab } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
 import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
 import { ipc, isGatewayConfigured } from "@/core/transport";
-import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
 import {
@@ -50,7 +49,8 @@ import {
   useSidebarStore,
 } from "@/features/sidebar/store";
 import {
-  resolvePostGatewaySaveSend,
+  mainConversations,
+  selectChatDraft,
   shouldReuseEmptyConversation,
   useChatStore,
 } from "@/features/chat/store";
@@ -59,48 +59,38 @@ import {
   insertSendPlaceholderNodes,
 } from "@/app/runStreamBuffer";
 
+export type MainChatSelection =
+  | { id: string | null; phase: "loading" | "ready" }
+  | { id: null; phase: "failed"; error: unknown };
+
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
-  models: ModelSpec[];
-  catalogModels: ModelSpec[];
-  customModelsRef: MutableRefObject<ModelSpec[]>;
-  isLiveSynced: boolean;
   presets: Skill[];
   searchQuery: string;
   activeConvId: string | null;
-  setActiveConvId: Dispatch<SetStateAction<string | null>>;
+  setMainSelection: Dispatch<SetStateAction<MainChatSelection>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   treeView: ConversationTreeView | null;
-  setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
-  selectedModelId: string;
-  setSelectedModelId: Dispatch<SetStateAction<string>>;
+  setTreeView: (update: SetStateAction<ConversationTreeView | null>, conversationId?: string) => void;
   selectedPresetId: string | null;
   setSelectedPresetId: Dispatch<SetStateAction<string | null>>;
-  prompt: string;
   setPrompt: Dispatch<SetStateAction<string>>;
-  attachments: Attachment[];
   setAttachments: Dispatch<SetStateAction<Attachment[]>>;
-  enableThinking: boolean;
-  reasoningEffort?: ReasoningEffort;
-  enableBrowser: boolean;
-  setEnableBrowser: Dispatch<SetStateAction<boolean>>;
-  isEnhancing: boolean;
-  setIsEnhancing: Dispatch<SetStateAction<boolean>>;
-  setScrollSignal: Dispatch<SetStateAction<number>>;
   spaces: BrowserSpaceState[];
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
-  activeSpaceId: string | null;
-  setActiveSpaceId: Dispatch<SetStateAction<string | null>>;
-  setLastExecResult: Dispatch<SetStateAction<BrowserExecResult | null>>;
-  setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal" | "review">>;
+  setActiveSpaceId: (spaceId: string) => void;
+  setLastExecResult: (result: BrowserExecResult) => void;
+  choosePreview: (artifact: ArtifactPreview) => void;
+  forgetPreview: (conversationId: string) => void;
+  setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
   activeSshProfileId: string | null;
   setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
   handleSyncModels: (silent?: boolean) => Promise<void>;
+  resetCatalog: (config: GlobalConfig) => void;
   onOpenSettingsForGateway: () => void;
   focusComposer: () => void;
   showToast: (
@@ -113,38 +103,22 @@ interface UseWorkspaceActionsParams {
 export function useWorkspaceActions({
   config,
   setConfig,
-  models,
-  catalogModels,
-  customModelsRef,
-  isLiveSynced,
   presets,
   searchQuery,
   activeConvId,
-  setActiveConvId,
+  setMainSelection,
   setConversations,
   treeView,
   setTreeView,
-  selectedModelId,
-  setSelectedModelId,
   selectedPresetId,
   setSelectedPresetId,
-  prompt,
   setPrompt,
-  attachments,
   setAttachments,
-  enableThinking,
-  reasoningEffort = "default",
-  enableBrowser,
-  setEnableBrowser,
-  isEnhancing,
-  setIsEnhancing,
-  setScrollSignal,
   spaces,
   setSpaces,
-  activeSpaceId,
   setActiveSpaceId,
   setLastExecResult,
-  setArtifact,
+  choosePreview, forgetPreview,
   setSplitTab,
   setSplitOpen,
   setPendingApprovals,
@@ -152,12 +126,16 @@ export function useWorkspaceActions({
   activeSshProfileId,
   setActiveSshProfileId,
   handleSyncModels,
+  resetCatalog,
   onOpenSettingsForGateway,
   focusComposer,
   showToast,
 }: UseWorkspaceActionsParams) {
   const { t } = useI18n();
-  const sendingRef = useRef(false);
+  const sending = useRef(new Set<string | null>());
+  const updateDraft = useChatStore((state) => state.updateDraft);
+  const navigation = useRef(0);
+  const creatingChat = useRef<{ origin: string | null; skillId: string | null; forceNew: boolean; request: Promise<string | null> } | null>(null);
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
   const activeConvIdRef = useRef(activeConvId);
@@ -172,7 +150,7 @@ export function useWorkspaceActions({
       try {
         const list = await ipc.listConversations(query.trim() || null);
         setConversations(list);
-        return list;
+        return mainConversations(list);
       } catch (err) {
         showToast(extractErrorMessage(err), "error", { err });
         return [];
@@ -182,34 +160,32 @@ export function useWorkspaceActions({
   );
 
   const loadConversationTree = useCallback(
-    async (conversationId: string) => {
+    async (conversationId: string, activate = true) => {
+      const intent = activate ? ++navigation.current : navigation.current;
+      if (!activate && activeConvIdRef.current !== conversationId) return false;
+      const pending = activate ? { phase: "loading" as const, id: activeConvIdRef.current } : null;
+      if (pending) setMainSelection(pending);
       try {
-        const view = await ipc.getConversationTree(conversationId);
+        const view = activate ? await ipc.getConversationTree(conversationId) : await refreshOpenChatTree(conversationId);
+        if (!view) return false;
+        if (intent !== navigation.current || (!activate && activeConvIdRef.current !== conversationId)) return false;
         setTreeView(view);
-        setActiveConvId(conversationId);
-        setSelectedModelId(view.conversation.activeModel);
-        setSelectedPresetId(view.conversation.skillId);
-        // Auto-discover latest previewable artifact in loaded thread (or clear if none)
-        let latestArtifact: ArtifactPreview | null = null;
-        for (let i = view.activePath.length - 1; i >= 0; i--) {
-          const n = view.activePath[i];
-          if (n.role === "assistant") {
-            const found = extractLatestPreviewableArtifact(n.content, n.id);
-            if (found) {
-              latestArtifact = found;
-              break;
-            }
-          }
+        if (activate) {
+          activeConvIdRef.current = conversationId;
+          setMainSelection({ phase: "ready", id: conversationId });
         }
-        setArtifact(latestArtifact);
+        setSelectedPresetId(view.conversation.skillId);
+        return true;
       } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
+        if (intent === navigation.current && (activate || activeConvIdRef.current === conversationId)) showToast(extractErrorMessage(err), "error", { err });
+        if (pending) setMainSelection((current) => current === pending
+          ? pending.id ? { phase: "ready", id: pending.id } : { phase: "failed", id: null, error: err }
+          : current);
+        return false;
       }
     },
     [
-      setActiveConvId,
-      setArtifact,
-      setSelectedModelId,
+      setMainSelection,
       setSelectedPresetId,
       setTreeView,
       showToast,
@@ -217,52 +193,53 @@ export function useWorkspaceActions({
   );
 
   const handleNewChat = useCallback(
-    async (skillId: string | null = null) => {
-      if (shouldReuseEmptyConversation(treeView, skillId)) {
+    async (skillId: string | null = null, forceNew = false) => {
+      if (!forceNew && shouldReuseEmptyConversation(treeView, skillId)) {
         focusComposer();
-        return;
+        return treeView?.conversation.id ?? null;
       }
-      try {
-        const preset = presets.find((p) => p.id === skillId) ?? null;
-        const presetModelAvailable =
-          preset &&
-          (!isLiveSynced ||
-            models.some((m) => m.id === preset.defaultModel) ||
-            customModelsRef.current.some((m) => m.id === preset.defaultModel));
-        const model =
-          (presetModelAvailable ? preset.defaultModel : null) ||
-          selectedModelId ||
-          config?.defaultModel ||
-          models[0]?.id ||
-          "";
-        const created = await ipc.createConversation({
-          title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
-          model,
-          skillId,
-        });
-        await refreshConversations(searchQuery);
-        await loadConversationTree(created.id);
-        setSelectedPresetId(skillId);
-        if (preset?.enabledTools.includes("ego_lite_browser")) {
-          setEnableBrowser(true);
+      const origin = activeConvIdRef.current;
+      const existing = creatingChat.current;
+      if (existing && existing.origin === origin && existing.skillId === skillId && existing.forceNew === forceNew) return existing.request;
+      const intent = ++navigation.current;
+      const pending = { phase: "loading" as const, id: origin };
+      setMainSelection(pending);
+      const request = (async () => {
+        try {
+          const preset = presets.find((p) => p.id === skillId) ?? null;
+          const created = await ipc.createConversation({
+            title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
+            model: NOEXP_MODEL_ID,
+            skillId,
+          });
+          await refreshConversations(searchQuery);
+          if (intent !== navigation.current || origin !== activeConvIdRef.current) return created.id;
+          if (!await loadConversationTree(created.id)) return created.id;
+          setSelectedPresetId(skillId);
+          if (preset?.enabledTools.includes("ego_lite_browser")) {
+            updateDraft(created.id, { enableBrowser: true });
+          }
+          focusComposer();
+          return created.id;
+        } catch (err) {
+          setMainSelection((current) => current === pending
+            ? origin ? { phase: "ready", id: origin } : { phase: "failed", id: null, error: err }
+            : current);
+          showToast(extractErrorMessage(err), "error", { err });
+          return null;
         }
-        focusComposer();
-      } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
-      }
+      })();
+      creatingChat.current = { origin, skillId, forceNew, request };
+      return request.finally(() => { if (creatingChat.current?.request === request) creatingChat.current = null; });
     },
     [
-      config?.defaultModel,
-      customModelsRef,
       focusComposer,
-      isLiveSynced,
+      setMainSelection,
       loadConversationTree,
-      models,
       presets,
       refreshConversations,
       searchQuery,
-      selectedModelId,
-      setEnableBrowser,
+      updateDraft,
       setSelectedPresetId,
       showToast,
       t,
@@ -290,56 +267,29 @@ export function useWorkspaceActions({
     }
   }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
 
-  const handleSelectPreset = async (preset: Skill) => {
-    setSelectedPresetId(preset.id);
-    const presetModelAvailable =
-      !isLiveSynced ||
-      catalogModels.some((m) => m.id === preset.defaultModel);
-    if (presetModelAvailable) {
-      setSelectedModelId(preset.defaultModel);
-      if (activeConvId) {
-        void ipc.updateConversationModel(activeConvId, preset.defaultModel);
+  const handleSelectPreset = async (preset: Skill | null, conversationId = activeConvId) => {
+    if (conversationId === activeConvId) setSelectedPresetId(preset?.id ?? null);
+    if (preset?.enabledTools.includes("ego_lite_browser")) {
+      updateDraft(conversationId, { enableBrowser: true });
+      if (conversationId === activeConvId) {
+        setSplitOpen(true);
+        setSplitTab("browser");
+        if (spaces.length === 0) void handleAllocateSpace();
       }
     }
-    if (preset.enabledTools.includes("ego_lite_browser")) {
-      setEnableBrowser(true);
-      setSplitOpen(true);
-      setSplitTab("browser");
-      if (spaces.length === 0) void handleAllocateSpace();
-    }
-    if (activeConvId) {
+    if (conversationId) {
       try {
-        await ipc.updateConversationSkill({
-          conversationId: activeConvId,
-          skillId: preset.id,
-        });
-        const view = await ipc.getConversationTree(activeConvId);
-        setTreeView(view);
+        await ipc.updateConversationSkill({ conversationId, skillId: preset?.id ?? null });
+        await refreshOpenChatTree(conversationId);
       } catch (err) {
         showToast(extractErrorMessage(err), "error", { err });
+        return;
       }
     }
-    showToast(`Preset active: ${preset.title}`);
-    focusComposer();
+    if (conversationId === activeConvIdRef.current) focusComposer();
   };
 
-  const handleClearPreset = async () => {
-    setSelectedPresetId(null);
-    if (activeConvId) {
-      try {
-        await ipc.updateConversationSkill({
-          conversationId: activeConvId,
-          skillId: null,
-        });
-        const view = await ipc.getConversationTree(activeConvId);
-        setTreeView(view);
-        showToast("Preset cleared");
-      } catch (err) {
-        showToast(extractErrorMessage(err), "error", { err });
-      }
-    }
-    focusComposer();
-  };
+  const handleClearPreset = () => handleSelectPreset(null);
 
   const handleCompactHistory = async () => {
     if (!activeConvId) return;
@@ -396,15 +346,16 @@ export function useWorkspaceActions({
     // Fetch deterministic remaining list directly (never rely on side-effects
     // inside a React setState reducer, which can be deferred under React 18 batching).
     try {
-      const remainingInCurrentView = (
+      const remainingAll = (
         await ipc.listConversations(currentQuery.trim() || null)
       ).filter((c) => c.id !== id);
-      setConversations(remainingInCurrentView);
+      setConversations(remainingAll);
+      const remainingInCurrentView = mainConversations(remainingAll);
 
       if (wasActive) {
         const remainingUnfiltered =
           remainingInCurrentView.length === 0 && currentQuery.trim()
-            ? (await ipc.listConversations(null)).filter((c) => c.id !== id)
+            ? mainConversations(await ipc.listConversations(null)).filter((c) => c.id !== id)
             : undefined;
         const action = resolvePostDeleteAction({
           deletedId: id,
@@ -418,9 +369,8 @@ export function useWorkspaceActions({
         } else {
           // For both clear-active and pending create-new, hold empty view during
           // the undo window so clicking Undo leaves no orphan conversation.
-          setActiveConvId(null);
-          setTreeView(null);
-          setArtifact(null);
+          setMainSelection({ phase: "ready", id: null });
+          setTreeView(null, id);
         }
       }
     } catch (err) {
@@ -442,16 +392,17 @@ export function useWorkspaceActions({
       onCommit: async () => {
         try {
           await ipc.deleteConversation(id);
+          forgetPreview(id);
           const liveQuery = searchQueryRef.current;
           const remaining = await refreshConversations(liveQuery);
           if (
             wasActive &&
             activeConvIdRef.current === null &&
-            !useChatStore.getState().currentDraft.trim()
+            !selectChatDraft(useChatStore.getState(), null).text.trim()
           ) {
             const remainingUnfiltered =
               remaining.length === 0 && liveQuery.trim()
-                ? await ipc.listConversations(null)
+                ? mainConversations(await ipc.listConversations(null))
                 : undefined;
             const action = resolvePostDeleteAction({
               deletedId: id,
@@ -460,7 +411,9 @@ export function useWorkspaceActions({
               remainingInCurrentView: remaining,
               remainingUnfiltered,
             });
-            if (action.type === "create-new") {
+            if (action.type === "select") {
+              await loadConversationTree(action.conversationId);
+            } else if (action.type === "create-new") {
               await handleNewChatRef.current(null);
             }
           }
@@ -476,17 +429,10 @@ export function useWorkspaceActions({
     try {
       const updated = await ipc.renameConversation(id, title);
       if (updated) {
-        await refreshConversations(searchQuery);
-        if (activeConvId === id) {
-          setTreeView((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  conversation: { ...prev.conversation, title: updated.title },
-                }
-              : prev,
-          );
-        }
+        await refreshConversations(searchQueryRef.current);
+        setTreeView((prev) => prev
+          ? { ...prev, conversation: { ...prev.conversation, title: updated.title } }
+          : prev, id);
         showToast("Thread renamed");
       }
     } catch (err) {
@@ -526,27 +472,30 @@ export function useWorkspaceActions({
     }
   };
 
-  const handleAskFixError = (errorSummary: string) => {
-    setPrompt(
-      `The Preview artifact threw this runtime error:\n\`\`\`\n${errorSummary}\n\`\`\`\nPlease fix it and return the updated complete artifact.`,
-    );
-    focusComposer();
+  const handleAskFixError = (errorSummary: string, owner = activeConvId) => {
+    updateDraft(owner, { text: t("studio.fixErrorPrompt", { error: errorSummary }) });
+    if (owner === activeConvId) focusComposer();
   };
 
   const handleSend = async (
     overrideText?: string,
     options?: {
+      conversationId?: string | null;
+      returnToParent?: boolean;
       overrideConfig?: GlobalConfig;
       overrideAttachments?: Attachment[];
       clearDraftOnSuccess?: boolean;
     },
   ) => {
+    const owner = options?.conversationId === undefined ? activeConvId : options.conversationId;
+    const state = useChatStore.getState();
+    const draft = selectChatDraft(state, owner);
     const isOverrideSend = options?.clearDraftOnSuccess
       ? false
       : overrideText !== undefined;
-    const content = (overrideText ?? prompt).trim();
+    const content = (overrideText ?? draft.text).trim();
     const sentAttachments =
-      options?.overrideAttachments ?? (isOverrideSend ? [] : [...attachments]);
+      options?.overrideAttachments ?? (isOverrideSend ? [] : draft.attachments);
     if (!content && sentAttachments.length === 0) return;
 
     // Pre-flight gateway check (M4 / Card 1 Item 8b): never pop an error toast;
@@ -555,51 +504,65 @@ export function useWorkspaceActions({
       !isGatewayConfigured(config) &&
       !isGatewayConfigured(options?.overrideConfig ?? null)
     ) {
-      if (overrideText !== undefined && !prompt.trim()) {
-        setPrompt(content);
+      if (overrideText !== undefined && !draft.text.trim() && !options?.returnToParent) {
+        updateDraft(owner, { text: content });
       }
       useChatStore.getState().setPendingGatewaySend({
+        conversationId: owner,
         content,
         attachments: sentAttachments,
+        returnToParent: options?.returnToParent,
         isOverride: isOverrideSend,
       });
       onOpenSettingsForGateway();
       return;
     }
 
-    if (sendingRef.current) return;
-    sendingRef.current = true;
+    const sendPending = sending.current.has(owner);
+    const queueForParent = owner && options?.returnToParent && (sendPending || getActiveRunIdForConversation(owner));
+    if (sendPending && !queueForParent) return;
 
     try {
-      let convId = activeConvId;
+      if (queueForParent) {
+        await ipc.enqueueMessage({ conversationId: owner, content, attachments: sentAttachments });
+        showToast(t("side.queued"));
+        return;
+      }
+      sending.current.add(owner);
+      const tree = owner ? useChatStore.getState().trees[owner] ?? await ipc.getConversationTree(owner) : null;
+      const skillId = tree ? tree.conversation.skillId : selectedPresetId;
+      const reasoningEffort = draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default";
+      let convId = owner;
       let createdConv: Conversation | null = null;
       if (!convId) {
         const created = await ipc.createConversation({
           title: content.slice(0, 44) || t("chat.newChatTitle"),
-          model: selectedModelId,
-          skillId: selectedPresetId,
+          model: NOEXP_MODEL_ID,
+          skillId,
         });
         createdConv = created;
         convId = created.id;
-        setActiveConvId(convId);
+        setMainSelection({ phase: "ready", id: convId });
       }
 
-      const activePath = treeView?.activePath ?? [];
+      const activePath = tree?.activePath ?? [];
       const parentId =
         activePath.length > 0 ? activePath[activePath.length - 1].id : null;
 
-      setScrollSignal((n) => n + 1);
+      updateDraft(convId, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
 
-      const parsedMentions = parseAtMentions(content, presets);
+      const parsedMentions = options?.returnToParent
+        ? { directDelegations: [], preloadSkills: [] }
+        : parseAtMentions(content, presets);
       const started = await ipc.sendMessage({
         conversationId: convId,
         parentId,
         content,
-        model: selectedModelId,
-        skillId: selectedPresetId,
+        model: NOEXP_MODEL_ID,
+        skillId,
         attachments: sentAttachments,
-        enableThinking,
-        enableBrowser,
+        enableThinking: reasoningEffort !== "default",
+        enableBrowser: draft.enableBrowser,
         reasoningEffort,
         directDelegations: parsedMentions.directDelegations,
         preloadSkills: parsedMentions.preloadSkills,
@@ -608,24 +571,27 @@ export function useWorkspaceActions({
       // Only clear the user's draft & attachments AFTER IPC send succeeds (D-02)
       // and never wipe the draft when sending a quick-starter override prompt (D-03).
       if (!isOverrideSend) {
-        setPrompt("");
-        setAttachments([]);
-        useChatStore.getState().setEnhancedSnapshot(null);
+        updateDraft(owner, (current) => ({
+          text: current.text.trim() === content && current.text === draft.text ? "" : current.text,
+          attachments: current.attachments.filter((item) => !sentAttachments.some((sent) => sent.id === item.id)),
+          enhancedSnapshot: null,
+        }));
       }
 
       // M13 #8: Insert user + assistant placeholder nodes synchronously upon send_message
       // response so early run:delta chunks are never dropped waiting for getConversationTree.
-      setTreeView((prev) =>
+      const target = convId;
+      if (!owner || useChatStore.getState().trees[target]) setTreeView((prev) =>
         insertSendPlaceholderNodes(prev, {
           conversation: createdConv,
-          conversationId: convId,
+          conversationId: target,
           parentId,
           userMessageId: started.userMessageId ?? null,
           assistantMessageId: started.assistantMessageId,
           userContent: content,
           attachments: sentAttachments,
-          model: selectedModelId,
-        }),
+          model: NOEXP_MODEL_ID,
+        }), target,
       );
 
       useRunStore.getState().onSendResponse({
@@ -634,45 +600,47 @@ export function useWorkspaceActions({
         assistantMessageId: started.assistantMessageId,
       });
 
+      if (options?.returnToParent) showToast(t("side.sent"));
       void refreshConversations(searchQuery);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     } finally {
-      sendingRef.current = false;
+      if (!queueForParent) sending.current.delete(owner);
     }
   };
 
   const handleRetryWithModel = async (
-    assistantMessageId: string,
-    modelId: string,
+    assistantMessageId: string, owner = activeConvId,
   ) => {
-    if (!activeConvId) return;
+    if (!owner) return;
     if (!isGatewayConfigured(config)) {
       onOpenSettingsForGateway();
       return;
     }
     try {
-      setSelectedModelId(modelId);
-      setScrollSignal((n) => n + 1);
+      const state = useChatStore.getState();
+      const draft = selectChatDraft(state, owner);
+      const reasoningEffort = draft.reasoningEffort ?? state.trees[owner]?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default";
+      updateDraft(owner, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
       const started = await ipc.retryMessageWithModel({
-        conversationId: activeConvId,
+        conversationId: owner,
         targetAssistantId: assistantMessageId,
-        model: modelId,
-        enableThinking,
-        enableBrowser,
+        model: NOEXP_MODEL_ID,
+        enableThinking: reasoningEffort !== "default",
+        enableBrowser: draft.enableBrowser,
         reasoningEffort,
       });
       setTreeView((prev) =>
         insertRetryPlaceholderNode(prev, {
-          conversationId: activeConvId,
+          conversationId: owner,
           targetAssistantId: assistantMessageId,
           assistantMessageId: started.assistantMessageId,
-          model: modelId,
-        }),
+          model: NOEXP_MODEL_ID,
+        }), owner,
       );
       useRunStore.getState().onSendResponse({
         runId: started.runId,
-        conversationId: activeConvId,
+        conversationId: owner,
         assistantMessageId: started.assistantMessageId,
       });
     } catch (err) {
@@ -680,8 +648,8 @@ export function useWorkspaceActions({
     }
   };
 
-  const handleCancel = async () => {
-    const targetRunId = getActiveRunIdForConversation(activeConvIdRef.current);
+  const handleCancel = async (owner = activeConvIdRef.current) => {
+    const targetRunId = getActiveRunIdForConversation(owner);
     if (!targetRunId) return;
     try {
       const ok = await ipc.cancelRun(targetRunId);
@@ -695,11 +663,11 @@ export function useWorkspaceActions({
     }
   };
 
-  const handleSwitchBranch = async (parentId: string, childId: string) => {
-    if (!activeConvId) return;
+  const handleSwitchBranch = async (parentId: string, childId: string, owner = activeConvId) => {
+    if (!owner) return;
     try {
       const view = await ipc.switchBranch({
-        conversationId: activeConvId,
+        conversationId: owner,
         parentId,
         childId,
       });
@@ -709,26 +677,11 @@ export function useWorkspaceActions({
     }
   };
 
-  const handleForkFromMessage = async (messageId: string) => {
-    if (!activeConvId) return;
-    try {
-      const forked = await ipc.forkConversation({
-        conversationId: activeConvId,
-        fromMessageId: messageId,
-      });
-      await refreshConversations(searchQuery);
-      await loadConversationTree(forked.id);
-      showToast(`Forked to "${forked.title}"`);
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-    }
-  };
-
-  const handleToggleMute = async (messageId: string, muted: boolean) => {
-    if (!activeConvId) return;
+  const handleToggleMute = async (messageId: string, muted: boolean, owner = activeConvId) => {
+    if (!owner) return;
     try {
       const budget = await ipc.setMessageMuted({
-        conversationId: activeConvId,
+        conversationId: owner,
         messageId,
         muted,
       });
@@ -745,40 +698,41 @@ export function useWorkspaceActions({
             n.id === messageId ? updated : n,
           ),
         };
-      });
+      }, owner);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
-  const handleEnhancePrompt = async () => {
-    if (!prompt.trim() || isEnhancing) return;
-    const rawPrompt = prompt;
-    setIsEnhancing(true);
+  const handleEnhancePrompt = async (owner = activeConvId) => {
+    const state = useChatStore.getState();
+    const draft = selectChatDraft(state, owner);
+    const rawPrompt = draft.text;
+    if (!rawPrompt.trim() || draft.enhancing) return;
+    updateDraft(owner, { enhancing: true });
     try {
       const res = await ipc.enhancePrompt({
         rawPrompt,
-        skillId: selectedPresetId,
-        modelId: selectedModelId,
+        skillId: owner ? state.trees[owner]?.conversation.skillId ?? null : selectedPresetId,
+        modelId: NOEXP_MODEL_ID,
       });
-      if (res.enhancedPrompt !== rawPrompt) {
-        useChatStore.getState().setEnhancedSnapshot({
-          originalPrompt: rawPrompt,
-          enhancedPrompt: res.enhancedPrompt,
-          usedGateway: res.model.trim().length > 0,
-        });
-      }
-      setPrompt(res.enhancedPrompt);
+      if (selectChatDraft(useChatStore.getState(), owner).text !== rawPrompt) return;
+      updateDraft(owner, {
+        text: res.enhancedPrompt,
+        enhancedSnapshot: res.enhancedPrompt === rawPrompt ? null : {
+          originalPrompt: rawPrompt, enhancedPrompt: res.enhancedPrompt, usedGateway: res.model.trim().length > 0,
+        },
+      });
       showToast(
         res.model.trim().length > 0
           ? "Prompt polished via gateway"
           : "Prompt structured",
       );
-      focusComposer();
+      if (owner === activeConvIdRef.current) focusComposer();
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     } finally {
-      setIsEnhancing(false);
+      updateDraft(owner, { enhancing: false });
     }
   };
 
@@ -786,22 +740,20 @@ export function useWorkspaceActions({
     try {
       const saved = await ipc.saveConfig(next);
       setConfig(saved);
+      resetCatalog(saved);
       const configured = isGatewayConfigured(saved);
       useChatStore.getState().setGatewayConfigured(configured);
       if (activeConvId) {
         const budget = await ipc.getTokenBudget(activeConvId);
-        setTreeView((prev) => (prev ? { ...prev, budget } : prev));
+        setTreeView((prev) => (prev ? { ...prev, budget } : prev), activeConvId);
       }
       showToast(t("toast.settingsSaved"));
       if (configured) {
         void handleSyncModels(false);
-        const pending = resolvePostGatewaySaveSend(
-          saved,
-          useChatStore.getState().pendingGatewaySend,
-        );
-        if (pending) {
-          useChatStore.getState().consumePendingGatewaySend();
+        for (const pending of useChatStore.getState().takeConfiguredGatewaySends(saved)) {
           void handleSend(pending.content, {
+            conversationId: pending.conversationId,
+            returnToParent: pending.returnToParent,
             overrideConfig: saved,
             overrideAttachments: pending.attachments,
             clearDraftOnSuccess: !pending.isOverride,
@@ -816,7 +768,7 @@ export function useWorkspaceActions({
   };
 
   const handlePreviewArtifact = (nextArtifact: ArtifactPreview) => {
-    setArtifact(nextArtifact);
+    choosePreview(nextArtifact);
     setSplitTab("preview");
     setSplitOpen(true);
   };
@@ -824,13 +776,7 @@ export function useWorkspaceActions({
   const handleReleaseSpace = async (spaceId: string) => {
     try {
       await ipc.releaseBrowserSpace(spaceId);
-      setSpaces((prev) => {
-        const next = prev.filter((s) => s.spaceId !== spaceId);
-        if (activeSpaceId === spaceId) {
-          setActiveSpaceId(next[0]?.spaceId ?? null);
-        }
-        return next;
-      });
+      setSpaces((prev) => prev.filter((space) => space.spaceId !== spaceId));
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     }
@@ -840,22 +786,18 @@ export function useWorkspaceActions({
     spaceId: string,
     actions: BrowserAction[],
     taskDoneCleanup: boolean,
-  ): Promise<BrowserExecResult | null> => {
-    try {
-      const res = await ipc.executeBrowserScript({
-        conversationId: activeConvId,
-        spaceId,
-        actions,
-        taskDoneCleanup,
-      });
-      setLastExecResult(res);
-      const updated = await ipc.listBrowserSpaces();
-      setSpaces(updated);
-      return res;
-    } catch (err) {
+  ): Promise<BrowserExecResult> => {
+    const result = await ipc.executeBrowserScript({
+      conversationId: activeConvId,
+      spaceId,
+      actions,
+      taskDoneCleanup,
+    });
+    setLastExecResult(result);
+    void ipc.listBrowserSpaces().then(setSpaces).catch((err) => {
       showToast(extractErrorMessage(err), "error", { err });
-      return null;
-    }
+    });
+    return result;
   };
 
   const handlePickBrowserElement = async (spaceId: string): Promise<void> => {
@@ -933,7 +875,7 @@ export function useWorkspaceActions({
         prev.filter((p) => p.requestId !== requestId),
       );
       showToast(
-        approved ? "Approved — continuing" : "Action declined",
+        approved ? t("ask.approvedToast") : t("ask.declinedToast"),
         "info",
       );
     } catch (err) {
@@ -947,7 +889,7 @@ export function useWorkspaceActions({
     handleCompactHistory, handleListCompactionSegments, handleRestoreCompactedSegment,
     handleDeleteConversation, handleRenameConversation, handleExportConversation,
     handleAskFixError, handleSend, handleRetryWithModel, handleCancel,
-    handleSwitchBranch, handleForkFromMessage, handleToggleMute,
+    handleSwitchBranch, handleToggleMute,
     handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
     handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement, handleListSshConfigAliases,
     handleSaveSshProfile, handleDeleteSshProfile, handleConnectSshProfile,

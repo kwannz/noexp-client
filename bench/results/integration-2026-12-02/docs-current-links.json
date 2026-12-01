@@ -1,0 +1,18 @@
+{
+  "scope": "docs and README local links, explicit or heading anchors, fences and conflict markers",
+  "localLinks": 293,
+  "errors": [],
+  "sha256": {
+    "docs/CHANGELOG.md": "de88e014f7f5815cb2630f9f6a873210404f224299f9f9b34d40e8164d5a4781",
+    "docs/architecture-governance.md": "11a8da5adcc2baab75eb6940e74959cf24396da41683209d1d5c47175b7eac30",
+    "docs/benchmark.md": "de6cb14dc31bc4003d054a1619c8597408e18c1840f07a1353b398fdfa02c58e",
+    "docs/execution-manual.md": "846c2c0be9ec92a746a9bf0b6d1e72c92cf04e6c9dd85e8c3e5374fee2b4f408",
+    "docs/execution-prompts.md": "47b154c23a02dc72fe7e3ea41a4cd8b879ed0992bc2919e4cf85f99f39f82e3a",
+    "docs/executor-spec.md": "6b1996f51678c27b3746668851b8303c0b7bbe6aeab6b3ae02da764a9a0d9fc1",
+    "docs/fix-ledger.md": "1328221da8b8381c86291a233f6bc376e7e7e1cd3fa34218cf618b3840d3318e",
+    "docs/glossary.md": "0d6d9bcf8c20ef394b76915c5d5a014beedbcf5bfa068b3aefcff46aa600d7da",
+    "docs/integration-progress.md": "955b7d5e0ed615b25198569c86eda6ca7767b018d0091d0ef630b3136f26dc21",
+    "docs/repair-plan.md": "529f2d21888d438627dee0e2acba4eec8b6f46479b343c270733b28d84f5e1f2",
+    "README.md": "33332dee3f162bac17985b5e5f2ed64b99168a717f73f0f72b8e0ad81ef64ce3"
+  }
+}

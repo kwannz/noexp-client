@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
+import { EventEmitter, once } from "node:events";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { startServer } from "../bench/lib/server.mjs";
+import { buildServer } from "./helpers/server.mjs";
 import { build } from "vite";
 
 const rootDir = path.resolve(".");
@@ -87,235 +90,104 @@ test("[A-01] [T-06] [R-12] browser-mode backend files src/lib/tauri.ts and src/l
   );
 });
 
-test("[A-01] thin HTTP shell transport handles token exchange, refresh session, CSRF commands, and SSE event stream", async () => {
-  const httpShell = await buildAndImport(
-    "src/core/transport/httpShell.ts",
-    "httpShell.mjs",
-  );
-  const transport = await buildAndImport(
-    "src/core/transport/index.ts",
-    "transport.mjs",
-  );
+test("[A-01][A-08] HTTP shell exchanges its bootstrap token and reads the NOEXP catalog over an authenticated session", async (t) => {
+  const [httpShell, transport, models] = await Promise.all([
+    buildAndImport("src/core/transport/httpShell.ts", "httpShell.mjs"),
+    buildAndImport("src/core/transport/index.ts", "transport.mjs"),
+    buildAndImport("src/core/models.ts", "models.mjs"),
+  ]);
+  assert.equal(transport.getPreviewSandboxUrl({ isTauri: false, platform: "MacIntel" }), "/__preview_sandbox");
+  assert.equal(transport.getPreviewSandboxUrl({ isTauri: true, platform: "MacIntel" }), "noexp-preview://localhost/sandbox");
+  assert.equal(transport.getPreviewSandboxUrl({ isTauri: true, platform: "Win32" }), "http://noexp-preview.localhost/sandbox");
 
-  // URL helper & preview sandbox URL resolution
-  assert.equal(transport.isLocalGatewayUrl("http://localhost:11434/v1"), true);
-  assert.equal(transport.isLocalGatewayUrl("http://127.0.0.1:8080/v1"), true);
-  assert.equal(transport.isLocalGatewayUrl("https://api.openai.com/v1"), false);
-
-  assert.equal(
-    transport.getPreviewSandboxUrl({ isTauri: false, platform: "MacIntel" }),
-    "/__preview_sandbox",
-  );
-  assert.equal(
-    transport.getPreviewSandboxUrl({ isTauri: true, platform: "MacIntel" }),
-    "noexp-preview://localhost/sandbox",
-  );
-  assert.equal(
-    transport.getPreviewSandboxUrl({ isTauri: true, platform: "Win32" }),
-    "http://noexp-preview.localhost/sandbox",
-  );
-
-  // Spin up a real local HTTP server speaking the Stage 2B shell contract
-  let cookieJar = "";
-  let exchangeCount = 0;
-  let sessionCount = 0;
-  const receivedCommands = [];
-  let sseRes = null;
-
-  const server = http.createServer(async (req, res) => {
-    const chunks = [];
-    for await (const c of req) chunks.push(c);
-    const bodyText = Buffer.concat(chunks).toString("utf8");
-
-    if (req.url === "/api/auth/exchange" && req.method === "POST") {
-      exchangeCount += 1;
-      const body = JSON.parse(bodyText);
-      if (body.token !== "one-time-secret") {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid bootstrap token" }));
-        return;
-      }
-      res.writeHead(200, {
-        "Content-Type": "application/json",
-        "Set-Cookie": "noexp_session=sess-123; HttpOnly; SameSite=Strict; Path=/",
-      });
-      res.end(JSON.stringify({ csrfToken: "csrf-abc" }));
-      return;
-    }
-
-    if (req.url === "/api/auth/session" && req.method === "GET") {
-      sessionCount += 1;
-      if (req.headers.cookie !== "noexp_session=sess-123") {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "missing session cookie" }));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ csrfToken: "csrf-refreshed" }));
-      return;
-    }
-
-    if (req.url === "/api/command" && req.method === "POST") {
-      const csrf = req.headers["x-noexp-csrf"];
-      if (
-        req.headers.cookie !== "noexp_session=sess-123" ||
-        (csrf !== "csrf-abc" && csrf !== "csrf-refreshed")
-      ) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "unauthorized" }));
-        return;
-      }
-      const cmd = JSON.parse(bodyText);
-      receivedCommands.push(cmd);
-      if (cmd.cmd === "create_conversation") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            id: "conv-1",
-            title: cmd.args.title ?? "New Chat",
-            activeModel: cmd.args.activeModel ?? "gpt-4.1",
-            skillId: cmd.args.skillId ?? null,
-            rootMessageId: null,
-            rollingSummary: null,
-            createdAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:00Z",
-          }),
-        );
-        return;
-      }
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: `unsupported cmd ${cmd.cmd}` }));
-      return;
-    }
-
-    if (req.url === "/api/events" && req.method === "GET") {
-      if (
-        req.headers.cookie !== "noexp_session=sess-123" ||
-        req.headers["x-noexp-csrf"] !== "csrf-abc"
-      ) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "unauthorized events" }));
-        return;
-      }
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
-      });
-      sseRes = res;
-      // Split a UTF-8 SSE frame across two chunks to verify incremental decoding
-      const frame = `data: ${JSON.stringify({
-        event: "run:delta",
-        payload: {
-          runId: "r1",
-          conversationId: "conv-1",
-          messageId: "m1",
-          delta: "你好 noexp",
-        },
-      })}\n\n`;
-      const buf = Buffer.from(frame, "utf8");
-      res.write(buf.subarray(0, 35));
-      setTimeout(() => {
-        if (!res.destroyed) res.write(buf.subarray(35));
-      }, 20);
-      return;
-    }
-
-    res.writeHead(404);
-    res.end();
-  });
-
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
-  const baseUrl = `http://127.0.0.1:${port}`;
-
-  // Cookie-aware fetch wrapper simulating browser same-origin cookie jar
-  const fetchWithCookies = async (url, init = {}) => {
-    const headers = new Headers(init.headers);
-    if (cookieJar) headers.set("cookie", cookieJar);
-    const resp = await fetch(url, { ...init, headers });
-    const setCookie = resp.headers.get("set-cookie");
-    if (setCookie) {
-      cookieJar = setCookie.split(";")[0];
-    }
-    return resp;
-  };
-
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-auth-catalog-"));
+  let server;
+  let unlisten;
   try {
-    // 1. Initial load with one-time bootstrap token in URL hash
-    let replacedUrl = null;
-    const client1 = httpShell.createHttpShellClient({
+    const distDir = path.join(dir, "dist");
+    await mkdir(distDir);
+    await copyFile(path.join(rootDir, "index.html"), path.join(distDir, "index.html"));
+    server = await startServer({ binary: await buildServer(), dataDir: path.join(dir, "data"), distDir });
+    const { baseUrl } = server;
+    const events = new EventEmitter();
+    const requests = [];
+    let cookie = "";
+    // Node fetch has no browser cookie jar. The Rust process handles every HTTP response.
+    async function fetchWithCookies(url, init = {}) {
+      const headers = new Headers(init.headers);
+      if (cookie) headers.set("cookie", cookie);
+      const response = await fetch(url, { ...init, headers });
+      const setCookie = response.headers.get("set-cookie");
+      if (setCookie) cookie = setCookie.split(";", 1)[0];
+      const pathname = new URL(url).pathname;
+      requests.push({ pathname, status: response.status });
+      if (pathname === "/api/events" && response.ok) events.emit("stream-open");
+      return response;
+    }
+
+    let replacedUrl;
+    const client = httpShell.createHttpShellClient({
       baseUrl,
       fetchImpl: fetchWithCookies,
-      getLocationHref: () => `${baseUrl}/#token=one-time-secret`,
-      replaceLocationUrl: (nextUrl) => {
-        replacedUrl = nextUrl;
-      },
+      getLocationHref: () => `${baseUrl}/#token=${server.bootstrapToken}`,
+      replaceLocationUrl: (url) => { replacedUrl = url; },
+      useGlobalBus: false,
     });
-
-    const created = await client1.sendCommand({
-      cmd: "create_conversation",
-      args: { title: "Hello", activeModel: "gpt-4.1", skillId: null },
+    const created = await client.sendCommand({
+      cmd: "create_conversation", args: { title: "传输验收", activeModel: models.NOEXP_MODEL_ID },
     });
-    assert.equal(created.id, "conv-1");
-    assert.equal(created.activeModel, "gpt-4.1");
-    assert.equal(exchangeCount, 1);
+    assert.equal(created.title, "传输验收");
+    assert.equal(created.activeModel, models.NOEXP_MODEL_ID);
     assert.equal(replacedUrl, `${baseUrl}/`);
-    assert.equal(receivedCommands[0].args.activeModel, "gpt-4.1");
+    assert.deepEqual(requests.filter(({ pathname }) => pathname === "/api/auth/exchange"),
+      [{ pathname: "/api/auth/exchange", status: 200 }]);
+    const denied = await fetchWithCookies(`${baseUrl}/api/command`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cmd: "list_conversations", args: {} }),
+    });
+    assert.equal(denied.status, 403);
+    await denied.arrayBuffer();
 
-    // 2. Event stream receives split UTF-8 RunEvent and unwraps payload
-    const receivedDeltas = [];
-    const unlisten = await client1.listen("run:delta", (payload) => {
-      receivedDeltas.push(payload);
-    });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(receivedDeltas.length, 1);
-    assert.equal(receivedDeltas[0].delta, "你好 noexp");
-    unlisten();
-    if (sseRes && !sseRes.destroyed) sseRes.end();
+    const palace = await client.sendCommand({ cmd: "save_palace", args: { palace: {
+      id: "transport", name: "Transport", backend: "embedded_sqlite",
+      embeddingDim: 1536, chunkSize: 500, chunkOverlap: 50, keywordOnly: true,
+    } } });
+    const opened = once(events, "stream-open", { signal: AbortSignal.timeout(10000) });
+    unlisten = await client.listen("memory:remembered", (payload) => events.emit("entry", payload));
+    await opened;
+    const received = once(events, "entry", { signal: AbortSignal.timeout(10000) });
+    const entry = await client.sendCommand({ cmd: "remember_entry", args: {
+      palaceId: palace.id, room: "notes", content: "中文 SSE 往返", conversationId: created.id,
+    } });
+    const [payload] = await received;
+    assert.equal(payload.conversationId, created.id);
+    assert.equal(payload.entry.id, entry.id);
+    assert.equal(payload.entry.content, "中文 SSE 往返");
 
-    // 3. Simulated page refresh (no token in URL) recovers session via GET /api/auth/session
-    const client2 = httpShell.createHttpShellClient({
-      baseUrl,
-      fetchImpl: fetchWithCookies,
-      getLocationHref: () => `${baseUrl}/`,
-      replaceLocationUrl: () => {},
+    const restored = httpShell.createHttpShellClient({
+      baseUrl, fetchImpl: fetchWithCookies, getLocationHref: () => `${baseUrl}/`, useGlobalBus: false,
     });
-    const created2 = await client2.sendCommand({
-      cmd: "create_conversation",
-      args: { title: "After Reload", activeModel: "claude-sonnet-4", skillId: null },
+    const conversations = await restored.sendCommand({ cmd: "list_conversations", args: {} });
+    assert.ok(conversations.some(({ id }) => id === created.id));
+    assert.deepEqual(requests.filter(({ pathname }) => pathname === "/api/auth/session"),
+      [{ pathname: "/api/auth/session", status: 200 }]);
+
+    await t.test("[A-08] an unverified catalog is empty and unsupported model selection cannot change the saved conversation", async () => {
+      const config = await restored.sendCommand({ cmd: "get_config" });
+      assert.equal(config.gatewayBaseUrl, models.NOEXP_GATEWAY_URL);
+      assert.equal(config.hasApiKey, false);
+      assert.deepEqual(await restored.sendCommand({ cmd: "list_models" }), []);
+      await assert.rejects(restored.sendCommand({ cmd: "update_conversation_model", args: {
+        conversationId: created.id, model: "unlisted-model",
+      } }), /gpt-6\.1-terra/);
+      const saved = await restored.sendCommand({ cmd: "list_conversations", args: {} });
+      assert.equal(saved.find(({ id }) => id === created.id).activeModel, models.NOEXP_MODEL_ID);
     });
-    assert.equal(created2.title, "After Reload");
-    assert.equal(sessionCount, 1);
   } finally {
-    if (sseRes && !sseRes.destroyed) sseRes.end();
-    await new Promise((resolve) => server.close(resolve));
+    unlisten?.();
+    if (server) await server.stop();
+    await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("[A-08] frontend removes duplicate model catalog and heuristic spec synthesis", async () => {
-  const modelsMod = await buildAndImport("src/core/models.ts", "models.mjs");
-  assert.equal(
-    "CURATED_MODELS" in modelsMod,
-    false,
-    "src/core/models.ts must not export duplicate CURATED_MODELS catalog",
-  );
-  assert.equal(
-    "synthesizeModelSpec" in modelsMod,
-    false,
-    "src/core/models.ts must not export heuristic synthesizeModelSpec",
-  );
-  assert.equal(
-    "RawGatewayModelItem" in modelsMod,
-    false,
-    "src/core/models.ts must not export RawGatewayModelItem",
-  );
-
-  const custom = modelsMod.createCustomModelSpec("my-custom-id", "My Model", "claude");
-  assert.equal(custom.id, "my-custom-id");
-  assert.equal(custom.name, "My Model");
-  assert.equal(custom.provider, "claude");
-  assert.deepEqual(custom.tags, ["Custom"]);
 });
 
 test("LiveStudioPane builds noexp-preview-render postMessage payload for isolated sandbox host", async () => {

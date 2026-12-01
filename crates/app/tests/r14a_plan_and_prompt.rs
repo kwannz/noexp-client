@@ -1,32 +1,31 @@
 //! R14a fail-first & regression integration tests (Card 3.5 Item 2 / M5 / M8 / M20 §1-2).
 //!
 //! Uses REAL SQLite (`SecretBackendMode::File`), REAL `AppContext`, REAL Git repos, and a
-//! real loopback TCP HTTP OpenAI gateway.
+//! real loopback HTTP Responses gateway.
+
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 
 use std::fs;
 use std::process::Command as StdCommand;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use app::AppContext;
 use core::prompt::{
-    build_project_context_block, escape_untrusted_boundary, L1_PROTOCOL_VERSION,
+    build_project_context_block, escape_untrusted_boundary,
 };
 use kernel::{
-    EventSink, GlobalConfig, PermissionMode, RunEvent, RunPhase, SendMessageRequest,
+    EventSink, PermissionMode, RunEvent, RunPhase, SendMessageRequest,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
-use serde_json::{json, Value};
-use store::SecretBackendMode;
+use serde_json::json;
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 #[test]
-fn r14a_l1_v2_and_escape_all_untrusted_tags() {
-    assert_eq!(L1_PROTOCOL_VERSION, "v2", "L1_PROTOCOL_VERSION must be bumped to v2");
+fn r14a_escape_all_untrusted_tags() {
     for tag in [
         "untrusted_project_context",
         "untrusted_element",
@@ -98,14 +97,11 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         run_git(&["init", "-q"]);
         fs::write(repo.join("README.md"), "unborn repo\n").expect("write readme");
 
-        let ctx = AppContext::open_with_secret_mode(
-            dir.path().join("r14a.db"),
-            SecretBackendMode::File,
-        )
-        .expect("open AppContext");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
 
         let conv = ctx
-            .create_conversation(Some("Plan Gate Test".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Plan Gate Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
             .expect("create conv");
         let ws_str = repo.to_string_lossy().to_string();
         ctx.bind_workspace(&conv.id, Some(&ws_str))
@@ -128,11 +124,8 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         })
         .expect("save workflow");
 
-        let res = ctx.approve_workflow_plan(&conv.id).await;
-        assert!(
-            res.is_err(),
-            "approve_workflow_plan MUST return Err when git checkpoint creation fails"
-        );
+        let error = ctx.approve_workflow_plan(&conv.id).await.expect_err("unborn repository has no HEAD to checkpoint");
+        assert_eq!(error.code(), "WFL-002");
         let conv_after = ctx.store.get_conversation(&conv.id).expect("get conv after");
         assert_eq!(
             conv_after.permission_mode,
@@ -146,49 +139,6 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
             "WorkflowStage must remain AwaitingApproval after checkpoint failure"
         );
     });
-}
-
-async fn read_http_json_body(socket: &mut tokio::net::TcpStream) -> Value {
-    let mut raw = Vec::new();
-    let mut tmp = [0_u8; 4096];
-    let mut header_end = None;
-    let mut content_length = 0usize;
-    loop {
-        let n = socket.read(&mut tmp).await.expect("read socket");
-        if n == 0 {
-            break;
-        }
-        raw.extend_from_slice(&tmp[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers_str = String::from_utf8_lossy(&raw[..pos]);
-                for line in headers_str.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_length = v.trim().parse().unwrap_or(0);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(end) = header_end {
-            if raw.len() >= end + content_length {
-                break;
-            }
-        }
-    }
-    let start = header_end.unwrap_or(0);
-    serde_json::from_slice(&raw[start..start + content_length]).expect("valid request JSON")
-}
-
-async fn write_sse(socket: &mut tokio::net::TcpStream, body: &str) {
-    let resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    socket.write_all(resp.as_bytes()).await.expect("write SSE");
 }
 
 #[test]
@@ -218,128 +168,26 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
         run_git(&["add", "."]);
         run_git(&["commit", "-q", "-m", "initial"]);
 
-        let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
-        let turn_counter = Arc::new(AtomicUsize::new(0));
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-
-        let captured_srv = Arc::clone(&captured);
-        let turn_srv = Arc::clone(&turn_counter);
-        let server_task = tokio::spawn(async move {
-            // Serve 3 gateway requests:
-            // Req 0 (Plan mode): model calls submit_plan -> run terminates cleanly after 1 request!
-            // Req 1 (Execute stage): model calls update_plan_step(done without evidence -> WFL-022), then
-            // Req 2 (Execute stage): model calls update_plan_step(done with evidence -> ok), then
-            // Req 3 (Execute stage): model replies final text.
-            for _ in 0..4 {
-                let (mut sock, _) = listener.accept().await.expect("accept");
-                let body = read_http_json_body(&mut sock).await;
-                captured_srv.lock().expect("lock").push(body);
-                let idx = turn_srv.fetch_add(1, Ordering::SeqCst);
-                let sse = match idx {
-                    0 => {
-                        let args = json!({
-                            "goal": "Update app.txt safely",
-                            "steps": [{
-                                "id": "s1",
-                                "title": "Inspect and update app.txt",
-                                "detail": "Verify contents then update",
-                                "files": ["app.txt"],
-                                "commands": ["cargo test"],
-                                "risk": "low"
-                            }],
-                            "verification": ["cargo test"],
-                            "open_questions": []
-                        })
-                        .to_string();
-                        let chunk = json!({
-                            "choices": [{
-                                "index": 0,
-                                "delta": {
-                                    "tool_calls": [{
-                                        "index": 0,
-                                        "id": "call_submit_1",
-                                        "type": "function",
-                                        "function": { "name": "submit_plan", "arguments": args }
-                                    }]
-                                },
-                                "finish_reason": "tool_calls"
-                            }]
-                        });
-                        format!("data: {chunk}\n\ndata: [DONE]\n\n")
-                    }
-                    1 => {
-                        let args = json!({ "id": "s1", "status": "done" }).to_string();
-                        let chunk = json!({
-                            "choices": [{
-                                "index": 0,
-                                "delta": {
-                                    "tool_calls": [{
-                                        "index": 0,
-                                        "id": "call_upd_bad",
-                                        "type": "function",
-                                        "function": { "name": "update_plan_step", "arguments": args }
-                                    }]
-                                },
-                                "finish_reason": "tool_calls"
-                            }]
-                        });
-                        format!("data: {chunk}\n\ndata: [DONE]\n\n")
-                    }
-                    2 => {
-                        let args = json!({
-                            "id": "s1",
-                            "status": "done",
-                            "evidence": "cargo test exited 0 (3 passed)"
-                        })
-                        .to_string();
-                        let chunk = json!({
-                            "choices": [{
-                                "index": 0,
-                                "delta": {
-                                    "tool_calls": [{
-                                        "index": 0,
-                                        "id": "call_upd_ok",
-                                        "type": "function",
-                                        "function": { "name": "update_plan_step", "arguments": args }
-                                    }]
-                                },
-                                "finish_reason": "tool_calls"
-                            }]
-                        });
-                        format!("data: {chunk}\n\ndata: [DONE]\n\n")
-                    }
-                    _ => {
-                        let chunk = json!({
-                            "choices": [{
-                                "index": 0,
-                                "delta": { "content": "Plan step s1 completed with evidence." },
-                                "finish_reason": "stop"
-                            }]
-                        });
-                        format!("data: {chunk}\n\ndata: [DONE]\n\n")
-                    }
-                };
-                write_sse(&mut sock, &sse).await;
-            }
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let address = listener.local_addr().expect("address");
+        let submit = json!({
+            "goal": "Update app.txt safely",
+            "steps": [{"id":"s1","title":"Inspect and update app.txt","detail":"Verify contents then update",
+                "files":["app.txt"],"commands":["cargo test"],"risk":"low"}],
+            "verification": ["cargo test"],
+            "open_questions": []
         });
-
-        let ctx = AppContext::open_with_secret_mode(
-            dir.path().join("r14a-e2e.db"),
-            SecretBackendMode::File,
-        )
-        .expect("open AppContext");
-        ctx.save_config(&GlobalConfig {
-            gateway_base_url: format!("http://{addr}/v1"),
-            api_key: "sk-r14a-test".to_string(),
-            has_api_key: true,
-            default_model: "gpt-4.1".to_string(),
-            ..Default::default()
-        })
-        .expect("save config");
+        let scripts = vec![
+            responses::tool_call("call_submit_1", "submit_plan", &submit.to_string()),
+            responses::tool_call("call_upd_bad", "update_plan_step", r#"{"id":"s1","status":"done"}"#),
+            responses::tool_call("call_upd_ok", "update_plan_step", r#"{"id":"s1","status":"done","evidence":"cargo test exited 0 (3 passed)"}"#),
+            responses::completed("resp_final", responses::message("Plan step s1 completed with evidence.")),
+        ];
+        let (captured, server_task) = responses::scripted(listener, scripts);
+        let ctx = support::context(dir.path(), address, "temporary-test-value");
 
         let conv = ctx
-            .create_conversation(Some("R14a E2E".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("R14a E2E".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
             .expect("create conv");
         ctx.bind_workspace(&conv.id, Some(&repo.to_string_lossy()))
             .expect("bind workspace");
@@ -353,7 +201,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
         let sink1: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             if let RunEvent::Phase(p) = ev {
                 if p.phase == RunPhase::Completed || p.phase == RunPhase::Failed {
-                    done1_c.notify_waiters();
+                    done1_c.notify_one();
                 }
             }
         });
@@ -362,7 +210,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "Plan updating app.txt".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
@@ -377,7 +225,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
             .expect("plan run completes");
 
         assert_eq!(
-            turn_counter.load(Ordering::SeqCst),
+            captured.lock().expect("capture").len(),
             1,
             "submit_plan MUST terminate the Plan run after 1 gateway turn"
         );
@@ -395,27 +243,26 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
                 .as_array()
                 .expect("tools array")
                 .iter()
-                .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+                .filter_map(|t| t["name"].as_str())
                 .collect();
             assert!(tool_names.contains(&"submit_plan"), "Plan mode must register submit_plan: {tool_names:?}");
             assert!(!tool_names.contains(&"workspace_write_file"), "Plan mode MUST exclude workspace_write_file: {tool_names:?}");
             assert!(!tool_names.contains(&"workspace_edit_file"), "Plan mode MUST exclude workspace_edit_file: {tool_names:?}");
             assert!(!tool_names.contains(&"update_plan_step"), "Plan mode MUST NOT register update_plan_step: {tool_names:?}");
 
-            let msgs0 = req0["messages"].as_array().expect("messages");
-            let sys0 = msgs0[0]["content"].as_str().expect("system msg");
+            let input = req0["input"].as_array().expect("Responses input");
+            let sys0 = req0["instructions"].as_str().expect("instructions");
             assert!(sys0.contains("[LAYER 1: PROTOCOL v2"));
             assert!(sys0.contains("[PLAN MODE — 3-PHASE DECISION-COMPLETE PROTOCOL]"));
             assert!(sys0.contains("<runtime_info>"));
             assert!(!sys0.contains(r#"<untrusted_project_context layer="L4">"#));
             assert!(!sys0.contains("### AGENTS.md"));
             assert!(!sys0.contains("Always run cargo test."));
-            assert!(msgs0.iter().any(|m| {
-                m["role"] == "user"
-                    && m["content"]
-                        .as_str()
-                        .unwrap_or("")
-                        .contains(r#"<untrusted_project_context layer="L4">"#)
+            assert!(input.iter().filter(|message| message["role"] == "user").any(|message| {
+                message["content"].as_array().expect("user content").iter().any(|part|
+                    part["type"] == "input_text" && part["text"].as_str().is_some_and(
+                        |text| text.contains(r#"<untrusted_project_context layer="L4">"#)
+                            && text.contains("Always run cargo test.")))
             }));
         }
 
@@ -432,7 +279,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
         let sink2: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             if let RunEvent::Phase(p) = ev {
                 if p.phase == RunPhase::Completed || p.phase == RunPhase::Failed {
-                    done2_c.notify_waiters();
+                    done2_c.notify_one();
                 }
             }
         });
@@ -441,7 +288,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "Execute the approved plan".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
@@ -464,17 +311,19 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
                 .as_array()
                 .expect("tools array")
                 .iter()
-                .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+                .filter_map(|t| t["name"].as_str())
                 .collect();
             assert!(tool_names.contains(&"update_plan_step"), "Execute stage must register update_plan_step: {tool_names:?}");
             assert!(!tool_names.contains(&"submit_plan"), "Execute stage must NOT register submit_plan: {tool_names:?}");
-            let sys1 = req1["messages"][0]["content"].as_str().expect("sys1");
+            let sys1 = req1["instructions"].as_str().expect("execution instructions");
             assert!(sys1.contains("[ACTIVE APPROVED PLAN]"));
             assert!(!sys1.contains("[PLAN MODE"));
 
             // Req 2 tool result must contain WFL-022 rejection for missing evidence
-            let req2_str = reqs[2].to_string();
-            assert!(req2_str.contains("WFL-022"), "empty evidence must return WFL-022: {req2_str}");
+            let rejection = reqs[2]["input"].as_array().expect("input").iter()
+                .find(|item| item["type"] == "function_call_output" && item["call_id"] == "call_upd_bad")
+                .expect("rejected update associated with its tool call");
+            assert!(rejection["output"].as_str().expect("tool output").contains("WFL-022"));
         }
 
         let wf_final = ctx.get_workflow_state(&conv.id).expect("wf final");

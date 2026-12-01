@@ -69,7 +69,7 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
 
         let ctx = AppContext::with_ports_and_dirs(
             store,
-            Arc::new(HttpModelClient::default()),
+            Arc::new(HttpModelClient::production().expect("HTTP transport")),
             Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated())),
             Arc::new(SystemSshExecutor::default()),
             dir.path().join("palaces"),

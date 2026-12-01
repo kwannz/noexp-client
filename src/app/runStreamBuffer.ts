@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { SetStateAction } from "react";
 import type {
   Attachment,
   Conversation,
@@ -9,6 +9,7 @@ import type {
   RunDonePayload,
   RunErrorPayload,
   RunPhasePayload,
+  RunUsagePayload,
   TokenBudget,
 } from "@/core/bindings";
 import {
@@ -56,8 +57,8 @@ export interface HandleDoneResult extends RunEventApplyResult {
 }
 
 export interface RunStreamCoordinatorOptions {
-  setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
-  getCurrentTree?: () => ConversationTreeView | null;
+  setTreeView: (update: SetStateAction<ConversationTreeView | null>, conversationId: string) => void;
+  getCurrentTree?: (conversationId: string) => ConversationTreeView | null;
   onSequenceGap: (gap: RunSequenceGap, conversationId: string) => void;
   attemptTracker?: AttemptRollbackTracker;
   scheduleFrame?: (cb: (ts: number) => void) => number;
@@ -336,7 +337,7 @@ export function createRunStreamCoordinator({
   scheduleFrame = defaultScheduleFrame,
   cancelFrame = defaultCancelFrame,
 }: RunStreamCoordinatorOptions) {
-  let pendingByKey = new Map<string, PendingDeltaEntry>();
+  const pendingByKey = new Map<string, PendingDeltaEntry>();
   const latestContentByMessage = new Map<string, string>();
   let rafId: number | null = null;
 
@@ -360,45 +361,50 @@ export function createRunStreamCoordinator({
     if (pendingByKey.size === 0) {
       return;
     }
-    const batch = pendingByKey;
-    pendingByKey = new Map();
+    const grouped = new Map<string, PendingDeltaEntry[]>();
+    for (const entry of pendingByKey.values()) {
+      const entries = grouped.get(entry.conversationId);
+      if (entries) entries.push(entry);
+      else grouped.set(entry.conversationId, [entry]);
+    }
+    pendingByKey.clear();
+    for (const [conversationId, entries] of grouped) {
+      setTreeView((prev) => {
+        if (!prev) return prev;
+        let nextNodes: Record<string, MessageNode> | null = null;
+        const updatedById = new Map<string, MessageNode>();
 
-    setTreeView((prev) => {
-      if (!prev) return prev;
-      let nextNodes: Record<string, MessageNode> | null = null;
-      const updatedById = new Map<string, MessageNode>();
-
-      for (const entry of batch.values()) {
-        if (entry.conversationId !== prev.conversation.id) continue;
-        const target = (nextNodes ?? prev.nodes)[entry.messageId];
-        if (!target) continue;
-        if (!entry.contentDelta && !entry.reasoningDelta) continue;
-        const updatedNode: MessageNode = {
-          ...target,
-          content: entry.contentDelta
-            ? target.content + entry.contentDelta
-            : target.content,
-          reasoning: entry.reasoningDelta
-            ? (target.reasoning ?? "") + entry.reasoningDelta
-            : target.reasoning,
-        };
-        if (!nextNodes) {
-          nextNodes = { ...prev.nodes };
+        for (const entry of entries) {
+          const target = (nextNodes ?? prev.nodes)[entry.messageId];
+          if (!target) continue;
+          if (!entry.contentDelta && !entry.reasoningDelta) continue;
+          const updatedNode: MessageNode = {
+            ...target,
+            content: entry.contentDelta
+              ? target.content + entry.contentDelta
+              : target.content,
+            reasoning: entry.reasoningDelta
+              ? (target.reasoning ?? "") + entry.reasoningDelta
+              : target.reasoning,
+          };
+          if (!nextNodes) {
+            nextNodes = { ...prev.nodes };
+          }
+          nextNodes[entry.messageId] = updatedNode;
+          updatedById.set(entry.messageId, updatedNode);
         }
-        nextNodes[entry.messageId] = updatedNode;
-        updatedById.set(entry.messageId, updatedNode);
-      }
 
-      if (!nextNodes || updatedById.size === 0) {
-        return prev;
-      }
+        if (!nextNodes || updatedById.size === 0) {
+          return prev;
+        }
 
-      return {
-        ...prev,
-        nodes: nextNodes,
-        activePath: prev.activePath.map((n) => updatedById.get(n.id) ?? n),
-      };
-    });
+        return {
+          ...prev,
+          nodes: nextNodes,
+          activePath: prev.activePath.map((n) => updatedById.get(n.id) ?? n),
+        };
+      }, conversationId);
+    }
   };
 
   const enqueueDelta = (
@@ -435,28 +441,19 @@ export function createRunStreamCoordinator({
     }
   };
 
-  const handleDelta = (ev: RunDeltaPayload): RunEventApplyResult => {
-    const applied = useRunStore.getState().onDeltaEvent(ev);
+  const advanceStream = (ev: RunDeltaPayload | RunUsagePayload): RunEventApplyResult => {
+    const applied = useRunStore.getState().onStreamEvent(ev);
     if (applied.gap) {
       flushNow();
       onSequenceGap(applied.gap, ev.conversationId);
-      return applied;
     }
-    if (!applied.applied) return applied;
-    enqueueDelta(ev, "content");
     return applied;
   };
 
-  const handleReasoning = (ev: RunDeltaPayload): RunEventApplyResult => {
-    const applied = useRunStore.getState().onReasoningEvent(ev);
-    if (applied.gap) {
-      flushNow();
-      onSequenceGap(applied.gap, ev.conversationId);
-      return applied;
-    }
-    if (!applied.applied) return applied;
-    enqueueDelta(ev, "reasoning");
-    return applied;
+  const handleDelta = (ev: RunDeltaPayload, kind: "content" | "reasoning" = "content") => {
+    const result = advanceStream(ev);
+    if (result.applied) enqueueDelta(ev, kind);
+    return result;
   };
 
   const handlePhase = (ev: RunPhasePayload): RunEventApplyResult => {
@@ -487,7 +484,7 @@ export function createRunStreamCoordinator({
           );
         }
         return prev;
-      });
+      }, ev.conversationId);
     }
 
     if (
@@ -537,7 +534,7 @@ export function createRunStreamCoordinator({
             nodes: nextNodes,
             activePath: prev.activePath.filter((n) => n.id !== targetId),
           };
-        });
+        }, ev.conversationId);
       }
     }
 
@@ -587,7 +584,7 @@ export function createRunStreamCoordinator({
           n.id === ev.messageId ? resetNode : n,
         ),
       };
-    });
+    }, ev.conversationId);
 
     return applied;
   };
@@ -612,7 +609,7 @@ export function createRunStreamCoordinator({
     const trackedContent = latestContentByMessage.get(ev.messageId) ?? null;
     latestContentByMessage.delete(ev.messageId);
 
-    const snapshot = getCurrentTree ? getCurrentTree() : null;
+    const snapshot = getCurrentTree?.(ev.conversationId) ?? null;
     const snapshotTarget =
       snapshot && snapshot.conversation.id === ev.conversationId
         ? snapshot.nodes[ev.messageId] ?? null
@@ -673,7 +670,7 @@ export function createRunStreamCoordinator({
           n.id === ev.messageId ? updatedNode : n,
         ),
       };
-    });
+    }, ev.conversationId);
 
     return {
       ...applied,
@@ -705,7 +702,8 @@ export function createRunStreamCoordinator({
   return {
     flushNow,
     handleDelta,
-    handleReasoning,
+    handleReasoning: (ev: RunDeltaPayload) => handleDelta(ev, "reasoning"),
+    handleUsage: advanceStream,
     handlePhase,
     handleAttemptReset,
     handleDone,

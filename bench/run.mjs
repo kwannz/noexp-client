@@ -24,7 +24,7 @@
 //   --label=NAME          write results/<timestamp>-NAME.json and results/latest-NAME.md
 //                         instead of latest.md (for side runs such as a release-profile pass)
 //   --keep-tmp            keep the temp directory (server databases and logs)
-//   --strict              exit 1 when a must-pass check failed
+//   --strict              exit 1 when a must-pass check failed or was not observed
 //
 // Safety: only loopback sockets; the server always gets --db inside the temp directory and
 // that directory as its working directory; no API key is ever saved, so nothing is written
@@ -62,6 +62,7 @@ import { runR2Parallel } from "./scenarios/r2-parallel.mjs";
 import { runR3R10 } from "./scenarios/r3-r10.mjs";
 import { runR15Fanout } from "./scenarios/r15-fanout.mjs";
 import { runR6R7 } from "./scenarios/r6-r7.mjs";
+import { runManagedWorkspaces } from "./scenarios/managed-workspaces.mjs";
 import { runCard6ModesR14d } from "./scenarios/card6-modes-r14d.mjs";
 
 const benchDir = path.dirname(fileURLToPath(import.meta.url));
@@ -150,7 +151,7 @@ async function main() {
   const builds = [];
   if (!opts.skipBuild) {
     builds.push(step("build frontend", "pnpm", ["build"]));
-    const cargoArgs = ["build", "-p", "server"];
+    const cargoArgs = ["build", "-p", "server", "--features", "test-gateway"];
     if (opts.profile === "release") cargoArgs.push("--release");
     if (opts.offline) cargoArgs.push("--offline");
     builds.push(step("build server", "cargo", cargoArgs));
@@ -224,6 +225,7 @@ async function main() {
   try {
     if (!card.has("A1")) {
       const groups = [
+        ["W", "managed local workspaces", runManagedWorkspaces],
         ["A", "smoke", runSmoke],
         ["D", "security boundary", runSecurity],
         ["B", "run reliability", runReliability],
@@ -282,17 +284,12 @@ async function main() {
     const after = Object.fromEntries(Object.entries(watched).map(([k, d]) => [k, snapshot(d)]));
     const untouched = Object.fromEntries(Object.keys(watched).map((k) => [k, JSON.stringify(before[k]) === JSON.stringify(after[k])]));
     const tmpNoexpNew = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("noexp-") && !tmpNoexpBefore.has(n) && path.join(os.tmpdir(), n) !== tmpRoot);
-    const patterns = [...new Set(dataFiles.map((f) => f.path.replace(/^server-under-test$/, "server-under-test (copy of the binary, created by bench)").replace(/^(ws-[^/]+|plugin-J)\/.*$/, "$1/… (throwaway workspace or plugin copy, created by bench)").replace(/^data-[A-Z]\//, "<data>/").replace(/server-output-\d+\.log/, "server-output-*.log (stdout+stderr captured by bench)").replace(/^(<data>\/(ego-browser-stub\.sh|external-program-calls\.log))$/, "$1 (created by bench)").replace(/\d{4}-\d{2}-\d{2}/, "YYYY-MM-DD")))].sort();
-    const calls = {};
-    for (const f of dataFiles.filter((x) => x.path.endsWith("external-program-calls.log"))) {
-      calls[f.path.split("/")[0]] = fs.readFileSync(path.join(tmpRoot, f.path), "utf8").trim().split("\n");
-    }
-    const callLines = Object.entries(calls).map(([k, v]) => `${k}: ${v.join(" | ")}`);
+    const patterns = [...new Set(dataFiles.map((f) => f.path.replace(/^server-under-test$/, "server-under-test (copy of the binary, created by bench)").replace(/^(ws-[^/]+|plugin-J)\/.*$/, "$1/… (throwaway workspace or plugin copy, created by bench)").replace(/^data-[A-Z]\//, "<data>/").replace(/server-output-\d+\.log/, "server-output-*.log (stdout+stderr captured by bench)").replace(/\d{4}-\d{2}-\d{2}/, "YYYY-MM-DD")))].sort();
     if (dataFiles.length) {
-      card.info("X6", "External programs the server ran on its own", callLines.length ? `${Object.values(calls).flat().length} call(s) to the ego-browser binary` : "no call reached the stub", `The server resolves an ego-browser binary (EGO_BROWSER_BIN, then ~/.local/bin, PATH, /opt/homebrew/bin, /usr/local/bin) and executes it with --version on the first message after each start; nothing in the request asks for a browser. The benchmark points EGO_BROWSER_BIN at a stub that records the call, prints a version and exits 0 (a success is cached for the life of the process; a failing binary is re-executed on every message). Recorded: ${callLines.join("; ") || "none"}.`);
+      card.info("X6", "External programs launched by the server", "not measured", "This run did not collect a child-process trace.");
     }
     raw.writes = {
-      externalProgramCalls: calls, tmpRoot, filePatterns: patterns, files: dataFiles, watchedDirsExistedBefore: Object.fromEntries(Object.entries(before).map(([k, v]) => [k, v.exists])), watchedDirsUnchanged: untouched, newNoexpTempEntries: tmpNoexpNew, serverOpenFilesGroupD: raw.D?.openFiles ?? null };
+      externalProgramCalls: null, tmpRoot, filePatterns: patterns, files: dataFiles, watchedDirsExistedBefore: Object.fromEntries(Object.entries(before).map(([k, v]) => [k, v.exists])), watchedDirsUnchanged: untouched, newNoexpTempEntries: tmpNoexpNew, serverOpenFilesGroupD: raw.D?.openFiles ?? null };
     if (dataFiles.length) {
       appendix.unshift({
         title: "Where the server wrote",
@@ -330,7 +327,7 @@ async function main() {
   process.stdout.write(`\n${card.rows.map((r) => `${r.status.padEnd(4)} ${r.id.padEnd(4)} ${r.name} — ${r.measured}${r.status === "SKIP" ? ` (${r.detail})` : ""}`).join("\n")}\n\n`);
   process.stdout.write(`Verdict: ${s.verdict}\nmust-pass ${s.must.pass} pass / ${s.must.fail} fail / ${s.must.skip} skip; scored ${s.scored.pass} pass / ${s.scored.fail} fail / ${s.scored.skip} skip\n`);
   process.stdout.write(`Wrote ${path.relative(repo, jsonPath)} and ${path.relative(repo, mdPath)}\n`);
-  process.exit(opts.strict && s.must.fail > 0 ? 1 : 0);
+  process.exit(opts.strict && !s.mustPassComplete ? 1 : 0);
 }
 
 main().catch((err) => {

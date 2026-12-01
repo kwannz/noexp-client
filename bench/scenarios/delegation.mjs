@@ -3,12 +3,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { ShellClient, sleep, summariseRun } from "../lib/client.mjs";
+import { sleep, summariseRun } from "../lib/client.mjs";
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
-import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn } from "../lib/tools.mjs";
+import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn, waitForRunWithApprovals } from "../lib/tools.mjs";
 
 const delegate = (task, role = "general", extra = {}) => ({ name: "delegate", args: { task, role, ...extra } });
-const overlap = (reqs) => reqs.length >= 2 && reqs.slice(1).some((r, i) => r.tArrive < (reqs[i].tEnd ?? Infinity));
+const overlap = (reqs) => reqs.length >= 2 && reqs.slice(1).some((r, i) => r.completed && reqs[i].completed && r.tArrive < reqs[i].tEnd);
 const parse = (raw) => {
   try {
     return JSON.parse(raw ?? "");
@@ -25,49 +26,74 @@ export async function runDelegation(ctx) {
     g = await startGroup(ctx, "H");
     g.gateway.state.captureText = true;
 
-    // H1: acceptance criteria, verifier fails once then passes.
-    let verdicts = 0;
+    // H1: a conforming verifier first rejects the sentence, then accepts the rework.
+    // The text-only worker still has no stored evidence, which the parent must report.
+    const criterion = "The sentence must contain the word BLUE.";
+    const feedback = "The sentence does not contain BLUE.";
     const kinds = [];
+    let feedbackReachedWorker = false;
+    let verdicts = 0;
     g.gateway.on("H1c", (rec) => {
       const u = rec.lastUserText;
       if (u.startsWith("Evaluate whether the worker output")) {
         verdicts += 1;
         kinds.push("verifier");
-        return { chunks: [JSON.stringify(verdicts === 1 ? { passed: false, feedback: "the sentence does not contain BLUE" } : { passed: true, feedback: "criteria met" })] };
+        const passed = verdicts === 2 && u.includes("The sky is BLUE.");
+        return { chunks: [JSON.stringify({
+          passed,
+          criteria: [{ text: criterion, result: passed ? "met" : "not_met", checked: "worker sentence" }],
+          rework: passed ? "" : feedback,
+        })] };
       }
-      kinds.push(u.includes("Rework Feedback") ? "worker(rework)" : "worker");
-      return { chunks: [u.includes("Rework Feedback") ? "The sky is BLUE." : "The sky is red."] };
+      const reworking = u.includes("Rework Feedback");
+      kinds.push(reworking ? "worker(rework)" : "worker");
+      if (reworking) feedbackReachedWorker = u.includes(feedback);
+      return { chunks: [JSON.stringify({
+        status: "completed", summary: reworking ? "The sky is BLUE." : "The sky is red.",
+        evidence: [], unverified: [], blockers: [],
+      })] };
     });
     const c1 = (await newConversation(g, "delegation rework")).id;
-    const t1 = await toolTurn(g, c1, "H1", [delegate("[[@H1c]] Write one sentence naming a colour.", "general", { acceptance_criteria: "The sentence must contain the word BLUE." })], { onApproval: APPROVE_ONCE, timeoutMs: 90_000 });
-    const r1 = parse(t1.results[0].raw) ?? {};
-    out.rework = { childRequests: kinds, result: r1, rootSequence: t1.summary?.sequence };
-    const reworks = kinds.filter((k) => k === "worker(rework)").length;
-    card.check("H1", "Delegation with acceptance criteria, first result rejected by the verifier", "scored", "exactly one rework, then pass or an honest failure report", reworks === 1 && r1.rework_attempts === 1 && (r1.verified === true || r1.status !== "completed"), `child requests: ${kinds.join(" -> ")}; result status "${r1.status}", verified ${r1.verified}, rework_attempts ${r1.rework_attempts}`, `Second verifier verdict was {"passed": true}, yet the parent was told status "${r1.status}" / verified ${r1.verified}: a pass also needs stored evidence refs, and this text-only worker had none (evidence ${JSON.stringify(r1.evidence)}). Feedback handed to the parent: ${JSON.stringify(r1.verification_feedback)}.`);
+    const t1 = await toolTurn(g, c1, "H1", [delegate("[[@H1c]] Write one sentence naming a colour.", "general", { acceptance_criteria: criterion })], { timeoutMs: 90_000 });
+    const r1 = t1.results[0]?.json;
+    const reworked = kinds.join(",") === "worker,verifier,worker(rework),verifier" && feedbackReachedWorker;
+    const honestFailure = r1?.status === "incomplete" && r1.verified === false && r1.rework_attempts === 1 &&
+      r1.conclusion === "The sky is BLUE." && r1.evidence.length === 0 &&
+      /missing verifiable stored evidence/i.test(r1.verification_feedback);
+    out.rework = { childRequests: kinds, feedbackReachedWorker, result: r1, rootSequence: t1.summary?.sequence };
+    card.check("H1", "Delegation with acceptance criteria, first result rejected by the verifier", "scored",
+      "exactly one rework, then report the missing stored evidence", reworked && honestFailure,
+      `child requests: ${kinds.join(" -> ")}; rework feedback received: ${feedbackReachedWorker}; status: ${r1?.status}; verified: ${r1?.verified}`,
+      `Parent feedback: ${r1?.verification_feedback}`);
 
     // H3: two independent delegates in one turn. Child A is slower than child B.
     g.gateway.on("H3c", (rec) => (rec.lastUserText.includes("child A") ? { firstByteDelayMs: 700, chunks: ["RESULT-A"] } : { firstByteDelayMs: 150, chunks: ["RESULT-B"] }));
     const c3 = (await newConversation(g, "delegation parallel")).id;
-    const t3 = await toolTurn(g, c3, "H3", [delegate("[[@H3c]] child A task"), delegate("[[@H3c]] child B task")], { onApproval: APPROVE_ONCE, timeoutMs: 60_000 });
+    const t3 = await toolTurn(g, c3, "H3", [delegate("[[@H3c]] child A task"), delegate("[[@H3c]] child B task")], { timeoutMs: 60_000 });
     const reqs3 = g.gateway.byTag("H3c");
     const order = t3.results.map((r) => parse(r.raw)?.conclusion ?? null);
     const handed = (t3.upstream[1]?.toolMessages ?? []).map((m) => m.id);
     out.parallel = { arrivalsMs: reqs3.map((r) => Math.round(r.tArrive - reqs3[0].tArrive)), endsMs: reqs3.map((r) => Math.round((r.tEnd ?? 0) - reqs3[0].tArrive)), overlap: overlap(reqs3), conclusionsInCallOrder: order, toolMessageOrder: handed };
-    const orderOk = order[0] === "RESULT-A" && order[1] === "RESULT-B" && handed.join(",") === "call_H3_0,call_H3_1";
+    const a = reqs3.find((request) => request.lastUserText.includes("child A"));
+    const b = reqs3.find((request) => request.lastUserText.includes("child B"));
+    const finishedInReverse = reqs3.length === 2 && a?.completed && b?.completed && b.tEnd < a.tEnd;
+    const orderOk = finishedInReverse && order[0] === "RESULT-A" && order[1] === "RESULT-B" && handed.join(",") === "call_H3_0,call_H3_1";
     card.check("H3", "Two independent delegates in one turn", "scored", "children run concurrently; results handed back in call order", overlap(reqs3) && orderOk, `child requests arrived at +${out.parallel.arrivalsMs.join(" / +")} ms and ended at +${out.parallel.endsMs.join(" / +")} ms (overlap: ${overlap(reqs3)}); results in call order: ${orderOk}`, `Tool messages returned to the model: ${handed.join(", ")} with conclusions ${JSON.stringify(order)} (A was scripted to finish after B).`);
 
     // H2: cancel the parent while two children are streaming.
     g.gateway.on("H2c", () => ({ chunks: Array.from({ length: 300 }, (_, i) => `w${i} `), chunkDelayMs: 40 }));
     g.gateway.on("H2", (_r, seq) => (seq === 0 ? { chunks: ["delegating. "], toolCalls: [0, 1].map((i) => ({ id: `call_H2_${i}`, name: "delegate", arguments: JSON.stringify({ task: `[[@H2c]] long task ${i}`, role: "general" }) })) } : { chunks: ["done."] }));
     const c2 = (await newConversation(g, "delegation cancel")).id;
-    const s2 = await g.client.send(c2, "[[H2]] go", { model: "gpt-4.1" });
+    const s2 = await g.client.send(c2, "[[H2]] go", { model: BENCH_MODEL });
+    if (!s2.started) throw new Error(`H2 send failed with HTTP ${s2.status}`);
     const runId = s2.started.runId;
+    const waiting = waitForRunWithApprovals(g.client, c2, s2, { timeoutMs: 25_000 });
     const t0 = performance.now();
     while (performance.now() - t0 < 10_000 && g.gateway.byTag("H2c").filter((r) => r.chunksWritten >= 3).length < 2) await sleep(10);
-    const children = g.gateway.byTag("H2c");
+    const children = g.gateway.byTag("H2c").filter((r) => r.chunksWritten >= 3 && !r.completed && r.tClientClosed === null);
     const tCancel = performance.now();
     const cancel = await g.client.commandRaw("cancel_run", { runId });
-    const term = await g.client.waitFor((e) => e.payload?.runId === runId && ShellClient.isTerminal(e), 15_000);
+    const { terminal: term, approvals } = await waiting;
     await sleep(1500);
     const closed = children.map((r) => (r.tClientClosed ? Math.round((r.tClientClosed - tCancel) * 10) / 10 : null));
     const lateRequests = g.gateway.requests.filter((r) => r.tArrive > tCancel && (r.tag === "H2c" || r.tag === "H2")).length;
@@ -77,10 +103,14 @@ export async function runDelegation(ctx) {
     const childTrace = Array.isArray(trace.json) ? trace.json.filter((e) => e.parentRunId === runId) : [];
     const childEnds = [...new Set(childTrace.map((e) => e.runId))].map((id) => { const last = childTrace.filter((e) => e.runId === id).pop(); return `${last.event}/${last.phase}`; });
     const sum2 = summariseRun(g.client, runId);
-    out.cancel = { childrenStreaming: children.length, cancelResult: cancel.json, rootTerminalMs: term ? term.t - tCancel : null, rootTerminal: sum2.terminalDescription, childSocketsClosedMs: closed, lateRequests, runningTasksAfter: running, childTraceLastEvents: childEnds };
-    const allClosed = children.length === 2 && closed.every((c) => c !== null && c <= 1000);
-    if (children.length < 2) card.skip("H2", "Cancel the parent while children are streaming", "must", "all children terminate", `only ${children.length} child request(s) were streaming when the cancel was due`);
-    else card.check("H2", "Cancel the parent while two children are streaming", "must", "all children terminate", allClosed && lateRequests === 0 && (running?.length ?? 1) === 0 && sum2.exactlyOneTerminal, `parent terminal ${out.cancel.rootTerminalMs?.toFixed(1)} ms after cancel (${sum2.terminalPhases.join(",")}); child upstream sockets dropped after ${closed.join(" / ")} ms; ${lateRequests} later upstream requests; running background tasks: ${running?.length}`, `Child runs emit no events of their own on the stream; evidence is the gateway seeing the server close both child connections, the run trace (last child trace events: ${childEnds.join(", ") || "none recorded"}) and list_background_tasks.`);
+    out.cancel = { approvals, childrenStreaming: children.length, cancelResult: cancel.json, rootTerminalMs: term ? term.t - tCancel : null, rootTerminal: sum2.terminalDescription, childSocketsClosedMs: closed, lateRequests, runningTasksAfter: running, childTraceLastEvents: childEnds };
+    const allClosed = children.length === 2 && closed.every((ms) => ms !== null && ms >= 0 && ms <= 1000);
+    const childrenCancelled = childEnds.length === 2 && childEnds.every((end) => end === "sub_run_cancelled/cancelled");
+    const rootCancelled = cancel.json === true && sum2.exactlyOneTerminal && sum2.terminalPhases.includes("cancelled");
+    card.check("H2", "Cancel the parent while two children are streaming", "must", "all children terminate",
+      rootCancelled && childrenCancelled && allClosed && lateRequests === 0 && running?.length === 0 && approvals.length === 0,
+      `${children.length} streaming children, parent ${sum2.terminalPhases.join(",")}, child sockets closed after ${closed.join(" / ")} ms, ${lateRequests} later requests`,
+      `Child traces: ${childEnds.join(", ")}. Running background tasks: ${running?.length}. Approval requests: ${approvals.length}.`);
 
     // H4: read-before-edit for the root run versus a delegated child.
     const ws = makeWorkspace(ctx.tmpRoot, "ws-H", { "existing_root.txt": "ORIGINAL ROOT\n", "existing_child.txt": "ORIGINAL CHILD\n" });
@@ -124,7 +154,10 @@ export async function runDelegation(ctx) {
   } catch (err) {
     out.error = String(err?.stack ?? err);
     for (const [id, kind] of [["H1", "scored"], ["H2", "must"], ["H3", "scored"], ["H4", "extra"], ["P2", "extra"]]) {
-      if (!card.has(id)) card.skip(id, `Delegation check ${id}`, kind, "see docs/benchmark.md", `group H aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+      if (card.has(id)) continue;
+      const reason = `group H aborted: ${String(err?.message ?? err).slice(0, 160)}`;
+      if (kind === "must") card.check(id, `Delegation check ${id}`, kind, "all children terminate", false, reason);
+      else card.skip(id, `Delegation check ${id}`, kind, "see docs/benchmark.md", reason);
     }
   } finally {
     if (g) await g.stop();

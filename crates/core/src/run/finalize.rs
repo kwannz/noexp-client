@@ -11,7 +11,7 @@ use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, ConversationTreeView, EventSink, GatewayReportedUsage, GlobalConfig,
-    RunDonePayload, RunEvent, RunPhase, ModelCalibration, ModelSpec, ToolCallRequest,
+    RunDonePayload, RunEvent, RunPhase, ModelCalibration, ToolCallRequest,
 };
 
 use crate::context::compact_conversation_with_model as run_model_compaction;
@@ -19,9 +19,9 @@ use crate::guard::grounding::RunGroundingLedger;
 
 use crate::prompt::CompiledPrompt;
 use crate::run::events::{
-    combine_turn_text, emit_error, emit_phase, ReasoningTimer, RunTraceRecorder,
+    combine_turn_text, emit_error, emit_phase, ReasoningTimer, RunTraceRecorder, TerminalTrackingSink,
 };
-use crate::run::protocol_helpers::compute_token_usage;
+use crate::run::protocol_helpers::reported_token_usage;
 use crate::run::runner::{RunEngine, PreparedRun, RunOutcome};
 use crate::run::workspace_hooks::{evaluate_run_grounding, sync_ledger_to_workflow_state};
 
@@ -175,6 +175,31 @@ impl RunEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(crate) fn persist_settled_output(
+        &self,
+        prepared: &PreparedRun,
+        content: &str,
+        reasoning: Option<&str>,
+        usage: Option<&kernel::TokenUsage>,
+        reasoning_duration_ms: Option<u64>,
+        sink: &TerminalTrackingSink,
+    ) -> AppResult<()> {
+        sink.settle_message(kernel::StreamingMessageSnapshot {
+            message_id: prepared.assistant_message_id.clone(),
+            content: content.to_owned(),
+            reasoning: reasoning.map(str::to_owned),
+            reasoning_duration_ms,
+            token_usage: usage.cloned(),
+        });
+        self.store.update_message_content_and_usage(
+            &prepared.assistant_message_id, content, reasoning, usage,
+        )?;
+        if reasoning_duration_ms.is_some() {
+            self.store.update_message_reasoning_duration(&prepared.assistant_message_id, reasoning_duration_ms)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn finalize_cancelled(
         &self,
         prepared: &PreparedRun,
@@ -183,7 +208,7 @@ impl RunEngine {
         reasoning_duration_ms: Option<u64>,
         detail: Option<&str>,
         trace: &RunTraceRecorder<'_>,
-        sink: &dyn EventSink,
+        sink: &TerminalTrackingSink,
     ) -> AppResult<RunOutcome> {
         let reasoning_opt = (!partial_reasoning.is_empty()).then_some(partial_reasoning);
         let is_empty_reply =
@@ -197,18 +222,7 @@ impl RunEngine {
                 "run_cancelled_empty",
             );
         } else {
-            self.store.update_message_content_and_usage(
-                &prepared.assistant_message_id,
-                partial_content,
-                reasoning_opt,
-                None,
-            )?;
-            if reasoning_duration_ms.is_some() {
-                self.store.update_message_reasoning_duration(
-                    &prepared.assistant_message_id,
-                    reasoning_duration_ms,
-                )?;
-            }
+            self.persist_settled_output(prepared, partial_content, reasoning_opt, None, reasoning_duration_ms, sink)?;
         }
         let balance_usd = self.store.get_config()?.balance_usd;
         let cancel_msg = detail
@@ -248,18 +262,17 @@ impl RunEngine {
         &self,
         prepared: &PreparedRun,
         compiled: &CompiledPrompt,
-        model_spec: Option<&ModelSpec>,
         content: String,
         reasoning: String,
         reasoning_duration_ms: Option<u64>,
         reported_usage: GatewayReportedUsage,
         trace: &RunTraceRecorder<'_>,
-        sink: &dyn EventSink,
+        sink: &TerminalTrackingSink,
     ) -> AppResult<RunOutcome> {
         self.finalize_completed_with_grounding(
             prepared,
             compiled,
-            model_spec,
+
             content,
             reasoning,
             reasoning_duration_ms,
@@ -275,37 +288,19 @@ impl RunEngine {
         &self,
         prepared: &PreparedRun,
         compiled: &CompiledPrompt,
-        model_spec: Option<&ModelSpec>,
         content: String,
         reasoning: String,
         reasoning_duration_ms: Option<u64>,
         reported_usage: GatewayReportedUsage,
         grounding_warnings: Vec<String>,
         trace: &RunTraceRecorder<'_>,
-        sink: &dyn EventSink,
+        sink: &TerminalTrackingSink,
     ) -> AppResult<RunOutcome> {
-        let usage = compute_token_usage(
-            compiled.budget.total_context_tokens,
-            &content,
-            &reasoning,
-            reported_usage,
-            model_spec,
-        );
+        let usage = reported_token_usage(reported_usage);
         let reasoning_opt = (!reasoning.is_empty()).then_some(reasoning.as_str());
 
-        self.store.update_message_content_and_usage(
-            &prepared.assistant_message_id,
-            &content,
-            reasoning_opt,
-            Some(&usage),
-        )?;
-        if reasoning_duration_ms.is_some() {
-            self.store.update_message_reasoning_duration(
-                &prepared.assistant_message_id,
-                reasoning_duration_ms,
-            )?;
-        }
-        let balance_usd = self.store.deduct_balance(usage.cost_usd)?;
+        self.persist_settled_output(prepared, &content, reasoning_opt, usage.as_ref(), reasoning_duration_ms, sink)?;
+        let balance_usd = self.store.get_config_without_secret()?.balance_usd;
         self.record_prompt_token_calibration(
             &prepared.model_id,
             compiled.budget.total_context_tokens,
@@ -313,12 +308,17 @@ impl RunEngine {
             reported_usage.prompt_tokens,
         );
         let mut budget = self.store.get_token_budget(&prepared.conversation_id)?;
-        // Preserve compiled-turn L1/L3/project_context/RAG token counts that SQLite alone cannot see (M20 §1).
-        if compiled.budget.system_protocol_tokens > budget.system_protocol_tokens
+        // SQLite provides the final message counts. The running request owns the window
+        // reported by the gateway and its compiled prompt contributions.
+        if compiled.budget.context_window != budget.context_window
+            || compiled.budget.window_is_estimated != budget.window_is_estimated
+            || compiled.budget.system_protocol_tokens > budget.system_protocol_tokens
             || compiled.budget.skill_tokens > budget.skill_tokens
             || compiled.budget.summary_tokens > budget.summary_tokens
             || compiled.budget.rag_tokens > budget.rag_tokens
         {
+            budget.context_window = compiled.budget.context_window;
+            budget.window_is_estimated = compiled.budget.window_is_estimated;
             budget.system_protocol_tokens =
                 budget.system_protocol_tokens.max(compiled.budget.system_protocol_tokens);
             budget.skill_tokens = budget.skill_tokens.max(compiled.budget.skill_tokens);
@@ -358,10 +358,7 @@ impl RunEngine {
             0,
             "run_completed",
             None,
-            format!(
-                "prompt_tokens={} completion_tokens={} total_tokens={}",
-                usage.prompt_tokens, usage.completion_tokens, usage.total_tokens
-            ),
+            format!("reported_usage={usage:?}"),
         );
         emit_phase(sink, prepared, RunPhase::Completed, None);
         sink.emit(RunEvent::Done(RunDonePayload {
@@ -385,7 +382,7 @@ impl RunEngine {
             reasoning: reasoning_opt.map(ToString::to_string),
             reasoning_duration_ms,
             cancelled: false,
-            usage: Some(usage),
+            usage,
             balance_usd,
         })
     }
@@ -477,14 +474,9 @@ impl RunEngine {
         loop_err: AppError,
         turn: u32,
         step: u32,
-        is_claude: bool,
         config: &GlobalConfig,
         compiled: &CompiledPrompt,
-        model_spec: &ModelSpec,
-        openai_messages: &mut Vec<Value>,
-        claude_system: &str,
-        claude_messages: &mut Vec<Value>,
-        claude_tool_results: &mut Vec<Value>,
+        input: &mut Vec<Value>,
         remaining_tool_calls: &[ToolCallRequest],
         mut total_content: String,
         mut total_reasoning: String,
@@ -495,7 +487,7 @@ impl RunEngine {
         has_bound_workspace: bool,
         grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
         trace: &RunTraceRecorder<'_>,
-        sink: &dyn EventSink,
+        sink: &TerminalTrackingSink,
     ) -> AppResult<RunOutcome> {
         let reason = loop_err.to_string();
         self.persist_partial_output(
@@ -519,52 +511,28 @@ impl RunEngine {
 
         let notice = format!("Tool execution stopped because the run limit was reached: {reason}");
         for tc in remaining_tool_calls {
-            if is_claude {
-                claude_tool_results.push(json!({
-                    "type": "tool_result",
-                    "tool_use_id": tc.id,
-                    "content": notice,
-                    "is_error": true,
-                }));
-            } else {
-                openai_messages.push(json!({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": notice,
-                }));
-            }
+            input.push(json!({
+                "type": "function_call_output", "call_id": tc.id, "output": notice,
+            }));
         }
 
         let wrap_up_instruction = format!(
             "[SYSTEM NOTICE] {reason}. Tool calls are now disabled for this run. \
 Provide a concise final wrap-up summarizing what was verified so far, explicitly stating that the execution limit was reached, and suggesting concrete next steps."
         );
-        if is_claude {
-            claude_tool_results.push(json!({
-                "type": "text",
-                "text": wrap_up_instruction,
-            }));
-            claude_messages.push(json!({
-                "role": "user",
-                "content": std::mem::take(claude_tool_results),
-            }));
-        } else {
-            openai_messages.push(json!({
-                "role": "user",
-                "content": wrap_up_instruction,
-            }));
-        }
+        input.push(json!({
+            "role": "user",
+            "content": wrap_up_instruction,
+        }));
 
         let wrap_up_turn = turn.saturating_add(1);
         match self
             .stream_turn_with_retry(
                 wrap_up_turn,
-                is_claude,
                 config,
-                openai_messages,
-                &[],
-                claude_system,
-                claude_messages,
+                (!compiled.budget.window_is_estimated).then_some(compiled.budget.context_window),
+                &compiled.system_prompt,
+                input,
                 &[],
                 0,
                 prepared,
@@ -613,7 +581,7 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                 self.finalize_completed_with_grounding(
                     prepared,
                     compiled,
-                    Some(model_spec),
+
                     total_content,
                     total_reasoning,
                     dur,

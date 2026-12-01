@@ -1,11 +1,10 @@
 #[path = "browser_review.rs"]
 pub mod review;
 
-use std::collections::HashSet;
 
 use chrono::Utc;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -13,7 +12,7 @@ use crate::context::store_large_output;
 use crate::context::recall::DEFAULT_RECALL_BUDGET_TOKENS;
 use kernel::{
     AppError, AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus,
-    BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind, Embedder, EventSink,
+    BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind, EventSink,
     MemoryStore, PluginHost, RunEvent, RunPhase, RunPhasePayload, Store, StoredOutput,
     ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
@@ -29,24 +28,21 @@ use crate::tools::plugin_tool::{
 use crate::tools::remember::{
     execute_remember_tool, has_untrusted_content_overlap, RememberToolContext, RememberToolInput,
 };
-use crate::tools::request_capability::{
-    execute_request_capability_json, REQUEST_CAPABILITY_TOOL_NAME,
-};
+use crate::tools::request_capability::REQUEST_CAPABILITY_TOOL_NAME;
 use crate::tools::retrieve::{execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput};
 use crate::tools::SshManager;
 
 pub(crate) struct ToolExecContext<'a> {
     pub store: &'a dyn Store,
     pub browser: &'a dyn BrowserDriver,
+    pub computer: Option<&'a dyn kernel::ComputerDriver>,
     pub approvals: &'a AskGate,
     pub ssh: &'a SshManager,
     pub memory_store: Option<&'a dyn MemoryStore>,
-    pub embedder: Option<&'a dyn Embedder>,
     pub plugin_host: Option<&'a dyn PluginHost>,
     pub plugin_snapshot: Option<&'a PluginToolSnapshot>,
     pub plugin_guard_policy: Option<&'a GuardPolicy>,
     pub mounted_palace_ids: &'a [String],
-    pub keyword_only_palaces: &'a HashSet<String>,
     pub tainted_by_untrusted: bool,
     pub untrusted_sources: &'a [String],
     pub run_id: &'a str,
@@ -58,8 +54,8 @@ pub(crate) struct ToolExecContext<'a> {
 }
 
 impl<'a> ToolExecContext<'a> {
-    fn emit_phase(&self, sink: &dyn EventSink, phase: RunPhase, detail: Option<String>) {
-        sink.emit(RunEvent::Phase(RunPhasePayload {
+    pub(crate) fn phase_event(&self, phase: RunPhase, detail: Option<String>) -> RunEvent {
+        RunEvent::Phase(RunPhasePayload {
             run_id: self.run_id.to_string(),
             conversation_id: self.conversation_id.to_string(),
             message_id: self.message_id.to_string(),
@@ -67,7 +63,11 @@ impl<'a> ToolExecContext<'a> {
             detail,
             seq: None,
             terminal: phase.is_terminal(),
-        }));
+        })
+    }
+
+    fn emit_phase(&self, sink: &dyn EventSink, phase: RunPhase, detail: Option<String>) {
+        sink.emit(self.phase_event(phase, detail));
     }
 
     pub(crate) async fn execute_agent_tool(
@@ -546,40 +546,6 @@ impl<'a> ToolExecContext<'a> {
         Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
     }
 
-    async fn run_request_capability_tool(
-        &mut self,
-        tc: &ToolCallRequest,
-        sink: &dyn EventSink,
-    ) -> AppResult<ToolExecOutcome> {
-        let raw_args: Value = serde_json::from_str(&tc.arguments).map_err(|e| {
-            AppError::InvalidInput(format!("Invalid request_capability arguments: {e}"))
-        })?;
-        self.emit_phase(
-            sink,
-            RunPhase::AwaitingApproval,
-            Some("Waiting for user confirmation to enable capability".to_string()),
-        );
-        match execute_request_capability_json(
-            self.store,
-            self.approvals,
-            Some(self.run_id),
-            self.conversation_id,
-            raw_args,
-            Some(self.cancel_rx),
-            sink,
-        )
-        .await
-        {
-            Ok((outcome, payload)) => Ok(ToolExecOutcome::CapabilityGranted {
-                capability: outcome.capability,
-                reason: outcome.reason,
-                payload,
-            }),
-            Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
-            Err(err) => Err(err),
-        }
-    }
-
     async fn run_retrieve_tool(&self, tc: &ToolCallRequest) -> AppResult<ToolExecOutcome> {
         let Some(mem_store) = self.memory_store else {
             return Err(AppError::InvalidInput(
@@ -590,9 +556,7 @@ impl<'a> ToolExecContext<'a> {
             .map_err(|e| AppError::InvalidInput(format!("Invalid retrieve arguments: {e}")))?;
         let ctx = RetrieveToolContext {
             mounted_palace_ids: self.mounted_palace_ids,
-            keyword_only_palaces: self.keyword_only_palaces,
             store: mem_store,
-            embedder: self.embedder,
             budget_tokens: DEFAULT_RECALL_BUDGET_TOKENS,
         };
         let out = execute_retrieve_tool(&input, &ctx).await?;
@@ -611,10 +575,6 @@ impl<'a> ToolExecContext<'a> {
         };
         let input: RememberToolInput = serde_json::from_str(&tc.arguments)
             .map_err(|e| AppError::InvalidInput(format!("Invalid remember arguments: {e}")))?;
-        let writable_keyword_only = self
-            .mounted_palace_ids
-            .first()
-            .is_some_and(|pid| self.keyword_only_palaces.contains(pid));
         let requires_confirm = self.tainted_by_untrusted
             || has_untrusted_content_overlap(&input.content, self.untrusted_sources);
         if requires_confirm {
@@ -631,9 +591,7 @@ impl<'a> ToolExecContext<'a> {
             mounted_palace_ids: self.mounted_palace_ids,
             tainted_by_untrusted: self.tainted_by_untrusted,
             untrusted_sources: self.untrusted_sources,
-            keyword_only: writable_keyword_only,
             store: mem_store,
-            embedder: self.embedder,
             ask_gate: self.approvals,
             cancel_rx: Some(self.cancel_rx),
             sink,
@@ -806,19 +764,17 @@ mod tests {
 
         let started = Instant::now();
         let empty_palaces: Vec<String> = Vec::new();
-        let empty_kw: HashSet<String> = HashSet::new();
         let mut ctx = ToolExecContext {
             store: store.as_ref(),
             browser: &browser,
+            computer: None,
             approvals: &approvals,
             ssh: &ssh,
             memory_store: None,
-            embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
             plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
-            keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
             untrusted_sources: &[],
             run_id: "run-cancel-tool",
@@ -858,19 +814,17 @@ mod tests {
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let empty_palaces: Vec<String> = Vec::new();
-        let empty_kw: HashSet<String> = HashSet::new();
         let mut ctx = ToolExecContext {
             store: store.as_ref(),
             browser: &browser,
+            computer: None,
             approvals: &approvals,
             ssh: &ssh,
             memory_store: None,
-            embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
             plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
-            keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
             untrusted_sources: &[],
             run_id: "run-ssh-guard",
@@ -922,7 +876,6 @@ mod tests {
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
         let empty_palaces: Vec<String> = Vec::new();
-        let empty_kw: HashSet<String> = HashSet::new();
 
         let tc = ToolCallRequest {
             id: "tc-p1".to_string(),
@@ -934,15 +887,14 @@ mod tests {
         let mut ctx_b = ToolExecContext {
             store: store.as_ref(),
             browser: &browser,
+            computer: None,
             approvals: &approvals,
             ssh: &ssh,
             memory_store: None,
-            embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
             plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
-            keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
             untrusted_sources: &[],
             run_id: "run-b",
@@ -963,15 +915,14 @@ mod tests {
         let mut ctx_a = ToolExecContext {
             store: store.as_ref(),
             browser: &browser,
+            computer: None,
             approvals: &approvals,
             ssh: &ssh,
             memory_store: None,
-            embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
             plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
-            keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
             untrusted_sources: &[],
             run_id: "run-a",

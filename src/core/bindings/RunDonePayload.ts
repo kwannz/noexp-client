@@ -2,4 +2,4 @@
 import type { TokenBudget } from "./TokenBudget";
 import type { TokenUsage } from "./TokenUsage";
 
-export type RunDonePayload = { runId: string, conversationId: string, messageId: string, usage: TokenUsage, balanceUsd: number, budget: TokenBudget, reasoningDurationMs?: number | null, groundingWarnings: Array<string>, seq?: number | null, terminal: boolean, };
+export type RunDonePayload = { runId: string, conversationId: string, messageId: string, usage: TokenUsage | null, balanceUsd: number, budget: TokenBudget, reasoningDurationMs?: number | null, groundingWarnings: Array<string>, seq?: number | null, terminal: boolean, };

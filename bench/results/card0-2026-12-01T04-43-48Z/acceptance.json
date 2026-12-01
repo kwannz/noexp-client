@@ -1,0 +1,49 @@
+{
+  "automated_environment": {
+    "keychain": "OS security service lookup and keychain file access denied by sandbox-exec; existing temporary-file fallback used where exercised",
+    "network": "outbound sockets restricted to localhost",
+    "ssh": "user SSH directory inaccessible",
+    "browser": "real browser process execution denied; existing benchmark stub retained without edits"
+  },
+  "manual": {
+    "desktop": {
+      "startup": "pnpm tauri dev compiled and launched target/debug/desktop",
+      "success": "UNTESTED: CUA cannot select unbundled development process",
+      "failure": "UNTESTED: same blocker",
+      "cancel": "UNTESTED: same blocker",
+      "empty": "UNTESTED: same blocker"
+    },
+    "http_loopback": {
+      "success": "real saved ai.noexp.net gateway replied CARD0_OK",
+      "failure": "request for deliberately unavailable model received actual HTTP 404 / NET-001; after switching back, another send returned RECOVERED",
+      "cancel": "stream stopped after digits 1 through 68; UI showed stopped and allowed entering another draft; observed in 130 ms including the fill and snapshot",
+      "empty": "temporary empty database; sending without gateway preserved draft but displayed UI-001 instead of opening settings"
+    },
+    "lan_address_on_same_mac": {
+      "success": "authenticated via advertised 192.168.110.6 address and received LAN_OK",
+      "other_device": "UNTESTED: no second-device interaction performed"
+    },
+    "terminal_git": "bound temporary real Git repository; approved only one git status --short invocation; exit 0, output ?? acceptance.txt; unbound workspace afterwards",
+    "ssh": "UNTESTED: NOEXP_ACCEPT_SSH_HOST absent",
+    "os_chinese_ime": "UNTESTED: no actual OS input-method candidate selection performed"
+  },
+  "manual_cleanup": {
+    "custom_model_removed": true,
+    "workspace_unbound": true,
+    "browser_task_space_finished": true,
+    "desktop_exit": 0,
+    "empty_server_exit": 0,
+    "saved_config_server_exit": 0
+  },
+  "limitations": [
+    "No product code or benchmark thresholds were changed.",
+    "No red/green test was added because card 0 explicitly permits verification only.",
+    "First full benchmark run overlapped manual acceptance, then aborted in J before writing a scorecard. Supplementary benchmark runs started after all manual application processes stopped.",
+    "Other concurrent benchmark processes were observed in the environment; they were not started or stopped by this executor.",
+    "The existing test suite includes source-text assertions and an ignored live-gateway test; test green is not a claim of full real-path acceptance.",
+    "During final verification, another writer added 4 lines to execution-prompts.md (card 1) and 2 lines to executor-spec.md (at most two keychain queries). These changes were not made by this executor and were absent from the starting authority snapshot. No further keychain query was made after reading that addition.",
+    "Supplementary raw.writes.watchedDirsUnchanged.realAppData=false; independent concurrent processes were observed, so total environment isolation is not established.",
+    "J failed in three executions. Separate isolation probe: ps cannot exec under this sandbox (exit 71). No J scorecard was produced.",
+    "Core supplementary scorecard: 28 baseline must-pass rows, 20 pass / 8 fail. C2 additionally failed relative to the first baseline. Document K and pending checks are outside this runner tally."
+  ]
+}

@@ -1,6 +1,7 @@
 // B · Run reliability: one scripted upstream situation per scenario.
 // For each: terminal-state count, whether streamed text is still stored, upstream request
 // count, wall-clock time from the client's send to the terminal event.
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { performance } from "node:perf_hooks";
 import { readAssistant, sleep, summariseRun } from "../lib/client.mjs";
 import { newConversation, runTracked, startGroup, textKept, upstreamGaps } from "../lib/group.mjs";
@@ -50,7 +51,7 @@ async function cancelScenario(g, out) {
   const chunks = Array.from({ length: 400 }, (_, i) => `c${i} `);
   g.gateway.on(tag, { chunks, chunkDelayMs: 25 });
   const conv = await newConversation(g, "bench B10");
-  const send = await g.client.send(conv.id, `[[${tag}]] cancel me`, { model: "gpt-4.1" });
+  const send = await g.client.send(conv.id, `[[${tag}]] cancel me`, { model: BENCH_MODEL });
   const runId = send.started.runId;
   const deltas = () => g.client.runEvents(runId).filter((e) => e.event === "run:delta");
   const t0 = performance.now();
@@ -90,9 +91,9 @@ async function backToBack(g, out) {
   g.gateway.on("B11a", { chunks: okChunks("ALPHA", 30), chunkDelayMs: 20 });
   g.gateway.on("B11b", { chunks: okChunks("BRAVO", 30), chunkDelayMs: 20 });
   const conv = await newConversation(g, "bench B11");
-  const s1 = await g.client.send(conv.id, "[[B11a]] first message", { model: "gpt-4.1" });
+  const s1 = await g.client.send(conv.id, "[[B11a]] first message", { model: BENCH_MODEL });
   const s2 = await g.client.send(conv.id, "[[B11b]] second message", {
-    model: "gpt-4.1",
+    model: BENCH_MODEL,
     parentId: s1.started?.assistantMessageId ?? null,
   });
   const runs = [s1, s2].map((s) => s.started?.runId ?? null);
@@ -132,7 +133,7 @@ async function backToBack(g, out) {
 async function hangScenario(g, out, id, script, capMs) {
   g.gateway.on(id, script);
   const conv = await newConversation(g, `bench ${id}`);
-  const send = await g.client.send(conv.id, `[[${id}]] this upstream never finishes`, { model: "gpt-4.1" });
+  const send = await g.client.send(conv.id, `[[${id}]] this upstream never finishes`, { model: BENCH_MODEL });
   const { runId, assistantMessageId } = send.started;
   const term = await g.client.waitTerminal(runId, capMs);
   const atCap = summariseRun(g.client, runId);

@@ -4,7 +4,8 @@
 //! Strictly obeys Rule 3 (`CORE_LAYER_ORDER = 1`): imports only `crate::guard`, `kernel`,
 //! and `std`/`serde_json`/`chrono`/`uuid`/`tokio`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use crate::guard::workspace_files::WorkspaceTextFile;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -14,7 +15,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::guard::{
-    evaluate_workspace_action_with_grants, resolve_sandboxed_path, AskGate, AskOutcome,
+    evaluate_workspace_action_with_grants, AskGate, AskOutcome,
     PermissionVerdict, WorkspaceAction, RULE_COLLABORATE_WRITE,
 };
 use crate::guard::rules::evaluate_user_rules;
@@ -32,8 +33,7 @@ type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + S
 pub const WORKSPACE_READ_TOOL_NAME: &str = "workspace_read_file";
 pub const WORKSPACE_WRITE_TOOL_NAME: &str = "workspace_write_file";
 pub const WORKSPACE_TERMINAL_TOOL_NAME: &str = "workspace_terminal_exec";
-/// Hard file-size ceiling checked via `std::fs::metadata` before reading a workspace file into RAM.
-pub const MAX_WORKSPACE_READ_BYTES: u64 = 5 * 1024 * 1024;
+pub use crate::guard::workspace_files::MAX_WORKSPACE_READ_BYTES;
 
 /// Execution context for sandboxed workspace tools.
 pub struct WorkspaceToolContext<'a> {
@@ -172,35 +172,7 @@ pub fn execute_workspace_read_file(
     ctx: &WorkspaceToolContext<'_>,
     args: WorkspaceReadArgs,
 ) -> AppResult<WorkspaceReadOutput> {
-    let raw = PathBuf::from(args.path.trim());
-    if args.path.trim().is_empty() {
-        return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
-    }
-    let resolved = resolve_sandboxed_path(ctx.workspace_root, &raw, false)?;
-    let meta = std::fs::metadata(&resolved).map_err(|err| {
-        AppError::InvalidInput(format!("Failed to inspect '{}': {err}", args.path.trim()))
-    })?;
-    if !meta.is_file() {
-        return Err(AppError::InvalidInput(format!(
-            "Target '{}' is not a regular file",
-            args.path.trim()
-        )));
-    }
-    if meta.len() > MAX_WORKSPACE_READ_BYTES {
-        return Err(AppError::coded(
-            "WKS-011",
-            ErrorClass::UserFixable,
-            format!(
-                "File '{}' ({} bytes) exceeds maximum readable size of {} bytes",
-                args.path.trim(),
-                meta.len(),
-                MAX_WORKSPACE_READ_BYTES
-            ),
-        ));
-    }
-    let text = std::fs::read_to_string(&resolved).map_err(|err| {
-        AppError::InvalidInput(format!("Failed to read '{}': {err}", args.path.trim()))
-    })?;
+    let (text,_) = WorkspaceTextFile::for_model(ctx.workspace_root, Path::new(args.path.trim()))?.read_editable()?;
     let all_lines: Vec<&str> = text.lines().collect();
     let total_lines = all_lines.len();
     let start_idx = args.start_line.unwrap_or(1).saturating_sub(1).min(total_lines);
@@ -252,46 +224,50 @@ pub async fn execute_workspace_write_file(
     ctx: &WorkspaceToolContext<'_>,
     args: WorkspaceWriteArgs,
 ) -> AppResult<WorkspaceWriteOutput> {
-    let trimmed = args.path.trim();
+    authorize_workspace_write(ctx, &args.path, false).await?;
+    write_authorized_file(ctx, args)
+}
+
+pub(crate) async fn authorize_workspace_write(
+    ctx: &WorkspaceToolContext<'_>,
+    path: &str,
+    unbound: bool,
+) -> AppResult<()> {
+    let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
     }
-    let raw = PathBuf::from(trimmed);
-    let session_prefixes = ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id);
-    let file_edits_granted = conversation_has_file_edit_grant(ctx);
-    let verdict = evaluate_workspace_action_with_grants(
-        ctx.workspace_root,
-        ctx.permission_mode,
-        ctx.config,
-        &session_prefixes,
-        file_edits_granted,
-        WorkspaceAction::WriteFile { path: &raw },
-    );
+    let raw = Path::new(trimmed);
+    let granted = conversation_has_file_edit_grant(ctx);
+    let verdict = if unbound {
+        let target = crate::guard::workspace_files::relative(trimmed, false)?;
+        crate::guard::mode_policy::file_write_permission(ctx.permission_mode, granted, &target)
+    } else {
+        evaluate_workspace_action_with_grants(
+            ctx.workspace_root, ctx.permission_mode, ctx.config,
+            &ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id),
+            granted, WorkspaceAction::WriteFile { path: raw },
+        )
+    };
+    enforce_verdict(ctx, verdict, format!("Write file: {trimmed}")).await
+}
 
-    enforce_verdict(ctx, verdict, format!("Write file: {trimmed}")).await?;
-
-    let resolved = resolve_sandboxed_path(ctx.workspace_root, &raw, true)?;
-    if let Some(parent) = resolved.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            AppError::Internal(format!(
-                "Failed to create parent directory for '{trimmed}': {err}"
-            ))
-        })?;
-    }
-    let bytes = args.content.as_bytes();
-    std::fs::write(&resolved, bytes)
-        .map_err(|err| AppError::Internal(format!("Failed to write '{trimmed}': {err}")))?;
+pub(crate) fn write_authorized_file(ctx: &WorkspaceToolContext<'_>, args: WorkspaceWriteArgs) -> AppResult<WorkspaceWriteOutput> {
+    let trimmed = args.path.trim();
+    let raw = Path::new(trimmed);
+    let file = WorkspaceTextFile::for_model(ctx.workspace_root, raw)?;
+    let written = file.save_approved(args.content)?;
 
     record_workspace_trace(
         ctx,
         "workspace_write_file",
         None,
-        format!("path={trimmed} bytes={}", bytes.len()),
+        format!("path={trimmed} bytes={}", written.size_bytes),
     );
 
     Ok(WorkspaceWriteOutput {
         path: trimmed.to_string(),
-        bytes_written: bytes.len(),
+        bytes_written: written.content.len(),
         hook_diagnostics: None,
     })
 }
@@ -408,8 +384,14 @@ pub async fn execute_workspace_terminal_exec(
     ctx: &WorkspaceToolContext<'_>,
     args: WorkspaceTerminalArgs,
 ) -> AppResult<TerminalExecResult> {
+    let policy = guard_and_build_terminal_policy(ctx, args.command.trim()).await?;
+    execute_authorized_terminal(ctx, args, policy).await
+}
+
+pub(crate) async fn execute_authorized_terminal(
+    ctx: &WorkspaceToolContext<'_>, args: WorkspaceTerminalArgs, sandbox_policy: TerminalSandboxPolicy,
+) -> AppResult<TerminalExecResult> {
     let cmd = args.command.trim();
-    let sandbox_policy = guard_and_build_terminal_policy(ctx, cmd).await?;
     let host = ctx.workspace_host.ok_or_else(|| {
         AppError::coded(
             "WKS-010",

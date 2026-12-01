@@ -424,55 +424,6 @@ pub(crate) fn emit_sub_phase(
     }));
 }
 
-pub(crate) fn append_assistant_tool_calls(
-    is_claude: bool,
-    content: &str,
-    tool_calls: &[ToolCallRequest],
-    openai_messages: &mut Vec<Value>,
-    claude_messages: &mut Vec<Value>,
-) {
-    if is_claude {
-        let mut assistant_blocks: Vec<Value> = Vec::new();
-        if !content.is_empty() {
-            assistant_blocks.push(json!({ "type": "text", "text": content }));
-        }
-        for tc in tool_calls {
-            let input_val: Value = match serde_json::from_str(&tc.arguments) {
-                Ok(v) => v,
-                Err(_) => json!({}),
-            };
-            assistant_blocks.push(json!({
-                "type": "tool_use",
-                "id": tc.id,
-                "name": tc.name,
-                "input": input_val,
-            }));
-        }
-        claude_messages.push(json!({ "role": "assistant", "content": assistant_blocks }));
-    } else {
-        let tc_json: Vec<Value> = tool_calls
-            .iter()
-            .map(|tc| {
-                json!({
-                    "id": tc.id,
-                    "type": "function",
-                    "function": { "name": tc.name, "arguments": tc.arguments }
-                })
-            })
-            .collect();
-        let content_val = if content.is_empty() {
-            Value::Null
-        } else {
-            Value::String(content.to_string())
-        };
-        openai_messages.push(json!({
-            "role": "assistant",
-            "content": content_val,
-            "tool_calls": tc_json,
-        }));
-    }
-}
-
 /// Forwards user-actionable events from sub-runs to the parent sink while suppressing
 /// sub-run streaming deltas/done/error so the parent conversation bubble remains clean.
 pub(crate) struct SubRunForwardingSink {
@@ -497,6 +448,7 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::Error(_)
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::UsageUpdate(_)
+            | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }
@@ -567,13 +519,11 @@ pub(crate) fn apply_sub_run_tool_batch_results(
     run_id: &str,
     conversation_id: &str,
     turn: u32,
-    is_claude: bool,
     untrusted_corpus: &Arc<Mutex<HashMap<String, Vec<String>>>>,
     trace: &crate::run::events::RunTraceRecorder<'_>,
     produced_refs: &mut Vec<String>,
     tool_calls_executed: &mut u32,
-    claude_messages: &mut Vec<Value>,
-    openai_messages: &mut Vec<Value>,
+    input: &mut Vec<Value>,
 ) -> bool {
     let batch_results: Vec<SubRunToolBatchItem> = raw_batch_results
         .into_iter()
@@ -595,7 +545,6 @@ pub(crate) fn apply_sub_run_tool_batch_results(
         })
         .collect();
 
-    let mut claude_tool_results = Vec::new();
     for (tc_id, tc_name, step, res, stored_ref_id) in batch_results {
         *tool_calls_executed = tool_calls_executed.saturating_add(1);
         let ref_tag = match stored_ref_id {
@@ -658,25 +607,10 @@ pub(crate) fn apply_sub_run_tool_batch_results(
                 format!("Tool '{tc_name}' failed: {err}")
             }
         };
-        if is_claude {
-            claude_tool_results.push(json!({
-                "type": "tool_result",
-                "tool_use_id": tc_id,
-                "content": tool_text,
-            }));
-        } else {
-            openai_messages.push(json!({
-                "role": "tool",
-                "tool_call_id": tc_id,
-                "content": tool_text,
-            }));
-        }
-    }
-    if is_claude {
-        claude_messages.push(json!({
-            "role": "user",
-            "content": claude_tool_results,
+        input.push(json!({
+            "type": "function_call_output", "call_id": tc_id, "output": tool_text,
         }));
     }
+
     false
 }

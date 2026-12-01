@@ -8,6 +8,7 @@ import { create } from "zustand";
 import type {
   RunAttemptResetPayload,
   RunDeltaPayload,
+  RunUsagePayload,
   RunDonePayload,
   RunErrorPayload,
   RunPhase,
@@ -63,8 +64,7 @@ interface RunStoreState {
     assistantMessageId: string;
   }) => void;
   onPhaseEvent: (ev: RunPhasePayload) => RunEventApplyResult;
-  onDeltaEvent: (ev: RunDeltaPayload) => RunEventApplyResult;
-  onReasoningEvent: (ev: RunDeltaPayload) => RunEventApplyResult;
+  onStreamEvent: (ev: RunDeltaPayload | RunUsagePayload) => RunEventApplyResult;
   onAttemptResetEvent: (ev: RunAttemptResetPayload) => RunEventApplyResult;
   onDoneEvent: (ev: RunDonePayload) => RunEventApplyResult;
   onErrorEvent: (ev: RunErrorPayload) => RunEventApplyResult;
@@ -172,7 +172,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     return { applied: true, gap: null };
   },
 
-  onDeltaEvent: (ev) => {
+  onStreamEvent: (ev) => {
     const state = get();
     const existing = state.runs[ev.runId];
     const seqCheck = checkSequence(existing, ev.runId, ev.seq);
@@ -217,10 +217,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       },
     }));
     return { applied: true, gap: null };
-  },
-
-  onReasoningEvent: (ev) => {
-    return get().onDeltaEvent(ev);
   },
 
   onAttemptResetEvent: (ev) => {
@@ -429,4 +425,16 @@ export function getActiveRunIdForConversation(
   conversationId: string | null,
 ): string | null {
   return useRunStore.getState().activeRunForConversation(conversationId)?.runId ?? null;
+}
+
+export function selectRunningConversationIds(
+  runs: Record<string, RunRuntimeState>,
+): Set<string> {
+  const active = new Set<string>();
+  for (const run of Object.values(runs)) {
+    if (!run.terminal) {
+      active.add(run.conversationId);
+    }
+  }
+  return active;
 }

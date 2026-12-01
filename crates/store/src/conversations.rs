@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
 use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEffort};
@@ -8,33 +8,33 @@ use crate::sqlite::SqliteStore;
 use crate::workspace::{parse_permission_mode, permission_mode_str};
 use crate::DbResultExt;
 
-pub(crate) fn reasoning_effort_str(effort: ReasoningEffort) -> &'static str {
-    match effort {
-        ReasoningEffort::Default => "default",
-        ReasoningEffort::Low => "low",
-        ReasoningEffort::Medium => "medium",
-        ReasoningEffort::High => "high",
-        ReasoningEffort::Max => "max",
+pub(crate) fn read_reasoning_effort(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<ReasoningEffort> {
+    let raw: String = row.get(index)?;
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(ReasoningEffort::Default);
     }
+    ReasoningEffort::ALL
+        .into_iter()
+        .find(|effort| effort.as_str().eq_ignore_ascii_case(value))
+        .ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                "Unsupported reasoning effort in SQLite (STO-024)".into(),
+            )
+        })
 }
 
-pub(crate) fn parse_reasoning_effort(raw: &str) -> ReasoningEffort {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "default" | "" => ReasoningEffort::Default,
-        "low" => ReasoningEffort::Low,
-        "medium" => ReasoningEffort::Medium,
-        "high" => ReasoningEffort::High,
-        "max" => ReasoningEffort::Max,
-        other => {
-            tracing::warn!(
-                code = "STO-024",
-                value = other,
-                "Unknown reasoning_effort column value; defaulting to default"
-            );
-            ReasoningEffort::Default
-        }
-    }
-}
+const CONVERSATION_COLUMNS: &str = "c.id, c.title, c.active_model, c.preset_id,
+    c.root_message_id, c.rolling_summary, c.browser_profile_id, c.browser_control_state,
+    c.tags_json, c.permission_mode, c.reasoning_effort,
+    CASE WHEN w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NULL THEN w.workspace_root END,
+    c.worktree_path, c.worktree_branch, c.created_at, c.updated_at, c.browser_space_id,
+    c.parent_conversation_id, c.fork_message_id, c.context_end_message_id, c.workspace_owner_id";
 
 impl SqliteStore {
     pub fn create_conversation(
@@ -49,6 +49,14 @@ impl SqliteStore {
             _ => None,
         };
 
+        const MAX_CONVERSATION_TITLE_CHARS: usize = 500;
+        if let Some(ref raw_title) = title {
+            if raw_title.trim().chars().count() > MAX_CONVERSATION_TITLE_CHARS {
+                return Err(AppError::InvalidInput(format!(
+                    "Conversation title cannot exceed {MAX_CONVERSATION_TITLE_CHARS} characters"
+                )));
+            }
+        }
         let resolved_title = title
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
@@ -59,11 +67,10 @@ impl SqliteStore {
                     .unwrap_or_else(|| "New Conversation".to_string())
             });
 
-        let resolved_model = active_model
-            .map(|m| m.trim().to_string())
-            .filter(|m| !m.is_empty())
-            .or_else(|| preset.as_ref().map(|p| p.default_model.clone()))
-            .unwrap_or(config.default_model);
+        if active_model.as_deref().is_some_and(|model|model.trim()!=kernel::DEFAULT_MODEL_ID) {
+            return Err(AppError::InvalidInput("Only gpt-6.1-terra is supported".into()));
+        }
+        let resolved_model=kernel::DEFAULT_MODEL_ID.to_string();
 
         let now = Utc::now().to_rfc3339();
         let default_perm = config.default_permission_mode;
@@ -75,6 +82,10 @@ impl SqliteStore {
             skill_id: preset.map(|p| p.id),
             root_message_id: None,
             rolling_summary: None,
+            parent_conversation_id: None,
+            fork_message_id: None,
+            context_end_message_id: None,
+            workspace_owner_id: None,
             browser_profile_id: None,
             browser_control_state: BrowserControlState::Idle,
             browser_space_id: None,
@@ -88,34 +99,10 @@ impl SqliteStore {
             updated_at: now,
         };
 
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO conversations (
-                id, title, active_model, preset_id, root_message_id,
-                rolling_summary, browser_profile_id, browser_control_state,
-                browser_space_id, tags_json, permission_mode, reasoning_effort, workspace_root,
-                worktree_path, worktree_branch, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-            params![
-                conversation.id,
-                conversation.title,
-                conversation.active_model,
-                conversation.skill_id,
-                conversation.root_message_id,
-                conversation.rolling_summary,
-                conversation.browser_profile_id,
-                "idle",
-                conversation.browser_space_id,
-                "[]",
-                permission_mode_str(conversation.permission_mode),
-                reasoning_effort_str(conversation.reasoning_effort),
-                conversation.workspace_root,
-                conversation.worktree_path,
-                conversation.worktree_branch,
-                conversation.created_at,
-                conversation.updated_at,
-            ],
-        ).db()?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+        insert_conversation(&tx, &conversation)?;
+        tx.commit().db()?;
         Ok(conversation)
     }
 
@@ -127,18 +114,13 @@ impl SqliteStore {
         if let Some(q) = trimmed {
             let pattern = format!("%{}%", q.to_lowercase());
             let mut stmt = conn.prepare(
-                "SELECT DISTINCT c.id, c.title, c.active_model, c.preset_id,
-                        c.root_message_id, c.rolling_summary,
-                        c.browser_profile_id, c.browser_control_state,
-                        c.tags_json, c.permission_mode, c.reasoning_effort,
-                        c.workspace_root, c.worktree_path, c.worktree_branch,
-                        c.created_at, c.updated_at, c.browser_space_id
-                 FROM conversations c
+                &format!("SELECT DISTINCT {CONVERSATION_COLUMNS}
+                 FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id)
                  LEFT JOIN message_nodes m ON m.conversation_id = c.id
                  WHERE LOWER(c.title) LIKE ?1
                     OR LOWER(COALESCE(m.content, '')) LIKE ?1
                     OR LOWER(COALESCE(c.tags_json, '[]')) LIKE ?1
-                 ORDER BY c.updated_at DESC, c.created_at DESC",
+                 ORDER BY c.updated_at DESC, c.created_at DESC"),
             ).db()?;
             let rows = stmt.query_map(params![pattern], row_to_conversation).db()?;
             for row in rows {
@@ -146,14 +128,8 @@ impl SqliteStore {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, title, active_model, preset_id,
-                        root_message_id, rolling_summary,
-                        browser_profile_id, browser_control_state,
-                        tags_json, permission_mode, reasoning_effort,
-                        workspace_root, worktree_path, worktree_branch,
-                        created_at, updated_at, browser_space_id
-                 FROM conversations
-                 ORDER BY updated_at DESC, created_at DESC",
+                &format!("SELECT {CONVERSATION_COLUMNS} FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id)
+                 ORDER BY c.updated_at DESC, c.created_at DESC"),
             ).db()?;
             let rows = stmt.query_map([], row_to_conversation).db()?;
             for row in rows {
@@ -165,19 +141,7 @@ impl SqliteStore {
 
     pub fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation> {
         let conn = self.lock_read_conn()?;
-        conn.query_row(
-            "SELECT id, title, active_model, preset_id,
-                    root_message_id, rolling_summary,
-                    browser_profile_id, browser_control_state,
-                    tags_json, permission_mode, reasoning_effort,
-                    workspace_root, worktree_path, worktree_branch,
-                    created_at, updated_at, browser_space_id
-             FROM conversations WHERE id = ?1",
-            params![conversation_id],
-            row_to_conversation,
-        )
-        .optional().db()?
-        .ok_or_else(|| AppError::NotFound(format!("Conversation not found: {conversation_id}")))
+        read_conversation(&conn, conversation_id)
     }
 
     pub fn update_conversation_meta(
@@ -235,11 +199,17 @@ impl SqliteStore {
         conversation_id: &str,
         title: &str,
     ) -> AppResult<Conversation> {
+        const MAX_CONVERSATION_TITLE_CHARS: usize = 500;
         let clean = title.trim();
         if clean.is_empty() {
             return Err(AppError::InvalidInput(
                 "Conversation title cannot be empty".to_string(),
             ));
+        }
+        if clean.chars().count() > MAX_CONVERSATION_TITLE_CHARS {
+            return Err(AppError::InvalidInput(format!(
+                "Conversation title cannot exceed {MAX_CONVERSATION_TITLE_CHARS} characters"
+            )));
         }
         self.update_conversation_meta(conversation_id, Some(clean), None, None, None)
     }
@@ -250,9 +220,9 @@ impl SqliteStore {
         model: &str,
     ) -> AppResult<Conversation> {
         let clean = model.trim();
-        if clean.is_empty() {
+        if clean != kernel::DEFAULT_MODEL_ID {
             return Err(AppError::InvalidInput(
-                "Model ID cannot be empty".to_string(),
+                "Only gpt-6.1-terra is supported".to_string(),
             ));
         }
         self.update_conversation_meta(conversation_id, None, Some(clean), None, None)
@@ -291,7 +261,7 @@ impl SqliteStore {
         let affected = conn
             .execute(
                 "UPDATE conversations SET reasoning_effort = ?1, updated_at = ?2 WHERE id = ?3",
-                params![reasoning_effort_str(effort), now, conversation_id],
+                params![effort.as_str(), now, conversation_id],
             )
             .db()?;
         drop(conn);
@@ -306,6 +276,7 @@ impl SqliteStore {
     pub fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool> {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
+        crate::workspace::preserve_related_workspace(&tx, conversation_id)?;
         tx.execute(
             "DELETE FROM offloaded_refs WHERE conversation_id = ?1",
             params![conversation_id],
@@ -346,7 +317,6 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let state_raw: String = row.get(7)?;
     let tags_raw: String = row.get(8)?;
     let perm_raw: String = row.get(9)?;
-    let effort_raw: String = row.get(10)?;
     let tags: Vec<String> = match serde_json::from_str(&tags_raw) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -364,13 +334,63 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         browser_profile_id: row.get(6)?,
         browser_control_state: parse_control_state(&state_raw),
         browser_space_id: row.get(16)?,
+        parent_conversation_id: row.get(17)?,
+        fork_message_id: row.get(18)?,
+        context_end_message_id: row.get(19)?,
+        workspace_owner_id: row.get(20)?,
         tags,
         permission_mode: parse_permission_mode(&perm_raw),
-        reasoning_effort: parse_reasoning_effort(&effort_raw),
+        reasoning_effort: read_reasoning_effort(row, 10)?,
         workspace_root: row.get(11)?,
         worktree_path: row.get(12)?,
         worktree_branch: row.get(13)?,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
     })
+}
+
+pub(crate) fn insert_conversation(tx: &Transaction<'_>, conversation: &Conversation) -> AppResult<()> {
+    tx.execute(
+        "INSERT INTO conversations (
+            id, title, active_model, preset_id, root_message_id,
+            rolling_summary, browser_profile_id, browser_control_state,
+            browser_space_id, tags_json, permission_mode, reasoning_effort, workspace_root,
+            worktree_path, worktree_branch, created_at, updated_at,
+            parent_conversation_id, fork_message_id, context_end_message_id, workspace_owner_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+        params![
+            conversation.id,
+            conversation.title,
+            conversation.active_model,
+            conversation.skill_id,
+            conversation.root_message_id,
+            conversation.rolling_summary,
+            conversation.browser_profile_id,
+            "idle",
+            conversation.browser_space_id,
+            "[]",
+            permission_mode_str(conversation.permission_mode),
+            conversation.reasoning_effort.as_str(),
+            conversation.workspace_root,
+            conversation.worktree_path,
+            conversation.worktree_branch,
+            conversation.created_at,
+            conversation.updated_at,
+            conversation.parent_conversation_id,
+            conversation.fork_message_id,
+            conversation.context_end_message_id,
+            conversation.workspace_owner_id,
+        ],
+    ).db()?;
+    Ok(())
+}
+
+pub(crate) fn read_conversation(conn: &Connection, conversation_id: &str) -> AppResult<Conversation> {
+    conn.query_row(
+        &format!("SELECT {CONVERSATION_COLUMNS} FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id) WHERE c.id = ?1"),
+        params![conversation_id],
+        row_to_conversation,
+    )
+    .optional().db()?
+    .ok_or_else(|| AppError::NotFound(format!("Conversation not found: {conversation_id}")))
 }

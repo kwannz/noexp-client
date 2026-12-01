@@ -138,7 +138,7 @@ async fn unlock_http_shell_with_cookie(port: u16, access_code: &str) -> (String,
         if let Some((k, v)) = line.split_once(':') {
             if k.eq_ignore_ascii_case("set-cookie") {
                 if let Some(pair) = v.trim().split(';').next() {
-                    if pair.starts_with("noexp_session=") {
+                    if pair.starts_with(&format!("noexp_session_{port}=")) {
                         cookie = pair.to_string();
                     }
                 }
@@ -680,4 +680,44 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
 
     gateway_handle.abort();
     srv.shutdown().await.expect("shutdown server");
+}
+
+#[tokio::test]
+async fn authenticated_http_folder_picker_and_escape_encoded_five_mib_save() {
+    let profile = tempdir().expect("temporary server profile");
+    let project = profile.path().join("local-project");
+    fs::create_dir(&project).expect("real project folder");
+    let server = server::start_server(ServerConfig {
+        db_path: profile.path().join("workspace.db"),
+        dist_dir: profile.path().to_owned(),
+        port: 0,
+        secret_backend: app::SecretBackendMode::File,
+        ..ServerConfig::default()
+    }).await.expect("start isolated HTTP server");
+    let port = server.port();
+    let (origin, cookie, csrf) = unlock_http_shell_with_cookie(port, server.bootstrap_token()).await;
+    let auth = [("Cookie", cookie.as_str()), ("X-Noexp-Csrf", csrf.as_str()), ("Origin", origin.as_str())];
+    let browse = Command::BrowseLocalDirectories { path: Some(profile.path().to_str().unwrap().to_owned()) };
+    assert_eq!(post_cmd(port, &[("Origin", origin.as_str())], &browse).await.status,401);
+    assert_eq!(post_cmd(port, &[("Cookie",cookie.as_str()),("Origin",origin.as_str())], &browse).await.status,403);
+    let dirs = post_cmd(port, &auth, &browse).await;
+    assert_eq!(dirs.status,200,"{}",dirs.body);
+    let listing: kernel::BrowseLocalDirsResult = serde_json::from_str(&dirs.body).expect("actual directories");
+    assert!(listing.directories.iter().any(|dir| dir.name=="local-project" && !dir.is_git_repo));
+    assert_eq!(post_cmd(port,&auth,&Command::PickNativeFolder).await.status,404);
+    let result = post_cmd(port,&auth,&Command::CreateConversation{title:None,active_model:None,skill_id:None}).await;
+    assert_eq!(result.status,200);
+    let conversation: Conversation = serde_json::from_str(&result.body).expect("created conversation");
+    assert_eq!(post_cmd(port,&auth,&Command::BindWorkspace{conversation_id:conversation.id.clone(),workspace_root:Some(project.to_str().unwrap().to_owned())}).await.status,200);
+    assert_eq!(post_cmd(port,&auth,&Command::SetConversationPermission{conversation_id:conversation.id.clone(),mode:PermissionMode::Collaborate}).await.status,200);
+    let text = "\u{0001}".repeat(5*1024*1024);
+    let written = post_cmd(port,&auth,&Command::WriteWorkspaceFile{conversation_id:conversation.id.clone(),rel_path:"escaped.txt".into(),content:text.clone(),expected_revision:None}).await;
+    assert_eq!(written.status,200,"HTTP rejected maximum valid file");
+    drop(written);
+    assert_eq!(fs::read(project.join("escaped.txt")).expect("persisted bytes"),text.as_bytes());
+    let reopened = post_cmd(port,&auth,&Command::ReadWorkspaceFile{conversation_id:conversation.id,rel_path:"escaped.txt".into()}).await;
+    assert_eq!(reopened.status,200);
+    let read:kernel::WorkspaceFileContent=serde_json::from_str(&reopened.body).expect("HTTP read");
+    assert_eq!(read.revision,Some(kernel::sha256_hex(text.as_bytes())));
+    server.shutdown().await.expect("stop isolated server");
 }

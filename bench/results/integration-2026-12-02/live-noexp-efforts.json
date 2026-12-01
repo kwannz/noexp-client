@@ -1,0 +1,62 @@
+[
+  {
+    "effort": "low",
+    "model": "gpt-6.1-terra",
+    "reply": "EFFORT_LOW_OK",
+    "usage": {
+      "promptTokens": 2395,
+      "completionTokens": 8,
+      "totalTokens": 2403,
+      "costUsd": null
+    },
+    "phase": "completed"
+  },
+  {
+    "effort": "medium",
+    "model": "gpt-6.1-terra",
+    "reply": "EFFORT_MEDIUM_OK",
+    "usage": {
+      "promptTokens": 2431,
+      "completionTokens": 9,
+      "totalTokens": 2440,
+      "costUsd": null
+    },
+    "phase": "completed"
+  },
+  {
+    "effort": "high",
+    "model": "gpt-6.1-terra",
+    "reply": "EFFORT_HIGH_OK",
+    "usage": {
+      "promptTokens": 2467,
+      "completionTokens": 8,
+      "totalTokens": 2475,
+      "costUsd": null
+    },
+    "phase": "completed"
+  },
+  {
+    "effort": "xhigh",
+    "model": "gpt-6.1-terra",
+    "reply": "EFFORT_XHIGH_OK",
+    "usage": {
+      "promptTokens": 2504,
+      "completionTokens": 9,
+      "totalTokens": 2513,
+      "costUsd": null
+    },
+    "phase": "completed"
+  },
+  {
+    "effort": "max",
+    "model": "gpt-6.1-terra",
+    "reply": "EFFORT_MAX_OK",
+    "usage": {
+      "promptTokens": 2539,
+      "completionTokens": 8,
+      "totalTokens": 2547,
+      "costUsd": null
+    },
+    "phase": "completed"
+  }
+]

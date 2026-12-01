@@ -4,4 +4,6 @@ export interface ArtifactPreview {
   language: string;
   code: string;
   messageId?: string;
+  offloadRefId?: string;
+  conversationId?: string;
 }

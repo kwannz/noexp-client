@@ -2,15 +2,30 @@ import { useCallback, useEffect, useState } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
+export type ThemePreset = "warm" | "codex" | "orchid";
+
+export const THEME_PRESETS: readonly ThemePreset[] = [
+  "warm",
+  "codex",
+  "orchid",
+] as const;
 
 const STORAGE_KEY = "noexp-theme";
 const LEGACY_STORAGE_KEY = "prism-theme";
+const PRESET_STORAGE_KEY = "noexp-theme-preset";
 
 function getSystemDark(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return true;
   }
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function normalizeThemePreset(value: unknown): ThemePreset {
+  if (value === "warm" || value === "codex" || value === "orchid") {
+    return value;
+  }
+  return "warm";
 }
 
 export function readStoredPreference(): ThemePreference {
@@ -31,9 +46,24 @@ export function readStoredPreference(): ThemePreference {
   return "system";
 }
 
+function readStoredPreset(): ThemePreset {
+  if (typeof window === "undefined" || typeof localStorage === "undefined") {
+    return "warm";
+  }
+  try {
+    return normalizeThemePreset(localStorage.getItem(PRESET_STORAGE_KEY));
+  } catch (err) {
+    console.warn("[noexp/theme] failed to read theme preset:", err);
+  }
+  return "warm";
+}
+
 export function useTheme() {
   const [preference, setPreferenceState] = useState<ThemePreference>(() =>
     readStoredPreference(),
+  );
+  const [preset, setPresetState] = useState<ThemePreset>(() =>
+    readStoredPreset(),
   );
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemDark());
 
@@ -60,13 +90,16 @@ export function useTheme() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== STORAGE_KEY) return;
-      if (
-        e.newValue === "light" ||
-        e.newValue === "dark" ||
-        e.newValue === "system"
-      ) {
-        setPreferenceState(e.newValue);
+      if (e.key === STORAGE_KEY) {
+        if (
+          e.newValue === "light" ||
+          e.newValue === "dark" ||
+          e.newValue === "system"
+        ) {
+          setPreferenceState(e.newValue);
+        }
+      } else if (e.key === PRESET_STORAGE_KEY) {
+        setPresetState(normalizeThemePreset(e.newValue));
       }
     };
     window.addEventListener("storage", onStorage);
@@ -83,8 +116,9 @@ export function useTheme() {
     root.classList.toggle("dark", isDark);
     root.classList.toggle("light", !isDark);
     root.dataset.theme = resolvedTheme;
+    root.dataset.themePreset = preset;
     root.style.colorScheme = resolvedTheme;
-  }, [resolvedTheme]);
+  }, [resolvedTheme, preset]);
 
   const setTheme = useCallback((next: ThemePreference) => {
     setPreferenceState(next);
@@ -97,6 +131,17 @@ export function useTheme() {
     }
   }, []);
 
+  const setPreset = useCallback((next: ThemePreset) => {
+    const clean = normalizeThemePreset(next);
+    setPresetState(clean);
+    if (typeof localStorage === "undefined") return;
+    try {
+      localStorage.setItem(PRESET_STORAGE_KEY, clean);
+    } catch (err) {
+      console.warn("[noexp/theme] failed to persist theme preset:", err);
+    }
+  }, []);
+
   const toggleQuickTheme = useCallback(() => {
     setTheme(resolvedTheme === "dark" ? "light" : "dark");
   }, [resolvedTheme, setTheme]);
@@ -104,7 +149,9 @@ export function useTheme() {
   return {
     theme: preference,
     resolvedTheme,
+    preset,
     setTheme,
+    setPreset,
     toggleQuickTheme,
   };
 }

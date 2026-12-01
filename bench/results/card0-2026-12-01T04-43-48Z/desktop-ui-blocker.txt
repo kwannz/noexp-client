@@ -1,0 +1,1 @@
+pnpm tauri dev compiled and launched target/debug/desktop. CUA getApp for the executable path and ai.noexp.workspace both returned Invalid app; listApps did not expose the unbundled development process. No desktop UI interaction was performed.

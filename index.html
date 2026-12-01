@@ -3,27 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <title>noexp</title>
     <script>
       (function () {
+        var root = document.documentElement;
         try {
-          var pref = localStorage.getItem("prism-theme") || "system";
+          var pref =
+            localStorage.getItem("noexp-theme") ||
+            localStorage.getItem("prism-theme") ||
+            "system";
+          var rawPreset = localStorage.getItem("noexp-theme-preset");
+          var preset =
+            rawPreset === "codex" || rawPreset === "orchid"
+              ? rawPreset
+              : "warm";
           var dark =
             pref === "dark" ||
             (pref === "system" &&
               window.matchMedia &&
               window.matchMedia("(prefers-color-scheme: dark)").matches);
-          var root = document.documentElement;
           root.classList.toggle("dark", dark);
           root.classList.toggle("light", !dark);
           root.dataset.theme = dark ? "dark" : "light";
+          root.dataset.themePreset = preset;
           root.style.colorScheme = dark ? "dark" : "light";
         } catch (e) {
-          var r = document.documentElement;
-          r.classList.add("dark");
-          r.classList.remove("light");
-          r.dataset.theme = "dark";
-          r.style.colorScheme = "dark";
+          root.classList.add("dark");
+          root.classList.remove("light");
+          root.dataset.theme = "dark";
+          root.dataset.themePreset = "warm";
+          root.style.colorScheme = "dark";
         }
       })();
     </script>

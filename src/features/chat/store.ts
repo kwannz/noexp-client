@@ -1,21 +1,23 @@
-/**
- * Single Source of Truth (M12 #6):
- * Sole owner of transient composer draft helpers (`currentDraft`, `stashedDraft`,
- * `enhancedSnapshot`, `pendingGatewaySend`, and mirrored `gatewayConfigured`).
- */
 import { create } from "zustand";
+import type { SetStateAction } from "react";
 import type {
   Attachment,
+  Conversation,
   ConversationTreeView,
   GlobalConfig,
+  ReasoningEffort,
 } from "@/core/bindings";
 import { isGatewayConfigured } from "@/core/transport";
 
 export { isGatewayConfigured };
 
+export function mainConversations(conversations: Conversation[]) {
+  return conversations.filter((conversation) => !conversation.parentConversationId);
+}
+
 /**
  * Returns true when the currently open conversation is already empty and has
- * the same preset as requested, so pressing New Chat focuses the composer
+ * the same preset and no bound project, so pressing New Chat focuses the composer
  * instead of spawning duplicate empty threads (U-07).
  */
 export function shouldReuseEmptyConversation(
@@ -23,6 +25,7 @@ export function shouldReuseEmptyConversation(
   requestedPresetId: string | null,
 ): boolean {
   if (!treeView) return false;
+  if (treeView.conversation.workspaceRoot || treeView.conversation.worktreePath) return false;
   if (treeView.activePath.length > 0) return false;
   if (Object.keys(treeView.nodes).length > 0) return false;
   return (treeView.conversation.skillId ?? null) === (requestedPresetId ?? null);
@@ -47,61 +50,82 @@ export interface EnhancedPromptSnapshot {
 }
 
 export interface PendingGatewaySend {
+  returnToParent?: boolean;
+  conversationId: string | null;
   content: string;
   attachments: Attachment[];
   isOverride: boolean;
 }
 
-/**
- * Resolves whether saving gateway settings should automatically dispatch a
- * preserved pending send (M4 / Card 1 Item 8b).
- */
-export function resolvePostGatewaySaveSend(
-  savedConfig: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
-  pending: PendingGatewaySend | null,
-): PendingGatewaySend | null {
-  if (!pending || !isGatewayConfigured(savedConfig)) {
-    return null;
-  }
-  return pending;
+export interface ConversationDraft {
+  text: string;
+  attachments: Attachment[];
+  enableBrowser: boolean;
+  reasoningEffort: ReasoningEffort | null;
+  stashedDraft: string | null;
+  enhancedSnapshot: EnhancedPromptSnapshot | null;
+  enhancing: boolean;
+  scrollSignal: number;
+}
+
+const emptyDraft: ConversationDraft = {
+  text: "", attachments: [], enableBrowser: false, reasoningEffort: null,
+  stashedDraft: null, enhancedSnapshot: null, enhancing: false, scrollSignal: 0,
+};
+
+export function selectChatDraft(state: ChatStoreState, id: string | null) {
+  return state.drafts[id ?? ""] ?? emptyDraft;
 }
 
 interface ChatStoreState {
+  trees: Record<string, ConversationTreeView>;
+  retainTrees: (ids: (string | null)[]) => void;
+  updateTree: (update: SetStateAction<ConversationTreeView | null>, conversationId: string) => void;
   gatewayConfigured: boolean;
-  currentDraft: string;
-  stashedDraft: string | null;
-  enhancedSnapshot: EnhancedPromptSnapshot | null;
-  pendingGatewaySend: PendingGatewaySend | null;
+  drafts: Record<string, ConversationDraft>;
+  updateDraft: (id: string | null, patch: Partial<ConversationDraft> | ((current: ConversationDraft) => Partial<ConversationDraft>)) => void;
+  pendingGatewaySends: Record<string, PendingGatewaySend>;
   setGatewayConfigured: (configured: boolean) => void;
-  setCurrentDraft: (draft: string) => void;
-  stashDraft: (draft: string) => void;
-  clearStashedDraft: () => void;
-  setEnhancedSnapshot: (snapshot: EnhancedPromptSnapshot | null) => void;
-  setPendingGatewaySend: (pending: PendingGatewaySend | null) => void;
-  consumePendingGatewaySend: () => PendingGatewaySend | null;
-  clearPendingGatewaySend: () => void;
+  setPendingGatewaySend: (pending: PendingGatewaySend) => void;
+  takeConfiguredGatewaySends: (saved: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey">) => PendingGatewaySend[];
+  clearPendingGatewaySends: () => void;
 }
 
 export const useChatStore = create<ChatStoreState>((set, get) => ({
+  trees: {},
+  retainTrees: (ids) => set((state) => {
+    const expired = Object.keys(state.trees).filter((id) => !ids.includes(id));
+    if (!expired.length) return state;
+    const trees = { ...state.trees };
+    for (const id of expired) delete trees[id];
+    return { trees };
+  }),
+  updateTree: (update, id) => set((state) => {
+    const previous = state.trees[id] ?? null;
+    const tree = typeof update === "function" ? update(previous) : update;
+    if (previous === tree) return state;
+    const trees = { ...state.trees };
+    if (tree) trees[id] = tree;
+    else delete trees[id];
+    return { trees };
+  }),
   gatewayConfigured: false,
-  currentDraft: "",
-  stashedDraft: null,
-  enhancedSnapshot: null,
-  pendingGatewaySend: null,
-
+  drafts: {},
+  updateDraft: (id, patch) => set((state) => {
+    const current = selectChatDraft(state, id);
+    const updates = typeof patch === "function" ? patch(current) : patch;
+    return { drafts: { ...state.drafts, [id ?? ""]: { ...current, ...updates } } };
+  }),
+  pendingGatewaySends: {},
   setGatewayConfigured: (configured) => set({ gatewayConfigured: configured }),
-  setCurrentDraft: (draft) => set({ currentDraft: draft }),
-  stashDraft: (draft) =>
-    set({ stashedDraft: draft.trim().length > 0 ? draft : null }),
-  clearStashedDraft: () => set({ stashedDraft: null }),
-  setEnhancedSnapshot: (snapshot) => set({ enhancedSnapshot: snapshot }),
-  setPendingGatewaySend: (pending) => set({ pendingGatewaySend: pending }),
-  consumePendingGatewaySend: () => {
-    const current = get().pendingGatewaySend;
-    if (current !== null) {
-      set({ pendingGatewaySend: null });
-    }
-    return current;
+  setPendingGatewaySend: (pending) => set((state) => ({
+    pendingGatewaySends: { ...state.pendingGatewaySends, [pending.conversationId ?? ""]: pending },
+  })),
+  takeConfiguredGatewaySends: (saved) => {
+    if (!isGatewayConfigured(saved)) return [];
+    const pending = Object.values(get().pendingGatewaySends);
+    if (pending.length) set({ pendingGatewaySends: {} });
+    return pending;
   },
-  clearPendingGatewaySend: () => set({ pendingGatewaySend: null }),
+  clearPendingGatewaySends: () => set({ pendingGatewaySends: {} }),
 }));

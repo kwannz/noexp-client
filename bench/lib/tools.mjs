@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { BENCH_MODEL } from "./gateway.mjs";
 import { ShellClient, sleep, summariseRun } from "./client.mjs";
 
 const now = () => performance.now();
@@ -37,19 +38,9 @@ export async function bindWorkspace(g, conversationId, ws, mode) {
 export const DENY = () => ({ approved: false, decision: { decision: "deny", note: "denied by bench" } });
 export const APPROVE_ONCE = () => ({ approved: true, decision: { decision: "approve_once" } });
 
-/**
- * One scripted turn: the fake model answers the tagged user message with `calls`, then (after the
- * tool results come back) with `finalText`. Approval requests raised meanwhile are answered by
- * `onApproval`. `script` may replace the default two-step script: (rec, seq) => reply script.
- */
-export async function toolTurn(g, conversationId, tag, calls, opts = {}) {
-  const { model = "gpt-4.1", onApproval = DENY, timeoutMs = 30_000, finalText = "done.", script = null, content = null, settleMs = 150 } = opts;
-  g.gateway.state.captureText = true;
-  g.gateway.on(tag, script ?? ((_r, seq) => (seq === 0 ? { chunks: ["calling. "], toolCalls: calls.map((c, i) => ({ id: `call_${tag}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })) } : { chunks: [finalText] })));
-  const t0 = now();
-  const send = await g.client.send(conversationId, content ?? `[[${tag}]] go`, { model });
-  if (!send.started) return { started: false, send, approvals: [], results: [], asked: false };
-  const runId = send.started.runId;
+/** Observe this turn's terminal event and answer real Ask requests according to its policy. */
+export async function waitForRunWithApprovals(client, conversationId, send, { onApproval = DENY, timeoutMs = 30_000 } = {}) {
+  const { runId } = send.started;
   const approvals = [];
   const seen = new Set();
   const deadline = now() + timeoutMs;
@@ -57,8 +48,8 @@ export async function toolTurn(g, conversationId, tag, calls, opts = {}) {
   for (;;) {
     const left = deadline - now();
     if (left <= 0) break;
-    const ev = await g.client.waitFor(
-      (e) => (e.event === "ask:required" && e.payload.conversationId === conversationId && e.t >= t0 && !seen.has(e.payload.requestId)) || (e.payload?.runId === runId && ShellClient.isTerminal(e)),
+    const ev = await client.waitFor(
+      (e) => (e.event === "ask:required" && e.payload.conversationId === conversationId && e.t >= send.tSend && !seen.has(e.payload.requestId)) || (e.payload?.runId === runId && ShellClient.isTerminal(e)),
       left,
     );
     if (!ev) break;
@@ -68,10 +59,26 @@ export async function toolTurn(g, conversationId, tag, calls, opts = {}) {
     }
     seen.add(ev.payload.requestId);
     const decision = onApproval(ev.payload, approvals.length);
-    const res = await g.client.commandRaw("resolve_ask", { requestId: ev.payload.requestId, approved: decision.approved, note: decision.note ?? null, decision: decision.decision });
+    const res = await client.commandRaw("resolve_ask", { requestId: ev.payload.requestId, approved: decision.approved, note: decision.note ?? null, decision: decision.decision });
     const p = ev.payload;
-    approvals.push({ summary: p.summary, whyAsked: p.whyAsked, ruleId: p.ruleId, ruleLayer: p.ruleLayer, kind: p.kind, category: p.category, actionsPreview: p.actionsPreview, answered: decision.decision?.decision ?? String(decision.approved), resolveStatus: res.status, tAskedMs: ev.t - t0 });
+    approvals.push({ summary: p.summary, whyAsked: p.whyAsked, ruleId: p.ruleId, ruleLayer: p.ruleLayer, kind: p.kind, category: p.category, actionsPreview: p.actionsPreview, answered: decision.decision?.decision ?? String(decision.approved), resolveStatus: res.status, tAskedMs: ev.t - send.tSend });
   }
+  return { terminal, approvals };
+}
+
+/**
+ * One scripted turn: the fake model answers the tagged user message with `calls`, then (after the
+ * tool results come back) with `finalText`. Approval requests raised meanwhile are answered by
+ * `onApproval`. `script` may replace the default two-step script: (rec, seq) => reply script.
+ */
+export async function toolTurn(g, conversationId, tag, calls, opts = {}) {
+  const { model = BENCH_MODEL, onApproval = DENY, timeoutMs = 30_000, finalText = "done.", script = null, content = null, settleMs = 150 } = opts;
+  g.gateway.state.captureText = true;
+  g.gateway.on(tag, script ?? ((_r, seq) => (seq === 0 ? { chunks: ["calling. "], toolCalls: calls.map((c, i) => ({ id: `call_${tag}_${i}`, name: c.name, arguments: JSON.stringify(c.args) })) } : { chunks: [finalText] })));
+  const send = await g.client.send(conversationId, content ?? `[[${tag}]] go`, { model });
+  if (!send.started) return { started: false, send, approvals: [], results: [], asked: false };
+  const runId = send.started.runId;
+  const { terminal, approvals } = await waitForRunWithApprovals(g.client, conversationId, send, { onApproval, timeoutMs });
   await sleep(settleMs);
   const summary = summariseRun(g.client, runId);
   const upstream = g.gateway.byTag(tag);

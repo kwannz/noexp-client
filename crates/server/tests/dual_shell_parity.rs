@@ -19,6 +19,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use app::AppContext;
+#[path = "../../../tests/support/application.rs"]
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use kernel::{
     Command, Conversation, ConversationTreeView, DiagnoseReport, GlobalConfig, GuardRuleException,
     GuardRulesSnapshot, RunEvent, RunPhase, MemoryBackendKind, MemoryEntry, MemorySource,
@@ -26,7 +30,7 @@ use kernel::{
     SendMessageRequest, UserGuardRule, UserRuleAction,
 };
 use serde_json::{json, Value};
-use server::{start_server, ServerConfig, StartedServer};
+use server::{start_server_with_context, StartedServer};
 use tempfile::{tempdir, TempDir};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -167,14 +171,13 @@ enum EventStreamHandle {
 }
 
 impl ShellDriver {
-    async fn open_desktop() -> Self {
+    async fn open_desktop(address: std::net::SocketAddr) -> Self {
         let dir = tempdir().expect("desktop tempdir");
-        let db_path = dir.path().join("desktop-parity.db");
-        let ctx = AppContext::open(&db_path).expect("open desktop AppContext");
+        let ctx = support::open(dir.path(), address);
         Self::Desktop { _dir: dir, ctx }
     }
 
-    async fn open_http() -> Self {
+    async fn open_http(address: std::net::SocketAddr) -> Self {
         let dir = tempdir().expect("http tempdir");
         let dist_dir = dir.path().join("dist");
         fs::create_dir_all(&dist_dir).expect("create dist dir");
@@ -184,12 +187,7 @@ impl ShellDriver {
         )
         .expect("write dist index.html");
 
-        let srv = start_server(ServerConfig {
-            db_path: dir.path().join("http-parity.db"),
-            dist_dir,
-            port: 0,
-            ..ServerConfig::default()
-        })
+        let srv = start_server_with_context(support::open(dir.path(), address), dist_dir, 0, None)
         .await
         .expect("start HTTP shell");
         let port = srv.port();
@@ -384,59 +382,31 @@ impl EventStreamHandle {
     }
 }
 
-async fn spawn_scripted_gateway() -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind fake gateway");
-    let addr = listener.local_addr().expect("gateway addr");
-    let sse_body = concat!(
-        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Parity plan\"}}]}\n\n",
-        "data: {\"choices\":[{\"delta\":{\"content\":\"Dual shell reply OK!\"}}]}\n\n",
-        "data: [DONE]\n\n"
-    );
-    let models_body = r#"{"data":[{"id":"gpt-4.1","object":"model"}]}"#;
+async fn spawn_scripted_gateway() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback peer");
+    let addr = listener.local_addr().expect("gateway address");
     let handle = tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let mut req_buf = vec![0u8; 8192];
-            let Ok(read_n) = sock.read(&mut req_buf).await else {
-                continue;
-            };
-            if read_n == 0 {
-                continue;
-            }
-            let req_text = String::from_utf8_lossy(&req_buf[..read_n]);
-            let resp = if req_text.starts_with("GET /v1/models") {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    models_body.len(),
-                    models_body
-                )
-            } else {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    sse_body.len(),
-                    sse_body
-                )
-            };
-            if sock.write_all(resp.as_bytes()).await.is_err() {
-                continue;
-            }
+        let frames = responses::streamed("parity", "Parity plan", &["Dual shell reply OK!"], None);
+        loop {
+            let request = responses::serve(&listener, "200 OK", "text/event-stream", &frames).await;
+            assert!(request.has_bearer);
+            assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
         }
     });
-    (format!("http://{addr}/v1"), handle)
+    (addr, handle)
 }
 
-async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> ParitySnapshot {
+async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     // 1. Config save + S-04 API key redaction
     let initial_cfg: GlobalConfig = serde_json::from_value(
         shell.invoke(Command::GetConfig).await.expect("get_config"),
     )
     .expect("parse GlobalConfig");
     let mut cfg = initial_cfg;
-    cfg.gateway_base_url = gateway_base_url.to_string();
+    cfg.gateway_transport = kernel::GatewayTransport::Http;
     cfg.api_key = "sk-dual-shell-parity".to_string();
     cfg.global_user_rules = "Be concise.".to_string();
-    cfg.default_model = "gpt-4.1".to_string();
+    cfg.default_model = kernel::DEFAULT_MODEL_ID.to_string();
     cfg.max_self_heal_retries = 1;
 
     let saved_cfg: GlobalConfig = serde_json::from_value(
@@ -452,7 +422,7 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
         shell
             .invoke(Command::CreateConversation {
                 title: Some("Dual-Shell Parity".to_string()),
-                active_model: Some("gpt-4.1".to_string()),
+                active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                 skill_id: None,
             })
             .await
@@ -468,7 +438,7 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
                     conversation_id: conv.id.clone(),
                     parent_id: None,
                     content: "Hello parity".to_string(),
-                    model: Some("gpt-4.1".to_string()),
+                    model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                     skill_id: None,
                     attachments: Vec::new(),
                     enable_thinking: false,
@@ -724,14 +694,14 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
 
 #[tokio::test]
 async fn desktop_and_http_shells_produce_identical_end_to_end_outcomes() {
-    let (gateway_url, gw_task) = spawn_scripted_gateway().await;
+    let (address, gw_task) = spawn_scripted_gateway().await;
 
-    let desktop = ShellDriver::open_desktop().await;
-    let desktop_outcome = run_parity_suite(&desktop, &gateway_url).await;
+    let desktop = ShellDriver::open_desktop(address).await;
+    let desktop_outcome = run_parity_suite(&desktop).await;
     desktop.shutdown().await;
 
-    let http = ShellDriver::open_http().await;
-    let http_outcome = run_parity_suite(&http, &gateway_url).await;
+    let http = ShellDriver::open_http(address).await;
+    let http_outcome = run_parity_suite(&http).await;
     http.shutdown().await;
 
     gw_task.abort();

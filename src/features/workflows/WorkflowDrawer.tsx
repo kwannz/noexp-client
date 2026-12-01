@@ -52,7 +52,6 @@ export interface WorkflowDrawerProps {
   embedded?: boolean;
   conversationId: string | null;
   onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
-  onSelectConversation?: (conversationId: string) => void;
   onWorkflowChanged?: (workflow: WorkflowState) => void;
 }
 
@@ -72,7 +71,6 @@ export function WorkflowDrawer({
   embedded = false,
   conversationId,
   onOpenTrace,
-  onSelectConversation,
   onWorkflowChanged,
 }: WorkflowDrawerProps) {
   const { t: tr } = useI18n();
@@ -279,7 +277,6 @@ export function WorkflowDrawer({
                         void cancelBackgroundJob(task.taskId);
                       }}
                       onOpenTrace={onOpenTrace}
-                      onSelectConversation={onSelectConversation}
                     />
                   ))}
                 </div>
@@ -298,7 +295,6 @@ export function WorkflowDrawer({
                       cancelling={false}
                       onCancel={() => {}}
                       onOpenTrace={onOpenTrace}
-                      onSelectConversation={onSelectConversation}
                     />
                   ))}
                 </div>
@@ -707,14 +703,12 @@ function BackgroundTaskCard({
   cancelling,
   onCancel,
   onOpenTrace,
-  onSelectConversation,
 }: {
   task: BackgroundTaskInfo;
   nowMs: number;
   cancelling: boolean;
   onCancel: () => void;
   onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
-  onSelectConversation?: (conversationId: string) => void;
 }) {
   const { t: tr } = useI18n();
   const Icon = TASK_KIND_ICON[task.kind] ?? Activity;
@@ -777,12 +771,7 @@ function BackgroundTaskCard({
               variant="ghost"
               size="xs"
               data-testid="bg-task-trace-button"
-              onClick={() => {
-                if (task.conversationId) {
-                  onSelectConversation?.(task.conversationId);
-                }
-                onOpenTrace(task.runId ?? null, task.conversationId ?? null);
-              }}
+              onClick={() => onOpenTrace(task.runId ?? null, task.conversationId ?? null)}
             >
               <ExternalLink className="h-3 w-3" />
               <span>{tr("bg.openDiagnostics")}</span>

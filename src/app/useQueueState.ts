@@ -74,11 +74,7 @@ export function useQueueState({
       const trimmed = content.trim();
       if (!trimmed && attachments.length === 0) return false;
       try {
-        await ipc.enqueueMessage({
-          conversationId: activeConvId,
-          content: trimmed,
-          attachments,
-        });
+        await ipc.enqueueMessage({ conversationId: activeConvId, content: trimmed, attachments });
         const snap = await ipc.listQueuedMessages(activeConvId);
         setQueue(snap);
         return true;

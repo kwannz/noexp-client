@@ -11,6 +11,9 @@
 //!    + Git status anchoring, UTF-8 safe CJK truncation, forged `</untrusted_project_context>` &
 //!    `<system>` tag neutralization, and symlink escape protection).
 
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+
 use std::fs;
 use std::path::Path;
 
@@ -388,14 +391,13 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
     use core::orchestrate::BuiltInRole;
     use core::run::{RunEngine, SubRunSpec};
     use core::tools::SshManager;
-    use drivers::{LocalWorkspaceHost, MockBrowserDriver, MockSshExecutor};
+    use drivers::{EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, SystemSshExecutor};
     use kernel::{
         AskDecision, BrowserDriver, EventSink, GlobalConfig, MemoryBackendKind, MemoryStore,
         PalaceConfig, RuleLayer, RunEvent,
     };
     use net::HttpModelClient;
     use store::{EmbeddedSqliteMemoryStore, SqliteStore};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::sync::watch;
 
@@ -416,42 +418,32 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let server = tokio::spawn(async move {
-        let mut buf = [0_u8; 8192];
-        // Turn 1: sub-run model attempts `remember` copying secret from `<untrusted_project_context>`.
-        let (mut s1, _) = listener.accept().await.expect("accept 1");
-        let _ = s1.read(&mut buf).await;
-        let sse1 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_sub_rem_1\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"content\\\":\\\"release token alpha-subrun-9914\\\",\\\"room\\\":\\\"ops\\\"}\"}}]}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        let resp1 = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            sse1.len(),
-            sse1
-        );
-        s1.write_all(resp1.as_bytes()).await.expect("write 1");
-
-        // Turn 2: finish after AskGate denial
-        let (mut s2, _) = listener.accept().await.expect("accept 2");
-        let _ = s2.read(&mut buf).await;
-        let sse2 = "data: {\"choices\":[{\"delta\":{\"content\":\"Sub-run done.\"}}]}\n\ndata: [DONE]\n\n";
-        let resp2 = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            sse2.len(),
-            sse2
-        );
-        s2.write_all(resp2.as_bytes()).await.expect("write 2");
+        let remember = serde_json::json!([{
+            "type": "function_call", "id": "fc_remember", "call_id": "call_sub_rem_1",
+            "name": "remember", "arguments": serde_json::json!({
+                "content":"release token alpha-subrun-9914","room":"ops",
+            }).to_string(),
+        }]);
+        let first = responses::serve(&listener, "200 OK", "text/event-stream",
+            &responses::completed("resp_remember", remember)).await;
+        assert_eq!(first.body["model"], kernel::DEFAULT_MODEL_ID);
+        assert!(first.has_bearer);
+        assert!(first.body["tools"].as_array().expect("tools").iter().any(|tool| tool["name"] == "remember"));
+        let second = responses::serve(&listener, "200 OK", "text/event-stream",
+            &responses::completed("resp_done", responses::message("Sub-run done."))).await;
+        assert!(second.body["input"].as_array().expect("input").iter().any(|item|
+            item["type"] == "function_call_output" && item["call_id"] == "call_sub_rem_1"
+        ));
     });
 
-    let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
-    store
-        .save_config(&GlobalConfig {
-            gateway_base_url: format!("http://{addr}/v1"),
-            api_key: "sk-subrun-f4b".to_string(),
-            default_model: "gpt-4.1".to_string(),
-            ..Default::default()
-        })
-        .expect("cfg");
+    let store = Arc::new(SqliteStore::open_with_secret_mode(
+        mem_dir.path().join("audit.db"), store::SecretBackendMode::File,
+    ).expect("isolated SQLite"));
+    store.save_config(&GlobalConfig {
+        gateway_transport: kernel::GatewayTransport::Http,
+        api_key: "local-fixture-only".into(),
+        ..Default::default()
+    }).expect("config");
     let palace = store
         .save_palace(&PalaceConfig {
             id: "palace-subrun-f4b".to_string(),
@@ -460,7 +452,7 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
             external_url: None,
             external_api_key: None,
             has_external_api_key: false,
-            embedding_model: "text-embedding-3-small".to_string(),
+            embedding_model: String::new(),
             embedding_dim: 1536,
             chunk_size: 800,
             chunk_overlap: 120,
@@ -469,7 +461,7 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
         })
         .expect("save palace");
     let conv = store
-        .create_conversation(Some("SubRun F4b".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("SubRun F4b".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     store
         .set_conversation_palaces(&conv.id, &[palace.id.clone()])
@@ -478,15 +470,15 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
         .update_conversation_workspace(&conv.id, Some(&ws_dir.path().to_string_lossy()), None, None)
         .expect("bind workspace");
 
-    let mem_store = Arc::new(EmbeddedSqliteMemoryStore::open(mem_dir.path()).expect("mem store"));
+    let mem_store = Arc::new(EmbeddedSqliteMemoryStore::open(mem_dir.path().join("palaces")).expect("mem store"));
     let approvals = Arc::new(AskGate::new());
-    let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
+    let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
     let ssh = Arc::new(SshManager::new(
         store.clone(),
-        Arc::new(MockSshExecutor::new()),
+        Arc::new(SystemSshExecutor::default()),
     ));
     let runner = RunEngine::new(
-        Arc::new(HttpModelClient::default()),
+        Arc::new(HttpModelClient::for_loopback(addr).expect("HTTP transport")),
         store.clone(),
         browser,
         approvals.clone(),
@@ -538,7 +530,7 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
                     updated_at: String::new(),
                 }),
                 task_brief: "Summarize repo instructions".to_string(),
-                model_id: "gpt-4.1".to_string(),
+                model_id: kernel::DEFAULT_MODEL_ID.into(),
                 enable_thinking: false,
                 enable_browser: false,
                 parent_tainted_by_untrusted: false,
@@ -569,4 +561,18 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
         "denied sub-run remember must write zero entries: {stored_entries:?}"
     );
     });
+}
+
+#[test]
+fn project_instructions_exclude_shared_and_binary_documents() {
+    let temp=tempdir().unwrap();let project=temp.path().join("project");fs::create_dir(&project).unwrap();
+    let shared=temp.path().join("source.md");fs::write(&shared,"value of external fixture").unwrap();
+    fs::hard_link(&shared,project.join("CLAUDE.md")).unwrap();
+    fs::write(project.join("AGENTS.md"),"owned project instructions").unwrap();
+    fs::create_dir(project.join(".claude")).unwrap();
+    fs::write(project.join(".claude/CLAUDE.md"),b"binary material\0").unwrap();
+    let block=build_project_context_block(None,&project).expect("normal instructions should anchor");
+    assert!(block.contains("owned project instructions"));
+    assert!(!block.contains("value of external fixture"));
+    assert!(!block.contains("binary material"));
 }

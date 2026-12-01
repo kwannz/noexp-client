@@ -6,23 +6,20 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 use kernel::AppError;
-use net::sync_gateway_models;
 use kernel::{EventSink, RunEvent};
-use net::resolve_models_url;
-use super::{read_http_request, setup_runner_with_gateway};
+use super::{accept_generation, setup_runner_with_gateway};
 use kernel::{
-    GlobalConfig, RunPhase, MessageRole, RetryMessageRequest, SendMessageRequest, Store,
+    RunPhase, MessageRole, RetryMessageRequest, SendMessageRequest, Store,
 };
 
 #[tokio::test]
-async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
+async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
 
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let req = read_http_request(&mut socket).await;
-        assert!(req.contains("POST /v1/chat/completions"));
+        let (mut socket, req) = accept_generation(&listener).await;
+        assert!(req.contains("POST /v1/responses"));
         assert!(req
             .to_ascii_lowercase()
             .contains("authorization: bearer sk-test-gateway-key"));
@@ -31,13 +28,11 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
         socket.write_all(headers.as_bytes()).await.expect("write headers");
 
         let frames = [
-            "data: {\"choices\":[{\"delta\":{\"content\":\"<thi\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"nk>Checking facts\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"</thi\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"nk>Hello \"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Prism!\"}}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":500,\"total_tokens\":1500}}\n\n",
-            "data: [DONE]\n\n",
-        ];
+            r#"{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"Checking facts"}"#,
+            r#"{"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Hello "}"#,
+            r#"{"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Prism!"}"#,
+            r#"{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[],"usage":{"input_tokens":1000,"output_tokens":500,"total_tokens":1500}}}"#,
+        ].map(|event| format!("data: {event}\n\n"));
         for frame in frames {
             let chunk = format!("{:x}\r\n{}\r\n", frame.len(), frame);
             socket.write_all(chunk.as_bytes()).await.expect("write chunk");
@@ -46,13 +41,13 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
         socket.write_all(b"0\r\n\r\n").await.expect("write end");
     });
 
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 2, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(addr, 2, 10.0);
     // Create conversation with UI's default "New Chat" title to verify auto-title fix.
     let conv = store
         .create_conversation(
             Some("New Chat".to_string()),
-            Some("gpt-4.1".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             Some("code-review".to_string()),
         )
         .expect("create conv");
@@ -67,7 +62,7 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
         conversation_id: conv.id.clone(),
         parent_id: None,
         content: "Say hello to Prism workspace".to_string(),
-        model: Some("gpt-4.1".to_string()),
+        model: Some(kernel::DEFAULT_MODEL_ID.into()),
         skill_id: None,
         attachments: vec![],
         enable_thinking: true,
@@ -87,11 +82,11 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
     assert!(outcome.reasoning_duration_ms.is_some());
 
     let usage = outcome.usage.expect("usage recorded");
-    assert_eq!(usage.prompt_tokens, 1000);
-    assert_eq!(usage.completion_tokens, 500);
-    assert_eq!(usage.total_tokens, 1500);
-    assert!((usage.cost_usd - 0.006).abs() < 1e-6);
-    assert!((outcome.balance_usd - 9.994).abs() < 1e-6);
+    assert_eq!(usage.prompt_tokens, Some(1000));
+    assert_eq!(usage.completion_tokens, Some(500));
+    assert_eq!(usage.total_tokens, Some(1500));
+    assert!(usage.cost_usd.is_none());
+    assert_eq!(outcome.balance_usd, 10.0);
 
     let persisted = store
         .get_message_node(&started.assistant_message_id)
@@ -111,93 +106,16 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
 }
 
 #[tokio::test]
-async fn claude_sse_thinking_delta_and_text_delta() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let req = read_http_request(&mut socket).await;
-        assert!(req.contains("POST /v1/messages"));
-        assert!(req
-            .to_ascii_lowercase()
-            .contains("x-api-key: sk-test-gateway-key"));
-        assert!(req
-            .to_ascii_lowercase()
-            .contains("anthropic-version: 2023-06-01"));
-
-        let sse = concat!(
-            "event: message_start\n",
-            "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":500,\"output_tokens\":0}}}\n\n",
-            "event: content_block_delta\n",
-            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Analyzing borrow lifetimes...\"}}\n\n",
-            "event: content_block_delta\n",
-            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Lifetimes ensure references stay valid.\"}}\n\n",
-            "event: message_delta\n",
-            "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":200}}\n\n",
-            "event: message_stop\n",
-            "data: {\"type\":\"message_stop\"}\n\n"
-        );
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            sse.len(),
-            sse
-        );
-        socket.write_all(resp.as_bytes()).await.expect("write");
-    });
-
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1/messages"), 2, 15.0);
-    let conv = store
-        .create_conversation(
-            Some("Claude Test".to_string()),
-            Some("claude-sonnet-4".to_string()),
-            None,
-        )
-        .expect("create conv");
-
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
-    let req = SendMessageRequest {
-        conversation_id: conv.id,
-        parent_id: None,
-        content: "Explain Rust lifetimes".to_string(),
-        model: Some("claude-sonnet-4".to_string()),
-        skill_id: None,
-        attachments: vec![],
-        enable_thinking: true,
-        enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-    };
-    let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
-    let outcome = runner.execute_run(prepared, sink).await.expect("execute");
-
-    assert_eq!(
-        outcome.reasoning.as_deref(),
-        Some("Analyzing borrow lifetimes...")
-    );
-    assert!(outcome.reasoning_duration_ms.is_some());
-    assert_eq!(outcome.content, "Lifetimes ensure references stay valid.");
-    let usage = outcome.usage.expect("usage");
-    assert_eq!(usage.prompt_tokens, 500);
-    assert_eq!(usage.completion_tokens, 200);
-    assert!((usage.cost_usd - 0.0045).abs() < 1e-6);
-    assert!((outcome.balance_usd - 14.9955).abs() < 1e-6);
-
-    server.await.expect("server join");
-}
-
-#[tokio::test]
 async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
 
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let _ = read_http_request(&mut socket).await;
+        let (mut socket, _) = accept_generation(&listener).await;
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
         socket.write_all(headers.as_bytes()).await.expect("headers");
 
-        let frame1 = "data: {\"choices\":[{\"delta\":{\"content\":\"Partial answer \"}}]}\n\n";
+        let frame1 = "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"Partial answer \"}\n\n";
         let chunk1 = format!("{:x}\r\n{}\r\n", frame1.len(), frame1);
         socket.write_all(chunk1.as_bytes()).await.expect("chunk1");
         socket.flush().await.expect("flush");
@@ -205,12 +123,12 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         tokio::time::sleep(Duration::from_secs(5)).await;
     });
 
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 2, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(addr, 2, 10.0);
     let conv = store
         .create_conversation(
             Some("Cancel Test".to_string()),
-            Some("gpt-4.1".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             None,
         )
         .expect("conv");
@@ -229,7 +147,7 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         conversation_id: conv.id,
         parent_id: None,
         content: "Stream slowly".to_string(),
-        model: Some("gpt-4.1".to_string()),
+        model: Some(kernel::DEFAULT_MODEL_ID.into()),
         skill_id: None,
         attachments: vec![],
         enable_thinking: false,
@@ -247,10 +165,8 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
     assert_eq!(persisted.content, "Partial answer ");
 
     let captured = events.lock().expect("lock").clone();
-    assert!(captured.iter().any(|e| matches!(
-        e,
-        RunEvent::Phase(p) if p.phase == RunPhase::Cancelled
-    )));
+    assert!(matches!(captured.last(), Some(RunEvent::Phase(p)) if p.phase == RunPhase::Cancelled));
+    assert!(!captured.iter().any(|event| matches!(event, RunEvent::Error(_))));
 
     server.abort();
 }
@@ -266,8 +182,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
 
     let server = tokio::spawn(async move {
         for _ in 0..2 {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let _ = read_http_request(&mut socket).await;
+            let (mut socket, _) = accept_generation(&listener).await;
             let n = server_attempts.fetch_add(1, Ordering::SeqCst);
             if n == 0 {
                 let body = "upstream overloaded";
@@ -279,8 +194,8 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
                 socket.write_all(resp.as_bytes()).await.expect("write 503");
             } else {
                 let sse = concat!(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Recovered response\"}}]}\n\n",
-                    "data: [DONE]\n\n"
+                    "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"Recovered response\"}\n\n",
+                    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"output\":[]}}\n\n"
                 );
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -292,12 +207,12 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         }
     });
 
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 2, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(addr, 2, 10.0);
     let conv = store
         .create_conversation(
             Some("Retry Test".to_string()),
-            Some("gpt-4.1".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             None,
         )
         .expect("conv");
@@ -312,7 +227,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         conversation_id: conv.id,
         parent_id: None,
         content: "Test transient retry".to_string(),
-        model: Some("gpt-4.1".to_string()),
+        model: Some(kernel::DEFAULT_MODEL_ID.into()),
         skill_id: None,
         attachments: vec![],
         enable_thinking: false,
@@ -337,8 +252,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
     let addr2 = listener2.local_addr().expect("addr2");
     let server2 = tokio::spawn(async move {
         for _ in 0..2 {
-            let (mut socket, _) = listener2.accept().await.expect("accept2");
-            let _ = read_http_request(&mut socket).await;
+            let (mut socket, _) = accept_generation(&listener2).await;
             let body = "still failing";
             let resp = format!(
                 "HTTP/1.1 502 Bad Gateway\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -349,12 +263,12 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         }
     });
 
-    let (store2, runner2) =
-        setup_runner_with_gateway(format!("http://{addr2}/v1"), 1, 10.0);
+    let (_temp, store2, runner2) =
+        setup_runner_with_gateway(addr2, 1, 10.0);
     let conv2 = store2
         .create_conversation(
             Some("Exhausted Retry".to_string()),
-            Some("gpt-4.1".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             None,
         )
         .expect("conv2");
@@ -369,7 +283,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         conversation_id: conv2.id,
         parent_id: None,
         content: "Fail permanently".to_string(),
-        model: Some("gpt-4.1".to_string()),
+        model: Some(kernel::DEFAULT_MODEL_ID.into()),
         skill_id: None,
         attachments: vec![],
         enable_thinking: false,
@@ -397,17 +311,20 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
 
 
 #[tokio::test]
-async fn retry_message_with_model_creates_sibling_branch_and_streams() {
+async fn retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
 
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let _ = read_http_request(&mut socket).await;
+        let (mut socket, request) = accept_generation(&listener).await;
+        let (_, body) = request.split_once("\r\n\r\n").expect("HTTP request body");
+        let wire: serde_json::Value = serde_json::from_str(body).expect("Responses request");
+        assert_eq!(wire["model"], kernel::DEFAULT_MODEL_ID);
+        assert_eq!(wire["reasoning"]["effort"], "xhigh");
         let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"DeepSeek reasoning\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"DeepSeek sibling answer\"}}]}\n\n",
-            "data: [DONE]\n\n"
+            "data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Second approach\"}\n\n",
+            "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"Revised answer\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"output\":[]}}\n\n"
         );
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -417,12 +334,12 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 1, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(addr, 1, 10.0);
     let conv = store
         .create_conversation(
             Some("Sibling Test".to_string()),
-            Some("gpt-4.1".to_string()),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
             None,
         )
         .expect("conv");
@@ -432,7 +349,7 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
             None,
             MessageRole::User,
             None,
-            "Compare models".to_string(),
+            "Explain the result".to_string(),
             None,
             vec![],
             None,
@@ -443,8 +360,8 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
             &conv.id,
             Some(u1.id.clone()),
             MessageRole::Assistant,
-            Some("gpt-4.1".to_string()),
-            "GPT answer".to_string(),
+            Some(kernel::DEFAULT_MODEL_ID.into()),
+            "Original answer".to_string(),
             None,
             vec![],
             None,
@@ -454,10 +371,10 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
     let retry_req = RetryMessageRequest {
         conversation_id: conv.id.clone(),
         target_assistant_id: a1.id.clone(),
-        model: "deepseek-r1".to_string(),
+        model: kernel::DEFAULT_MODEL_ID.into(),
         enable_thinking: true,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: Some(kernel::ReasoningEffort::XHigh),
     };
     let (started, prepared) = runner.prepare_retry_message(&retry_req).expect("prepare retry");
     assert!(started.user_message_id.is_none());
@@ -465,8 +382,8 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let outcome = runner.execute_run(prepared, sink).await.expect("execute retry");
-    assert_eq!(outcome.reasoning.as_deref(), Some("DeepSeek reasoning"));
-    assert_eq!(outcome.content, "DeepSeek sibling answer");
+    assert_eq!(outcome.reasoning.as_deref(), Some("Second approach"));
+    assert_eq!(outcome.content, "Revised answer");
 
     let view = store.get_tree_view(&conv.id).expect("tree view");
     let parent = view.nodes.get(&u1.id).expect("parent");
@@ -481,72 +398,12 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
 
 
 #[tokio::test]
-async fn openai_stream_options_400_falls_back_cleanly() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-
-    let server = tokio::spawn(async move {
-        // Request 1 includes stream_options -> reject with HTTP 400
-        let (mut s1, _) = listener.accept().await.expect("accept 1");
-        let req1 = read_http_request(&mut s1).await;
-        assert!(req1.contains("\"stream_options\""));
-        let err_body = r#"{"error":{"message":"Unknown field: stream_options"}}"#;
-        let resp1 = format!(
-            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            err_body.len(),
-            err_body
-        );
-        s1.write_all(resp1.as_bytes()).await.expect("write 400");
-
-        // Request 2 omits stream_options -> succeed
-        let (mut s2, _) = listener.accept().await.expect("accept 2");
-        let req2 = read_http_request(&mut s2).await;
-        assert!(!req2.contains("\"stream_options\""));
-        let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Fallback succeeded.\"}}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-        let resp2 = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            sse.len(),
-            sse
-        );
-        s2.write_all(resp2.as_bytes()).await.expect("write 200");
-    });
-
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 0, 10.0);
-    let conv = store
-        .create_conversation(Some("Stream Options".to_string()), Some("gpt-4.1".to_string()), None)
-        .expect("conv");
-
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
-    let req = SendMessageRequest {
-        conversation_id: conv.id,
-        parent_id: None,
-        content: "Test stream_options fallback".to_string(),
-        model: Some("gpt-4.1".to_string()),
-        skill_id: None,
-        attachments: vec![],
-        enable_thinking: false,
-        enable_browser: false,
-        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-    };
-    let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
-    let outcome = runner.execute_run(prepared, sink).await.expect("fallback ok");
-    assert_eq!(outcome.content, "Fallback succeeded.");
-
-    server.await.expect("server join");
-}
-
-#[tokio::test]
 async fn openai_http_200_raw_json_error_returns_gateway_error() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
 
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let _ = read_http_request(&mut socket).await;
+        let (mut socket, _) = accept_generation(&listener).await;
         let body = r#"{"error":{"message":"Quota exceeded for token"}}"#;
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -556,10 +413,10 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let (store, runner) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 1, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(addr, 1, 10.0);
     let conv = store
-        .create_conversation(Some("Raw JSON Error".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("Raw JSON Error".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -567,7 +424,7 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         conversation_id: conv.id,
         parent_id: None,
         content: "Trigger proxy 200 error".to_string(),
-        model: Some("gpt-4.1".to_string()),
+        model: Some(kernel::DEFAULT_MODEL_ID.into()),
         skill_id: None,
         attachments: vec![],
         enable_thinking: false,
@@ -584,63 +441,88 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
     server.await.expect("server join");
 }
 
+
 #[tokio::test]
-async fn sync_gateway_models_discovers_dynamic_gpt6_and_merges_known_specs() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let req = read_http_request(&mut socket).await;
-        assert!(req.contains("GET /v1/models"));
-        assert!(!req.contains("/v1/v1/models"));
-        assert!(req
-            .to_ascii_lowercase()
-            .contains("authorization: bearer sk-noexp-test"));
-
-        let body = r#"{"object":"list","data":[{"id":"gpt-6-luna"},{"id":"gpt-6.1-terra"},{"id":"claude-sonnet-4"},{"id":"gpt-6-luna"}]}"#;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        socket.write_all(resp.as_bytes()).await.expect("write");
-    });
-
-    let http_client = net::HttpModelClient::default();
-    let client = http_client.client();
-    let config = GlobalConfig {
-        gateway_base_url: format!("http://{addr}/v1/"),
-        api_key: "sk-noexp-test".to_string(),
-        ..Default::default()
-    };
-
-    let models = sync_gateway_models(&client, &config)
+async fn a_fork_after_output_persistence_keeps_the_settled_message_before_its_terminal_event() {
+    use crate::run::events::{emit_phase, TerminalTrackingSink};
+    use kernel::{RunDeltaPayload, TokenUsage};
+    let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
-        .expect("sync models");
-    assert_eq!(models.len(), 3);
-    assert_eq!(models[0].id, "gpt-6-luna");
-    assert!(models[0].tags.iter().any(|t| t == "Fast"));
-    assert!((models[0].input_price_per_1k - 0.00006).abs() < 1e-9);
-    assert_eq!(models[1].id, "gpt-6.1-terra");
-    assert!((models[1].input_price_per_1k - 0.0006).abs() < 1e-9);
-    assert_eq!(models[2].id, "claude-sonnet-4");
-    assert_eq!(models[2].name, "Claude Sonnet 4");
-
-    // Verify resolve_models_url normalization across URL formats
-    assert_eq!(
-        resolve_models_url("https://ai.noexp.net"),
-        "https://ai.noexp.net/v1/models"
-    );
-    assert_eq!(
-        resolve_models_url("https://ai.noexp.net/v1/"),
-        "https://ai.noexp.net/v1/models"
-    );
-    assert_eq!(
-        resolve_models_url("https://ai.noexp.net/v1/chat/completions"),
-        "https://ai.noexp.net/v1/models"
-    );
-
-    server.await.expect("server join");
+        .expect("isolated gateway");
+    let (_temp, store, engine) =
+        setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let measured = TokenUsage {
+        prompt_tokens: Some(9),
+        completion_tokens: Some(3),
+        total_tokens: Some(12),
+        cost_usd: None,
+    };
+    for usage in [None, Some(&measured)] {
+        let conv = store
+            .create_conversation(Some("Completed snapshot".into()), None, None)
+            .expect("parent");
+        let req = SendMessageRequest {
+            conversation_id: conv.id.clone(),
+            parent_id: None,
+            content: "Prepare a plan".into(),
+            model: None,
+            skill_id: None,
+            attachments: vec![],
+            enable_thinking: false,
+            enable_browser: false,
+            reasoning_effort: None,
+            direct_delegations: vec![],
+            preload_skills: vec![],
+        };
+        let (_, prepared) = engine
+            .prepare_send_message(&req)
+            .expect("prepare real assistant node");
+        let tracked = Arc::new(TerminalTrackingSink::with_persistence(
+            Arc::new(|_: RunEvent| {}),
+            &prepared,
+            store.clone(),
+        ));
+        let _registered =
+            engine
+                .injections
+                .register_active_run(&conv.id, &prepared.run_id, tracked.clone());
+        emit_phase(tracked.as_ref(), &prepared, RunPhase::CompilingPrompt, None);
+        emit_phase(tracked.as_ref(), &prepared, RunPhase::Streaming, None);
+        tracked.emit(RunEvent::Delta(RunDeltaPayload {
+            run_id: prepared.run_id.clone(),
+            conversation_id: conv.id.clone(),
+            message_id: prepared.assistant_message_id.clone(),
+            delta: "Streamed prefix".into(),
+            seq: None,
+        }));
+        // Finalization can append a submitted plan or handoff instructions after the last delta.
+        engine
+            .persist_settled_output(
+                &prepared,
+                "Streamed prefix\nApproved plan",
+                Some("Reasoning"),
+                usage,
+                Some(21),
+                tracked.as_ref(),
+            )
+            .expect("real finalization write");
+        let original = store
+            .get_message_node(&prepared.assistant_message_id)
+            .expect("persisted parent");
+        let child = engine
+            .fork_conversation(&conv.id, Some(&prepared.assistant_message_id))
+            .expect("fork before phase transition");
+        let copy = store
+            .get_message_node(
+                child
+                    .context_end_message_id
+                    .as_ref()
+                    .expect("fork endpoint"),
+            )
+            .expect("forked node");
+        assert_eq!(copy.content, original.content);
+        assert_eq!(copy.reasoning, original.reasoning);
+        assert_eq!(copy.reasoning_duration_ms, Some(21));
+        assert_eq!(copy.token_usage.as_ref(), usage);
+    }
 }
-

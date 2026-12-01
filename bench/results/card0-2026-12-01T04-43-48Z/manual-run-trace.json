@@ -1,0 +1,162 @@
+[
+  {
+    "run_id": "dc347517-cddc-4954-a6b7-f9b47a08fee7",
+    "seq": 1,
+    "ts": "2026-12-01T04:46:51.216644+00:00",
+    "phase": "compiling_prompt",
+    "event": "run_start",
+    "error_code": null
+  },
+  {
+    "run_id": "dc347517-cddc-4954-a6b7-f9b47a08fee7",
+    "seq": 2,
+    "ts": "2026-12-01T04:46:51.228585+00:00",
+    "phase": "streaming",
+    "event": "attempt_start",
+    "error_code": null
+  },
+  {
+    "run_id": "dc347517-cddc-4954-a6b7-f9b47a08fee7",
+    "seq": 3,
+    "ts": "2026-12-01T04:46:52.805204+00:00",
+    "phase": "streaming",
+    "event": "attempt_done",
+    "error_code": null
+  },
+  {
+    "run_id": "dc347517-cddc-4954-a6b7-f9b47a08fee7",
+    "seq": 4,
+    "ts": "2026-12-01T04:46:52.811473+00:00",
+    "phase": "completed",
+    "event": "run_completed",
+    "error_code": null
+  },
+  {
+    "run_id": "c981ab38-eb43-41d3-913e-b2b57a93c45e",
+    "seq": 1,
+    "ts": "2026-12-01T04:47:01.969959+00:00",
+    "phase": "compiling_prompt",
+    "event": "run_start",
+    "error_code": null
+  },
+  {
+    "run_id": "c981ab38-eb43-41d3-913e-b2b57a93c45e",
+    "seq": 2,
+    "ts": "2026-12-01T04:47:01.975762+00:00",
+    "phase": "streaming",
+    "event": "attempt_start",
+    "error_code": null
+  },
+  {
+    "run_id": "c981ab38-eb43-41d3-913e-b2b57a93c45e",
+    "seq": 3,
+    "ts": "2026-12-01T04:47:06.310400+00:00",
+    "phase": "streaming",
+    "event": "attempt_done",
+    "error_code": null
+  },
+  {
+    "run_id": "c981ab38-eb43-41d3-913e-b2b57a93c45e",
+    "seq": 4,
+    "ts": "2026-12-01T04:47:06.313556+00:00",
+    "phase": "cancelled",
+    "event": "run_cancelled",
+    "error_code": null
+  },
+  {
+    "run_id": "5f10aca2-7841-471e-b0ef-e9885239539b",
+    "seq": 1,
+    "ts": "2026-12-01T04:47:27.601394+00:00",
+    "phase": "compiling_prompt",
+    "event": "run_start",
+    "error_code": null
+  },
+  {
+    "run_id": "5f10aca2-7841-471e-b0ef-e9885239539b",
+    "seq": 2,
+    "ts": "2026-12-01T04:47:27.608505+00:00",
+    "phase": "streaming",
+    "event": "attempt_start",
+    "error_code": null
+  },
+  {
+    "run_id": "5f10aca2-7841-471e-b0ef-e9885239539b",
+    "seq": 3,
+    "ts": "2026-12-01T04:47:27.938927+00:00",
+    "phase": "failed",
+    "event": "attempt_failed",
+    "error_code": "NET-001"
+  },
+  {
+    "run_id": "e1c4170d-6aca-4da0-a0a9-f0390855b596",
+    "seq": 1,
+    "ts": "2026-12-01T04:47:47.043363+00:00",
+    "phase": "compiling_prompt",
+    "event": "run_start",
+    "error_code": null
+  },
+  {
+    "run_id": "e1c4170d-6aca-4da0-a0a9-f0390855b596",
+    "seq": 2,
+    "ts": "2026-12-01T04:47:47.050354+00:00",
+    "phase": "streaming",
+    "event": "attempt_start",
+    "error_code": null
+  },
+  {
+    "run_id": "e1c4170d-6aca-4da0-a0a9-f0390855b596",
+    "seq": 3,
+    "ts": "2026-12-01T04:47:48.653374+00:00",
+    "phase": "streaming",
+    "event": "attempt_done",
+    "error_code": null
+  },
+  {
+    "run_id": "e1c4170d-6aca-4da0-a0a9-f0390855b596",
+    "seq": 4,
+    "ts": "2026-12-01T04:47:48.740231+00:00",
+    "phase": "completed",
+    "event": "run_completed",
+    "error_code": null
+  },
+  {
+    "run_id": "term-e6450fe5-04b3-47ff-8034-363a83b0fc22",
+    "seq": 1,
+    "ts": "2026-12-01T04:48:55.191323+00:00",
+    "phase": "executing_tool",
+    "event": "terminal_exec",
+    "error_code": null
+  },
+  {
+    "run_id": "424d8169-6a63-4c16-9509-69062472b770",
+    "seq": 1,
+    "ts": "2026-12-01T04:49:27.572312+00:00",
+    "phase": "compiling_prompt",
+    "event": "run_start",
+    "error_code": null
+  },
+  {
+    "run_id": "424d8169-6a63-4c16-9509-69062472b770",
+    "seq": 2,
+    "ts": "2026-12-01T04:49:27.579431+00:00",
+    "phase": "streaming",
+    "event": "attempt_start",
+    "error_code": null
+  },
+  {
+    "run_id": "424d8169-6a63-4c16-9509-69062472b770",
+    "seq": 3,
+    "ts": "2026-12-01T04:49:28.880243+00:00",
+    "phase": "streaming",
+    "event": "attempt_done",
+    "error_code": null
+  },
+  {
+    "run_id": "424d8169-6a63-4c16-9509-69062472b770",
+    "seq": 4,
+    "ts": "2026-12-01T04:49:28.883473+00:00",
+    "phase": "completed",
+    "event": "run_completed",
+    "error_code": null
+  }
+]

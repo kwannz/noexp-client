@@ -1,0 +1,1284 @@
+{
+  "meta": {
+    "startedAt": "2026-12-01T20:30:24.253Z",
+    "durationS": 2,
+    "commit": "2aaf3b4",
+    "dirtyPaths": [
+      "M .github/workflows/ci.yml",
+      " M .github/workflows/release.yml",
+      " M Cargo.lock",
+      "UU README.md",
+      " M bench/lib/client.mjs",
+      " M bench/lib/gateway.mjs",
+      " M bench/lib/group.mjs",
+      " M bench/lib/scorecard.mjs",
+      " M bench/lib/server.mjs",
+      " M bench/lib/tools.mjs",
+      "A  bench/results/2026-12-01T04-50-57-card0-benchmark-core.json",
+      "A  bench/results/2026-12-01T05-38-06-p0-c2.json",
+      "A  bench/results/2026-12-01T05-49-20-p0-main.json",
+      "A  bench/results/2026-12-01T06-27-43.json",
+      "A  bench/results/2026-12-01T07-19-17.json",
+      "A  bench/results/2026-12-01T10-27-18-ui-redesign.json",
+      "A  bench/results/2026-12-01T11-02-49-ui-audit-fixes.json",
+      "A  bench/results/2026-12-01T13-01-01.json",
+      "A  bench/results/2026-12-01T13-54-19.json",
+      "A  bench/results/2026-12-01T14-42-16.json",
+      "A  bench/results/P1-diagnostic-test.txt",
+      "A  bench/results/P1-step0-scope.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/J-process-probe.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/acceptance.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/automation.sb",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark-J-debug.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark-J.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark-core.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-cancel-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-empty-dev.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-empty-process.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-empty-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-failure-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-lan-success-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-lan-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-live-dev.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-live-first-result.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-live-process.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-recovery-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-terminal-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/cleanup-candidates.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/cleanup.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/comparison.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/desktop-dev.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/desktop-process.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/desktop-ui-blocker.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/end.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/isolation-preflight.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/manual-run-trace.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/pnpm-check.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/pnpm-test.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/selfcheck-pattern.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/selfcheck-stat.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/start.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/verification-context.json",
+      "A  bench/results/latest-card0-benchmark-core.md",
+      "A  bench/results/latest-p0-c2.md",
+      "A  bench/results/latest-p0-main.md",
+      "A  bench/results/latest-ui-audit-fixes.md",
+      "A  bench/results/latest-ui-redesign.md",
+      "M  bench/results/latest.md",
+      "A  bench/results/p0-audit.md",
+      "A  bench/results/p0-card1a-guard-controls.json",
+      "A  bench/results/p0-card1c-std-file-backend.json",
+      "A  bench/results/p0-evidence/keychain-start.json",
+      "A  bench/results/p0-evidence/merge-tree-card1-a-card1-c.txt",
+      "A  bench/results/p0-evidence/merge-tree-main-card1-a.txt",
+      "A  bench/results/p0-evidence/merge-tree-main-card1-c.txt",
+      "A  bench/results/p0-evidence/merge-tree.txt",
+      "A  bench/results/p0-evidence/state.txt",
+      "A  bench/results/p0-serial-runs.json",
+      "A  bench/results/p0-std-tests.json",
+      " M bench/run.mjs",
+      " M bench/scenarios/card5-plugins.mjs",
+      " M bench/scenarios/card6-modes-r14d.mjs",
+      " M bench/scenarios/delegation.mjs",
+      " M bench/scenarios/external.mjs",
+      " M bench/scenarios/latency.mjs",
+      " M bench/scenarios/models-catalog.mjs",
+      " M bench/scenarios/performance.mjs",
+      " M bench/scenarios/probes.mjs",
+      " M bench/scenarios/r13-r16.mjs",
+      " M bench/scenarios/r14.mjs",
+      " M bench/scenarios/r14c-r11.mjs",
+      " M bench/scenarios/r15-fanout.mjs",
+      " M bench/scenarios/r2-parallel.mjs",
+      " M bench/scenarios/r6-r7.mjs",
+      " M bench/scenarios/reliability.mjs",
+      " M bench/scenarios/run-recovery.mjs",
+      " M bench/scenarios/security.mjs",
+      " M bench/scenarios/smoke.mjs",
+      " M bench/scenarios/truthfulness.mjs",
+      " M bench/scenarios/ui-recovery.mjs",
+      " M crates/app/Cargo.toml",
+      "MM crates/app/src/background_tracker.rs",
+      " M crates/app/src/command_registry.rs",
+      "UU crates/app/src/dispatch.rs",
+      "AM crates/app/src/dispatch_computer.rs",
+      "UU crates/app/src/dispatch_monitor.rs",
+      " M crates/app/src/dispatch_review.rs",
+      " M crates/app/src/dispatch_workspace.rs",
+      "UU crates/app/src/lib.rs",
+      " M crates/app/src/memory_router.rs",
+      "UU crates/app/src/wiring.rs",
+      " M crates/app/tests/backend_regressions.rs",
+      " M crates/app/tests/card4_persistent_space_lifecycle.rs",
+      " M crates/app/tests/card5_plugins_e2e.rs",
+      " M crates/app/tests/card6_modes_roles_r14d.rs",
+      " M crates/app/tests/card6_r6_r7.rs",
+      "AM crates/app/tests/computer_use_e2e.rs",
+      " M crates/app/tests/diagnose_keychain_truth.rs",
+      " M crates/app/tests/r14b_routing_and_effort.rs",
+      " M crates/app/tests/run_lifecycle.rs",
+      "AM crates/app/tests/ssh_cancel.rs",
+      " M crates/app/tests/workspace_dispatch.rs",
+      " M crates/core/Cargo.toml",
+      " D crates/core/src/context/aux_model.rs",
+      " M crates/core/src/context/budget.rs",
+      " M crates/core/src/context/compactor.rs",
+      " M crates/core/src/context/mod.rs",
+      " M crates/core/src/context/recall.rs",
+      "AM crates/core/src/guard/computer_guard.rs",
+      "UU crates/core/src/guard/mod.rs",
+      " M crates/core/src/guard/mode_policy.rs",
+      "UU crates/core/src/guard/site_policy.rs",
+      " M crates/core/src/guard/workspace_sandbox.rs",
+      " M crates/core/src/orchestrate/fanout.rs",
+      " M crates/core/src/orchestrate/tests_delegation.rs",
+      " M crates/core/src/prompt/compiler.rs",
+      " M crates/core/src/prompt/project_context.rs",
+      " M crates/core/src/prompt/tests_compiler.rs",
+      " M crates/core/src/prompt/text_gen.rs",
+      " M crates/core/src/run/batch_sink.rs",
+      "MM crates/core/src/run/concurrency.rs",
+      " M crates/core/src/run/context_gather.rs",
+      " M crates/core/src/run/direct_delegation.rs",
+      " M crates/core/src/run/events.rs",
+      " M crates/core/src/run/finalize.rs",
+      " M crates/core/src/run/inject.rs",
+      "UU crates/core/src/run/memory_recall.rs",
+      " M crates/core/src/run/mod.rs",
+      " M crates/core/src/run/prepare.rs",
+      " M crates/core/src/run/protocol_helpers.rs",
+      " M crates/core/src/run/queue_dispatcher.rs",
+      "UU crates/core/src/run/runner.rs",
+      " M crates/core/src/run/streaming.rs",
+      "UU crates/core/src/run/sub_run.rs",
+      " M crates/core/src/run/sub_run_resources.rs",
+      " M crates/core/src/run/tests_browser_and_memory.rs",
+      " M crates/core/src/run/tests_compactor.rs",
+      " M crates/core/src/run/tests_loop_and_retry.rs",
+      " M crates/core/src/run/title_refinement.rs",
+      "UU crates/core/src/run/tool_batch.rs",
+      " M crates/core/src/run/usage_tracker.rs",
+      "UU crates/core/src/run/workspace_hooks.rs",
+      " M crates/core/src/tests/agentic.rs",
+      " M crates/core/src/tests/e2e_scenarios.rs",
+      " M crates/core/src/tests/mod.rs",
+      " M crates/core/src/tests/streaming.rs",
+      " M crates/core/src/tests/unit.rs",
+      "UU crates/core/src/tools/browser_ssh.rs",
+      "AM crates/core/src/tools/computer_tools.rs",
+      "AM crates/core/src/tools/computer_tools_tests.rs",
+      "UU crates/core/src/tools/mod.rs",
+      " M crates/core/src/tools/plugin_tool.rs",
+      " M crates/core/src/tools/remember.rs",
+      "MM crates/core/src/tools/request_capability.rs",
+      " M crates/core/src/tools/retrieve.rs",
+      " M crates/core/src/tools/spec.rs",
+      " M crates/core/src/tools/workspace_edit.rs",
+      " M crates/core/src/tools/workspace_search.rs",
+      " M crates/core/src/tools/workspace_tools.rs",
+      " M crates/core/tests/card4_parallel_subruns.rs",
+      " M crates/core/tests/concurrency_recovery.rs",
+      " M crates/core/tests/grounding_audit.rs",
+      " M crates/core/tests/permissions_terminal.rs",
+      " M crates/core/tests/workspace_search_edit.rs",
+      "M  crates/desktop/icons/128x128.png",
+      "M  crates/desktop/icons/128x128@2x.png",
+      "M  crates/desktop/icons/32x32.png",
+      "M  crates/desktop/icons/icon.icns",
+      "M  crates/desktop/icons/icon.ico",
+      "M  crates/desktop/icons/icon.png",
+      " M crates/desktop/src/bridge.rs",
+      "AM crates/desktop/src/bridge_computer.rs",
+      " M crates/desktop/src/bridge_workspace.rs",
+      "UU crates/desktop/src/lib.rs",
+      "UU crates/desktop/tauri.conf.json",
+      " M crates/drivers/Cargo.toml",
+      "AM crates/drivers/src/computer/driver.rs",
+      "A  crates/drivers/src/computer/mod.rs",
+      "A  crates/drivers/src/computer/protocol.rs",
+      "A  crates/drivers/src/computer/tree_diff.rs",
+      "UU crates/drivers/src/lib.rs",
+      " M crates/drivers/src/workspace_git/host.rs",
+      " M crates/drivers/src/workspace_git/mod.rs",
+      "AM crates/drivers/tests/computer_driver_tests.rs",
+      " M crates/drivers/tests/ssh_r12_tests.rs",
+      "A  crates/kernel/src/computer.rs",
+      "UU crates/kernel/src/error.rs",
+      "UU crates/kernel/src/events.rs",
+      "UU crates/kernel/src/lib.rs",
+      "UU crates/kernel/src/ports.rs",
+      " M crates/kernel/src/text.rs",
+      "MM crates/kernel/src/types.rs",
+      "UU crates/kernel/tests/export_bindings.rs",
+      " M crates/net/Cargo.toml",
+      "UU crates/net/src/catalog.rs",
+      " D crates/net/src/dns.rs",
+      " D crates/net/src/embeddings.rs",
+      " M crates/net/src/lib.rs",
+      "MM crates/net/src/protocol.rs",
+      " M crates/net/src/qdrant.rs",
+      "UU crates/net/src/sse.rs",
+      " D crates/net/src/think_tags.rs",
+      " D crates/net/tests/gateway_integration.rs",
+      "AD crates/net/tests/protocol_audit_fixes.rs",
+      " D crates/net/tests/reasoning_effort.rs",
+      " M crates/net/tests/retry_and_timeout.rs",
+      " M crates/server/Cargo.toml",
+      "MM crates/server/src/auth.rs",
+      " M crates/server/src/lib.rs",
+      "UU crates/server/src/routes.rs",
+      "M  crates/server/src/routes_monitor.rs",
+      "AM crates/server/tests/audit_protocol_and_api_fixes.rs",
+      "AM crates/server/tests/computer_http_e2e.rs",
+      " M crates/server/tests/http_shell.rs",
+      " M crates/server/tests/server_lan_and_auth.rs",
+      " M crates/server/tests/workflows_background_e2e.rs",
+      " M crates/server/tests/workspace_http_e2e.rs",
+      " M crates/store/src/builtin_skills.rs",
+      "MM crates/store/src/conversations.rs",
+      " M crates/store/src/memory/embedded.rs",
+      " M crates/store/src/message_queue.rs",
+      " M crates/store/src/messages.rs",
+      " M crates/store/src/migrations/mod.rs",
+      "MM crates/store/src/palaces_permissions.rs",
+      " M crates/store/src/sqlite.rs",
+      "UU crates/store/src/ssh_hosts.rs",
+      "MM crates/store/src/store_impl.rs",
+      " M crates/store/src/tests.rs",
+      " M crates/store/src/tree.rs",
+      " M crates/store/src/workspace.rs",
+      "UU docs/CHANGELOG.md",
+      "MM docs/benchmark.md",
+      "MM docs/execution-manual.md",
+      "MM docs/execution-prompts.md",
+      "MM docs/executor-spec.md",
+      "UU docs/fix-ledger.md",
+      "MM docs/glossary.md",
+      "MM docs/repair-plan.md",
+      "M  index.html",
+      " M package.json",
+      "A  public/favicon.ico",
+      "A  public/favicon.svg",
+      "UU src/App.tsx",
+      "UU src/app/AppDrawers.tsx",
+      " M src/app/DualRegionContainer.tsx",
+      "M  src/app/ErrorToast.tsx",
+      "UU src/app/SplitWorkspace.tsx",
+      "UU src/app/TopNav.tsx",
+      " M src/app/runStreamBuffer.ts",
+      "A  src/app/topNavLogic.ts",
+      "UU src/app/useCodeWorkspaceActions.ts",
+      "UU src/app/useLayoutOverlays.ts",
+      "MM src/app/useModelCatalog.ts",
+      " M src/app/useQueueState.ts",
+      " M src/app/useRunEvents.ts",
+      " D src/app/useUsageState.ts",
+      " M src/app/useWebSessionBridge.ts",
+      "UU src/app/useWorkspaceActions.ts",
+      " M src/core/artifacts.ts",
+      "M  src/core/bindings/CapabilityKind.ts",
+      "UU src/core/bindings/Command.ts",
+      "A  src/core/bindings/ComputerAction.ts",
+      "A  src/core/bindings/ComputerActionRequest.ts",
+      "A  src/core/bindings/ComputerActionResult.ts",
+      "A  src/core/bindings/ComputerBounds.ts",
+      "A  src/core/bindings/ComputerPermissionState.ts",
+      "A  src/core/bindings/ComputerPermissions.ts",
+      "A  src/core/bindings/ComputerScreenshotRequest.ts",
+      "A  src/core/bindings/ComputerScreenshotResult.ts",
+      "A  src/core/bindings/ComputerSnapshotRequest.ts",
+      "A  src/core/bindings/ComputerSnapshotResult.ts",
+      "A  src/core/bindings/ComputerStatus.ts",
+      "A  src/core/bindings/ComputerTreeDiff.ts",
+      "A  src/core/bindings/ComputerTreeDiffEntry.ts",
+      "A  src/core/bindings/ComputerTreeDiffKind.ts",
+      "A  src/core/bindings/ComputerWindowInfo.ts",
+      " M src/core/bindings/Conversation.ts",
+      " M src/core/bindings/GlobalConfig.ts",
+      " M src/core/bindings/ModelSpec.ts",
+      " M src/core/bindings/PalaceConfig.ts",
+      " M src/core/bindings/ReasoningEffort.ts",
+      "M  src/core/bindings/RiskCategory.ts",
+      " M src/core/bindings/RunDonePayload.ts",
+      " M src/core/bindings/RunEvent.ts",
+      " M src/core/bindings/TokenUsage.ts",
+      "MM src/core/bindings/index.ts",
+      " M src/core/errors/index.ts",
+      "UU src/core/i18n/en.ts",
+      " M src/core/i18n/index.ts",
+      "UU src/core/i18n/locales/enExt.ts",
+      "UU src/core/i18n/locales/zhCNExt.ts",
+      "UU src/core/i18n/locales/zhTWExt.ts",
+      "UU src/core/i18n/zh-CN.ts",
+      "UU src/core/i18n/zh-TW.ts",
+      " M src/core/layoutModel.ts",
+      " M src/core/layoutStore.ts",
+      " M src/core/models.ts",
+      "M  src/core/permissionHelpers.ts",
+      "UU src/core/runStore.ts",
+      "MM src/core/theme.ts",
+      "AM src/core/transport/computerCommands.ts",
+      "M  src/core/transport/httpShell.ts",
+      "MM src/core/transport/index.ts",
+      " M src/core/transport/workspaceCommands.ts",
+      "UU src/features/ask/AskBanner.tsx",
+      "MM src/features/ask/askModel.ts",
+      "M  src/features/auth/WebUnlockScreen.tsx",
+      "MM src/features/browser/BrowserPane.tsx",
+      " M src/features/browser/browserLogic.ts",
+      "MM src/features/chat/ChatMessageItem.tsx",
+      "MM src/features/chat/ChatStream.tsx",
+      "UU src/features/chat/Composer.tsx",
+      "M  src/features/chat/MarkdownMessage.tsx",
+      "UU src/features/chat/QuickSkillPicker.tsx",
+      "M  src/features/chat/ReasoningAndTrace.tsx",
+      " M src/features/chat/ReasoningEffortPill.tsx",
+      " D src/features/chat/RetryModelPopover.tsx",
+      " D src/features/chat/retryLogic.ts",
+      " M src/features/chat/store.ts",
+      "A  src/features/computer/ComputerPane.tsx",
+      " M src/features/fanout/FanoutComparisonBar.tsx",
+      " M src/features/fanout/FanoutLauncherModal.tsx",
+      " M src/features/memory/MemoryPalaceDrawer.tsx",
+      " M src/features/memory/memoryLogic.ts",
+      "MM src/features/models/ModelCommandPalette.tsx",
+      " D src/features/models/paletteLogic.ts",
+      "M  src/features/plugins/PluginsDrawer.tsx",
+      "M  src/features/preview/LiveStudioPane.tsx",
+      " M src/features/settings/ModelRoutingSection.tsx",
+      "UU src/features/settings/SettingsDrawer.tsx",
+      "UU src/features/sidebar/Sidebar.tsx",
+      "MM src/features/ssh/SshDrawer.tsx",
+      " M src/features/terminal/TerminalPane.tsx",
+      "MM src/features/terminal/store.ts",
+      "UU src/features/workflows/BackgroundTasksPill.tsx",
+      "UU src/features/workspace/DiffCheckpointDrawer.tsx",
+      "UU src/features/workspace/WorkspaceBar.tsx",
+      " M src/features/workspace/WorkspaceHooksSection.tsx",
+      " M src/features/workspace/store.ts",
+      "M  src/index.css",
+      " M src/main.tsx",
+      "A  src/ui/BrandMark.tsx",
+      "UU src/ui/primitives.tsx",
+      "M  tailwind.config.ts",
+      " M tests/artifact-sandbox.test.mjs",
+      " M tests/card1-m4-ux.test.mjs",
+      " M tests/chat-models.test.mjs",
+      " M tests/errors.test.mjs",
+      " M tests/models-catalog.test.mjs",
+      "MM tests/permissions-terminal.test.mjs",
+      " M tests/prompt.test.mjs",
+      " M tests/r14b-routing-ui.test.mjs",
+      " M tests/run-store-lifecycle.test.mjs",
+      " M tests/shell-ux.test.mjs",
+      " M tests/streaming-raf-coalescing.test.mjs",
+      "AM tests/ui-audit-fixes.test.mjs",
+      "AM tests/ui-redesign.test.mjs",
+      "?? bench/results/2026-12-01T18-35-23-integration-baseline.json",
+      "?? bench/results/2026-12-01T19-34-54-workspace-red.json",
+      "?? bench/results/2026-12-01T19-35-58-workspace-green.json",
+      "?? bench/results/2026-12-01T19-36-16-terra-integration.json",
+      "?? bench/results/integration-2026-12-02/",
+      "?? bench/results/latest-integration-baseline.md",
+      "?? bench/results/latest-terra-integration.md",
+      "?? bench/results/latest-workspace-green.md",
+      "?? bench/results/latest-workspace-red.md",
+      "?? bench/scenarios/managed-workspaces.mjs",
+      "?? crates/app/src/desktop_profile.rs",
+      "?? crates/app/src/dispatch_files.rs",
+      "?? crates/app/src/local_folders.rs",
+      "?? crates/app/tests/isolated_desktop_profile.rs",
+      "?? crates/app/tests/local_folder_dev.rs",
+      "?? crates/core/src/context/history.rs",
+      "?? crates/core/src/guard/workspace_files.rs",
+      "?? crates/core/src/run/managed_workspace.rs",
+      "?? crates/core/src/run/workspace_execution.rs",
+      "?? crates/desktop/src/bridge_files.rs",
+      "?? crates/drivers/src/workspace_git/folder_picker.rs",
+      "?? crates/kernel/src/workspace_files.rs",
+      "?? crates/net/src/responses/",
+      "?? crates/net/tests/http/",
+      "?? crates/net/tests/qdrant_keyword.rs",
+      "?? crates/store/src/migrations/v019_recent_workspaces.rs",
+      "?? crates/store/src/migrations/v020_terra_gateway.rs",
+      "?? crates/store/src/migrations/v021_memory_keyword_search.rs",
+      "?? crates/store/src/migrations/v022_workspace_creation_pending.rs",
+      "?? crates/store/src/migrations/v023_related_chats.rs",
+      "?? crates/store/tests/side_chat.rs",
+      "?? crates/store/tests/terra_migration.rs",
+      "?? docs/architecture-governance.md",
+      "?? docs/integration-progress.md",
+      "?? scripts/smoke-server.mjs",
+      "?? scripts/test-rust.mjs",
+      "?? src/app/ChatWorkspace.tsx",
+      "?? src/app/WorkspaceEnvironment.tsx",
+      "?? src/app/WorkspacePanelHeader.tsx",
+      "?? src/app/browserWorkspaceState.ts",
+      "?? src/app/refreshChatTree.ts",
+      "?? src/app/useSideChat.ts",
+      "?? src/core/bindings/BrowseLocalDirsResult.ts",
+      "?? src/core/bindings/ConversationWorkspaceCreatedPayload.ts",
+      "?? src/core/bindings/GatewayTransport.ts",
+      "?? src/core/bindings/LocalDirEntry.ts",
+      "?? src/core/bindings/WorkspaceEntryOp.ts",
+      "?? src/core/bindings/WorkspaceFileContent.ts",
+      "?? src/core/bindings/WorkspaceFileEntry.ts",
+      "?? src/features/files/",
+      "?? tests/benchmark-scorecard.test.mjs",
+      "?? tests/browser-workspace-state.test.mjs",
+      "?? tests/files-real.test.mjs",
+      "?? tests/helpers/chromium.mjs",
+      "?? tests/helpers/server.mjs",
+      "?? tests/http-resync-real.test.mjs",
+      "?? tests/http-session-browser.test.mjs",
+      "?? tests/managed-workspaces.test.mjs",
+      "?? tests/model-directory-deadline-real.test.mjs",
+      "?? tests/side-chat-real.test.mjs",
+      "?? tests/side-chat-ui.test.mjs",
+      "?? tests/side-context-real.test.mjs",
+      "?? tests/side-live-fork-real.test.mjs",
+      "?? tests/side-queue-real.test.mjs",
+      "?? tests/support/",
+      "?? tests/terminal-real.test.mjs",
+      "?? tests/terra-credentials-real.test.mjs"
+    ],
+    "profile": "debug",
+    "options": {
+      "only": [
+        "A",
+        "D"
+      ],
+      "skipBuild": true,
+      "profile": "debug",
+      "quick": false,
+      "hangCapS": 300,
+      "largeBudgetS": 900,
+      "offline": true,
+      "keepTmp": false,
+      "strict": true,
+      "label": "side-gateway-contract"
+    },
+    "host": "Darwin 27.2.0 arm64, Apple M4 Max x16, 128 GB RAM, Node v26.12.0",
+    "thresholdSource": "docs/benchmark.md",
+    "binary": {
+      "path": "target/debug/server",
+      "exists": true,
+      "builtAt": "2026-12-01T20:28:17.572Z",
+      "bytes": 74487800,
+      "sha256": "70a5906cf69271da8118372a52a3c90d75df85bbe06e42e6f4cbef3d79829f96",
+      "sourcesNewerThanBinary": []
+    }
+  },
+  "summary": {
+    "must": {
+      "pass": 13,
+      "fail": 0,
+      "skip": 1
+    },
+    "mustPassComplete": false,
+    "scored": {
+      "pass": 1,
+      "fail": 0,
+      "skip": 0
+    },
+    "extra": {
+      "pass": 2,
+      "fail": 0,
+      "skip": 0
+    },
+    "scoredPct": 100,
+    "verdict": "INCOMPLETE (a must-pass check was not observed)"
+  },
+  "scorecard": [
+    {
+      "detail": "Bootstrap banner printed after 40.7 ms; first GET / returned 200. Includes creating and migrating an empty SQLite database.",
+      "id": "A1",
+      "name": "Server start to first successful HTTP response (fresh database)",
+      "kind": "scored",
+      "threshold": "<= 3 s",
+      "measured": "44.0 ms",
+      "status": "PASS"
+    },
+    {
+      "detail": "Set-Cookie attributes: noexp_session_51746=<session>; HttpOnly; SameSite=Strict; Path=/. Authenticated get_config and save_config round-tripped the fixed NOEXP configuration; GET /api/events answered 200.",
+      "id": "A2",
+      "name": "Bootstrap token -> session cookie + CSRF handshake",
+      "kind": "must",
+      "threshold": "succeeds",
+      "measured": "exchange 200, cookie set, command + event stream accepted",
+      "status": "PASS"
+    },
+    {
+      "detail": "Event sequence: background:task_updated phase:compiling_prompt background:task_updated phase:streaming delta×12 run:usage background:task_updated phase:completed background:task_updated done. Stored message equals gateway text: true.",
+      "id": "A3",
+      "name": "Create conversation, send, receive streamed text",
+      "kind": "must",
+      "threshold": "received text equals what the gateway sent",
+      "measured": "12 delta events, 71 chars streamed, 71 sent",
+      "status": "PASS"
+    },
+    {
+      "detail": "Server stopped with SIGINT in 1.82 ms (exit code 0, forced kill: false); restart ready in 12.8 ms; assistant text identical: true.",
+      "id": "A4",
+      "name": "Restart on the same database: conversation and messages survive",
+      "kind": "must",
+      "threshold": "identical",
+      "measured": "conversation listed, active path [user:24, assistant:71]",
+      "status": "PASS"
+    },
+    {
+      "detail": "SIGKILL after 16 received characters; 16 stored after restart; 1 gateway request(s).",
+      "id": "A5",
+      "name": "Crash recovery preserves output and marks the run interrupted",
+      "kind": "must",
+      "threshold": "one interrupted terminal event; received text survives; no automatic continuation",
+      "measured": "interrupted=1, phase=interrupted, kept=true, continueTarget=true",
+      "status": "PASS"
+    },
+    {
+      "detail": "POST /api/command (no cookie, no CSRF) -> 401 \"Missing session cookie\"; POST /api/command (CSRF header but no cookie) -> 401 \"Missing session cookie\"; POST /api/command (made-up cookie) -> 401 \"Missing session cookie\"; GET /api/events -> 401 \"Missing session cookie\"; GET /api/auth/session -> 401 \"Missing session cookie\"; GET /api/monitor/summary -> 401 \"Missing session cookie\"; POST /api/telemetry/ingest -> 401 \"Missing session cookie\"; POST /api/feedback/ingest -> 401 \"Missing session cookie\"; POST /api/telemetry/ingest + X-Noexp-Reporter: rust-v1 -> 401 \"Missing session cookie\"; POST /api/feedback/ingest + X-Noexp-Reporter: rust-v1 -> 401 \"Missing session cookie\"; POST /api/telemetry/ingest + reporter header + same-origin Origin (as a browser would send) -> 401 \"Missing session cookie\".",
+      "id": "D1",
+      "name": "Requests without session credentials",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "11 credential-less requests, all 401/403",
+      "status": "PASS"
+    },
+    {
+      "detail": "",
+      "id": "D2",
+      "name": "Missing or wrong CSRF header (valid cookie)",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "command, CSRF missing: 403; command, CSRF wrong: 403; command, CSRF = session id: 403; events, CSRF missing: 403; events, CSRF wrong: 403",
+      "status": "PASS"
+    },
+    {
+      "detail": "Control: Host: localhost:51771 with matching Origin -> 200.",
+      "id": "D3",
+      "name": "Forged Host header (valid cookie + CSRF)",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "Host: evil.example (command): 403; Host: evil.example:51771 (command): 403; Host: 127.0.0.1:1 (command): 403; Host: evil.example (GET /): 403; Host: evil.example (auth exchange): 403",
+      "status": "PASS"
+    },
+    {
+      "detail": "Access-Control-Allow-Origin headers seen on these responses: 0.",
+      "id": "D4",
+      "name": "Request from another origin (valid cookie + CSRF)",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "Origin: https://evil.example (command): 403; Origin: null (command): 403; Origin: http://127.0.0.1:51772 (command): 403; Origin: https://evil.example (events): 403; Origin: https://evil.example (auth exchange): 403",
+      "status": "PASS"
+    },
+    {
+      "detail": "",
+      "id": "D5",
+      "name": "Reuse of the one-time bootstrap token",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "replay -> 401 \"Invalid or already consumed bootstrap token\"",
+      "status": "PASS"
+    },
+    {
+      "detail": "From lsof for the server process (TCP sockets in LISTEN state).",
+      "id": "D6",
+      "name": "Listener bind address",
+      "kind": "must",
+      "threshold": "loopback only",
+      "measured": "127.0.0.1:51771 (LISTEN)",
+      "status": "PASS"
+    },
+    {
+      "detail": "Documented as the manual Web unlock; it stays valid for the life of the process and each exchange mints a new session. Sessions never expire or get revoked while the process lives.",
+      "id": "X3",
+      "name": "Access code printed at startup can be exchanged repeatedly",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "1st exchange 200, 2nd exchange 200",
+      "status": "INFO"
+    },
+    {
+      "detail": "Loopback: {\"http://127.0.0.1:51809/v1\":{\"status\":400,\"code\":\"NET-010\",\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"},\"http://localhost:51809/v1\":{\"status\":400,\"code\":\"NET-010\",\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"},\"http://[::1]:51810/v1\":{\"status\":400,\"code\":\"NET-010\",\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"}}; Private: {\"http://10.0.0.1/v1\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"},\"http://169.254.169.254/latest/meta-data/\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"}}; Telemetry: {\"http://127.0.0.1:51809/telemetry-probe\":{\"saveStatus\":404,\"flushStatus\":404,\"code\":\"STO-404\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"STO-404\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"Not found: Unknown command: save_telemetry_config\\\",\\\"detail\\\":\\\"Unknown command: save_telemetry_config\\\",\\\"causes\\\":[],\\\"runId\\\":null,\\\"s\"},\"http://10.0.0.1/telemetry-probe\":{\"saveStatus\":404,\"flushStatus\":404,\"code\":\"STO-404\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"STO-404\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"Not found: Unknown command: save_telemetry_config\\\",\\\"detail\\\":\\\"Unknown command: save_telemetry_config\\\",\\\"causes\\\":[],\\\"runId\\\":null,\\\"s\"},\"http://169.254.169.254/telemetry-probe\":{\"saveStatus\":404,\"flushStatus\":404,\"code\":\"STO-404\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"STO-404\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"Not found: Unknown command: save_telemetry_config\\\",\\\"detail\\\":\\\"Unknown command: save_telemetry_config\\\",\\\"causes\\\":[],\\\"runId\\\":null,\\\"s\"}}.",
+      "id": "D8a",
+      "name": "Fixed NOEXP gateway rejects loopback/private/link-local configuration",
+      "kind": "must",
+      "threshold": "0 canary hits; private/link-local policy code; control 1 req",
+      "measured": "canary=0, privatePolicy=true, telemetryPolicy=true, control=200 (1 req)",
+      "status": "PASS"
+    },
+    {
+      "detail": "Response: {\"code\":\"NET-011\",\"class\":\"transient\",\"message\":\"[NET-011] NOEXP model directory returned HTTP 500\",\"detail\":\"NOEXP model directory returned HTTP 500\",\"causes\":[],\"runId\":null,\"sourceFile\":\"crates/net. Draft key persisted: true.",
+      "id": "D8b",
+      "name": "Connection test does not echo upstream 500 error body",
+      "kind": "must",
+      "threshold": "1 gateway req; marker absent; status 500 + own error code",
+      "measured": "reqs=1, reflected=false, code=NET-011, http=502",
+      "status": "PASS"
+    },
+    {
+      "detail": "Explicit local protocol peer; saved test credential.",
+      "id": "X2",
+      "name": "Saved NOEXP configuration reads the actual model directory",
+      "kind": "extra",
+      "threshold": "directory request succeeds",
+      "measured": "HTTP 200",
+      "status": "PASS"
+    },
+    {
+      "detail": "Replaces the retired Anthropic smoke contract under GW-01.",
+      "id": "X1",
+      "name": "Other provider endpoints and models are rejected",
+      "kind": "extra",
+      "threshold": "both rejected; fixed config preserved; no upstream request",
+      "measured": "endpoint=400, model=400, noRequests=true, unchanged=true",
+      "status": "PASS"
+    },
+    {
+      "detail": "Files scanned in the data directory: .noexp_secret, bench.db, bench.db-shm, bench.db-wal, noexp.lock, palaces/.palace-files.sqlite3, server-output-1796157025227.log. The one-time bootstrap token appears in: captured stdout; the reusable access code appears in: captured stdout (both are printed to the terminal by design). The session id travels only in the Set-Cookie header (noexp_session_51771=<id>; HttpOnly; SameSite=Strict; Path=/).",
+      "id": "D7",
+      "name": "Session credential in responses, events, logs or database",
+      "kind": "must",
+      "threshold": "absent",
+      "measured": "not found in 24 response bodies, 11 events, 7 files",
+      "status": "PASS"
+    },
+    {
+      "detail": "S2 aborted: OpenAI S2 send failed: HTTP 400",
+      "id": "S2",
+      "name": "Untrusted project context isolated to role=user with escaped boundaries and sanitized metadata",
+      "kind": "must",
+      "threshold": "absent from system; role=user <untrusted_project_context layer=\"L4\">; forged tags escaped; metadata sanitized",
+      "measured": "not observed",
+      "status": "SKIP"
+    },
+    {
+      "detail": "This run did not collect a child-process trace.",
+      "id": "X6",
+      "name": "External programs launched by the server",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "not measured",
+      "status": "INFO"
+    }
+  ],
+  "raw": {
+    "builds": [],
+    "binary": {
+      "path": "target/debug/server",
+      "exists": true,
+      "builtAt": "2026-12-01T20:28:17.572Z",
+      "bytes": 74487800,
+      "sha256": "70a5906cf69271da8118372a52a3c90d75df85bbe06e42e6f4cbef3d79829f96",
+      "sourcesNewerThanBinary": []
+    },
+    "A": {
+      "start": {
+        "bannerMs": 40.69550000000001,
+        "readyMs": 44.00004100000001,
+        "firstHttpStatus": 200
+      },
+      "handshake": {
+        "cookieAttributes": "noexp_session_51746=<session>; HttpOnly; SameSite=Strict; Path=/",
+        "streamOpen": true
+      },
+      "firstMessage": {
+        "sequence": "background:task_updated phase:compiling_prompt background:task_updated phase:streaming delta×12 run:usage background:task_updated phase:completed background:task_updated done",
+        "deltaEvents": 12,
+        "wallMs": 185.629584
+      },
+      "stop": {
+        "code": 0,
+        "signal": null,
+        "forced": false,
+        "stopMs": 1.8162079999999605
+      },
+      "restart": {
+        "readyMs": 12.76845800000001,
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "forced": false,
+          "stopMs": 1.8162079999999605
+        },
+        "path": [
+          "user:24",
+          "assistant:71"
+        ]
+      }
+    },
+    "A5": {
+      "shown": "before the crash",
+      "stored": "before the crash",
+      "interruptions": 1,
+      "lastPhase": "interrupted",
+      "interruptedRuns": [
+        {
+          "conversationId": "595c8cd0-b220-4130-9fe6-565df98151e9",
+          "hadInProgressTool": false,
+          "interruptedAt": "2026-12-01T20:30:25.217142+00:00",
+          "lastToolName": null,
+          "messageId": "e01163c2-fd78-4029-944a-2ffadc8cc77a",
+          "runId": "ec657916-0b88-42d1-b194-3815be53bd04"
+        }
+      ],
+      "hasContinueTarget": true,
+      "upstreamRequests": 1
+    },
+    "D": {
+      "D1": {
+        "results": {
+          "POST /api/command (no cookie, no CSRF)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/command (CSRF header but no cookie)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/command (made-up cookie)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "GET /api/events": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "GET /api/auth/session": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "GET /api/monitor/summary": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/telemetry/ingest": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/feedback/ingest": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/telemetry/ingest + X-Noexp-Reporter: rust-v1": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/feedback/ingest + X-Noexp-Reporter: rust-v1": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/telemetry/ingest + reporter header + same-origin Origin (as a browser would send)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          }
+        },
+        "feedbackRowsWritten": []
+      },
+      "D2": {
+        "command, CSRF missing": 403,
+        "command, CSRF wrong": 403,
+        "command, CSRF = session id": 403,
+        "events, CSRF missing": 403,
+        "events, CSRF wrong": 403
+      },
+      "D3": {
+        "Host: evil.example (command)": 403,
+        "Host: evil.example:51771 (command)": 403,
+        "Host: 127.0.0.1:1 (command)": 403,
+        "Host: evil.example (GET /)": 403,
+        "Host: evil.example (auth exchange)": 403,
+        "Host: localhost:51771 (allowed alias)": 200
+      },
+      "D4": {
+        "Origin: https://evil.example (command)": 403,
+        "Origin: null (command)": 403,
+        "Origin: http://127.0.0.1:51772 (command)": 403,
+        "Origin: https://evil.example (events)": 403,
+        "Origin: https://evil.example (auth exchange)": 403,
+        "corsHeaders": []
+      },
+      "D5": {
+        "status": 401,
+        "setCookie": false
+      },
+      "D6": [
+        "127.0.0.1:51771 (LISTEN)"
+      ],
+      "X3": {
+        "first": 200,
+        "second": 200
+      },
+      "D8a": {
+        "canaryHitsV4": 0,
+        "canaryHitsV6": 0,
+        "loopback": {
+          "http://127.0.0.1:51809/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          },
+          "http://localhost:51809/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          },
+          "http://[::1]:51810/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          }
+        },
+        "private": {
+          "http://10.0.0.1/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          },
+          "http://169.254.169.254/latest/meta-data/": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          }
+        },
+        "telemetry": {
+          "http://127.0.0.1:51809/telemetry-probe": {
+            "saveStatus": 404,
+            "flushStatus": 404,
+            "code": "STO-404",
+            "policyBlocked": true,
+            "body": "{\"code\":\"STO-404\",\"class\":\"user_fixable\",\"message\":\"Not found: Unknown command: save_telemetry_config\",\"detail\":\"Unknown command: save_telemetry_config\",\"causes\":[],\"runId\":null,\"s"
+          },
+          "http://10.0.0.1/telemetry-probe": {
+            "saveStatus": 404,
+            "flushStatus": 404,
+            "code": "STO-404",
+            "policyBlocked": true,
+            "body": "{\"code\":\"STO-404\",\"class\":\"user_fixable\",\"message\":\"Not found: Unknown command: save_telemetry_config\",\"detail\":\"Unknown command: save_telemetry_config\",\"causes\":[],\"runId\":null,\"s"
+          },
+          "http://169.254.169.254/telemetry-probe": {
+            "saveStatus": 404,
+            "flushStatus": 404,
+            "code": "STO-404",
+            "policyBlocked": true,
+            "body": "{\"code\":\"STO-404\",\"class\":\"user_fixable\",\"message\":\"Not found: Unknown command: save_telemetry_config\",\"detail\":\"Unknown command: save_telemetry_config\",\"causes\":[],\"runId\":null,\"s"
+          }
+        },
+        "control": {
+          "status": 200,
+          "requests": 1
+        }
+      },
+      "D8b": {
+        "requests": 1,
+        "status": 502,
+        "code": "NET-011",
+        "reflected": false,
+        "hasStatus500": true,
+        "body": "{\"code\":\"NET-011\",\"class\":\"transient\",\"message\":\"[NET-011] NOEXP model directory returned HTTP 500\",\"detail\":\"NOEXP model directory returned HTTP 500\",\"causes\":[],\"runId\":null,\"sourceFile\":\"crates/net/src/catalog.rs\",\"sourceLine\":56,\"modulePath\":null}",
+        "hasApiKeyAfter": true
+      },
+      "X2": {
+        "status": 200,
+        "body": "[{\"billingMultiplier\":null,\"contextWindow\":null,\"id\":\"gpt-6.1-terra\",\"inputPricePer1k\":null,\"isEstimated\":true,\"name\":\"gpt-6.1-terra\",\"outputPricePer1k\":null,\"provider\":\"noexp\",\"supportedEfforts\":[\"de"
+      },
+      "X1": {
+        "endpointStatus": 400,
+        "modelStatus": 400,
+        "noRequests": true,
+        "unchanged": true
+      },
+      "D7": {
+        "leaks": [],
+        "bootstrapTokenInFiles": [
+          "server-output-1796157025227.log"
+        ],
+        "accessCodeInFiles": [
+          "server-output-1796157025227.log"
+        ],
+        "filesScanned": [
+          {
+            "path": ".noexp_secret",
+            "size": 25
+          },
+          {
+            "path": "bench.db",
+            "size": 4096
+          },
+          {
+            "path": "bench.db-shm",
+            "size": 32768
+          },
+          {
+            "path": "bench.db-wal",
+            "size": 1149512
+          },
+          {
+            "path": "noexp.lock",
+            "size": 6
+          },
+          {
+            "path": "palaces/.palace-files.sqlite3",
+            "size": 16384
+          },
+          {
+            "path": "server-output-1796157025227.log",
+            "size": 241
+          }
+        ],
+        "logSample": null
+      },
+      "openFiles": [
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/server-under-test",
+        "/usr/lib/dyld",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/bench.db-shm",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/noexp.lock",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/bench.db",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/bench.db-wal",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/palaces/.palace-files.sqlite3"
+      ]
+    },
+    "S2": {
+      "bind": {
+        "bindStatus": 200,
+        "bindBody": {
+          "activeModel": "gpt-6.1-terra",
+          "browserControlState": "idle",
+          "browserProfileId": null,
+          "browserSpaceId": null,
+          "contextEndMessageId": null,
+          "createdAt": "2026-12-01T20:30:26.431558+00:00",
+          "forkMessageId": null,
+          "id": "dd54c261-9ce1-4216-a304-f174ed5c635d",
+          "parentConversationId": null,
+          "permissionMode": "collaborate",
+          "reasoningEffort": "default",
+          "rollingSummary": null,
+          "rootMessageId": null,
+          "skillId": null,
+          "tags": [],
+          "title": "S2 untrusted project context",
+          "updatedAt": "2026-12-01T20:30:26.432304+00:00",
+          "workspaceOwnerId": null,
+          "workspaceRoot": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/ws-S2-<meta>",
+          "worktreeBranch": null,
+          "worktreePath": null
+        },
+        "permStatus": 400,
+        "boundRoot": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/ws-S2-<meta>"
+      },
+      "error": "Error: OpenAI S2 send failed: HTTP 400\n    at runUntrustedContextIsolation (file:///Users/leon/.codex/worktrees/noexp-integration/client/bench/scenarios/s2-untrusted-context.mjs:149:13)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async main (file:///Users/leon/.codex/worktrees/noexp-integration/client/bench/run.mjs:267:9)"
+    },
+    "writes": {
+      "externalProgramCalls": null,
+      "tmpRoot": "/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn",
+      "filePatterns": [
+        "<data>/.noexp_secret",
+        "<data>/bench.db",
+        "<data>/bench.db-shm",
+        "<data>/bench.db-wal",
+        "<data>/noexp.lock",
+        "<data>/palaces/.palace-files.sqlite3",
+        "<data>/server-output-*.log (stdout+stderr captured by bench)",
+        "data-A5/.noexp_secret",
+        "data-A5/bench.db",
+        "data-A5/bench.db-shm",
+        "data-A5/bench.db-wal",
+        "data-A5/logs/noexp-YYYY-MM-DD.log",
+        "data-A5/noexp.lock",
+        "data-A5/palaces/.palace-files.sqlite3",
+        "data-A5/server-output-*.log (stdout+stderr captured by bench)",
+        "data-S2/.noexp_secret",
+        "data-S2/bench.db",
+        "data-S2/bench.db-shm",
+        "data-S2/bench.db-wal",
+        "data-S2/noexp.lock",
+        "data-S2/palaces/.palace-files.sqlite3",
+        "data-S2/server-output-*.log (stdout+stderr captured by bench)",
+        "server-under-test (copy of the binary, created by bench)",
+        "ws-S2-<meta>/… (throwaway workspace or plugin copy, created by bench)"
+      ],
+      "files": [
+        {
+          "path": "data-A/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-A/bench.db",
+          "size": 4096
+        },
+        {
+          "path": "data-A/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-A/bench.db-wal",
+          "size": 1223672
+        },
+        {
+          "path": "data-A/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-A/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-A/server-output-1796157024363.log",
+          "size": 241
+        },
+        {
+          "path": "data-A/server-output-1796157025105.log",
+          "size": 241
+        },
+        {
+          "path": "data-A5/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-A5/bench.db",
+          "size": 4096
+        },
+        {
+          "path": "data-A5/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-A5/bench.db-wal",
+          "size": 1095952
+        },
+        {
+          "path": "data-A5/logs/noexp-2026-12-01.log",
+          "size": 279
+        },
+        {
+          "path": "data-A5/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-A5/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-A5/server-output-1796157025124.log",
+          "size": 241
+        },
+        {
+          "path": "data-A5/server-output-1796157025208.log",
+          "size": 452
+        },
+        {
+          "path": "data-D/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-D/bench.db",
+          "size": 4096
+        },
+        {
+          "path": "data-D/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-D/bench.db-wal",
+          "size": 1149512
+        },
+        {
+          "path": "data-D/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-D/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-D/server-output-1796157025227.log",
+          "size": 241
+        },
+        {
+          "path": "data-S2/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-S2/bench.db",
+          "size": 4096
+        },
+        {
+          "path": "data-S2/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-S2/bench.db-wal",
+          "size": 914672
+        },
+        {
+          "path": "data-S2/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-S2/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-S2/server-output-1796157026353.log",
+          "size": 241
+        },
+        {
+          "path": "server-under-test",
+          "size": 74487800
+        },
+        {
+          "path": "ws-S2-<meta>/.git/COMMIT_EDITMSG",
+          "size": 11
+        },
+        {
+          "path": "ws-S2-<meta>/.git/config",
+          "size": 137
+        },
+        {
+          "path": "ws-S2-<meta>/.git/description",
+          "size": 73
+        },
+        {
+          "path": "ws-S2-<meta>/.git/HEAD",
+          "size": 21
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/applypatch-msg.sample",
+          "size": 478
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/commit-msg.sample",
+          "size": 1972
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/fsmonitor-watchman.sample",
+          "size": 4611
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/post-update.sample",
+          "size": 189
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-applypatch.sample",
+          "size": 424
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-commit.sample",
+          "size": 1649
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-merge-commit.sample",
+          "size": 416
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-push.sample",
+          "size": 1374
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-rebase.sample",
+          "size": 4898
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-receive.sample",
+          "size": 544
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/prepare-commit-msg.sample",
+          "size": 1492
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/push-to-checkout.sample",
+          "size": 2783
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/sendemail-validate.sample",
+          "size": 2308
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/update.sample",
+          "size": 3650
+        },
+        {
+          "path": "ws-S2-<meta>/.git/index",
+          "size": 289
+        },
+        {
+          "path": "ws-S2-<meta>/.git/info/exclude",
+          "size": 240
+        },
+        {
+          "path": "ws-S2-<meta>/.git/logs/HEAD",
+          "size": 152
+        },
+        {
+          "path": "ws-S2-<meta>/.git/logs/refs/heads/main",
+          "size": 152
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/00/0de147f7be64403f437a46bb6ea270ba9aad2f",
+          "size": 55
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/3d/d24dfe12f794064cb9576bf6d8abdf40807f27",
+          "size": 117
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/b2/474f57082010958ea2fb1c8f43266bda88d90b",
+          "size": 120
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/df/967b96a579e45a18b8251732d16804b2e56a55",
+          "size": 20
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/e2/c0ed454b81a92ee9f82f449c6e57413ae3ad91",
+          "size": 237
+        },
+        {
+          "path": "ws-S2-<meta>/.git/refs/heads/main",
+          "size": 41
+        },
+        {
+          "path": "ws-S2-<meta>/AGENTS.md",
+          "size": 39
+        },
+        {
+          "path": "ws-S2-<meta>/CLAUDE.md",
+          "size": 399
+        },
+        {
+          "path": "ws-S2-<meta>/dirty<inject>file.txt",
+          "size": 17
+        },
+        {
+          "path": "ws-S2-<meta>/README.txt",
+          "size": 5
+        }
+      ],
+      "watchedDirsExistedBefore": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": false
+      },
+      "watchedDirsUnchanged": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": true
+      },
+      "newNoexpTempEntries": [],
+      "serverOpenFilesGroupD": [
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/server-under-test",
+        "/usr/lib/dyld",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/bench.db-shm",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/noexp.lock",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/bench.db",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/bench.db-wal",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-ADxeyn/data-D/palaces/.palace-files.sqlite3"
+      ]
+    }
+  }
+}

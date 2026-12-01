@@ -9,14 +9,14 @@
     "preview": "vite preview --port 1420 --strictPort",
     "typecheck": "tsc --noEmit",
     "test:ts": "node --test tests",
-    "test:rust": "NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file cargo test --workspace",
+    "test:rust": "node scripts/test-rust.mjs",
     "test": "pnpm typecheck && pnpm test:ts && pnpm test:rust",
     "check": "node scripts/check.mjs",
     "metrics": "node scripts/metrics.mjs",
     "gen:bindings": "node scripts/gen-bindings.mjs",
-    "tauri": "cd crates/desktop && tauri",
-    "tauri:dev": "cd crates/desktop && tauri dev",
-    "tauri:build": "cd crates/desktop && tauri build"
+    "tauri": "node clients/desktop.mjs",
+    "tauri:dev": "node clients/desktop.mjs dev",
+    "tauri:build": "node clients/desktop.mjs build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

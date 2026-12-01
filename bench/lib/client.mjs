@@ -54,8 +54,9 @@ export class CommandError extends Error {
 }
 
 export class ShellClient {
-  constructor(port) {
+  constructor(port, testGatewayAddress) {
     this.port = port;
+    this.testGatewayAddress = testGatewayAddress;
     this.origin = `http://127.0.0.1:${port}`;
     this.cookie = null;
     this.sessionId = null;
@@ -79,9 +80,10 @@ export class ShellClient {
     });
     if (res.status === 200) {
       const setCookie = (res.headers["set-cookie"] ?? []).join("; ");
-      const m = /noexp_session=([^;]+)/.exec(setCookie);
-      this.sessionId = m ? m[1] : null;
-      this.cookie = m ? `noexp_session=${m[1]}` : null;
+      const cookie = setCookie.split(";", 1)[0];
+      const separator = cookie.indexOf("=");
+      this.sessionId = separator > 0 ? cookie.slice(separator + 1) : null;
+      this.cookie = this.sessionId ? cookie : null;
       this.cookieAttributes = setCookie;
       this.csrf = res.json?.csrfToken ?? null;
     }
@@ -250,7 +252,7 @@ export class ShellClient {
     return this.waitFor((e) => e.payload?.runId === runId && ShellClient.isTerminal(e), timeoutMs);
   }
 
-  async send(conversationId, content, { model = null, parentId = null } = {}) {
+  async send(conversationId, content, { model = null, parentId = null, enableThinking = false, reasoningEffort = null } = {}) {
     const tSend = now();
     const res = await this.commandRaw("send_message", {
       req: {
@@ -260,7 +262,8 @@ export class ShellClient {
         model,
         skillId: null,
         attachments: [],
-        enableThinking: false,
+        enableThinking,
+        ...(reasoningEffort && { reasoningEffort }),
         enableBrowser: false,
       },
     });
@@ -381,7 +384,7 @@ export function percentile(values, p) {
 
 /** Starts a session against a freshly started server and points it at the fake gateway. */
 export async function connect(server, gatewayBaseUrl) {
-  const client = new ShellClient(server.port);
+  const client = new ShellClient(server.port, server.testGatewayAddress);
   const ex = await client.exchange(server.bootstrapToken);
   if (ex.status !== 200 || !client.cookie || !client.csrf) {
     throw new Error(`bootstrap exchange failed: HTTP ${ex.status} ${ex.text.slice(0, 200)}`);
@@ -391,13 +394,13 @@ export async function connect(server, gatewayBaseUrl) {
   return client;
 }
 
-/**
- * Saves the gateway URL the way Settings does. `hasApiKey:true` with an empty `apiKey` is the
- * frontend's "keep the stored key" form: it makes the server skip its keychain write/delete.
- */
+/** Enables HTTP Responses on the isolated fixture selected when the real server started. */
 export async function pointAtGateway(client, gatewayBaseUrl) {
+  if (gatewayBaseUrl !== `http://${client.testGatewayAddress}/v1`) {
+    throw new Error("The requested gateway must be the server's explicit loopback Responses fixture");
+  }
   const cfg = await client.command("get_config");
   return client.command("save_config", {
-    config: { ...cfg, gatewayBaseUrl, apiKey: "", hasApiKey: true },
+    config: { ...cfg, gatewayTransport: "http", apiKey: "loopback-only-bench-token", hasApiKey: true },
   });
 }

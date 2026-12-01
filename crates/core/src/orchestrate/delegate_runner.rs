@@ -645,7 +645,15 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                 let verdict = parse_verifier_verdict(&v_outcome.content);
                 let verifier_passed = verdict.passed && has_evidence;
                 last_verified = Some(verifier_passed);
-                last_verifier_feedback = Some(verdict.feedback.clone());
+                let feedback = if has_evidence {
+                    verdict.feedback.clone()
+                } else {
+                    format!(
+                        "{} (Missing verifiable stored evidence refs; execute tools to produce stored output.)",
+                        verdict.feedback
+                    )
+                };
+                last_verifier_feedback = Some(feedback.clone());
                 if !verifier_passed {
                     let verifier_trace = RunTraceRecorder::with_parent_and_role(
                         self.sub_runner.store.as_ref(),
@@ -740,14 +748,6 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                 }
 
                 if rework_attempts < MAX_REWORK_ATTEMPTS {
-                    let missing_note = if has_evidence {
-                        verdict.feedback
-                    } else {
-                        format!(
-                            "{} (Missing verifiable stored evidence refs; execute tools to produce stored output.)",
-                            verdict.feedback
-                        )
-                    };
                     // Verify remaining parent budget before triggering rework pass.
                     if compute_remaining_child_budget(
                         role,
@@ -771,13 +771,13 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                             rework_attempts,
                             Some(false),
                             Some(format!(
-                                "{missing_note} (Parent budget exhausted; skipped rework pass.)"
+                                "{feedback} (Parent budget exhausted; skipped rework pass.)"
                             )),
                             cumulative_steps_used,
                         );
                     }
                     rework_attempts += 1;
-                    rework_feedback = Some(missing_note.clone());
+                    rework_feedback = Some(feedback.clone());
                     parent_trace.record(
                         RunPhase::ExecutingTool,
                         0,
@@ -786,7 +786,7 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                         "delegate_rework",
                         None,
                         format!(
-                            "role={} rework={rework_attempts} feedback={missing_note}",
+                            "role={} rework={rework_attempts} feedback={feedback}",
                             role.as_str()
                         ),
                     );

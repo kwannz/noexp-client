@@ -128,8 +128,8 @@ impl SqliteStore {
             conn.execute(
                 "INSERT INTO global_config (
                     id, gateway_base_url, api_key, global_user_rules,
-                    balance_usd, default_model, max_self_heal_retries
-                ) VALUES (1, ?1, '', ?2, ?3, ?4, ?5)",
+                    balance_usd, default_model, max_self_heal_retries,auxiliary_model,commit_model
+                ) VALUES (1, ?1, '', ?2, ?3, ?4, ?5,?4,?4)",
                 params![
                     defaults.gateway_base_url,
                     defaults.global_user_rules,
@@ -310,7 +310,8 @@ impl SqliteStore {
                     balance_usd, default_model, max_self_heal_retries,
                     default_permission_mode, command_allow_prefixes_json,
                     command_deny_prefixes_json, strict_grounding,
-                    auxiliary_model, commit_model, default_reasoning_effort, commit_style
+                    auxiliary_model, commit_model, default_reasoning_effort, commit_style,
+                    gateway_transport,gateway_migration_notice,gateway_key_needs_replacement
              FROM global_config WHERE id = 1",
             [],
             |row| {
@@ -326,7 +327,6 @@ impl SqliteStore {
                     .get::<_, Option<String>>(10)?
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
-                let effort_raw: String = row.get(11)?;
                 let commit_style_raw: String = row.get(12)?;
                 let commit_style = {
                     let trimmed = commit_style_raw.trim();
@@ -336,11 +336,19 @@ impl SqliteStore {
                         trimmed.to_string()
                     }
                 };
+                let needs_key:bool=row.get(15)?;
+                let transport:String=row.get(13)?;
+                let gateway_transport=match transport.as_str() {
+                    "websocket"=>kernel::GatewayTransport::Websocket, "http"=>kernel::GatewayTransport::Http,
+                    other=>return Err(rusqlite::Error::FromSqlConversionFailure(13,rusqlite::types::Type::Text,
+                        format!("Unsupported saved gateway transport {other}").into())),
+                };
                 Ok(GlobalConfig {
                     gateway_base_url: row.get(0)?,
-                    api_key: stored_key.clone(),
-                    has_api_key,
-                    api_key_hint: api_key_hint.clone(),
+                    gateway_transport, gateway_migration_notice:row.get(14)?,
+                    api_key: if needs_key {String::new()} else {stored_key.clone()},
+                    has_api_key:has_api_key && !needs_key,
+                    api_key_hint:if needs_key {None} else {api_key_hint.clone()},
                     keychain_degraded,
                     global_user_rules: row.get(1)?,
                     balance_usd: row.get(2)?,
@@ -358,9 +366,7 @@ impl SqliteStore {
                     strict_grounding: strict_i != 0,
                     auxiliary_model,
                     commit_model,
-                    default_reasoning_effort: crate::conversations::parse_reasoning_effort(
-                        &effort_raw,
-                    ),
+                    default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 11)?,
                     commit_style,
                 })
             },
@@ -370,21 +376,11 @@ impl SqliteStore {
 
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
         let normalized_url = config.gateway_base_url.trim().trim_end_matches('/');
-        if normalized_url.is_empty() {
-            return Err(AppError::InvalidInput(
-                "gatewayBaseUrl cannot be empty".to_string(),
-            ));
+        if normalized_url != kernel::DEFAULT_GATEWAY_URL {
+            return Err(AppError::InvalidInput("Only the NOEXP model gateway is supported".into()));
         }
-        let lower_url = normalized_url.to_ascii_lowercase();
-        if !(lower_url.starts_with("http://") || lower_url.starts_with("https://")) {
-            return Err(AppError::InvalidInput(
-                "gatewayBaseUrl must start with http:// or https://".to_string(),
-            ));
-        }
-        if config.default_model.trim().is_empty() {
-            return Err(AppError::InvalidInput(
-                "defaultModel cannot be empty".to_string(),
-            ));
+        for model in [Some(config.default_model.as_str()),config.auxiliary_model.as_deref(),config.commit_model.as_deref()].into_iter().flatten() {
+            if model.trim()!=kernel::DEFAULT_MODEL_ID { return Err(AppError::InvalidInput("Only gpt-6.1-terra is supported".into())); }
         }
         if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
             return Err(AppError::InvalidInput(
@@ -396,10 +392,11 @@ impl SqliteStore {
         // - Non-empty `api_key`: store/replace in secret backend.
         // - Empty `api_key` + `has_api_key == false`: explicitly clear stored secret.
         // - Empty `api_key` + `has_api_key == true`: preserve existing secret when editing other settings.
+        let pending_key:bool=self.lock_read_conn()?.query_row("SELECT gateway_key_needs_replacement FROM global_config WHERE id=1",[],|row|row.get(0)).db()?;
         let trimmed_key = config.api_key.trim();
         if !trimmed_key.is_empty() {
             self.secrets.set_api_key(trimmed_key)?;
-        } else if !config.has_api_key {
+        } else if !config.has_api_key && !pending_key {
             self.secrets.delete_api_key()?;
         }
 
@@ -407,18 +404,11 @@ impl SqliteStore {
         let deny_json = serde_json::to_string(&config.command_deny_prefixes)?;
         let perm_str = crate::workspace::permission_mode_str(config.default_permission_mode);
         let strict_i = if config.strict_grounding { 1 } else { 0 };
-        let auxiliary_model = config
-            .auxiliary_model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let commit_model = config
-            .commit_model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let gateway_transport=match config.gateway_transport {
+            kernel::GatewayTransport::Websocket=>"websocket", kernel::GatewayTransport::Http=>"http",
+        };
         let effort_str =
-            crate::conversations::reasoning_effort_str(config.default_reasoning_effort);
+            config.default_reasoning_effort.as_str();
         let commit_style = {
             let trimmed = config.commit_style.trim();
             if trimmed.is_empty() {
@@ -444,7 +434,9 @@ impl SqliteStore {
                  auxiliary_model = ?10,
                  commit_model = ?11,
                  default_reasoning_effort = ?12,
-                 commit_style = ?13
+                 commit_style = ?13, gateway_transport = ?14,
+                 gateway_migration_notice = ?15 OR (gateway_key_needs_replacement AND NOT ?16),
+                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16
              WHERE id = 1",
             params![
                 normalized_url,
@@ -456,10 +448,10 @@ impl SqliteStore {
                 allow_json,
                 deny_json,
                 strict_i,
-                auxiliary_model,
-                commit_model,
+                kernel::DEFAULT_MODEL_ID,
+                kernel::DEFAULT_MODEL_ID,
                 effort_str,
-                commit_style,
+                commit_style,gateway_transport,config.gateway_migration_notice,!trimmed_key.is_empty(),
             ],
         )
         .db()?;

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, Embedder, EventSink, RunEvent, MemoryEntry,
+    AppError, AppResult, AskRequest, AskKind, EventSink, RunEvent, MemoryEntry,
     MemoryRememberedPayload, MemorySource, MemoryStore, RiskCategory, RuleLayer,
 };
 
@@ -123,9 +123,7 @@ pub struct RememberToolContext<'a> {
     /// Untrusted source texts observed in this run/conversation (tool outputs, browser pages,
     /// workspace files, `<untrusted_project_context>`). Any substantive overlap forces `AskGate` (F4b / M20 §1).
     pub untrusted_sources: &'a [String],
-    pub keyword_only: bool,
     pub store: &'a dyn MemoryStore,
-    pub embedder: Option<&'a dyn Embedder>,
     pub ask_gate: &'a AskGate,
     pub cancel_rx: Option<&'a mut watch::Receiver<bool>>,
     pub sink: &'a dyn EventSink,
@@ -212,17 +210,6 @@ pub async fn execute_remember_tool(
         }
     }
 
-    let embedding: Option<Vec<f32>> = if !ctx.keyword_only {
-        if let Some(emb) = ctx.embedder {
-            let mut vecs = emb.embed(std::slice::from_ref(&sanitized)).await?;
-            vecs.pop()
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let entry = MemoryEntry {
         id: Uuid::new_v4().to_string(),
         palace_id: writable_palace.clone(),
@@ -234,7 +221,7 @@ pub async fn execute_remember_tool(
         created_at: Utc::now().to_rfc3339(),
     };
 
-    let saved = ctx.store.save(&entry, embedding.as_deref()).await?;
+    let saved = ctx.store.save(&entry, None).await?;
     ctx.sink.emit(RunEvent::MemoryRemembered(
         MemoryRememberedPayload {
             conversation_id: ctx.conversation_id.to_string(),
@@ -251,7 +238,7 @@ pub async fn execute_remember_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -399,9 +386,7 @@ mod tests {
                 mounted_palace_ids: &mounted,
                 tainted_by_untrusted: true,
                 untrusted_sources: &[],
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),
@@ -429,9 +414,7 @@ mod tests {
                 mounted_palace_ids: &mounted,
                 tainted_by_untrusted: false,
                 untrusted_sources: &[],
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),
@@ -454,9 +437,7 @@ mod tests {
                 mounted_palace_ids: &mounted,
                 tainted_by_untrusted: false,
                 untrusted_sources: &[],
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),
@@ -532,8 +513,6 @@ mod tests {
                 },
             ],
             store.as_ref(),
-            None,
-            true,
         )
         .await
         .expect("auto distill");
@@ -554,9 +533,7 @@ mod tests {
                 mounted_palace_ids: &mounted_a,
                 tainted_by_untrusted: false,
                 untrusted_sources: &[],
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),
@@ -566,7 +543,6 @@ mod tests {
         .expect("explicit remember");
 
         // Retrieve from conv-a cannot access unmounted Palace B
-        let kw_set: HashSet<String> = mounted_a.iter().cloned().collect();
         let forbidden_retrieve = execute_retrieve_tool(
             &RetrieveToolInput {
                 query: "confidential".to_string(),
@@ -576,9 +552,7 @@ mod tests {
             },
             &RetrieveToolContext {
                 mounted_palace_ids: &mounted_a,
-                keyword_only_palaces: &kw_set,
                 store: store.as_ref(),
-                embedder: None,
                 budget_tokens: 1000,
             },
         )
@@ -642,9 +616,7 @@ mod tests {
                 mounted_palace_ids: &mounted,
                 tainted_by_untrusted: false,
                 untrusted_sources: &untrusted_sources,
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),
@@ -684,9 +656,7 @@ mod tests {
                 mounted_palace_ids: &mounted,
                 tainted_by_untrusted: false,
                 untrusted_sources: &untrusted_sources,
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),
@@ -711,9 +681,7 @@ mod tests {
                 mounted_palace_ids: &mounted,
                 tainted_by_untrusted: false,
                 untrusted_sources: &untrusted_sources,
-                keyword_only: true,
                 store: store.as_ref(),
-                embedder: None,
                 ask_gate: &gate,
                 cancel_rx: None,
                 sink: sink.as_ref(),

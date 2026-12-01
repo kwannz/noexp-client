@@ -28,6 +28,7 @@ fn cap_to_str(cap: CapabilityKind) -> &'static str {
     match cap {
         CapabilityKind::Browser => "browser",
         CapabilityKind::Ssh => "ssh",
+        CapabilityKind::Computer => "computer",
     }
 }
 
@@ -35,6 +36,7 @@ fn parse_cap(raw: &str) -> AppResult<CapabilityKind> {
     match raw {
         "browser" => Ok(CapabilityKind::Browser),
         "ssh" => Ok(CapabilityKind::Ssh),
+        "computer" => Ok(CapabilityKind::Computer),
         other => Err(AppError::Storage(format!("Unknown capability: {other}"))),
     }
 }
@@ -118,6 +120,9 @@ impl SqliteStore {
                 "Palace name cannot be empty".to_string(),
             ));
         }
+        if !palace.keyword_only {
+            return Err(AppError::InvalidInput("NOEXP memory uses keyword search. Save the palace in keyword mode.".into()));
+        }
         let id = if palace.id.trim().is_empty() {
             Uuid::new_v4().to_string()
         } else {
@@ -135,11 +140,7 @@ impl SqliteStore {
                 .map(ToString::to_string),
             external_api_key: None,
             has_external_api_key: palace.has_external_api_key,
-            embedding_model: if palace.embedding_model.trim().is_empty() {
-                "text-embedding-3-small".to_string()
-            } else {
-                palace.embedding_model.trim().to_string()
-            },
+            embedding_model: String::new(),
             embedding_dim: if palace.embedding_dim == 0 {
                 1536
             } else {
@@ -152,10 +153,14 @@ impl SqliteStore {
         };
         let conn = self.lock_conn()?;
         conn.execute(
-            "INSERT OR REPLACE INTO palaces (
+            "INSERT INTO palaces (
                 id, name, backend, external_url, embedding_model, embedding_dim,
                 chunk_size, chunk_overlap, keyword_only, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, backend=excluded.backend,
+                 external_url=excluded.external_url, embedding_dim=excluded.embedding_dim,
+                 chunk_size=excluded.chunk_size, chunk_overlap=excluded.chunk_overlap,
+                 keyword_only=excluded.keyword_only, updated_at=excluded.updated_at",
             params![
                 saved.id,
                 saved.name,
@@ -215,29 +220,63 @@ impl SqliteStore {
         conversation_id: &str,
         palace_ids: &[String],
     ) -> AppResult<Vec<ConversationPalaceMount>> {
+        let conv_trimmed = conversation_id.trim();
+        if conv_trimmed.is_empty() {
+            return Err(AppError::InvalidInput(
+                "conversationId cannot be empty".to_string(),
+            ));
+        }
         let now = Utc::now().to_rfc3339();
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
+        let conv_exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM conversations WHERE id = ?1",
+                params![conv_trimmed],
+                |row| row.get(0),
+            )
+            .optional()
+            .db()?;
+        if conv_exists.is_none() {
+            return Err(AppError::NotFound(format!(
+                "Conversation not found: {conv_trimmed}"
+            )));
+        }
+        let mut unique_ids: Vec<String> = Vec::new();
+        for raw in palace_ids {
+            let pid = raw.trim();
+            if pid.is_empty() || unique_ids.iter().any(|existing| existing == pid) {
+                continue;
+            }
+            let palace_exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM palaces WHERE id = ?1",
+                    params![pid],
+                    |row| row.get(0),
+                )
+                .optional()
+                .db()?;
+            if palace_exists.is_none() {
+                return Err(AppError::NotFound(format!("Palace not found: {pid}")));
+            }
+            unique_ids.push(pid.to_string());
+        }
         tx.execute(
             "DELETE FROM conversation_palace_mounts WHERE conversation_id = ?1",
-            params![conversation_id],
+            params![conv_trimmed],
         )
         .db()?;
         let mut out = Vec::new();
-        for raw in palace_ids {
-            let pid = raw.trim();
-            if pid.is_empty() || out.iter().any(|m: &ConversationPalaceMount| m.palace_id == pid) {
-                continue;
-            }
+        for pid in unique_ids {
             tx.execute(
                 "INSERT INTO conversation_palace_mounts (conversation_id, palace_id, mounted_at)
                  VALUES (?1, ?2, ?3)",
-                params![conversation_id, pid, now],
+                params![conv_trimmed, pid, now],
             )
             .db()?;
             out.push(ConversationPalaceMount {
-                conversation_id: conversation_id.to_string(),
-                palace_id: pid.to_string(),
+                conversation_id: conv_trimmed.to_string(),
+                palace_id: pid,
                 mounted_at: now.clone(),
             });
         }
@@ -383,37 +422,18 @@ impl SqliteStore {
         state: Option<BrowserControlState>,
         space_id: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
-        let mut conv = self.get_conversation(conversation_id)?;
-        if let Some(pid) = profile_id {
-            conv.browser_profile_id = pid
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string);
-        }
-        if let Some(st) = state {
-            conv.browser_control_state = st;
-        }
-        if let Some(sid) = space_id {
-            conv.browser_space_id = sid
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string);
-        }
-        conv.updated_at = Utc::now().to_rfc3339();
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "UPDATE conversations
-             SET browser_profile_id = ?1, browser_control_state = ?2, browser_space_id = ?3, updated_at = ?4
-             WHERE id = ?5",
-            params![
-                conv.browser_profile_id,
-                control_state_to_str(conv.browser_control_state),
-                conv.browser_space_id,
-                conv.updated_at,
-                conv.id,
-            ],
-        )
-        .db()?;
-        Ok(conv)
+        let clean = |value: Option<Option<&str>>| {
+            value.flatten().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
+        };
+        self.lock_conn()?.execute(
+            "UPDATE conversations SET
+             browser_profile_id = CASE WHEN ?1 THEN ?2 ELSE browser_profile_id END,
+             browser_control_state = COALESCE(?3, browser_control_state),
+             browser_space_id = CASE WHEN ?4 THEN ?5 ELSE browser_space_id END,
+             updated_at = ?6 WHERE id = ?7",
+            params![profile_id.is_some(), clean(profile_id), state.map(control_state_to_str),
+                    space_id.is_some(), clean(space_id), Utc::now().to_rfc3339(), conversation_id],
+        ).db()?;
+        self.get_conversation(conversation_id)
     }
 }

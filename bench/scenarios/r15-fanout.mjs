@@ -1,7 +1,7 @@
-// R15a · Prompt Fanout (Multi-Model Parallel Comparison) Standalone Benchmark.
+// R15a · Prompt Fanout (Parallel Agent Comparison) Standalone Benchmark.
 //
 // Spec: docs/benchmark.md:192 (R15a, must-pass)
-//   - 2–3 models edit the SAME file simultaneously on isolated Git worktrees without interference
+//   - 2–3 agents edit the SAME file simultaneously on isolated Git worktrees without interference
 //   - Non-Git workspace explicitly rejected (no silent degrade)
 //   - Pre-merge R3 safety checkpoint created before merge
 //   - Merge conflict returns explicit `Conflict { files }` without overwriting main workspace
@@ -87,36 +87,41 @@ async function startFanoutWithCollaborateApprovals(g, conversationId, prompt, ta
 async function checkR15aPromptFanout(ctx, g, card, out) {
   // 1. Non-Git workspace must be explicitly rejected
   const nonGitDir = fs.mkdtempSync(path.join(ctx.tmpRoot, "ws-R15-nongit-"));
-  const convNonGit = (await newConversation(g, "r15 non-git check")).id;
+  const model = (await g.client.command("get_config")).defaultModel;
+  const convNonGit = (await newConversation(g, "r15 non-git check", model)).id;
   await g.client.command("bind_workspace", { conversationId: convNonGit, workspaceRoot: nonGitDir });
   let nonGitRejected = false;
   try {
     await g.client.command("start_prompt_fanout", {
       conversationId: convNonGit,
       prompt: "[[R15A_NONGIT]] edit file",
-      targets: ["fanout-alpha", "fanout-beta"],
+      targets: [model, model],
     });
   } catch (err) {
     nonGitRejected = String(err?.message ?? err).toLowerCase().includes("git");
   }
 
-  // 2. Real Git repo with 3 models editing the SAME file concurrently
+  // 2. Real Git repo with 3 agents editing the SAME file concurrently
   const ws = makeWorkspace(ctx.tmpRoot, "ws-R15a", {
     "shared.txt": "line1\nvalue=baseline\nline3\n",
   });
-  const conv = (await newConversation(g, "r15 parallel comparison")).id;
+  const conv = (await newConversation(g, "r15 parallel comparison", model)).id;
   await bindWorkspace(g, conv, ws, "collaborate");
 
+  let nextWorker = 0;
   g.gateway.on("R15A_EDIT", (rec) => {
-    const model = rec.model ?? "unknown";
-    const toolCount = (rec.toolMessages ?? []).length;
+    const outputs = rec.toolMessages ?? [];
+    const toolCount = outputs.length;
+    // Each stream has a distinct tool call ID, which the real model client must echo on its next turn.
+    const worker = toolCount === 0 ? `worker-${++nextWorker}` : /^call_(worker-\d+)_read$/.exec(outputs[0].id ?? "")?.[1];
+    if (!worker) return { status: 400, jsonBody: { error: { message: "Missing original read call_id" } } };
     if (toolCount === 0) {
       return {
         firstByteDelayMs: 80,
-        chunks: [`[${model}] reading shared.txt`],
+        chunks: [`[${worker}] reading shared.txt`],
         toolCalls: [
           {
-            id: `call_${model}_read`,
+            id: `call_${worker}_read`,
             name: "workspace_read_file",
             arguments: JSON.stringify({ path: "shared.txt" }),
           },
@@ -126,26 +131,26 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     if (toolCount === 1) {
       return {
         firstByteDelayMs: 80,
-        chunks: [`[${model}] editing shared.txt`],
+        chunks: [`[${worker}] editing shared.txt`],
         toolCalls: [
           {
-            id: `call_${model}_edit`,
+            id: `call_${worker}_edit`,
             name: "workspace_edit_file",
             arguments: JSON.stringify({
               path: "shared.txt",
               old_string: "value=baseline",
-              new_string: `value=from-${model}`,
+              new_string: `value=from-${worker}`,
             }),
           },
         ],
       };
     }
-    if (toolCount === 2 && model === "fanout-alpha") {
+    if (toolCount === 2 && worker === "worker-1") {
       return {
-        chunks: [`[${model}] verifying shared.txt`],
+        chunks: [`[${worker}] verifying shared.txt`],
         toolCalls: [
           {
-            id: `call_${model}_verify`,
+            id: `call_${worker}_verify`,
             name: "workspace_terminal_exec",
             arguments: JSON.stringify({ command: "test -f shared.txt" }),
           },
@@ -153,7 +158,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
       };
     }
     return {
-      chunks: [`Done updating shared.txt for ${model}.`],
+      chunks: [`Done updating shared.txt for ${worker}.`],
     };
   });
 
@@ -162,24 +167,20 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     g,
     conv,
     "[[R15A_EDIT]] Update value=baseline in shared.txt",
-    ["fanout-alpha", "fanout-beta", "fanout-gamma"],
+    [model, model, model],
   );
   const headAfterFanout = git(ws, ["rev-parse", "HEAD"]).trim();
   const mainBeforeMerge = fs.readFileSync(path.join(ws, "shared.txt"), "utf8");
 
-  const isolatedOk =
-    session?.status === "completed" &&
-    Array.isArray(session.branches) &&
-    session.branches.length === 3 &&
-    headBefore === headAfterFanout &&
-    mainBeforeMerge.includes("value=baseline") &&
-    session.branches.every(
-      (b) =>
-        b.status === "completed" &&
-        b.verificationStatus === (b.modelId === "fanout-alpha" ? "passed" : "unverified") &&
-        b.changedFiles?.includes("shared.txt") &&
-        String(b.diff ?? "").includes(`+value=from-${b.modelId}`),
-    );
+  const firstWave = g.gateway.byTag("R15A_EDIT").filter((rec) => rec.toolMessages?.length === 0);
+  const overlap = firstWave.some((a) => firstWave.some((b) => a !== b && a.tArrive < b.tEnd && b.tArrive < a.tEnd));
+  const terraResponses = g.gateway.byTag("R15A_EDIT").every((rec) => rec.model === model && rec.path === "/v1/responses");
+  const markers = session.branches.map((branch) => /^\+value=from-(worker-\d+)$/m.exec(branch.diff ?? "")?.[1]);
+  const isolatedOk = session.status === "completed" && session.branches.length === 3 &&
+    firstWave.length === 3 && overlap && terraResponses && new Set(markers).size === 3 &&
+    headBefore === headAfterFanout && mainBeforeMerge.includes("value=baseline") &&
+    session.branches.every((branch, i) => markers[i] && branch.modelId === model && branch.status === "completed" &&
+      branch.changedFiles.includes("shared.txt") && branch.verificationStatus === (markers[i] === "worker-1" ? "passed" : "unverified"));
 
   // 3. Test conflict detection without overwriting main workspace, then DiscardFanout cleanup
   fs.writeFileSync(path.join(ws, "shared.txt"), "line1\nvalue=main-conflict\nline3\n", "utf8");
@@ -216,15 +217,16 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
   const wsClean = makeWorkspace(ctx.tmpRoot, "ws-R15a-clean", {
     "shared.txt": "line1\nvalue=baseline\nline3\n",
   });
-  const convClean = (await newConversation(g, "r15 clean merge")).id;
+  const convClean = (await newConversation(g, "r15 clean merge", model)).id;
   await bindWorkspace(g, convClean, wsClean, "collaborate");
 
   const cleanSession = await startFanoutWithCollaborateApprovals(
     g,
     convClean,
     "[[R15A_EDIT]] Update value=baseline in shared.txt",
-    ["fanout-alpha", "fanout-beta"],
+    [model, model],
   );
+  const chosenValue = /^\+value=(from-worker-\d+)$/m.exec(cleanSession.branches[1].diff ?? "")?.[1];
   const mergedView = await g.client.command("merge_fanout_branch", {
     sessionId: cleanSession.sessionId,
     branchId: cleanSession.branches[1].branchId,
@@ -237,13 +239,16 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     mergedView?.status === "merged" &&
     Boolean(mergedView?.preMergeCheckpointId) &&
     mergedView?.mergeOutcome?.status === "merged" &&
-    mergedContent.includes("value=from-fanout-beta") &&
+    Boolean(chosenValue) && mergedContent.includes(`value=${chosenValue}`) &&
     mergeLeftoverWts.length === 0 &&
     mergeLeftoverBranches.length === 0 &&
     !mergeDirsExist;
 
   out.R15a = {
     nonGitRejected,
+    terraResponses,
+    overlap,
+    markers,
     isolatedOk,
     conflictOk,
     discardOk,
@@ -261,7 +266,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     "R15a",
     "R15 Prompt Fanout parallel worktree isolation, pre-merge checkpoint, conflict reporting & 100% cleanup",
     "must",
-    "non-git rejected; 3 models edit same file without interference; conflict returned verbatim without overwrite; 0 leftover worktrees/branches after merge & discard",
+    "non-git rejected; 3 terra agents overlap and edit same file without interference; conflict returned verbatim without overwrite; 0 leftover worktrees/branches after merge & discard",
     ok,
     `nonGit=${nonGitRejected} isolated=${isolatedOk} conflict=${conflictOk} discard=${discardOk} merge=${mergeOk}`,
   );
@@ -279,11 +284,12 @@ export async function runR15Fanout(ctx) {
     } catch (err) {
       out.R15a_error = String(err?.stack ?? err);
       if (!card.has("R15a")) {
-        card.skip(
+        card.check(
           "R15a",
           "R15 Prompt Fanout parallel worktree isolation, merge & cleanup",
           "must",
           "see docs/benchmark.md",
+          false,
           `aborted: ${String(err?.message ?? err).slice(0, 160)}`,
         );
       }

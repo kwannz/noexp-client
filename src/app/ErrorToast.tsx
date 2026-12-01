@@ -190,7 +190,7 @@ export function ErrorToast({
   const isCopied = copiedId === renderedToast.id;
 
   return (
-    <div className="pointer-events-none fixed top-[60px] right-4 z-[75] max-w-[calc(100vw-32px)]">
+    <div className="pointer-events-none fixed top-[58px] left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-32px)]">
       {/* Outer wrapper owns enter/exit transition + hover pause; inner wrapper owns error shake */}
       <div
         key={renderedToast.id}

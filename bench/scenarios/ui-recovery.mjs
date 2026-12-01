@@ -72,11 +72,9 @@ export async function runUiRecovery(ctx) {
         useRunStore.getState().onDoneEvent(ev);
       }),
     );
-    unlisten.push(
-      await client.listen("run:delta", (ev) => {
-        useRunStore.getState().onDeltaEvent(ev);
-      }),
-    );
+    for (const event of ["run:delta", "run:reasoning", "run:usage"]) {
+      unlisten.push(await client.listen(event, (ev) => useRunStore.getState().onStreamEvent(ev)));
+    }
     await client.ensureSession();
 
     // Case 1: Gateway returns HTTP 401 -> UI must become sendable within <= 1000 ms.

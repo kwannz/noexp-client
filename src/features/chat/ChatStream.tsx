@@ -19,7 +19,6 @@ import type {
   InterruptedRunInfo,
   MemoryEntry,
   MessageNode,
-  ModelSpec,
   Skill,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -38,7 +37,7 @@ import {
   indexInterruptedRunsByMessage,
 } from "@/features/chat/interruptedRun";
 import {
-  resolveQuickPromptClick,
+  selectChatDraft, resolveQuickPromptClick,
   useChatStore,
 } from "@/features/chat/store";
 import {
@@ -54,7 +53,6 @@ interface ChatStreamProps {
   conversationId: string | null;
   activePath: MessageNode[];
   nodes: Record<string, MessageNode>;
-  models: ModelSpec[];
   activePreset: Skill | null;
   streamingMessageId: string | null;
   harnessPhase: RunPhase;
@@ -63,8 +61,10 @@ interface ChatStreamProps {
   scrollSignal: number;
   onOpenSettings: () => void;
   onSwitchBranch: (parentId: string, childId: string) => void;
-  onRetryWithModel: (assistantMessageId: string, modelId: string) => void;
-  onForkFromMessage: (messageId: string) => void;
+  onRetryWithModel: (assistantMessageId: string) => void;
+  onForkFromMessage?: (messageId: string) => void;
+  onReturnToParent?: (text: string) => void;
+  contextEndMessageId?: string | null;
   onToggleMute: (messageId: string, muted: boolean) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onQuickPrompt: (prompt: string) => void;
@@ -87,7 +87,6 @@ export function ChatStream({
   conversationId,
   activePath,
   nodes,
-  models,
   activePreset,
   streamingMessageId,
   harnessPhase,
@@ -98,6 +97,8 @@ export function ChatStream({
   onSwitchBranch,
   onRetryWithModel,
   onForkFromMessage,
+  onReturnToParent,
+  contextEndMessageId,
   onToggleMute,
   onPreviewArtifact,
   onQuickPrompt,
@@ -108,10 +109,19 @@ export function ChatStream({
 }: ChatStreamProps) {
   const { t, locale } = useI18n();
   const tr = t;
+  const { referenceIds, referenceEnd } = useMemo(() => {
+    const referenceIds = new Set<string>();
+    let node = contextEndMessageId ? nodes[contextEndMessageId] : undefined;
+    while (node && !referenceIds.has(node.id)) {
+      referenceIds.add(node.id);
+      node = node.parentId ? nodes[node.parentId] : undefined;
+    }
+    const last = activePath.reduce<string | null>((end, message) => referenceIds.has(message.id) ? message.id : end, null);
+    return { referenceIds, referenceEnd: last };
+  }, [activePath, contextEndMessageId, nodes]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
-  const [openRetryMsgId, setOpenRetryMsgId] = useState<string | null>(null);
   const [rememberedEntries, setRememberedEntries] = useState<MemoryEntry[]>([]);
   const [undoingMemoryId, setUndoingMemoryId] = useState<string | null>(null);
   const [undoMemoryError, setUndoMemoryError] = useState<string | null>(null);
@@ -190,21 +200,14 @@ export function ChatStream({
   );
 
   const handleRetryWithModel = useCallback(
-    (assistantMessageId: string, modelId: string) => {
-      callbacksRef.current.onRetryWithModel(assistantMessageId, modelId);
-    },
-    [],
-  );
-
-  const handleRetryOpenChange = useCallback(
-    (messageId: string, isOpen: boolean) => {
-      setOpenRetryMsgId(isOpen ? messageId : null);
+    (assistantMessageId: string) => {
+      callbacksRef.current.onRetryWithModel(assistantMessageId);
     },
     [],
   );
 
   const handleForkFromMessage = useCallback((messageId: string) => {
-    callbacksRef.current.onForkFromMessage(messageId);
+    callbacksRef.current.onForkFromMessage?.(messageId);
   }, []);
 
   const handleToggleMute = useCallback((messageId: string, muted: boolean) => {
@@ -234,7 +237,7 @@ export function ChatStream({
   }, []);
 
   const handleStarterCardClick = (card: { title: string; prompt: string }) => {
-    const currentDraft = useChatStore.getState().currentDraft;
+    const currentDraft = selectChatDraft(useChatStore.getState(), conversationId).text;
     if (resolveQuickPromptClick({ currentDraft }) === "confirm-with-draft") {
       setPendingStarter(card);
       return;
@@ -245,9 +248,9 @@ export function ChatStream({
 
   const confirmPendingStarter = () => {
     if (!pendingStarter) return;
-    const { currentDraft, stashDraft } = useChatStore.getState();
+    const currentDraft = selectChatDraft(useChatStore.getState(), conversationId).text;
     if (!hasApiKey && currentDraft.trim().length > 0) {
-      stashDraft(currentDraft);
+      useChatStore.getState().updateDraft(conversationId, { stashedDraft: currentDraft });
     }
     const promptToRun = pendingStarter.prompt;
     setPendingStarter(null);
@@ -448,11 +451,11 @@ export function ChatStream({
   }, [activePath.length === 0]);
 
   const pinnedIndex = useMemo(() => {
-    const pinnedMsgId = openRetryMsgId ?? highlightedMessageId;
+    const pinnedMsgId = highlightedMessageId;
     if (!pinnedMsgId) return null;
     const idx = itemIds.indexOf(pinnedMsgId);
     return idx >= 0 ? idx : null;
-  }, [itemIds, openRetryMsgId, highlightedMessageId]);
+  }, [itemIds, highlightedMessageId]);
 
   const virtualWindow = useMemo(
     () =>
@@ -565,7 +568,12 @@ export function ChatStream({
                   </div>
                 </div>
               </div>
-              <Button variant="accent" size="sm" onClick={onOpenSettings}>
+              <Button
+                variant="accent"
+                size="sm"
+                className="shrink-0 whitespace-nowrap"
+                onClick={onOpenSettings}
+              >
                 {t("common.connect")}
               </Button>
             </div>
@@ -612,7 +620,7 @@ export function ChatStream({
           )}
 
           {/* 2x2 Curated Showcase Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-left">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3 pt-1 text-left">
             {STARTER_CARDS.map((card) => {
               const Icon = card.icon;
               const title = t(card.titleKey);
@@ -694,8 +702,6 @@ export function ChatStream({
                     branchDir={branchDir}
                     isStreamingThis={isStreamingThis}
                     harnessPhase={isStreamingThis ? harnessPhase : "idle"}
-                    isRetryOpen={openRetryMsgId === msg.id}
-                    models={models}
                     highlighted={highlightedMessageId === msg.id}
                     locatableMessageIds={locatableMessageIds}
                     interruptedRun={interruptedByMessage[msg.id] ?? null}
@@ -706,13 +712,17 @@ export function ChatStream({
                     }
                     onSwitchBranch={handleSwitchBranch}
                     onRetryWithModel={handleRetryWithModel}
-                    onRetryOpenChange={handleRetryOpenChange}
-                    onForkFromMessage={handleForkFromMessage}
+                    onForkFromMessage={onForkFromMessage && handleForkFromMessage}
+                    referenceOnly={referenceIds.has(msg.id)}
+                    onReturnToParent={onReturnToParent}
                     onToggleMute={handleToggleMute}
                     onPreviewArtifact={handlePreviewArtifact}
                     onLocateMessage={handleLocateMessage}
                     onMeasureHeight={handleMeasureHeight}
                   />
+                  {msg.id === referenceEnd && (
+                    <p className="mt-2 border-t border-hairline pt-2 text-xs text-ink-secondary">{t("side.referenceEnd")}</p>
+                  )}
                   {msgWarnings.length > 0 && (
                     <div data-testid={`grounding-warning-${msg.id}`} role="status" className="rounded-xl border border-accent-warm/45 bg-[var(--accent-warm-soft)]/55 px-3 py-2 text-[11.5px] text-accent-warm space-y-1">
                       <div className="flex items-center gap-1.5 font-semibold">

@@ -1,6 +1,7 @@
 name: Release Installers
 
 on:
+  workflow_call:
   push:
     tags:
       - "v*"
@@ -11,23 +12,20 @@ permissions:
 
 jobs:
   build-installers:
-    name: Build & Smoke Test (${{ matrix.platform }})
+    name: Build & smoke test (${{ matrix.client }} / ${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            artifact_name: noexp-macos
-            bundle_glob: target/release/bundle/dmg/*.dmg,target/release/bundle/macos/*.app
-          - platform: ubuntu-22.04
-            artifact_name: noexp-linux
-            bundle_glob: target/release/bundle/deb/*.deb,target/release/bundle/appimage/*.AppImage
-          - platform: windows-latest
-            artifact_name: noexp-windows
-            bundle_glob: target/release/bundle/msi/*.msi,target/release/bundle/nsis/*.exe
+          - { runner: macos-latest, client: macos, arch: universal, release: universal-apple-darwin/release }
+          - { runner: ubuntu-22.04, client: linux, arch: x86_64, release: release }
+          - { runner: ubuntu-24.04-arm, client: linux, arch: arm64, release: release }
+          - { runner: windows-latest, client: windows, arch: x86_64, release: release }
 
-    runs-on: ${{ matrix.platform }}
-
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/clients/${{ matrix.client }}/target
+      RELEASE_DIR: ${{ github.workspace }}/clients/${{ matrix.client }}/target/${{ matrix.release }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,8 +41,12 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Check the user-created release tag against the application version
+        if: github.ref_type == 'tag'
+        run: node -e "if (process.env.GITHUB_REF_NAME !== 'v' + require('./crates/desktop/tauri.conf.json').version) process.exit(1)"
+
       - name: Install Linux Tauri system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: matrix.client == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -57,13 +59,19 @@ jobs:
             file \
             wget \
             libxdo-dev \
-            xvfb
+            xauth xvfb
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install universal macOS Rust targets
+        if: matrix.client == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> clients/${{ matrix.client }}/target
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -76,67 +84,86 @@ jobs:
       - name: Build Tauri desktop installers
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: pnpm tauri:build
+          NOEXP_CI_SIGNING: "1"
+          NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri:build --client ${{ matrix.client }} --ci ${{ matrix.client == 'macos' && '--target universal-apple-darwin' || '' }}
 
-      - name: Verify macOS bundle and startup smoke check
-        if: matrix.platform == 'macos-latest'
-        shell: bash
+      - name: Build the HTTP shell
+        run: cargo build --release -p server --locked
+
+      - name: Smoke test the real HTTP shell and session dispatch
+        run: node scripts/smoke-server.mjs "${{ env.CARGO_TARGET_DIR }}/release/${{ matrix.client == 'windows' && 'server.exe' || 'server' }}"
+
+      - name: Smoke test the native desktop (Linux)
+        if: matrix.client == 'linux'
+        run: xvfb-run -a node scripts/smoke-client.mjs "${{ env.RELEASE_DIR }}"
+
+      - name: Smoke test the native desktop (Windows and macOS)
+        if: matrix.client != 'linux'
+        run: node scripts/smoke-client.mjs "${{ env.RELEASE_DIR }}"
+
+      - name: Verify macOS application signature
+        if: matrix.client == 'macos'
+        run: codesign --verify --deep --strict "$RELEASE_DIR/bundle/macos/noexp.app"
+
+      - name: Preserve the macOS application's permissions and symlinks
+        if: matrix.client == 'macos'
         run: |
-          set -euo pipefail
-          test -d target/release/bundle/macos/noexp.app
-          test -x target/release/bundle/macos/noexp.app/Contents/MacOS/desktop
-          ls -lh target/release/bundle/dmg/*.dmg
-          cargo build --release -p server --locked
-          ./target/release/server --port 0 --db /tmp/noexp-smoke.db --dist ./dist > /tmp/noexp-smoke.log 2>&1 &
-          SRV_PID=$!
-          sleep 2
-          kill -0 "$SRV_PID"
-          grep -q "noexp HTTP shell listening at" /tmp/noexp-smoke.log
-          kill "$SRV_PID" || true
+          cd "$RELEASE_DIR/bundle/macos"
+          ditto -c -k --sequesterRsrc --keepParent noexp.app noexp.app.zip
 
-      - name: Verify Linux bundle and startup smoke check
-        if: matrix.platform == 'ubuntu-22.04'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -x target/release/desktop
-          ls -lh target/release/bundle/deb/*.deb
-          cargo build --release -p server --locked
-          ./target/release/server --port 0 --db /tmp/noexp-smoke.db --dist ./dist > /tmp/noexp-smoke.log 2>&1 &
-          SRV_PID=$!
-          sleep 2
-          kill -0 "$SRV_PID"
-          grep -q "noexp HTTP shell listening at" /tmp/noexp-smoke.log
-          kill "$SRV_PID" || true
+      - name: Collect installers and verify their updater signatures
+        env:
+          NOEXP_CI_SIGNING: "1"
+          NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node clients/stage-release.mjs ${{ matrix.client }} "${{ env.RELEASE_DIR }}/bundle" "release/${{ matrix.client }}/${{ matrix.arch }}"
 
-      - name: Verify Windows bundle and startup smoke check
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not (Test-Path "target/release/desktop.exe")) { throw "Missing target/release/desktop.exe" }
-          $bundles = Get-ChildItem -Path "target/release/bundle" -Recurse -Include *.msi,*.exe
-          if ($bundles.Count -eq 0) { throw "No Windows installer bundle produced" }
-          $bundles | Format-Table Name, Length
-          cargo build --release -p server --locked
-          $logFile = Join-Path $env:TEMP "noexp-smoke.log"
-          $dbFile = Join-Path $env:TEMP "noexp-smoke.db"
-          $proc = Start-Process -FilePath "target/release/server.exe" -ArgumentList "--port","0","--db",$dbFile,"--dist","./dist" -RedirectStandardOutput $logFile -PassThru -NoNewWindow
-          Start-Sleep -Seconds 2
-          if ($proc.HasExited) { throw "noexp server exited unexpectedly during smoke test" }
-          Stop-Process -Id $proc.Id -Force
-          $content = Get-Content $logFile -Raw
-          if ($content -notmatch "noexp HTTP shell listening at") { throw "Smoke test missing expected startup banner" }
-
-      - name: Upload installer artifacts
+      - name: Upload native installers
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: |
-            target/release/bundle/dmg/*.dmg
-            target/release/bundle/macos/*.app
-            target/release/bundle/deb/*.deb
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/msi/*.msi
-            target/release/bundle/nsis/*.exe
+          name: noexp-${{ matrix.client }}-${{ matrix.arch }}
+          path: release/${{ matrix.client }}/${{ matrix.arch }}/
           if-no-files-found: error
+
+  update-manifest:
+    name: Verify complete signed update feed
+    needs: build-installers
+    if: ${{ vars.NOEXP_UPDATE_BASE_URL != '' || vars.NOEXP_UPDATE_PUBLIC_KEY != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install archive inspectors
+        run: sudo apt-get update && sudo apt-get install -y 7zip msitools
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: noexp-*
+          path: downloads
+      - name: Restore independent platform directories
+        run: |
+          mkdir -p release/{macos,windows,linux}
+          mv downloads/noexp-macos-universal release/macos/universal
+          mv downloads/noexp-windows-x86_64 release/windows/x86_64
+          mv downloads/noexp-linux-arm64 release/linux/arm64
+          mv downloads/noexp-linux-x86_64 release/linux/x86_64
+      - name: Verify all seven packages and reject incomplete Windows MSI releases
+        env:
+          NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
+        run: node clients/test-release.mjs release
+      - name: Generate latest.json using only the trusted public key
+        if: ${{ vars.NOEXP_UPDATE_BASE_URL != '' }}
+        env:
+          NOEXP_UPDATE_PUBLIC_KEY: ${{ vars.NOEXP_UPDATE_PUBLIC_KEY }}
+          NOEXP_UPDATE_BASE_URL: ${{ vars.NOEXP_UPDATE_BASE_URL }}
+        run: node clients/update-manifest.mjs --dir release --base-url "$NOEXP_UPDATE_BASE_URL" --version "$(node -p "require('./crates/desktop/tauri.conf.json').version")"
+      - uses: actions/upload-artifact@v4
+        if: ${{ vars.NOEXP_UPDATE_BASE_URL != '' }}
+        with:
+          name: verified-update-manifest
+          path: release/latest.json

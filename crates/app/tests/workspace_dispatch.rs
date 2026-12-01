@@ -24,6 +24,26 @@ struct StubAppWorkspaceHost {
 }
 
 impl WorkspaceHost for StubAppWorkspaceHost {
+    fn is_git_worktree<'a, 'b, 'f>(&'a self, root: &'b str) -> BoxFut<'f, AppResult<bool>>
+    where 'a: 'f, 'b: 'f, Self: 'f {
+        Box::pin(async move { drivers::workspace_git::LocalWorkspaceHost::new().is_git_worktree(root).await })
+    }
+
+    fn init_git<'a, 'b, 'f>(&'a self, root: &'b str, directory: std::fs::File) -> BoxFut<'f, AppResult<()>>
+    where 'a: 'f, 'b: 'f, Self: 'f {
+        Box::pin(async move { drivers::workspace_git::LocalWorkspaceHost::new().init_git(root, directory).await })
+    }
+
+    fn reveal_directory<'a, 'b, 'f>(&'a self, _directory: &'b str) -> BoxFut<'f, AppResult<()>>
+    where 'a: 'f, 'b: 'f, Self: 'f {
+        Box::pin(async { panic!("Workspace dispatch tests must never show a native file manager") })
+    }
+
+    fn pick_native_folder<'a, 'f>(&'a self) -> BoxFut<'f, AppResult<Option<String>>>
+    where 'a: 'f, Self: 'f {
+        Box::pin(async { panic!("Workspace dispatch tests must never open a native dialog") })
+    }
+
     fn inspect_workspace<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         root_path: &'life1 str,

@@ -12,6 +12,7 @@ import {
   canSwapPanels,
   createDefaultLayout,
   flipSidebarSide as flipSidebarSideModel,
+  normalizeRegionWidths,
   readPersistedLayout,
   resolveViewportTier,
   swapLayoutPanels,
@@ -167,9 +168,7 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
 
   setRegionWidths: (aWidth, bWidth, persist = true) => {
     const { viewportTier, layout } = get();
-    const total = aWidth + bWidth;
-    const pctA = total > 0 ? Math.round(Math.min(72, Math.max(28, (aWidth / total) * 100))) : 50;
-    const pctB = 100 - pctA;
+    const [pctA, pctB] = normalizeRegionWidths(aWidth, bWidth);
     const next: WorkspaceLayout = {
       ...layout,
       regions: [

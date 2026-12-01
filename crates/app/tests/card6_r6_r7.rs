@@ -699,7 +699,7 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
             .expect("enqueue");
         let dequeued = ctx
             .store
-            .dequeue_next_queued_message(&conv.id, "ghost-run-id-never-recorded")
+            .claim_queued_message(&conv.id, "ghost-run-id-never-recorded", None)
             .expect("dequeue");
         assert_eq!(dequeued.as_ref().map(|m| m.id.as_str()), Some(q.id.as_str()));
         assert_eq!(

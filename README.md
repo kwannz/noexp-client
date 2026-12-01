@@ -1,10 +1,26 @@
 # noexp
 
-**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
+**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, Computer Use desktop automation (`agent-desktop`), OpenSSH remote execution, and MCP stdio plugins.
 
 See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the consolidated **`v0.1.0`** changelog.
 
+**Active integration scope:** the target gateway is now exclusively NOEXP Responses (HTTP SSE or WebSocket), with `gpt-6.1-terra` as the sole model. The fixed gateway contract and folder development are being verified. Current requirements are in [`docs/repair-plan.md`](docs/repair-plan.md#current-scope), behavior in [`docs/execution-manual.md`](docs/execution-manual.md#current-contract), and the sole current evidence table in [`docs/integration-progress.md`](docs/integration-progress.md#current-status). Historical capabilities are explicitly marked in the changelog; they are not current product promises.
+
+The integration UI has one workspace tab bar; the global header only opens or closes it. An unbound Diff view asks for a folder instead of reporting zero changes. Files now supports directory browsing, editing, revision-checked saves, file operations and Git initialization through the shared command registry. Workspace and browser state follows its owning conversation. Verification evidence for these paths is maintained in the current status table.
+
+The run-event sequence includes usage packets so completed replies can restore the send control. See the current status table for live gateway and native acceptance evidence. For isolated native acceptance, an absolute `NOEXP_DATA_DIR` keeps its database, lock, logs, file credentials, private WebView and desktop-driver state in that directory and skips legacy data migration.
+
 ---
+
+## Integration verification status
+
+The user approved the concrete UI design after the implementation hold. Integration now follows that recorded design while retaining existing code, project data and the single chat/backend contracts. Approval does not replace live acceptance. See [ADR-010](docs/architecture-governance.md#adr-010).
+
+The sidebar presents conversation history and compact utility actions without the former skill preset cards.
+
+Related side chats reuse the chat renderer, message database, model entry point and workspace binding. The parent and reference cutoff are persisted, and inherited messages are supplied as reference rather than instructions to execute. This feature is still undergoing independent UI and live acceptance; its remaining checks are tracked under SIDE-01 in the current status table.
+
+The current isolated integration preserves the card 2–6 behavior and main's M7/UI/protocol changes. The current status table is the authority for static checks, full tests, strict benchmarks, architecture budgets and real acceptance. Historical results apply only to their recorded snapshots. Computer Use and related side chats have explicit implementation and acceptance entries there. See [`docs/integration-progress.md`](docs/integration-progress.md) for evidence and [`docs/architecture-governance.md`](docs/architecture-governance.md) for ownership and migration decisions.
 
 ## Prerequisites
 
@@ -20,9 +36,10 @@ See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and err
   ```
 - **Optional external tools**:
   - `ego-browser` (**ego lite**) for browser automation
+  - `agent-desktop` (`vercel-labs/agent-desktop`) for local desktop accessibility-tree automation (Computer Use)
   - `ssh` (**OpenSSH** client) for remote host operations
   - `git` for isolated Worktree, unified Diff, and turn Checkpoint rollbacks
-  - **Qdrant** (optional) for external Memory Palace vector backends
+  - **Qdrant** (optional) for external Memory Palace storage
 
 ---
 
@@ -107,7 +124,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
      crates/core  crates/store  crates/net  crates/drivers
           └────────────┴──────┬──────┴────────────┘
                        ┌──────▼──────┐
-                       │crates/kernel│  Shared types, ports, AppError (<=1500 LOC)
+                       │crates/kernel│  Shared types, ports, AppError (budget: 1500 LOC)
                        └─────────────┘
 ```
 
@@ -115,8 +132,8 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 |---|---|---|
 | `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
 | `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets | Database & OS keychain |
-| `net` | Model streaming (OpenAI & Anthropic), embeddings, Qdrant REST v1, live gateway model catalog | Network |
-| `drivers` | `ego lite` browser driver, OpenSSH executor, MCP stdio plugin host | Spawning processes |
+| `net` | NOEXP Responses HTTP/SSE and WebSocket, Qdrant REST v1, real Terra catalog metadata | Network |
+| `drivers` | `ego lite` browser driver, `agent-desktop` Computer Use driver, managed local terminal/sandbox, OpenSSH executor, MCP stdio plugin host | Spawning processes |
 | `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
 | `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
 | `desktop` | Tauri v2 native desktop shell & isolated preview protocol | Tauri runtime |
@@ -128,19 +145,30 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 
 ### Model Gateway & Secrets
 
-- Open **Settings → Gateway** to configure an OpenAI-compatible or Anthropic endpoint and API key.
-- API keys are stored in your **OS keychain** (macOS Keychain / Windows Credential Manager / Linux Secret Service). If no keychain is available, noexp degrades explicitly to a `0600` key file and flags it in Settings.
-  `pnpm test`, `pnpm test:rust`, and the CI Rust test step set `NOEXP_TEST_MODE=1` and `NOEXP_SECRET_BACKEND=file`. The file backend stores credentials beside the temporary database with `0600` permissions and reports `keychainDegraded`. Set both variables explicitly when invoking Cargo or the benchmark directly. With neither variable set, store unit tests that reach the OS keychain stop at `STO-016` before access. Tests in other crates can still access the OS keychain through the store dependency. Invalid backend settings fail at storage initialization.
+- Open **Settings → Gateway** to save the NOEXP API key and select Responses HTTP/SSE or WebSocket. The only base URL is `https://ai.noexp.net/v1`; HTTP uses `https://ai.noexp.net/v1/responses` and WebSocket uses `wss://ai.noexp.net/v1/responses`. The sole model is `gpt-6.1-terra`. Main, delegated, compaction, enhancement, title and commit-generation requests use the same model entry point.
+- Explicit reasoning levels are `low`, `medium`, `high`, `xhigh` and `max`, sent without remapping. Default omits the entire `reasoning` object; a rejected level is surfaced as an error. No other provider, protocol or model is supported.
+- API keys are stored in your **OS keychain** (macOS Keychain / Windows Credential Manager / Linux Secret Service). If no keychain is available, noexp explicitly uses a local key file and flags it in Settings. The file mode is restricted to `0600` on Unix; Windows file ACL protection still requires PLAT-01 verification.
+  `pnpm test`, `pnpm test:rust`, and the CI Rust test step set `NOEXP_TEST_MODE=1` and `NOEXP_SECRET_BACKEND=file`. The file backend stores credentials beside the temporary database, uses `0600` permissions on Unix, and reports `keychainDegraded`. Set both variables explicitly when invoking Cargo or the benchmark directly. With neither variable set, store unit tests that reach the OS keychain stop at `STO-016` before access. Tests in other crates can still access the OS keychain through the store dependency. Invalid backend settings fail at storage initialization.
 - A stalled model stream terminates when its idle budget expires, preserving the partial reply instead of restarting the timeout through automatic retries (card 1.1, B8).
 - First-byte waiting is capped at 60 seconds regardless of prompt size. Compatibility requests share this deadline, and a first-byte timeout ends the turn (card 1.1, B9).
-- Local loopback gateways (`http://localhost:*` / `http://127.0.0.1:*`) work without requiring an API key.
-- Available models are discovered dynamically from the configured gateway's `/v1/models` endpoint. When the gateway is unconfigured or unreachable, noexp reports the unavailable state rather than displaying a hardcoded static model list.
+- Production gateway configuration rejects other endpoints and requires the saved key. Isolated protocol tests explicitly inject a loopback socket peer; that does not add a user-configurable gateway.
+- `/v1/models` supplies actual availability and metadata, filtered to the supported Terra model. An unconfigured or unreachable gateway stays unavailable. Usage comes from actual Responses packets; missing fields and prices remain unknown, and a reported zero remains zero.
+
+### Related side chats (acceptance in progress)
+
+The fork action opens a related chat beside the parent through the existing conversation store and shared chat view. It keeps separate drafts, runs and cancellation, shares the workspace, persists its relationship and returns a selected result only on an explicit action. Unconfirmed inserted messages remain recoverable, and confirmed messages enter the original history transactionally. Native and Web sessions have exercised real NOEXP replies and cancellation; final UI ownership checks and complete live acceptance remain open under `SIDE-01` in the current status table.
+
+### Folder development
+
+Use the existing workspace entry to open a folder, create a workspace or choose a recent directory. Opening an existing folder uses that directory and its repository directly. Pure chat does not create files. The first operation that needs a local directory creates one under the operating system Documents folder at `noexp/YYYY-MM-DD/project-shortID`, using the local creation date.
+
+The existing conversation store owns the directory binding. Renaming a chat, continuing on another day or reopening the app preserves it; multiple chats may share one directory. A missing or inaccessible binding is reported for relocation, never silently replaced. Ordinary workspaces do not automatically create Git worktrees. The creation notice displays the saved path; desktop file-manager opening is a native capability. Automated directory and browser checks are documented separately from the remaining native acceptance in the current status table.
 
 ### Memory Palace
 
 - Open **Memory Palace** to create isolated knowledge stores (**Palaces**) organized into **rooms**.
 - **Backends**:
-  - **Embedded SQLite** (default): one physical `.db` file per palace with FTS5 full-text search + vector cosine similarity + RRF fusion, plus a **keyword-only** mode requiring zero embedding calls.
+  - **Embedded SQLite** (default): one physical `.db` file per palace with FTS5 keyword retrieval. Existing vector data is preserved; the NOEXP model key is not used to call an embeddings endpoint.
   - **External Qdrant**: REST v1 backend with one isolated collection per palace (`noexp_palace_<id>`) and API keys stored in the OS keychain.
 - **Multi-read / Single-write**: Mount multiple palaces to a conversation for recall; index `0` is the sole default write target.
 - **Anti-injection hardening**: Automatic memory distillation extracts only untainted user turns; tainted `remember` tool calls require explicit user confirmation; explicit remembers emit a 1-click Undo banner; deleting a conversation removes only auto-distilled entries and preserves explicit memories.
@@ -150,6 +178,18 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - Install `ego-browser` on your `PATH` (when absent, noexp hides browser tools from models and shows setup guidance in the Browser panel).
 - noexp manages **BrowserSpace** ownership (`Idle` / `Agent` / `HandedOff` / `User`): login/CAPTCHA/2FA pages automatically hand off to you in `ego lite` and resume cleanly on the next turn; manual user takeover stops agent actions immediately.
 - Loopback, private-network, link-local, and cloud-metadata URLs are blocked against SSRF; first-time site visits request confirmation per conversation and can be revoked at any time; you can choose an isolated signed-out browser profile.
+
+### Computer Use (`agent-desktop`, acceptance incomplete)
+
+The desktop integration exists, and HTTP rejection has executable coverage. Per-application approval, verified input targets, screenshot lifetime, Plan restrictions and the global stop shortcut still need completion and controlled native acceptance. The implementation details below do not constitute the M7 safety sign-off; see the current status table before using this capability.
+
+- Install `agent-desktop` (`vercel-labs/agent-desktop`) on your `PATH` (e.g. `/opt/homebrew/bin/agent-desktop`) or set `AGENT_DESKTOP_BIN`. In the native Tauri app, open the **Desktop** panel (`ComputerPane`) to inspect runtime availability, OS accessibility/screen-recording permissions, open windows, incremental accessibility-tree snapshots (`@ref` + `treeDiff`), and screenshots. HTTP sessions do not expose desktop controls or computer capability requests.
+- Agents obtain `computer_observe`, `computer_act`, and `computer_screenshot` only after you approve `request_capability(computer)` for the conversation.
+- **Background-first & 4 Safety/Verification Mechanisms**:
+  - **Incremental `treeDiff`**: caches per-window baselines so repeat snapshots return structural diffs rather than full trees.
+  - **Post-action `suspectedNoop` detection**: verifies post-action accessibility deltas and reports `suspectedNoop` if the UI did not change.
+  - **Desktop privacy rules** block recognized terminal, password-manager, keychain, system-settings and payment applications, as well as windows with protected payment or credential titles (`CMP-040`). The window list omits protected entries. System quit, lock and wipe shortcuts (`CMP-041`) and forced close (`CMP-042`) have separate fixed rules.
+  - **Foreground escalation confirmation**: runs strictly headless in the background by default; escalating to foreground physical input (`--headed`, pointer/focus actions, or untargeted key presses), opening background context menus/dialogs, or clicking high-risk labels requires explicit confirmation through the unified **Ask** card.
 
 ### OpenSSH Remote Execution
 
@@ -180,9 +220,14 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 
 - **T3 Workspace Bar, Git Worktree, Diff & Checkpoints**: Bind a local project directory to any conversation, inspect branch/dirty status and detected `CLAUDE.md`/`AGENTS.md` context files, spin up isolated Git Worktrees, review colorized unified Git Diffs, and save or roll back non-destructive turn Git Checkpoints with mandatory two-step confirmation.
 - **Managed Local Terminal**: Execute local commands inside the bound workspace with live `stdout`/`stderr` streaming, `<1s` process-group **Stop** cancellation, and inline full-output inspection for large outputs.
-- **4-Mode Permissions & `Shift+Tab` Cycle**: Switch seamlessly across **Plan** (read-only), **Supervised** (ask every write/command), **Auto Edit** (auto-approve workspace edits), and **Auto** (sandboxed auto-run) via the composer pill or `Shift+Tab`. Configure default mode, allow/deny command prefixes (such as `cargo test:*` or `git status:*`), and strict grounding in **Settings → Permissions**; built-in Fixed safety redlines always require explicit confirmation.
+- **Three work modes & `Shift+Tab` cycle**: **Plan** is read-only, **Collaborate** asks for governed changes, and **YOLO** runs within the approved isolated workspace while fixed safety rules still apply. Legacy `supervised`/`auto_edit` settings migrate to Collaborate and `auto` to YOLO. Defaults, command rules and grounding are configured in **Settings → Permissions**.
 - **Code-Level Grounding (Anti-Hallucination)**: Enforces **Read-Before-Edit** on existing workspace files, anchors prompts with real project context (`CLAUDE.md`/`AGENTS.md` and `git status` inside untrusted data tags), tracks real passing command receipts, and highlights unverified completion claims directly in the chat stream.
 - **Plan-First Workflows & Live Background Tasks**: Follow structured 5-stage workflows (`Plan` → `Review` → `Execute` → `Verify` → `Done`) with one-click plan approval that automatically snapshots a Git Checkpoint, and monitor or stop live background activity across runs, sub-agents, schedules, terminal, SSH, plugins, and workflows from the top-bar activity pill and Workflow Drawer.
+
+### Workspace Shell & Built-In Theme Presets
+
+- **Streamlined 3-Pane Shell**: Combines a recessed navigation sidebar (with live running/workspace indicators and a 2×2 quick-access footer for **Skills**, **Memory**, **Plugins**, and **SSH**), a consolidated top bar (`Tools ▾` and `System ▾` menus covering all 15 drawers plus inline `EN / 简 / 繁` language switching), a docked confirmation strip directly above the composer, and a single split-workspace tab bar for files, changes, preview, ego lite, terminal, review and native desktop capabilities as available.
+- **3 Light/Dark Theme Presets**: Choose **Warm Paper / Carbon** (default), **Crisp / Midnight Slate**, or **Mist Orchid / Velvet** in **Settings → Appearance**, paired with instant Light/Dark switching and pre-paint CSP-hashed theme persistence.
 
 ---
 
@@ -196,6 +241,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | Tool not called or wrong arguments | Trace: tool calls for that turn | `TOL` logs |
 | Unexpected confirmation prompt | Confirmation card: matched rule & layer | `GRD` logs |
 | Browser stopped responding | Diagnostics: browser ownership state & `ego lite` version | `BRW` logs |
+| Desktop automation blocked or unavailable | Desktop panel status/permissions & `CMP-*` error code (`CMP-040`/`CMP-041`/`CMP-052`) | `CMP` / `GRD` logs |
 | SSH connection failed | Self-check result for `ssh` | `SSH` logs (`ssh` stderr output) |
 | Plugin tool disappeared | Plugins panel: disabled due to manifest/file hash change? | `PLG` logs |
 | Memory missing or wrong | Mounted palaces on the conversation; trace recalled memory IDs | `MEM` logs |

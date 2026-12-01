@@ -1,3 +1,6 @@
+import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
+import type { SplitPaneTab } from "@/core/layoutModel";
+import { isTauriRuntime } from "@/core/transport";
 import {
   useEffect,
   useRef,
@@ -6,17 +9,19 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeftRight,
   FileDiff,
+  FolderOpen,
   Globe,
   Maximize2,
   Minimize2,
   RotateCcw,
+  Monitor,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
 import type {
+  PermissionMode,
   AskDecision,
   AskRequest,
   BrowserAction,
@@ -27,7 +32,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import type { RegionId } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
 import type { ResolvedTheme } from "@/core/theme";
-import { cn, formatShortcut } from "@/ui/utils";
+import { cn } from "@/ui/utils";
 import { Button, SegmentedControl, Tooltip } from "@/ui/primitives";
 import {
   BrowserPane,
@@ -37,9 +42,13 @@ import {
 import { AskBanner } from "@/features/ask/AskBanner";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 import { ReviewPane } from "@/features/review/ReviewPane";
+import { FilesPane } from "@/features/files/FilesPane";
 import { TerminalPane } from "@/features/terminal/TerminalPane";
+import { ComputerPane } from "@/features/computer/ComputerPane";
+import { WorkspaceDiffPanel } from "@/features/workspace/DiffCheckpointDrawer";
+import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 
-export type SplitWorkspaceTab = "browser" | "preview" | "terminal" | "review";
+export type SplitWorkspaceTab = SplitPaneTab;
 
 export const FANOUT_LAUNCH_TAB: SplitWorkspaceTab = "review";
 
@@ -66,6 +75,9 @@ interface SplitWorkspaceProps {
   activeConvId?: string | null;
   workspaceCwd?: string | null;
   workspaceBranch?: string | null;
+  permissionMode?: PermissionMode;
+  onOpenFolder: () => void;
+  onFileReference?: (reference: string) => void;
   onSendReviewAnnotations?: (formattedMessage: string) => void;
   onReviewWorkspaceMutated?: () => void;
   // ego lite Browser View props
@@ -78,7 +90,7 @@ interface SplitWorkspaceProps {
     spaceId: string,
     actions: BrowserAction[],
     taskDoneCleanup: boolean,
-  ) => Promise<BrowserExecResult | null>;
+  ) => Promise<BrowserExecResult>;
   onPickBrowserElement?: (spaceId: string) => Promise<void>;
   lastExecResult: BrowserExecResult | null;
   // Artifact Live Studio props
@@ -115,6 +127,9 @@ export function SplitWorkspace({
   activeConvId = null,
   workspaceCwd = null,
   workspaceBranch = null,
+  permissionMode = "collaborate",
+  onOpenFolder,
+  onFileReference,
   onSendReviewAnnotations,
   onReviewWorkspaceMutated,
   spaces,
@@ -136,10 +151,28 @@ export function SplitWorkspace({
   fanoutBar,
 }: SplitWorkspaceProps) {
   const { t } = useI18n();
+  const desktopAvailable = isTauriRuntime();
+  const { status: workspaceStatus } = useWorkspaceSnapshot(activeConvId);
+  const dirtyCount = workspaceStatus?.dirtyCount ?? 0;
   const [isMaximized, setIsMaximized] = useState(false);
   const [errorCount, setErrorCount] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(520);
+  const splitContainerRef = useRef<HTMLElement | null>(null);
+  const diffTabRef = useRef<HTMLDivElement | null>(null);
+  const terminalTabRef = useRef<HTMLDivElement | null>(null);
+  const desktopTabRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const root = splitContainerRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (root) root.inert = !open;
+    const setInert = (el: HTMLDivElement | null, hidden: boolean) => {
+      if (el) (el as HTMLDivElement & { inert?: boolean }).inert = hidden;
+    };
+    setInert(diffTabRef.current, !open || tab !== "diff");
+    setInert(terminalTabRef.current, !open || tab !== "terminal");
+    setInert(desktopTabRef.current, !open || tab !== "desktop");
+  }, [open, tab, isOverlay]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -152,7 +185,7 @@ export function SplitWorkspace({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [isOverlay]);
 
   useEffect(() => {
     if (isDragging && isMaximized) {
@@ -160,9 +193,7 @@ export function SplitWorkspace({
     }
   }, [isDragging, isMaximized]);
 
-  const swapHint = t("layout.swapSidesTooltip", {
-    shortcut: formatShortcut("⌘⇧\\", "Ctrl+Shift+\\"),
-  });
+
 
   const panelBody = (
     <div
@@ -172,63 +203,12 @@ export function SplitWorkspace({
         !isOverlay && (region === "a" ? "border-r" : "border-l"),
       )}
     >
-      {/* Unified Draggable Panel Header */}
-      <div
-        onPointerDown={canSwap ? onHeaderPointerDown : undefined}
-        title={canSwap ? t("layout.dragHeaderHint") : undefined}
-        className={cn(
-          "h-[46px] shrink-0 px-3 flex items-center justify-between border-b border-hairline gap-2 select-none",
-          canSwap && "cursor-grab active:cursor-grabbing",
-        )}
-      >
-        <SegmentedControl
-          size="xs"
-          value={tab}
-          onChange={onTabChange}
-          options={[
-            {
-              value: "browser",
-              label: t("browser.tabLabel", { count: spaces.length }),
-              icon: <Globe className="h-3.5 w-3.5 text-accent-cool" />,
-            },
-            {
-              value: "preview",
-              label: t("studio.title"),
-              icon: <Sparkles className="h-3.5 w-3.5 text-accent-warm" />,
-              dotColor:
-                errorCount > 0
-                  ? "bg-accent-rose"
-                  : artifact
-                    ? "bg-accent-emerald"
-                    : undefined,
-            },
-            {
-              value: "terminal",
-              label: t("terminal.title"),
-              icon: <Terminal className="h-3.5 w-3.5 text-accent-emerald" />,
-            },
-            {
-              value: "review",
-              label: t("review.tabTitle"),
-              icon: <FileDiff className="h-3.5 w-3.5 text-accent-cool" />,
-            },
-          ]}
-        />
-
-        <div className="flex items-center gap-1">
-          {canSwap && onSwapPanels && (
-            <Tooltip label={swapHint} align="end">
-              <Button
-                variant="ghost"
-                size="icon"
-                data-testid="workspace-swap-btn"
-                onClick={onSwapPanels}
-                aria-label={t("layout.swapSides")}
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5" />
-              </Button>
-            </Tooltip>
-          )}
+      <WorkspacePanelHeader
+        canSwap={canSwap}
+        onSwap={onSwapPanels}
+        onPointerDown={onHeaderPointerDown}
+        swapTestId="workspace-swap-btn"
+        actions={<>
           {canSwap && onResetLayout && (
             <Tooltip label={t("layout.resetLayout")} align="end">
               <Button
@@ -277,16 +257,96 @@ export function SplitWorkspace({
           >
             <X className="h-4 w-4" />
           </Button>
-        </div>
-      </div>
+        </>}
+      >
+        <SegmentedControl
+          size="xs"
+          iconOnly={measuredWidth < 600}
+          className="w-max"
+          value={tab}
+          onChange={onTabChange}
+          options={[
+            { value: "files", label: t("files.tab"), icon: <FolderOpen className="h-3.5 w-3.5" /> },
+            {
+              value: "diff" as const,
+              label: t("nav.diffTab"),
+              icon: <FileDiff className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
+              dotColor: dirtyCount > 0 ? "bg-accent-warm" : undefined,
+            },
+            {
+              value: "preview" as const,
+              label: t("studio.title"),
+              icon: <Sparkles className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
+              dotColor:
+                errorCount > 0
+                  ? "bg-accent-rose"
+                  : artifact
+                    ? "bg-accent-emerald"
+                    : undefined,
+            },
+            {
+              value: "browser" as const,
+              label:
+                spaces.length > 0
+                  ? t("browser.tabLabel", { count: spaces.length })
+                  : "ego lite",
+              icon: <Globe className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.5} />,
+              dotColor: spaces.length > 0 ? "bg-accent-cool" : undefined,
+            },
+            {
+              value: "terminal" as const,
+              label: t("nav.terminalShort"),
+              icon: <Terminal className="h-3.5 w-3.5" />,
+            },
+            ...(desktopAvailable ? [{
+              value: "desktop" as const,
+              label: t("computer.tabTitle"),
+              icon: <Monitor className="h-3.5 w-3.5" />,
+            }] : []),
+            {
+              value: "review",
+              label: t("review.tabTitle"),
+              icon: <FileDiff className="h-3.5 w-3.5 text-accent-cool" />,
+            },
+          ]}
+        />
+      </WorkspacePanelHeader>
 
       {/*
        * CRITICAL: Keep BOTH Browser and Live Studio panes mounted in a relative stack
        * so switching tabs, swapping sides, or toggling theme NEVER destroys WebGL contexts.
        */}
       <div className="relative flex-1 min-h-0 overflow-hidden">
+        <div aria-hidden={tab !== "files"} {...(!open || tab !== "files" ? { inert: "" } : {})}
+          className={cn("absolute inset-0 transition-opacity duration-[var(--dur-base)]", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
+          <FilesPane key={JSON.stringify([activeConvId, workspaceCwd])} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
+            permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
+            onReference={onFileReference} onWorkspaceChanged={() => {
+              if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
+              onReviewWorkspaceMutated?.();
+            }} />
+        </div>
+        <div
+          ref={diffTabRef}
+          aria-hidden={tab !== "diff"}
+          {...(!open || tab !== "diff" ? { inert: "" } : {})}
+          className={cn(
+            "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+            tab === "diff"
+              ? "opacity-100 pointer-events-auto z-10 visible"
+              : "opacity-0 pointer-events-none z-0 invisible",
+          )}
+        >
+          <WorkspaceDiffPanel
+            conversationId={activeConvId}
+            active={open && tab === "diff"}
+            mode="split"
+          />
+        </div>
+
         <BrowserPane
-          visible={tab === "browser"}
+          key={activeConvId ?? ""}
+          visible={open && tab === "browser"}
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={onSelectSpace}
@@ -299,7 +359,7 @@ export function SplitWorkspace({
 
         <LiveStudioPane
           open={open}
-          visible={tab === "preview"}
+          visible={open && tab === "preview"}
           widthPx={measuredWidth}
           isDragging={isDragging}
           isMaximized={isMaximized}
@@ -314,12 +374,14 @@ export function SplitWorkspace({
         />
 
         <div
+          ref={terminalTabRef}
           aria-hidden={tab !== "terminal"}
+          {...(!open || tab !== "terminal" ? { inert: "" } : {})}
           className={cn(
             "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
             tab === "terminal"
-              ? "opacity-100 pointer-events-auto z-10"
-              : "opacity-0 pointer-events-none z-0",
+              ? "opacity-100 pointer-events-auto z-10 visible"
+              : "opacity-0 pointer-events-none z-0 invisible",
           )}
         >
           <TerminalPane
@@ -332,11 +394,12 @@ export function SplitWorkspace({
         <div
           aria-hidden={tab !== "review"}
           data-split-tab="review"
+          {...(!open || tab !== "review" ? { inert: "" } : {})}
           className={cn(
             "absolute inset-0 flex flex-col min-h-0 transition-opacity duration-[var(--dur-base)]",
             tab === "review"
-              ? "opacity-100 pointer-events-auto z-10"
-              : "opacity-0 pointer-events-none z-0",
+              ? "opacity-100 pointer-events-auto z-10 visible"
+              : "opacity-0 pointer-events-none z-0 invisible",
           )}
         >
           {fanoutBar && (
@@ -357,6 +420,21 @@ export function SplitWorkspace({
             />
           </div>
         </div>
+        {desktopAvailable && (
+          <div
+            ref={desktopTabRef}
+            aria-hidden={tab !== "desktop"}
+            {...(!open || tab !== "desktop" ? { inert: "" } : {})}
+            className={cn(
+              "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+              tab === "desktop"
+                ? "opacity-100 pointer-events-auto z-10 visible"
+                : "opacity-0 pointer-events-none z-0 invisible",
+            )}
+          >
+            <ComputerPane visible={open && tab === "desktop"} />
+          </div>
+        )}
       </div>
 
       <AskBanner
@@ -380,8 +458,10 @@ export function SplitWorkspace({
 
   return (
     <aside
+      ref={splitContainerRef}
       aria-hidden={!open}
       style={{ contain: "layout style" }}
+      {...(!open ? { inert: "" } : {})}
       className={cn(
         "relative w-full h-full min-w-0 overflow-hidden",
         isMaximized && "fixed inset-x-0 top-[52px] bottom-0 z-40 shadow-popover",

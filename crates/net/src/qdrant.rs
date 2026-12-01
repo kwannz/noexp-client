@@ -397,38 +397,33 @@ impl MemoryStore for QdrantMemoryStore {
             .unwrap_or_else(|| endpoint.embedding_dim.max(1) as usize);
         self.ensure_collection(&endpoint, &collection, dim).await?;
 
-        let vector: Vec<f32> = match embedding {
-            Some(v) if !v.is_empty() => v.to_vec(),
-            _ => vec![0.0_f32; dim],
-        };
         let point_id = entry_id_to_qdrant_point_id(&saved.id);
-        let point = json!({
-            "id": point_id,
-            "vector": vector,
-            "payload": {
-                "entry_id": saved.id,
-                "palace_id": saved.palace_id,
-                "room": saved.room,
-                "content": saved.content,
-                "source": source_to_str(saved.source),
-                "conversation_id": saved.conversation_id,
-                "message_id": saved.message_id,
-                "created_at": saved.created_at,
-            }
+        let payload = json!({
+            "entry_id": saved.id, "palace_id": saved.palace_id, "room": saved.room, "content": saved.content,
+            "source": source_to_str(saved.source), "conversation_id": saved.conversation_id,
+            "message_id": saved.message_id, "created_at": saved.created_at,
         });
-
-        let base = endpoint.base_url.trim().trim_end_matches('/');
-        let url = format!("{base}/collections/{collection}/points?wait=true");
-        let resp = self
-            .auth_builder(
-                self.client
-                    .put(&url)
-                    .json(&QdrantUpsertBody { points: vec![point] }),
-                &endpoint.api_key,
-            )
-            .send()
-            .await
-            .map_err(|e| AppError::Gateway(format!("Qdrant upsert failed: {e}")))?;
+        let points = format!("{}/collections/{collection}/points", endpoint.base_url.trim().trim_end_matches('/'));
+        let vector = embedding.filter(|values| !values.is_empty());
+        let existing = if vector.is_none() {
+            let status = self.auth_builder(self.client.get(format!("{points}/{point_id}"))
+                .query(&[("with_payload",false),("with_vector",false)]), &endpoint.api_key)
+                .send().await.map_err(|err| AppError::Gateway(format!("Qdrant lookup failed: {err}")))?.status();
+            match status.as_u16() {
+                200 => true,
+                404 => false,
+                code => return Err(AppError::Gateway(format!("Qdrant lookup returned HTTP {code}"))),
+            }
+        } else { false };
+        let request = if existing {
+            self.client.put(format!("{points}/payload?wait=true")).json(&json!({"points":[point_id],"payload":payload}))
+        } else {
+            let values = match vector { Some(values) => json!(values), None => json!({}) };
+            let point = json!({"id":point_id,"payload":payload,"vector":values});
+            self.client.put(format!("{points}?wait=true")).json(&QdrantUpsertBody { points:vec![point] })
+        };
+        let resp=self.auth_builder(request,&endpoint.api_key).send().await
+            .map_err(|err| AppError::Gateway(format!("Qdrant save failed: {err}")))?;
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_else(|_| String::new());
@@ -642,9 +637,8 @@ impl MemoryStore for QdrantMemoryStore {
         Ok(count)
     }
 
-    async fn rebuild_index(&self, palace_id: &str) -> AppResult<usize> {
-        let entries = self.scroll_entries(palace_id, None, 10_000).await?;
-        Ok(entries.len())
+    async fn rebuild_index(&self, _palace_id: &str) -> AppResult<usize> {
+        Err(AppError::InvalidInput("Qdrant manages its own indexes. Local index rebuild is available for SQLite palaces.".into()))
     }
 }
 

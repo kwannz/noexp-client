@@ -5,7 +5,6 @@
 //! `BrowserSpace` or `SshHost` via `KeyedResourceLocks`, and ALWAYS returns results in exact
 //! model emission order (`0..tool_calls.len()`).
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,11 +23,13 @@ use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{RunEngine, PreparedRun};
 use crate::run::memory_recall::is_untrusted_tool;
+use crate::run::workspace_execution::execute_workspace_agent_tool_in;
 use crate::run::workspace_hooks::{
-    execute_plan_agent_tool, execute_skill_agent_tool, execute_workspace_agent_tool,
-    is_plan_agent_tool_name, is_skill_tool_name, is_workspace_tool_name,
+    execute_plan_agent_tool, execute_skill_agent_tool,
+    is_workspace_tool_name,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::computer_tools::{execute_computer_agent_tool, is_computer_tool_name};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
 pub(crate) struct ExecutedToolCall {
@@ -61,7 +62,6 @@ impl RunEngine {
         loop_guard: &mut LoopGuard,
         prepared: &PreparedRun,
         mounted_palace_ids: &[String],
-        keyword_only_palaces: &HashSet<String>,
         plugin_snapshot: Arc<PluginToolSnapshot>,
         plugin_guard_policy: Arc<GuardPolicy>,
         grounding_ledger: Arc<Mutex<RunGroundingLedger>>,
@@ -74,18 +74,12 @@ impl RunEngine {
             Vec::with_capacity(tool_calls.len());
         let mut exceeded: Option<(AppError, usize)> = None;
 
-        let (conv_space_id, conv_write_root) = match self.store.get_conversation(&prepared.conversation_id) {
-            Ok(conv) => {
-                let write_root = conv
-                    .worktree_path
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| conv.workspace_root.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-                    .map(ToString::to_string);
-                (conv.browser_space_id, write_root)
+        let conv_space_id = match self.store.get_conversation(&prepared.conversation_id) {
+            Ok(conv) => conv.browser_space_id,
+            Err(err) => {
+                tracing::warn!(code = "RUN-027", error = %err, "Could not read the current browser space for tool scheduling");
+                None
             }
-            Err(_) => (None, None),
         };
         let default_palace_id = mounted_palace_ids.first().map(String::as_str);
 
@@ -114,7 +108,7 @@ impl RunEngine {
                             conversation_id: &prepared.conversation_id,
                             browser_space_id: conv_space_id.as_deref(),
                             browser_page_label: None,
-                            workspace_write_root: conv_write_root.as_deref(),
+                            workspace_write_root: None,
                             default_palace_id,
                         },
                     );
@@ -159,7 +153,6 @@ impl RunEngine {
 
         let runner_c = self.clone();
         let mounted_arc = Arc::new(mounted_palace_ids.to_vec());
-        let kw_arc = Arc::new(keyword_only_palaces.clone());
         let untrusted_arc = Arc::new(untrusted_sources.to_vec());
         let run_id_arc = Arc::new(prepared.run_id.clone());
         let conv_id_arc = Arc::new(prepared.conversation_id.clone());
@@ -199,7 +192,6 @@ impl RunEngine {
             move |_idx, (step, tc)| {
                 let runner = runner_c.clone();
                 let mounted = Arc::clone(&mounted_arc);
-                let kw = Arc::clone(&kw_arc);
                 let untrusted = Arc::clone(&untrusted_arc);
                 let plugin_snap = Arc::clone(&plugin_snapshot);
                 let plugin_policy = Arc::clone(&plugin_guard_policy);
@@ -242,7 +234,7 @@ impl RunEngine {
                                 "delegate executor is not configured for this runner".to_string(),
                             ))
                         }
-                    } else if is_skill_tool_name(&tc.name) {
+                    } else if tc.name == crate::prompt::skill_loader::LOAD_SKILL_TOOL_NAME {
                         execute_skill_agent_tool(
                             &tc,
                             &runner,
@@ -253,7 +245,7 @@ impl RunEngine {
                         )
                         .instrument(tl_span.clone())
                         .await
-                    } else if is_plan_agent_tool_name(&tc.name) {
+                    } else if crate::tools::plan_tools::is_plan_tool_name(&tc.name) {
                         if *cancel_rx.borrow() {
                             Ok(ToolExecOutcome::Cancelled(None))
                         } else {
@@ -264,10 +256,25 @@ impl RunEngine {
                                 sink_ref.as_ref(),
                             )
                         }
+                    } else if is_computer_tool_name(&tc.name) {
+                        execute_computer_agent_tool(
+                            &tc,
+                            Some(runner.store.as_ref()),
+                            runner.computer.as_deref(),
+                            runner.approvals.as_ref(),
+                            &run_id,
+                            &conv_id,
+                            &msg_id,
+                            &mut cancel_rx,
+                            sink_ref.as_ref(),
+                        )
+                        .instrument(tl_span.clone())
+                        .await
                     } else if is_workspace_tool_name(&tc.name) {
-                        execute_workspace_agent_tool(
+                        execute_workspace_agent_tool_in(
                             &tc,
                             &runner,
+                            None,
                             &ledger_ref,
                             &conv_id,
                             &run_id,
@@ -280,15 +287,14 @@ impl RunEngine {
                         let mut tool_ctx = ToolExecContext {
                             store: runner.store.as_ref(),
                             browser: runner.browser.as_ref(),
+                            computer: runner.computer_driver(),
                             approvals: runner.approvals.as_ref(),
                             ssh: runner.ssh.as_ref(),
                             memory_store: runner.memory_store.as_deref(),
-                            embedder: runner.embedder.as_deref(),
                             plugin_host: runner.plugin_host.as_deref(),
                             plugin_snapshot: Some(plugin_snap.as_ref()),
                             plugin_guard_policy: Some(plugin_policy.as_ref()),
                             mounted_palace_ids: mounted.as_slice(),
-                            keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,
                             untrusted_sources: untrusted.as_slice(),
                             run_id: &run_id,

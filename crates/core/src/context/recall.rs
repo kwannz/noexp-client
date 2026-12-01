@@ -1,11 +1,10 @@
-use std::collections::HashSet;
 
 use chrono::Utc;
 use uuid::Uuid;
 
 use crate::context::rag::{mmr_select, rrf_fuse, DEFAULT_RRF_K};
 use kernel::{
-    AppResult, Embedder, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore, MessageRole,
+    AppResult, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore, MessageRole,
 };
 
 pub const DEFAULT_MEMORY_ROOM: &str = "general";
@@ -66,13 +65,10 @@ pub fn sanitize_memory_content(raw: &str) -> String {
 }
 
 /// Multi-palace L5 retrieval fusing results across all mounted palaces via RRF + MMR.
-/// Respects per-palace `keyword_only` settings (never calls `embedder` for keyword-only palaces).
 #[allow(clippy::too_many_arguments)]
 pub async fn recall_mounted_memories(
     mounted_palace_ids: &[String],
-    keyword_only_palaces: &HashSet<String>,
     store: &dyn MemoryStore,
-    embedder: Option<&dyn Embedder>,
     query: &str,
     room: Option<&str>,
     budget_tokens: usize,
@@ -83,33 +79,12 @@ pub async fn recall_mounted_memories(
         return Ok(Vec::new());
     }
 
-    let needs_embedding = embedder.is_some()
-        && mounted_palace_ids
-            .iter()
-            .any(|pid| !keyword_only_palaces.contains(pid));
-
-    let query_vec: Option<Vec<f32>> = if needs_embedding {
-        if let Some(emb) = embedder {
-            let mut vecs = emb.embed(&[clean_query.to_string()]).await?;
-            vecs.pop()
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let mut ranked_lists: Vec<Vec<MemorySearchHit>> = Vec::with_capacity(mounted_palace_ids.len());
     let per_palace_limit = limit.saturating_mul(2).max(limit);
 
     for palace_id in mounted_palace_ids {
-        let vec_slice = if keyword_only_palaces.contains(palace_id) {
-            None
-        } else {
-            query_vec.as_deref()
-        };
         let hits = store
-            .search(palace_id, clean_query, vec_slice, room, per_palace_limit)
+            .search(palace_id, clean_query, None, room, per_palace_limit)
             .await?;
         if !hits.is_empty() {
             ranked_lists.push(hits);
@@ -226,27 +201,14 @@ pub async fn auto_distill_pure_user_memories(
     conversation_id: &str,
     turns: &[DistillableTurn],
     store: &dyn MemoryStore,
-    embedder: Option<&dyn Embedder>,
-    keyword_only: bool,
 ) -> AppResult<Vec<MemoryEntry>> {
     let candidates = extract_pure_user_distill_candidates(turns);
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
 
-    let embeddings: Vec<Option<Vec<f32>>> = if !keyword_only {
-        if let Some(emb) = embedder {
-            let texts: Vec<String> = candidates.iter().map(|c| c.content.clone()).collect();
-            emb.embed(&texts).await?.into_iter().map(Some).collect()
-        } else {
-            vec![None; candidates.len()]
-        }
-    } else {
-        vec![None; candidates.len()]
-    };
-
     let mut saved_entries = Vec::with_capacity(candidates.len());
-    for (cand, vec_opt) in candidates.into_iter().zip(embeddings) {
+    for cand in candidates {
         let entry = MemoryEntry {
             id: Uuid::new_v4().to_string(),
             palace_id: writable_palace_id.to_string(),
@@ -257,7 +219,7 @@ pub async fn auto_distill_pure_user_memories(
             message_id: Some(cand.message_id),
             created_at: Utc::now().to_rfc3339(),
         };
-        let saved = store.save(&entry, vec_opt.as_deref()).await?;
+        let saved = store.save(&entry, None).await?;
         saved_entries.push(saved);
     }
     Ok(saved_entries)

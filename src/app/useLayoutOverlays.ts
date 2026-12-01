@@ -1,3 +1,4 @@
+import type { SplitPaneTab } from "@/core/layoutModel";
 import {
   useCallback,
   useEffect,
@@ -21,11 +22,12 @@ import { useDiagnosticsStore } from "@/features/diagnostics/store";
 
 export interface UseLayoutOverlaysOptions {
   activeConvIdRef: RefObject<string | null>;
+  sideVisible: RefObject<boolean>;
 }
 
-export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions) {
+export function useLayoutOverlays({ activeConvIdRef, sideVisible }: UseLayoutOverlaysOptions) {
   const [splitOpen, setSplitOpenState] = useState(false);
-  const [splitTab, setSplitTab] = useState<"browser" | "preview" | "terminal" | "review">(
+  const [splitTab, setSplitTab] = useState<SplitPaneTab>(
     "browser",
   );
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
@@ -87,7 +89,7 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
 
   const handleCloseDrawer = useCallback(() => {
     if (useLayoutStore.getState().activeDrawer === "settings") {
-      useChatStore.getState().clearPendingGatewaySend();
+      useChatStore.getState().clearPendingGatewaySends();
     }
     closeDrawer();
   }, [closeDrawer]);
@@ -113,10 +115,10 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
   );
 
   const openDiagnosticsForRun = useCallback(
-    (runId?: string | null) => {
+    (runId?: string | null, conversationId?: string | null) => {
       collapseCompactChrome();
       useLayoutStore.getState().openDiagnosticsTab("trace");
-      void useDiagnosticsStore.getState().loadForRun(runId ?? null);
+      void useDiagnosticsStore.getState().loadForRun(runId, conversationId);
     },
     [collapseCompactChrome],
   );
@@ -147,12 +149,13 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
       setViewportWidth(window.innerWidth);
       const nowCompact = useLayoutStore.getState().viewportTier === "narrow";
       if (!prevCompact && nowCompact) {
-        setSplitOpenState(false);
+        if (sideVisible.current) setNarrowActivePane("workspace");
+        else setSplitOpenState(false);
       }
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [setViewportWidth]);
+  }, [setNarrowActivePane, setViewportWidth, sideVisible]);
 
   // Smooth resizer adjusting `regions[0].width` & `regions[1].width` regardless of placement.
   const startSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {

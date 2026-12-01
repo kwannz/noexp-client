@@ -86,3 +86,12 @@ pub fn calculate_token_budget_with_extras(
         window_is_estimated: false,
     }
 }
+
+/// Apply the observed model calibration to the same raw estimate at every compaction boundary.
+pub(crate) fn calibrated_tokens(raw: u32, factor: f64) -> u32 {
+    if (factor - 1.0).abs() > 0.005 {
+        (f64::from(raw) * factor).round().max(0.0) as u32
+    } else {
+        raw
+    }
+}

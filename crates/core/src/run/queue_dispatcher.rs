@@ -7,21 +7,25 @@
 //!   and starts the next run.
 //! - Terminal `Failed` or `Cancelled`: pauses the queue (never auto-dispatches) and emits
 //!   `RunEvent::QueueUpdated` so desktop & web/mobile show the resume/clear banner.
-//! - Immediate interrupt ("立即插话"): removes any linked queued item and delegates
-//!   directly to `crate::run::inject::inject`.
+//! - Immediate inserts share the run inbox. A linked draft is claimed when the run builds its next model input.
 
 use std::sync::Arc;
+
+use serde_json::{json, Value};
 
 use uuid::Uuid;
 
 use kernel::{
     AppError, AppResult, EventSink, MessageQueueSnapshot, QueuedMessageStatus, ReasoningEffort,
-    RunEvent, RunStartedResponse, SendMessageRequest,
+    RunEvent, RunPhase, RunStartedResponse, SendMessageRequest,
 };
 
-use crate::run::events::RunIdentity;
+use crate::prompt::compiler::format_attachment_index;
+use crate::run::events::{RunIdentity, RunTraceRecorder};
+use crate::run::memory_recall::{is_untrusted_user_node, record_untrusted_snippet};
+use crate::run::protocol_helpers::response_message;
 use crate::run::inject::{inject, InjectOutcome, InjectedMessage};
-use crate::run::runner::{RunEngine, RunOutcome};
+use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
 
 pub fn emit_queue_snapshot(engine: &RunEngine, conversation_id: &str, sink: &dyn EventSink) {
     match engine.store.list_message_queue(conversation_id) {
@@ -54,7 +58,7 @@ pub fn dispatch_next_queued_if_ready(
     let candidate_run_id = Uuid::new_v4().to_string();
     let Some(queued) = engine
         .store
-        .dequeue_next_queued_message(conversation_id, &candidate_run_id)?
+        .claim_queued_message(conversation_id, &candidate_run_id, None)?
     else {
         return Ok(None);
     };
@@ -174,8 +178,7 @@ pub fn resume_message_queue(
     Ok(latest)
 }
 
-/// Immediate mid-run interrupt ("立即插话"): optionally removes the linked queued message,
-/// then delivers the user's message through Card 4's unified `inject` entrypoint.
+/// Schedules an immediate insert through the run inbox. Saved drafts remain pending until delivery.
 pub fn inject_run_message(
     engine: &RunEngine,
     conversation_id: &str,
@@ -184,21 +187,21 @@ pub fn inject_run_message(
     queued_message_id: Option<&str>,
     sink: Arc<dyn EventSink>,
 ) -> AppResult<InjectOutcome> {
-    if let Some(qid) = queued_message_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(removed_conv) = engine.store.delete_queued_message(qid)? {
-            emit_queue_snapshot(engine, &removed_conv, sink.as_ref());
-        }
-    }
-    inject(
+    let outcome = inject(
         engine,
         conversation_id,
         run_id,
         InjectedMessage {
             source: "user".to_string(),
             content,
+            queued_message_id: queued_message_id.map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned),
         },
-        sink,
-    )
+        Arc::clone(&sink),
+    )?;
+    if matches!(outcome, InjectOutcome::QueuedIntoActiveRun { .. }) {
+        emit_queue_snapshot(engine, conversation_id, sink.as_ref());
+    }
+    Ok(outcome)
 }
 
 impl RunEngine {
@@ -257,6 +260,10 @@ impl RunEngine {
             Err(_) => "Previous run failed",
         };
         let has_pending = match self.store.list_message_queue(&identity.conversation_id) {
+            Ok(snap) if snap.paused => {
+                sink.emit(RunEvent::QueueUpdated(snap));
+                return;
+            }
             Ok(snap) => snap
                 .items
                 .iter()
@@ -305,4 +312,78 @@ impl RunEngine {
             emit_queue_snapshot(self, &identity.conversation_id, sink.as_ref());
         }
     }
+}
+
+/// Drains any pending injected messages for `run_id` and appends them to the active
+/// Responses input before the next model turn. When `assistant_reply` is
+/// non-empty (e.g. a text-only turn that is continuing because an injected message arrived),
+/// records the assistant's reply first so provider turn alternation stays valid.
+/// Returns `true` if at least one message was injected.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drain_injected_into_messages(
+    engine: &RunEngine,
+    sink: &dyn EventSink,
+    prepared: &mut PreparedRun,
+    turn: u32,
+    assistant_reply: Option<&str>,
+    input: &mut Vec<Value>,
+    tainted_by_untrusted: &mut bool,
+    untrusted_sources: &mut Vec<String>,
+    trace: &RunTraceRecorder<'_>,
+) -> AppResult<bool> {
+    let conversation_id = &prepared.conversation_id;
+    let run_id = &prepared.run_id;
+    let mut delivered = false;
+    let mut queue_changed = false;
+    for mut msg in engine.injections.drain_for_run(run_id) {
+        let attachments = if let Some(id) = msg.queued_message_id.as_deref() {
+            let Some(saved) = engine.store.claim_queued_message(conversation_id, run_id, Some(id))? else {
+                trace.record(RunPhase::CompilingPrompt, turn, 0, 0, "queue_insert_withdrawn", None,
+                    format!("Queued draft {id} is no longer pending"));
+                continue;
+            };
+            prepared.pending_user_inputs.push(saved.id);
+            queue_changed = true;
+            msg.content = saved.content;
+            saved.attachments
+        } else {
+            Vec::new()
+        };
+        if !delivered {
+            if let Some(reply) = assistant_reply.filter(|s| !s.trim().is_empty()) {
+                input.push(json!({ "role": "assistant", "content": reply }));
+            }
+            delivered = true;
+        }
+        let mut formatted = msg.format_for_turn();
+        if !attachments.is_empty() {
+            if !formatted.is_empty() {
+                formatted.push_str("\n\n");
+            }
+            formatted.push_str(&format_attachment_index(&attachments));
+        }
+        if msg.source.starts_with("system:") || is_untrusted_user_node(&formatted) {
+            *tainted_by_untrusted = true;
+            record_untrusted_snippet(&engine.untrusted_corpus, conversation_id, &formatted);
+            let clipped: String = formatted.trim().chars().take(8_000).collect();
+            if !clipped.is_empty() {
+                untrusted_sources.push(clipped);
+            }
+        }
+        input.push(response_message("user", &formatted, &attachments));
+        let preview: String = msg.content.chars().take(200).collect();
+        trace.record(
+            RunPhase::CompilingPrompt,
+            turn,
+            0,
+            0,
+            "inject_delivered",
+            None,
+            format!("source={} preview={preview}", msg.source),
+        );
+    }
+    if queue_changed {
+        emit_queue_snapshot(engine, conversation_id, sink);
+    }
+    Ok(delivered)
 }

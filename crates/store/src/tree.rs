@@ -5,11 +5,12 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult};
 use kernel::{
-    estimate_message_tokens, estimate_tokens, known_model_context_window, Attachment,
+    estimate_message_tokens, estimate_tokens, Attachment,
     CompactionLevel, CompactionSegment, Conversation, ConversationTreeView, MessageNode,
     MessageRole, TokenBudget, TokenUsage, DEFAULT_SYSTEM_PROTOCOL,
 };
 use crate::sqlite::SqliteStore;
+use crate::DbResultExt;
 
 #[derive(Clone)]
 pub struct TreeEngine {
@@ -96,26 +97,43 @@ impl TreeEngine {
     pub fn fork_conversation(
         &self,
         conversation_id: &str,
-        from_message_id: &str,
+        from_message_id: Option<&str>,
+        live_messages: &dyn Fn() -> Vec<kernel::StreamingMessageSnapshot>,
     ) -> AppResult<Conversation> {
-        let source = self.store.get_conversation(conversation_id)?;
-        let source_nodes: HashMap<String, MessageNode> = self
-            .store
-            .get_conversation_nodes(conversation_id)?
+        let mut conn = self.store.lock_conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).db()?;
+        let source = crate::conversations::read_conversation(&tx, conversation_id)?;
+        let mut source_nodes: HashMap<String, MessageNode> = crate::messages::read_conversation_nodes(&tx, conversation_id)?
             .into_iter()
             .map(|node| (node.id.clone(), node))
             .collect();
 
-        if !source_nodes.contains_key(from_message_id) {
+        let from_message_id = match from_message_id {
+            Some(id) => Some(id.to_owned()),
+            None => reconstruct_active_path(source.root_message_id.as_deref(), &source_nodes).last().map(|node| node.id.clone()),
+        };
+        if from_message_id.as_ref().is_some_and(|id| !source_nodes.contains_key(id)) {
             return Err(AppError::NotFound(format!(
-                "Message {from_message_id} not found in conversation {conversation_id}"
+                "Message {from_message_id:?} not found in conversation {conversation_id}"
             )));
+        }
+
+        for live in live_messages() {
+            if let Some(node) = source_nodes.get_mut(&live.message_id) {
+                if node.content != live.content || node.reasoning != live.reasoning {
+                    node.content = live.content;
+                    node.reasoning = live.reasoning;
+                    node.token_count = estimate_message_tokens(node);
+                }
+                node.reasoning_duration_ms = live.reasoning_duration_ms;
+                node.token_usage = live.token_usage;
+            }
         }
 
         // Walk upward from target to root with cycle protection.
         let mut chain_rev = Vec::new();
         let mut visited = HashSet::new();
-        let mut cursor = Some(from_message_id.to_string());
+        let mut cursor = from_message_id.clone();
         while let Some(id) = cursor {
             if !visited.insert(id.clone()) {
                 return Err(AppError::Internal(
@@ -130,22 +148,26 @@ impl TreeEngine {
         }
         chain_rev.reverse();
 
-        let fork_title = format!("{} (Fork)", source.title);
-        let forked = self.store.create_conversation(
-            Some(fork_title),
-            Some(source.active_model.clone()),
-            source.skill_id.clone(),
-        )?;
-
-        if source.rolling_summary.is_some() {
-            self.store.update_conversation_meta(
-                &forked.id,
-                None,
-                None,
-                None,
-                Some(source.rolling_summary.as_deref()),
-            )?;
-        }
+        let mut forked = source.clone();
+        forked.id = Uuid::new_v4().to_string();
+        forked.title = format!("{} (Fork)", source.title.chars().take(493).collect::<String>());
+        forked.parent_conversation_id = Some(source.id.clone());
+        forked.fork_message_id = from_message_id;
+        forked.context_end_message_id = None;
+        forked.workspace_owner_id = Some(match &source.workspace_owner_id {
+            Some(owner) => owner.clone(),
+            None => source.id.clone(),
+        });
+        forked.workspace_root = None;
+        forked.root_message_id = None;
+        forked.rolling_summary = None;
+        forked.skill_id = None;
+        forked.browser_profile_id = None;
+        forked.browser_space_id = None;
+        forked.browser_control_state = kernel::BrowserControlState::Idle;
+        forked.created_at = Utc::now().to_rfc3339();
+        forked.updated_at = forked.created_at.clone();
+        crate::conversations::insert_conversation(&tx, &forked)?;
 
         let mut prev_new_id: Option<String> = None;
         for original in chain_rev {
@@ -167,10 +189,16 @@ impl TreeEngine {
                 token_usage: original.token_usage,
                 created_at: original.created_at,
             };
-            self.store.insert_message_node(&cloned)?;
+            crate::messages::insert_message_node(&tx, &cloned)?;
             prev_new_id = Some(new_id);
         }
 
+        tx.execute(
+            "UPDATE conversations SET context_end_message_id = ?2 WHERE id = ?1",
+            rusqlite::params![forked.id, prev_new_id],
+        ).db()?;
+        tx.commit().db()?;
+        drop(conn);
         self.store.get_conversation(&forked.id)
     }
 
@@ -201,8 +229,8 @@ impl TreeEngine {
             Some(pid) => self.store.get_skill(pid)?.map(|p| p.system_prompt),
             None => None,
         };
-        let context_window = known_model_context_window(&conversation.active_model);
-        let window_is_estimated = !is_known_curated_model(&conversation.active_model);
+        let context_window = kernel::DEFAULT_CONTEXT_WINDOW;
+        let window_is_estimated = true;
         let stored_outputs_count = self
             .store
             .count_stored_outputs_for_conversation(&conversation.id)?;
@@ -300,12 +328,7 @@ impl TreeEngine {
     }
 }
 
-fn is_known_curated_model(model_id: &str) -> bool {
-    matches!(
-        model_id,
-        "claude-sonnet-4" | "o3-mini" | "gpt-4.1" | "deepseek-r1" | "gemini-2.5-pro"
-    )
-}
+
 
 fn collect_summarized_message_ids(
     active_path: &[MessageNode],

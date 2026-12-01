@@ -1,0 +1,3 @@
+card1-a+card1-c exit=0
+main+card1-a exit=0
+main+card1-c exit=0

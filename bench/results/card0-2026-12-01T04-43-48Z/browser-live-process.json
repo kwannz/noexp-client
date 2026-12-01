@@ -1,0 +1,1 @@
+{"pid": 35900, "command": "cargo run -p server -- --port 0 --lan --db <saved application database> --dist ./dist"}

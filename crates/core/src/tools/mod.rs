@@ -1,4 +1,5 @@
 pub mod browser_ssh;
+pub mod computer_tools;
 pub mod delegate;
 pub mod plan_tools;
 pub mod plugin_tool;
@@ -44,9 +45,9 @@ pub use retrieve::{
 };
 pub use spec::{
     active_tool_specs, active_tool_specs_for_run, active_tool_specs_with_flags,
-    active_tool_specs_with_workspace, all_canonical_tool_specs, build_claude_tools,
-    build_openai_tools, delegate_tool_spec, filter_tool_specs_for_role, to_claude_tools,
-    to_openai_tools, workspace_tool_specs, ActiveToolFlags, ToolSpec,
+    active_tool_specs_with_workspace, all_canonical_tool_specs,
+     delegate_tool_spec, filter_tool_specs_for_role,
+    response_tools, workspace_tool_specs, ActiveToolFlags, ToolSpec,
 };
 pub use specialist_roles::{
     SpecialistRoleProfile, OPERATIONS_SPECIALIST_ALLOWED_TOOLS, OPERATIONS_SPECIALIST_LIMITS,
@@ -68,6 +69,13 @@ pub use workspace_search::{
     WorkspaceGlobArgs, WorkspaceGlobOutput, WorkspaceGrepArgs, WorkspaceGrepMatch,
     WorkspaceGrepOutput, DEFAULT_GLOB_MAX_RESULTS, DEFAULT_GREP_MAX_MATCHES, MAX_GLOB_RESULTS,
     MAX_GREP_CONTEXT_LINES, MAX_GREP_MATCHES, WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME,
+};
+pub use computer_tools::{
+    computer_act_schema, computer_observe_schema, computer_screenshot_schema, computer_tool_specs,
+    execute_guarded_computer_action, is_computer_tool_name, list_permitted_computer_windows,
+    verify_computer_snapshot_after_capture, verify_computer_snapshot_result_privacy,
+    verify_computer_target_privacy, COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME,
+    COMPUTER_SCREENSHOT_TOOL_NAME,
 };
 pub use workspace_tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,

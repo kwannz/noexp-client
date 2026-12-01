@@ -1,4 +1,4 @@
-import type { AppErrorPayload, ErrorClass } from "@/core/bindings";
+import type { AppErrorPayload, ErrorClass, FeedbackReport } from "@/core/bindings";
 import type { TranslateFn } from "@/core/i18n";
 
 const FRONTEND_UNEXPECTED_ERROR_CODE = "UI-001";
@@ -61,6 +61,8 @@ export function assertUiCodeInvariant(
     );
   }
 }
+
+export type ReportContext = Pick<FeedbackReport, "errorCode" | "runId" | "conversationId">;
 
 export interface FeedbackErrorPrefill {
   title: string;
@@ -510,6 +512,30 @@ export function resolveErrorDisplay(
     return {
       summary: t("error.stoNotFound.summary"),
       nextStep: t("error.stoNotFound.next"),
+    };
+  }
+  if (code === "WKS-032") {
+    return {
+      summary: t("error.fileConflict.summary"),
+      nextStep: t("error.fileConflict.next"),
+    };
+  }
+  if (code === "WKS-033") {
+    return {
+      summary: t("error.folderBinding.summary"),
+      nextStep: t("error.folderBinding.next"),
+    };
+  }
+  if (code === "CTX-012") {
+    return {
+      summary: t("error.sideContext.summary"),
+      nextStep: t("error.sideContext.next"),
+    };
+  }
+  if (code === "CTX-013") {
+    return {
+      summary: t("error.sideReference.summary"),
+      nextStep: t("error.sideReference.next"),
     };
   }
   if (code.startsWith("STO-")) {

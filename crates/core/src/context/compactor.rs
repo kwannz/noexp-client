@@ -1,17 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
-use serde_json::json;
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    estimate_message_tokens, estimate_tokens, is_loopback_gateway_url, should_use_native_claude_api,
+    estimate_message_tokens, estimate_tokens,
     AppError, AppResult, CompactionLevel, CompactionSegment, GlobalConfig, MessageNode,
-    MessageRole, ModelClient, ModelSpec, ModelStreamRequest, ReasoningEffort, Store, TokenBudget,
+    MessageRole, ModelClient, ModelStreamRequest, Store, TokenBudget,
 };
 
-use crate::context::aux_model::{resolve_auxiliary_model, AuxTaskKind};
 use crate::context::budget::calculate_token_budget_with_extras;
 
 pub const LEVEL2_TRIM_THRESHOLD_PCT: f64 = 60.0;
@@ -122,7 +120,7 @@ pub fn validate_single_message_fits(
             return Err(AppError::InvalidInput(format!(
                 "Single message ({msg_tokens} tokens, plus {fixed_overhead_tokens} prompt overhead) \
                  exceeds the model context window ({context_window} tokens). \
-                 Split the message or switch to a larger-window model."
+                 Split the message or reduce the context."
             )));
         }
     }
@@ -237,11 +235,7 @@ fn compute_effective_budget(
         .system_protocol_tokens
         .saturating_add(budget.summary_tokens)
         .saturating_add(budget.history_tokens);
-    let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
-        ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
-    } else {
-        raw_total
-    };
+    let calibrated_total = super::budget::calibrated_tokens(raw_total, calibration_factor);
     budget.total_context_tokens = calibrated_total;
     budget.utilization_pct = if context_window > 0 {
         let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
@@ -267,8 +261,6 @@ pub async fn maybe_compact_context(
     config: &GlobalConfig,
     fixed_system_prompt: &str,
     conversation_id: &str,
-    model_id: &str,
-    model_spec: Option<&ModelSpec>,
     rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     stored_outputs_count: usize,
@@ -384,8 +376,6 @@ pub async fn maybe_compact_context(
     match summarize_slice_with_model(
         model_client,
         config,
-        model_id,
-        model_spec,
         conversation_id,
         &candidate_slice,
         cancel_rx,
@@ -428,8 +418,7 @@ pub async fn compact_conversation_with_model(
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionSegment> {
     let config = store.get_config()?;
-    if config.gateway_base_url.trim().is_empty()
-        || (config.api_key.trim().is_empty() && !is_loopback_gateway_url(&config.gateway_base_url))
+    if config.api_key.trim().is_empty()
     {
         return Err(AppError::Gateway(
             "Gateway API key is not configured; cannot run model-backed compaction.".to_string(),
@@ -437,23 +426,19 @@ pub async fn compact_conversation_with_model(
     }
     let view = store.get_tree_view(conversation_id)?;
     let segments = store.list_compaction_segments(conversation_id)?;
-    let covered = covered_message_ids(&view.active_path, &segments);
-    let candidate_slice = select_compaction_slice(&view.active_path, &covered, u32::MAX);
+    let history = super::RunHistory::for_active_path(
+        store, view.conversation.context_end_message_id.as_deref(), &view.active_path,
+    )?;
+    let covered = covered_message_ids(history.current, &segments);
+    let candidate_slice = select_compaction_slice(history.current, &covered, u32::MAX);
     if candidate_slice.is_empty() {
         return Err(AppError::InvalidInput(
             "No eligible older messages available to compact.".to_string(),
         ));
     }
-    let model_id = view.conversation.active_model.clone();
-    let model_spec = model_client
-        .find_model(&model_id)
-        .unwrap_or_else(|| model_client.synthesize_model_spec(&model_id));
-
     match summarize_slice_with_model(
         model_client,
         &config,
-        &model_id,
-        Some(&model_spec),
         conversation_id,
         &candidate_slice,
         cancel_rx,
@@ -541,8 +526,6 @@ fn escape_compactor_boundary_tags(content: &str) -> String {
 async fn summarize_slice_with_model(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
-    active_model_id: &str,
-    active_model_spec: Option<&ModelSpec>,
     conversation_id: &str,
     slice: &[&MessageNode],
     cancel_rx: &mut watch::Receiver<bool>,
@@ -595,39 +578,7 @@ tool result. Drop pleasantries, dead ends and repeated content. Stay under\n\
         slice.len()
     );
 
-    let aux_model_id = resolve_auxiliary_model(
-        config,
-        AuxTaskKind::ContextCompaction,
-        Some(active_model_id),
-    );
-    let aux_model_spec = if aux_model_id == active_model_id {
-        active_model_spec.cloned()
-    } else {
-        model_client.find_model(&aux_model_id)
-    };
-    let openai_messages = vec![
-        json!({ "role": "system", "content": system_prompt }),
-        json!({ "role": "user", "content": user_prompt }),
-    ];
-    let claude_messages = vec![json!({ "role": "user", "content": user_prompt })];
-    let is_claude = should_use_native_claude_api(
-        &config.gateway_base_url,
-        aux_model_spec.as_ref(),
-        &aux_model_id,
-    );
-
-    let req = ModelStreamRequest {
-        is_claude,
-        config,
-        model_id: &aux_model_id,
-        enable_thinking: false,
-        reasoning_effort: ReasoningEffort::Default,
-        openai_messages: &openai_messages,
-        openai_tools: &[],
-        claude_system: &system_prompt,
-        claude_messages: &claude_messages,
-        claude_tools: &[],
-    };
+    let req = ModelStreamRequest::auxiliary(config, &system_prompt, &user_prompt);
 
     let output = model_client
         .stream_turn(req, cancel_rx, &|_, _| {})

@@ -1,27 +1,17 @@
+#[cfg(feature = "desktop-updates")]
+pub mod update_transport;
 pub mod catalog;
-pub mod dns;
-pub mod embeddings;
 pub mod protocol;
 pub mod qdrant;
+mod responses;
 pub mod sse;
-pub mod think_tags;
 
-pub use catalog::{find_model, sync_gateway_models, synthesize_model_spec};
-pub use dns::resolve_host_ips;
-pub use embeddings::{resolve_embeddings_url, HttpEmbedder};
 pub use qdrant::{
     qdrant_collection_name, PalaceEndpointResolver, PalaceIdLister, QdrantMemoryStore,
     QdrantPalaceEndpoint,
 };
-pub use protocol::{
-    extract_json_error_message, is_claude_provider, is_reasoning_effort_rejection,
-    is_stream_options_rejection, normalize_claude_messages, process_claude_sse_line,
-    process_openai_sse_line, resolve_claude_messages_url, resolve_models_url,
-    resolve_openai_chat_url, should_use_native_claude_api, ANTHROPIC_VERSION,
-};
 pub use sse::{
-    effective_first_byte_timeout, is_protocol_error_retryable, parse_retry_after_header,
+    effective_first_byte_timeout, parse_retry_after_header,
     HttpModelClient, DEFAULT_CHUNK_IDLE_TIMEOUT, DEFAULT_FIRST_BYTE_TIMEOUT,
     MAX_FIRST_BYTE_TIMEOUT,
 };
-pub use think_tags::{ParsedChunk, ThinkStreamParser};

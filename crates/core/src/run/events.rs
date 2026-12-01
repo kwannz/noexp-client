@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use kernel::{
     AppError, AppResult, EventSink, RunAttemptResetPayload, RunDeltaPayload,
-    RunErrorPayload, RunEvent, RunPhase, RunPhasePayload, RunTraceEvent, Store,
+    RunErrorPayload, RunEvent, RunPhase, RunPhasePayload, RunTraceEvent, Store, StreamingMessageSnapshot,
 };
 
 use crate::run::batch_sink::{CoalescingEventSink, SequencingSink};
@@ -112,6 +112,7 @@ struct RunEventState {
     terminal_phase_emitted: bool,
     terminal_error_emitted: bool,
     done_emitted: bool,
+    settled_output: Option<StreamingMessageSnapshot>,
     committed_content: String,
     committed_reasoning: String,
     attempt_content: String,
@@ -119,6 +120,14 @@ struct RunEventState {
     delta_count: u64,
     unflushed_bytes: usize,
     last_flush_at: Option<Instant>,
+}
+
+impl RunEventState {
+    fn partial_output(&self) -> (String, Option<String>) {
+        let content = combine_turn_text(&self.committed_content, &self.attempt_content);
+        let reasoning = combine_turn_text(&self.committed_reasoning, &self.attempt_reasoning);
+        (content, (!reasoning.is_empty()).then_some(reasoning))
+    }
 }
 
 impl Default for RunEventState {
@@ -129,6 +138,7 @@ impl Default for RunEventState {
             terminal_phase_emitted: false,
             terminal_error_emitted: false,
             done_emitted: false,
+            settled_output: None,
             committed_content: String::new(),
             committed_reasoning: String::new(),
             attempt_content: String::new(),
@@ -225,6 +235,33 @@ impl TerminalTrackingSink {
                 poisoned.into_inner()
             }
         }
+    }
+
+    pub(crate) fn settle_message(&self, snapshot: StreamingMessageSnapshot) {
+        self.lock_runs().entry(self.root_run_id.clone()).or_default().settled_output = Some(snapshot);
+    }
+
+    pub(crate) fn live_message(&self) -> Option<StreamingMessageSnapshot> {
+        let persist = self.persistence.as_ref()?;
+        let runs = self.lock_runs();
+        let state = runs.get(&self.root_run_id)?;
+        if state.phase.is_terminal() {
+            return None;
+        }
+        if let Some(settled) = &state.settled_output {
+            return Some(settled.clone());
+        }
+        if state.delta_count == 0 {
+            return None;
+        }
+        let (content, reasoning) = state.partial_output();
+        Some(StreamingMessageSnapshot {
+            message_id: persist.assistant_message_id.clone(),
+            content,
+            reasoning,
+            reasoning_duration_ms: None,
+            token_usage: None,
+        })
     }
 
     pub(crate) fn terminal_phase_emitted(&self) -> bool {
@@ -378,16 +415,8 @@ impl EventSink for TerminalTrackingSink {
                             if should_flush_partial(state) {
                                 state.unflushed_bytes = 0;
                                 state.last_flush_at = Some(Instant::now());
-                                let content =
-                                    combine_turn_text(&state.committed_content, &state.attempt_content);
-                                let reasoning_str = combine_turn_text(
-                                    &state.committed_reasoning,
-                                    &state.attempt_reasoning,
-                                );
-                                action = PendingStoreAction::FlushPartial {
-                                    content,
-                                    reasoning: (!reasoning_str.is_empty()).then_some(reasoning_str),
-                                };
+                                let (content, reasoning) = state.partial_output();
+                                action = PendingStoreAction::FlushPartial { content, reasoning };
                             }
                         }
                         true
@@ -421,16 +450,8 @@ impl EventSink for TerminalTrackingSink {
                             if should_flush_partial(state) {
                                 state.unflushed_bytes = 0;
                                 state.last_flush_at = Some(Instant::now());
-                                let content =
-                                    combine_turn_text(&state.committed_content, &state.attempt_content);
-                                let reasoning_str = combine_turn_text(
-                                    &state.committed_reasoning,
-                                    &state.attempt_reasoning,
-                                );
-                                action = PendingStoreAction::FlushPartial {
-                                    content,
-                                    reasoning: (!reasoning_str.is_empty()).then_some(reasoning_str),
-                                };
+                                let (content, reasoning) = state.partial_output();
+                                action = PendingStoreAction::FlushPartial { content, reasoning };
                             }
                         }
                         true
@@ -487,6 +508,7 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::TerminalStreamChunk(_)
                 | RunEvent::QueueUpdated(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ConversationTitleUpdated(_) => true,
             };
             (emit_ok, action)

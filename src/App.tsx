@@ -1,48 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight } from "lucide-react";
+import { useBrowserWorkspaceState } from "@/app/browserWorkspaceState";
+import { WorkspacePanelHeader } from "@/app/WorkspacePanelHeader";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import type {
   AskRequest,
   Attachment,
-  BrowserExecResult,
   BrowserSpaceState,
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  ReasoningEffort,
   Skill,
   SshHostSummary,
 } from "@/core/bindings";
-import { clampReasoningEffort, getSupportedEfforts } from "@/core/models";
+import { NOEXP_MODEL_ID } from "@/core/models";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { selectConversationRunView, useRunStore } from "@/core/runStore";
+import {
+  selectRunningConversationIds,
+  useRunStore,
+} from "@/core/runStore";
 import { ipc, isGatewayConfigured } from "@/core/transport";
-import { extractLatestPreviewableArtifact } from "@/core/markdown";
+import { showMainWelcome, WorkspaceHomeActions } from "@/app/WorkspaceHome";
+import { useLayoutStore } from "@/core/layoutStore";
 import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
-import { Button, Tooltip } from "@/ui/primitives";
-import { extractErrorMessage, formatShortcut } from "@/ui/utils";
+import { extractErrorMessage } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
 import { AppDrawers } from "@/app/AppDrawers";
 import { DualRegionContainer } from "@/app/DualRegionContainer";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useRunEvents } from "@/app/useRunEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
+import { isCenterApprovalCovered } from "@/core/layoutModel";
 import { useModelCatalog } from "@/app/useModelCatalog";
-import { useQueueState } from "@/app/useQueueState";
-import { useUsageState } from "@/app/useUsageState";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
-import { useWorkspaceActions } from "@/app/useWorkspaceActions";
+import { useWorkspaceActions, type MainChatSelection } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
-import { ChatStream } from "@/features/chat/ChatStream";
-import { Composer } from "@/features/chat/Composer";
-import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
-import { UsageMeter } from "@/features/chat/UsageMeter";
-import { useChatStore } from "@/features/chat/store";
-import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
+import { ChatWorkspace } from "@/app/ChatWorkspace";
+import { usePreviewSelection } from "@/app/usePreviewSelection";
+import { useSideChat } from "@/app/useSideChat";
+import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
+import { WorkspaceEnvironment } from "@/app/WorkspaceEnvironment";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
 import { FanoutLauncherModal } from "@/features/fanout/FanoutLauncherModal";
@@ -54,7 +54,8 @@ import {
 
 export function App() {
   const { t } = useI18n();
-  const { theme, resolvedTheme, setTheme, toggleQuickTheme } = useTheme();
+  const { theme, resolvedTheme, preset, setTheme, setPreset, toggleQuickTheme } =
+    useTheme();
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -63,30 +64,41 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [mainSelection, setMainSelection] = useState<MainChatSelection>({ phase: "loading", id: null });
+  const activeConvId = mainSelection.id;
+  const bootstrapError = mainSelection.phase === "failed" ? describeAppError(mainSelection.error, t) : null;
+  const selectionRef = useRef(mainSelection);
+  selectionRef.current = mainSelection;
   const activeConvIdRef = useRef<string | null>(null);
   activeConvIdRef.current = activeConvId;
-  const [treeView, setTreeView] = useState<ConversationTreeView | null>(null);
-  const treeViewRef = useRef<ConversationTreeView | null>(null);
-  treeViewRef.current = treeView;
+  const treeView = useChatStore((state) => activeConvId ? state.trees[activeConvId] ?? null : null);
+  const setTreeView = useCallback((update: SetStateAction<ConversationTreeView | null>, conversationId?: string) => {
+    const id = conversationId ?? (typeof update === "function" ? activeConvIdRef.current : update?.conversation.id ?? activeConvIdRef.current);
+    if (id) useChatStore.getState().updateTree(update, id);
+  }, []);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [skillsOwner, setSkillsOwner] = useState<string | null>(null);
+  const drawerSkillId = useChatStore((state) => skillsOwner ? state.trees[skillsOwner]?.conversation.skillId ?? null : selectedPresetId);
 
   // Composer state
-  const [prompt, setPrompt] = useState("");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [enableBrowser, setEnableBrowser] = useState(false);
-  const [isEnhancing, setIsEnhancing] = useState(false);
-  const [scrollSignal, setScrollSignal] = useState(0);
+  const draft = useChatStore((state) => selectChatDraft(state, activeConvId));
+  const prompt = draft.text;
+  const updateDraft = useChatStore((state) => state.updateDraft);
+  const setPrompt = useCallback((update: SetStateAction<string>) => {
+    updateDraft(activeConvId, (d) => ({ text: typeof update === "function" ? update(d.text) : update }));
+  }, [activeConvId, updateDraft]);
+  const setAttachments = useCallback((update: SetStateAction<Attachment[]>) => {
+    updateDraft(activeConvId, (d) => ({ attachments: typeof update === "function" ? update(d.attachments) : update }));
+  }, [activeConvId, updateDraft]);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Streaming & Run Lifecycle state (single source of truth driven by sequenced backend events, M4)
   const runStoreRuns = useRunStore((s) => s.runs);
-  const latestRunIdByConv = useRunStore((s) => s.latestRunIdByConversation);
-  const { activeRunId, streamingMessageId, harnessPhase, phaseDetail, isStreaming } = useMemo(
-    () => selectConversationRunView(runStoreRuns, latestRunIdByConv, activeConvId),
-    [runStoreRuns, latestRunIdByConv, activeConvId],
+  const runningConversationIds = useMemo(
+    () => selectRunningConversationIds(runStoreRuns),
+    [runStoreRuns],
   );
-
+  const sideVisible = useRef(false);
   const {
     viewportTier,
     layout,
@@ -121,13 +133,12 @@ export function App() {
     toggleDiagnosticsDrawer,
     toggleModelPalette,
     toggleSidebar,
-  } = useLayoutOverlays({ activeConvIdRef });
+  } = useLayoutOverlays({ activeConvIdRef, sideVisible });
 
   // Right split pane & SSH data
-  const [spaces, setSpaces] = useState<BrowserSpaceState[]>([]);
-  const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
-  const [lastExecResult, setLastExecResult] = useState<BrowserExecResult | null>(null);
-  const [artifact, setArtifact] = useState<ArtifactPreview | null>(null);
+  const { spaces, setSpaces, activeSpaceId, setActiveSpaceId, lastExecResult, setLastExecResult } = useBrowserWorkspaceState(
+    activeConvId, treeView?.conversation.id === activeConvId ? treeView.conversation.browserSpaceId ?? null : null,
+  );
   const [pendingApprovals, setPendingApprovals] = useState<AskRequest[]>([]);
   const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
   const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(null);
@@ -137,8 +148,9 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastSeqRef = useRef(0);
   const [fanoutLauncherOpen, setFanoutLauncherOpen] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [settingsFocusApiKeyNonce, setSettingsFocusApiKeyNonce] = useState(0);
-  const hasPendingGatewaySend = useChatStore((s) => s.pendingGatewaySend !== null);
+  const hasPendingGatewaySend = useChatStore((s) => Object.keys(s.pendingGatewaySends).length > 0);
 
   const openSettingsForGateway = useCallback(() => {
     openDrawerExclusive("settings");
@@ -159,55 +171,51 @@ export function App() {
     [t],
   );
 
-  const {
-    models,
-    setModels,
-    selectedModelId,
-    setSelectedModelId,
-    isSyncingModels,
-    isLiveSynced,
-    catalogStatus,
-    catalogError,
-    modelPrefs,
-    customModelsRef,
-    catalogModels,
-    activeModel,
-    handleSyncModels,
-    handleSelectModel,
-    handleTogglePinModel,
-    handleAddCustomModel,
-    handleRemoveCustomModel,
-    handleTestConnection,
-  } = useModelCatalog({
+  const { models, activeModel, isSyncingModels, catalogStatus, catalogError, handleSyncModels, resetCatalog } =
+    useModelCatalog(showToast);
+
+  const showPreviewError = useCallback((err: unknown) => showToast(extractErrorMessage(err), "error", { err }), [showToast]);
+  const { owner: previewOwnerId, versions: conversationArtifacts, artifact, autoOwner, choose: choosePreview,
+    forget: forgetPreview, reconcile: reconcilePreviews } = usePreviewSelection(activeConvId, showPreviewError);
+  const autoPreviewOwnerRef = useRef(autoOwner);
+  autoPreviewOwnerRef.current = autoOwner;
+  const side = useSideChat(activeConvId, splitOpen, setSplitOpen, showToast);
+  const sideId = side.current?.id ?? null;
+  sideVisible.current = sideId !== null && splitOpen;
+  useEffect(() => {
+    useChatStore.getState().retainTrees([activeConvId, sideId, previewOwnerId, ...runningConversationIds]);
+  }, [activeConvId, sideId, previewOwnerId, runningConversationIds]);
+  const actions = useWorkspaceActions({
     config,
     setConfig,
-    activeConvIdRef,
+    presets,
+    searchQuery,
+    activeConvId,
+    setMainSelection,
     setConversations,
+    treeView,
     setTreeView,
+    selectedPresetId,
+    setSelectedPresetId,
+    setPrompt,
+    setAttachments,
+    spaces,
+    setSpaces,
+    setActiveSpaceId,
+    setLastExecResult,
+    choosePreview, forgetPreview,
+    setSplitTab,
+    setSplitOpen,
+    setPendingApprovals,
+    setSshProfiles,
+    activeSshProfileId,
+    setActiveSshProfileId,
+    handleSyncModels,
+    resetCatalog,
+    onOpenSettingsForGateway: openSettingsForGateway,
     focusComposer,
     showToast,
   });
-
-  const [reasoningEffort, setReasoningEffort] =
-    useState<ReasoningEffort>("default");
-
-  useEffect(() => {
-    const next =
-      treeView?.conversation.reasoningEffort ??
-      config?.defaultReasoningEffort ??
-      "default";
-    setReasoningEffort(next);
-  }, [
-    treeView?.conversation.id,
-    treeView?.conversation.reasoningEffort,
-    config?.defaultReasoningEffort,
-  ]);
-
-  const effectiveReasoningEffort = useMemo(
-    () => clampReasoningEffort(reasoningEffort, getSupportedEfforts(activeModel)),
-    [reasoningEffort, activeModel],
-  );
-  const enableThinking = effectiveReasoningEffort !== "default";
 
   const {
     refreshConversations,
@@ -215,7 +223,6 @@ export function App() {
     handleNewChat,
     handleAllocateSpace,
     handleSelectPreset,
-    handleClearPreset,
     handleCompactHistory,
     handleListCompactionSegments,
     handleRestoreCompactedSegment,
@@ -224,14 +231,7 @@ export function App() {
     handleExportConversation,
     handleAskFixError,
     handleSend,
-    handleRetryWithModel,
-    handleCancel,
-    handleSwitchBranch,
-    handleForkFromMessage,
-    handleToggleMute,
-    handleEnhancePrompt,
     handleSaveConfig,
-    handlePreviewArtifact,
     handleReleaseSpace,
     handleRunBrowserActions,
     handlePickBrowserElement,
@@ -245,57 +245,12 @@ export function App() {
     handleExecuteSshCommand,
     handleFetchOffloadedRef,
     handleResolveApproval,
-  } = useWorkspaceActions({
-    config,
-    setConfig,
-    models,
-    catalogModels,
-    customModelsRef,
-    isLiveSynced,
-    presets,
-    searchQuery,
-    activeConvId,
-    setActiveConvId,
-    setConversations,
-    treeView,
-    setTreeView,
-    selectedModelId,
-    setSelectedModelId,
-    selectedPresetId,
-    setSelectedPresetId,
-    prompt,
-    setPrompt,
-    attachments,
-    setAttachments,
-    enableThinking,
-    reasoningEffort: effectiveReasoningEffort,
-    enableBrowser,
-    setEnableBrowser,
-    isEnhancing,
-    setIsEnhancing,
-    setScrollSignal,
-    spaces,
-    setSpaces,
-    activeSpaceId,
-    setActiveSpaceId,
-    setLastExecResult,
-    setArtifact,
-    setSplitTab,
-    setSplitOpen,
-    setPendingApprovals,
-    setSshProfiles,
-    activeSshProfileId,
-    setActiveSshProfileId,
-    handleSyncModels,
-    onOpenSettingsForGateway: openSettingsForGateway,
-    focusComposer,
-    showToast,
-  });
+  } = actions;
 
   const {
     webAuthNotice,
     bootstrapNonce,
-    handleWebAuthUnlocked,
+    reloadSession,
     handleReportErrorView,
     handleReportFromDiagnostics,
     handleReportHotspot,
@@ -303,7 +258,6 @@ export function App() {
     handleOpenFeedbackInbox,
   } = useWebSessionBridge({
     activeConvIdRef,
-    setTreeView,
     setPendingApprovals,
     setSpaces,
   });
@@ -317,13 +271,21 @@ export function App() {
       });
   }, [showToast]);
 
-  const handleApplySkillFromDrawer = useCallback(
-    (skill: Skill) => {
-      void handleSelectPreset(skill);
-      handleCloseDrawer();
-    },
-    [handleCloseDrawer, handleSelectPreset],
-  );
+  const openSkillsFor = (owner: string | null) => {
+    setSkillsOwner(owner);
+    openDrawerExclusive("skills");
+  };
+  const skillsOwnerIsCurrent = mainSelection.phase === "ready" && (skillsOwner === activeConvId || (skillsOwner !== null && skillsOwner === sideId));
+  useEffect(() => {
+    if (activeDrawer === "skills" && !skillsOwnerIsCurrent) handleCloseDrawer();
+  }, [activeDrawer, skillsOwnerIsCurrent, handleCloseDrawer]);
+
+  const handleApplySkillFromDrawer = (skill: Skill) => {
+    if (!skillsOwnerIsCurrent) return;
+    void handleSelectPreset(skill, skillsOwner);
+    handleCloseDrawer();
+    if (skillsOwner && skillsOwner === sideId && isCompactViewport) setSplitOpen(true);
+  };
 
   const handleUpdateConversationTags = useCallback(
     async (convId: string, tags: string[]) => {
@@ -359,6 +321,7 @@ export function App() {
   // never re-runs bootstrap or jumps back to convs[0].
   useEffect(() => {
     let mounted = true;
+    const startingSelection = selectionRef.current;
     (async () => {
       try {
         const [cfg, prsts, convs, spcs, approvals, sshList] =
@@ -372,12 +335,11 @@ export function App() {
           ]);
         if (!mounted) return;
         setConfig(cfg);
-        setModels([]);
+        resetCatalog(cfg);
         setPresets(prsts);
         setConversations(convs);
-        setSelectedModelId(cfg.defaultModel || "");
+        reconcilePreviews(convs);
         setSpaces(spcs);
-        if (spcs[0]) setActiveSpaceId(spcs[0].spaceId);
         setPendingApprovals(approvals);
         setSshProfiles(sshList);
         if (sshList[0]) setActiveSshProfileId(sshList[0].id);
@@ -386,49 +348,42 @@ export function App() {
           void handleSyncModelsRef.current(true);
         }
 
-        if (convs.length > 0) {
-          const preserved = activeConvIdRef.current
-            ? convs.find((c) => c.id === activeConvIdRef.current)
-            : undefined;
-          const targetConvId = preserved ? preserved.id : convs[0].id;
+        const roots = mainConversations(convs);
+        if (roots.length > 0) {
+          const preserved = roots.find((c) => c.id === startingSelection.id);
+          const targetConvId = preserved ? preserved.id : roots[0].id;
           const view = await ipc.getConversationTree(targetConvId);
-          if (!mounted) return;
+          if (!mounted || selectionRef.current !== startingSelection) return;
           setTreeView(view);
-          setActiveConvId(targetConvId);
-          setSelectedModelId(view.conversation.activeModel);
+          setMainSelection({ phase: "ready", id: targetConvId });
           setSelectedPresetId(view.conversation.skillId);
-          for (let i = view.activePath.length - 1; i >= 0; i--) {
-            const n = view.activePath[i];
-            if (n.role === "assistant") {
-              const found = extractLatestPreviewableArtifact(n.content, n.id);
-              if (found) {
-                setArtifact(found);
-                break;
-              }
-            }
-          }
         } else {
           const first = await ipc.createConversation({
             title: tRef.current("chat.newChatTitle"),
-            model: cfg.defaultModel,
+            model: NOEXP_MODEL_ID,
             skillId: null,
           });
           if (!mounted) return;
           setConversations([first]);
           const view = await ipc.getConversationTree(first.id);
-          if (!mounted) return;
+          if (!mounted || selectionRef.current !== startingSelection) return;
           setTreeView(view);
-          setActiveConvId(first.id);
+          setMainSelection({ phase: "ready", id: first.id });
         }
       } catch (err) {
-        if (mounted) showToastRef.current(extractErrorMessage(err), "error", { err });
+        if (mounted) {
+          const error = extractErrorMessage(err);
+          setMainSelection((selected) => selected === startingSelection && selected.phase === "loading"
+            ? { phase: "failed", id: null, error: err } : selected);
+          showToastRef.current(error, "error", { err });
+        }
       }
     })();
 
     return () => {
       mounted = false;
     };
-  }, [bootstrapNonce, setModels, setSelectedModelId]);
+  }, [bootstrapNonce, resetCatalog]);
 
   // Search filter — skip initial mount, locale changes, and locked Web auth state
   useEffect(() => {
@@ -442,7 +397,7 @@ export function App() {
   }, [searchQuery, webAuthNotice]);
 
   const handleShortcutNewChat = useCallback(
-    () => handleNewChat(null),
+    async () => { await handleNewChat(null); },
     [handleNewChat],
   );
 
@@ -477,7 +432,6 @@ export function App() {
     groundingWarningsByMessage,
     gatewayConnected,
     gatewayHostLabel,
-    conversationArtifacts,
     handleChangePermissionMode,
     handleToggleSplit,
     handleGroundingWarnings,
@@ -485,13 +439,14 @@ export function App() {
     handleWorkflowChanged,
     handleApproveInlinePlan,
     handleCancelInlinePlan,
+    handleWorkspaceCreated,
   } = useCodeWorkspaceActions({
     activeConvId,
     treeView,
     config,
     anyDrawerOpen,
     isCompactViewport,
-    splitOpen,
+    splitOpen: splitOpen && !side.current,
     splitTab,
     spacesCount: spaces.length,
     setSplitTab,
@@ -499,17 +454,16 @@ export function App() {
     setSidebarOpen,
     closeAllOverlays,
     handleAllocateSpace,
-    onRefreshConversation: loadConversationTree,
+    onRefreshConversation: async (id) => { await Promise.all([loadConversationTree(id, false), refreshConversations()]); },
     showToast,
   });
 
-  useRunEvents({
+  const usageByConversation = useRunEvents({
     activeConvIdRef,
     searchQueryRef,
-    treeViewRef,
     setTreeView,
     setConfig,
-    setArtifact,
+    autoPreviewOwnerRef,
     setSplitTab,
     setSplitOpen,
     setConversations,
@@ -522,39 +476,27 @@ export function App() {
     onRunFinishedForConv: handleRunFinishedForConv,
   });
 
-  const {
-    queue,
-    handleEnqueue,
-    handleUpdateQueued,
-    handleDeleteQueued,
-    handleResumeQueue,
-    handleClearQueue,
-    handleInjectQueuedItem,
-    handleInjectDraft,
-  } = useQueueState({
-    activeConvId,
-    activeRunId,
-    showToast,
-  });
-
-  const activeUsage = useUsageState(activeConvId);
-
-  // Derived objects
-  const activePreset = useMemo(
-    () => presets.find((p) => p.id === selectedPresetId) ?? null,
-    [presets, selectedPresetId],
-  );
   const activeSshProfile = useMemo(
-    () =>
-      sshProfiles.find((p) => p.id === activeSshProfileId) ??
-      sshProfiles[0] ??
-      null,
+    () => sshProfiles.find((p) => p.id === activeSshProfileId) ?? sshProfiles[0] ?? null,
     [sshProfiles, activeSshProfileId],
   );
+  const approvalConversationIds = useMemo(
+    () => new Set(pendingApprovals.map((req) => req.conversationId).filter(Boolean)),
+    [pendingApprovals],
+  );
+  const centerApprovalCovered = isCenterApprovalCovered(anyDrawerOpen || modelPaletteOpen, isCompactViewport, splitOpen && narrowActivePane === "workspace" && !side.current, sidebarOpen);
+
+  const visibleApprovals = new Set(isCompactViewport && splitOpen
+    ? [narrowActivePane === "chat" ? activeConvId : sideId] : [activeConvId, sideId]);
+  const floatingApprovals = pendingApprovals.filter((ask) => centerApprovalCovered || !visibleApprovals.has(ask.conversationId));
 
   return (
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
       {/* 52px Frosted-Glass Top Navbar */}
+      {config?.gatewayMigrationNotice && <div role="status" className="flex items-center justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
+        <span>{t("settings.gatewayMigrated")}</span>
+        <button type="button" onClick={() => openDrawerExclusive("settings")} className="text-accent-warm">{t("settings.title")}</button>
+      </div>}
       <TopNav
         sidebarOpen={sidebarOpen}
         sidebarSide={sidebarSide}
@@ -570,7 +512,7 @@ export function App() {
         memoryOpen={activeDrawer === "memory"}
         onToggleMemoryDrawer={() => toggleDrawerExclusive("memory")}
         skillsOpen={activeDrawer === "skills"}
-        onToggleSkills={() => toggleDrawerExclusive("skills")}
+        onToggleSkills={() => { setSkillsOwner(activeConvId); toggleDrawerExclusive("skills"); }}
         tasksOpen={activeDrawer === "tasks"}
         onToggleTasks={() => toggleDrawerExclusive("tasks")}
         pluginsOpen={activeDrawer === "plugins"}
@@ -580,10 +522,9 @@ export function App() {
         activeSshProfile={activeSshProfile}
         sshOpen={activeDrawer === "ssh"}
         onToggleSshDrawer={() => toggleDrawerExclusive("ssh")}
-        splitOpen={splitOpen}
-        splitTab={splitTab}
+        splitOpen={splitOpen && !side.current}
         hasReadyArtifact={artifact !== null}
-        onToggleSplit={handleToggleSplit}
+        onToggleSplit={() => { if (side.current) side.close(); handleToggleSplit(); }}
         config={config}
         gatewayConnected={gatewayConnected}
         settingsOpen={activeDrawer === "settings"}
@@ -604,98 +545,102 @@ export function App() {
               onCloseOverlay={() => setSidebarOpen(false)}
               onFlipSide={flipSidebarSide}
               onResetLayout={resetLayout}
-              conversations={conversations}
+              conversations={mainConversations(conversations)}
               activeConversationId={activeConvId}
+              runningConversationIds={runningConversationIds}
+              approvalConversationIds={approvalConversationIds}
+              onOpenMemoryDrawer={() => openDrawerExclusive("memory")}
+              onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
+              onOpenSshDrawer={() => openDrawerExclusive("ssh")}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onSelectConversation={(id) => void loadConversationTree(id)}
-              onNewChat={(skillId) => void handleNewChat(skillId)}
+              onNewChat={() => void handleNewChat()}
               onDeleteConversation={(id) => void handleDeleteConversation(id)}
               onRenameConversation={(id, title) =>
                 void handleRenameConversation(id, title)
               }
               onExportConversation={(id) => void handleExportConversation(id)}
               onUpdateConversationTags={handleUpdateConversationTags}
-              onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
-              presets={presets}
-              activePresetId={selectedPresetId}
-              onSelectPreset={(preset) => void handleSelectPreset(preset)}
-              onClearPreset={() => void handleClearPreset()}
+              onOpenSkillsDrawer={() => openSkillsFor(activeConvId)}
             />
           );
           const allowSwap = canSwapPanels(viewportTier) && splitOpen;
+          const commonChat = {
+            actions, config, presets, spaces, gatewayConnected, gatewayHostLabel, groundingWarningsByMessage, showToast,
+            dismissPopovers: anyDrawerOpen || modelPaletteOpen,
+            approvals: centerApprovalCovered ? [] : pendingApprovals,
+            onPreviewArtifact: (artifact: ArtifactPreview) => { if (side.current) side.close(); setLocalPreviewUrl(null); actions.handlePreviewArtifact(artifact); },
+            onOpenSettings: () => openDrawerExclusive("settings"),
+            onOpenSkillsDrawer: openSkillsFor,
+          };
+          const welcome = showMainWelcome({
+            tree: treeView, owner: activeConvId, ready: mainSelection.phase === "ready",
+            running: activeConvId !== null && runningConversationIds.has(activeConvId),
+            approval: pendingApprovals.length > 0 || activeWorkflow?.stage === "awaiting_approval",
+            toolsOpen: splitOpen || Boolean(side.current) || side.isOpening,
+          });
           const chatPane = (
             <main
               key="panel-chat"
+              data-workspace-home={welcome || undefined}
               style={{ contain: "layout style" }}
               className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
             >
-              {allowSwap && (
-                <div
-                  onPointerDown={(e) => startPanelHeaderDrag(layout.placement.chat, e)}
-                  title={t("layout.dragHeaderHint")}
-                  className="h-[34px] shrink-0 px-3 flex items-center justify-between border-b border-hairline bg-surface/60 select-none cursor-grab active:cursor-grabbing"
-                >
+              <WorkspacePanelHeader compact canSwap={allowSwap} onSwap={swapPanels}
+                  swapTestId="chat-swap-btn" actions={
+                    <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId || side.isOpening} onClick={() => void side.open()}
+                      className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>
+                  }
+                  onPointerDown={(e) => startPanelHeaderDrag(layout.placement.chat, e)}>
                   <span className="text-[11.5px] font-medium text-ink-secondary truncate">
                     {treeView?.conversation.title || t("layout.chatPaneTitle")}
                   </span>
-                  <Tooltip
-                    label={t("layout.swapSidesTooltip", {
-                      shortcut: formatShortcut("⌘⇧\\", "Ctrl+Shift+\\"),
-                    })}
-                    align="end"
-                  >
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6"
-                      data-testid="chat-swap-btn"
-                      onClick={swapPanels}
-                      aria-label={t("layout.swapSides")}
-                    >
-                      <ArrowLeftRight className="h-3.5 w-3.5" />
-                    </Button>
-                  </Tooltip>
-                </div>
-              )}
-              <WorkspaceBar
-                conversationId={activeConvId}
-                onWorkspaceChanged={() => {
-                  if (activeConvId) void loadConversationTree(activeConvId);
-                }}
-                onOpenDiffDrawer={() => {
-                  setSplitTab("review");
-                  setSplitOpen(true);
-                }}
-                onOpenTerminal={() => {
-                  setSplitTab("terminal");
-                  setSplitOpen(true);
-                }}
+                </WorkspacePanelHeader>
+              <WorkspaceEnvironment welcome={welcome}
+                onWorkspaceCreated={handleWorkspaceCreated}
+                conversationId={activeConvId} workspaceRoot={activeWorkspaceCwd} folderPickerOpen={folderPickerOpen}
+                onFolderPickerChange={setFolderPickerOpen}
+                onRequireConversation={async (forceNew = false) => forceNew ? await handleNewChat(null, true) : activeConvId || await handleNewChat()}
+                onWorkspaceChanged={(id) => { void loadConversationTree(id, false); }}
+                onOpenPane={(tab) => { side.close(); setSplitTab(tab); setSplitOpen(true); }}
                 onOpenFanout={() => setFanoutLauncherOpen(true)}
               />
               {!splitOpen && (
                 <FanoutComparisonBar
                   conversationId={activeConvId}
                   onWorkspaceMutated={() => {
-                    if (activeConvId) void loadConversationTree(activeConvId);
+                    if (activeConvId) void loadConversationTree(activeConvId, false);
                   }}
                   className="mx-3 mt-2"
                 />
               )}
-              <ChatStream
-                conversationId={activeConvId}
-                activePath={treeView?.activePath ?? []}
-                nodes={treeView?.nodes ?? {}}
-                models={catalogModels}
-                activePreset={activePreset}
-                streamingMessageId={streamingMessageId}
-                harnessPhase={harnessPhase}
-                hasApiKey={gatewayConnected}
-                gatewayLabel={gatewayHostLabel}
-                scrollSignal={scrollSignal}
-                interruptedRuns={treeView?.interruptedRuns}
-                onContinueInterruptedRun={(text) => { void handleSend(text); focusComposer(); }}
-                groundingWarningsByMessage={groundingWarningsByMessage}
+              {mainSelection.phase === "loading" ? (
+                <div role="status" className="flex flex-1 items-center justify-center text-sm text-ink-secondary">{t("common.loading")}</div>
+              ) : bootstrapError ? (
+                <div role="alert" className="m-auto flex max-w-md flex-col items-center gap-3 p-4 text-center text-sm">
+                  <p>{bootstrapError.summary}</p>
+                  <p className="text-ink-secondary">{bootstrapError.nextStep}</p>
+                  <button type="button" className="rounded-md border border-hairline px-3 py-1" onClick={() => {
+                    setMainSelection({ phase: "loading", id: null });
+                    reloadSession();
+                  }}>{t("chat.retry")}</button>
+                </div>
+              ) : <ChatWorkspace key={activeConvId ?? ""} {...commonChat} conversationId={activeConvId}
+                welcomeActions={welcome ? <WorkspaceHomeActions bound={Boolean(activeWorkspaceCwd)}
+                  onFiles={() => {
+                    if (!activeWorkspaceCwd) { setFolderPickerOpen(true); return; }
+                    setSplitTab("files"); setSplitOpen(true);
+                  }}
+                  onWorkflow={() => {
+                    useLayoutStore.getState().setTasksTab("workflows");
+                    openDrawerExclusive("tasks");
+                  }} /> : undefined}
+                selectedPresetId={selectedPresetId} inputRef={composerInputRef}
+                usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
+                onForkFromMessage={(messageId) => void side.open({ messageId })}
+                onSelectSpace={(id) => { side.close(); setActiveSpaceId(id); setSplitTab("browser"); setSplitOpen(true); }}
+                onChangePermissionMode={(mode) => void handleChangePermissionMode(mode)}
                 workflowPlanSlot={
                   activeWorkflow?.stage === "awaiting_approval" ? (
                     <PlanApprovalCard
@@ -706,93 +651,7 @@ export function App() {
                     />
                   ) : undefined
                 }
-                onOpenSettings={() => openDrawerExclusive("settings")}
-                onSwitchBranch={(parentId, childId) =>
-                  void handleSwitchBranch(parentId, childId)
-                }
-                onRetryWithModel={(assistantId, modelId) =>
-                  void handleRetryWithModel(assistantId, modelId)
-                }
-                onForkFromMessage={(msgId) => void handleForkFromMessage(msgId)}
-                onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
-                onPreviewArtifact={handlePreviewArtifact}
-                onQuickPrompt={(text) => {
-                  if (!gatewayConnected) {
-                    setPrompt(text);
-                    void handleSend(text, { clearDraftOnSuccess: true });
-                    return;
-                  }
-                  void handleSend(text);
-                  focusComposer();
-                }}
-              />
-
-              <Composer
-                value={prompt}
-                onChange={setPrompt}
-                inputRef={composerInputRef}
-                activeModel={activeModel}
-                attachments={attachments}
-                onAddAttachments={(files) =>
-                  setAttachments((prev) => [...prev, ...files])
-                }
-                onRemoveAttachment={(id) =>
-                  setAttachments((prev) => prev.filter((a) => a.id !== id))
-                }
-                enableBrowser={enableBrowser}
-                onToggleBrowser={() => setEnableBrowser((v) => !v)}
-                activePreset={activePreset}
-                presets={presets}
-                spaces={spaces}
-                onSelectPreset={(preset) => void handleSelectPreset(preset)}
-                onClearPreset={() => void handleClearPreset()}
-                onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
-                onSelectSpace={(spaceId) => {
-                  setActiveSpaceId(spaceId);
-                  setSplitTab("browser");
-                  setSplitOpen(true);
-                }}
-                isStreaming={isStreaming}
-                isEnhancing={isEnhancing}
-                harnessPhase={harnessPhase}
-                phaseDetail={phaseDetail}
-                onEnhancePrompt={() => void handleEnhancePrompt()}
-                onSend={() => void handleSend()}
-                onQueueSend={() => {
-                  void handleEnqueue(prompt, attachments).then((ok) => {
-                    if (ok) {
-                      setPrompt("");
-                      setAttachments([]);
-                    }
-                  });
-                }}
-                onInjectNow={() => {
-                  void handleInjectDraft(prompt).then((ok) => {
-                    if (ok) {
-                      setPrompt("");
-                    }
-                  });
-                }}
-                queueSlot={
-                  <MessageQueueBar
-                    queue={queue}
-                    isStreaming={isStreaming}
-                    onUpdate={handleUpdateQueued}
-                    onDelete={handleDeleteQueued}
-                    onInjectNow={handleInjectQueuedItem}
-                    onResume={handleResumeQueue}
-                    onClear={handleClearQueue}
-                  />
-                }
-                usageSlot={<UsageMeter usage={activeUsage} />}
-                onCancel={() => void handleCancel()}
-                permissionMode={activePermissionMode}
-                onChangePermissionMode={(mode) =>
-                  void handleChangePermissionMode(mode)
-                }
-                reasoningEffort={effectiveReasoningEffort}
-                onChangeReasoningEffort={setReasoningEffort}
-              />
+              />}
             </main>
           );
 
@@ -821,13 +680,16 @@ export function App() {
               activeConvId={activeConvId}
               workspaceCwd={activeWorkspaceCwd}
               workspaceBranch={activeWorkspaceBranch}
+              permissionMode={activePermissionMode}
+              onOpenFolder={() => setFolderPickerOpen(true)}
+              onFileReference={(reference) => { setPrompt((text) => `${text}${text ? "\n" : ""}${reference}`); if (isCompactViewport) setSplitOpen(false); focusComposer(); }}
               onSendReviewAnnotations={(formatted) => {
                 void handleSend(formatted);
                 focusComposer();
               }}
               onReviewWorkspaceMutated={() => {
                 if (activeConvId) {
-                  void loadConversationTree(activeConvId);
+                  void loadConversationTree(activeConvId, false);
                   handleWorkflowChanged();
                 }
               }}
@@ -843,12 +705,16 @@ export function App() {
               artifacts={conversationArtifacts}
               onSelectArtifact={(next) => {
                 setLocalPreviewUrl(null);
-                setArtifact(next);
+                choosePreview(next);
               }}
-              onAskFixError={handleAskFixError}
+              onAskFixError={(error) => {
+                const owner = artifact?.conversationId ?? activeConvId;
+                handleAskFixError(error, owner);
+                if (owner && owner !== activeConvId) void side.open({ childId: owner });
+              }}
               localPreviewUrl={localPreviewUrl}
               onCloseLocalPreview={() => setLocalPreviewUrl(null)}
-              pendingApprovals={anyDrawerOpen ? [] : pendingApprovals}
+              pendingApprovals={[]}
               onResolveApproval={(reqId, approved, decision) =>
                 void handleResolveApproval(reqId, approved, decision)
               }
@@ -856,7 +722,7 @@ export function App() {
                 <FanoutComparisonBar
                   conversationId={activeConvId}
                   onWorkspaceMutated={() => {
-                    if (activeConvId) void loadConversationTree(activeConvId);
+                    if (activeConvId) void loadConversationTree(activeConvId, false);
                   }}
                 />
               }
@@ -878,7 +744,28 @@ export function App() {
                 onStartSplitDrag={startSplitDrag}
                 onResetSplitWidth={resetSplitWidth}
                 chatPane={chatPane}
-                workspacePane={workspacePane}
+                sideChat={!!side.current}
+                workspacePane={<>
+                  <div className={side.current ? "hidden" : "flex min-w-0 w-full h-full"}>{workspacePane}</div>
+                  {side.current && <section aria-label={t("side.title")} className="flex h-full w-full min-w-0 flex-col bg-canvas">
+                    <div className="flex h-10 shrink-0 items-center gap-2 border-b border-hairline px-2 text-xs">
+                      <strong className="shrink-0">{t("side.title")}</strong>
+                      <select aria-label={t("side.history")} value={side.current.id} disabled={side.isOpening}
+                        onChange={(e) => void side.open({ childId: e.target.value })} className="min-w-0 flex-1 rounded bg-surface">
+                        {side.current.children.map((child) => (
+                          <option key={child.id} value={child.id}>{child.title.replace(/ \(Fork\)$/, ` · ${t("side.title")}`)}</option>
+                        ))}
+                      </select>
+                      <button type="button" disabled={side.isOpening} className="shrink-0 hover:text-ink-primary"
+                        onClick={() => void side.open({ create: true })}>{t("side.new")}</button>
+                      <button type="button" aria-label={t("side.close")} className="shrink-0 px-1 text-base" onClick={() => { side.close(); setNarrowActivePane("chat"); if (isCompactViewport) focusComposer(); }}>×</button>
+                    </div>
+                    <ChatWorkspace key={side.current.id} {...commonChat} conversationId={side.current.id}
+                      autoFocus={isCompactViewport && splitOpen && narrowActivePane === "workspace" && !anyDrawerOpen && !modelPaletteOpen}
+                      usage={usageByConversation[side.current.id] ?? null}
+                      onReturnToParent={(text) => void actions.handleSend(text, { conversationId: activeConvId, returnToParent: true })} />
+                  </section>}
+                </>}
               />
               {sidebarSide === "right" && sidebarNode}
             </>
@@ -887,13 +774,11 @@ export function App() {
       </div>
 
       {/* Floating Approval Banner (z-[60]) when right split pane is collapsed OR any z-50 drawer is open */}
-      {(!splitOpen || anyDrawerOpen) && (
+      {floatingApprovals.length > 0 && (
         <AskBanner
           floating
-          approvals={pendingApprovals}
-          onResolve={(reqId, approved, decision) =>
-            void handleResolveApproval(reqId, approved, decision)
-          }
+          approvals={floatingApprovals}
+          onResolve={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
         />
       )}
 
@@ -902,24 +787,15 @@ export function App() {
         onOpenRulesDrawer={() => openDrawerExclusive("rules")}
         onOpenRolesDrawer={() => openDrawerExclusive("roles")}
         onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
-        catalogModels={catalogModels}
-        selectedModelId={selectedModelId}
-        pinnedModelIds={modelPrefs.pinnedIds}
-        customModelIds={modelPrefs.customModels.map((m) => m.id)}
-        gatewayBaseUrl={config?.gatewayBaseUrl}
-        isLiveSynced={isLiveSynced}
+        catalogModels={models}
         modelCatalogStatus={catalogStatus}
         modelCatalogError={catalogError}
         onOpenSettings={() => openDrawerExclusive("settings")}
-        onSelectModel={(modelId) => handleSelectModel(modelId)}
-        onTogglePinModel={handleTogglePinModel}
-        onAddCustomModel={handleAddCustomModel}
-        onRemoveCustomModel={handleRemoveCustomModel}
         onSyncModels={() => handleSyncModels(false)}
         isSyncingModels={isSyncingModels}
         activeConvId={activeConvId}
         treeView={treeView}
-        onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
+        onToggleMute={(msgId, muted) => void actions.handleToggleMute(msgId, muted)}
         onCompactHistory={handleCompactHistory}
         onListCompactionSegments={handleListCompactionSegments}
         onRestoreCompactedSegment={handleRestoreCompactedSegment}
@@ -938,29 +814,30 @@ export function App() {
             return;
           }
           setLocalPreviewUrl(`http://127.0.0.1:${localPort}`);
+          if (side.current) side.close();
           setSplitTab("preview");
           setSplitOpen(true);
           handleCloseDrawer();
         }}
         onExecuteSshCommand={handleExecuteSshCommand}
-        onCancelActiveRun={activeRunId ? handleCancel : undefined}
         onFetchOffloadedRef={handleFetchOffloadedRef}
         settingsFocusApiKeyNonce={settingsFocusApiKeyNonce}
         showGatewaySendGuide={hasPendingGatewaySend}
         config={config}
         theme={theme}
         onThemeChange={setTheme}
+        themePreset={preset}
+        onThemePresetChange={setPreset}
         onSaveConfig={handleSaveConfig}
-        onTestConnection={handleTestConnection}
-        onSelectConversation={(id) => void loadConversationTree(id)}
+        onTestConnection={ipc.testGatewayConnection}
         onWorkflowChanged={() => handleWorkflowChanged()}
-        selectedPresetId={selectedPresetId}
+        selectedPresetId={drawerSkillId}
         onApplySkill={handleApplySkillFromDrawer}
         onSkillsChanged={handleSkillsChanged}
         showToast={showToast}
         toast={toast}
         onDismissToast={() => setToast(null)}
-        onInspectRun={(runId) => openDiagnosticsForRun(runId)}
+        onInspectRun={openDiagnosticsForRun}
         onReportErrorView={handleReportErrorView}
         onOpenSettingsFromToast={openSettingsForGateway}
         onReportFromDiagnostics={handleReportFromDiagnostics}
@@ -968,16 +845,16 @@ export function App() {
         onReportHotspot={handleReportHotspot}
         onOpenFeedbackInbox={handleOpenFeedbackInbox}
         webAuthNotice={webAuthNotice}
-        onWebAuthUnlocked={handleWebAuthUnlocked}
+        onWebAuthUnlocked={() => { setToast(null); reloadSession(); }}
       />
       <FanoutLauncherModal
         open={fanoutLauncherOpen}
         conversationId={activeConvId}
         initialPrompt={prompt}
-        models={catalogModels}
         hasGitWorkspace={Boolean(activeWorkspaceCwd && activeWorkspaceBranch)}
         onClose={() => setFanoutLauncherOpen(false)}
         onStarted={() => {
+          if (side.current) side.close();
           setSplitTab(FANOUT_LAUNCH_TAB);
           setSplitOpen(true);
         }}

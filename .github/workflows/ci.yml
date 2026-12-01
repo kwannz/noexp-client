@@ -27,6 +27,10 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
       - name: Node tests
         run: pnpm test:ts
 
@@ -35,6 +39,12 @@ jobs:
 
       - name: Production build
         run: pnpm build
+
+  installers:
+    name: Three-platform installers
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: read
 
   rust:
     name: Rust check & tests (${{ matrix.os }})

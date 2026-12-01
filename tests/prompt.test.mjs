@@ -78,11 +78,11 @@ test("Section 6.4: Composer renders before/after enhance preview with Undo/Keep 
     liveZustand: true,
   });
 
-  harness.useChatStore.getState().setEnhancedSnapshot({
+  harness.useChatStore.getState().updateDraft(null, { enhancedSnapshot: {
     originalPrompt: "fix login bug",
     enhancedPrompt: "Investigate and fix the authentication bug in login flow.",
     usedGateway: true,
-  });
+  } });
 
   const tEn = harness.createTranslator("en");
   let html = "";
@@ -116,7 +116,7 @@ test("Section 6.4: Composer renders before/after enhance preview with Undo/Keep 
       ),
     );
   } finally {
-    harness.useChatStore.getState().setEnhancedSnapshot(null);
+    harness.useChatStore.getState().updateDraft(null, { enhancedSnapshot: null });
   }
 
   assert.ok(

@@ -82,7 +82,7 @@ async fn stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let client = HttpModelClient::default();
+    let client = HttpModelClient::production().expect("HTTP transport");
     let cfg = GlobalConfig {
         gateway_base_url: format!("http://{addr}/v1"),
         api_key: String::new(),
@@ -142,7 +142,7 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
         Arc::new(MockSshExecutor::new()),
     ));
     let runner = RunEngine::new(
-        Arc::new(HttpModelClient::default()),
+        Arc::new(HttpModelClient::production().expect("HTTP transport")),
         store.clone(),
         browser,
         approvals.clone(),
@@ -278,7 +278,7 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
         Arc::new(MockSshExecutor::new()),
     ));
     let runner = RunEngine::new(
-        Arc::new(HttpModelClient::default()),
+        Arc::new(HttpModelClient::production().expect("HTTP transport")),
         store.clone(),
         browser,
         approvals,
@@ -462,7 +462,7 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
         Arc::new(MockSshExecutor::new()),
     ));
     let runner = RunEngine::new(
-        Arc::new(HttpModelClient::default()),
+        Arc::new(HttpModelClient::production().expect("HTTP transport")),
         store.clone(),
         browser.clone(),
         approvals,

@@ -17,6 +17,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
+import type { ReportContext } from "@/core/errors";
 import { useI18n, type TranslateFn, type TranslationKey } from "@/core/i18n";
 import {
   BUILTIN_DELEGATE_ROLES,
@@ -242,16 +243,14 @@ export function DiagnosticsDrawer({
   open: boolean;
   onClose: () => void;
   embedded?: boolean;
-  onReportIssue?: (prefill: {
-    runId?: string | null;
-    errorCode?: string | null;
-  }) => void;
+  onReportIssue?: (prefill: ReportContext) => void;
 }) {
   const { t } = useI18n();
   const {
     loading,
     error,
     selectedRunId,
+    selectedConversationId,
     events,
     diagnoseReport,
     diagnoseLoading,
@@ -343,7 +342,7 @@ export function DiagnosticsDrawer({
                 {t("diag.errorCount", { count: summary.errorRuns })}
               </Badge>
             )}
-            {selectedRunId && (
+            {(selectedRunId || selectedConversationId) && (
               <Button
                 size="xs"
                 variant="ghost"
@@ -376,7 +375,8 @@ export function DiagnosticsDrawer({
                   const firstErr = events.find((e) => e.errorCode);
                   close();
                   onReportIssue({
-                    runId: selectedRunId ?? firstErr?.runId ?? null,
+                    runId: firstErr?.runId ?? selectedRunId,
+                    conversationId: firstErr?.conversationId ?? selectedConversationId ?? events.find((event) => event.runId === selectedRunId)?.conversationId ?? null,
                     errorCode: firstErr?.errorCode ?? null,
                   });
                 }}

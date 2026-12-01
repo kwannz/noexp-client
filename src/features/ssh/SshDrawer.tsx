@@ -63,7 +63,6 @@ interface SshDrawerProps {
     profileId: string,
     command: string,
   ) => Promise<SshExecResult | null>;
-  onCancelActiveRun?: () => Promise<void>;
   onFetchOffloadedRef: (refId: string) => Promise<StoredOutput | null>;
 }
 
@@ -126,7 +125,6 @@ export function SshDrawer({
   onCancelPortForward,
   onOpenForwardInPreview,
   onExecuteCommand,
-  onCancelActiveRun,
   onFetchOffloadedRef,
 }: SshDrawerProps) {
   const { t } = useI18n();
@@ -237,9 +235,7 @@ export function SshDrawer({
     runLockRef.current = false;
     setBusy(false);
     setCancelledNotice(t("ssh.cancelledRemoteNotice"));
-    if (onCancelActiveRun) {
-      void onCancelActiveRun();
-    }
+
   };
 
   const handleLoadRef = async (refId: string) => {

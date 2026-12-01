@@ -1,13 +1,20 @@
 pub mod ask_gate;
+pub mod computer_guard;
 pub mod grounding;
 pub mod guardrails;
 pub mod mode_policy;
 pub mod rules;
 pub mod site_policy;
 pub mod user_rules;
+pub mod workspace_files;
 pub mod workspace_sandbox;
 
 pub use ask_gate::{AskDecision, AskGate, AskOutcome, PendingAskGuard};
+pub use computer_guard::{
+    assess_computer_action, assess_computer_target_privacy, check_dangerous_system_shortcut,
+    effective_action_target, enforce_computer_target_privacy, is_background_dialog_shortcut,
+    normalize_key_combo, ComputerGuardDecision, ComputerGuardFinding,
+};
 pub use grounding::{
     check_read_before_edit, normalize_rel_string, normalize_workspace_rel_path, CommandReceipt,
     RunGroundingLedger,

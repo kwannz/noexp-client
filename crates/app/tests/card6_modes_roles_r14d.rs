@@ -527,29 +527,9 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
 fn card6_7_async_title_refinement_r14d() {
     use core::prompt::text_gen::{
         build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
-        resolve_auxiliary_model, AuxTaskKind, MAX_TITLE_CONTEXT_CHARS,
+        MAX_TITLE_CONTEXT_CHARS,
     };
-    use kernel::{GlobalConfig, MessageNode, MessageRole, SendMessageRequest};
-
-    // 1. Auxiliary model routing for ConversationTitle
-    let mut cfg = GlobalConfig {
-        default_model: "claude-sonnet-4".to_string(),
-        auxiliary_model: Some("gpt-4.1-mini".to_string()),
-        ..Default::default()
-    };
-    assert_eq!(
-        resolve_auxiliary_model(&cfg, AuxTaskKind::ConversationTitle, Some("o3-mini")),
-        "gpt-4.1-mini"
-    );
-    cfg.auxiliary_model = None;
-    assert_eq!(
-        resolve_auxiliary_model(&cfg, AuxTaskKind::ConversationTitle, Some("o3-mini")),
-        "o3-mini"
-    );
-    assert_eq!(
-        resolve_auxiliary_model(&cfg, AuxTaskKind::ConversationTitle, None),
-        "claude-sonnet-4"
-    );
+    use kernel::{MessageNode, MessageRole, SendMessageRequest};
 
     // 2. format_title_context strips system + reasoning, caps <= 8,000 chars, wraps <untrusted_history>
     let make_node = |id: &str, role: MessageRole, content: String, reasoning: Option<String>| MessageNode {

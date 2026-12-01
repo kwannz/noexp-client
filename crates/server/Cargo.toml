@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 description = "noexp HTTP Shell"
 
+[features]
+test-gateway = ["app/test-gateway"]
+
 [dependencies]
 app = { path = "../app" }
 axum = "0.8"
@@ -16,4 +19,8 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+drivers = { path = "../drivers" }
+net = { path = "../net", features = ["test-gateway"] }
+store = { path = "../store" }
+base64 = "0.22"
 tempfile = "3"

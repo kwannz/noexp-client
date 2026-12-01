@@ -1,7 +1,7 @@
 import { Check, Loader2, ShieldAlert, ShieldCheck, Terminal } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { Badge, Button } from "@/ui/primitives";
-import { useWorkspaceStore } from "@/features/workspace/store";
+import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 
 export interface WorkspaceHooksSectionProps {
   conversationId: string | null;
@@ -13,9 +13,7 @@ export function WorkspaceHooksSection({
   onApproved,
 }: WorkspaceHooksSectionProps) {
   const { t: tr } = useI18n();
-  const hooks = useWorkspaceStore((s) => s.hooks);
-  const loadingHooks = useWorkspaceStore((s) => s.loadingHooks);
-  const mutating = useWorkspaceStore((s) => s.mutating);
+  const { hooks, loadingHooks, mutating } = useWorkspaceSnapshot(conversationId);
   const approveHooks = useWorkspaceStore((s) => s.approveHooks);
 
   const pendingRepoHook = hooks.find(

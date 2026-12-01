@@ -13,13 +13,13 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use kernel::{
-    AppError, AppResult, CapabilityKind, DirectDelegation, EventSink, GatewayReportedUsage,
-    GlobalConfig, ModelSpec, RunDeltaPayload, RunEvent, RunPhase, TokenBudget,
+    AppError, AppResult, CapabilityKind, DirectDelegation, EventSink,
+    GlobalConfig, RunDeltaPayload, RunEvent, RunPhase, TokenBudget,
 };
 
 use crate::prompt::templates::wrap_untrusted_block;
@@ -92,6 +92,7 @@ async fn ensure_role_capability_before_start(
     let cap_str = match cap {
         CapabilityKind::Browser => "browser",
         CapabilityKind::Ssh => "ssh",
+        CapabilityKind::Computer => "computer",
     };
     let args = json!({
         "capability": cap_str,
@@ -105,6 +106,7 @@ async fn ensure_role_capability_before_start(
         Some(format!("Confirm enabling {cap_str} for @{role_id}")),
     );
     let _granted = execute_request_capability_json(
+        false, // Direct delegation only requests Browser or SSH.
         engine.store.as_ref(),
         engine.approvals.as_ref(),
         Some(&prepared.run_id),
@@ -126,13 +128,11 @@ impl RunEngine {
         &self,
         prepared: &mut PreparedRun,
         config: &GlobalConfig,
-        model_spec: &ModelSpec,
-        is_claude: bool,
         context_window: u32,
         calibration_factor: f64,
         window_is_estimated: bool,
         trace: &RunTraceRecorder<'_>,
-        sink: Arc<dyn EventSink>,
+        sink: Arc<crate::run::events::TerminalTrackingSink>,
     ) -> AppResult<RunOutcome> {
         let delegations: Vec<DirectDelegation> = prepared.direct_delegations.clone();
         let Some(executor) = self.delegate_executor.clone() else {
@@ -203,7 +203,7 @@ impl RunEngine {
         {
             let sem_c = Arc::clone(&sem);
             let exec_c = Arc::clone(&executor);
-            let sink_c = Arc::clone(&sink);
+            let sink_c: Arc<dyn EventSink> = sink.clone();
             let run_id_c = prepared.run_id.clone();
             let conv_id_c = prepared.conversation_id.clone();
             let msg_id_c = prepared.assistant_message_id.clone();
@@ -339,12 +339,13 @@ impl RunEngine {
             synthesis_cards.len(),
             untrusted_cards
         );
-        let openai_messages: Vec<Value> = vec![
-            json!({ "role": "system", "content": synth_system }),
-            json!({ "role": "user", "content": synth_user }),
-        ];
-        let claude_messages: Vec<Value> = vec![json!({ "role": "user", "content": synth_user })];
-        let empty_tools: Vec<Value> = Vec::new();
+        let mut input = vec![json!({"role":"user","content":synth_user})];
+        let mut tainted = false;
+        let mut sources = Vec::new();
+        crate::run::queue_dispatcher::drain_injected_into_messages(
+            self, sink.as_ref(), prepared, 1, None,
+            &mut input, &mut tainted, &mut sources, trace,
+        )?;
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let mut reasoning_timer = ReasoningTimer::default();
 
@@ -352,13 +353,11 @@ impl RunEngine {
         let synth_output = match self
             .stream_turn_with_retry(
                 1,
-                is_claude,
                 config,
-                &openai_messages,
-                &empty_tools,
+                (!window_is_estimated).then_some(context_window),
                 synth_system,
-                &claude_messages,
-                &empty_tools,
+                &input,
+                &[],
                 max_retries,
                 prepared,
                 &mut reasoning_timer,
@@ -400,8 +399,7 @@ impl RunEngine {
         if !synth_output.content.trim().is_empty() {
             total_content.push_str(synth_output.content.trim());
         }
-        let mut total_usage = GatewayReportedUsage::default();
-        total_usage.accumulate(synth_output.reported_usage);
+        let total_usage = synth_output.reported_usage;
         let duration_ms = reasoning_timer.finish();
 
         if synth_output.cancelled || *prepared.cancel_rx.borrow() {
@@ -446,7 +444,7 @@ impl RunEngine {
         self.finalize_completed(
             prepared,
             &synth_compiled,
-            Some(model_spec),
+
             total_content,
             synth_output.reasoning,
             duration_ms,

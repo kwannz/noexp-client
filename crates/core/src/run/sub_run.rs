@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use tracing::Instrument;
 
 use kernel::{
-    is_loopback_gateway_url, run_span, should_use_native_claude_api, tool_span, turn_span,
+    run_span, tool_span, turn_span,
     AppError, AppResult, CustomRoleConfig, EventSink, MessageNode, MessageRole, ReasoningEffort,
     RunPhase, Skill, DEFAULT_CONTEXT_WINDOW,
 };
@@ -32,11 +32,11 @@ use crate::run::finalize::CatchUnwindFuture;
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
-    build_initial_claude_messages, build_initial_openai_messages,
+    response_input,
 };
 use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
 use crate::run::sub_run_resources::{
-    acquire_sub_run_slot, append_assistant_tool_calls, apply_sub_run_tool_batch_results,
+    acquire_sub_run_slot, apply_sub_run_tool_batch_results,
     emit_sub_phase, ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref,
     release_sub_run_page, AbortOnDrop, OwnedPageHandle, SubRunForwardingSink,
 };
@@ -48,14 +48,15 @@ use crate::run::memory_recall::{
     compute_active_tool_flags, has_prior_untrusted_tool_trace_without_corpus, is_untrusted_tool,
     load_mounted_palace_context, snapshot_untrusted_sources,
 };
+use crate::run::workspace_execution::execute_workspace_agent_tool_in;
 use crate::run::workspace_hooks::{
-    execute_workspace_agent_tool_in, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
+    is_workspace_tool_allowed_for_role, is_workspace_tool_name,
     lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
     workspace_specs_for_conversation,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
-use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
+use crate::tools::spec::{active_tool_specs_for_run, response_tools};
 
 /// Isolated sub-run specification constructed by Layer 3 `orchestrate`.
 /// Role template & tool allowlist come strictly from canonical `BuiltInRole` (Rule 5).
@@ -415,9 +416,7 @@ impl RunEngine {
         }
 
         let config = self.store.get_config()?;
-        if config.gateway_base_url.trim().is_empty()
-            || (config.api_key.trim().is_empty()
-                && !is_loopback_gateway_url(&config.gateway_base_url))
+        if config.api_key.trim().is_empty()
         {
             let err = AppError::Gateway(
                 "Gateway API key is not configured for sub-run execution.".to_string(),
@@ -434,17 +433,22 @@ impl RunEngine {
             return Err(err);
         }
 
-        let model_spec = self
-            .model_client
-            .find_model(&spec.model_id)
-            .unwrap_or_else(|| self.model_client.synthesize_model_spec(&spec.model_id));
-        let context_window = if model_spec.context_window > 0 {
-            model_spec.context_window
-        } else {
-            DEFAULT_CONTEXT_WINDOW
+        let catalog_started = Instant::now();
+        let mut catalog_cancel = spec.cancel_rx.clone();
+        let model_spec = tokio::select! {
+            result = self.model_client.model_spec(&config, false) => result?,
+            Ok(_) = catalog_cancel.wait_for(|cancel| *cancel) => {
+                trace.record(RunPhase::Cancelled, 0, 0, 0, "sub_run_cancelled", None, "Cancelled while verifying model availability");
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, String::new(), true, Vec::new(), 0, started));
+            }
+        };
+        let directory_wait = catalog_started.elapsed();
+        let context_window = match model_spec.context_window {
+            Some(window) if window > 0 => window,
+            Some(_) | None => DEFAULT_CONTEXT_WINDOW,
         };
 
-        let (mounted_palace_ids, keyword_only_palaces) =
+        let mounted_palace_ids =
             load_mounted_palace_context(self.store.as_ref(), &spec.conversation_id);
         let stored_outputs_count = self
             .store
@@ -529,26 +533,17 @@ impl RunEngine {
             filtered_specs.extend(ws_specs);
         }
         let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
-        let mut openai_tools = to_openai_tools(&filtered_specs);
-        let mut claude_tools = to_claude_tools(&filtered_specs);
+        let mut tools = response_tools(&filtered_specs);
         if self.plugin_host.is_some() && custom_allowlist.is_some() && !plugin_snapshot.is_empty() {
             for pspec in plugin_snapshot.to_specs() {
                 if allows_tool_name(&pspec.name) {
-                    openai_tools.push(pspec.to_openai_value());
-                    claude_tools.push(pspec.to_claude_value());
+                    tools.push(pspec.response_tool());
                 }
             }
         }
-
-        let is_claude = should_use_native_claude_api(
-            &config.gateway_base_url,
-            Some(&model_spec),
-            &spec.model_id,
-        );
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
 
-        let mut openai_messages = build_initial_openai_messages(&compiled);
-        let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
+        let mut input = response_input(&compiled);
 
         let mut loop_guard = LoopGuard::with_duration(
             spec.max_steps.max(1),
@@ -571,10 +566,12 @@ impl RunEngine {
             should_refine_title: false,
             cancel_rx: spec.cancel_rx.clone(),
             enqueued_at: Instant::now(),
+            directory_wait,
+            pending_user_inputs: Vec::new(),
         };
         let mut reasoning_timer = ReasoningTimer::default();
         let mut total_content = String::new();
-        let mut reported_usage = kernel::GatewayReportedUsage::default();
+        let mut reported_usage = kernel::GatewayReportedUsage::ZERO;
         let mut produced_refs: Vec<String> = Vec::new();
         let mut tool_calls_executed: u32 = 0;
         let mut tainted_by_untrusted = spec.parent_tainted_by_untrusted
@@ -617,13 +614,11 @@ impl RunEngine {
             let output = match self
                 .stream_turn_with_retry(
                     turn,
-                    is_claude,
                     &config,
-                    &openai_messages,
-                    &openai_tools,
-                    &claude_system,
-                    &claude_messages,
-                    &claude_tools,
+                    model_spec.context_window,
+                    &compiled.system_prompt,
+                    &input,
+                    &tools,
                     max_retries,
                     &mut prepared,
                     &mut reasoning_timer,
@@ -685,7 +680,7 @@ impl RunEngine {
             }
 
             // Record assistant tool_calls turn
-            append_assistant_tool_calls(is_claude, &output.content, &output.tool_calls, &mut openai_messages, &mut claude_messages);
+            input.extend(output.responses_output);
 
             // Allocate a dedicated browser page (`newPage()`) on first browser tool call in this sub-run.
             let batch_uses_browser = output
@@ -703,9 +698,6 @@ impl RunEngine {
                 sub_sink.as_ref(),
             )
             .await?;
-            let wt_str_opt: Option<String> = worktree_override
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned());
             let default_palace_id = mounted_palace_ids.first().map(String::as_str);
 
             // Check loop limits for each tool call before executing batch
@@ -725,20 +717,17 @@ impl RunEngine {
                     let wrap_msg = format!(
                         "[Sub-run limit reached: {loop_err}. Summarize your verified findings and cite exact reference IDs now without calling more tools.]"
                     );
-                    if is_claude {
-                        claude_messages.push(json!({ "role": "user", "content": wrap_msg }));
-                    } else {
-                        openai_messages.push(json!({ "role": "user", "content": wrap_msg }));
+                    for pending in &output.tool_calls {
+                        input.push(json!({"type":"function_call_output","call_id":pending.id,"output":wrap_msg}));
                     }
+                    input.push(json!({ "role": "user", "content": wrap_msg }));
                     let wrap_out = self
                         .stream_turn_with_retry(
                             turn.saturating_add(1),
-                            is_claude,
                             &config,
-                            &openai_messages,
-                            &[],
-                            &claude_system,
-                            &claude_messages,
+                            model_spec.context_window,
+                            &compiled.system_prompt,
+                            &input,
                             &[],
                             0,
                             &mut prepared,
@@ -764,7 +753,7 @@ impl RunEngine {
                         conversation_id: &spec.conversation_id,
                         browser_space_id: page_space_id.as_deref(),
                         browser_page_label: page_label_opt.as_deref(),
-                        workspace_write_root: wt_str_opt.as_deref(),
+                        workspace_write_root: None,
                         default_palace_id,
                     },
                 );
@@ -792,7 +781,6 @@ impl RunEngine {
 
             let runner_c = self.clone();
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
-            let kw_arc = Arc::new(keyword_only_palaces.clone());
             let untrusted_arc = Arc::new(snapshot_untrusted_sources(
                 &self.untrusted_corpus,
                 &spec.conversation_id,
@@ -828,7 +816,6 @@ impl RunEngine {
                 move |_idx, (step, tc)| {
                     let runner = runner_c.clone();
                     let mounted = Arc::clone(&mounted_arc);
-                    let kw = Arc::clone(&kw_arc);
                     let untrusted = Arc::clone(&untrusted_arc);
                     let plugin_snap = Arc::clone(&plugin_snap_arc);
                     let plugin_policy = Arc::clone(&plugin_policy_arc);
@@ -870,15 +857,14 @@ impl RunEngine {
                         let mut ctx = ToolExecContext {
                             store: runner.store.as_ref(),
                             browser: runner.browser.as_ref(),
+                            computer: None,
                             approvals: runner.approvals.as_ref(),
                             ssh: runner.ssh.as_ref(),
                             memory_store: runner.memory_store.as_deref(),
-                            embedder: runner.embedder.as_deref(),
                             plugin_host: runner.plugin_host.as_deref(),
                             plugin_snapshot: Some(plugin_snap.as_ref()),
                             plugin_guard_policy: Some(plugin_policy.as_ref()),
                             mounted_palace_ids: mounted.as_slice(),
-                            keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,
                             untrusted_sources: untrusted.as_slice(),
                             run_id: &run_id,
@@ -938,13 +924,11 @@ impl RunEngine {
                 &spec.run_id,
                 &spec.conversation_id,
                 turn,
-                is_claude,
                 &self.untrusted_corpus,
                 &trace,
                 &mut produced_refs,
                 &mut tool_calls_executed,
-                &mut claude_messages,
-                &mut openai_messages,
+                &mut input,
             ) {
                 return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
             }

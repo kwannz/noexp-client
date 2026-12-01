@@ -1,4 +1,5 @@
 // A · Smoke: start, handshake, first streamed message, restart persistence.
+import { BENCH_BASE_URL } from "../lib/gateway.mjs";
 import { connect } from "../lib/client.mjs";
 import { startServer } from "../lib/server.mjs";
 import { startGroup, runTracked } from "../lib/group.mjs";
@@ -27,7 +28,7 @@ export async function runSmoke(ctx) {
     const cfg = await g.client.command("get_config");
     const attrs = g.client.cookieAttributes ?? "";
     const handshakeOk =
-      Boolean(g.client.csrf) && /HttpOnly/i.test(attrs) && g.client.streamOpen && cfg.gatewayBaseUrl === g.gateway.baseUrl;
+      Boolean(g.client.csrf) && /HttpOnly/i.test(attrs) && g.client.streamOpen && cfg.gatewayBaseUrl === BENCH_BASE_URL && cfg.hasApiKey;
     out.handshake = { cookieAttributes: attrs.replace(g.client.sessionId, "<session>"), streamOpen: g.client.streamOpen };
     card.check(
       "A2",
@@ -36,7 +37,7 @@ export async function runSmoke(ctx) {
       "succeeds",
       handshakeOk,
       handshakeOk ? "exchange 200, cookie set, command + event stream accepted" : "handshake incomplete",
-      `Set-Cookie attributes: ${out.handshake.cookieAttributes}. Authenticated get_config and save_config round-tripped the gateway URL; GET /api/events answered 200.`,
+      `Set-Cookie attributes: ${out.handshake.cookieAttributes}. Authenticated get_config and save_config round-tripped the fixed NOEXP configuration; GET /api/events answered 200.`,
     );
 
     const chunks = Array.from({ length: 12 }, (_, i) => `word${i} `);
@@ -59,7 +60,7 @@ export async function runSmoke(ctx) {
     g.client.close();
     const exit = await g.server.stop();
     out.stop = exit;
-    restarted = await startServer({ binary: ctx.binary, dataDir: g.dataDir, distDir: ctx.distDir });
+    restarted = await startServer({ binary: ctx.binary, dataDir: g.dataDir, distDir: ctx.distDir, gatewayPort: g.gateway.port });
     client2 = await connect(restarted, null);
     const list = await client2.command("list_conversations", { query: null });
     const found = list.find((c) => c.id === r.conv.id);

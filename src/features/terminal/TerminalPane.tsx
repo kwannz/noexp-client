@@ -36,9 +36,7 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   const { t: tr } = useI18n();
   const entries = useTerminalStore((s) => s.entries);
-  const runningExecId = useTerminalStore((s) => s.runningExecId);
-  const cancellingExecId = useTerminalStore((s) => s.cancellingExecId);
-  const error = useTerminalStore((s) => s.error);
+  const error = useTerminalStore((s) => s.streamError);
   const expandedOutputs = useTerminalStore((s) => s.expandedOutputs);
   const runCommand = useTerminalStore((s) => s.runCommand);
   const cancelActive = useTerminalStore((s) => s.cancelActive);
@@ -46,7 +44,10 @@ export function TerminalPane({
   const clearEntries = useTerminalStore((s) => s.clearEntries);
   const subscribeStream = useTerminalStore((s) => s.subscribeStream);
 
-  const [commandInput, setCommandInput] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = conversationId ?? "";
+  const commandInput = drafts[draftKey] ?? "";
+  const setCommandInput = (value: string) => setDrafts((previous) => ({ ...previous, [draftKey]: value }));
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -77,8 +78,9 @@ export function TerminalPane({
     }
   }, [visibleEntries]);
 
-  const isRunning = runningExecId !== null;
-  const isCancelling = cancellingExecId !== null;
+  const active = visibleEntries.find((entry) => entry.conversationId === conversationId && entry.manualControl);
+  const isRunning = Boolean(active);
+  const isCancelling = active?.manualControl === "cancelling";
 
   const handleRun = async () => {
     const trimmed = commandInput.trim();
@@ -207,7 +209,7 @@ export function TerminalPane({
             data-testid="terminal-stop-button"
             disabled={isCancelling}
             onClick={() => {
-              void cancelActive();
+              if (active) void cancelActive(active.execId);
             }}
           >
             {isCancelling ? (

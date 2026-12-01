@@ -434,7 +434,7 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
             Arc::new(SystemSshExecutor::default()),
         ));
         let runner = RunEngine::new(
-            Arc::new(HttpModelClient::default()),
+            Arc::new(HttpModelClient::production().expect("HTTP transport")),
             store.clone(),
             browser.clone(),
             approvals,

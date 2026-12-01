@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ShellClient, pointAtGateway, sleep } from "../lib/client.mjs";
-import { createGateway } from "../lib/gateway.mjs";
+import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 
@@ -57,8 +57,8 @@ export async function runR14d(ctx) {
     const dataDir = path.join(ctx.tmpRoot, "data-R14d");
     gateway = await createGateway();
     gateway.state.captureText = true;
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    client = new ShellClient(server.port);
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
+    client = new ShellClient(server.port, server.testGatewayAddress);
     const ex = await client.exchange(server.bootstrapToken);
     if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
     await client.openEvents();
@@ -68,8 +68,8 @@ export async function runR14d(ctx) {
     await client.command("save_config", {
       config: {
         ...cfg,
-        defaultModel: "o3-mini",
-        auxiliaryModel: "gpt-4.1-mini",
+        defaultModel: BENCH_MODEL,
+        auxiliaryModel: BENCH_MODEL,
       },
     });
 
@@ -79,7 +79,7 @@ export async function runR14d(ctx) {
       if (!sys.includes("[TASK: GENERATE CONVERSATION TITLE]")) return null;
       titleRequests.push({
         model: rec.body?.model ?? rec.model,
-        reasoningEffort: rec.body?.reasoning_effort,
+        reasoningEffort: rec.body?.reasoning?.effort,
         userText: rec.lastUserText ?? "",
       });
       if ((rec.lastUserText ?? "").includes("R14D_PLACEHOLDER")) {
@@ -116,13 +116,13 @@ export async function runR14d(ctx) {
     // --- Conv A: literal "title" placeholder rejected, instant local title preserved ---
     const convA = await client.command("create_conversation", {
       title: "New Chat",
-      activeModel: "o3-mini",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     const sendA = await client.send(
       convA.id,
       "[[R14D_PLACEHOLDER]] How do I resolve SQLite WAL lock contention?",
-      { model: "o3-mini", enableThinking: true, reasoningEffort: "medium" },
+      { model: BENCH_MODEL, enableThinking: true, reasoningEffort: "medium" },
     );
     if (!sendA.started) throw new Error(`sendA failed: ${JSON.stringify(sendA)}`);
     const treeAImmediate = await client.command("get_conversation_tree", {
@@ -153,13 +153,13 @@ export async function runR14d(ctx) {
     // --- Conv B: valid JSON updates SQLite title & emits conversation:title_updated ---
     const convB = await client.command("create_conversation", {
       title: null,
-      activeModel: "o3-mini",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     const sendB = await client.send(
       convB.id,
       "[[R14D_VALID]] Help me migrate auth token storage to Argon2id",
-      { model: "o3-mini", enableThinking: true, reasoningEffort: "high" },
+      { model: BENCH_MODEL, enableThinking: true, reasoningEffort: "high" },
     );
     if (!sendB.started) throw new Error(`sendB failed: ${JSON.stringify(sendB)}`);
     const termB = await client.waitTerminal(sendB.started.runId, 20_000);
@@ -177,7 +177,7 @@ export async function runR14d(ctx) {
 
     const usedAuxModel =
       titleRequests.length >= 2 &&
-      titleRequests.every((r) => r.model === "gpt-4.1-mini");
+      titleRequests.every((r) => r.model === BENCH_MODEL);
     const thinkingDisabled =
       titleRequests.length >= 2 &&
       titleRequests.every((r) => r.reasoningEffort === undefined);
@@ -277,8 +277,8 @@ export async function runM5M6R9(ctx) {
 
     gateway = await createGateway();
     gateway.state.captureText = true;
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    client = new ShellClient(server.port);
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
+    client = new ShellClient(server.port, server.testGatewayAddress);
     const ex = await client.exchange(server.bootstrapToken);
     if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
     await client.openEvents();
@@ -289,7 +289,7 @@ export async function runM5M6R9(ctx) {
     // =========================================================================
     const convM5 = await client.command("create_conversation", {
       title: "M5 Modes & YOLO Preconditions",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     await client.command("bind_workspace", {
@@ -315,7 +315,7 @@ export async function runM5M6R9(ctx) {
     let planU8ToolResult = "";
     gateway.on("M5_PLAN_U8", (rec, seq) => {
       if (seq === 0) {
-        planTools = (rec.body?.tools ?? []).map((t) => t?.function?.name).filter(Boolean);
+        planTools = rec.toolNames;
         return {
           toolCalls: [
             {
@@ -326,7 +326,7 @@ export async function runM5M6R9(ctx) {
           ],
         };
       }
-      const toolMsg = (rec.body?.messages ?? []).find((m) => m.role === "tool");
+      const toolMsg = rec.toolMessages[0];
       planU8ToolResult = String(toolMsg?.content ?? "");
       return { chunks: ["Plan mode denied destructive command."] };
     });
@@ -441,7 +441,7 @@ export async function runM5M6R9(ctx) {
     // =========================================================================
     const convR9 = await client.command("create_conversation", {
       title: "R9 Unified SKILL.md",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     await client.command("bind_workspace", {
@@ -456,8 +456,8 @@ export async function runM5M6R9(ctx) {
     gateway.on("R9_LOAD_V1", (rec, seq) => {
       if (seq === 0) {
         r9SystemPrompt =
-          (rec.body?.messages ?? []).find((m) => m.role === "system")?.content ?? "";
-        r9UserMessagesText = (rec.body?.messages ?? [])
+          rec.systemText;
+        r9UserMessagesText = rec.messages
           .filter((m) => m.role === "user")
           .map((m) => String(m.content ?? ""))
           .join("\n");
@@ -471,7 +471,7 @@ export async function runM5M6R9(ctx) {
           ],
         };
       }
-      const toolMsg = (rec.body?.messages ?? []).find((m) => m.role === "tool");
+      const toolMsg = rec.toolMessages[0];
       r9LoadV1Result = String(toolMsg?.content ?? "");
       return { chunks: ["Loaded bench-audit v1."] };
     });
@@ -522,7 +522,7 @@ export async function runM5M6R9(ctx) {
           ],
         };
       }
-      const toolMsg = (rec.body?.messages ?? []).find((m) => m.role === "tool");
+      const toolMsg = rec.toolMessages[0];
       r9LoadV2Result = String(toolMsg?.content ?? "");
       return { chunks: ["Loaded bench-audit v2."] };
     });
@@ -566,7 +566,7 @@ export async function runM5M6R9(ctx) {
     // =========================================================================
     const convM6 = await client.command("create_conversation", {
       title: "M6 Direct Delegation",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     await client.command("bind_workspace", {
@@ -644,7 +644,7 @@ export async function runM5M6R9(ctx) {
         conversationId: convM6.id,
         parentId: null,
         content: "@研究员 [[@M6_DIRECT]] Inspect notes.txt",
-        model: "gpt-4.1",
+        model: BENCH_MODEL,
         skillId: null,
         attachments: [],
         enableThinking: false,

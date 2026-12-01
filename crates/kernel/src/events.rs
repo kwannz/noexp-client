@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
-use crate::error::{AppError, AppResult};
+use crate::computer::{ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest};
+use crate::error::{AppError, AppResult, ErrorClass};
 use crate::trace::ClientLogEntry;
 use crate::types::{
     AskDecision, AskRequest, Attachment, BackgroundTaskInfo, BrowserExecRequest, BrowserSpaceState,
@@ -28,6 +29,7 @@ pub const EVENT_BACKGROUND_TASK_UPDATED: &str = "background:task_updated";
 pub const EVENT_TERMINAL_STREAM_CHUNK: &str = "terminal:stream_chunk";
 pub const EVENT_QUEUE_UPDATED: &str = "queue:updated";
 pub const EVENT_RUN_USAGE: &str = "run:usage";
+pub const EVENT_CONVERSATION_WORKSPACE_CREATED: &str = "conversation:workspace_created";
 pub const EVENT_CONVERSATION_TITLE_UPDATED: &str = "conversation:title_updated";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
@@ -50,7 +52,7 @@ pub struct RunAttemptResetPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RunDonePayload {
     pub run_id: String, pub conversation_id: String, pub message_id: String,
-    pub usage: TokenUsage, pub balance_usd: f64, pub budget: TokenBudget,
+    pub usage: Option<TokenUsage>, pub balance_usd: f64, pub budget: TokenBudget,
     #[ts(optional = nullable, type = "number | null")] pub reasoning_duration_ms: Option<u64>,
     #[serde(default)] pub grounding_warnings: Vec<String>,
     #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
@@ -78,6 +80,13 @@ pub struct TerminalStreamChunkPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct RunUsagePayload { pub run_id: String, pub conversation_id: String, pub message_id: String, pub turn: u32, #[ts(optional = nullable, type = "number | null")] pub input_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub output_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub context_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub context_window: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub conversation_input_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub conversation_output_tokens: Option<u64>, #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct ConversationTitleUpdatedPayload { pub conversation_id: String, pub title: String, pub needs_refinement: bool }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationWorkspaceCreatedPayload {
+    pub conversation_id: String,
+    pub workspace_root: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(tag = "event", content = "payload")]
 pub enum RunEvent {
     #[serde(rename = "run:phase")] Phase(RunPhasePayload),
@@ -96,6 +105,7 @@ pub enum RunEvent {
     #[serde(rename = "queue:updated")] QueueUpdated(MessageQueueSnapshot),
     #[serde(rename = "run:usage")] UsageUpdate(RunUsagePayload),
     #[serde(rename = "conversation:title_updated")] ConversationTitleUpdated(ConversationTitleUpdatedPayload),
+    #[serde(rename = "conversation:workspace_created")] ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
 }
 
 impl RunEvent {
@@ -109,6 +119,7 @@ impl RunEvent {
             Self::MemoryRemembered(_) => EVENT_MEMORY_REMEMBERED,
             Self::BackgroundTaskUpdated(_) => EVENT_BACKGROUND_TASK_UPDATED,
             Self::TerminalStreamChunk(_) => EVENT_TERMINAL_STREAM_CHUNK, Self::QueueUpdated(_) => EVENT_QUEUE_UPDATED, Self::UsageUpdate(_) => EVENT_RUN_USAGE, Self::ConversationTitleUpdated(_) => EVENT_CONVERSATION_TITLE_UPDATED,
+            Self::ConversationWorkspaceCreated(_) => EVENT_CONVERSATION_WORKSPACE_CREATED,
         }
     }
     pub fn payload_json(&self) -> AppResult<Value> {
@@ -119,6 +130,7 @@ impl RunEvent {
             Self::AskResolved(p) => serde_json::to_value(p)?, Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
             Self::SshStatusUpdated(p) => serde_json::to_value(p)?, Self::MemoryRemembered(p) => serde_json::to_value(p)?,
             Self::BackgroundTaskUpdated(p) => serde_json::to_value(p)?, Self::TerminalStreamChunk(p) => serde_json::to_value(p)?, Self::QueueUpdated(p) => serde_json::to_value(p)?, Self::UsageUpdate(p) => serde_json::to_value(p)?, Self::ConversationTitleUpdated(p) => serde_json::to_value(p)?,
+            Self::ConversationWorkspaceCreated(p) => serde_json::to_value(p)?,
         })
     }
     pub fn run_id(&self) -> Option<&str> {
@@ -126,7 +138,8 @@ impl RunEvent {
             Self::Phase(p) => Some(p.run_id.as_str()), Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),
             Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()), Self::UsageUpdate(p) => Some(p.run_id.as_str()),
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_) => None,
+            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
+            | Self::ConversationWorkspaceCreated(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -134,7 +147,8 @@ impl RunEvent {
             Self::Phase(p) => p.seq, Self::Reasoning(p) | Self::Delta(p) => p.seq,
             Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq, Self::UsageUpdate(p) => p.seq,
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_) => None,
+            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
+            | Self::ConversationWorkspaceCreated(_) => None,
         }
     }
 }
@@ -148,26 +162,54 @@ pub struct SshRawOutput { pub exit_code: i32, pub stdout: String, pub stderr: St
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GatewayReportedUsage { pub prompt_tokens: Option<u32>, pub completion_tokens: Option<u32>, pub total_tokens: Option<u32> }
 impl GatewayReportedUsage {
+    pub const ZERO: Self = Self { prompt_tokens: Some(0), completion_tokens: Some(0), total_tokens: Some(0) };
     pub fn accumulate(&mut self, other: Self) {
-        if let Some(p) = other.prompt_tokens { self.prompt_tokens = Some(self.prompt_tokens.unwrap_or(0).saturating_add(p)); }
-        if let Some(c) = other.completion_tokens { self.completion_tokens = Some(self.completion_tokens.unwrap_or(0).saturating_add(c)); }
-        if let Some(t) = other.total_tokens { self.total_tokens = Some(self.total_tokens.unwrap_or(0).saturating_add(t)); }
+        self.prompt_tokens = self.prompt_tokens.zip(other.prompt_tokens).map(|(left, right)| left.saturating_add(right));
+        self.completion_tokens = self.completion_tokens.zip(other.completion_tokens).map(|(left, right)| left.saturating_add(right));
+        self.total_tokens = self.total_tokens.zip(other.total_tokens).map(|(left, right)| left.saturating_add(right));
     }
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolCallRequest { pub id: String, pub name: String, pub arguments: String }
 #[derive(Debug)]
-pub struct StreamAttemptError { pub error: AppError, pub retryable: bool, pub partial_content: String, pub partial_reasoning: String }
+pub struct StreamAttemptError {
+    pub error: AppError,
+    pub retryable: bool,
+    /// Set when the gateway returned an unsuccessful HTTP status or a protocol error envelope.
+    pub upstream_response_class: Option<ErrorClass>,
+    pub partial_content: String,
+    pub partial_reasoning: String,
+}
 #[derive(Debug, Clone)]
 pub struct StreamAttemptOutput {
     pub content: String, pub reasoning: String, pub tool_calls: Vec<ToolCallRequest>,
-    pub reported_usage: GatewayReportedUsage, pub cancelled: bool, pub warnings: Vec<String>,
+    pub reported_usage: GatewayReportedUsage, pub cancelled: bool,
+    pub responses_output: Vec<Value>,
 }
 pub struct ModelStreamRequest<'a> {
-    pub is_claude: bool, pub config: &'a GlobalConfig, pub model_id: &'a str, pub enable_thinking: bool,
+    pub directory_wait: std::time::Duration,
+    pub config: &'a GlobalConfig,
+    pub instructions: &'a str,
+    pub input: std::borrow::Cow<'a, [Value]>,
+    pub tools: &'a [Value],
     pub reasoning_effort: ReasoningEffort,
-    pub openai_messages: &'a [Value], pub openai_tools: &'a [Value],
-    pub claude_system: &'a str, pub claude_messages: &'a [Value], pub claude_tools: &'a [Value],
+    pub on_accepted: Option<&'a (dyn Fn() -> AppResult<()> + Send + Sync)>,
+    pub on_notice: Option<&'a (dyn Fn(&'static str, &'static str) + Send + Sync)>,
+}
+
+impl<'a> ModelStreamRequest<'a> {
+    pub fn auxiliary(config: &'a GlobalConfig, instructions: &'a str, prompt: &str) -> Self {
+        Self {
+            directory_wait: std::time::Duration::ZERO,
+            config,
+            instructions,
+            input: vec![serde_json::json!({"role":"user","content":[{"type":"input_text","text":prompt}]})].into(),
+            tools: &[],
+            reasoning_effort: ReasoningEffort::Default,
+            on_accepted: None,
+            on_notice: None,
+        }
+    }
 }
 
 /// Unified command table shared identically by both `desktop` (Tauri) and `server` (HTTP) shells.
@@ -183,7 +225,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] DeleteConversation { conversation_id: String },
     #[serde(rename_all = "camelCase")] GetConversationTree { conversation_id: String },
     #[serde(rename_all = "camelCase")] SwitchBranch { conversation_id: String, parent_id: String, child_id: String },
-    #[serde(rename_all = "camelCase")] ForkConversation { conversation_id: String, from_message_id: String },
+    #[serde(rename_all = "camelCase")] ForkConversation { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] from_message_id: Option<String> },
     #[serde(rename_all = "camelCase")] SetMessageMuted { conversation_id: String, message_id: String, muted: bool },
     #[serde(rename_all = "camelCase")] GetTokenBudget { conversation_id: String },
     #[serde(rename_all = "camelCase")] ListCompactionSegments { conversation_id: String },
@@ -259,6 +301,12 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] DeleteWorkTask { task_id: String },
     // Round 3 v0.4.0: Workspace/Git/Checkpoints, Permissions, Managed Terminal, CLI Probe, Workflow & Background Tasks
     #[serde(rename_all = "camelCase")] BindWorkspace { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] workspace_root: Option<String> },
+    #[serde(rename_all = "camelCase")]
+    CreateWorkspace {
+        conversation_id: String,
+        #[serde(default)] #[ts(optional = nullable)] name: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")] RevealWorkspace { conversation_id: String },
     #[serde(rename_all = "camelCase")] GetWorkspaceStatus { conversation_id: String },
     #[serde(rename_all = "camelCase")] CreateGitWorktree { conversation_id: String, branch_name: String },
     #[serde(rename_all = "camelCase")] GetGitDiff { conversation_id: String },
@@ -283,4 +331,35 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] MergeFanoutBranch { session_id: String, branch_id: String }, #[serde(rename_all = "camelCase")] DiscardFanout { session_id: String },
     #[serde(rename_all = "camelCase")] ListQueuedMessages { conversation_id: String }, #[serde(rename_all = "camelCase")] EnqueueMessage { conversation_id: String, content: String, #[serde(default)] attachments: Vec<Attachment> }, #[serde(rename_all = "camelCase")] UpdateQueuedMessage { message_id: String, content: String },
     #[serde(rename_all = "camelCase")] DeleteQueuedMessage { message_id: String }, #[serde(rename_all = "camelCase")] ResumeMessageQueue { conversation_id: String }, #[serde(rename_all = "camelCase")] InjectRunMessage { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>, content: String, #[serde(default)] #[ts(optional = nullable)] queued_message_id: Option<String> },
+    // Computer Use (vercel-labs/agent-desktop + Orca guardrails)
+    GetComputerStatus, #[serde(rename_all = "camelCase")] ListComputerWindows { #[serde(default)] #[ts(optional = nullable)] app: Option<String> },
+    SnapshotComputer { req: ComputerSnapshotRequest }, CaptureComputerScreenshot { req: ComputerScreenshotRequest },
+    #[serde(rename_all = "camelCase")] ExecuteComputerAction { #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, req: ComputerActionRequest },
+    #[serde(rename_all = "camelCase")]
+    BrowseLocalDirectories { #[serde(default)] #[ts(optional = nullable)] path: Option<String> },
+    PickNativeFolder,
+    #[serde(rename_all = "camelCase")]
+    ListWorkspaceEntries {
+        conversation_id: String,
+        #[serde(default)] #[ts(optional = nullable)] rel_dir: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ReadWorkspaceFile { conversation_id: String, rel_path: String },
+    #[serde(rename_all = "camelCase")]
+    WriteWorkspaceFile {
+        conversation_id: String,
+        rel_path: String,
+        content: String,
+        #[serde(default)] #[ts(optional = nullable)] expected_revision: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MutateWorkspaceEntry {
+        conversation_id: String,
+        op: crate::WorkspaceEntryOp,
+        rel_path: String,
+        #[serde(default)] #[ts(optional = nullable)] target_rel_path: Option<String>,
+        #[serde(default)] #[ts(optional = nullable)] confirm_recursive: Option<bool>,
+    },
+    #[serde(rename_all = "camelCase")]
+    InitWorkspaceGit { conversation_id: String },
 }

@@ -2,7 +2,7 @@
 //!
 //! Turn 1 keeps instant 0ms local `derive_conversation_title` during `prepare_send_message`.
 //! After Turn 1 completes, this module spawns a non-blocking background task that routes through
-//! `resolve_auxiliary_model(AuxTaskKind::ConversationTitle)` and the sole `ModelClient::stream_turn`
+//! the configured Terra model and the sole `ModelClient::stream_turn`
 //! entrypoint with thinking disabled, validates strict `{ title, needsRefinement }` JSON, updates
 //! SQLite, and emits `RunEvent::ConversationTitleUpdated`. Failures are logged ONLY and never
 //! interrupt the user or emit `RunEvent::Error`.
@@ -10,17 +10,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
 use tokio::sync::watch;
 
 use kernel::{
-    is_loopback_gateway_url, should_use_native_claude_api, AppResult,
-    ConversationTitleUpdatedPayload, EventSink, ModelStreamRequest, ReasoningEffort, RunEvent,
+    AppResult,
+    ConversationTitleUpdatedPayload, EventSink, ModelStreamRequest, RunEvent,
 };
 
 use crate::prompt::text_gen::{
     build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
-    resolve_auxiliary_model, AuxTaskKind, ConversationTitleOutput,
+    ConversationTitleOutput,
 };
 use crate::run::runner::RunEngine;
 
@@ -77,9 +76,7 @@ impl RunEngine {
         sink: &dyn EventSink,
     ) -> AppResult<Option<ConversationTitleOutput>> {
         let config = self.store.get_config()?;
-        if config.gateway_base_url.trim().is_empty()
-            || (config.api_key.trim().is_empty()
-                && !is_loopback_gateway_url(&config.gateway_base_url))
+        if config.api_key.trim().is_empty()
         {
             return Ok(None);
         }
@@ -91,37 +88,11 @@ impl RunEngine {
             return Ok(None);
         }
 
-        let model_id = resolve_auxiliary_model(
-            &config,
-            AuxTaskKind::ConversationTitle,
-            Some(conv.active_model.as_str()),
-        );
         let (system_prompt, user_prompt) =
             build_conversation_title_prompt(&history_block, Some(&expected_previous_title));
 
-        let model_spec = self.model_client.find_model(&model_id);
-        let is_claude =
-            should_use_native_claude_api(&config.gateway_base_url, model_spec.as_ref(), &model_id);
-        let openai_messages = vec![
-            json!({ "role": "system", "content": system_prompt }),
-            json!({ "role": "user", "content": user_prompt }),
-        ];
-        let claude_messages = vec![json!({ "role": "user", "content": user_prompt })];
-        let empty_tools: Vec<serde_json::Value> = Vec::new();
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-
-        let stream_req = ModelStreamRequest {
-            is_claude,
-            config: &config,
-            model_id: &model_id,
-            enable_thinking: false,
-            reasoning_effort: ReasoningEffort::Default,
-            openai_messages: &openai_messages,
-            openai_tools: &empty_tools,
-            claude_system: &system_prompt,
-            claude_messages: &claude_messages,
-            claude_tools: &empty_tools,
-        };
+        let stream_req = ModelStreamRequest::auxiliary(&config, &system_prompt, &user_prompt);
 
         let on_chunk = |_reasoning_delta: &str, _content_delta: &str| {};
         let timed = tokio::time::timeout(

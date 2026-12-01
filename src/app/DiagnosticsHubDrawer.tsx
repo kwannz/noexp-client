@@ -1,4 +1,5 @@
 import { Activity, BarChart3, Bug } from "lucide-react";
+import type { ReportContext } from "@/core/errors";
 import type { ErrorHotspot } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore, type DiagnosticsHubTab } from "@/core/layoutStore";
@@ -12,10 +13,7 @@ export interface DiagnosticsHubDrawerProps {
   open: boolean;
   onClose: () => void;
   onInspectRun: (runId: string) => void;
-  onReportFromDiagnostics: (prefill: {
-    runId?: string | null;
-    errorCode?: string | null;
-  }) => void;
+  onReportFromDiagnostics: (prefill: ReportContext) => void;
   onInspectHotspot: (hotspot: ErrorHotspot) => void;
   onReportHotspot: (hotspot: ErrorHotspot) => void;
   onOpenFeedbackInbox: () => void;

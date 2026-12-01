@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use kernel::{estimate_message_tokens, AppError, AppResult};
 use kernel::{Attachment, MessageNode, MessageRole, TokenUsage};
@@ -11,108 +11,8 @@ impl SqliteStore {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
 
-        let existing_root: Option<Option<String>> = tx
-            .query_row(
-                "SELECT root_message_id FROM conversations WHERE id = ?1",
-                params![node.conversation_id],
-                |row| row.get(0),
-            )
-            .optional().db()?;
-        let existing_root = existing_root.ok_or_else(|| {
-            AppError::NotFound(format!("Conversation not found: {}", node.conversation_id))
-        })?;
-
-        let children_json = serde_json::to_string(&node.children_ids)?;
-        let attachments_json = serde_json::to_string(&node.attachments)?;
-        let token_usage_json = match &node.token_usage {
-            Some(usage) => Some(serde_json::to_string(usage)?),
-            None => None,
-        };
-        let duration_i64 = node.reasoning_duration_ms.map(|d| d as i64);
-        let computed_token_count = if node.token_count > 0 {
-            node.token_count
-        } else {
-            estimate_message_tokens(node)
-        };
-
-        tx.execute(
-            "INSERT INTO message_nodes (
-                id, conversation_id, parent_id, children_ids_json, active_child_id,
-                role, model, content, reasoning, reasoning_duration_ms, muted_from_context,
-                token_count, attachments_json, token_usage_json, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            params![
-                node.id,
-                node.conversation_id,
-                node.parent_id,
-                children_json,
-                node.active_child_id,
-                node.role.as_str(),
-                node.model,
-                node.content,
-                node.reasoning,
-                duration_i64,
-                if node.muted_from_context { 1_i64 } else { 0_i64 },
-                i64::from(computed_token_count),
-                attachments_json,
-                token_usage_json,
-                node.created_at,
-            ],
-        ).db()?;
-
-        let now = Utc::now().to_rfc3339();
-        if let Some(parent_id) = &node.parent_id {
-            let parent_row: Option<(String, String)> = tx
-                .query_row(
-                    "SELECT conversation_id, children_ids_json
-                     FROM message_nodes WHERE id = ?1",
-                    params![parent_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional().db()?;
-
-            let (parent_conv_id, parent_children_json) = parent_row.ok_or_else(|| {
-                AppError::NotFound(format!("Parent message not found: {parent_id}"))
-            })?;
-
-            if parent_conv_id != node.conversation_id {
-                return Err(AppError::InvalidInput(
-                    "Parent message belongs to a different conversation".to_string(),
-                ));
-            }
-
-            let mut children: Vec<String> = serde_json::from_str(&parent_children_json)?;
-            if !children.iter().any(|c| c == &node.id) {
-                children.push(node.id.clone());
-            }
-            let updated_children_json = serde_json::to_string(&children)?;
-            tx.execute(
-                "UPDATE message_nodes
-                 SET children_ids_json = ?1, active_child_id = ?2
-                 WHERE id = ?3",
-                params![updated_children_json, node.id, parent_id],
-            ).db()?;
-            tx.execute(
-                "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-                params![now, node.conversation_id],
-            ).db()?;
-        } else if existing_root.is_none() {
-            tx.execute(
-                "UPDATE conversations
-                 SET root_message_id = ?1, updated_at = ?2
-                 WHERE id = ?3",
-                params![node.id, now, node.conversation_id],
-            ).db()?;
-        } else {
-            tx.execute(
-                "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-                params![now, node.conversation_id],
-            ).db()?;
-        }
-
+        let persisted = insert_message_node(&tx, node)?;
         tx.commit().db()?;
-        let mut persisted = node.clone();
-        persisted.token_count = computed_token_count;
         Ok(persisted)
     }
 
@@ -222,20 +122,7 @@ impl SqliteStore {
     pub fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
         self.get_conversation(conversation_id)?;
         let conn = self.lock_read_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
-                    role, model, content, reasoning, reasoning_duration_ms,
-                    muted_from_context, token_count, attachments_json, token_usage_json, created_at
-             FROM message_nodes
-             WHERE conversation_id = ?1
-             ORDER BY created_at ASC, rowid ASC",
-        ).db()?;
-        let rows = stmt.query_map(params![conversation_id], row_to_raw_message).db()?;
-        let mut nodes = Vec::new();
-        for row in rows {
-            nodes.push(raw_message_to_node(row.db()?)?);
-        }
-        Ok(nodes)
+        read_conversation_nodes(&conn, conversation_id)
     }
 
     /// M13 #2: Loads ONLY the active branch path + stored per-message `token_count`
@@ -553,4 +440,126 @@ fn raw_message_to_node(raw: RawMessageRow) -> AppResult<MessageNode> {
         node.token_count = estimate_message_tokens(&node);
     }
     Ok(node)
+}
+
+pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> AppResult<MessageNode> {
+    let existing_root: Option<Option<String>> = tx
+        .query_row(
+            "SELECT root_message_id FROM conversations WHERE id = ?1",
+            params![node.conversation_id],
+            |row| row.get(0),
+        )
+        .optional().db()?;
+    let existing_root = existing_root.ok_or_else(|| {
+        AppError::NotFound(format!("Conversation not found: {}", node.conversation_id))
+    })?;
+
+    let children_json = serde_json::to_string(&node.children_ids)?;
+    let attachments_json = serde_json::to_string(&node.attachments)?;
+    let token_usage_json = match &node.token_usage {
+        Some(usage) => Some(serde_json::to_string(usage)?),
+        None => None,
+    };
+    let duration_i64 = node.reasoning_duration_ms.map(|d| d as i64);
+    let computed_token_count = if node.token_count > 0 {
+        node.token_count
+    } else {
+        estimate_message_tokens(node)
+    };
+
+    tx.execute(
+        "INSERT INTO message_nodes (
+            id, conversation_id, parent_id, children_ids_json, active_child_id,
+            role, model, content, reasoning, reasoning_duration_ms, muted_from_context,
+            token_count, attachments_json, token_usage_json, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            node.id,
+            node.conversation_id,
+            node.parent_id,
+            children_json,
+            node.active_child_id,
+            node.role.as_str(),
+            node.model,
+            node.content,
+            node.reasoning,
+            duration_i64,
+            if node.muted_from_context { 1_i64 } else { 0_i64 },
+            i64::from(computed_token_count),
+            attachments_json,
+            token_usage_json,
+            node.created_at,
+        ],
+    ).db()?;
+
+    let now = Utc::now().to_rfc3339();
+    if let Some(parent_id) = &node.parent_id {
+        let parent_row: Option<(String, String)> = tx
+            .query_row(
+                "SELECT conversation_id, children_ids_json
+                 FROM message_nodes WHERE id = ?1",
+                params![parent_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional().db()?;
+
+        let (parent_conv_id, parent_children_json) = parent_row.ok_or_else(|| {
+            AppError::NotFound(format!("Parent message not found: {parent_id}"))
+        })?;
+
+        if parent_conv_id != node.conversation_id {
+            return Err(AppError::InvalidInput(
+                "Parent message belongs to a different conversation".to_string(),
+            ));
+        }
+
+        let mut children: Vec<String> = serde_json::from_str(&parent_children_json)?;
+        if !children.iter().any(|c| c == &node.id) {
+            children.push(node.id.clone());
+        }
+        let updated_children_json = serde_json::to_string(&children)?;
+        tx.execute(
+            "UPDATE message_nodes
+             SET children_ids_json = ?1, active_child_id = ?2
+             WHERE id = ?3",
+            params![updated_children_json, node.id, parent_id],
+        ).db()?;
+        tx.execute(
+            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+            params![now, node.conversation_id],
+        ).db()?;
+    } else if existing_root.is_none() {
+        tx.execute(
+            "UPDATE conversations
+             SET root_message_id = ?1, updated_at = ?2
+             WHERE id = ?3",
+            params![node.id, now, node.conversation_id],
+        ).db()?;
+    } else {
+        tx.execute(
+            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+            params![now, node.conversation_id],
+        ).db()?;
+    }
+
+    let mut persisted = node.clone();
+    persisted.token_count = computed_token_count;
+    Ok(persisted)
+}
+
+pub(crate) fn read_conversation_nodes(conn: &Connection, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
+                role, model, content, reasoning, reasoning_duration_ms,
+                muted_from_context, token_count, attachments_json, token_usage_json, created_at
+         FROM message_nodes
+         WHERE conversation_id = ?1
+         ORDER BY created_at ASC, rowid ASC",
+    ).db()?;
+    let rows = stmt.query_map(params![conversation_id], row_to_raw_message).db()?;
+    let mut nodes = Vec::new();
+    for row in rows {
+        nodes.push(raw_message_to_node(row.db()?)?);
+    }
+    Ok(nodes)
 }

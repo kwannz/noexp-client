@@ -2,23 +2,23 @@
 //! and delegated sub-runs. Keeps `runner.rs` well under the 1,000-line ceiling (Rule 10).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, BrowserDriver, Conversation, EventSink, GlobalConfig, MessageNode,
+    AppError, AppResult, BrowserDriver, CapabilityKind, ComputerDriver, Conversation, EventSink, GlobalConfig, MessageNode,
     ModelSpec, PermissionMode, ReasoningEffort, RunPhase, Skill, Store, ToolCallRequest,
     WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
-use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
+use crate::guard::grounding::RunGroundingLedger;
 use crate::prompt::project_context::build_project_context_block;
 use crate::prompt::skill_loader::{
     execute_load_skill, load_unified_skills, preload_skills_for_turn, LoadSkillArgs,
-    LoadSkillContext, PreloadedSkill, SkillSource, SkillSummary, LOAD_SKILL_TOOL_NAME,
+    LoadSkillContext, PreloadedSkill, SkillSource, SkillSummary,
 };
 use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
@@ -27,26 +27,22 @@ use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::run::hooks::{
-    run_post_edit_hooks, run_post_turn_hooks, run_pre_tool_hooks, HookExecutionContext,
+    run_post_turn_hooks, HookExecutionContext,
 };
 use crate::run::memory_recall::{
     compute_active_tool_flags, record_untrusted_snippet, UntrustedCorpusRegistry,
 };
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::browser_ssh::ToolExecOutcome;
+use crate::tools::computer_tools::computer_tool_specs;
 use crate::tools::delegate::BuiltInRole;
-use crate::tools::plan_tools::{execute_plan_tool, is_plan_tool_name, plan_tool_specs};
+use crate::tools::plan_tools::{execute_plan_tool, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{
-    active_tool_specs_for_run, load_skill_tool_spec, to_claude_tools, to_openai_tools,
+    active_tool_specs_for_run, load_skill_tool_spec, response_tools,
     workspace_tool_specs, ActiveToolFlags, ToolSpec,
 };
-use crate::tools::{
-    execute_workspace_edit_file, execute_workspace_glob, execute_workspace_grep,
-    execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
-    SshManager, WorkspaceEditArgs, WorkspaceGlobArgs, WorkspaceGrepArgs, WorkspaceReadArgs,
-    WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
-};
+use crate::tools::SshManager;
 
 pub(crate) type RunLedgerRegistry = Arc<Mutex<HashMap<String, Arc<Mutex<RunGroundingLedger>>>>>;
 
@@ -96,16 +92,6 @@ pub(crate) fn lookup_or_create_run_ledger(
         .unwrap_or_else(|| Arc::new(Mutex::new(RunGroundingLedger::new())))
 }
 
-pub(crate) fn reasoning_effort_prompt_label(effort: kernel::ReasoningEffort) -> &'static str {
-    match effort {
-        kernel::ReasoningEffort::Default => "default",
-        kernel::ReasoningEffort::Low => "low",
-        kernel::ReasoningEffort::Medium => "medium",
-        kernel::ReasoningEffort::High => "high",
-        kernel::ReasoningEffort::Max => "max",
-    }
-}
-
 /// Builds single-line sanitized `<runtime_info>` string for L1 v2 protocol (M8).
 pub(crate) fn build_runtime_info_for_run(
     model_id: &str,
@@ -116,7 +102,7 @@ pub(crate) fn build_runtime_info_for_run(
         .and_then(resolve_active_workspace_dir)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "none".to_string());
-    format_runtime_info(model_id, reasoning_effort_prompt_label(effort), &ws)
+    format_runtime_info(model_id, effort.as_str(), &ws)
 }
 
 /// Appends a formatted plan summary to the assistant's turn content without losing prior prose.
@@ -132,9 +118,10 @@ pub(crate) fn append_plan_markdown(total_content: &mut String, plan_md: String) 
 /// Reloads conversation capabilities, workspace binding, and workflow state to rebuild provider
 /// tool lists after `request_capability` or workflow state transitions without swallowing errors.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn refresh_provider_tool_lists(
+pub(crate) async fn refresh_response_tools(
     store: &dyn Store,
     browser: &dyn BrowserDriver,
+    computer: Option<&dyn ComputerDriver>,
     ssh: &SshManager,
     prepared: &PreparedRun,
     fallback_conversation: &Conversation,
@@ -145,7 +132,7 @@ pub(crate) async fn refresh_provider_tool_lists(
     allow_delegate: bool,
     has_plugin_host: bool,
     plugin_snapshot: &PluginToolSnapshot,
-) -> (Vec<Value>, Vec<Value>) {
+) -> Vec<Value> {
     let refreshed = compute_active_tool_flags(
         store,
         browser,
@@ -182,14 +169,16 @@ pub(crate) async fn refresh_provider_tool_lists(
             None
         }
     };
-    build_provider_tool_lists(
+    build_response_tools(
         refreshed,
         allow_delegate,
         &fresh_conv,
         fresh_wf.as_ref(),
+        store,
+        computer,
         has_plugin_host,
         plugin_snapshot,
-    )
+    ).await
 }
 
 /// Loads conversation workspace context and compiles an isolated sub-run prompt + untrusted
@@ -254,36 +243,42 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
     (bound_conv, compiled, untrusted)
 }
 
-/// Builds provider-formatted OpenAI & Claude tool arrays combining active harness tools,
+/// Builds Responses function list combining active harness tools,
 /// conversation-bound `workspace_*` tools, plan lifecycle tools (`submit_plan`/`update_plan_step`),
 /// and enabled MCP plugin tools.
-pub(crate) fn build_provider_tool_lists(
-    tool_flags: ActiveToolFlags,
+pub(crate) async fn build_response_tools(
+    mut tool_flags: ActiveToolFlags,
     allow_delegate: bool,
     conversation: &Conversation,
     workflow: Option<&WorkflowState>,
+    store: &dyn Store,
+    computer: Option<&dyn ComputerDriver>,
     has_plugin_host: bool,
     plugin_snapshot: &PluginToolSnapshot,
-) -> (Vec<Value>, Vec<Value>) {
+) -> Vec<Value> {
+    let computer_available = crate::tools::request_capability::computer_available(computer).await;
+    tool_flags.allow_computer_requests = computer_available;
+    let computer_granted = store
+        .list_conversation_capabilities(&conversation.id)
+        .map(|caps| caps.iter().any(|c| c.capability == CapabilityKind::Computer))
+        .unwrap_or(false);
+    let enable_computer = computer_available && computer_granted;
+    if computer_available && !enable_computer {
+        tool_flags.allow_request_capability = true;
+    }
+
     let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
     specs.push(load_skill_tool_spec());
     specs.extend(workspace_specs_for_conversation(conversation, None));
     specs.extend(plan_tool_specs(conversation.permission_mode, workflow));
-    let mut openai_tools = to_openai_tools(&specs);
-    let mut claude_tools = to_claude_tools(&specs);
-    if has_plugin_host && !plugin_snapshot.is_empty() {
-        openai_tools.extend(plugin_snapshot.to_openai_tools());
-        claude_tools.extend(plugin_snapshot.to_claude_tools());
+    if enable_computer {
+        specs.extend(computer_tool_specs());
     }
-    (openai_tools, claude_tools)
-}
-
-pub(crate) fn is_plan_agent_tool_name(name: &str) -> bool {
-    is_plan_tool_name(name)
-}
-
-pub(crate) fn is_skill_tool_name(name: &str) -> bool {
-    name == LOAD_SKILL_TOOL_NAME
+    let mut tools = response_tools(&specs);
+    if has_plugin_host && !plugin_snapshot.is_empty() {
+        tools.extend(plugin_snapshot.response_tools());
+    }
+    tools
 }
 
 pub(crate) async fn preload_run_skills_if_any(
@@ -475,15 +470,12 @@ pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &
 }
 
 /// Returns workspace tool declarations for the active conversation.
-/// Unbound conversations receive zero workspace tools; `PermissionMode::Plan` strictly excludes
+/// An unbound conversation receives tools that resolve a workspace on first use. Plan excludes
 /// file-mutating tools (`workspace_write_file`, `workspace_edit_file`) in addition to runtime `PRM-010`.
 pub(crate) fn workspace_specs_for_conversation(
     conv: &Conversation,
     child_role: Option<BuiltInRole>,
 ) -> Vec<ToolSpec> {
-    if resolve_active_workspace_dir(conv).is_none() {
-        return Vec::new();
-    }
     let mut specs = workspace_tool_specs();
     if conv.permission_mode == PermissionMode::Plan {
         specs.retain(|spec| {
@@ -496,216 +488,6 @@ pub(crate) fn workspace_specs_for_conversation(
             .into_iter()
             .filter(|spec| is_workspace_tool_allowed_for_role(role, spec.name))
             .collect(),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn execute_workspace_agent_tool(
-    tc: &ToolCallRequest,
-    engine: &RunEngine,
-    grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
-    conversation_id: &str,
-    run_id: &str,
-    sink: Arc<dyn EventSink>,
-    cancel_rx: watch::Receiver<bool>,
-) -> AppResult<ToolExecOutcome> {
-    execute_workspace_agent_tool_in(
-        tc,
-        engine,
-        None,
-        grounding_ledger,
-        conversation_id,
-        run_id,
-        sink,
-        cancel_rx,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn execute_workspace_agent_tool_in(
-    tc: &ToolCallRequest,
-    engine: &RunEngine,
-    workspace_root_override: Option<&Path>,
-    grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
-    conversation_id: &str,
-    run_id: &str,
-    sink: Arc<dyn EventSink>,
-    cancel_rx: watch::Receiver<bool>,
-) -> AppResult<ToolExecOutcome> {
-    let store = engine.store.as_ref();
-    let ask_gate = engine.approvals.as_ref();
-    let workspace_host = engine.workspace_host.as_deref();
-    let data_dir = engine.data_dir.as_deref();
-    if *cancel_rx.borrow() {
-        return Ok(ToolExecOutcome::Cancelled(None));
-    }
-    let conv = store.get_conversation(conversation_id)?;
-    let workspace_root = match workspace_root_override {
-        Some(override_dir) => override_dir.to_path_buf(),
-        None => match resolve_active_workspace_dir(&conv) {
-            Some(dir) => dir,
-            None => {
-                return Err(AppError::InvalidInput(
-                    "No local workspace is bound to this conversation. Bind a project directory first."
-                        .to_string(),
-                ));
-            }
-        },
-    };
-    let config = store.get_config()?;
-    let hook_ctx = HookExecutionContext {
-        workspace_root: &workspace_root,
-        data_dir,
-        conversation_id,
-        run_id,
-        permission_mode: conv.permission_mode,
-        config: &config,
-        store,
-        ask_gate,
-        workspace_host,
-        sink: Arc::clone(&sink),
-        cancel_rx: cancel_rx.clone(),
-    };
-    let ctx = WorkspaceToolContext {
-        workspace_root: &workspace_root,
-        conversation_id,
-        run_id,
-        permission_mode: conv.permission_mode,
-        config: &config,
-        store,
-        ask_gate,
-        workspace_host,
-        sink,
-        cancel_rx,
-    };
-
-    let result = match tc.name.as_str() {
-        "workspace_read_file" => {
-            let args: WorkspaceReadArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
-                AppError::InvalidInput(format!("Invalid workspace_read_file arguments: {err}"))
-            })?;
-            let path_copy = args.path.clone();
-            let out = execute_workspace_read_file(&ctx, args)?;
-            let mut guard = grounding_ledger
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Err(err) = guard.record_read_file(&workspace_root, Path::new(&path_copy)) {
-                tracing::warn!(
-                    code = "GRD-041",
-                    path = %path_copy,
-                    error = %err,
-                    "Failed to record read_file in RunGroundingLedger"
-                );
-            }
-            serde_json::to_string(&out).map_err(AppError::from)
-        }
-        "workspace_glob" => {
-            let args: WorkspaceGlobArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
-                AppError::InvalidInput(format!("Invalid workspace_glob arguments: {err}"))
-            })?;
-            // Intentionally does NOT record matched files in RunGroundingLedger (M19 / R13a).
-            let out = execute_workspace_glob(&ctx, args)?;
-            serde_json::to_string(&out).map_err(AppError::from)
-        }
-        "workspace_grep" => {
-            let args: WorkspaceGrepArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
-                AppError::InvalidInput(format!("Invalid workspace_grep arguments: {err}"))
-            })?;
-            // Intentionally does NOT record matched files in RunGroundingLedger (M19 / R13a).
-            let out = execute_workspace_grep(&ctx, args)?;
-            serde_json::to_string(&out).map_err(AppError::from)
-        }
-        "workspace_edit_file" => {
-            let args: WorkspaceEditArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
-                AppError::InvalidInput(format!("Invalid workspace_edit_file arguments: {err}"))
-            })?;
-            run_pre_tool_hooks(&hook_ctx, "workspace_edit_file").await?;
-            let mut out = execute_workspace_edit_file(&ctx, grounding_ledger.as_ref(), args).await?;
-            out.hook_diagnostics = run_post_edit_hooks(&hook_ctx, &out.path).await;
-            serde_json::to_string(&out).map_err(AppError::from)
-        }
-        "workspace_write_file" => {
-            let args: WorkspaceWriteArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
-                AppError::InvalidInput(format!("Invalid workspace_write_file arguments: {err}"))
-            })?;
-            let path_copy = args.path.clone();
-            run_pre_tool_hooks(&hook_ctx, "workspace_write_file").await?;
-            // Code-level Read-Before-Edit gate (skip only in Plan mode so Plan still surfaces PRM-010).
-            if conv.permission_mode != PermissionMode::Plan {
-                let guard = grounding_ledger
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                check_read_before_edit(&guard, &workspace_root, Path::new(&path_copy))?;
-            }
-            let mut out = execute_workspace_write_file(&ctx, args).await?;
-            {
-                let mut guard = grounding_ledger
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Err(err) = guard.record_edited_file(&workspace_root, Path::new(&path_copy)) {
-                    tracing::warn!(
-                        code = "GRD-042",
-                        path = %path_copy,
-                        error = %err,
-                        "Failed to record edited_file in RunGroundingLedger"
-                    );
-                }
-            }
-            out.hook_diagnostics = run_post_edit_hooks(&hook_ctx, &out.path).await;
-            serde_json::to_string(&out).map_err(AppError::from)
-        }
-        "workspace_terminal_exec" => {
-            let args: WorkspaceTerminalArgs =
-                serde_json::from_str(&tc.arguments).map_err(|err| {
-                    AppError::InvalidInput(format!(
-                        "Invalid workspace_terminal_exec arguments: {err}"
-                    ))
-                })?;
-            run_pre_tool_hooks(&hook_ctx, "workspace_terminal_exec").await?;
-            let cmd_copy = args.command.clone();
-            if args.background {
-                let policy = crate::tools::workspace_tools::guard_and_build_terminal_policy(
-                    &ctx,
-                    cmd_copy.trim(),
-                )
-                .await?;
-                let started = engine.background_cmds.start_command(
-                    engine,
-                    conversation_id,
-                    run_id,
-                    &workspace_root,
-                    cmd_copy.trim(),
-                    args.watch_regex.as_deref(),
-                    args.timeout_secs,
-                    policy,
-                    Arc::clone(&ctx.sink),
-                )?;
-                serde_json::to_string(&started).map_err(AppError::from)
-            } else {
-                let out = execute_workspace_terminal_exec(&ctx, args).await?;
-                let mut guard = grounding_ledger
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let stdout_tail: String = out.stdout.trim().chars().take(600).collect();
-                let stderr_tail: String = out.stderr.trim().chars().take(600).collect();
-                let receipt_summary = format!(
-                    "exit={} ms={} {} {}",
-                    out.exit_code, out.duration_ms, stdout_tail, stderr_tail
-                );
-                guard.record_command_result(&cmd_copy, out.exit_code, &receipt_summary);
-                serde_json::to_string(&out).map_err(AppError::from)
-            }
-        }
-        other => Err(AppError::InvalidInput(format!(
-            "Unknown workspace tool '{other}'"
-        ))),
-    };
-
-    match result {
-        Ok(json_out) => Ok(ToolExecOutcome::Output(json_out)),
-        Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
-        Err(err) => Err(err),
     }
 }
 
@@ -774,9 +556,7 @@ pub(crate) fn finish_or_retry_grounding(
     ledger: &Arc<Mutex<RunGroundingLedger>>,
     strict_grounding: bool,
     already_retried: &mut bool,
-    is_claude: bool,
-    openai_messages: &mut Vec<serde_json::Value>,
-    claude_messages: &mut Vec<serde_json::Value>,
+    input: &mut Vec<serde_json::Value>,
     total_content: &mut String,
     total_reasoning: &str,
     partial_buf: &PartialOutputBuffer,
@@ -804,15 +584,9 @@ pub(crate) fn finish_or_retry_grounding(
             Some("Strict grounding verification retry".to_string()),
         );
         emit_attempt_reset(sink, prepared, turn, 2);
-        if is_claude {
-            claude_messages
-                .push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
-            claude_messages.push(serde_json::json!({ "role": "user", "content": prompt }));
-        } else {
-            openai_messages
-                .push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
-            openai_messages.push(serde_json::json!({ "role": "user", "content": prompt }));
-        }
+        input
+            .push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
+        input.push(serde_json::json!({ "role": "user", "content": prompt }));
         total_content.clear();
         partial_buf.set(total_content, total_reasoning);
         return None;

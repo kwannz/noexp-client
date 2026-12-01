@@ -25,7 +25,7 @@ import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { cn, extractErrorMessage } from "@/ui/utils";
-import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
+import { Badge, Button, Drawer } from "@/ui/primitives";
 import {
   buildPalaceExportJson,
   createEmptyPalaceDraft,
@@ -199,7 +199,6 @@ export function MemoryPalaceDrawer({
             : null,
         externalApiKey:
           draft.backend === "qdrant" && cleanKey ? cleanKey : null,
-        embeddingModel: draft.embeddingModel.trim() || "text-embedding-3-small",
       };
       const saved = await ipc.savePalace(payload);
       await refreshPalaces();
@@ -511,57 +510,7 @@ export function MemoryPalaceDrawer({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-1">
-              <div className="pr-3">
-                <div className="text-[12px] text-ink-primary">
-                  {t("memory.keywordOnly")}
-                </div>
-                <div className="text-[11px] text-ink-muted">
-                  {t("memory.keywordOnlyHint")}
-                </div>
-              </div>
-              <Switch
-                checked={draft.keywordOnly}
-                onCheckedChange={(checked) =>
-                  setDraft({ ...draft, keywordOnly: checked })
-                }
-                label={t("memory.keywordOnly")}
-              />
-            </div>
-
-            {!draft.keywordOnly && (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label className="text-[11px] text-ink-secondary">
-                    {t("memory.embeddingModel")}
-                  </label>
-                  <input
-                    value={draft.embeddingModel}
-                    onChange={(e) =>
-                      setDraft({ ...draft, embeddingModel: e.target.value })
-                    }
-                    className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[11.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] text-ink-secondary">
-                    {t("memory.embeddingDim")}
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={draft.embeddingDim}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        embeddingDim: Number(e.target.value) || 1536,
-                      })
-                    }
-                    className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-hairline font-mono text-[11.5px] text-ink-primary focus:outline-none focus:border-accent-warm/60"
-                  />
-                </div>
-              </div>
-            )}
+            <p className="text-xs text-ink-secondary">{t("memory.keywordOnlyHint")}</p>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-hairline">
               <Button
@@ -721,7 +670,7 @@ export function MemoryPalaceDrawer({
                   <Upload className="h-3 w-3" />
                   {t("memory.importJson")}
                 </Button>
-                <Button
+                {selectedPalace.backend === "embedded_sqlite" && <Button
                   variant="outline"
                   size="xs"
                   disabled={busy}
@@ -729,7 +678,7 @@ export function MemoryPalaceDrawer({
                 >
                   <RefreshCw className="h-3 w-3" />
                   {t("memory.rebuildIndex")}
-                </Button>
+                </Button>}
               </div>
             </div>
 

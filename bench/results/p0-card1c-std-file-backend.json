@@ -1,0 +1,21 @@
+{
+  "card1-c": {
+    "rev": "d567e4e93e568ae32402c5224251547faf14190a",
+    "tracked_diff_equal": true,
+    "started_at": "2026-12-01T13:48:44.778284+08:00",
+    "node_pass": 110,
+    "node_fail": 0,
+    "rust_pass": 252,
+    "rust_fail": 0,
+    "rust_ignored": 1,
+    "rust_filtered": 0,
+    "rust_suites": 44,
+    "sample_named_tests_passed": [],
+    "errors": [],
+    "pnpm_copy_verification": "warn; offline",
+    "NOEXP_TEST_MODE": "1",
+    "NOEXP_SECRET_BACKEND": "file",
+    "exit": 0,
+    "finished_at": "2026-12-01T13:49:18.560907+08:00"
+  }
+}

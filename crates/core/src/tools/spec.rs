@@ -13,8 +13,7 @@ use crate::tools::workspace_tools::{
 };
 
 /// Single canonical tool declaration (Rule 5 / A-07).
-/// Both OpenAI (`type: "function"`) and Anthropic Claude (`input_schema`) tool lists
-/// are generated mechanically from this table so schemas and descriptions can never drift.
+/// Each enabled tool is serialized into the Responses function schema.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolSpec {
     pub name: &'static str,
@@ -22,25 +21,8 @@ pub struct ToolSpec {
     pub parameters: Value,
 }
 
-impl ToolSpec {
-    pub fn to_openai_value(&self) -> Value {
-        json!({
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
-            }
-        })
-    }
-
-    pub fn to_claude_value(&self) -> Value {
-        json!({
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.parameters,
-        })
-    }
+pub(crate) fn response_tool(name: &str, description: &str, parameters: &Value) -> Value {
+    json!({"type":"function","name":name,"description":description,"parameters":parameters,"strict":false})
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,6 +33,7 @@ pub struct ActiveToolFlags {
     pub has_mounted_palaces: bool,
     pub has_writable_palace: bool,
     pub allow_request_capability: bool,
+    pub allow_computer_requests: bool,
 }
 
 /// Returns the active canonical `ToolSpec` list for all enabled run capabilities.
@@ -191,8 +174,8 @@ pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
     if flags.allow_request_capability {
         specs.push(ToolSpec {
             name: REQUEST_CAPABILITY_TOOL_NAME,
-            description: "Request user confirmation to temporarily enable a capability ('browser' or 'ssh') for the current conversation when needed by the user's task.",
-            parameters: request_capability_schema(),
+            description: "Request user confirmation to temporarily enable an available capability for the current conversation when needed by the user's task.",
+            parameters: request_capability_schema(flags.allow_computer_requests),
         });
     }
 
@@ -313,6 +296,7 @@ pub fn all_canonical_tool_specs() -> Vec<ToolSpec> {
             has_mounted_palaces: true,
             has_writable_palace: true,
             allow_request_capability: true,
+            allow_computer_requests: true,
         },
         true,
         None,
@@ -333,36 +317,8 @@ pub fn active_tool_specs(
     })
 }
 
-pub fn to_openai_tools(specs: &[ToolSpec]) -> Vec<Value> {
-    specs.iter().map(ToolSpec::to_openai_value).collect()
-}
-
-pub fn to_claude_tools(specs: &[ToolSpec]) -> Vec<Value> {
-    specs.iter().map(ToolSpec::to_claude_value).collect()
-}
-
-pub fn build_openai_tools(
-    enable_browser: bool,
-    enable_ssh: bool,
-    has_offloaded_refs: bool,
-) -> Vec<Value> {
-    to_openai_tools(&active_tool_specs(
-        enable_browser,
-        enable_ssh,
-        has_offloaded_refs,
-    ))
-}
-
-pub fn build_claude_tools(
-    enable_browser: bool,
-    enable_ssh: bool,
-    has_offloaded_refs: bool,
-) -> Vec<Value> {
-    to_claude_tools(&active_tool_specs(
-        enable_browser,
-        enable_ssh,
-        has_offloaded_refs,
-    ))
+pub fn response_tools(specs: &[ToolSpec]) -> Vec<Value> {
+    specs.iter().map(|tool| response_tool(tool.name, tool.description, &tool.parameters)).collect()
 }
 
 #[cfg(test)]
@@ -370,7 +326,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a07_openai_and_claude_tool_schemas_are_strictly_identical_across_all_flag_combinations() {
+    fn a07_responses_tool_schemas_preserve_enabled_tool_parameters() {
         for enable_browser in [false, true] {
             for enable_ssh in [false, true] {
                 for has_offloaded_refs in [false, true] {
@@ -383,21 +339,15 @@ mod tests {
                                 has_mounted_palaces,
                                 has_writable_palace: has_mounted_palaces,
                                 allow_request_capability,
+                                allow_computer_requests: false,
                             });
-                            let openai = to_openai_tools(&specs);
-                            let claude = to_claude_tools(&specs);
-
-                            assert_eq!(openai.len(), specs.len());
-                            assert_eq!(claude.len(), specs.len());
-
-                            for ((spec, oa), cl) in specs.iter().zip(&openai).zip(&claude) {
-                                assert_eq!(oa["type"], "function");
-                                assert_eq!(oa["function"]["name"], spec.name);
-                                assert_eq!(cl["name"], spec.name);
-                                assert_eq!(oa["function"]["description"], spec.description);
-                                assert_eq!(cl["description"], spec.description);
-                                assert_eq!(oa["function"]["parameters"], spec.parameters);
-                                assert_eq!(cl["input_schema"], spec.parameters);
+                            let tools = response_tools(&specs);
+                            assert_eq!(tools.len(), specs.len());
+                            for (spec, tool) in specs.iter().zip(&tools) {
+                                assert_eq!(tool["type"], "function");
+                                assert_eq!(tool["name"], spec.name);
+                                assert_eq!(tool["description"], spec.description);
+                                assert_eq!(tool["parameters"], spec.parameters);
                             }
                         }
                     }
@@ -413,8 +363,9 @@ mod tests {
             has_mounted_palaces: true,
             has_writable_palace: true,
             allow_request_capability: true,
+            allow_computer_requests: true,
         });
-        let serialized = serde_json::to_string(&to_openai_tools(&all)).expect("serialize tools");
+        let serialized = serde_json::to_string(&response_tools(&all)).expect("serialize tools");
         assert!(
             !serialized.contains("eval_js"),
             "S-03: eval_js must never appear in tool declarations"
@@ -439,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn stage6_delegate_spec_is_identical_across_openai_and_claude_and_filtered_for_child_roles() {
+    fn stage6_responses_delegate_tool_is_filtered_for_child_roles() {
         let all_flags = ActiveToolFlags {
             enable_browser: true,
             enable_ssh: true,
@@ -447,6 +398,7 @@ mod tests {
             has_mounted_palaces: true,
             has_writable_palace: true,
             allow_request_capability: true,
+            allow_computer_requests: true,
         };
 
         // Root run with allow_delegate=true exposes all 7 canonical tools identically in OpenAI & Claude.
@@ -454,16 +406,13 @@ mod tests {
         assert!(root_specs.iter().any(|s| s.name == DELEGATE_TOOL_NAME));
         assert_eq!(root_specs.len(), 7);
 
-        let openai = to_openai_tools(&root_specs);
-        let claude = to_claude_tools(&root_specs);
-        assert_eq!(openai.len(), claude.len());
-        for ((spec, oa), cl) in root_specs.iter().zip(&openai).zip(&claude) {
-            assert_eq!(oa["function"]["name"], spec.name);
-            assert_eq!(cl["name"], spec.name);
-            assert_eq!(oa["function"]["description"], spec.description);
-            assert_eq!(cl["description"], spec.description);
-            assert_eq!(oa["function"]["parameters"], spec.parameters);
-            assert_eq!(cl["input_schema"], spec.parameters);
+        let tools = response_tools(&root_specs);
+        assert_eq!(tools.len(), root_specs.len());
+        for (spec, tool) in root_specs.iter().zip(&tools) {
+            assert_eq!(tool["type"], "function");
+            assert_eq!(tool["name"], spec.name);
+            assert_eq!(tool["description"], spec.description);
+            assert_eq!(tool["parameters"], spec.parameters);
         }
 
         let delegate_spec = root_specs

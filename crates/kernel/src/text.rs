@@ -1,4 +1,4 @@
-use crate::types::{MessageNode, ModelSpec};
+use crate::types::MessageNode;
 
 const MESSAGE_FRAMING_TOKENS: u32 = 4;
 const IMAGE_ATTACHMENT_TOKENS: u32 = 256;
@@ -19,30 +19,6 @@ pub fn estimate_message_tokens(node: &MessageNode) -> u32 {
     }).sum();
     MESSAGE_FRAMING_TOKENS + estimate_tokens(&node.content) + attachment_tokens
 }
-pub fn is_claude_provider(model_spec: Option<&ModelSpec>, model_id: &str) -> bool {
-    if let Some(spec) = model_spec {
-        spec.provider.eq_ignore_ascii_case("claude") || spec.provider.eq_ignore_ascii_case("anthropic")
-    } else {
-        model_id.to_lowercase().starts_with("claude")
-    }
-}
-/// Routes to native Anthropic `/v1/messages` (`x-api-key`) only when `gateway_base_url`
-/// targets Anthropic (`anthropic`) or ends with `/messages`.
-pub fn should_use_native_claude_api(gateway_base_url: &str, model_spec: Option<&ModelSpec>, model_id: &str) -> bool {
-    let base = gateway_base_url.trim().trim_end_matches('/').to_ascii_lowercase();
-    base.ends_with("/messages") || (base.contains("anthropic") && is_claude_provider(model_spec, model_id))
-}
-
-/// Pure lookup for curated model context windows shared across `store` and `net`.
-pub fn known_model_context_window(model_id: &str) -> u32 {
-    match model_id {
-        "claude-sonnet-4" | "o3-mini" => 200_000,
-        "gpt-4.1" | "deepseek-r1" => 128_000,
-        "gemini-2.5-pro" => 1_000_000,
-        _ => crate::types::DEFAULT_CONTEXT_WINDOW,
-    }
-}
-
 /// Shared lowercase hex FIPS 180-4 SHA-256 digest used across `drivers` and `core`.
 pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -53,17 +29,4 @@ pub fn sha256_hex(data: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
-}
-
-/// Returns true when `url` targets a local loopback endpoint (`localhost`, `127.0.0.1`, `::1`).
-pub fn is_loopback_gateway_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    let Some(rest) = trimmed.strip_prefix("http://").or_else(|| trimmed.strip_prefix("https://")) else { return false; };
-    let Some(authority) = rest.split('/').next() else { return false; };
-    let host_port = match authority.rsplit('@').next() { Some(hp) => hp, None => authority };
-    let host = match host_port.strip_prefix('[') {
-        Some(after) => match after.split(']').next() { Some(h) => h, None => return false },
-        None => match host_port.split(':').next() { Some(h) => h, None => return false },
-    };
-    matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1")
 }

@@ -7,8 +7,12 @@ use kernel::{
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CodeMetricsSnapshot, Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
-    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationTreeView, CustomRoleConfig,
+    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
     DiagnoseReport, DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
+    ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,
+    ComputerPermissionState, ComputerPermissions, ComputerScreenshotRequest,
+    ComputerScreenshotResult, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus,
+    ComputerTreeDiff, ComputerTreeDiffEntry, ComputerTreeDiffKind, ComputerWindowInfo,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
@@ -24,6 +28,7 @@ use kernel::{
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceStatus,
     WorktreeMergeOutcome, FanoutBranchSummary, FanoutSessionView,
 };
+use kernel::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceEntryOp, WorkspaceFileContent, WorkspaceFileEntry};
 use ts_rs::TS;
 
 fn export_all_to_dir(dir: &Path) {
@@ -121,6 +126,11 @@ fn export_all_to_dir(dir: &Path) {
     StructuredDiff::export_all_to(dir).expect("export StructuredDiff");
     CommitMessageDraft::export_all_to(dir).expect("export CommitMessageDraft");
     WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
+    BrowseLocalDirsResult::export_all_to(dir).expect("export BrowseLocalDirsResult");
+    LocalDirEntry::export_all_to(dir).expect("export LocalDirEntry");
+    WorkspaceEntryOp::export_all_to(dir).expect("export WorkspaceEntryOp");
+    WorkspaceFileContent::export_all_to(dir).expect("export WorkspaceFileContent");
+    WorkspaceFileEntry::export_all_to(dir).expect("export WorkspaceFileEntry");
     TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
     TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");
     WorkflowStage::export_all_to(dir).expect("export WorkflowStage");
@@ -137,6 +147,7 @@ fn export_all_to_dir(dir: &Path) {
     QueuedMessage::export_all_to(dir).expect("export QueuedMessage");
     MessageQueueSnapshot::export_all_to(dir).expect("export MessageQueueSnapshot");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
+    ConversationWorkspaceCreatedPayload::export_all_to(dir).expect("export ConversationWorkspaceCreatedPayload");
     ConversationTitleUpdatedPayload::export_all_to(dir).expect("export ConversationTitleUpdatedPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");
@@ -146,6 +157,22 @@ fn export_all_to_dir(dir: &Path) {
     RunErrorPayload::export_all_to(dir).expect("export RunErrorPayload");
     RunUsagePayload::export_all_to(dir).expect("export RunUsagePayload");
     AskResolvedPayload::export_all_to(dir).expect("export AskResolvedPayload");
+    ComputerPermissionState::export_all_to(dir).expect("export ComputerPermissionState");
+    ComputerPermissions::export_all_to(dir).expect("export ComputerPermissions");
+    ComputerStatus::export_all_to(dir).expect("export ComputerStatus");
+    ComputerBounds::export_all_to(dir).expect("export ComputerBounds");
+    ComputerWindowInfo::export_all_to(dir).expect("export ComputerWindowInfo");
+    ComputerTreeDiffKind::export_all_to(dir).expect("export ComputerTreeDiffKind");
+    ComputerTreeDiffEntry::export_all_to(dir).expect("export ComputerTreeDiffEntry");
+    ComputerTreeDiff::export_all_to(dir).expect("export ComputerTreeDiff");
+    ComputerSnapshotRequest::export_all_to(dir).expect("export ComputerSnapshotRequest");
+    ComputerSnapshotResult::export_all_to(dir).expect("export ComputerSnapshotResult");
+    ComputerAction::export_all_to(dir).expect("export ComputerAction");
+    ComputerActionRequest::export_all_to(dir).expect("export ComputerActionRequest");
+    ComputerActionResult::export_all_to(dir).expect("export ComputerActionResult");
+    ComputerScreenshotRequest::export_all_to(dir).expect("export ComputerScreenshotRequest");
+    ComputerScreenshotResult::export_all_to(dir).expect("export ComputerScreenshotResult");
+
     MemoryRememberedPayload::export_all_to(dir).expect("export MemoryRememberedPayload");
     RunEvent::export_all_to(dir).expect("export RunEvent");
     Command::export_all_to(dir).expect("export Command");

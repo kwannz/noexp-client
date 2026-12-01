@@ -2,8 +2,7 @@
 //! - Routes each palace to `EmbeddedSqliteMemoryStore` or `QdrantMemoryStore` by `PalaceConfig.backend`.
 //! - Manages external Qdrant API keys exclusively via `PalaceSecretStore` (keychain / 0600 fallback),
 //!   never writing plaintext keys into SQLite or returning them to frontend shells.
-//! - Computes embeddings via `net::HttpEmbedder` using current `GlobalConfig` gateway settings when
-//!   `!palace.keyword_only` (including full re-embedding on `rebuild_palace_index`).
+//! - Uses keyword search for every palace.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,60 +12,20 @@ use uuid::Uuid;
 
 use core::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use kernel::{
-    AppError, AppResult, Embedder, EventSink, RunEvent, MemoryBackendKind, MemoryEntry,
-    MemoryRememberedPayload, MemorySearchHit, MemorySource, MemoryStore, PalaceConfig, Secret,
+    AppError, AppResult, EventSink, RunEvent, MemoryBackendKind, MemoryEntry,
+    MemoryRememberedPayload, MemorySearchHit, MemorySource, MemoryStore, PalaceConfig,
     Store,
 };
-use net::{HttpEmbedder, QdrantMemoryStore, QdrantPalaceEndpoint};
+use net::{QdrantMemoryStore, QdrantPalaceEndpoint};
 use store::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 
-const DEFAULT_EMBEDDING_MODEL: &str = "text-embedding-3-small";
-
-/// Dynamic `Embedder` reading the latest `GlobalConfig` gateway URL & API key on every call
-/// so credential changes in Settings apply immediately without restarting the app.
-pub struct ConfigBackedEmbedder {
-    store: Arc<dyn Store>,
-}
-
-impl ConfigBackedEmbedder {
-    pub fn new(store: Arc<dyn Store>) -> Self {
-        Self { store }
-    }
-
-    pub async fn embed_with_model(&self, model: &str, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let cfg = self.store.get_config()?;
-        let base_url = cfg.gateway_base_url.trim();
-        if base_url.is_empty() {
-            return Err(AppError::Gateway(
-                "Gateway URL must be configured to compute memory embeddings.".to_string(),
-            ));
-        }
-        let api_key = if cfg.api_key.trim().is_empty() {
-            None
-        } else {
-            Some(Secret::new(cfg.api_key))
-        };
-        let eff_model = if model.trim().is_empty() {
-            DEFAULT_EMBEDDING_MODEL
-        } else {
-            model.trim()
-        };
-        let embedder = HttpEmbedder::new(base_url, api_key, eff_model)?;
-        embedder.embed(texts).await
-    }
-}
-
 /// Dual-backend Memory Palace router coordinating `EmbeddedSqliteMemoryStore`, `QdrantMemoryStore`,
-/// `PalaceSecretStore`, and `ConfigBackedEmbedder`.
+/// and `PalaceSecretStore`.
 pub struct RoutedMemoryStore {
     store: Arc<dyn Store>,
     embedded: Arc<EmbeddedSqliteMemoryStore>,
     qdrant: Arc<QdrantMemoryStore>,
     secrets: Arc<PalaceSecretStore>,
-    embedder: Arc<ConfigBackedEmbedder>,
 }
 
 impl RoutedMemoryStore {
@@ -77,7 +36,6 @@ impl RoutedMemoryStore {
     ) -> AppResult<Self> {
         let embedded = Arc::new(EmbeddedSqliteMemoryStore::open(palaces_dir)?);
         let secrets = Arc::new(PalaceSecretStore::new(secrets_dir));
-        let embedder = Arc::new(ConfigBackedEmbedder::new(Arc::clone(&store)));
 
         let store_for_resolve = Arc::clone(&store);
         let secrets_for_resolve = Arc::clone(&secrets);
@@ -118,12 +76,7 @@ impl RoutedMemoryStore {
             embedded,
             qdrant,
             secrets,
-            embedder,
         })
-    }
-
-    pub fn embedder_arc(&self) -> Arc<dyn Embedder> {
-        Arc::clone(&self.embedder) as Arc<dyn Embedder>
     }
 
     fn backend_for(&self, palace_id: &str) -> AppResult<MemoryBackendKind> {
@@ -221,16 +174,6 @@ impl RoutedMemoryStore {
             room.trim().to_string()
         };
 
-        let embedding: Option<Vec<f32>> = if !cfg.keyword_only {
-            let mut vecs = self
-                .embedder
-                .embed_with_model(&cfg.embedding_model, std::slice::from_ref(&sanitized))
-                .await?;
-            vecs.pop()
-        } else {
-            None
-        };
-
         let entry = MemoryEntry {
             id: Uuid::new_v4().to_string(),
             palace_id: cfg.id.clone(),
@@ -241,7 +184,7 @@ impl RoutedMemoryStore {
             message_id,
             created_at: Utc::now().to_rfc3339(),
         };
-        let saved = self.save(&entry, embedding.as_deref()).await?;
+        let saved = self.save(&entry, None).await?;
         sink.emit(RunEvent::MemoryRemembered(MemoryRememberedPayload {
             conversation_id: saved.conversation_id.clone().unwrap_or_else(String::new),
             entry: saved.clone(),
@@ -278,73 +221,17 @@ impl RoutedMemoryStore {
             return Ok(0);
         }
 
-        if cfg.keyword_only {
-            return self.import_entries(&cfg.id, &normalized).await;
-        }
-
-        let texts: Vec<String> = normalized.iter().map(|e| e.content.clone()).collect();
-        let vectors = self
-            .embedder
-            .embed_with_model(&cfg.embedding_model, &texts)
-            .await?;
-        if vectors.len() != normalized.len() {
-            return Err(AppError::Gateway(format!(
-                "Embedding provider returned {} vectors for {} imported memories",
-                vectors.len(),
-                normalized.len()
-            )));
-        }
-        let mut count = 0usize;
-        for (entry, vec) in normalized.into_iter().zip(vectors) {
-            let _saved = self.save(&entry, Some(&vec)).await?;
-            count += 1;
-        }
-        Ok(count)
+        self.import_entries(&cfg.id, &normalized).await
     }
 
-    /// Rebuilds the palace's search index and re-computes all vectors when `!palace.keyword_only`
-    /// so changing the embedding model takes effect cleanly across all stored entries (Section 6.6 L458).
     pub async fn rebuild_palace_index(&self, palace_id: &str) -> AppResult<usize> {
         let cfg = self.store.get_palace(palace_id)?;
-        let entries = self.export_entries(&cfg.id).await?;
-        if !cfg.keyword_only && !entries.is_empty() {
-            let texts: Vec<String> = entries.iter().map(|e| e.content.clone()).collect();
-            let vectors = self
-                .embedder
-                .embed_with_model(&cfg.embedding_model, &texts)
-                .await?;
-            if vectors.len() != entries.len() {
-                return Err(AppError::Gateway(format!(
-                    "Embedding provider returned {} vectors for {} memories during index rebuild",
-                    vectors.len(),
-                    entries.len()
-                )));
-            }
-            for (entry, vec) in entries.iter().zip(vectors.iter()) {
-                let _saved = self.save(entry, Some(vec)).await?;
-            }
-        }
-        let rebuilt = self.rebuild_index(&cfg.id).await?;
-        Ok(rebuilt.max(entries.len()))
+        self.rebuild_index(&cfg.id).await
     }
 }
 
 use std::future::Future;
 use std::pin::Pin;
-
-impl Embedder for ConfigBackedEmbedder {
-    fn embed<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        texts: &'life1 [String],
-    ) -> Pin<Box<dyn Future<Output = AppResult<Vec<Vec<f32>>>> + Send + 'async_trait>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { self.embed_with_model(DEFAULT_EMBEDDING_MODEL, texts).await })
-    }
-}
 
 impl MemoryStore for RoutedMemoryStore {
     fn save<'life0, 'life1, 'life2, 'async_trait>(

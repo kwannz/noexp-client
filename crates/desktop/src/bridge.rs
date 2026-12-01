@@ -223,7 +223,7 @@ pub async fn fork_conversation(
     app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-    from_message_id: String,
+    from_message_id: Option<String>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,

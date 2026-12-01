@@ -21,10 +21,29 @@ pub type CommandHandler = fn(&AppContext, Command, Arc<dyn EventSink>) -> Comman
 pub struct CommandEntry {
     pub name: &'static str,
     pub handler: CommandHandler,
+    available_over_http: bool,
+}
+
+impl CommandEntry {
+    const fn desktop_only(mut self) -> Self {
+        self.available_over_http = false;
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CommandSource {
+    Native,
+    Http,
 }
 
 fn command_name(cmd: &Command) -> &'static str {
     match cmd {
+        Command::GetComputerStatus => "get_computer_status",
+        Command::ListComputerWindows { .. } => "list_computer_windows",
+        Command::SnapshotComputer { .. } => "snapshot_computer",
+        Command::CaptureComputerScreenshot { .. } => "capture_computer_screenshot",
+        Command::ExecuteComputerAction { .. } => "execute_computer_action",
         Command::GetConfig => "get_config",
         Command::SaveConfig { .. } => "save_config",
         Command::ListModels => "list_models",
@@ -125,7 +144,16 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::ListWorkTasks { .. } => "list_work_tasks",
         Command::SaveWorkTask { .. } => "save_work_task",
         Command::DeleteWorkTask { .. } => "delete_work_task",
+        Command::BrowseLocalDirectories { .. } => "browse_local_directories",
+        Command::PickNativeFolder => "pick_native_folder",
+        Command::ListWorkspaceEntries { .. } => "list_workspace_entries",
+        Command::ReadWorkspaceFile { .. } => "read_workspace_file",
+        Command::WriteWorkspaceFile { .. } => "write_workspace_file",
+        Command::MutateWorkspaceEntry { .. } => "mutate_workspace_entry",
+        Command::InitWorkspaceGit { .. } => "init_workspace_git",
         Command::BindWorkspace { .. } => "bind_workspace",
+        Command::CreateWorkspace { .. } => "create_workspace",
+        Command::RevealWorkspace { .. } => "reveal_workspace",
         Command::GetWorkspaceStatus { .. } => "get_workspace_status",
         Command::CreateGitWorktree { .. } => "create_git_worktree",
         Command::GetGitDiff { .. } => "get_git_diff",
@@ -176,6 +204,7 @@ macro_rules! sync_cmd {
     ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
         CommandEntry {
             name: $name,
+            available_over_http: true,
             handler: |$ctx, cmd, _sink| {
                 Box::pin(async move {
                     match cmd {
@@ -189,6 +218,7 @@ macro_rules! sync_cmd {
     ($name:literal, $pat:pat => |$ctx:ident, $sink:ident| $body:expr) => {
         CommandEntry {
             name: $name,
+            available_over_http: true,
             handler: |$ctx, cmd, $sink| {
                 Box::pin(async move {
                     match cmd {
@@ -205,6 +235,7 @@ macro_rules! async_cmd {
     ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
         CommandEntry {
             name: $name,
+            available_over_http: true,
             handler: |$ctx, cmd, _sink| {
                 Box::pin(async move {
                     match cmd {
@@ -218,6 +249,7 @@ macro_rules! async_cmd {
     ($name:literal, $pat:pat => |$ctx:ident, $sink:ident| $body:expr) => {
         CommandEntry {
             name: $name,
+            available_over_http: true,
             handler: |$ctx, cmd, $sink| {
                 Box::pin(async move {
                     match cmd {
@@ -234,6 +266,7 @@ macro_rules! blocking_cmd {
     ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
         CommandEntry {
             name: $name,
+            available_over_http: true,
             handler: |$ctx, cmd, _sink| {
                 let ctx_owned = $ctx.clone();
                 Box::pin(async move {
@@ -260,6 +293,11 @@ macro_rules! blocking_cmd {
 
 /// Single authoritative static registry of all commands supported by noexp (`desktop` + `server`).
 pub static COMMAND_TABLE: &[CommandEntry] = &[
+    async_cmd!("get_computer_status", Command::GetComputerStatus => |ctx| ctx.get_computer_status().await?).desktop_only(),
+    async_cmd!("list_computer_windows", Command::ListComputerWindows { app } => |ctx| ctx.list_computer_windows(app.as_deref()).await?).desktop_only(),
+    async_cmd!("snapshot_computer", Command::SnapshotComputer { req } => |ctx| ctx.snapshot_computer(req).await?).desktop_only(),
+    async_cmd!("capture_computer_screenshot", Command::CaptureComputerScreenshot { req } => |ctx| ctx.capture_computer_screenshot(req).await?).desktop_only(),
+    async_cmd!("execute_computer_action", Command::ExecuteComputerAction { conversation_id, req } => |ctx, sink| ctx.execute_computer_action(conversation_id.as_deref(), req, sink).await?).desktop_only(),
     // --- Core Config, Models, Conversations & Runs ---
     sync_cmd!("get_config", Command::GetConfig => |ctx| ctx.get_config()?),
     sync_cmd!("save_config", Command::SaveConfig { config } => |ctx| ctx.save_config(&config)?),
@@ -276,7 +314,7 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("delete_conversation", Command::DeleteConversation { conversation_id } => |ctx| ctx.delete_conversation(&conversation_id).await?),
     blocking_cmd!("get_conversation_tree", Command::GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?),
     blocking_cmd!("switch_branch", Command::SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?),
-    blocking_cmd!("fork_conversation", Command::ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, &from_message_id)?),
+    blocking_cmd!("fork_conversation", Command::ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, from_message_id.as_deref())?),
     sync_cmd!("set_message_muted", Command::SetMessageMuted { conversation_id, message_id, muted } => |ctx| ctx.set_message_muted(&conversation_id, &message_id, muted)?),
     blocking_cmd!("get_token_budget", Command::GetTokenBudget { conversation_id } => |ctx| ctx.get_token_budget(&conversation_id)?),
     sync_cmd!("list_compaction_segments", Command::ListCompactionSegments { conversation_id } => |ctx| ctx.list_compaction_segments(&conversation_id)?),
@@ -380,7 +418,16 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     sync_cmd!("save_work_task", Command::SaveWorkTask { task } => |ctx| ctx.save_work_task(task)?),
     sync_cmd!("delete_work_task", Command::DeleteWorkTask { task_id } => |ctx| ctx.delete_work_task(&task_id)?),
     // --- Workspace, Git, Permissions, Managed Terminal, Workflows & Background Tasks ---
+    async_cmd!("browse_local_directories", Command::BrowseLocalDirectories { path } => |ctx| ctx.browse_local_directories(path.as_deref()).await?),
+    async_cmd!("pick_native_folder", Command::PickNativeFolder => |ctx| ctx.pick_native_folder().await?).desktop_only(),
+    async_cmd!("list_workspace_entries", Command::ListWorkspaceEntries { conversation_id, rel_dir } => |ctx, sink| ctx.list_workspace_entries(&conversation_id, rel_dir.as_deref(), sink.as_ref()).await?),
+    async_cmd!("read_workspace_file", Command::ReadWorkspaceFile { conversation_id, rel_path } => |ctx, sink| ctx.read_workspace_file(&conversation_id, &rel_path, sink.as_ref()).await?),
+    async_cmd!("write_workspace_file", Command::WriteWorkspaceFile { conversation_id, rel_path, content, expected_revision } => |ctx, sink| ctx.write_workspace_file(&conversation_id, &rel_path, content, expected_revision.as_deref(), sink.as_ref()).await?),
+    async_cmd!("mutate_workspace_entry", Command::MutateWorkspaceEntry { conversation_id, op, rel_path, target_rel_path, confirm_recursive } => |ctx, sink| ctx.mutate_workspace_entry(&conversation_id, op, &rel_path, target_rel_path.as_deref(), confirm_recursive == Some(true), sink.as_ref()).await?),
+    async_cmd!("init_workspace_git", Command::InitWorkspaceGit { conversation_id } => |ctx, sink| ctx.init_workspace_git(&conversation_id, sink.as_ref()).await?),
     sync_cmd!("bind_workspace", Command::BindWorkspace { conversation_id, workspace_root } => |ctx| ctx.bind_workspace(&conversation_id, workspace_root.as_deref())?),
+    async_cmd!("create_workspace", Command::CreateWorkspace { conversation_id, name } => |ctx, sink| ctx.create_workspace(&conversation_id, name.as_deref(), sink.as_ref()).await?),
+    async_cmd!("reveal_workspace", Command::RevealWorkspace { conversation_id } => |ctx| ctx.reveal_workspace(&conversation_id).await?).desktop_only(),
     async_cmd!("get_workspace_status", Command::GetWorkspaceStatus { conversation_id } => |ctx| ctx.get_workspace_status(&conversation_id).await?),
     async_cmd!("create_git_worktree", Command::CreateGitWorktree { conversation_id, branch_name } => |ctx| ctx.create_git_worktree(&conversation_id, &branch_name).await?),
     async_cmd!("get_git_diff", Command::GetGitDiff { conversation_id } => |ctx| ctx.get_git_diff(&conversation_id).await?),
@@ -416,7 +463,7 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     sync_cmd!("inject_run_message", Command::InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink)?),
 ];
 
-static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();
+static COMMAND_INDEX: OnceLock<HashMap<&'static str, &'static CommandEntry>> = OnceLock::new();
 
 /// Validates that a command table slice has non-empty, strictly unique command names.
 pub fn validate_command_table(entries: &[CommandEntry]) -> AppResult<()> {
@@ -457,14 +504,14 @@ pub fn assert_command_table_unique() -> AppResult<()> {
     COMMAND_INDEX.get_or_init(|| {
         let mut map = HashMap::with_capacity(COMMAND_TABLE.len());
         for entry in COMMAND_TABLE {
-            map.insert(entry.name, entry.handler);
+            map.insert(entry.name, entry);
         }
         map
     });
     Ok(())
 }
 
-fn command_index() -> AppResult<&'static HashMap<&'static str, CommandHandler>> {
+fn command_index() -> AppResult<&'static HashMap<&'static str, &'static CommandEntry>> {
     if let Some(map) = COMMAND_INDEX.get() {
         return Ok(map);
     }
@@ -479,8 +526,10 @@ fn command_index() -> AppResult<&'static HashMap<&'static str, CommandHandler>> 
     })
 }
 
-pub fn lookup_command(name: &str) -> AppResult<Option<CommandHandler>> {
-    Ok(command_index()?.get(name).copied())
+fn lookup_command(name: &str, source: CommandSource) -> AppResult<Option<CommandHandler>> {
+    Ok(command_index()?.get(name)
+        .filter(|entry| matches!(source, CommandSource::Native) || entry.available_over_http)
+        .map(|entry| entry.handler))
 }
 
 pub async fn dispatch_command(
@@ -489,7 +538,7 @@ pub async fn dispatch_command(
     sink: Arc<dyn EventSink>,
 ) -> AppResult<Value> {
     let name = command_name(&cmd);
-    let handler = lookup_command(name)?.ok_or_else(|| {
+    let handler = lookup_command(name, CommandSource::Native)?.ok_or_else(|| {
         AppError::NotFound(format!("Unknown command: {name}"))
     })?;
     handler(ctx, cmd, sink).await
@@ -504,7 +553,7 @@ pub async fn dispatch_raw_command(
         .get("cmd")
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::InvalidInput("Missing string field 'cmd'".to_string()))?;
-    let handler = lookup_command(cmd_name)?
+    let handler = lookup_command(cmd_name, CommandSource::Http)?
         .ok_or_else(|| AppError::NotFound(format!("Unknown command: {cmd_name}")))?;
     let cmd_name_owned = cmd_name.to_string();
     let parsed: Command = serde_json::from_value(payload).map_err(|err| {
@@ -534,8 +583,8 @@ mod tests {
     #[test]
     fn duplicate_command_name_fails_validation_with_app_010() {
         let dup_table = [
-            CommandEntry { name: "get_config", handler: dummy_handler },
-            CommandEntry { name: "get_config", handler: dummy_handler },
+            CommandEntry { name: "get_config", handler: dummy_handler, available_over_http: true },
+            CommandEntry { name: "get_config", handler: dummy_handler, available_over_http: true },
         ];
         let err = validate_command_table(&dup_table).expect_err("duplicate must fail");
         assert_eq!(err.code(), "APP-010");

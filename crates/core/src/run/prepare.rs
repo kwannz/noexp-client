@@ -17,7 +17,7 @@ fn resolve_effective_reasoning(
     conversation_effort: ReasoningEffort,
 ) -> (ReasoningEffort, bool) {
     match requested_effort {
-        Some(ReasoningEffort::Default) => (ReasoningEffort::Default, requested_thinking),
+        Some(ReasoningEffort::Default) => (ReasoningEffort::Default, false),
         Some(effort) => (effort, true),
         None => {
             if conversation_effort != ReasoningEffort::Default {
@@ -102,6 +102,8 @@ impl RunEngine {
             .filter(|m| !m.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| conv.active_model.clone());
+        if resolved_model != kernel::DEFAULT_MODEL_ID { return Err(AppError::InvalidInput("Only gpt-6.1-terra is supported".into())); }
+
         let resolved_skill = req.skill_id.clone().or_else(|| conv.skill_id.clone());
 
         let is_default_title = conv.title.trim().is_empty()
@@ -220,6 +222,8 @@ impl RunEngine {
             preload_skills: req.preload_skills.clone(),
             should_refine_title: auto_title.is_some(),
             cancel_rx,
+            pending_user_inputs: Vec::new(),
+            directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         };
         Ok((response, prepared))
@@ -232,9 +236,9 @@ impl RunEngine {
         req: &RetryMessageRequest,
     ) -> AppResult<(RunStartedResponse, PreparedRun)> {
         let model_clean = req.model.trim();
-        if model_clean.is_empty() {
+        if model_clean != kernel::DEFAULT_MODEL_ID {
             return Err(AppError::InvalidInput(
-                "Retry model cannot be empty".to_string(),
+                "The retry model must be gpt-6.1-terra".to_string(),
             ));
         }
 
@@ -253,6 +257,20 @@ impl RunEngine {
         let parent_id = target.parent_id.ok_or_else(|| {
             AppError::InvalidInput("Target assistant message has no parent message".to_string())
         })?;
+
+        if let Some(reference_end) = conv.context_end_message_id.as_deref() {
+            let active_path = self.store.get_active_path(&conv.id)?;
+            let preceding = crate::context::history_before_reply(self.store.as_ref(), &active_path, &target.id)?;
+            let history = crate::context::RunHistory::for_active_path(
+                self.store.as_ref(), Some(reference_end), &preceding,
+            )?;
+            if !history.current.last().is_some_and(|node| node.role == MessageRole::User && node.id == parent_id) {
+                return Err(AppError::coded(
+                    "CTX-013", kernel::ErrorClass::UserFixable,
+                    "This reply belongs to the side chat reference. Send a new message in the side chat to act on it.",
+                ));
+            }
+        }
 
         if model_clean != conv.active_model {
             self.store.update_conversation_meta(
@@ -310,6 +328,8 @@ impl RunEngine {
             preload_skills: Vec::new(),
             should_refine_title: false,
             cancel_rx,
+            pending_user_inputs: Vec::new(),
+            directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         };
         Ok((response, prepared))

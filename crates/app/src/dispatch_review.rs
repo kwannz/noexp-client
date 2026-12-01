@@ -335,7 +335,7 @@ impl AppContext {
     }
 
     /// R10: Generates a strict JSON `{ subject, body }` commit message draft from the workspace
-    /// diff via `resolve_auxiliary_model(CommitMessage)` (`commit_model -> auxiliary_model -> default_model`)
+    /// diff with the configured Terra model
     /// with thinking disabled. Never returns placeholder text on parse/network error.
     pub async fn generate_commit_message(
         &self,
@@ -358,7 +358,7 @@ impl AppContext {
     }
 
     /// R10: Generates a validated Git branch name from a user request via
-    /// `resolve_auxiliary_model(BranchName)` and validates it with `validate_git_branch_name`.
+    /// the configured Terra model and validates it with `validate_git_branch_name`.
     pub async fn generate_branch_name(
         &self,
         _conversation_id: Option<&str>,

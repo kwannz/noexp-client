@@ -11,7 +11,7 @@ use core::guard::grounding::RunGroundingLedger;
 use core::guard::AskGate;
 use core::run::concurrency::extract_resource_lock_key;
 use core::run::grounding_gate::audit_completion_claims;
-use core::tools::spec::{to_claude_tools, to_openai_tools, workspace_tool_specs};
+use core::tools::spec::{response_tools, workspace_tool_specs};
 use core::tools::{
     execute_workspace_edit_file, execute_workspace_glob, execute_workspace_grep,
     execute_workspace_read_file, WorkspaceEditArgs, WorkspaceGlobArgs, WorkspaceGrepArgs,
@@ -46,7 +46,7 @@ fn make_ctx<'a>(
 }
 
 #[test]
-fn r13_specs_lock_keys_and_openai_claude_parity() {
+fn r13_specs_lock_keys_and_responses_schema() {
     let specs = workspace_tool_specs();
     let names: Vec<&str> = specs.iter().map(|s| s.name).collect();
     for expected in [
@@ -59,17 +59,16 @@ fn r13_specs_lock_keys_and_openai_claude_parity() {
     ] {
         assert!(names.contains(&expected), "missing tool spec {expected}");
     }
-    let oa = to_openai_tools(&specs);
-    let cl = to_claude_tools(&specs);
-    assert_eq!(oa.len(), cl.len());
-    for ((spec, o), c) in specs.iter().zip(&oa).zip(&cl) {
-        assert_eq!(o["function"]["name"], spec.name);
-        assert_eq!(c["name"], spec.name);
-        assert_eq!(o["function"]["parameters"], spec.parameters);
-        assert_eq!(c["input_schema"], spec.parameters);
+    let tools = response_tools(&specs);
+    assert_eq!(tools.len(), specs.len());
+    for (spec, tool) in specs.iter().zip(&tools) {
+        assert_eq!(tool["type"], "function");
+        assert_eq!(tool["name"], spec.name);
+        assert_eq!(tool["description"], spec.description);
+        assert_eq!(tool["parameters"], spec.parameters);
     }
 
-    // Read-only search tools return None lock key (concurrent); edit_file serializes per conv.
+    // Read-only tools need no lock. A write takes its actual workspace lock after resolving the directory.
     assert_eq!(
         extract_resource_lock_key(
             &ToolCallRequest {
@@ -101,7 +100,7 @@ fn r13_specs_lock_keys_and_openai_claude_parity() {
             },
             "conv-1",
         ),
-        Some("workspace:conv:conv-1".to_string())
+        None
     );
 }
 
@@ -475,4 +474,69 @@ fn r13c_binary_oversize_skip_stored_output_offload_and_bounded_nfa_regex() {
     );
     assert!(redos_res.is_err(), "oversized NFA regex must be rejected");
     assert!(t0.elapsed().expect("elapsed") < Duration::from_secs(2));
+}
+
+#[test]
+fn model_file_tools_use_the_workspace_editor_file_boundary() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    runtime.block_on(async {
+        let profile = tempfile::tempdir().expect("temporary app data");
+        let workspace = profile.path().join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let store = SqliteStore::open_with_secret_mode(profile.path().join("app.sqlite"), store::SecretBackendMode::File).expect("real SQLite");
+        let conversation = store.create_conversation(None,None,None).expect("conversation");
+        let cfg = store.get_config().expect("global config");
+        let asks = AskGate::new();
+        let events: Arc<dyn EventSink> = Arc::new(|_:RunEvent| {});
+        let (_tx,rx)=watch::channel(false);
+        let context = make_ctx(&workspace,&conversation.id,PermissionMode::Yolo,&cfg,&store,&asks,events,rx);
+        let write = |path:&str,content:String| core::tools::execute_workspace_write_file(&context,
+            core::tools::WorkspaceWriteArgs{path:path.into(),content});
+        let read = |path:&str| execute_workspace_read_file(&context,WorkspaceReadArgs{path:path.into(),start_line:None,max_lines:None});
+        fs::write(workspace.join("binary"),b"binary\0payload").unwrap();
+        assert!(read("binary").is_err());
+        assert!(write("binary","new text".into()).await.is_err());
+        assert_eq!(fs::read(workspace.join("binary")).unwrap(),b"binary\0payload");
+        let bytes = "x".repeat(5*1024*1024+1);
+        assert!(write("too-big",bytes).await.is_err());
+        assert!(!workspace.join("too-big").exists());
+        let shared = profile.path().join("external.txt");
+        fs::write(&shared,"outside data").unwrap();
+        fs::hard_link(&shared,workspace.join("shared.txt")).unwrap();
+        assert!(read("shared.txt").is_err());
+        assert!(write("shared.txt","unexpected".into()).await.is_err());
+        assert_eq!(fs::read_to_string(&shared).unwrap(),"outside data");
+        write("new/nested/development.txt","one\ntwo\n".into()).await.expect("existing recursive-create contract");
+        let abs = workspace.join("new/nested/development.txt");
+        let lines = execute_workspace_read_file(&context,WorkspaceReadArgs{path:abs.to_str().unwrap().to_owned(),start_line:Some(2),max_lines:Some(1)}).expect("absolute target within scope");
+        assert_eq!(lines.content,"two");
+
+        let ledger = Mutex::new(RunGroundingLedger::new());
+        ledger.lock().unwrap().record_read_file(&workspace,std::path::Path::new("shared.txt")).expect("record an observed path");
+        let patch = execute_workspace_edit_file(&context,&ledger,WorkspaceEditArgs{
+            path:"shared.txt".into(),old_string:"outside".into(),new_string:"updated".into(),replace_all:false
+        }).await;
+        assert!(patch.is_err());
+        assert_eq!(fs::read_to_string(&shared).unwrap(),"outside data");
+    })
+}
+
+#[test]
+fn grep_admits_normal_text_and_excludes_binary_and_shared_files() {
+    let profile=tempfile::tempdir().unwrap();
+    let root=profile.path().join("project");fs::create_dir(&root).unwrap();
+    let store=SqliteStore::open_with_secret_mode(profile.path().join("workspace.db"),store::SecretBackendMode::File).unwrap();
+    let conv=store.create_conversation(None,None,None).unwrap();
+    let cfg=store.get_config().unwrap();let gate=AskGate::new();let (_tx,rx)=watch::channel(false);
+    let sink:Arc<dyn EventSink>=Arc::new(|_:RunEvent|{});
+    let ctx=make_ctx(&root,&conv.id,PermissionMode::Plan,&cfg,&store,&gate,sink,rx);
+    let outside=profile.path().join("archive");
+    fs::write(&outside,"real match in excluded file").unwrap();
+    fs::hard_link(&outside,root.join("shared.txt")).unwrap();
+    let mut binary=vec![b'x';9000];binary.extend_from_slice(b"\0real match");
+    fs::write(root.join("binary.txt"),binary).unwrap();
+    fs::write(root.join("visible.txt"),"real match in workspace").unwrap();
+    let found=execute_workspace_grep(&ctx,WorkspaceGrepArgs{pattern:"real match".into(),base_dir:None,glob:None,fixed_strings:true,case_insensitive:false,context_lines:None,max_matches:None}).unwrap();
+    let names:Vec<_>=found.matches.iter().map(|result|result.path.as_str()).collect();
+    assert_eq!(names,["visible.txt"]);
 }

@@ -31,7 +31,7 @@ export async function runCrashRecovery(ctx) {
     process.kill(group.server.pid, "SIGKILL");
     while (group.server.isRunning()) await sleep(10);
     await group.server.stop();
-    group.server = await startServer({ binary: ctx.binary, dataDir: group.dataDir, distDir: ctx.distDir });
+    group.server = await startServer({ binary: ctx.binary, dataDir: group.dataDir, distDir: ctx.distDir, gatewayPort: group.gateway.port });
     group.client = await connect(group.server, null);
     const tree = await group.client.command("get_conversation_tree", { conversationId: conversation.id });
     const trace = await group.client.command("get_run_trace", { runId, conversationId: null, limit: 2000 });

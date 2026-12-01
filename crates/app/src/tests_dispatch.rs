@@ -1,12 +1,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
 use kernel::{
     AppError, AskDecision, AskKind, Command, Conversation, ConversationTreeView,
-    GlobalConfig, RunEvent, MessageRole, ModelSpec, RuleLayer, SshDriver, SshHostConfig,
+    GlobalConfig, RunEvent, ModelSpec, RuleLayer, SshDriver, SshHostConfig,
 };
 
 use crate::wiring::AppContext;
@@ -81,7 +78,7 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
             .dispatch(
                 Command::CreateConversation {
                     title: Some("Dispatch Test".to_string()),
-                    active_model: Some("gpt-4.1".to_string()),
+                    active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
                     skill_id: None,
                 },
                 Arc::clone(&sink),
@@ -222,7 +219,7 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
             .await;
         assert!(
             test_res.is_err(),
-            "unreachable gateway test should return error"
+            "unsupported gateway test should return error"
         );
         let after_test = ctx
             .store
@@ -325,103 +322,6 @@ fn s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_kn
         let written = std::fs::read_to_string(&known_hosts).expect("read known_hosts");
         assert!(written.contains("10.20.30.40 ssh-ed25519"));
         std::fs::remove_dir_all(&tmp).expect("cleanup s07 temp dir");
-    });
-}
-
-#[test]
-fn t07_dispatch_compact_conversation_uses_model_backed_compaction() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("build runtime");
-    rt.block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut buf = vec![0_u8; 8192];
-            let _bytes = socket.read(&mut buf).await.expect("read request");
-            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"## Goal & Constraints\\n- Keep DB lean.\\n\\n## Confirmed Facts\\n- Verified via model.\"}}]}\n\ndata: [DONE]\n\n";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse.len(),
-                sse
-            );
-            socket.write_all(resp.as_bytes()).await.expect("write");
-        });
-
-        let ctx = AppContext::open_in_memory().expect("open in-memory app context");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
-        let mut cfg = ctx.store.get_config().expect("cfg");
-        cfg.gateway_base_url = format!("http://{addr}/v1");
-        cfg.api_key = "sk-compact-live".to_string();
-        cfg.default_model = "gpt-4.1".to_string();
-        ctx.store.save_config(&cfg).expect("save cfg");
-
-        let conv = ctx
-            .create_conversation(
-                Some("Manual Compact".to_string()),
-                Some("gpt-4.1".to_string()),
-                None,
-            )
-            .expect("create conv");
-        let m1 = ctx
-            .store
-            .add_message_branch(
-                &conv.id,
-                None,
-                MessageRole::User,
-                None,
-                "Explain SQLite WAL mode in great detail.".repeat(20),
-                None,
-                vec![],
-                None,
-            )
-            .expect("m1");
-        let m2 = ctx
-            .store
-            .add_message_branch(
-                &conv.id,
-                Some(m1.id),
-                MessageRole::Assistant,
-                Some("gpt-4.1".to_string()),
-                "SQLite WAL uses an append-only write-ahead log.".repeat(20),
-                None,
-                vec![],
-                None,
-            )
-            .expect("m2");
-        let _m3 = ctx
-            .store
-            .add_message_branch(
-                &conv.id,
-                Some(m2.id),
-                MessageRole::User,
-                None,
-                "Now show checkpoint tuning.".to_string(),
-                None,
-                vec![],
-                None,
-            )
-            .expect("m3");
-
-        let val = ctx
-            .dispatch(
-                Command::CompactConversation {
-                    conversation_id: conv.id.clone(),
-                },
-                sink,
-            )
-            .await
-            .expect("manual compact via model");
-        server.await.expect("server join");
-
-        let tree: ConversationTreeView = serde_json::from_value(val).expect("parse tree");
-        assert_eq!(tree.budget.active_compactions_count, 1);
-        assert!(tree.budget.compacted_saved_tokens > 0);
-        let segs = ctx.list_compaction_segments(&conv.id).expect("list segs");
-        assert_eq!(segs.len(), 1);
-        assert!(segs[0].summary_text.contains("Verified via model."));
     });
 }
 
@@ -531,7 +431,7 @@ fn stage5_dispatch_palace_secrets_crud_auto_cascade_and_manual_browser_ssrf_guar
 
     // 2. Mount palace & verify ListMountedPalaces
     let conv = ctx
-        .create_conversation(Some("Stage5 App".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("Stage5 App".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     let _mounted = ctx
         .dispatch(

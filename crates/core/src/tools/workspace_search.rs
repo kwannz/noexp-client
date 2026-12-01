@@ -22,10 +22,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::guard::grounding::normalize_rel_string;
+use crate::guard::workspace_files::WorkspaceDirectory;
 use crate::guard::workspace_sandbox::check_sensitive_path;
 use crate::guard::{evaluate_workspace_action, resolve_sandboxed_path, PermissionVerdict, WorkspaceAction};
 use crate::tools::workspace_tools::{
-    offload_if_oversized, record_workspace_trace, WorkspaceToolContext, MAX_WORKSPACE_READ_BYTES,
+    offload_if_oversized, record_workspace_trace, WorkspaceToolContext,
 };
 use kernel::{AppError, AppResult, ErrorClass, DEFAULT_STORED_OUTPUT_INLINE_CHARS};
 
@@ -38,7 +39,6 @@ pub const DEFAULT_GREP_MAX_MATCHES: usize = 100;
 pub const MAX_GREP_MATCHES: usize = 500;
 pub const MAX_GREP_CONTEXT_LINES: usize = 5;
 
-const BINARY_SNIFF_BYTES: usize = 8 * 1024;
 const MAX_REGEX_PATTERN_CHARS: usize = 4_096;
 /// Bounded NFA & DFA sizes prevent ReDoS / pathological compiled-automaton blowup (R13c).
 const MAX_REGEX_NFA_SIZE_BYTES: usize = 512 * 1024;
@@ -195,8 +195,9 @@ pub fn execute_workspace_glob(
     }
     .clamp(1, MAX_GLOB_RESULTS);
 
+    let directory = WorkspaceDirectory::open(ctx.workspace_root,true)?;
     let candidates = walk_workspace_files(
-        ctx.workspace_root,
+        &directory, ctx.workspace_root,
         &canonical_root,
         &start_dir,
         args.include_hidden,
@@ -307,8 +308,9 @@ pub fn execute_workspace_grep(
     }
     .clamp(1, MAX_GREP_MATCHES);
 
+    let directory = WorkspaceDirectory::open(ctx.workspace_root,true)?;
     let mut candidates =
-        walk_workspace_files(ctx.workspace_root, &canonical_root, &start_dir, false)?;
+        walk_workspace_files(&directory,ctx.workspace_root, &canonical_root, &start_dir, false)?;
     candidates.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
 
     let mut all_matches: Vec<WorkspaceGrepMatch> = Vec::new();
@@ -331,20 +333,7 @@ pub fn execute_workspace_grep(
             }
         }
 
-        if cand.size_bytes > MAX_WORKSPACE_READ_BYTES {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&cand.abs_path) else {
-            continue;
-        };
-        if bytes.len() as u64 > MAX_WORKSPACE_READ_BYTES {
-            continue;
-        }
-        let sniff_len = bytes.len().min(BINARY_SNIFF_BYTES);
-        if bytes[..sniff_len].contains(&0) {
-            continue;
-        }
-        let Ok(text) = String::from_utf8(bytes) else {
+        let Some(text) = directory.discover_text(Path::new(&cand.rel_path))? else {
             continue;
         };
 
@@ -408,9 +397,7 @@ pub fn execute_workspace_grep(
 }
 
 struct WalkedFile {
-    abs_path: PathBuf,
     rel_path: String,
-    size_bytes: u64,
     mtime_nanos: u128,
 }
 
@@ -542,6 +529,7 @@ fn strip_base_prefix<'a>(rel_path: &'a str, base_rel: &str) -> &'a str {
 }
 
 fn walk_workspace_files(
+    directory: &WorkspaceDirectory,
     workspace_root: &Path,
     canonical_root: &Path,
     start_dir: &Path,
@@ -560,7 +548,7 @@ fn walk_workspace_files(
     }
     ancestor_dirs.reverse();
     for dir in &ancestor_dirs {
-        if let Some(scope) = load_gitignore_scope(dir, canonical_root) {
+        if let Some(scope) = load_gitignore_scope(directory, dir, canonical_root) {
             scopes.push(scope);
         }
     }
@@ -570,7 +558,7 @@ fn walk_workspace_files(
     let mut files: Vec<WalkedFile> = Vec::new();
 
     walk_dir_recursive(
-        workspace_root,
+        directory, workspace_root,
         canonical_root,
         start_dir,
         include_hidden,
@@ -582,6 +570,7 @@ fn walk_workspace_files(
 }
 
 fn walk_dir_recursive(
+    directory: &WorkspaceDirectory,
     workspace_root: &Path,
     canonical_root: &Path,
     dir: &Path,
@@ -667,13 +656,13 @@ fn walk_dir_recursive(
             if !visited_dirs.insert(resolved.clone()) {
                 continue;
             }
-            let pushed_scope = load_gitignore_scope(&resolved, canonical_root);
+            let pushed_scope = load_gitignore_scope(directory, &resolved, canonical_root);
             let has_pushed = pushed_scope.is_some();
             if let Some(scope) = pushed_scope {
                 scopes.push(scope);
             }
             walk_dir_recursive(
-                workspace_root,
+                directory, workspace_root,
                 canonical_root,
                 &resolved,
                 include_hidden,
@@ -701,35 +690,27 @@ fn walk_dir_recursive(
                 }
             };
             files.push(WalkedFile {
-                abs_path: resolved,
                 rel_path: rel_str,
-                size_bytes: target_meta.len(),
                 mtime_nanos,
             });
         }
     }
 }
 
-fn load_gitignore_scope(dir: &Path, canonical_root: &Path) -> Option<GitignoreScope> {
-    let gitignore_path = dir.join(".gitignore");
-    if !gitignore_path.is_file() {
-        return None;
-    }
-    let raw = match fs::read_to_string(&gitignore_path) {
-        Ok(content) => content,
+fn load_gitignore_scope(directory: &WorkspaceDirectory,dir: &Path, canonical_root: &Path) -> Option<GitignoreScope> {
+    let rel = match dir.strip_prefix(canonical_root) {
+        Ok(relative) => relative,
+        Err(err) => { tracing::warn!(code="WKS-024", error=%err, "Ignore scope is outside the workspace"); return None; }
+    };
+    let gitignore_path = rel.join(".gitignore");
+    let raw = match directory.discover_text(&gitignore_path) {
+        Ok(Some(text)) => text,
+        Ok(None) => return None,
         Err(err) => {
-            tracing::warn!(
-                code = "WKS-024",
-                path = %gitignore_path.display(),
-                error = %err,
-                "Failed to read .gitignore while walking workspace"
-            );
+            tracing::warn!(code = "WKS-024", path = %gitignore_path.display(), error = %err,
+                "Cannot read a workspace ignore file");
             return None;
         }
-    };
-    let rel = match dir.strip_prefix(canonical_root) {
-        Ok(r) => r,
-        Err(_) => dir,
     };
     let base_rel = normalize_rel_string(&rel.to_string_lossy());
     let mut rules = Vec::new();

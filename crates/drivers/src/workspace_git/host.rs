@@ -49,6 +49,30 @@ impl LocalWorkspaceHost {
 
 #[async_trait]
 impl WorkspaceHost for LocalWorkspaceHost {
+    async fn is_git_worktree(&self, root: &str) -> AppResult<bool> {
+        let dir = workspace_git::require_existing_dir(root, "Workspace root")?;
+        let (code, inside, _) = workspace_git::run_git(&dir, &["rev-parse", "--is-inside-work-tree"]).await?;
+        Ok(code == 0 && inside.trim() == "true")
+    }
+
+    async fn reveal_directory(&self, directory: &str) -> AppResult<()> {
+        workspace_git::folder_picker::reveal(directory).await
+    }
+
+    async fn pick_native_folder(&self) -> AppResult<Option<String>> {
+        workspace_git::folder_picker::pick().await
+    }
+
+    async fn init_git(&self, root: &str, directory: std::fs::File) -> AppResult<()> {
+        let dir = workspace_git::require_existing_dir(root, "Workspace root")?;
+        let (code, _, stderr) = workspace_git::run_git_at(&dir, Some(directory), &["init"], &[]).await?;
+        if code != 0 {
+            return Err(kernel::AppError::coded("GIT-004", kernel::ErrorClass::UserFixable,
+                format!("git init failed: {}", stderr.trim())));
+        }
+        Ok(())
+    }
+
     async fn inspect_workspace(
         &self,
         root_path: &str,

@@ -24,17 +24,19 @@ function httpGetStatus(port, urlPath) {
     const req = http.request(
       { host: "127.0.0.1", port, path: urlPath, method: "GET", headers: { host: `127.0.0.1:${port}` } },
       (res) => {
+        res.once("aborted", () => resolve(0));
         res.resume();
         res.on("end", () => resolve(res.statusCode));
       },
     );
+    req.setTimeout(1000, () => req.destroy());
     req.on("error", () => resolve(0));
     req.end();
   });
 }
 
 /**
- * @param {{binary:string, dataDir:string, distDir:string, dbName?:string}} opts
+ * @param {{binary:string, dataDir:string, distDir:string, dbName?:string, gatewayPort?:number, extraEnv?:NodeJS.ProcessEnv}} opts
  * The db file is never named `noexp_workspace.db`: that name triggers a legacy-data migration
  * that copies from the user's real application-support directory.
  */
@@ -44,26 +46,24 @@ export async function startServer(opts) {
   const dbPath = path.join(opts.dataDir, dbName);
   const outPath = path.join(opts.dataDir, `server-output-${Date.now()}.log`);
   const outFd = fs.openSync(outPath, "a");
-  // On the first message after start the server runs `<ego-browser> --version` against whatever
-  // binary it finds under $HOME or $PATH. EGO_BROWSER_BIN is its documented override; pointing it
-  // at a stub keeps the user's real ego-browser from being executed and records each call.
-  // The stub answers like an installed binary (exit 0), so the server caches the result and
-  // behaves as it does on a machine where ego-browser exists.
-  const stubPath = path.join(opts.dataDir, "ego-browser-stub.sh");
-  const stubLog = path.join(opts.dataDir, "external-program-calls.log");
-  fs.writeFileSync(stubPath, `#!/bin/sh\necho "ego-browser $*" >> "${stubLog}"\necho "bench-stub 0.0.0"\nexit 0\n`, { mode: 0o755 });
+  const env = { ...process.env };
+  delete env.EGO_BROWSER_BIN;
+  delete env.NOEXP_TEST_GATEWAY_ADDR;
+  delete env.NOEXP_TEST_GATEWAY_FIRST_BYTE_MS;
+  Object.assign(env, opts.extraEnv, { NOEXP_TEST_MODE: "1", NOEXP_SECRET_BACKEND: "file" });
+
+  if (opts.gatewayPort !== undefined) env.NOEXP_TEST_GATEWAY_ADDR = `127.0.0.1:${opts.gatewayPort}`;
+
   const tSpawn = performance.now();
-  const child = spawn(opts.binary, ["--port", "0", "--db", dbPath, "--dist", opts.distDir], {
-    cwd: opts.dataDir,
-    env: {
-      ...process.env,
-      NOEXP_TEST_MODE: "1",
-      NOEXP_SECRET_BACKEND: "file",
-      EGO_BROWSER_BIN: stubPath,
-      ...(opts.extraEnv ?? {}),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child;
+  try {
+    child = spawn(opts.binary, ["--port", "0", "--db", dbPath, "--dist", opts.distDir], {
+      cwd: opts.dataDir, env, stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    fs.closeSync(outFd);
+    throw error;
+  }
   live.add(child);
   let stdout = "";
   let exited = null;
@@ -72,9 +72,15 @@ export async function startServer(opts) {
     fs.writeSync(outFd, c);
   });
   child.stderr.on("data", (c) => fs.writeSync(outFd, c));
-  child.on("exit", (code, signal) => {
-    exited = { code, signal };
-    live.delete(child);
+  let spawnError;
+  child.once("error", (error) => { spawnError = error; });
+  const closed = new Promise((resolve) => {
+    child.once("close", (code, signal) => {
+      exited = { code, signal };
+      live.delete(child);
+      fs.closeSync(outFd);
+      resolve(exited);
+    });
   });
 
   const deadline = performance.now() + 30_000;
@@ -89,26 +95,26 @@ export async function startServer(opts) {
     }
     await new Promise((r) => setTimeout(r, 5));
   }
-  if (!info) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // already exited
-    }
-    const tail = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8").slice(-2000) : "";
-    throw new Error(`server did not print its bootstrap banner (exit=${JSON.stringify(exited)}): ${tail}`);
-  }
   const tBanner = performance.now();
   let status = 0;
-  while (performance.now() < deadline && status !== 200) {
+  while (info && !exited && performance.now() < deadline && status !== 200) {
     status = await httpGetStatus(info.port, "/");
     if (status !== 200) await new Promise((r) => setTimeout(r, 5));
   }
+  if (!info || status !== 200) {
+    if (!exited) child.kill("SIGKILL");
+    await closed;
+    if (spawnError) throw spawnError;
+    const reason = info ? "readiness request returned " + status : "bootstrap banner was incomplete";
+    throw new Error("Server startup failed: " + reason + "; output: " + outPath);
+  }
   const tReady = performance.now();
 
+  let stopping;
   const handle = {
     ...info,
     pid: child.pid,
+    testGatewayAddress: env.NOEXP_TEST_GATEWAY_ADDR,
     dataDir: opts.dataDir,
     dbPath,
     outputLogPath: outPath,
@@ -156,19 +162,21 @@ export async function startServer(opts) {
         return { error: String(err.message ?? err).slice(0, 200) };
       }
     },
-    async stop() {
-      if (exited) return exited;
+    stop() {
+      if (stopping) return stopping;
+      if (exited) return closed;
       const t0 = performance.now();
-      child.kill("SIGINT");
-      while (!exited && performance.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 10));
       let forced = false;
-      if (!exited) {
+      child.kill("SIGINT");
+      const deadline = setTimeout(() => {
         forced = true;
         child.kill("SIGKILL");
-        while (!exited && performance.now() - t0 < 8000) await new Promise((r) => setTimeout(r, 10));
-      }
-      fs.closeSync(outFd);
-      return { ...exited, forced, stopMs: performance.now() - t0 };
+      }, 5000);
+      stopping = closed.then((result) => {
+        clearTimeout(deadline);
+        return { ...result, forced, stopMs: performance.now() - t0 };
+      });
+      return stopping;
     },
   };
   return handle;

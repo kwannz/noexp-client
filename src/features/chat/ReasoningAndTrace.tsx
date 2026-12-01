@@ -40,9 +40,9 @@ export function LiveAgentTrace({
   });
 
   return (
-    <div className="mb-2.5 inline-flex items-center gap-2 rounded-full bg-surface border border-hairline px-3 py-1 text-[11.5px] shadow-sm animate-surface-enter">
-      <span className="h-2 w-2 rounded-full bg-accent-warm animate-breath-glow shrink-0" />
-      <Activity className="h-3 w-3 text-accent-warm shrink-0" />
+    <div className="mb-2.5 inline-flex items-center gap-2 rounded-[6px] bg-surface border border-hairline px-2.5 py-1 text-[11.5px] animate-surface-enter">
+      <span className="h-1.5 w-1.5 rounded-full bg-accent-warm animate-breath-glow shrink-0" />
+      <Activity className="h-3 w-3 text-ink-muted shrink-0" strokeWidth={1.5} />
       <span className="font-medium text-ink-primary">{label}</span>
       <span className="text-ink-muted font-mono text-[10.5px] tabular-nums">
         · {secs.toFixed(1)}s
@@ -100,23 +100,23 @@ export function ReasoningCard({
   const tokenHint = estimateTokens(reasoning);
 
   return (
-    <div className="mb-3 rounded-xl bg-surface border border-hairline overflow-hidden">
+    <div className="mb-3 rounded-[6px] bg-surface border border-hairline overflow-hidden">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((e) => !e)}
-        className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-subtle transition-colors"
+        className="w-full flex items-center justify-between px-3 py-1.5 text-left hover:bg-subtle transition-colors"
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={cn(
-              "h-2 w-2 rounded-full shrink-0",
+              "h-1.5 w-1.5 rounded-full shrink-0",
               isStreaming
                 ? "bg-accent-warm animate-breath-glow"
-                : "bg-accent-cool/80",
+                : "bg-ink-muted/70",
             )}
           />
-          <Brain className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+          <Brain className="h-3.5 w-3.5 text-ink-muted shrink-0" strokeWidth={1.5} />
           <span
             className={cn(
               "text-[12px] font-medium tabular-nums",

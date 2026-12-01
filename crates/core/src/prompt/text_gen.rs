@@ -3,16 +3,14 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::json;
 use tokio::sync::watch;
 
 use kernel::{
-    is_loopback_gateway_url, should_use_native_claude_api, AppError, AppResult, CommitMessageDraft,
+    AppError, AppResult, CommitMessageDraft,
     ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient, ModelStreamRequest,
-    ReasoningEffort, Skill,
+    Skill,
 };
 
-pub use crate::context::aux_model::{resolve_auxiliary_model, AuxTaskKind};
 
 use crate::prompt::project_context::truncate_chars;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
@@ -346,13 +344,11 @@ pub fn decode_branch_name_output(raw: &str) -> AppResult<String> {
 async fn run_aux_json_turn(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
-    model_id: &str,
     system_prompt: &str,
     user_prompt: &str,
     op_label: &str,
 ) -> AppResult<String> {
-    if config.gateway_base_url.trim().is_empty()
-        || (config.api_key.trim().is_empty() && !is_loopback_gateway_url(&config.gateway_base_url))
+    if config.api_key.trim().is_empty()
     {
         return Err(AppError::coded(
             "NET-030",
@@ -360,28 +356,8 @@ async fn run_aux_json_turn(
             format!("Gateway URL and API key must be configured before {op_label}."),
         ));
     }
-    let openai_messages = vec![
-        json!({ "role": "system", "content": system_prompt }),
-        json!({ "role": "user", "content": user_prompt }),
-    ];
-    let claude_messages = vec![json!({ "role": "user", "content": user_prompt })];
-    let model_spec = model_client.find_model(model_id);
-    let is_claude =
-        should_use_native_claude_api(&config.gateway_base_url, model_spec.as_ref(), model_id);
     let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-
-    let req = ModelStreamRequest {
-        is_claude,
-        config,
-        model_id,
-        enable_thinking: false,
-        reasoning_effort: ReasoningEffort::Default,
-        openai_messages: &openai_messages,
-        openai_tools: &[],
-        claude_system: system_prompt,
-        claude_messages: &claude_messages,
-        claude_tools: &[],
-    };
+    let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
 
     let attempt = match tokio::time::timeout(
         AUX_TEXT_GEN_TIMEOUT,
@@ -412,7 +388,7 @@ async fn run_aux_json_turn(
     Ok(output.content)
 }
 
-/// Generates a structured commit message draft via `resolve_auxiliary_model(CommitMessage)`
+/// Generates a structured commit message draft with the configured Terra model
 /// and the single `ModelClient::stream_turn` entry with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_commit_message_via_gateway(
     model_client: &dyn ModelClient,
@@ -426,22 +402,20 @@ pub async fn generate_commit_message_via_gateway(
             "Cannot generate commit message from an empty diff".to_string(),
         ));
     }
-    let model_id = resolve_auxiliary_model(config, AuxTaskKind::CommitMessage, None);
     let (system_prompt, user_prompt) =
         build_commit_message_prompt(stat, patch, &config.commit_style, custom_instructions);
     let raw = run_aux_json_turn(
         model_client,
         config,
-        &model_id,
         &system_prompt,
         &user_prompt,
         "Commit message generation",
     )
     .await?;
-    decode_commit_message_output(&raw, &model_id)
+    decode_commit_message_output(&raw, kernel::DEFAULT_MODEL_ID)
 }
 
-/// Generates a Git branch name via `resolve_auxiliary_model(BranchName)` and the single
+/// Generates a Git branch name with the configured Terra model and the single
 /// `ModelClient::stream_turn` entry with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_branch_name_via_gateway(
     model_client: &dyn ModelClient,
@@ -454,12 +428,10 @@ pub async fn generate_branch_name_via_gateway(
             "User request cannot be empty when generating a branch name".to_string(),
         ));
     }
-    let model_id = resolve_auxiliary_model(config, AuxTaskKind::BranchName, None);
     let (system_prompt, user_prompt) = build_branch_name_prompt(user_message, naming_mode);
     let raw = run_aux_json_turn(
         model_client,
         config,
-        &model_id,
         &system_prompt,
         &user_prompt,
         "Branch name generation",
@@ -703,34 +675,6 @@ pub fn decode_conversation_title_output(raw: &str) -> AppResult<ConversationTitl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kernel::GlobalConfig;
-
-    #[test]
-    fn resolve_auxiliary_model_respects_priority_chain() {
-        let mut cfg = GlobalConfig {
-            default_model: "claude-sonnet-4".to_string(),
-            auxiliary_model: Some("gpt-4.1-mini".to_string()),
-            ..Default::default()
-        };
-        assert_eq!(
-            resolve_auxiliary_model(&cfg, AuxTaskKind::PromptEnhance, Some("o3-mini")),
-            "gpt-4.1-mini"
-        );
-        assert_eq!(
-            resolve_auxiliary_model(&cfg, AuxTaskKind::ContextCompaction, Some("o3-mini")),
-            "gpt-4.1-mini"
-        );
-
-        cfg.auxiliary_model = Some("   ".to_string());
-        assert_eq!(
-            resolve_auxiliary_model(&cfg, AuxTaskKind::PromptEnhance, Some("o3-mini")),
-            "o3-mini"
-        );
-        assert_eq!(
-            resolve_auxiliary_model(&cfg, AuxTaskKind::ContextCompaction, None),
-            "claude-sonnet-4"
-        );
-    }
 
     #[test]
     fn extract_json_object_handles_fences_prose_and_escaped_braces() {

@@ -1,3 +1,18 @@
+export type SplitPaneTab = "files" | "browser" | "preview" | "terminal" | "review" | "diff" | "desktop";
+
+export function isCenterApprovalCovered(
+  anyOverlayOpen: boolean,
+  isCompactViewport: boolean,
+  splitOpen: boolean,
+  sidebarOpen: boolean,
+): boolean {
+  return anyOverlayOpen || (isCompactViewport && (splitOpen || sidebarOpen));
+}
+
+export function shouldAutoCollapsePeerPane(viewportWidth: number): boolean {
+  return viewportWidth < 1240;
+}
+
 /**
  * Canonical M17 Panel Swap & Layout Persistence Model (`src/core/layoutModel.ts`).
  *
@@ -33,7 +48,8 @@ export interface WorkspaceLayout {
 }
 
 const MIN_REGION_PCT = 28;
-const MAX_REGION_PCT = 72;
+export const MAX_REGION_PCT = 72;
+export const MIN_CHAT_WIDTH_PX = 360;
 const MIN_SIDEBAR_PX = 200;
 const MAX_SIDEBAR_PX = 420;
 const DEFAULT_SIDEBAR_WIDTH = 264;
@@ -87,7 +103,7 @@ export function createDefaultLayout(tier: ViewportTier): WorkspaceLayout {
   };
 }
 
-function normalizeRegionPair(aWidth: number, bWidth: number): [number, number] {
+export function normalizeRegionWidths(aWidth: number, bWidth: number): [number, number] {
   const total = aWidth + bWidth;
   const rawPctA = total > 0 ? (aWidth / total) * 100 : 50;
   const clampedA = Math.round(
@@ -184,7 +200,7 @@ export function parseStoredLayout(
     return fallback;
   }
 
-  const [wA, wB] = normalizeRegionPair(r0.width, r1.width);
+  const [wA, wB] = normalizeRegionWidths(r0.width, r1.width);
   const clampedSidebar = Math.round(
     Math.min(MAX_SIDEBAR_PX, Math.max(MIN_SIDEBAR_PX, sb.width)),
   );
@@ -272,12 +288,17 @@ export function resizeRegionsFromPointer(
   }
   const offset = clientX - containerLeft;
   const pctA = (offset / containerWidth) * 100;
-  const [wA, wB] = normalizeRegionPair(pctA, 100 - pctA);
+  const [draggedA] = normalizeRegionWidths(pctA, 100 - pctA);
+  // Keep chat readable in either placement, within the space available to both panes.
+  const minChatPct = Math.min(MAX_REGION_PCT, Math.max(MIN_REGION_PCT, Math.ceil(MIN_CHAT_WIDTH_PX / containerWidth * 100)));
+  const wA = layout.placement.chat === "a"
+    ? Math.max(minChatPct, draggedA)
+    : Math.min(100 - minChatPct, draggedA);
   return {
     sidebar: { ...layout.sidebar },
     regions: [
       { id: "a", width: wA },
-      { id: "b", width: wB },
+      { id: "b", width: 100 - wA },
     ],
     placement: { ...layout.placement },
   };

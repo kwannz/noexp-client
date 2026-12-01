@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -13,7 +14,7 @@ use uuid::Uuid;
 
 use crate::routes::ServerState;
 
-pub const SESSION_COOKIE_NAME: &str = "noexp_session";
+pub(crate) const SESSION_COOKIE_PREFIX: &str = "noexp_session";
 pub const CSRF_HEADER_NAME: &str = "x-noexp-csrf";
 /// Per-process random reporter auth header replacing the legacy static `X-Noexp-Reporter`.
 pub const REPORTER_TOKEN_HEADER: &str = "x-noexp-reporter-token";
@@ -45,6 +46,7 @@ pub enum ExchangeOutcome {
 
 #[derive(Clone, Debug)]
 pub struct AuthManager {
+    pub(crate) cookie_name: String,
     inner: Arc<Mutex<AuthState>>,
     access_code: String,
     reporter_token: String,
@@ -87,6 +89,7 @@ impl AuthManager {
             }
         };
         let manager = Self {
+            cookie_name: SESSION_COOKIE_PREFIX.to_owned(),
             inner: Arc::new(Mutex::new(AuthState {
                 bootstrap_token: Some(bootstrap_token.clone()),
                 access_code: access_code.clone(),
@@ -245,12 +248,31 @@ impl AuthManager {
         }
     }
 
+    fn session_response(&self, session_id: Option<&str>, body: impl IntoResponse) -> Response {
+        let (value, expiry) = match session_id {
+            Some(id) => (id, ""),
+            None => ("", "; Max-Age=0"),
+        };
+        let cookie = format!("{}={value}; HttpOnly; SameSite=Strict; Path=/{expiry}", self.cookie_name);
+        let header = match HeaderValue::from_str(&cookie) {
+            Ok(header) => header,
+            Err(error) => return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "code": "internal", "message": format!("Failed to format session cookie: {error}") })),
+            ).into_response(),
+        };
+        let mut response = body.into_response();
+        response.headers_mut().insert(SET_COOKIE, header);
+        response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+    }
+
     /// Validates both the `HttpOnly` session cookie and the `X-Noexp-Csrf` header.
     pub fn verify_session_and_csrf(
         &self,
         headers: &HeaderMap,
     ) -> Result<(), (StatusCode, Json<Value>)> {
-        let session_id = extract_cookie(headers, SESSION_COOKIE_NAME).ok_or_else(|| {
+        let session_id = extract_cookie(headers, &self.cookie_name).ok_or_else(|| {
             (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({
@@ -380,8 +402,19 @@ pub struct SessionResponse {
 
 pub async fn exchange_handler(
     State(state): State<ServerState>,
-    Json(payload): Json<ExchangeRequest>,
+    payload_res: Result<Json<ExchangeRequest>, JsonRejection>,
 ) -> Response {
+    let Json(payload) = match payload_res {
+        Ok(v) => v,
+        Err(rej) => {
+            return crate::routes::json_error_response(
+                rej.status(),
+                "invalid_input",
+                "user_fixable",
+                format!("Invalid auth exchange payload: {}", rej.body_text()),
+            );
+        }
+    };
     let exchanged = match state.auth.exchange_bootstrap(&payload.token) {
         Ok(Ok(pair)) => pair,
         Ok(Err(ExchangeOutcome::RateLimited)) => {
@@ -414,34 +447,14 @@ pub async fn exchange_handler(
     };
 
     let (session_id, csrf_token) = exchanged;
-    let cookie_str =
-        format!("{SESSION_COOKIE_NAME}={session_id}; HttpOnly; SameSite=Strict; Path=/");
-    let cookie_header = match HeaderValue::from_str(&cookie_str) {
-        Ok(v) => v,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({
-                    "code": "internal",
-                    "message": format!("Failed to format session cookie: {err}")
-                })),
-            )
-                .into_response();
-        }
-    };
-
-    let mut resp = (StatusCode::OK, Json(SessionResponse { csrf_token })).into_response();
-    resp.headers_mut().insert(SET_COOKIE, cookie_header);
-    resp.headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    resp
+    state.auth.session_response(Some(&session_id), Json(SessionResponse { csrf_token }))
 }
 
 pub async fn session_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(session_id) = extract_cookie(&headers, SESSION_COOKIE_NAME) else {
+    let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({
@@ -482,7 +495,7 @@ pub async fn logout_handler(
     if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
-    if let Some(session_id) = extract_cookie(&headers, SESSION_COOKIE_NAME) {
+    if let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) {
         if let Err(msg) = state.auth.revoke_session(&session_id) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -491,14 +504,7 @@ pub async fn logout_handler(
                 .into_response();
         }
     }
-    let mut resp = (StatusCode::OK, Json(json!({ "ok": true }))).into_response();
-    resp.headers_mut().insert(
-        SET_COOKIE,
-        HeaderValue::from_static("noexp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
-    );
-    resp.headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    resp
+    state.auth.session_response(None, Json(json!({ "ok": true })))
 }
 
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {

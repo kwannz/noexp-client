@@ -366,3 +366,20 @@ async fn reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end() 
 
     srv.shutdown().await.expect("shutdown");
 }
+
+#[tokio::test]
+async fn serving_a_native_context_is_rejected_before_binding_the_http_listener() {
+    let root = tempdir().expect("temporary native database");
+    let db_path = root.path().join("workspace.sqlite");
+    let native = AppContext::open_desktop(&db_path, app::SecretBackendMode::File).expect("native context");
+    let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("reserve loopback port");
+    let config = ServerConfig {
+        db_path,
+        dist_dir: root.path().join("dist"),
+        port: occupied.local_addr().unwrap().port(),
+        ..Default::default()
+    };
+    let result = start_server_with_context_and_config(native, config, None).await;
+    assert!(matches!(result, Err(kernel::AppError::InvalidInput(_))),
+        "a native context must be rejected before attempting to bind the occupied port");
+}

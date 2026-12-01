@@ -1,0 +1,120 @@
+import { useMemo, type ReactNode, type RefObject } from "react";
+import type { ArtifactPreview } from "@/core/artifacts";
+import type { AskRequest, BrowserSpaceState, GlobalConfig, PermissionMode, RunUsagePayload, Skill } from "@/core/bindings";
+import { selectConversationRunView, useRunStore } from "@/core/runStore";
+import { useI18n } from "@/core/i18n";
+import { ChatStream } from "@/features/chat/ChatStream";
+import { Composer } from "@/features/chat/Composer";
+import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
+import { UsageMeter } from "@/features/chat/UsageMeter";
+import { selectChatDraft, useChatStore } from "@/features/chat/store";
+import { AskBanner } from "@/app/SplitWorkspace";
+import { useQueueState } from "@/app/useQueueState";
+import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
+
+type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
+  "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleEnhancePrompt" |
+  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval">;
+
+interface ChatWorkspaceProps {
+  welcomeActions?: ReactNode;
+  conversationId: string | null;
+  actions: Actions;
+  config: GlobalConfig | null;
+  presets: Skill[];
+  spaces: BrowserSpaceState[];
+  selectedPresetId?: string | null;
+  gatewayConnected: boolean;
+  gatewayHostLabel: string;
+  dismissPopovers: boolean;
+  usage: RunUsagePayload | null;
+  approvals: AskRequest[];
+  groundingWarningsByMessage: Record<string, string[]>;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  autoFocus?: boolean;
+  workflowPlanSlot?: ReactNode;
+  onForkFromMessage?: (id: string) => void;
+  onReturnToParent?: (text: string) => void;
+  onPreviewArtifact: (artifact: ArtifactPreview) => void;
+  onOpenSettings: () => void;
+  onOpenSkillsDrawer: (conversationId: string | null) => void;
+  onSelectSpace?: (id: string) => void;
+  onChangePermissionMode?: (mode: PermissionMode) => void;
+  showToast: Parameters<typeof useQueueState>[0]["showToast"];
+}
+
+export function ChatWorkspace({
+  welcomeActions,
+  conversationId, actions, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
+  dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
+  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onSelectSpace, onChangePermissionMode, showToast,
+}: ChatWorkspaceProps) {
+  const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
+  const draft = useChatStore((state) => selectChatDraft(state, conversationId));
+  const updateDraft = useChatStore((state) => state.updateDraft);
+  const runs = useRunStore((s) => s.runs);
+  const latest = useRunStore((s) => s.latestRunIdByConversation);
+  const run = useMemo(() => selectConversationRunView(runs, latest, conversationId), [runs, latest, conversationId]);
+  const queue = useQueueState({ activeConvId: conversationId, activeRunId: run.activeRunId, showToast });
+  const activePreset = presets.find((p) => p.id === (tree?.conversation.skillId ?? selectedPresetId)) ?? null;
+  const setText = (text: string) => updateDraft(conversationId, { text });
+  const send = (text?: string, clearDraftOnSuccess = false) => actions.handleSend(text, { conversationId, clearDraftOnSuccess });
+
+  const { t } = useI18n();
+  const stream = <ChatStream conversationId={conversationId} activePath={tree?.activePath ?? []} nodes={tree?.nodes ?? {}}
+      activePreset={activePreset} streamingMessageId={run.streamingMessageId} harnessPhase={run.harnessPhase}
+      hasApiKey={gatewayConnected} gatewayLabel={gatewayHostLabel} scrollSignal={draft.scrollSignal}
+      interruptedRuns={tree?.interruptedRuns} groundingWarningsByMessage={groundingWarningsByMessage}
+      contextEndMessageId={tree?.conversation.contextEndMessageId} workflowPlanSlot={workflowPlanSlot}
+      onContinueInterruptedRun={(text) => void send(text)} onOpenSettings={onOpenSettings}
+      onSwitchBranch={(parent, child) => void actions.handleSwitchBranch(parent, child, conversationId)}
+      onRetryWithModel={(id) => void actions.handleRetryWithModel(id, conversationId)} onForkFromMessage={onForkFromMessage}
+      onReturnToParent={onReturnToParent} onToggleMute={(id, muted) => void actions.handleToggleMute(id, muted, conversationId)}
+      onPreviewArtifact={(artifact) => onPreviewArtifact({ ...artifact, conversationId: conversationId ?? undefined })} onQuickPrompt={(text) => {
+        if (!gatewayConnected) setText(text);
+        void send(text, !gatewayConnected);
+        inputRef?.current?.focus();
+      }} />;
+  return <>
+    {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : stream}
+    <AskBanner approvals={approvals.filter((item) => item.conversationId === conversationId)} docked
+      onResolve={(id, approved, decision) => void actions.handleResolveApproval(id, approved, decision)} />
+    <Composer conversationId={conversationId} value={draft.text} onChange={setText} inputRef={inputRef} autoFocus={autoFocus}
+      dismissPopovers={dismissPopovers} attachments={draft.attachments}
+      onAddAttachments={(files) => updateDraft(conversationId, (current) => ({ attachments: [...current.attachments, ...files] }))}
+      onRemoveAttachment={(id) => updateDraft(conversationId, (current) => ({ attachments: current.attachments.filter((item) => item.id !== id) }))}
+      enableBrowser={draft.enableBrowser} onToggleBrowser={() => updateDraft(conversationId, (current) => ({ enableBrowser: !current.enableBrowser }))}
+      activePreset={activePreset} presets={presets} spaces={spaces.filter((space) => space.conversationId === conversationId)}
+      onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
+      onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
+      onSelectSpace={onSelectSpace} isStreaming={run.isStreaming} isEnhancing={draft.enhancing}
+      harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}
+      onEnhancePrompt={() => void actions.handleEnhancePrompt(conversationId)} onSend={() => void send()}
+      onQueueSend={() => void queue.handleEnqueue(draft.text, draft.attachments).then((ok) => {
+        if (ok) updateDraft(conversationId, (current) => ({
+          text: current.text === draft.text ? "" : current.text,
+          attachments: current.attachments.filter((item) => !draft.attachments.some((sent) => sent.id === item.id)),
+        }));
+      })}
+      onInjectNow={() => void queue.handleInjectDraft(draft.text).then((ok) => {
+        if (ok) updateDraft(conversationId, (current) => ({ text: current.text === draft.text ? "" : current.text }));
+      })}
+      queueSlot={<MessageQueueBar queue={queue.queue} isStreaming={run.isStreaming} onUpdate={queue.handleUpdateQueued}
+        onDelete={queue.handleDeleteQueued} onInjectNow={queue.handleInjectQueuedItem} onResume={queue.handleResumeQueue}
+        onClear={queue.handleClearQueue} />}
+      usageSlot={<UsageMeter usage={usage} />} onCancel={() => void actions.handleCancel(conversationId)}
+      permissionMode={tree?.conversation.permissionMode ?? config?.defaultPermissionMode ?? "collaborate"}
+      onChangePermissionMode={onChangePermissionMode}
+      reasoningEffort={draft.reasoningEffort ?? tree?.conversation.reasoningEffort ?? config?.defaultReasoningEffort ?? "default"}
+      onChangeReasoningEffort={(reasoningEffort) => updateDraft(conversationId, { reasoningEffort })} />
+    {welcomeActions && <div className="workspace-home-shortcuts">
+      {welcomeActions}
+      <div className="workspace-home-secondary">
+        <button type="button" onClick={onOpenSettings}>{gatewayConnected
+          ? t("chat.gatewayBadge", { label: gatewayHostLabel || t("chat.connected") })
+          : t("chat.configureGatewayTitle")}</button>
+        <details><summary>{t("home.examples")}</summary>{stream}</details>
+      </div>
+    </div>}
+  </>;
+}

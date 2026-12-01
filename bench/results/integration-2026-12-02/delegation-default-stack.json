@@ -1,0 +1,270 @@
+[
+  {
+    "name": "H",
+    "rows": [
+      {
+        "detail": "Parent feedback: Accepted by verifier (The sentence must contain the word BLUE. [worker sentence]). (Missing verifiable stored evidence refs; execute tools to produce stored output.)",
+        "id": "H1",
+        "name": "Delegation with acceptance criteria, first result rejected by the verifier",
+        "kind": "scored",
+        "threshold": "exactly one rework, then report the missing stored evidence",
+        "measured": "child requests: worker -> verifier -> worker(rework) -> verifier; rework feedback received: true; status: incomplete; verified: false",
+        "status": "PASS"
+      },
+      {
+        "detail": "Tool messages returned to the model: call_H3_0, call_H3_1 with conclusions [\"RESULT-A\",\"RESULT-B\"] (A was scripted to finish after B).",
+        "id": "H3",
+        "name": "Two independent delegates in one turn",
+        "kind": "scored",
+        "threshold": "children run concurrently; results handed back in call order",
+        "measured": "child requests arrived at +0 / +0 ms and ended at +152 / +701 ms (overlap: true); results in call order: true",
+        "status": "PASS"
+      },
+      {
+        "detail": "Child traces: sub_run_cancelled/cancelled, sub_run_cancelled/cancelled. Running background tasks: 0. Approval requests: 0.",
+        "id": "H2",
+        "name": "Cancel the parent while two children are streaming",
+        "kind": "must",
+        "threshold": "all children terminate",
+        "measured": "2 streaming children, parent cancelled, child sockets closed after 1.2 / 1.3 ms, 0 later requests",
+        "status": "PASS"
+      },
+      {
+        "detail": "Root tool result: Tool 'workspace_write_file' failed: [GRD-040] Read-Before-Edit blocked: existing file 'existing_root.txt' has not been read in this run. Call `workspace_read_file` on 'existing_root.txt' before editing it.. Child tool result: Tool 'workspace_write_file' failed: [GRD-040] Read-Before-Edit blocked: existing file 'existing_child.txt' has not been read in this run. Call `workspace_read_file` on 'existing_child.txt' before edit. Neither run read the file first; workspace in auto mode; approval asked: root true, child turn true.",
+        "id": "H4",
+        "name": "Read-before-edit on an existing file: root run versus delegated child",
+        "kind": "extra",
+        "threshold": "child held to the same rule as the root",
+        "measured": "root: refused, file unchanged; child (software_engineer): refused, file unchanged",
+        "status": "PASS"
+      },
+      {
+        "detail": "Second child request arrived this long after the first — a: +1 ms, b(429): +1003 ms, c: +0 ms, d(429): +1003 ms, e: +0 ms, f: +0 ms, g: +0 ms (each child takes ~400 ms, so +400 or more means one at a time). Same server process throughout; every turn is a fresh conversation.",
+        "id": "P2",
+        "name": "Rate-limit recovery: 429s during two-delegate turns, then more two-delegate turns",
+        "kind": "extra",
+        "threshold": "children run concurrently again once the limit has cleared",
+        "measured": "children overlapped — baseline: true; after one 429: true; after a second 429: true, true, true (three consecutive clean turns)",
+        "status": "PASS"
+      }
+    ],
+    "raw": {
+      "H": {
+        "rework": {
+          "childRequests": [
+            "worker",
+            "verifier",
+            "worker(rework)",
+            "verifier"
+          ],
+          "feedbackReachedWorker": true,
+          "result": {
+            "status": "incomplete",
+            "conclusion": "The sky is BLUE.",
+            "evidence": [],
+            "role": "general",
+            "child_run_id": "1c1fa088-6363-416d-99bf-294bf3ca8dcf",
+            "rework_attempts": 1,
+            "verified": false,
+            "verification_feedback": "Accepted by verifier (The sentence must contain the word BLUE. [worker sentence]). (Missing verifiable stored evidence refs; execute tools to produce stored output.)"
+          },
+          "rootSequence": "background:task_updated phase:compiling_prompt background:task_updated phase:streaming delta run:usage background:task_updated phase:executing_tool background:task_updated phase:streaming delta run:usage background:task_updated phase:completed background:task_updated done"
+        },
+        "parallel": {
+          "arrivalsMs": [
+            0,
+            0
+          ],
+          "endsMs": [
+            152,
+            701
+          ],
+          "overlap": true,
+          "conclusionsInCallOrder": [
+            "RESULT-A",
+            "RESULT-B"
+          ],
+          "toolMessageOrder": [
+            "call_H3_0",
+            "call_H3_1"
+          ]
+        },
+        "cancel": {
+          "approvals": [],
+          "childrenStreaming": 2,
+          "cancelResult": true,
+          "rootTerminalMs": 1.9264579999999114,
+          "rootTerminal": "terminal phases=[cancelled] done=0 terminalErrors=0",
+          "childSocketsClosedMs": [
+            1.2,
+            1.3
+          ],
+          "lateRequests": 0,
+          "runningTasksAfter": [],
+          "childTraceLastEvents": [
+            "sub_run_cancelled/cancelled",
+            "sub_run_cancelled/cancelled"
+          ]
+        },
+        "grounding": {
+          "root": {
+            "asked": true,
+            "toolResult": "Tool 'workspace_write_file' failed: [GRD-040] Read-Before-Edit blocked: existing file 'existing_root.txt' has not been read in this run. Call `workspace_read_file` on 'existing_root.txt' before editing it.",
+            "file": "ORIGINAL ROOT\n"
+          },
+          "child": {
+            "role": "software_engineer",
+            "childTools": [
+              "fetch_ref",
+              "workspace_read_file",
+              "workspace_glob",
+              "workspace_grep",
+              "workspace_edit_file",
+              "workspace_write_file",
+              "workspace_terminal_exec"
+            ],
+            "attempted": true,
+            "childToolResult": "Tool 'workspace_write_file' failed: [GRD-040] Read-Before-Edit blocked: existing file 'existing_child.txt' has not been read in this run. Call `workspace_read_file` on 'existing_child.txt' before edit",
+            "asked": true,
+            "file": "ORIGINAL CHILD\n"
+          }
+        },
+        "rateLimit": [
+          {
+            "label": "a",
+            "requests": [
+              200,
+              200
+            ],
+            "overlap": true,
+            "arrivalsMs": [
+              0,
+              1
+            ]
+          },
+          {
+            "label": "b",
+            "requests": [
+              429,
+              200,
+              200
+            ],
+            "overlap": false,
+            "arrivalsMs": [
+              0,
+              1003
+            ]
+          },
+          {
+            "label": "c",
+            "requests": [
+              200,
+              200
+            ],
+            "overlap": true,
+            "arrivalsMs": [
+              0,
+              0
+            ]
+          },
+          {
+            "label": "d",
+            "requests": [
+              429,
+              200,
+              200
+            ],
+            "overlap": false,
+            "arrivalsMs": [
+              0,
+              1003
+            ]
+          },
+          {
+            "label": "e",
+            "requests": [
+              200,
+              200
+            ],
+            "overlap": true,
+            "arrivalsMs": [
+              0,
+              0
+            ]
+          },
+          {
+            "label": "f",
+            "requests": [
+              200,
+              200
+            ],
+            "overlap": true,
+            "arrivalsMs": [
+              0,
+              0
+            ]
+          },
+          {
+            "label": "g",
+            "requests": [
+              200,
+              200
+            ],
+            "overlap": true,
+            "arrivalsMs": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "R14c",
+    "rows": [
+      {
+        "detail": "{\"templatesV2Ok\":true,\"matrixDeclOk\":true,\"strictVerifierOk\":true,\"rawRecordedInTrace\":true,\"parentToolPayload\":{\"status\":\"incomplete\",\"conclusion\":\"notes.txt contains ORIGINAL_R14C_CONTENT.\",\"evidence\":[\"ref_sub_e849bd8b\"],\"role\":\"researcher\",\"child_run_id\":\"22ade93b-0309-4498-af8e-41e45a326ed8\",\"rework_attempts\":1,\"verified\":false,\"verification_feedback\":\"Verifier output was not valid v2 JSON (expected value at line 1 column 1); raw output recorded in run_trace.\"},\"blockedChecks\":[{\"role\":\"researcher\",\"editAndWriteBlocked\":true},{\"role\":\"verifier\",\"editAndWriteBlocked\":true}],\"fileUnchanged\":true}",
+        "id": "R14c",
+        "name": "M8 role templates v2 JSON, strict Verifier JSON (no PASS fallback + raw run_trace), and read-only role matrix",
+        "kind": "must",
+        "threshold": "plain PASS fails & logs raw trace; verifier/researcher blocked from edit/write",
+        "measured": "templatesV2=true matrixDecl=true strictVerifier=true roBlocked=true",
+        "status": "PASS"
+      }
+    ],
+    "raw": {
+      "R14c": {
+        "details": {
+          "templatesV2Ok": true,
+          "matrixDeclOk": true,
+          "strictVerifierOk": true,
+          "rawRecordedInTrace": true,
+          "parentToolPayload": {
+            "status": "incomplete",
+            "conclusion": "notes.txt contains ORIGINAL_R14C_CONTENT.",
+            "evidence": [
+              "ref_sub_e849bd8b"
+            ],
+            "role": "researcher",
+            "child_run_id": "22ade93b-0309-4498-af8e-41e45a326ed8",
+            "rework_attempts": 1,
+            "verified": false,
+            "verification_feedback": "Verifier output was not valid v2 JSON (expected value at line 1 column 1); raw output recorded in run_trace."
+          },
+          "blockedChecks": [
+            {
+              "role": "researcher",
+              "editAndWriteBlocked": true
+            },
+            {
+              "role": "verifier",
+              "editAndWriteBlocked": true
+            }
+          ],
+          "fileUnchanged": true
+        }
+      }
+    }
+  }
+]

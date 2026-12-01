@@ -1,20 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ConversationTreeView,
+  ConversationWorkspaceCreatedPayload,
   GlobalConfig,
   PermissionMode,
   WorkflowState,
 } from "@/core/bindings";
-import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
-import { extractPreviewableArtifacts } from "@/core/markdown";
+import { extractErrorMessage } from "@/core/errors";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
-import { useWorkspaceStore } from "@/features/workspace/store";
+import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useChatStore } from "@/features/chat/store";
+import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
+import { shouldAutoCollapsePeerPane, type SplitPaneTab } from "@/core/layoutModel";
 
-export type SplitPaneTab = "browser" | "preview" | "terminal" | "review";
 
 export const GROUNDING_WARNINGS_STORAGE_KEY = "noexp-grounding-warnings-v1";
 const MAX_PERSISTED_GROUNDING_MESSAGES = 200;
@@ -102,7 +104,7 @@ export interface UseCodeWorkspaceActionsParams {
   closeAllOverlays: () => void;
   handleAllocateSpace: () => Promise<void>;
   onRefreshConversation: (conversationId: string) => Promise<void>;
-  showToast: (text: string) => void;
+  showToast: (text: string, kind?: "info" | "error", meta?: { err?: unknown }) => void;
 }
 
 /**
@@ -128,7 +130,34 @@ export function useCodeWorkspaceActions({
   showToast,
 }: UseCodeWorkspaceActionsParams) {
   const { t } = useI18n();
-  const workspaceStatus = useWorkspaceStore((s) => s.status);
+  const currentWorkspace = useRef({ activeConvId, onRefreshConversation, showToast });
+  currentWorkspace.current = { activeConvId, onRefreshConversation, showToast };
+  const handleWorkspaceCreated = useCallback((event: ConversationWorkspaceCreatedPayload) => {
+    const store = useWorkspaceStore.getState();
+    const trees = useChatStore.getState().trees;
+    const owner = trees[event.conversationId]?.conversation.workspaceOwnerId ?? event.conversationId;
+    const recipients = new Set([event.conversationId]);
+    for (const { conversation } of Object.values(trees)) {
+      if ((conversation.workspaceOwnerId ?? conversation.id) === owner) recipients.add(conversation.id);
+    }
+    for (const id of recipients) {
+      if (!store.recordCreation(id, event.workspaceRoot)) continue;
+      void store.refreshStatus(id);
+      void refreshOpenChatTree(id).catch((err) => {
+        currentWorkspace.current.showToast(extractErrorMessage(err), "error", { err });
+      });
+    }
+  }, []);
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void ipc.listen("conversation:workspace_created", (event) => {
+      if (!disposed) handleWorkspaceCreated(event);
+    }).then((stop) => { if (disposed) stop(); else unlisten = stop; },
+      (reason: unknown) => { if (!disposed) currentWorkspace.current.showToast(extractErrorMessage(reason)); });
+    return () => { disposed = true; unlisten?.(); };
+  }, [handleWorkspaceCreated]);
+  const { status: workspaceStatus } = useWorkspaceSnapshot(activeConvId);
   const refreshWorkspaceStatus = useWorkspaceStore((s) => s.refreshStatus);
   const workflowByConversation = useWorkflowStore(
     (s) => s.workflowByConversation,
@@ -210,11 +239,12 @@ export function useCodeWorkspaceActions({
     config?.defaultPermissionMode ??
     "collaborate";
 
+  const workspaceConversation = treeView?.conversation.id === activeConvId ? treeView.conversation : null;
   const activeWorkspaceCwd =
     workspaceStatus?.worktreePath ||
     workspaceStatus?.rootPath ||
-    treeView?.conversation.worktreePath ||
-    treeView?.conversation.workspaceRoot ||
+    workspaceConversation?.worktreePath ||
+    workspaceConversation?.workspaceRoot ||
     null;
 
   const activeWorkspaceBranch = workspaceStatus?.branch ?? null;
@@ -229,16 +259,6 @@ export function useCodeWorkspaceActions({
       return config.gatewayBaseUrl;
     }
   }, [config?.gatewayBaseUrl]);
-
-  const conversationArtifacts = useMemo(() => {
-    const out: ArtifactPreview[] = [];
-    for (const node of treeView?.activePath ?? []) {
-      if (node.role === "assistant") {
-        out.push(...extractPreviewableArtifacts(node.content, node.id));
-      }
-    }
-    return out;
-  }, [treeView?.activePath]);
 
   const handleChangePermissionMode = useCallback(
     async (nextMode: PermissionMode) => {
@@ -264,9 +284,13 @@ export function useCodeWorkspaceActions({
       const openSplit = (tabToOpen: SplitPaneTab) => {
         setSplitTab(tabToOpen);
         setSplitOpen(true);
-        if (isCompactViewport) {
+        const narrowThreePane =
+          isCompactViewport ||
+          (typeof window !== "undefined" &&
+            shouldAutoCollapsePeerPane(window.innerWidth));
+        if (narrowThreePane) {
           setSidebarOpen(false);
-          closeAllOverlays();
+          if (isCompactViewport) closeAllOverlays();
         }
         if (tabToOpen === "browser" && spacesCount === 0) {
           void handleAllocateSpace();
@@ -326,6 +350,7 @@ export function useCodeWorkspaceActions({
   }, [activeConvId, activePermissionMode, anyDrawerOpen, handleChangePermissionMode]);
 
   return {
+    handleWorkspaceCreated,
     activePermissionMode,
     activeWorkspaceCwd,
     activeWorkspaceBranch,
@@ -334,7 +359,6 @@ export function useCodeWorkspaceActions({
     groundingWarningsByMessage,
     gatewayConnected,
     gatewayHostLabel,
-    conversationArtifacts,
     handleChangePermissionMode,
     handleToggleSplit,
     handleGroundingWarnings,

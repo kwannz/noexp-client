@@ -204,9 +204,10 @@ impl Store for SqliteStore {
     fn fork_conversation(
         &self,
         conversation_id: &str,
-        from_message_id: &str,
+        from_message_id: Option<&str>,
+        live_messages: &dyn Fn() -> Vec<kernel::StreamingMessageSnapshot>,
     ) -> AppResult<Conversation> {
-        TreeEngine::new(self.clone()).fork_conversation(conversation_id, from_message_id)
+        TreeEngine::new(self.clone()).fork_conversation(conversation_id, from_message_id, live_messages)
     }
 
     fn set_message_muted_and_budget(
@@ -425,6 +426,16 @@ impl Store for SqliteStore {
         capability: kernel::CapabilityKind,
     ) -> AppResult<bool> {
         SqliteStore::revoke_conversation_capability(self, conversation_id, capability)
+    }
+
+    fn rebind_after_browser_space_release(&self, conversation_id: &str, released: &str, replacement: Option<&str>) -> AppResult<()> {
+        use crate::DbResultExt;
+        self.lock_conn()?.execute(
+            "UPDATE conversations SET browser_space_id = ?1, browser_control_state = 'idle', updated_at = ?2
+             WHERE id = ?3 AND browser_space_id = ?4",
+            rusqlite::params![replacement, chrono::Utc::now().to_rfc3339(), conversation_id, released],
+        ).db()?;
+        Ok(())
     }
 
     fn update_conversation_browser_state(
@@ -646,6 +657,29 @@ impl Store for SqliteStore {
     ) -> AppResult<kernel::Conversation> {
         SqliteStore::update_conversation_reasoning_effort(self, conversation_id, effort)
     }
+    fn pending_workspace_root(&self, id: &str) -> AppResult<Option<String>> {
+        self.pending_workspace_destination(id)
+    }
+
+    fn provision_workspace(
+        &self,
+        conversation_id: &str,
+        proposed: &str,
+        create: &dyn Fn(&str, kernel::WorkspaceProvisionStep) -> AppResult<()>,
+    ) -> AppResult<Option<String>> {
+        self.provision_workspace_root(conversation_id, proposed, create)
+    }
+
+    fn discard_workspace_receipts(
+        &self, report_path: Option<&str>, apply: &dyn Fn(&str, kernel::WorkspaceProvisionStep) -> AppResult<()>,
+    ) -> AppResult<()> {
+        self.discard_abandoned_workspace_receipts(report_path, apply)
+    }
+
+    fn recent_workspace_roots(&self, limit: u32) -> AppResult<Vec<String>> {
+        SqliteStore::recent_workspace_roots(self, limit)
+    }
+
     fn list_git_checkpoints(&self, conversation_id: &str) -> AppResult<Vec<kernel::GitCheckpoint>> {
         SqliteStore::list_git_checkpoints(self, conversation_id)
     }
@@ -715,12 +749,16 @@ impl Store for SqliteStore {
     fn delete_queued_message(&self, message_id: &str) -> AppResult<Option<String>> {
         SqliteStore::delete_queued_message(self, message_id)
     }
-    fn dequeue_next_queued_message(
+    fn claim_queued_message(
         &self,
         conversation_id: &str,
         dispatched_run_id: &str,
+        message_id: Option<&str>,
     ) -> AppResult<Option<kernel::QueuedMessage>> {
-        SqliteStore::dequeue_next_queued_message(self, conversation_id, dispatched_run_id)
+        SqliteStore::claim_queued_message(self, conversation_id, dispatched_run_id, message_id)
+    }
+    fn confirm_run_inputs(&self, run_id: &str, assistant_message_id: &str, queued_ids: &[String]) -> AppResult<bool> {
+        SqliteStore::confirm_run_inputs(self, run_id, assistant_message_id, queued_ids)
     }
     fn set_message_queue_paused(
         &self,

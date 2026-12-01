@@ -3,40 +3,47 @@ pub mod bridge_monitor;
 pub mod bridge_queue;
 pub mod bridge_schedules;
 pub mod bridge_tasks;
-pub mod bridge_workspace;
+pub mod bridge_computer;
+pub mod bridge_files;
+mod bridge_workspace;
 pub mod preview;
+mod desktop_update;
 
 use tauri::Manager;
 
 use app::{
-    init_logging, AppContext, InstanceLock, SecretBackendMode, DEFAULT_DB_FILE_NAME,
+    init_logging, DesktopProfile, SecretBackendMode,
     DEFAULT_SCHEDULER_POLL_SECS,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let override_dir = std::env::var_os("NOEXP_DATA_DIR");
+    let mut shell = tauri::generate_context!();
+    if override_dir.is_some() {
+        for window in &mut shell.config_mut().app.windows { window.incognito = true; }
+    }
+    let mut builder = tauri::Builder::default();
+    if let Some(key) = desktop_update::public_key() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
+    }
+    let builder = builder
         .register_uri_scheme_protocol(preview::PREVIEW_SCHEME, |_ctx, _req| {
             preview::build_preview_sandbox_response()
         })
-        .setup(|app_handle| {
-            let data_dir = app_handle.path().app_data_dir()?;
-            if let Err(err) = init_logging(&data_dir) {
+        .setup(move |app_handle| {
+            let profile = DesktopProfile::resolve(override_dir, || {
+                app_handle.path().app_data_dir().map_err(|err|
+                    kernel::AppError::Storage(format!("Cannot resolve desktop data directory: {err}")))
+            })?;
+            if let Err(err) = init_logging(profile.root()) {
                 tracing::warn!(
                     code = %err.code(),
                     detail = %err.detail(),
                     "Failed to initialize file logging in desktop shell"
                 );
             }
-            let instance_lock = InstanceLock::acquire_in_dir(&data_dir)
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
-            let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(&data_dir)
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
-            let db_path = data_dir.join(DEFAULT_DB_FILE_NAME);
-            let secret_mode = SecretBackendMode::from_entrypoint_env()
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
-            let ctx = AppContext::open_with_secret_mode(db_path, secret_mode)
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            let (instance_lock, ctx) = profile.open(SecretBackendMode::from_entrypoint_env)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
                 // Forward `BackgroundTaskUpdated` plus scheduler-emitted `AskRequired`,
                 // `AskResolved`, `Done`, and `Error` events into the Tauri webview.
@@ -45,12 +52,17 @@ pub fn run() {
                 ));
                 ctx.start_scheduler(std::time::Duration::from_secs(DEFAULT_SCHEDULER_POLL_SECS))
             });
+            app_handle.manage(desktop_update::Updates::new(&ctx.data_dir));
             app_handle.manage(instance_lock);
             app_handle.manage(scheduler);
             app_handle.manage(ctx);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_update::desktop_update_info,
+            desktop_update::desktop_set_update_source,
+            desktop_update::desktop_check_update,
+            desktop_update::desktop_install_update,
             bridge::get_config,
             bridge::save_config,
             bridge::list_models,
@@ -151,7 +163,16 @@ pub fn run() {
             bridge_tasks::list_work_tasks,
             bridge_tasks::save_work_task,
             bridge_tasks::delete_work_task,
+            bridge_files::browse_local_directories,
+            bridge_files::pick_native_folder,
+            bridge_files::list_workspace_entries,
+            bridge_files::read_workspace_file,
+            bridge_files::write_workspace_file,
+            bridge_files::mutate_workspace_entry,
+            bridge_files::init_workspace_git,
             bridge_workspace::bind_workspace,
+            bridge_workspace::create_workspace,
+            bridge_workspace::reveal_workspace,
             bridge_workspace::get_workspace_status,
             bridge_workspace::create_git_worktree,
             bridge_workspace::get_git_diff,
@@ -184,9 +205,14 @@ pub fn run() {
             bridge_queue::delete_queued_message,
             bridge_queue::resume_message_queue,
             bridge_queue::inject_run_message,
+            bridge_computer::get_computer_status,
+            bridge_computer::list_computer_windows,
+            bridge_computer::snapshot_computer,
+            bridge_computer::execute_computer_action,
+            bridge_computer::capture_computer_screenshot,
         ]);
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
+    if let Err(err) = builder.run(shell) {
         tracing::error!(code = "IPC-001", error = %err, "noexp Desktop failed to start");
     }
 }

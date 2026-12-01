@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -25,6 +25,7 @@ import type {
 } from "@/core/bindings";
 import { useI18n, type TranslationKey, type TranslationParams } from "@/core/i18n";
 import { ipc } from "@/core/transport";
+import { extractErrorMessage } from "@/core/errors";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import {
@@ -35,7 +36,6 @@ import {
 } from "@/ui/primitives";
 import {
   cancelActiveBrowserSpace,
-  extractErrorMessage,
   formatProfileOptionLabel,
   isEgoUnavailableError,
   pickDefaultProfileId,
@@ -74,7 +74,7 @@ interface BrowserPaneProps {
     spaceId: string,
     actions: BrowserAction[],
     taskDoneCleanup: boolean,
-  ) => Promise<BrowserExecResult | null>;
+  ) => Promise<BrowserExecResult>;
   onPickElement?: (spaceId: string) => Promise<void>;
   lastExecResult: BrowserExecResult | null;
 }
@@ -150,6 +150,12 @@ export function BrowserPane({
   const [egoUnavailable, setEgoUnavailable] = useState(false);
   const [egoErrorDetail, setEgoErrorDetail] = useState<string | null>(null);
   const [sitePermissions, setSitePermissions] = useState<SitePermission[]>([]);
+  const paneRootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = paneRootRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (el) el.inert = !visible;
+  }, [visible]);
 
   useEffect(() => {
     setUrlInput(normalizeBrowserUrlInput(activeSpace?.url));
@@ -175,8 +181,10 @@ export function BrowserPane({
         setEgoUnavailable(true);
         setEgoErrorDetail(detail);
       } else {
+        setEgoUnavailable(false);
+        setEgoErrorDetail(null);
+        setActionError(detail);
         console.warn("[noexp/browser] failed to load ego lite profiles:", err);
-        setEgoErrorDetail(detail);
       }
     } finally {
       setCheckingEgo(false);
@@ -288,7 +296,9 @@ export function BrowserPane({
 
   return (
     <div
+      ref={paneRootRef}
       aria-hidden={!visible}
+      {...(!visible ? { inert: "" } : {})}
       className={cn(
         "absolute inset-0 flex flex-col transition-opacity duration-[150ms]",
         visible

@@ -8,6 +8,7 @@
 pub mod checkpoint;
 pub mod commit;
 pub mod diff;
+mod folder_picker;
 pub mod host;
 pub mod worktree_ops;
 
@@ -151,10 +152,31 @@ pub(crate) async fn run_git_with_env(
     args: &[&str],
     extra_env: &[(&str, &OsStr)],
 ) -> AppResult<(i32, String, String)> {
+    run_git_at(cwd, None, args, extra_env).await
+}
+
+async fn run_git_at(
+    cwd: &Path,
+    directory: Option<std::fs::File>,
+    args: &[&str],
+    extra_env: &[(&str, &OsStr)],
+) -> AppResult<(i32, String, String)> {
     let git_bin = resolve_git_binary();
     let mut cmd = Command::new(&git_bin);
+    #[cfg(unix)]
+    if let Some(directory) = directory {
+        // fchdir is async-signal-safe. The File remains owned by this closure until spawn.
+        unsafe { cmd.pre_exec(move || rustix::process::fchdir(&directory).map_err(std::io::Error::from)); }
+    } else {
+        cmd.current_dir(cwd);
+    }
+    #[cfg(not(unix))]
+    {
+        // cap-std keeps the Windows directory handle open without FILE_SHARE_DELETE.
+        let _keep_directory_open = &directory;
+        cmd.current_dir(cwd);
+    }
     cmd.args(args)
-        .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .stdin(Stdio::null())

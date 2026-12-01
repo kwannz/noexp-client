@@ -22,6 +22,13 @@ mod v015_conversation_browser_space;
 mod v016_prompt_fanout;
 mod v017_message_queue;
 mod v018_modes_and_skill_approvals;
+mod v019_recent_workspaces;
+mod v020_terra_gateway;
+mod v021_memory_keyword_search;
+mod v022_workspace_creation_pending;
+mod v023_related_chats;
+mod v024_workspace_creation_token;
+mod v025_abandoned_workspace_receipts;
 
 pub struct Migration {
     pub version: u32,
@@ -120,9 +127,28 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "modes_and_skill_approvals",
         apply: v018_modes_and_skill_approvals::apply,
     },
+    Migration {
+        version: 19,
+        name: "recent_workspaces",
+        apply: v019_recent_workspaces::apply,
+    },
+    Migration {
+        version: 20,
+        name: "terra_gateway",
+        apply: v020_terra_gateway::apply,
+    },
+    Migration {
+        version: 21,
+        name: "memory_keyword_search",
+        apply: v021_memory_keyword_search::apply,
+    },
+    Migration { version: 22, name: "workspace_creation_pending", apply: v022_workspace_creation_pending::apply },
+    Migration { version: 23, name: "related_chats", apply: v023_related_chats::apply },
+    Migration { version: 24, name: "workspace_creation_token", apply: v024_workspace_creation_token::apply },
+    Migration { version: 25, name: "abandoned_workspace_receipts", apply: v025_abandoned_workspace_receipts::apply },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 18;
+pub const LATEST_SCHEMA_VERSION: u32 = 25;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -317,7 +343,7 @@ mod tests {
                 embedding_dim: 1536,
                 chunk_size: 800,
                 chunk_overlap: 120,
-                keyword_only: false,
+                keyword_only: true,
                 updated_at: String::new(),
             })
             .expect("save palace");
@@ -564,6 +590,8 @@ mod tests {
         assert_eq!(saved_cfg.command_deny_prefixes, vec!["git push --force:*".to_string()]);
         assert!(saved_cfg.strict_grounding);
 
+        reopened.update_conversation_workspace(&conv.id, Some("/tmp/demo-repo"), None, None)
+            .expect("bind workspace root");
         let bound = reopened
             .update_conversation_workspace(
                 &conv.id,
@@ -676,13 +704,13 @@ mod tests {
 
         // v014: verify auxiliary/commit model routing, commit_style, and reasoning_effort CRUD.
         let mut cfg14 = reopened.get_config().expect("get v014 config");
-        cfg14.auxiliary_model = Some("gpt-4.1-mini".to_string());
-        cfg14.commit_model = Some("claude-3-5-haiku".to_string());
+        cfg14.auxiliary_model = Some(kernel::DEFAULT_MODEL_ID.into());
+        cfg14.commit_model = Some(kernel::DEFAULT_MODEL_ID.into());
         cfg14.default_reasoning_effort = kernel::ReasoningEffort::High;
         cfg14.commit_style = "conventional_commits".to_string();
         let saved14 = reopened.save_config(&cfg14).expect("save v014 config");
-        assert_eq!(saved14.auxiliary_model.as_deref(), Some("gpt-4.1-mini"));
-        assert_eq!(saved14.commit_model.as_deref(), Some("claude-3-5-haiku"));
+        assert_eq!(saved14.auxiliary_model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
+        assert_eq!(saved14.commit_model.as_deref(), Some(kernel::DEFAULT_MODEL_ID));
         assert_eq!(
             saved14.default_reasoning_effort,
             kernel::ReasoningEffort::High

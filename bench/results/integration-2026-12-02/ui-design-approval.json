@@ -1,0 +1,27 @@
+{
+  "decision": "User approved the concrete UI design after the implementation hold",
+  "date": "2026-12-02",
+  "source": "Explicit user approval relayed by the authorized UI thread",
+  "files": [
+    {
+      "path": "/Users/leon/Documents/Codex/2026-12-02/noexp-creao-local/design-review/prototype.html",
+      "sha256": "a318d83a1cda48c91d5ebbd1d1f46373a21965abd66426c0ed38065bd0337e3a"
+    },
+    {
+      "path": "/Users/leon/Documents/Codex/2026-12-02/noexp-creao-local/design-review/review.html",
+      "sha256": "0adec790be502323d3784f84134d887bc09f796d48187f14b9c5ce6f4c1fe6d7"
+    }
+  ],
+  "scope": [
+    "local CREAO-style home",
+    "left projects, central main chat, one right tool region",
+    "tools above a fixed related chat",
+    "narrow main/tools/side views with independent drafts",
+    "existing explicit return and shared saved update-source design"
+  ],
+  "excludes": [
+    "cloud features",
+    "other gateways or models",
+    "acceptance completion"
+  ]
+}

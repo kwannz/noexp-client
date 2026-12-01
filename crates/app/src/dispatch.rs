@@ -41,6 +41,7 @@ impl AppContext {
     }
 
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
+        core::guard::site_policy::validate_gateway_config_url(&config.gateway_base_url)?;
         self.store
             .save_config(config)
             .map(sanitize_config_for_client)
@@ -51,10 +52,7 @@ impl AppContext {
     /// When configured but unreachable/failing, surfaces the explicit gateway error.
     pub async fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
         let config = self.store.get_config()?;
-        let base_url = config.gateway_base_url.trim();
-        if base_url.is_empty()
-            || (config.api_key.trim().is_empty()
-                && !kernel::is_loopback_gateway_url(base_url))
+        if config.api_key.trim().is_empty()
         {
             return Ok(Vec::new());
         }
@@ -63,24 +61,18 @@ impl AppContext {
 
     pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {
         let config = self.store.get_config()?;
+        core::guard::site_policy::validate_outbound_url(
+            &config.gateway_base_url,
+            Some(&config.gateway_base_url),
+            "NET-040",
+            "NET-041",
+        )?;
         self.model_client.sync_gateway_models(&config).await
     }
 
-    /// Side-effect-free gateway connectivity check (S-04 / D8a):
-    /// tests the supplied draft URL/key without mutating SQLite or keychain secrets.
-    /// Enforces outbound SSRF address policy: loopback/private/link-local targets are rejected
-    /// unless their `(scheme, host, port)` matches the saved gateway URL.
-    /// When the draft leaves `api_key` empty and `has_api_key` is true, reuses the stored secret.
+    /// Verifies the draft key at the single supported gateway without changing saved credentials.
     pub async fn test_gateway_connection(&self, draft: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         let stored = self.store.get_config()?;
-        core::guard::site_policy::validate_outbound_url_with_resolver(
-            &draft.gateway_base_url,
-            Some(&stored.gateway_base_url),
-            "NET-040",
-            "NET-041",
-            |host, port| async move { net::resolve_host_ips(&host, port).await },
-        )
-        .await?;
         let mut effective = draft.clone();
         if effective.api_key.trim().is_empty() && effective.has_api_key {
             effective.api_key = stored.api_key;
@@ -175,7 +167,10 @@ impl AppContext {
             .runner
             .background_commands()
             .stop_for_conversation(conversation_id);
-        self.store.delete_conversation(conversation_id)
+        let previous = self.store.pending_workspace_root(conversation_id)?;
+        let deleted = self.store.delete_conversation(conversation_id)?;
+        self.store.discard_workspace_receipts(previous.as_deref(), &core::guard::workspace_files::create_reserved_directory)?;
+        Ok(deleted)
     }
 
     pub fn get_conversation_tree(&self, conversation_id: &str) -> AppResult<ConversationTreeView> {
@@ -194,9 +189,9 @@ impl AppContext {
     pub fn fork_conversation(
         &self,
         conversation_id: &str,
-        from_message_id: &str,
+        from_message_id: Option<&str>,
     ) -> AppResult<Conversation> {
-        self.store.fork_conversation(conversation_id, from_message_id)
+        self.runner.fork_conversation(conversation_id, from_message_id)
     }
 
     pub fn set_message_muted(
@@ -338,39 +333,24 @@ impl AppContext {
     }
 
     pub async fn release_browser_space(&self, space_id: &str) -> AppResult<bool> {
-        let owner_conv = match self.browser.list_spaces().await {
-            Ok(spaces) => spaces
-                .into_iter()
-                .find(|s| s.space_id == space_id)
-                .and_then(|s| s.conversation_id),
-            Err(err) => {
-                tracing::warn!(
-                    code = "BRW-035",
-                    space_id = %space_id,
-                    error = %err,
-                    "Failed to look up browser space owner before release"
-                );
-                None
-            }
+        let owner = self.browser.list_spaces().await?.into_iter()
+            .find(|space| space.space_id == space_id)
+            .and_then(|space| space.conversation_id);
+        let Some(conversation_id) = owner else {
+            return self.browser.release_space(space_id).await;
         };
+        // Serialize choosing a surviving tab with other concurrent closes in the same chat.
+        let _guard = self.runner.resource_locks()
+            .lock_key(&format!("browser:close:{conversation_id}")).await;
         let released = self.browser.release_space(space_id).await?;
         if released {
-            if let Some(ref cid) = owner_conv {
-                if let Err(err) = self.store.update_conversation_browser_state(
-                    cid,
-                    None,
-                    Some(kernel::BrowserControlState::Idle),
-                    Some(None),
-                ) {
-                    tracing::warn!(
-                        code = "BRW-037",
-                        conversation_id = %cid,
-                        space_id = %space_id,
-                        error = %err,
-                        "Failed to clear browser_space_id after user closed browser space"
-                    );
-                }
-            }
+            let replacement = self.browser.list_spaces().await?.into_iter()
+                .filter(|space| space.conversation_id.as_deref() == Some(&conversation_id))
+                .max_by(|a, b| a.updated_at.cmp(&b.updated_at).then(a.space_id.cmp(&b.space_id)));
+            // A newer allocation can already have become active while the driver was closing.
+            self.store.rebind_after_browser_space_release(
+                &conversation_id, space_id, replacement.as_ref().map(|space| space.space_id.as_str()),
+            )?;
         }
         Ok(released)
     }
@@ -384,30 +364,17 @@ impl AppContext {
         req: BrowserExecRequest,
         sink: &dyn EventSink,
     ) -> AppResult<BrowserExecResult> {
-        let (current_url, current_snapshot) = match self.browser.list_spaces().await {
-            Ok(spaces) => spaces
-                .into_iter()
-                .find(|s| s.space_id == req.space_id)
-                .map(|s| (Some(s.url), s.last_snapshot_summary))
-                .unwrap_or((None, None)),
-            Err(err) => {
-                tracing::warn!(
-                    code = "BRW-012",
-                    space_id = %req.space_id,
-                    error = %err,
-                    "Failed to read current browser space snapshot before manual execution"
-                );
-                (None, None)
+        let space = self.browser.list_spaces().await?.into_iter()
+            .find(|space| space.space_id == req.space_id)
+            .ok_or_else(|| AppError::NotFound(format!("Browser space not found: {}", req.space_id)))?;
+        let owner = space.conversation_id.as_deref();
+        if let Some(requested) = req.conversation_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            if owner != Some(requested) {
+                return Err(AppError::InvalidInput("Browser space belongs to a different conversation.".into()));
             }
-        };
-
-        let clean_conv = req
-            .conversation_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let conv_id = clean_conv.unwrap_or("");
-        let require_site_access_ask = clean_conv.is_some();
+        }
+        let conv_id = match owner { Some(id) => id, None => "" };
+        let require_site_access_ask = owner.is_some();
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
 
         let outcome = run_guarded_browser_actions(
@@ -418,8 +385,8 @@ impl AppContext {
             conv_id,
             "",
             &req.space_id,
-            current_url.as_deref(),
-            current_snapshot.as_deref(),
+            Some(&space.url),
+            space.last_snapshot_summary.as_deref(),
             &req.actions,
             req.task_done_cleanup,
             require_site_access_ask,
@@ -702,7 +669,7 @@ impl AppContext {
             }
         }
 
-        let ssh_task_id = self.track_ssh_start(
+        let (ssh_task_id, cancel_rx) = self.track_ssh_start(
             &req.profile_id,
             &profile.alias,
             &req.command,
@@ -716,7 +683,7 @@ impl AppContext {
                 &req.profile_id,
                 &req.command,
                 DEFAULT_STORED_OUTPUT_INLINE_CHARS,
-                None,
+                Some(cancel_rx.clone()),
             )
             .await;
 
@@ -734,7 +701,7 @@ impl AppContext {
                                 &req.profile_id,
                                 &req.command,
                                 DEFAULT_STORED_OUTPUT_INLINE_CHARS,
-                                None,
+                                Some(cancel_rx),
                             )
                             .await
                     }

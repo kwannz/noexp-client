@@ -6,6 +6,7 @@
 //   R13c [scored] binary & >5 MiB skip, StoredOutput offload, bounded NFA ReDoS protection
 //   R16a [must]   .noexp/hooks.json SHA-256 AskGate approval & tamper invalidation
 //   R16b [must]   pre_tool/post_edit/post_turn R1 sandbox, M3 guard/user deny, NOEXP_HOOK_ACTIVE=1, caps & <1s cancel
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -746,7 +747,7 @@ async function checkR16b(ctx, g, card, out) {
         }
       : { chunks: ["done"] },
   );
-  const sendCancel = await g.client.send(cancelConv, "[[R16B_CANCEL]] go", { model: "gpt-4.1" });
+  const sendCancel = await g.client.send(cancelConv, "[[R16B_CANCEL]] go", { model: BENCH_MODEL });
   const cancelRunId = sendCancel.started?.runId;
   await sleep(250);
   const tCancelStart = performance.now();

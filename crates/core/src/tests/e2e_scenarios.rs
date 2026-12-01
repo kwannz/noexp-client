@@ -1,774 +1,295 @@
-// Stage 0 end-to-end scenario safety net.
-//
-// Drives the real `RunEngine`, `TreeEngine`, `SqliteStore`, `AskGate`,
-// `SshManager`, and `BrowserDriver` against a local scripted fake HTTP gateway.
-// Covers the 5 core scenarios required before any Stage 1-7 refactoring:
-// 1. Conversation (multi-turn streaming, think tags, tree persistence)
-// 2. Retry (transient 500 self-heal retry + sibling model retry branch)
-// 3. Cancellation (mid-stream cancel persists partial text and emits terminal event)
-// 4. Approval (high-risk action approved -> executes; rejected -> halts without executing)
-// 5. Tool calling (multi-step browser + SSH agentic loop feeding outputs back to model)
-
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
-
-use drivers::MockBrowserDriver;
-use kernel::BrowserDriver;
-use kernel::AppError;
-use crate::guard::AskGate;
-use kernel::{EventSink, RunEvent};
-use crate::run::RunEngine;
-use kernel::{
-    GlobalConfig, RunPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
-    SshHostConfig,
-};
-use drivers::MockSshExecutor;
-use kernel::{SshDriver, SshRawOutput, Store};
-use crate::tools::SshManager;
+use kernel::{AppError, EventSink, RetryMessageRequest, RiskCategory, RunEvent, RunPhase, Store};
 use store::SqliteStore;
+use tokio::net::TcpListener;
 
-#[derive(Debug, Clone)]
-struct CapturedRequest {
-    request_line: String,
-    body: String,
-}
+use crate::tests::{message_request, responses};
 
-enum ScriptedResponse {
-    Sse {
-        frames: Vec<String>,
-        hold_after_frame: Option<(usize, Arc<Notify>)>,
-    },
-    Json {
-        status_line: &'static str,
-        body: String,
-    },
-}
 
-struct ScriptedGateway {
-    base_url: String,
-    requests: Arc<Mutex<Vec<CapturedRequest>>>,
-    handle: tokio::task::JoinHandle<()>,
-}
-
-impl ScriptedGateway {
-    async fn start(responses: Vec<ScriptedResponse>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind fake gateway");
-        let addr = listener.local_addr().expect("gateway addr");
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let requests_bg = Arc::clone(&requests);
-        let mut queue = VecDeque::from(responses);
-
-        let handle = tokio::spawn(async move {
-            while let Some(step) = queue.pop_front() {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    break;
-                };
-                let raw = read_http_request(&mut socket).await;
-                let request_line = raw.lines().next().unwrap_or("").to_string();
-                let body = raw
-                    .split_once("\r\n\r\n")
-                    .map(|(_, b)| b.to_string())
-                    .unwrap_or_default();
-                requests_bg
-                    .lock()
-                    .expect("lock requests")
-                    .push(CapturedRequest { request_line, body });
-
-                match step {
-                    ScriptedResponse::Json { status_line, body } => {
-                        let resp = format!(
-                            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            body.len(),
-                            body
-                        );
-                        let _ = socket.write_all(resp.as_bytes()).await;
-                        let _ = socket.flush().await;
-                    }
-                    ScriptedResponse::Sse {
-                        frames,
-                        hold_after_frame,
-                    } => {
-                        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
-                        if socket.write_all(headers.as_bytes()).await.is_err() {
-                            continue;
-                        }
-                        for (idx, frame) in frames.iter().enumerate() {
-                            let chunk = format!("{:x}\r\n{}\r\n", frame.len(), frame);
-                            if socket.write_all(chunk.as_bytes()).await.is_err() {
-                                break;
-                            }
-                            if socket.flush().await.is_err() {
-                                break;
-                            }
-                            if let Some((hold_idx, ref notify)) = hold_after_frame {
-                                if idx == hold_idx {
-                                    notify.notified().await;
-                                }
-                            }
-                        }
-                        let _ = socket.write_all(b"0\r\n\r\n").await;
-                        let _ = socket.flush().await;
-                    }
-                }
-            }
-        });
-
-        Self {
-            base_url: format!("http://{addr}/v1"),
-            requests,
-            handle,
-        }
-    }
-
-    fn captured_requests(&self) -> Vec<CapturedRequest> {
-        self.requests.lock().expect("lock requests").clone()
-    }
-
-    async fn finish(self) {
-        self.handle.await.expect("fake gateway task join");
-    }
-}
-
-async fn read_http_request(socket: &mut TcpStream) -> String {
-    let mut buf = vec![0_u8; 131_072];
-    let mut total = 0;
-    loop {
-        let n = socket.read(&mut buf[total..]).await.unwrap_or(0);
-        if n == 0 {
-            break;
-        }
-        total += n;
-        let text = String::from_utf8_lossy(&buf[..total]);
-        if let Some(header_end) = text.find("\r\n\r\n") {
-            let headers = &text[..header_end];
-            let content_len = headers
-                .lines()
-                .find_map(|l| {
-                    l.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                })
-                .unwrap_or(0);
-            if total >= header_end + 4 + content_len {
-                break;
-            }
-        }
-        if total == buf.len() {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&buf[..total]).to_string()
-}
-
-fn setup_harness(
-    gateway_base_url: String,
-    max_retries: u32,
-) -> (
-    Arc<SqliteStore>,
-    Arc<AskGate>,
-    Arc<MockSshExecutor>,
-    Arc<SshManager>,
-    RunEngine,
-) {
-    let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory sqlite"));
-    let cfg = GlobalConfig {
-        gateway_base_url,
-        api_key: "sk-e2e-scripted-key".to_string(),
-        global_user_rules: "Be accurate and concise.".to_string(),
-        balance_usd: 25.0,
-        default_model: "gpt-4.1".to_string(),
-        max_self_heal_retries: max_retries,
-        ..GlobalConfig::default()
-    };
-    store.save_config(&cfg).expect("save config");
-        let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let approvals = Arc::new(AskGate::new());
-    let mock_ssh = Arc::new(MockSshExecutor::new());
-    let ssh = Arc::new(SshManager::new(Arc::clone(&store) as Arc<dyn kernel::Store>,
-        mock_ssh.clone() as Arc<dyn SshDriver>,
-    ));
-    let runner = RunEngine::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), Arc::clone(&ssh));
-    (store, approvals, mock_ssh, ssh, runner)
-}
-
-fn openai_sse_frame(delta_json: &str) -> String {
-    format!("data: {{\"choices\":[{{\"delta\":{delta_json}}}]}}\n\n")
-}
-
-/// Scenario 1: Multi-turn conversation with `<think>` reasoning, usage tracking,
-/// auto-title, and SQLite active-path persistence.
 #[tokio::test]
-async fn scenario_conversation_multi_turn_streaming_and_persistence() {
-    let gw = ScriptedGateway::start(vec![
-        ScriptedResponse::Sse {
-            frames: vec![
-                openai_sse_frame(r#"{"content":"<think>Plan answer"}"#),
-                openai_sse_frame(r#"{"content":"</think>Hello "}"#),
-                "data: {\"choices\":[{\"delta\":{\"content\":\"from noexp!\"}}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150}}\n\n".to_string(),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-        ScriptedResponse::Sse {
-            frames: vec![
-                openai_sse_frame(r#"{"content":"Turn two remembers turn one."}"#),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-    ])
-    .await;
+async fn responses_recovery_multiturn_context_and_retry_survive_sqlite_reopen() {
+    use serde_json::json;
 
-    let (store, _approvals, _mock_ssh, _ssh, runner) =
-        setup_harness(gw.base_url.clone(), 1);
-    let conv = store
-        .create_conversation(Some("New Chat".to_string()), Some("gpt-4.1".to_string()), None)
-        .expect("create conversation");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
-        events_sink.lock().expect("lock events").push(ev);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback listener");
+    let address = listener.local_addr().expect("address");
+    let gateway = tokio::spawn(async move {
+        responses::serve(&listener, "500 Internal Server Error", "application/json",
+            r#"{"error":{"message":"transient overload"}}"#).await;
+        let reasoning = json!({"type":"response.reasoning_summary_text.delta",
+            "output_index":0, "summary_index":0, "delta":"Owner and borrower"});
+        let answer = responses::completed("resp_original", responses::message("Original explanation."));
+        let request = responses::serve(&listener, "200 OK", "text/event-stream",
+            &format!("data: {reasoning}\n\n{answer}")).await;
+        assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
+        assert!(request.has_bearer);
+        let title = responses::completed("resp_title", responses::message(r#"{"title":"Ownership overview","needs_refinement":false}"#));
+        let auxiliary = responses::serve(&listener, "200 OK", "text/event-stream", &title).await;
+        assert!(auxiliary.body["instructions"].as_str().expect("title instruction").contains("GENERATE CONVERSATION TITLE"));
+        assert!(auxiliary.body["input"].to_string().contains("Original explanation."));
+        let followup = responses::completed("resp_followup", responses::message("Concise summary."));
+        let turn_two = responses::serve(&listener, "200 OK", "text/event-stream", &followup).await;
+        let history = turn_two.body["input"].as_array().expect("Responses input");
+        assert!(history.iter().any(|item| item["role"] == "assistant" &&
+            item["content"].to_string().contains("Original explanation.")));
+        assert!(history.iter().any(|item| item["role"] == "user" &&
+            item["content"].to_string().contains("Summarize that answer.")));
+        let revised = responses::completed("resp_retry", responses::message("Second explanation."));
+        let retry = responses::serve(&listener, "200 OK", "text/event-stream", &revised).await;
+        assert_eq!(retry.body["model"], kernel::DEFAULT_MODEL_ID);
+        assert_eq!(retry.body["reasoning"]["effort"], "xhigh");
+        let retry_input = retry.body["input"].to_string();
+        assert!(retry_input.contains("Explain ownership."));
+        assert!(!retry_input.contains("Summarize that answer."));
     });
 
-    // Turn 1
-    let (_, prepared1) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Explain Rust ownership briefly".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: true,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare turn 1");
-    let out1 = runner
-        .execute_run(prepared1, Arc::clone(&sink))
-        .await
-        .expect("turn 1 ok");
+    let (directory, store, runner) = super::setup_runner_with_gateway(address, 1, 0.0);
+    let chat = store.create_conversation(Some("New Chat".into()), None, None).expect("create chat");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let title_ready = Arc::new(tokio::sync::Notify::new());
+    let completed_title = title_ready.clone();
+    let sink: Arc<dyn EventSink> = Arc::new(move |event| {
+        if let RunEvent::ConversationTitleUpdated(ref title) = event {
+            assert_eq!(title.title, "Ownership overview");
+            completed_title.notify_one();
+        }
+        captured.lock().expect("events").push(event);
+    });
+    let mut first = message_request(&chat.id, "Explain ownership.");
+    first.enable_thinking = true;
+    let (original, prepared) = runner.prepare_send_message(&first).expect("prepare original");
+    assert_eq!(store.get_conversation(&chat.id).expect("initial title").title, "Explain ownership.");
+    let out = runner.execute_run(prepared, sink.clone()).await.expect("retry transient failure");
+    assert_eq!(out.content, "Original explanation.");
+    assert_eq!(out.reasoning.as_deref(), Some("Owner and borrower"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), title_ready.notified())
+        .await.expect("title refinement finished before next foreground turn");
+    let (_, followup) = runner.prepare_send_message(&message_request(&chat.id, "Summarize that answer."))
+        .expect("prepare followup");
+    assert_eq!(runner.execute_run(followup, sink.clone()).await.expect("followup").content, "Concise summary.");
+    let (sibling, prepared) = runner.prepare_retry_message(&RetryMessageRequest {
+        conversation_id: chat.id.clone(),
+        target_assistant_id: original.assistant_message_id.clone(),
+        model: kernel::DEFAULT_MODEL_ID.into(),
+        enable_thinking: true,
+        enable_browser: false,
+        reasoning_effort: Some(kernel::ReasoningEffort::XHigh),
+    }).expect("prepare sibling");
+    assert_eq!(runner.execute_run(prepared, sink).await.expect("retry branch").content, "Second explanation.");
+    let user = original.user_message_id.expect("original user node");
+    let branched = store.get_tree_view(&chat.id).expect("branched tree");
+    assert_eq!(branched.nodes[&user].children_ids.len(), 2);
+    assert_eq!(branched.nodes[&user].active_child_id.as_deref(), Some(sibling.assistant_message_id.as_str()));
+    store.switch_branch(&chat.id, &user, &original.assistant_message_id).expect("restore original");
+    gateway.await.expect("real gateway requests");
+    let events = seen.lock().expect("events");
+    assert!(events.iter().any(|event| matches!(event, RunEvent::Error(err) if err.retry_attempt == Some(1) && !err.terminal)));
+    assert_eq!(events.iter().filter(|event| matches!(event, RunEvent::Done(_))).count(), 3);
+    drop(runner);
+    drop(store);
 
-    assert_eq!(out1.reasoning.as_deref(), Some("Plan answer"));
-    assert_eq!(out1.content, "Hello from noexp!");
-
-    // Turn 2 (chained on active path)
-    let (_, prepared2) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Summarize that in one sentence".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare turn 2");
-    let out2 = runner.execute_run(prepared2, sink).await.expect("turn 2 ok");
-    assert_eq!(out2.content, "Turn two remembers turn one.");
-
-    // Verify conversation title auto-derived and full 4-node tree persisted
-    let view = store.get_tree_view(&conv.id).expect("tree view");
-    assert_eq!(view.conversation.title, "Explain Rust ownership briefly");
+    let reopened = SqliteStore::open_with_secret_mode(directory.path().join("core.db"), store::SecretBackendMode::File)
+        .expect("reopen the same SQLite database");
+    let view = reopened.get_tree_view(&chat.id).expect("persisted original branch");
+    assert_eq!(view.conversation.title, "Ownership overview");
     assert_eq!(view.active_path.len(), 4);
-    assert_eq!(view.active_path[1].content, "Hello from noexp!");
-    assert_eq!(view.active_path[3].content, "Turn two remembers turn one.");
-
-    // Verify gateway turn 2 received turn 1 history
-    let reqs = gw.captured_requests();
-    assert_eq!(reqs.len(), 2);
-    assert!(reqs[0].request_line.starts_with("POST /v1/chat/completions"));
-    assert!(reqs[1].body.contains("Hello from noexp!"));
-    assert!(reqs[1].body.contains("Summarize that in one sentence"));
-
-    // Verify terminal Done events were emitted for both turns
-    let evs = events.lock().expect("lock events");
-    let done_count = evs
-        .iter()
-        .filter(|e| matches!(e, RunEvent::Done(_)))
-        .count();
-    assert_eq!(done_count, 2);
-
-    gw.finish().await;
+    assert_eq!(view.active_path[1].content, "Original explanation.");
+    assert_eq!(view.active_path[3].content, "Concise summary.");
+    assert_eq!(view.nodes[&sibling.assistant_message_id].content, "Second explanation.");
 }
 
-/// Scenario 2: Retry covers both (a) transient gateway 500 self-healing retry
-/// and (b) user-triggered model retry creating a switchable sibling branch.
-#[tokio::test]
-async fn scenario_retry_transient_error_and_sibling_model_branch() {
-    let gw = ScriptedGateway::start(vec![
-        // Attempt 1 fails with transient 500
-        ScriptedResponse::Json {
-            status_line: "500 Internal Server Error",
-            body: r#"{"error":{"message":"transient upstream overload"}}"#.to_string(),
-        },
-        // Attempt 2 recovers
-        ScriptedResponse::Sse {
-            frames: vec![
-                openai_sse_frame(r#"{"content":"Recovered answer from GPT-4.1"}"#),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-        // Sibling retry with a different model
-        ScriptedResponse::Sse {
-            frames: vec![
-                openai_sse_frame(r#"{"content":"Alternative answer from DeepSeek"}"#),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-    ])
-    .await;
+#[cfg(unix)]
+use crate::tests::{local_sshd, tool_call, tool_output};
 
-    let (store, _approvals, _mock_ssh, _ssh, runner) =
-        setup_harness(gw.base_url.clone(), 2);
-    let conv = store
-        .create_conversation(Some("Retry Suite".to_string()), Some("gpt-4.1".to_string()), None)
-        .expect("conv");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
-        events_sink.lock().expect("lock events").push(ev);
-    });
-
-    // Part A: Transient 500 self-heal
-    let (started1, prepared1) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Give me a sorting algorithm".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-    let out1 = runner
-        .execute_run(prepared1, Arc::clone(&sink))
-        .await
-        .expect("self-heal should recover");
-    assert_eq!(out1.content, "Recovered answer from GPT-4.1");
-
-    {
-        let evs = events.lock().expect("lock events");
-        assert!(
-            evs.iter().any(|e| matches!(
-                e,
-                RunEvent::Error(err) if !err.terminal && err.retry_attempt == Some(1)
-            )),
-            "transient failure must emit non-terminal retry error event"
-        );
-    }
-
-    // Part B: User retry with another model creates a sibling branch under the same user node
-    let (started_retry, prepared_retry) = runner
-        .prepare_retry_message(&RetryMessageRequest {
-            conversation_id: conv.id.clone(),
-            target_assistant_id: started1.assistant_message_id.clone(),
-            model: "deepseek-r1".to_string(),
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None,
-        })
-        .expect("prepare retry");
-    assert_ne!(
-        started_retry.assistant_message_id,
-        started1.assistant_message_id
-    );
-
-    let out_retry = runner
-        .execute_run(prepared_retry, sink)
-        .await
-        .expect("sibling retry ok");
-    assert_eq!(out_retry.content, "Alternative answer from DeepSeek");
-
-    let view = store.get_tree_view(&conv.id).expect("tree view");
-    let user_id = started1.user_message_id.expect("user message id");
-    let user_node = view.nodes.get(&user_id).expect("user node");
-    assert_eq!(user_node.children_ids.len(), 2);
-    assert_eq!(
-        user_node.active_child_id.as_deref(),
-        Some(started_retry.assistant_message_id.as_str())
-    );
-
-    // Switching back to original branch restores GPT-4.1 reply
-    let switched = store
-        .switch_branch(&conv.id, &user_id, &started1.assistant_message_id)
-        .expect("switch branch");
-    assert_eq!(switched.active_path[1].content, "Recovered answer from GPT-4.1");
-
-    let reqs = gw.captured_requests();
-    assert_eq!(reqs.len(), 3);
-    assert!(reqs[2].body.contains("deepseek-r1"));
-
-    gw.finish().await;
+#[cfg(unix)]
+fn shell_path(path: &std::path::Path) -> String {
+    format!("'{}'", path.to_str().expect("temporary path").replace('\'', "'\\''"))
 }
 
-/// Scenario 3: Mid-stream cancellation halts promptly, preserves partial content
-/// in SQLite, and emits Cancelled phase + terminal Done event.
+#[cfg(unix)]
 #[tokio::test]
-async fn scenario_cancel_mid_stream_persists_partial_output() {
-    let release_frame_2 = Arc::new(Notify::new());
-    let gw = ScriptedGateway::start(vec![ScriptedResponse::Sse {
-        frames: vec![
-            openai_sse_frame(r#"{"content":"Partial streamed text "}"#),
-            openai_sse_frame(r#"{"content":"that should never finish."}"#),
-            "data: [DONE]\n\n".to_string(),
-        ],
-        hold_after_frame: Some((0, Arc::clone(&release_frame_2))),
-    }])
-    .await;
+async fn ssh_approval_controls_real_loopback_write_and_stores_the_full_output() {
+    use serde_json::{json, Value};
 
-    let (store, _approvals, _mock_ssh, _ssh, runner) =
-        setup_harness(gw.base_url.clone(), 0);
-    let conv = store
-        .create_conversation(Some("Cancel Suite".to_string()), Some("gpt-4.1".to_string()), None)
-        .expect("conv");
-
-    let (started, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Write a long essay".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let events_sink = Arc::clone(&events);
-    let runner_cancel = runner.clone();
-    let run_id_for_sink = started.run_id.clone();
-    let release_for_sink = Arc::clone(&release_frame_2);
-
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-        let should_cancel = matches!(&ev, RunEvent::Delta(d) if !d.delta.is_empty());
-        events_sink.lock().expect("lock events").push(ev);
-        if should_cancel {
-            runner_cancel.cancel_run(&run_id_for_sink);
-            release_for_sink.notify_one();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback gateway");
+    let (dir, store, mut runner) = super::setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let sshd = local_sshd::LocalSshd::start(dir.path());
+    let host = sshd.host();
+    store.save_ssh_profile(&host).expect("temporary SSH profile");
+    runner.ssh = Arc::new(crate::tools::SshManager::new(store.clone(), Arc::new(sshd.executor())));
+    runner.ssh.connect_profile(&host.id, true).await.expect("connect test-owned OpenSSH");
+    let fixture = dir.path().join("output");
+    let large = format!("{}END-OF-SSH-FIXTURE\n", "measured SSH output\n".repeat(450));
+    std::fs::write(&fixture, &large).expect("prepare oversized output");
+    for approved in [false, true] {
+        let chat = store.create_conversation(Some(format!("SSH approval {approved}")), None, None).expect("separate approval scope");
+        let marker = dir.path().join(format!("approved-{approved}"));
+        let command = format!("printf '%s\\n' approved > {} && cat {}", shell_path(&marker), shell_path(&fixture));
+        let call = tool_call("call_ssh", "ssh_exec", json!({"profile_id":host.id, "command":command}));
+        let approvals = runner.approvals.clone();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let sink: Arc<dyn EventSink> = Arc::new(move |event| {
+            if let RunEvent::AskRequired(ref ask) = event {
+                assert_eq!(ask.category, RiskCategory::HighRiskSsh);
+                assert_eq!(ask.rule_id.as_deref(), Some("default_ssh_readonly_redirection"));
+                approvals.resolve_approval(&ask.request_id, approved, None).expect("explicit decision");
+            }
+            captured.lock().expect("events").push(event);
+        });
+        let flow = async {
+            let (_, work) = runner.prepare_send_message(&message_request(&chat.id, "Run the local SSH fixture."))
+                .expect("prepare SSH run");
+            runner.execute_run(work, sink).await
+        };
+        let peer = async {
+            let first = responses::serve(&listener, "200 OK", "text/event-stream", &call).await;
+            assert!(first.body["tools"].as_array().expect("advertised tools").iter()
+                .any(|tool| tool["name"] == "ssh_exec"));
+            if approved {
+                let response = responses::completed("resp_done", responses::message("Read the local file."));
+                let second = responses::serve(&listener, "200 OK", "text/event-stream", &response).await;
+                let preview = tool_output(&second, "call_ssh");
+                let (_, hint) = preview.split_once(r#"call fetch_ref(""#).expect("offloaded tool result offers its reference");
+                let (reference, _) = hint.split_once(r#"")"#).expect("complete reference hint");
+                let stored = store.get_stored_output_for_conversation(&chat.id, reference)
+                    .expect("the model's reference resolves for this conversation");
+                let output: Value = serde_json::from_str(&stored.content).expect("complete SSH result");
+                assert_eq!(output["exitCode"], 0);
+                assert!(output["stdout"].as_str().expect("inline preview").contains("measured SSH output"));
+                Some(output["storedOutputId"].as_str().expect("offloaded reference").to_owned())
+            } else {
+                None
+            }
+        };
+        let (result, stored) = tokio::time::timeout(std::time::Duration::from_secs(12),
+            async { tokio::join!(flow, peer) }).await.expect("bounded SSH tool run");
+        let observed = events.lock().expect("events");
+        assert_eq!(observed.iter().filter(|event| matches!(event, RunEvent::AskRequired(_))).count(), 1);
+        assert!(observed.iter().any(|event| matches!(event, RunEvent::AskResolved(ask) if ask.approved == approved)));
+        assert!(observed.iter().any(|event| matches!(event, RunEvent::Phase(phase) if phase.phase == RunPhase::AwaitingApproval)));
+        assert!(runner.approvals.list_pending().is_empty());
+        if let Some(reference) = stored {
+            assert_eq!(result.expect("approved run").content, "Read the local file.");
+            assert_eq!(std::fs::read_to_string(marker).expect("SSH created the marker"), "approved\n");
+            let saved = store.get_stored_output_for_conversation(&chat.id, &reference).expect("SQLite output");
+            assert!(saved.content.ends_with(&large));
+            assert!(observed.iter().any(|event| matches!(event, RunEvent::Done(_))));
+        } else {
+            assert!(matches!(result, Err(AppError::ApprovalRejected(_))));
+            assert!(!marker.exists());
+            assert_eq!(store.count_stored_outputs_for_conversation(&chat.id).expect("denied output count"), 0);
+            assert!(observed.iter().any(|event| matches!(event, RunEvent::Error(error) if error.terminal)));
         }
-    });
-
-    let outcome = runner
-        .execute_run(prepared, sink)
-        .await
-        .expect("cancel resolves with partial outcome");
-
-    assert!(outcome.cancelled, "outcome must be marked cancelled");
-    assert!(
-        outcome.content.contains("Partial streamed text"),
-        "partial content must be retained"
-    );
-
-    let view = store.get_tree_view(&conv.id).expect("tree view");
-    assert!(
-        view.active_path[1].content.contains("Partial streamed text"),
-        "partial content must be persisted in SQLite"
-    );
-
-    let evs = events.lock().expect("lock events");
-    assert!(
-        matches!(
-            evs.last(),
-            Some(RunEvent::Phase(p)) if p.phase == RunPhase::Cancelled
-        ),
-        "final event on mid-stream cancel must be Cancelled phase"
-    );
-    assert!(
-        !evs.iter().any(|e| matches!(e, RunEvent::Error(_))),
-        "user cancellation must not emit an error event"
-    );
-
-    gw.finish().await;
-}
-
-/// Scenario 4: Approval gate covers both (a) high-risk SSH approved -> executes and
-/// finishes, and (b) high-risk browser payment rejected -> halts without executing.
-#[tokio::test]
-async fn scenario_approval_approved_and_rejected_flows() {
-    // Part A: Approved high-risk SSH command
-    {
-        let gw = ScriptedGateway::start(vec![
-            ScriptedResponse::Sse {
-                frames: vec![
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_approve_1\",\"type\":\"function\",\"function\":{\"name\":\"ssh_exec\",\"arguments\":\"{\\\"profile_id\\\":\\\"e2e-host\\\",\\\"command\\\":\\\"systemctl restart api\\\"}\"}}]}}]}\n\n".to_string(),
-                    "data: [DONE]\n\n".to_string(),
-                ],
-                hold_after_frame: None,
-            },
-            ScriptedResponse::Sse {
-                frames: vec![
-                    openai_sse_frame(r#"{"content":"API restarted after user approval."}"#),
-                    "data: [DONE]\n\n".to_string(),
-                ],
-                hold_after_frame: None,
-            },
-        ])
-        .await;
-
-        let (store, approvals, mock_ssh, ssh, runner) =
-            setup_harness(gw.base_url.clone(), 0);
-        store
-            .save_ssh_profile(&SshHostConfig {
-                id: "e2e-host".to_string(),
-                alias: "e2e-host".to_string(),
-                label: "E2E Host".to_string(),
-                read_only_mode: true,
-                updated_at: String::new(),
-            })
-            .expect("save ssh profile");
-        ssh.connect_profile("e2e-host", true)
-            .await
-            .expect("connect ssh");
-        mock_ssh.set_next_output(SshRawOutput {
-            exit_code: 0,
-            stdout: "restarted ok\n".to_string(),
-            stderr: String::new(),
-            duration_ms: 15,
-        });
-
-        let conv = store
-            .create_conversation(Some("Approval Grant".to_string()), Some("gpt-4.1".to_string()), None)
-            .expect("conv");
-
-        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let events_sink = Arc::clone(&events);
-        let approvals_sink = Arc::clone(&approvals);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            if let RunEvent::AskRequired(ref req) = ev {
-                assert_eq!(req.category, RiskCategory::HighRiskSsh);
-                approvals_sink
-                    .resolve_approval(&req.request_id, true, Some("approved in e2e".to_string()))
-                    .expect("resolve approval");
-            }
-            events_sink.lock().expect("lock events").push(ev);
-        });
-
-        let (_, prepared) = runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv.id,
-                parent_id: None,
-                content: "Restart api on e2e-host".to_string(),
-                model: Some("gpt-4.1".to_string()),
-                skill_id: None,
-                attachments: vec![],
-                enable_thinking: false,
-                enable_browser: false,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            })
-            .expect("prepare");
-        let outcome = runner.execute_run(prepared, sink).await.expect("approved ok");
-        assert_eq!(outcome.content, "API restarted after user approval.");
-        assert_eq!(mock_ssh.recorded_commands().len(), 1);
-        assert!(approvals.list_pending().is_empty());
-
-        let evs = events.lock().expect("lock events");
-        assert!(evs.iter().any(|e| matches!(
-            e,
-            RunEvent::AskResolved(r) if r.approved
-        )));
-        assert!(evs.iter().any(|e| matches!(e, RunEvent::Done(_))));
-        gw.finish().await;
-    }
-
-    // Part B: Rejected high-risk browser payment action halts before execution
-    {
-        let gw = ScriptedGateway::start(vec![ScriptedResponse::Sse {
-            frames: vec![
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_reject_1\",\"type\":\"function\",\"function\":{\"name\":\"ego_browser_run\",\"arguments\":\"{\\\"actions\\\":[{\\\"type\\\":\\\"click\\\",\\\"selector\\\":\\\"#pay-now-btn\\\"}]}\"}}]}}]}\n\n".to_string(),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        }])
-        .await;
-
-        let (store, approvals, _mock_ssh, _ssh, runner) =
-            setup_harness(gw.base_url.clone(), 0);
-        let conv = store
-            .create_conversation(Some("Approval Reject".to_string()), Some("gpt-4.1".to_string()), None)
-            .expect("conv");
-
-        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let events_sink = Arc::clone(&events);
-        let approvals_sink = Arc::clone(&approvals);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            if let RunEvent::AskRequired(ref req) = ev {
-                assert_eq!(req.category, RiskCategory::Payment);
-                approvals_sink
-                    .resolve_approval(&req.request_id, false, Some("user rejected".to_string()))
-                    .expect("reject approval");
-            }
-            events_sink.lock().expect("lock events").push(ev);
-        });
-
-        let (_, prepared) = runner
-            .prepare_send_message(&SendMessageRequest {
-                conversation_id: conv.id,
-                parent_id: None,
-                content: "Complete payment".to_string(),
-                model: Some("gpt-4.1".to_string()),
-                skill_id: None,
-                attachments: vec![],
-                enable_thinking: false,
-                enable_browser: true,
-                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-            })
-            .expect("prepare");
-
-        let err = runner
-            .execute_run(prepared, sink)
-            .await
-            .expect_err("rejection must halt run");
-        assert!(matches!(err, AppError::ApprovalRejected(_)));
-        assert!(approvals.list_pending().is_empty());
-
-        let evs = events.lock().expect("lock events");
-        assert!(evs.iter().any(|e| matches!(
-            e,
-            RunEvent::AskResolved(r) if !r.approved
-        )));
-        assert!(evs.iter().any(|e| matches!(
-            e,
-            RunEvent::Error(e) if e.terminal
-        )));
-        assert_eq!(gw.captured_requests().len(), 1);
-        gw.finish().await;
     }
 }
 
-/// Scenario 5: Multi-step agentic tool calling loop exercising both benign browser
-/// navigation/snapshot and benign readonly SSH diagnostics, feeding outputs back to
-/// subsequent model turns.
 #[tokio::test]
-async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
-    let gw = ScriptedGateway::start(vec![
-        // Turn 1: model invokes benign browser navigate + snapshot
-        ScriptedResponse::Sse {
-            frames: vec![
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_brw_1\",\"type\":\"function\",\"function\":{\"name\":\"ego_browser_run\",\"arguments\":\"{\\\"actions\\\":[{\\\"type\\\":\\\"navigate\\\",\\\"url\\\":\\\"https://status.example.org\\\"},{\\\"type\\\":\\\"snapshot\\\",\\\"maxChars\\\":2000}]}\"}}]}}]}\n\n".to_string(),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-        // Turn 2: model receives browser snapshot, invokes benign readonly SSH `uptime`
-        ScriptedResponse::Sse {
-            frames: vec![
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ssh_2\",\"type\":\"function\",\"function\":{\"name\":\"ssh_exec\",\"arguments\":\"{\\\"profile_id\\\":\\\"diag-host\\\",\\\"command\\\":\\\"uptime\\\"}\"}}]}}]}\n\n".to_string(),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-        // Turn 3: model receives SSH output and synthesizes final response
-        ScriptedResponse::Sse {
-            frames: vec![
-                openai_sse_frame(r#"{"content":"Status page is reachable and diag-host load average is 0.12."}"#),
-                "data: [DONE]\n\n".to_string(),
-            ],
-            hold_after_frame: None,
-        },
-    ])
-    .await;
+async fn payment_denial_ends_at_the_guard_before_the_unavailable_browser_driver() {
+    use crate::tools::browser_ssh::review::run_guarded_browser_actions;
+    use kernel::BrowserAction;
 
-    let (store, approvals, mock_ssh, ssh, runner) =
-        setup_harness(gw.base_url.clone(), 0);
-    store
-        .save_ssh_profile(&SshHostConfig {
-            id: "diag-host".to_string(),
-            alias: "diag-host".to_string(),
-            label: "Diag Host".to_string(),
-            read_only_mode: true,
-            updated_at: String::new(),
-        })
-        .expect("save diag profile");
-    ssh.connect_profile("diag-host", true)
-        .await
-        .expect("connect diag");
-    mock_ssh.set_next_output(SshRawOutput {
-        exit_code: 0,
-        stdout: "up 42 days, load average: 0.12, 0.10, 0.08\n".to_string(),
-        stderr: String::new(),
-        duration_ms: 8,
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback address");
+    let (_dir, store, runner) = super::setup_runner_with_gateway(listener.local_addr().expect("address"), 0, 0.0);
+    let chat = store.create_conversation(None, None, None).expect("isolated conversation");
+    let space = runner.browser.allocate_space(Some(chat.id.clone())).await.expect("fresh logical space");
+    let (_cancel_tx, mut cancel) = tokio::sync::watch::channel(false);
+    let actions = [BrowserAction::Click { selector: "#pay-now-checkout".into() }];
+    for approved in [false, true] {
+        let gate = runner.approvals.clone();
+        let decisions = Arc::new(Mutex::new(Vec::new()));
+        let seen = decisions.clone();
+        let sink = move |event: RunEvent| {
+            if let RunEvent::AskRequired(ask) = event {
+                assert_eq!(ask.category, RiskCategory::Payment);
+                gate.resolve_approval(&ask.request_id, approved, None).expect("payment decision");
+            } else if let RunEvent::AskResolved(result) = event {
+                seen.lock().expect("resolved decisions").push(result.approved);
+            }
+        };
+        let err = run_guarded_browser_actions(store.as_ref(), runner.browser.as_ref(), &runner.approvals,
+            "test-run", &chat.id, "test-message", &space.space_id, Some("about:blank"), None,
+            &actions, false, true, &mut cancel, &sink).await.expect_err("no browser in this fixture");
+        if approved {
+            assert!(matches!(err, AppError::Browser(ref message) if message.contains("does not exist")));
+        } else {
+            assert!(matches!(err, AppError::ApprovalRejected(_)));
+        }
+        assert_eq!(*decisions.lock().expect("decisions"), [approved]);
+        assert!(runner.approvals.list_pending().is_empty());
+    }
+}
+
+// Requires an explicitly selected test-owned, non-default browser profile. The actual gateway peer
+// observes the result of the browser navigation before requesting a command from our local sshd.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "manual browser acceptance requires EGO_BROWSER_BIN and dedicated NOEXP_EGO_CONTRACT_PROFILE"]
+async fn dedicated_browser_navigation_and_local_ssh_feed_a_single_responses_run() {
+    use drivers::{EgoLiteConfig, EgoLiteDriver};
+    use kernel::BrowserDriver;
+    use serde_json::json;
+
+    let binary = std::env::var_os("EGO_BROWSER_BIN").expect("explicit ego-browser binary");
+    let profile = std::env::var("NOEXP_EGO_CONTRACT_PROFILE").expect("dedicated browser profile");
+    let browser = Arc::new(EgoLiteDriver::new(EgoLiteConfig {
+        binary_path: Some(binary.into()),
+        ..EgoLiteConfig::test_isolated()
+    }));
+    let profiles = browser.list_profiles().await.expect("query explicit browser service");
+    let dedicated = profiles.iter().find(|item| item.name == "noexp-contract" && !item.is_default &&
+        (item.id == profile || item.name == profile)).expect("non-default noexp-contract profile");
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback gateway");
+    let (dir, store, mut runner) = super::setup_runner_with_gateway(listener.local_addr().expect("bound address"), 0, 0.0);
+    let sshd = local_sshd::LocalSshd::start(dir.path());
+    let host = sshd.host();
+    store.save_ssh_profile(&host).expect("temporary SSH profile");
+    runner.ssh = Arc::new(crate::tools::SshManager::new(store.clone(), Arc::new(sshd.executor())));
+    runner.ssh.connect_profile(&host.id, true).await.expect("temporary SSH connection");
+    runner.browser = browser.clone();
+    let chat = store.create_conversation(Some("Browser and local SSH".into()), None, None).expect("manual isolated run");
+    let space = browser.allocate_space_with_profile(Some(chat.id.clone()), Some(dedicated.id.clone()))
+        .await.expect("allocate dedicated space");
+    store.update_conversation_browser_state(&chat.id, Some(Some(&dedicated.id)), None, Some(Some(&space.space_id)))
+        .expect("attach dedicated browser profile and space");
+    store.grant_site_permission(&chat.id, "https://example.com").expect("grant the named public reading fixture");
+    let mut send = message_request(&chat.id, "Read the example page and confirm the local SSH marker.");
+    send.enable_browser = true;
+    let (_, prepared) = runner.prepare_send_message(&send).expect("prepare browser & SSH run");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let sink: Arc<dyn EventSink> = Arc::new(move |event| captured.lock().expect("events").push(event));
+
+    let mut peer = tokio::spawn(async move {
+        let browse = tool_call("call_page", "ego_browser_run", json!({"actions":[
+            {"type":"navigate","url":"https://example.com"},{"type":"snapshot","max_chars":2400}
+        ]}));
+        let initial = responses::serve(&listener, "200 OK", "text/event-stream", &browse).await;
+        for name in ["ego_browser_run","ssh_exec"] {
+            assert!(initial.body["tools"].as_array().expect("tools").iter().any(|t| t["name"] == name));
+        }
+        let ssh = tool_call("call_mark", "ssh_exec", json!({
+            "profile_id":host.id, "command":"printf '%s' noexp-loopback-inspected"
+        }));
+        let with_page = responses::serve(&listener, "200 OK", "text/event-stream", &ssh).await;
+        assert!(tool_output(&with_page, "call_page").contains("Example Domain"));
+        let done = responses::completed("resp_done", responses::message("The page and SSH marker were read."));
+        let with_ssh = responses::serve(&listener, "200 OK", "text/event-stream", &done).await;
+        assert!(tool_output(&with_ssh, "call_mark").contains("noexp-loopback-inspected"));
     });
-
-    let conv = store
-        .create_conversation(Some("Tool Loop".to_string()), Some("gpt-4.1".to_string()), None)
-        .expect("conv");
-    store
-        .grant_site_permission(&conv.id, "https://status.example.org")
-        .expect("pre-grant benign status site for multi-step tool loop");
-
-    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-        events_sink.lock().expect("lock events").push(ev);
-    });
-
-    let (_, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv.id.clone(),
-            parent_id: None,
-            content: "Check status page and server uptime".to_string(),
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            attachments: vec![],
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let outcome = runner
-        .execute_run(prepared, sink)
-        .await
-        .expect("multi-step tool loop ok");
-    assert_eq!(
-        outcome.content,
-        "Status page is reachable and diag-host load average is 0.12."
-    );
-    assert_eq!(mock_ssh.recorded_commands().len(), 1);
-    assert!(approvals.list_pending().is_empty());
-
-    // Verify all 3 turns hit the gateway and tool results were fed into turns 2 and 3
-    let reqs = gw.captured_requests();
-    assert_eq!(reqs.len(), 3);
-    assert!(reqs[0].body.contains("ego_browser_run"));
-    assert!(reqs[0].body.contains("ssh_exec"));
-    assert!(reqs[1].body.contains("call_brw_1"));
-    assert!(reqs[1].body.contains("status.example.org"));
-    assert!(reqs[2].body.contains("call_ssh_2"));
-    assert!(reqs[2].body.contains("load average: 0.12"));
-
-    // Final message persisted cleanly
-    let view = store.get_tree_view(&conv.id).expect("tree view");
-    assert_eq!(
-        view.active_path[1].content,
-        "Status page is reachable and diag-host load average is 0.12."
-    );
-
-    let evs = events.lock().expect("lock events");
-    assert!(
-        !evs.iter().any(|e| matches!(e, RunEvent::AskRequired(_))),
-        "benign browser navigation + readonly uptime must not prompt for approval"
-    );
-    assert!(evs.iter().any(|e| matches!(e, RunEvent::Done(_))));
-
-    gw.finish().await;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60),
+        async { tokio::join!(runner.execute_run(prepared, sink), &mut peer) }).await;
+    if result.is_err() {
+        peer.abort();
+        let _ = peer.await;
+    }
+    browser.release_space(&space.space_id).await.expect("release this test-owned space");
+    let (result, observation) = result.expect("bounded manual acceptance");
+    observation.expect("real browser and SSH tool outputs");
+    assert_eq!(result.expect("actual browser and SSH run").content, "The page and SSH marker were read.");
+    assert_eq!(store.get_active_path(&chat.id).expect("persisted final answer").last().expect("assistant")
+        .content, "The page and SSH marker were read.");
+    assert!(!seen.lock().expect("events").iter().any(|e| matches!(e, RunEvent::AskRequired(_))));
 }

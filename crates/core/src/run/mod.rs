@@ -14,6 +14,7 @@ pub mod inject;
 pub(crate) mod latency;
 pub mod limits;
 pub mod loop_guard;
+mod managed_workspace;
 pub mod memory_recall;
 pub mod prepare;
 pub mod protocol_helpers;
@@ -27,6 +28,7 @@ pub mod sub_run_worktree;
 pub mod title_refinement;
 pub mod tool_batch;
 pub mod usage_tracker;
+mod workspace_execution;
 pub mod workspace_hooks;
 
 pub use concurrency::{

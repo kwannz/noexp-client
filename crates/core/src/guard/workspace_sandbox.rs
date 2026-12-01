@@ -190,7 +190,9 @@ pub fn check_sensitive_path(rel_path: &Path, _for_write: bool) -> Option<String>
         return None;
     }
 
-    if parts.iter().any(|p| p == ".ssh" || p == ".aws" || p == ".gnupg") {
+    if parts.iter().any(|p| matches!(p.as_str(), ".ssh" | ".aws" | ".gnupg" | ".kube" | ".docker" | ".password-store"))
+        || parts.windows(2).any(|p| p == ["library", "keychains"])
+        || parts.windows(4).any(|p| p == ["appdata", "roaming", "microsoft", "protect"]) {
         return Some(format!(
             "Fixed safety baseline blocks access to sensitive credential directory '{}'",
             rel_path.display()

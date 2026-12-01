@@ -11,7 +11,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { connect, sleep } from "../lib/client.mjs";
-import { createGateway } from "../lib/gateway.mjs";
+import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { newConversation } from "../lib/group.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
@@ -70,7 +70,7 @@ export async function runCard5Plugins(ctx) {
 
   try {
     // --- Session 1: register, discover paginated tools, enable, set auto_approve, then stop server ---
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = await connect(server, gateway.baseUrl);
 
     await client.command("register_plugin_manifest", { manifest });
@@ -92,7 +92,7 @@ export async function runCard5Plugins(ctx) {
     server = null;
 
     // --- Session 2: restart real server on same SQLite DB ---
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
     client = await connect(server, gateway.baseUrl);
     const g = { server, client, gateway };
 
@@ -224,7 +224,7 @@ export async function runCard5Plugins(ctx) {
     });
 
     const sent = await client.send(cancelConv, `[[${cancelTag}]] run slow plugin`, {
-      model: "gpt-4.1",
+      model: BENCH_MODEL,
     });
     const runId = sent.started?.runId;
     // Wait until executing_tool phase actually starts before issuing cancel_run.

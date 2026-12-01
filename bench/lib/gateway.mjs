@@ -1,8 +1,11 @@
-// Scripted fake model gateway (OpenAI-compatible, plus a minimal Anthropic /v1/messages).
+// Isolated HTTP Responses gateway for the test-only model peer.
 // Loopback only. Every request is recorded. Routing: the last user message of a chat
 // request may carry a `[[tag]]`; the handler registered for that tag decides the reply.
 import http from "node:http";
 import { performance } from "node:perf_hooks";
+
+export const BENCH_MODEL = "gpt-6.1-terra";
+export const BENCH_BASE_URL = "https://ai.noexp.net/v1";
 
 const now = () => performance.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -36,31 +39,17 @@ function lastUserText(body) {
   return "";
 }
 
-function promptTokens(body) {
-  const msgs = Array.isArray(body?.messages) ? body.messages : [];
-  let total = estimateTokens(typeof body?.system === "string" ? body.system : "");
-  for (const m of msgs) total += 4 + estimateTokens(messageText(m.content));
-  return total;
-}
-
-const openAiChunk = (delta, finish = null) =>
-  `data: ${JSON.stringify({
-    id: "chatcmpl-bench",
-    object: "chat.completion.chunk",
-    created: 0,
-    model: "bench",
-    choices: [{ index: 0, delta, finish_reason: finish }],
-  })}\n\n`;
-
 /**
  * Reply script fields (all optional):
  *   status, headers, firstByteDelayMs, chunks[], chunkDelayMs, yieldEvery,
+ *   pauseBeforeChunk ({ index, resume } waits for a signal before writing the selected chunk),
  *   malformedAfter (insert a non-JSON `data:` line after N chunks), stallAfter (hang after N chunks),
  *   hang (accept, never answer), jsonBody (send a plain JSON body with `status`),
  *   rawBody (send raw text), toolCalls[{id,name,arguments}], usage (false to omit).
  */
 export async function createGateway() {
   const requests = [];
+  const model = BENCH_MODEL;
   const handlers = new Map();
   const openSockets = new Set();
   const state = { lastTools: null, captureText: false };
@@ -71,6 +60,7 @@ export async function createGateway() {
       index: requests.length,
       method: req.method,
       path: req.url,
+      pathname: new URL(req.url, "http://127.0.0.1").pathname,
       headers: { ...req.headers },
       tArrive: now(),
       tBodyDone: null,
@@ -126,8 +116,7 @@ export async function createGateway() {
   });
 
   async function respond(req, res, rec) {
-    const url = new URL(req.url, "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname.endsWith("/models")) {
+    if (req.method === "GET" && rec.pathname === "/v1/models") {
       const h = handlers.get("__models__");
       const script = h ? await h(rec) : null;
       if (script?.status && script.status !== 200) {
@@ -137,22 +126,25 @@ export async function createGateway() {
       } else {
         rec.status = 200;
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            object: "list",
-            data: [
-              { id: "bench-model", object: "model", owned_by: "bench" },
-              { id: "gpt-4.1", object: "model", owned_by: "openai" },
-            ],
-          }),
-        );
+        res.end(JSON.stringify(script?.jsonBody ?? {
+          object: "list", data: [{ id: model, object: "model", owned_by: "noexp" }],
+        }));
       }
       rec.completed = true;
       rec.tEnd = now();
       return;
     }
 
-    if (!/\/(chat\/completions|messages)$/.test(url.pathname)) {
+    if (rec.pathname.startsWith("/v1/") && rec.pathname !== "/v1/responses") {
+      rec.kind = "unsupported_model_api";
+      rec.status = 404;
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Unsupported model endpoint" } }));
+      rec.completed = true;
+      rec.tEnd = now();
+      return;
+    }
+    if (rec.pathname !== "/v1/responses") {
       // Anything else (for example a telemetry upload) is acknowledged and recorded.
       rec.kind = "other";
       rec.rawBodyPreview = JSON.stringify(rec.body ?? null).slice(0, 300);
@@ -165,8 +157,28 @@ export async function createGateway() {
       rec.tEnd = now();
       return;
     }
-    const isAnthropic = url.pathname.endsWith("/messages");
-    const body = rec.body ?? {};
+    const request = rec.body ?? {};
+    const validInput = Array.isArray(request.input);
+    // Measure what reached the socket before any scripted error, delay or cancellation.
+    // JSON preserves function arguments, content parts, tool schemas and their framing.
+    rec.estimatedInputTokens = validInput ? estimateTokens(JSON.stringify({
+      instructions: request.instructions, input: request.input, tools: request.tools,
+    })) : null;
+    if (req.method !== "POST" || request.model !== model || !validInput) {
+      rec.status = 400;
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Expected a terra Responses request with input items" } }));
+      rec.completed = true;
+      rec.tEnd = now();
+      return;
+    }
+    const messages = [];
+    if (request.instructions) messages.push({ role: "system", content: request.instructions });
+    for (const item of request.input) {
+      if (item.type === "function_call_output") messages.push({ role: "tool", tool_call_id: item.call_id, content: item.output });
+      else if (item.role) messages.push({ role: item.role, content: item.content });
+    }
+    const body = { ...request, messages };
     rec.stream = body.stream === true;
     rec.model = body.model ?? null;
     rec.messageCount = Array.isArray(body.messages) ? body.messages.length : null;
@@ -193,11 +205,13 @@ export async function createGateway() {
     const m = sticky ?? (userText.length <= 400 ? /\[\[([A-Za-z0-9_.-]+)\]\]/.exec(userText) : null);
     rec.tag = m ? m[1] : null;
     rec.lastUserText = userText.length <= 8000 ? userText : `${userText.slice(0, 8000)}…`;
+    if (state.captureText) rec.messages = messages.map((m) => ({ role: m.role, content: messageText(m.content) }));
     const handler = (rec.tag && handlers.get(rec.tag)) || defaultHandler;
     const seq = requests.filter((r) => r.tag === rec.tag && r.index <= rec.index && r.stream !== null).length - 1;
     const script = (await handler(rec, seq)) ?? {};
     // Bodies can be megabytes; keep only what the report needs.
     rec.body = null;
+    delete rec.messages;
 
     if (script.hang) return; // accept the connection and never answer
     if (script.firstByteDelayMs) await sleep(script.firstByteDelayMs);
@@ -223,96 +237,67 @@ export async function createGateway() {
 
     const chunks = script.chunks ?? ["ok"];
     const fullText = chunks.join("");
-    if (!rec.stream && !isAnthropic) {
+    const responseId = `resp_bench_${rec.index}`;
+    const messageId = `msg_bench_${rec.index}`;
+    const textPart = { type: "output_text", text: fullText, annotations: [] };
+    const message = { type: "message", id: messageId, role: "assistant", status: "completed", content: [textPart] };
+    const calls = (script.toolCalls ?? []).map((call, i) => ({
+      type: "function_call", id: `fc_bench_${rec.index}_${i}`, call_id: call.id,
+      name: call.name, arguments: call.arguments, status: "completed",
+    }));
+    const inputTokens = rec.estimatedInputTokens;
+    const outputTokens = estimateTokens(fullText);
+    const response = {
+      object: "response", id: responseId, created_at: Math.floor(Date.now() / 1000), model,
+      status: "completed", output: [message, ...calls], error: null, incomplete_details: null,
+      ...(script.usage === false ? {} : { usage: script.usage ?? { input_tokens: inputTokens,
+        output_tokens: outputTokens, total_tokens: inputTokens + outputTokens } }),
+    };
+    if (!rec.stream) {
       res.writeHead(200, { "content-type": "application/json" });
-      rec.tFirstByte = now();
-      rec.tFirstContent = rec.tFirstByte;
-      res.end(
-        JSON.stringify({
-          id: "chatcmpl-bench",
-          object: "chat.completion",
-          choices: [{ index: 0, message: { role: "assistant", content: fullText }, finish_reason: "stop" }],
-          usage: {
-            prompt_tokens: promptTokens(body),
-            completion_tokens: estimateTokens(fullText),
-            total_tokens: promptTokens(body) + estimateTokens(fullText),
-          },
-        }),
-      );
-      rec.sentText = fullText;
+      rec.tFirstContent = rec.tFirstByte = now();
+      res.end(JSON.stringify(response));
       rec.completed = true;
       rec.tEnd = now();
       return;
     }
-
-    res.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache",
-      connection: "keep-alive",
-      ...(script.headers ?? {}),
-    });
-    res.flushHeaders();
-    rec.tFirstByte = now();
-    const write = (s) => {
-      if (!res.destroyed && !res.writableEnded) res.write(s);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", ...(script.headers ?? {}) });
+    let seqNo = 0;
+    const write = (type, fields) => {
+      if (rec.tFirstByte === null) rec.tFirstByte = now();
+      res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seqNo++, ...fields })}\n\n`);
     };
-    if (isAnthropic) {
-      write(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "msg_bench", type: "message", role: "assistant", content: [], model: "bench", usage: { input_tokens: promptTokens(body), output_tokens: 0 } } })}\n\n`);
-      write(`event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\n`);
-    } else {
-      write(openAiChunk({ role: "assistant", content: "" }));
-    }
-
-    const yieldEvery = script.yieldEvery ?? 0;
-    for (let i = 0; i < chunks.length; i += 1) {
+    const textIndex = { item_id: messageId, output_index: 0, content_index: 0 };
+    write("response.created", { response: { ...response, status: "in_progress", output: [] } });
+    write("response.output_item.added", { output_index: 0, item: { ...message, status: "in_progress", content: [] } });
+    write("response.content_part.added", { ...textIndex, part: { ...textPart, text: "" } });
+    for (let i = 0; i < chunks.length; i++) {
+      if (script.pauseBeforeChunk?.index === i) await script.pauseBeforeChunk.resume;
       if (res.destroyed) return;
-      if (script.malformedAfter === i) write(`data: {"choices":[{"delta":{"content":"BROKEN\n\n`);
-      if (script.stallAfter === i) return; // keep the socket open, send nothing more
+      if (script.malformedAfter === i) res.write('event: response.output_text.delta\ndata: {"type":\n\n');
+      if (script.stallAfter === i) return;
       if (i > 0 && script.chunkDelayMs) await sleep(script.chunkDelayMs);
-      else if (yieldEvery && i % yieldEvery === 0) await new Promise((r) => setImmediate(r));
-      const t = now();
-      if (rec.tFirstContent === null) rec.tFirstContent = t;
-      if (chunks.length <= 400) rec.chunkWriteTimes.push(t);
-      if (isAnthropic) {
-        write(`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunks[i] } })}\n\n`);
-      } else {
-        write(openAiChunk({ content: chunks[i] }));
-      }
-      rec.chunksWritten += 1;
+      else if (script.yieldEvery && i % script.yieldEvery === 0) await new Promise((resolve) => setImmediate(resolve));
+      const timestamp = now();
+      if (rec.tFirstContent === null) rec.tFirstContent = timestamp;
+      if (chunks.length <= 400) rec.chunkWriteTimes.push(timestamp);
+      write("response.output_text.delta", { ...textIndex, delta: chunks[i] });
+      rec.chunksWritten++;
       rec.sentText += chunks[i];
     }
     if (script.stallAfter === chunks.length) return;
     rec.tLastContent = now();
-
-    const usage = {
-      prompt_tokens: promptTokens(body),
-      completion_tokens: estimateTokens(fullText),
-    };
-    usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
-    if (isAnthropic) {
-      write(`event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`);
-      write(`event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: usage.completion_tokens } })}\n\n`);
-      write(`event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`);
-    } else {
-      const calls = script.toolCalls ?? [];
-      if (calls.length) {
-        write(
-          openAiChunk({
-            tool_calls: calls.map((c, idx) => ({
-              index: idx,
-              id: c.id,
-              type: "function",
-              function: { name: c.name, arguments: c.arguments },
-            })),
-          }),
-        );
-      }
-      write(openAiChunk({}, calls.length ? "tool_calls" : "stop"));
-      if (script.usage !== false) {
-        write(`data: ${JSON.stringify({ id: "chatcmpl-bench", object: "chat.completion.chunk", choices: [], usage })}\n\n`);
-      }
-      write("data: [DONE]\n\n");
+    write("response.output_text.done", { ...textIndex, text: fullText });
+    write("response.content_part.done", { ...textIndex, part: textPart });
+    write("response.output_item.done", { output_index: 0, item: message });
+    for (const [index, call] of calls.entries()) {
+      const output_index = index + 1;
+      write("response.output_item.added", { output_index, item: { ...call, status: "in_progress", arguments: "" } });
+      write("response.function_call_arguments.delta", { output_index, item_id: call.id, delta: call.arguments });
+      write("response.function_call_arguments.done", { output_index, item_id: call.id, arguments: call.arguments });
+      write("response.output_item.done", { output_index, item: call });
     }
+    write("response.completed", { response });
     res.end();
     rec.completed = true;
     rec.tEnd = now();

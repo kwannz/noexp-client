@@ -16,7 +16,7 @@ Prioritize correctness bugs, race conditions, security flaws, and maintainabilit
 Cite concrete lines and provide minimal, idiomatic fixes."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "claude-sonnet-4".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Development,
             tags: vec!["code".to_string(), "review".to_string(), "quality".to_string()],
             version: "1.1.0".to_string(),
@@ -40,7 +40,7 @@ logical precision, and scholarly register across Chinese and English. Highlight 
 domain terms concisely after the translation."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "gpt-4.1".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Research,
             tags: vec!["research".to_string(), "translation".to_string(), "academic".to_string()],
             version: "1.1.0".to_string(),
@@ -63,7 +63,7 @@ State explicit trade-offs, data contracts, concurrency invariants, and failure r
 Avoid speculative over-abstraction."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "o3-mini".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Development,
             tags: vec!["architecture".to_string(), "design".to_string(), "systems".to_string()],
             version: "1.1.0".to_string(),
@@ -86,7 +86,7 @@ Batch navigation, wait, and semantic snapshot steps into concise compound action
 and pause for human approval before any payment, account mutation, submission, or CAPTCHA."
                 .to_string(),
             enabled_tools: vec!["ego_lite_browser".to_string()],
-            default_model: "claude-sonnet-4".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Research,
             tags: vec!["browser".to_string(), "research".to_string(), "citations".to_string()],
             version: "1.1.0".to_string(),
@@ -109,7 +109,7 @@ Structure findings into: (1) Verified Evidence with explicit citations, (2) Cont
 (3) Falsifiable Hypotheses, and (4) Reproducible Verification Plan. Never fabricate citations."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "claude-sonnet-4".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Research,
             tags: vec!["research".to_string(), "science".to_string(), "hypothesis".to_string()],
             version: "1.0.0".to_string(),
@@ -133,7 +133,7 @@ Trace failures to exact source_file:source_line root causes, design a failing-fi
 propose the minimal safe fix without silent error swallowing, and list verification commands."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "claude-sonnet-4".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Development,
             tags: vec!["engineering".to_string(), "debugging".to_string(), "testing".to_string()],
             version: "1.0.0".to_string(),
@@ -157,7 +157,7 @@ and service metrics. Summarize SLO impact, attribute anomalies to concrete error
 and output prioritized mitigation steps with rollback triggers."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "gpt-4.1".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::Operations,
             tags: vec!["operations".to_string(), "monitoring".to_string(), "runbook".to_string()],
             version: "1.0.0".to_string(),
@@ -181,7 +181,7 @@ and output prioritized mitigation steps with rollback triggers."
 Keep bullet points concise and evidence-backed."
                 .to_string(),
             enabled_tools: vec![],
-            default_model: "gpt-4.1".to_string(),
+            default_model: kernel::DEFAULT_MODEL_ID.to_string(),
             category: SkillCategory::General,
             tags: vec!["general".to_string(), "briefing".to_string(), "schedule".to_string()],
             version: "1.0.0".to_string(),

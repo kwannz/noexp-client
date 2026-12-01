@@ -1,23 +1,45 @@
 # 问题台账
 
-2026-11-30 · 配套 [repair-plan.md](repair-plan.md) 第 6 版
+## 本轮追踪索引
 
-## 怎么用
+本轮按现行范围登记 13 个需求编号，覆盖用户附件 A–E、关联侧聊和最终交付。下表把已有问题编号对应到需求，以便找到复现与修补记录。每个需求的开发余项、验收余项和实证仅在同一张交付表维护。[当前范围](repair-plan.md#current-scope) · [实现契约](execution-manual.md#current-contract) · [验收口径](benchmark.md#current-acceptance) · [当前交付状态](integration-progress.md#current-status)
+
+| 需求 | 对应的本轮问题或工作项 |
+| --- | --- |
+| GW-01 | P1-7、UI-Run-Usage，覆盖 Terra Responses 两种传输、工具续接、推理档位与用量收尾 |
+| WS-01 | B-Files-1、B-Files-2、B-Files-3、B-Workspace-Default、B-Workspace-Notice、UI-State-1、UI-Terminal-Approval |
+| SSH-01 | R12 本机 OpenSSH、指纹审批、远端目录、文件与终端、断开重连和取消 |
+| M7-01 | INT-M7-01 至 INT-M7-07、INT-M7-Profile |
+| M9-01 | 配对限时锁定、凭据持久化、设备撤销、Host 与审批、远端操作来源 |
+| M10-01 | 项目成员、对话权限、成员工作树、待审记忆、用量和可见通知补发 |
+| SIDE-01 | 关联侧聊。保留父任务、固定上下文截止消息、独立草稿与流、单独停止、明确回传、关闭和重启恢复、共享工作目录及原权限 |
+| UX-01 | UI-Nav-1、UI-Workspace-Key、UI-Sidebar-1、UI-Audit-4、UI-Audit-10、UI-Browser-1、UI-Web-Session，以及浏览器和多 Agent 的四态 |
+| MOTION-01 | UI-Audit-1、UI-Audit-7，响应式分栏、可中断动效、减弱动效和实测帧率 |
+| PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
+| GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
+| DOC-01 | 十份工程文档与 README 的范围、契约、验收、现状和历史索引对齐 |
+| GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
+
+### 历史主表的统计口径
+
+2026-11-30 主表按 T、D、S、R、U、C、A 登记 86 个问题。指标程序计算表内的编号和“已修”文字。主表里的历史证据标签沿用原文，后来新增的需求与问题单独登记。每个当前需求的状态由交付表中的证据决定。[历史统计实现](../crates/app/src/code_metrics.rs) · [当前交付状态](integration-progress.md#current-status)
+
+## 历史主表使用说明
 
 - **一个编号，一条会失败的测试，一次提交。** 提交说明里写编号，例如 `fix(run): 出错路径补发终止状态 [R-01]`。
 - **界面问题无法自动化时，** 用一段写明的手动复现步骤代替测试，写在提交说明里。
 - **开工前先在当前代码上复核。** 这份台账基于 22:35 到 23:17 的代码。另一个写入方之后改过不少文件，其中一些可能已经修掉，也可能位置变了。
 - **新发现的问题先加进这里，再修。**
 
-"依据"一列：
+原主表的“依据”保留当时的分类。
 
 | 标记 | 含义 |
 |---|---|
-| 实测 | 我运行应用看到，或亲自读代码确认 |
+| 实测 | 旧标签曾同时用于实际运行和阅读源码。应查相应运行记录才能确认当时执行过什么。 |
 | 审核 | Opus 审核时对照代码确认，我复核过 |
 | 阅读 | Haiku 阅读员的结论，没有复核。它出过一次错 |
 
-除了标着"已修"的，其余都是未修。修完一条标一条。
+旧主表以“已修”标记当时处置。T-08/T-09、D-11/D-12、U-02/U-06/U-15、C-02、A-08 中关于任意网关、多模型目录、模型选择与估算窗口的历史说明，已由 GW-01 的单一 Terra Responses 契约取代。R-13 的远端取消仅能证明本地连接结束。A-11 的打包工具单独记作当期交付物，当前三平台按 PLAT-01 验收。[当前范围](repair-plan.md#current-scope)
 
 ## T 界面说假话
 
@@ -140,11 +162,11 @@
 | A-12 | **已修。** 系统改名 noexp：窗口标题、应用标识 `ai.noexp.workspace`、数据库文件名 `noexp_workspace.db`、本地存储键名 `noexp-*`、ego lite 结果标记与前端全部文案已改名 `noexp`，并带旧 `ai.prism.workspace/prism_workspace.db` 与 `prism-*` localStorage 自动迁移 | 实测 | 3 |
 | A-13 | **已修。** 基线提交抓到的是另一个写入方改到一半的状态：`gateway.ts` 里留着三个没有调用者的函数，类型检查因此失败；`guardrails.rs` 里有两处未使用的导入。已删除，共减少 103 行 | 实测 | 0 |
 
-## 统计
+## 历史 86 条的统计
 
-由脚本从上面的表里数出来的。
+按原编号格式逐行计数。
 
-共 86 条，已修 86 条（100% 闭环）：T 9 条，D 16 条，S 11 条，R 13 条，U 19 条，C 5 条，A 13 条。
+86 条均带历史“已修”标记。分组为 T 9 条、D 16 条、S 11 条、R 13 条、U 19 条、C 5 条、A 13 条。
 
 | 阶段 | 0 | 1 | 2 | 3 | 4 | 5 | 7 |
 |---|---|---|---|---|---|---|---|
@@ -154,10 +176,12 @@
 |---|---|---|---|
 | 条数 | 82 | 4 | 0 |
 
-全部 86 条台账问题（含全部“阅读”条目）已逐条在代码、测试与实测中复核关闭，无剩余未修项。
+这组数字统计主表中的标记。82 条沿用混合来源的“实测”标签，4 条标为审核。现有汇总无法确认 86 条逐项都经过真机操作。本轮 13 项需求另行追踪。[当前交付状态](integration-progress.md#current-status)
 
 
-## 执行方记录（不计入统计）
+## 历史执行方记录（不计入主表统计）
+
+以下保留当时的失败、决议与阶段数据。历史上关于从环境或仓库 `.env` 寻找网关密钥、暂缓本机 sshd、多供应商模型和阶段验收的指令已由当前契约取代。真实网关验收只使用应用中已保存的配置，真实远端 SSH 只使用显式指定的 `NOEXP_ACCEPT_SSH_HOST`。[当前实现契约](execution-manual.md#current-contract)
 
 - 2026-12-01、bench/results/2026-12-01T04-50-57-card0-benchmark-core.json、卡 0 复测 28 项必过：20 通过、8 失败；D1/I3 由失败转通过，B8/B9/D8/I2/I4/I6/F3 仍失败，C2 本次突发流少 36 个增量事件（落库正文完整）；观察时有其他基准进程并行，不能据此单独归因代码回归。
 - 2026-12-01、crates/store/src/sqlite.rs:25 与 crates/store/src/tests.rs:12、文件数据库测试仍走真实 OS 钥匙串且保存测试密钥；本次只能用进程级隔离阻断访问并走现有临时文件降级路径，仓库没有强制测试隔离配置；服务条目计数开始/结束均为 85。
@@ -167,7 +191,9 @@
 - 2026-12-01、crates/app/src/wiring.rs:39、全量测试时间窗内遗留 18 个 noexp-mem 临时目录；本次核对后清理，运行结束自动回收仍需后续处理。
 - 2026-12-01、bench/run.mjs:150、补跑记分卡报告真实应用目录元数据发生变化且系统临时目录有并发新增项；本次人工应用已于补跑前停止，其他验收/基准进程同时存在，无法把目录变化归因本进程，不能把环境完全隔离报告为通过。
 
-## 规划方审计记录（不计入统计）
+## 历史规划方审计记录（不计入统计）
+
+以下是 2026-12-01 的审计与当时决议原文。任意模型网关、辅助模型/多模型、SSH 暂缓、旧卡顺序与从环境/仓库文件寻找密钥的指令均已废弃；当前分别按 [GW-01](execution-manual.md#gw-01)、[SSH-01](execution-manual.md#ssh-01)、[执行卡](execution-prompts.md)和 [GATE-01](benchmark.md#current-acceptance)执行。历史“主人决定”不覆盖本轮更新。
 
 ### 卡 0（2026-12-01，基线 65fd033）结论：接受为基线
 
@@ -182,6 +208,8 @@
 
 规划方修订 2026-12-01：本节新增。完整决策表在规划方的计划目录（client-decisions.md）；这里只记执行方需要知道的事实和规则。
 
+> **U4/N5 历史凭据来源指令已废弃。** 本轮真实网关只从应用已保存配置读取；不得依此扫描环境或仓库 `.env*` 找密钥，直接 API 调用不能替代应用验收。
+
 - 实测（U4、N5）：13:40 计数服务名 `ai.noexp.workspace` 的条目为 0；固定账户 `gateway_api_key` 查不到（`security find-generic-password` 退出 44）；真实数据目录里没有 `.noexp_secret` 降级文件。时间线：卡 0 开始 85 → card1-c 结束 1（约 13:16）→ card1-a 结束 0（约 13:24）→ P0 开始 0（13:38）。删除来源没有核实。84 条遗留测试条目已不存在，卡 1 第 3 项的清理只需计数确认；应用已保存的网关密钥也不在了。主人决定（规划方修订 2026-12-01）：网关相关验收不再依赖它，改为直接调 API，密钥只复用本机已有配置（执行方进程的环境变量或仓库里已有的 `.env*`），找不到记"未测：本机无可复用的网关密钥"；做法见 executor-spec 第 5 节。
 - 实测（U6）：在卡 0 的 `automation.sb` 里再套一层 `sandbox-exec` 失败：`sandbox-exec: sandbox_apply: Operation not permitted`，退出码 71。外层配置只要有任何一条 deny 规则就失败（逐条试过 6 条），只有完全不带 deny 的外层才能嵌套。所以 R1 之后，测试和基准不能再跑在 `automation.sb` 里，隔离改由应用自己的测试配置提供（执行卡 1 第 3 项）。
 - 实测（U10）：本机 ego lite 是 v2.2.1。命令行只有 `--ego-server-name`（连接一个已命名的浏览器服务），没有独立配置目录的参数；说明写着空间创建时选 profile，同一 profile 的 cookie 和缓存与用户自己的标签页共用。契约测试因此改用专用 profile `noexp-contract`：执行方在计划 P11 第 0 步按 ego lite 自带说明新建，用 `NOEXP_EGO_CONTRACT_PROFILE` 指向，不碰主人日常 profile；建不了记未测（执行卡 4，主人决定，规划方修订 2026-12-01）。
@@ -190,6 +218,63 @@
   - card1-a：负责 I2、I4、I6、F3、D8 和 R1。实际改动：`crates/core/src/guard/{rules,user_rules,workspace_sandbox}.rs`、`crates/core/src/tools/workspace_tools.rs`、`crates/store/src/memory/{embedded,mod,palace_files,tests}.rs`、`crates/core/tests/command_guard_boundary.rs`、`crates/server/tests/round3_phase1c_e2e.rs`、`bench/scenarios/guards.mjs`、`bench/results/*`。自述不在范围内、留给后续的：`crates/core/src/run/**`（RunCtx）、`crates/kernel/src/{types,ports}.rs` 的终端请求契约、`crates/app/src/dispatch_workspace.rs` 的人工终端入口、`crates/app/src/dispatch.rs` 和 `crates/net`（D8）、`src/**`（前端仍显示 `node:*`）、`README.md`、`docs/CHANGELOG.md`。R1、D8 没有做。
   - card1-b：负责运行状态、事件补发、空助手消息、R5。没有提交；会失败的检查在 `failing-checks.patch`，涉及 `bench/scenarios/{reliability,smoke,event-reconnect,run-recovery}.mjs` 和 `crates/app/tests/run_lifecycle.rs`。
   - card1-c：负责 B8、B9、钥匙串注入、并发恢复。实际改动：`crates/net/src/sse.rs`、`crates/net/tests/stage4_retry_timeout.rs`、`crates/store/src/{secrets,sqlite}.rs`、`crates/store/src/memory/embedded.rs`（2 行）、`crates/store/tests/secret_configuration.rs`、`bench/scenarios/keychain.mjs`、`README.md`、`docs/CHANGELOG.md`、`bench/results/*`。自述不在范围内：`package.json`、`bench/run.mjs`（S1 没有接进总入口）、`crates/core/src/run/streaming.rs`（并发恢复只留了复现证据）。
-- 规则（N5）：网关相关验收直接调 API（临时数据目录加 HTTP 命令接口 `save_config`，或 `curl`），密钥只复用本机已有配置，不打印、不写日志和提交、不写系统钥匙串，找不到记未测；人工验收不得删除或改写应用已保存的网关配置；"未配网关"的空状态用临时数据目录走。已写进 executor-spec 第 5 节（规划方修订 2026-12-01，主人决定）。
+- **历史规则（N5，凭据来源及以直接 API 代替应用验收已废弃）：**网关相关验收直接调 API（临时数据目录加 HTTP 命令接口 `save_config`，或 `curl`），密钥只复用本机已有配置，不打印、不写日志和提交、不写系统钥匙串，找不到记未测；人工验收不得删除或改写应用已保存的网关配置；"未配网关"的空状态用临时数据目录走。已写进 executor-spec 第 5 节（规划方修订 2026-12-01，主人决定）。
 - 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。
 - Card 2.5（card2-rust 观察）：`crates/core/src/guard/ask_gate.rs` 中的 `approved_for_run` 集合在运行结束后尚未释放对应 `run_id` 的条目（原 `clear_run_grants` 为零引用函数，已在 2.5 删除）；后续卡 3/4 应在运行终止守卫（`ActiveRunGuard::drop`）中释放单次运行授权，避免长驻进程内存缓慢累积。
+- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。（注：`3a8ba2d` 已解除 `ledger_closed == 86` 断言；不计入统计小节仍坚持使用无序列表，禁止放入 `[A-Z]-\d\d` 表格行，以免影响 `code_metrics.rs` 统计。）
+
+### 卡 1（2026-12-01，合并于 9f72cec）结论：通过并合入 main（残留项转入卡 2.5）
+
+- 计划 P1 完成情况：`3a8ba2d` 已解除 `crates/server/tests/multitask_full_e2e.rs` 中 `ledger_closed == 86` / `ledger_total == 86` 断言（U3）；`03892ee` 已接入测试隔离配置 `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`。
+- 执行卡 1（1.1–1.8）全部合入 `main`（合并提交 `6eed2a7`、`55e8fd2`、`2c3c210`、`9f72cec`），覆盖 D8a/D8b、B8/B9（0 次重试）、B12/B13、S1 单账户钥匙串与测试隔离、P2 并发上限恢复、P5 空助手消息清理、R1 macOS `sandbox-exec` 沙箱与非 macOS 显式 `Unavailable`（`TRM-020`）拒绝（`R1a`/`R1b`）、R5 启动崩溃恢复（`A5`）及 M4 报错文案/未配网关引导（`K3`/`K4`）。
+- 实测基准（`bench/results/2026-12-01T07-19-17.json`）：**必过项 37/37 全部通过（0 FAIL / 0 SKIP）**；计分项 25 通过、1 不通过（`I5a`，逐步确认模式按设计每条都问，已于 U23 退出计分改为仅记录 `record`、由 `I5b` 唯一承担自动/YOLO 模式免询问计分）、2 未测（`J4` 真实 ego lite 契约测试排卡 4，`J5` OpenSSH 按 N1/N2 暂缓）；扩展项 9 通过、3 不通过。
+- 残留问题统一转入卡 2.5 第 5 项，避免闭环遗漏：`P1`（跨对话 `fetch_ref` 归属校验）、`F4b`（受污运行中模型调用 `remember` 触发 Ask）、`X2`（回环无密钥网关 `sync_gateway_models` 放行），以及 `I5a` 测法同步与 `bench/lib/scorecard.mjs` 补齐 `K`/`R`/`S` 分组渲染。
+- 事实纠偏：`docs/CHANGELOG.md` 第 17 行误称支持 `bwrap on Linux`，与 `crates/drivers/src/terminal/sandbox.rs` 按 M1/U7 仅支持 macOS `sandbox-exec`、非 macOS 返回 `Unavailable`（`TRM-020`）不符，已在 U16 同步更正。
+
+### 规划方决议（2026-12-01 补充，U16 到 U23）
+
+- **U16（卡 1 闭环、权威与超时纠偏、残留转卡 2.5）**：同步卡 0 / P1 / 卡 1（`9f72cec`）完成状态；统一 `P0`/`M0` 与 `X0`/`U0` 权威表述（代码是现状、文档是目标；按文档改代码，差异写入回报），派发与 6 段式回报格式以 `executor-spec.md`（`X0`）为准；修正 `M4` 与 `repair-plan.md` 超时重试为 **0 次重试**（终态并保留已收正文，匹配 B8/B9 与实现）；更正 `CHANGELOG.md:17` `bwrap` 事实错误；显式标注 `M11` 保留未用、理顺 `M16` 位置并将审核范围扩至 `M3 到 M21`；将卡 1 残留失败项 `P1`/`F4b`/`X2`、`I5a` 测法同步与 `bench/lib/scorecard.mjs` K/R/S 分组渲染统一路由至卡 2.5。
+- **U17（`<untrusted_project_context>` S-08 边界修复与 M8 提示词前移）**：审计确认 `attach_project_context` 将 `<untrusted_project_context>` 拼入 `system_prompt` 且未进边界转义表（违背 S-08），排入卡 2.5 迁回 `role: user` 隔离块、补齐闭合标签转义与 `active_dir`/`branch`/`changed_files` 清洗并增设必过基准 `S2`；卡 3.5 经 `PromptCompileInput` 单次编译将其计入 `TokenBudget` 并纳入 `remember` 不可信重合检查（`R14a`），同时将 `M8` 提示词 v2 与 Agent 理解升级从卡 6 前移至新卡 3.5，使 R2/R3/R4/R10 均建立在 v2 协议之上。
+- **U18（R13 / M19 本地代码检索与局部编辑核心工具及 LSP 决议）**：在卡 3.5 新增纯 Rust 零子进程的 `workspace_glob`、`workspace_grep`、`workspace_edit_file`（独立子模块 `workspace_search.rs` / `workspace_edit.rs`，过路径与敏感文件守卫并强制 `GRD-040` 先读后改）；针对个人 macOS 自用定位正式决定暂缓内置 LSP 守护进程，实时编译诊断由 R16 `post_edit` 钩子承接，高阶 IDE 语义按需通过卡 5 MCP 插件接入。
+- **U19（历史模型路由/协议已被 GW-01 取代；R14 / M20 + 升级版 M8：T3 Code 启发式提示词理解、辅助模型路由与推理配置）**：落地 `l1_protocol_v2`（含 `{{MODE}}`、`<runtime_info>`、完整 `<untrusted_*>` 清单）、三阶段决策完备 `[PLAN MODE]`、`submit_plan`/`update_plan_step` ↔ `WorkflowState` 闭环及 `approve_workflow_plan` 存档点硬门禁；新增 `auxiliary_model`/`commit_model`/`default_reasoning_effort`/`commit_style` 与 `ReasoningEffort` 的 OpenAI/Claude 线协议映射；将 `enhancer`/`compactor` 收口至唯一入口 `ModelClient::stream_turn`，建立 `text_gen.rs` 结构化 JSON 管道（按卡分阶段接入增强/压缩、R10 提交/分支、异步标题，保证新增公开项同卡即有产品调用者）；全过程严守 `crates/kernel/src/*.rs <= 1500` 行与 `ts-rs` 零 `bigint`；卡 4 落地角色 v2 与 Verifier 严格 JSON（删 `PASS` 前缀兜底），卡 6 落地异步对话标题精炼。
+- **U20（外部 CLI 探测 `cli_agents` 两步清理）**：卡 2（M12 第 5 项）删除 `crates/drivers/src/cli_agents/mod.rs` 3 个仅测试调用函数；卡 2.5 原子移除装饰性 `ProbeExternalClis` / `WorkspaceBar` 徽章并同步更新 `README.md` 与源码断言测试（回收 7 行 `kernel` 与 353 行 `drivers`）。
+- **U21（历史多模型要求已被 GW-01 同模型多 Agent 取代；R15 / M21 上篇：Orca 式多模型并行对比 Prompt Fanout）**：放于卡 5.5，直接复用 R2 工作树、R3 基础存档点与 R4 改动审查面板实现 2–4 模型并行运行、并排对比与带前置安全存档点的显式合并/丢弃清理。
+- **U22（R16 / M21 下篇：轻量生命周期钩子）**：支持 `pre_tool`/`post_edit`/`pre_commit`/`post_turn`；仓库 `.noexp/hooks.json` 必须经 `AskGate` SHA-256 哈希审批且改动即失效重问；强制在 R1 沙箱内执行并过 M3 固定底线与用户拒绝规则，带 `NOEXP_HOOK_ACTIVE=1` 防递归、≤60s 超时、≤3 条/事件与 <1s 取消；核心三项（`pre_tool`/`post_edit`/`post_turn`）落卡 3.5 以立即承接编译诊断替代 LSP，`pre_commit` 落卡 5.5 挂接 R10。
+- **U23（`benchmark.md` 与 `glossary.md` 全量同步）**：将卡 1 的 `A5`/`B12`/`B13`/`K4`/`R1a`/`R1b`/`S1` 升入基准正表、补全第二轮检查编号与 `X1`/`X2`/`X5` 扩展项、将 `I5a` 改为仅记录不计分（`I5b` 唯一承担自动/YOLO 计分）并预登记 `S2`/`R10a`/`R13a`–`R13c`/`R14a`–`R14d`/`R15a`/`R16a`–`R16b` 与卡 2.5 收口项；`glossary.md` 在完整保留原 29 项概念与 15 个错误码前缀前提下追加 7 项核心概念与 10 个现存未登记 Rust 错误码前缀。
+
+
+## 2026-12-02 历史集成记录（不计入 86 条）
+
+各行“当前处理”“验证状态”和后续条目中的进行时均指它们写入的那一批。SSE 重连、窄布局、默认工作区、浏览器会话与编译结果的后续证据见[当前交付状态](integration-progress.md#current-status)。
+
+| 编号 | 复现与当前处理 | 验证状态 |
+| --- | --- | --- |
+| INT-BASE-01 | 卡 2–6 与主树 WIP 发生 55 路径冲突；保留统一命令、布局、Run/Ask/StoredOutput，迁移新增行为 | 全量测试可编译；完整运行验收中 |
+| GOV-008 | UI 重设计测试读产品源码；改为执行模块、SSR 输出与实际 HTTP 响应。旧 SSE fetch 替身正在迁到真实服务器 | 静态真实性门禁通过；SSE 迁移待完成 |
+| UI-Audit-1 / UI-Audit-7 | 极限拖动把聊天区缩到约 285px；根据真实容器宽度约束360px并遵守面板比例边界 | 失败先行，布局/审计19条通过；真机待测 |
+| UI-Audit-4 | Collaborate 审批理由未匹配旧 Supervised 翻译路径 | 失败先行，三语协作术语修复；真机待测 |
+| P1-7 | HTTP 200 的业务错误在提示词增强被误归为连接故障 | 真实 TCP 测试失败已确认，分类修复中 |
+| UI-Sidebar-1 | 用户要求移除左侧技能卡片区；真实 Sidebar 渲染用例先复现仍显示技能标题 | 卡片、专属属性与图标逻辑已移除；15 条相关测试与构建通过，1440px/390px 真实浏览器通过 |
+| INT-M7-01 | HTTP 原来可请求电脑命令；隔离原生驱动、命令来源、模型能力与前端入口 | 真实 HTTP 先复现 200 放行后变 404，4 条后端/9 条界面回归通过，其余 M7 待验收 |
+
+### 当批追加的工作区导航与文件问题
+
+| 编号 | 问题 | 当前状态 |
+|---|---|---|
+| UI-Nav-1 | 顶栏与工作区重复显示同一组功能标签，挤占模型和内容空间 | 真实 React 渲染回归已复现；统一到工作区内切换栏，顶栏仅负责开关 |
+| B-Files-1/2 | 本地目录开发缺少文件视图、目录浏览与安全保存 | 真实临时文件/SQLite/Git 的后端 6 条、HTTP 5MiB/CSRF 1 条通过；界面实际保存和引用已走通，双端完整验收中 |
+| UI-State-1 | 全局工作区缓存把另一对话的目录、Diff、加载状态带入当前对话；失败绑定可导致永久加载 | 按对话迁移全部调用者，真实 HTTP 回归先复现后通过 |
+| UI-Browser-1 | 浏览会话列表和执行结果跨对话共用；关闭旧标签错误清掉当前绑定 | 前端按对话/空间归属，关闭后 SQL 条件更新；真实 server/SQLite 关闭与并发回归通过 |
+| B-Files-3 | 手动文件操作与模型工具文件安全实现不同，模型路径仍接受二进制和硬链接 | 已取得真实模型文件工具失败用例；公共文件访问边界迁移中 |
+
+### 2026-12-02 当批集成跟进
+
+- UI-Run-Usage: real gateway usage packets consumed a run sequence number but the UI and replay path ignored them. The shared cursor now consumes text, reasoning and usage; five regression checks and live Web/native replies complete normally.
+- UI-Terminal-Approval: Stop previously could not reach a pending terminal Ask. One cancellation channel now covers approval and execution; the real process/file test passes.
+- INT-M7-Profile: explicit native profiles no longer migrate user databases or access the system secret backend. Three temporary SQLite/file checks pass; a native gateway reply is verified.
+- B-Workspace-Default: implement the authorized Documents/noexp/local-date workspace creation, durable conversation binding, lazy idempotence and explicit missing-directory error. UI and contract are integrated; backend and acceptance are in progress.
+- UI-Web-Session: real isolated browser sessions on two local server ports overwrite the same cookie name. Independently reproduced; a per-listener correction is under review.
+
+- B-Workspace-Notice：创建工作区打开分栏时组件重挂，保存位置提示丢失；通知归原 workspace store，订阅移至 App 稳定生命周期，实际创建 UI 与真实 HTTP 状态回归验证。
+- UI-Workspace-Key：两个兄弟组件使用同一个聊天 key，造成旧栏残留；按 bar/picker 命名空间区分，浏览器实际栏数 2 → 1。
+- CI-Platforms：复用既有三平台安装包 workflow；启动验证统一为真实临时 HTTP server 流程，Rust 测试环境通过 Node 跨平台传递。当前本机检查通过，外部平台 CI 未运行。

@@ -13,12 +13,13 @@ interface DiagnosticsState {
   loading: boolean;
   error: string | null;
   selectedRunId: string | null;
+  selectedConversationId: string | null;
   events: RunTraceEvent[];
   diagnoseReport: DiagnoseReport | null;
   diagnoseLoading: boolean;
   diagnoseError: string | null;
-  loadForRun: (runId?: string | null) => Promise<void>;
-  refresh: (params?: { runId?: string | null; conversationId?: string | null }) => Promise<void>;
+  loadForRun: (runId?: string | null, conversationId?: string | null) => Promise<void>;
+  refresh: () => Promise<void>;
   runDiagnose: () => Promise<void>;
 }
 
@@ -26,28 +27,26 @@ export const useDiagnosticsStore = create<DiagnosticsState>((set, get) => ({
   loading: false,
   error: null,
   selectedRunId: null,
+  selectedConversationId: null,
   events: [],
   diagnoseReport: null,
   diagnoseLoading: false,
   diagnoseError: null,
 
-  loadForRun: async (runId = null) => {
-    set({ selectedRunId: runId });
-    await get().refresh({ runId });
+  loadForRun: async (runId = null, conversationId = null) => {
+    set({ selectedRunId: runId, selectedConversationId: conversationId, events: [] });
+    await get().refresh();
   },
 
-  refresh: async (params) => {
-    const runId = params?.runId ?? get().selectedRunId;
+  refresh: async () => {
+    const { selectedRunId: runId, selectedConversationId: conversationId } = get();
+    const stillSelected = () => get().selectedRunId === runId && get().selectedConversationId === conversationId;
     set({ loading: true, error: null });
     try {
-      const events = await ipc.getRunTrace({
-        runId,
-        conversationId: params?.conversationId ?? null,
-        limit: 200,
-      });
-      set({ events, loading: false });
+      const events = await ipc.getRunTrace({ runId, conversationId, limit: 200 });
+      if (stillSelected()) set({ events, loading: false });
     } catch (err) {
-      set({ error: extractErrorMessage(err), loading: false });
+      if (stillSelected()) set({ error: extractErrorMessage(err), loading: false });
     }
   },
 

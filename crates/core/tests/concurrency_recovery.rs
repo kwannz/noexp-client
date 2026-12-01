@@ -122,7 +122,7 @@ fn concurrency_cap_decrements_on_429_and_recovers_by_one_every_5_consecutive_suc
         .expect("save config");
 
     let runner = RunEngine::new(
-        Arc::new(HttpModelClient::default()),
+        Arc::new(HttpModelClient::production().expect("HTTP transport")),
         store.clone(),
         Arc::new(MockBrowserDriver::default()),
         Arc::new(AskGate::new()),

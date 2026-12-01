@@ -138,7 +138,16 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
     null,
   );
 
-  // Non-command approval kinds & payment MUST return null
+  // Non-command approval kinds, payment & desktop computer_control MUST return null
+  assert.equal(
+    keysMod.deriveCommandPrefixCandidate({
+      ...safeReq,
+      kind: "guard_action",
+      category: "computer_control",
+      actionsPreview: ["[headless/background] right-click @s1:e2 on Notes"],
+    }),
+    null,
+  );
   assert.equal(
     keysMod.deriveCommandPrefixCandidate({
       ...safeReq,
@@ -342,10 +351,9 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
 
   termHarness.useTerminalStore.setState({
     entries: [
-      { ...entries[0], execId: "e-run", status: "running", storedOutputId: null },
+      { ...entries[0], execId: "e-run", status: "running", manualControl: "running", storedOutputId: null },
       { ...finished[0], execId: "e-done", status: "done", storedOutputId: "ref-99" },
     ],
-    runningExecId: "e-run",
   });
   const paneHtml = renderToStaticMarkup(
     React.createElement(
@@ -455,7 +463,10 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     { liveZustand: true },
   );
   wsHarness.useWorkspaceStore.setState({
-    status: {
+    byConversation: { "conv-1": {
+      loadingStatus: false, loadingDiff: false, loadingHooks: false, mutating: false,
+      error: null, diffText: "", hooks: [],
+      status: {
       rootPath: "/repo/demo",
       worktreePath: null,
       branch: "main",
@@ -473,7 +484,8 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
           createdAt: "2026-12-01T00:00:00Z",
         },
       ],
-    },
+      },
+    } },
   });
   const drawerHtml = renderToStaticMarkup(
     React.createElement(

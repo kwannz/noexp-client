@@ -6,6 +6,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        sidebar: "rgb(var(--bg-sidebar-rgb) / <alpha-value>)",
         canvas: "rgb(var(--bg-canvas-rgb) / <alpha-value>)",
         surface: "rgb(var(--bg-surface-rgb) / <alpha-value>)",
         elevated: "rgb(var(--bg-elevated-rgb) / <alpha-value>)",

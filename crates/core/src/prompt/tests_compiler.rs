@@ -361,7 +361,7 @@ fn on_demand_tool_disclosure_activates_for_browser_flag_or_preset() {
 
 #[tokio::test]
 async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback() {
-    let client = net::HttpModelClient::default();
+    let client = net::HttpModelClient::production().expect("HTTP transport");
 
     let config = GlobalConfig {
         api_key: String::new(),
@@ -465,7 +465,7 @@ async fn enhance_prompt_via_gateway_uses_live_openai_gateway() {
         socket.write_all(resp.as_bytes()).await.expect("write");
     });
 
-    let client = net::HttpModelClient::default();
+    let client = net::HttpModelClient::production().expect("HTTP transport");
     let config = GlobalConfig {
         gateway_base_url: format!("http://{addr}/v1"),
         api_key: "sk-live-test".to_string(),

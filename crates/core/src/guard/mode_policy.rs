@@ -304,6 +304,35 @@ pub fn command_targets_outside_workspace(command: &str, workspace_root: &Path) -
     false
 }
 
+/// M5 file-edit rule after validating the target within an existing or newly proposed workspace.
+pub(crate) fn file_write_permission(mode: PermissionMode, granted: bool, path: &Path) -> PermissionVerdict {
+    match mode {
+        PermissionMode::Plan => deny(
+            "PRM-010",
+            "Plan mode is read-only and blocks all file writes. Switch to Collaborate or YOLO to modify files.",
+            RuleLayer::Default,
+            RULE_PLAN_READONLY,
+        ),
+        PermissionMode::Collaborate => {
+            if granted {
+                PermissionVerdict::Allow
+            } else {
+                PermissionVerdict::Ask {
+                    reason: format!(
+                        "Collaborate mode requires confirmation before writing '{}'",
+                        path.display()
+                    ),
+                    suggested_prefix: None,
+                    category: RiskCategory::DeleteData,
+                    rule_layer: RuleLayer::Default,
+                    rule_id: RULE_COLLABORATE_WRITE.to_string(),
+                }
+            }
+        }
+        PermissionMode::Yolo => PermissionVerdict::Allow,
+    }
+}
+
 /// Single centralized M5 decision function covering every cell of the 3-mode permission table.
 pub fn evaluate_mode_policy(
     ctx: &ModePolicyContext<'_>,
@@ -378,32 +407,7 @@ pub fn evaluate_mode_policy(
                 return deny(code, err.to_string(), RuleLayer::Fixed, "fixed.path_sandbox");
             }
 
-            // M5 Row 2: Write/edit inside workspace.
-            match ctx.mode {
-                PermissionMode::Plan => deny(
-                    "PRM-010",
-                    "Plan mode is read-only and blocks all file writes. Switch to Collaborate or YOLO to modify files.",
-                    RuleLayer::Default,
-                    RULE_PLAN_READONLY,
-                ),
-                PermissionMode::Collaborate => {
-                    if ctx.conversation_file_edits_granted {
-                        PermissionVerdict::Allow
-                    } else {
-                        PermissionVerdict::Ask {
-                            reason: format!(
-                                "Collaborate mode requires confirmation before writing '{}'",
-                                path.display()
-                            ),
-                            suggested_prefix: None,
-                            category: RiskCategory::DeleteData,
-                            rule_layer: RuleLayer::Default,
-                            rule_id: RULE_COLLABORATE_WRITE.to_string(),
-                        }
-                    }
-                }
-                PermissionMode::Yolo => PermissionVerdict::Allow,
-            }
+            file_write_permission(ctx.mode, ctx.conversation_file_edits_granted, path)
         }
 
         M5Action::ExecCommand { command } => {

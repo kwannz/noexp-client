@@ -4,8 +4,8 @@ use serde_json::Value;
 use ts_rs::TS;
 use crate::error::AppError;
 
-pub const DEFAULT_MODEL_ID: &str = "claude-sonnet-4";
-pub const DEFAULT_GATEWAY_URL: &str = "https://api.openai.com/v1";
+pub const DEFAULT_MODEL_ID: &str = "gpt-6.1-terra";
+pub const DEFAULT_GATEWAY_URL: &str = "https://ai.noexp.net/v1";
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
 pub const DEFAULT_SYSTEM_PROTOCOL: &str = "You are noexp, a precise, helpful AI assistant. \
 Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
@@ -36,7 +36,7 @@ pub struct Attachment {
     pub data_url_or_path: String, #[ts(type = "number")] pub size_bytes: u64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct TokenUsage { pub prompt_tokens: u32, pub completion_tokens: u32, pub total_tokens: u32, pub cost_usd: f64 }
+pub struct TokenUsage { pub prompt_tokens: Option<u32>, pub completion_tokens: Option<u32>, pub total_tokens: Option<u32>, pub cost_usd: Option<f64> }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MessageNode {
@@ -51,13 +51,53 @@ pub struct MessageNode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum PermissionMode { Plan, #[default] #[serde(alias = "supervised", alias = "auto_edit")] Collaborate, #[serde(alias = "auto")] Yolo }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum ReasoningEffort { #[default] Default, Low, Medium, High, Max }
+pub enum ReasoningEffort {
+    #[default]
+    Default,
+    Low,
+    Medium,
+    High,
+    #[serde(rename = "xhigh")]
+    #[ts(rename = "xhigh")]
+    XHigh,
+    Max,
+}
+
+impl ReasoningEffort {
+    pub const ALL: [Self; 6] = [
+        Self::Default,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::XHigh,
+        Self::Max,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all="lowercase")]
+pub enum GatewayTransport { #[default] Websocket, Http }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String, pub title: String, pub active_model: String,
     #[serde(alias = "presetId")] pub skill_id: Option<String>,
     pub root_message_id: Option<String>, pub rolling_summary: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub parent_conversation_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub fork_message_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub context_end_message_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub workspace_owner_id: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub browser_profile_id: Option<String>,
     #[serde(default)] pub browser_control_state: BrowserControlState, #[serde(default)] #[ts(optional = nullable)] pub browser_space_id: Option<String>,
     #[serde(default)] pub tags: Vec<String>,
@@ -72,10 +112,27 @@ pub struct Conversation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
     pub id: String, pub name: String, pub provider: String, pub tags: Vec<String>,
-    pub billing_multiplier: f64, pub context_window: u32, pub input_price_per_1k: f64,
-    pub output_price_per_1k: f64, #[serde(default)] pub is_estimated: bool,
+    pub billing_multiplier: Option<f64>, pub context_window: Option<u32>, pub input_price_per_1k: Option<f64>,
+    pub output_price_per_1k: Option<f64>, #[serde(default)] pub is_estimated: bool,
     #[serde(default)] pub supported_efforts: Vec<ReasoningEffort>,
 }
+impl Default for ModelSpec {
+    fn default() -> Self {
+        Self {
+        id: DEFAULT_MODEL_ID.into(),
+        name: DEFAULT_MODEL_ID.into(),
+        provider: String::new(),
+        tags: Vec::new(),
+        billing_multiplier: None,
+        context_window: None,
+        input_price_per_1k: None,
+        output_price_per_1k: None,
+        is_estimated: true,
+        supported_efforts: ReasoningEffort::ALL.to_vec(),
+        }
+    }
+}
+
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum SkillCategory { #[default] General, Research, Development, Operations, Analysis, Custom }
@@ -95,6 +152,8 @@ pub struct Skill {
 pub struct GlobalConfig {
     pub gateway_base_url: String, #[serde(default)] pub api_key: String,
     #[serde(default)] pub has_api_key: bool,
+    #[serde(default)] pub gateway_transport: GatewayTransport,
+    #[serde(default)] pub gateway_migration_notice: bool,
     #[serde(default)] #[ts(optional = nullable)] pub api_key_hint: Option<String>,
     #[serde(default)] pub keychain_degraded: bool, pub global_user_rules: String,
     pub balance_usd: f64, pub default_model: String, pub max_self_heal_retries: u32,
@@ -111,10 +170,11 @@ impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
             gateway_base_url: DEFAULT_GATEWAY_URL.to_string(), api_key: String::new(), has_api_key: false,
+            gateway_transport:GatewayTransport::default(), gateway_migration_notice:false,
             api_key_hint: None, keychain_degraded: false, global_user_rules: String::new(), balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(), max_self_heal_retries: 2,
             default_permission_mode: PermissionMode::Collaborate, command_allow_prefixes: Vec::new(),
-            command_deny_prefixes: Vec::new(), strict_grounding: false, auxiliary_model: None, commit_model: None,
+            command_deny_prefixes: Vec::new(), strict_grounding: false, auxiliary_model: Some(DEFAULT_MODEL_ID.into()), commit_model: Some(DEFAULT_MODEL_ID.into()),
             default_reasoning_effort: ReasoningEffort::Default, commit_style: default_commit_style(),
         }
     }
@@ -170,7 +230,7 @@ impl RunPhase {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh }
+pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh, ComputerControl }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum AskKind { #[default] GuardAction, SiteAccess, EnableCapability, TrustHost }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -247,7 +307,7 @@ pub struct PromptEnhanceResult { pub enhanced_prompt: String, pub model: String 
 
 // --- Stage 5 Contracts: 6.4 Capabilities, 6.6 Memory Palace, 6.7 Browser ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum CapabilityKind { Browser, Ssh }
+pub enum CapabilityKind { Browser, Ssh, Computer }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationCapability { pub conversation_id: String, pub capability: CapabilityKind, pub granted_at: String }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -265,7 +325,7 @@ pub struct PalaceConfig {
     pub id: String, pub name: String, #[serde(default)] pub backend: MemoryBackendKind,
     #[serde(default)] #[ts(optional = nullable)] pub external_url: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub external_api_key: Option<String>,
-    #[serde(default)] pub has_external_api_key: bool, pub embedding_model: String,
+    #[serde(default)] pub has_external_api_key: bool, #[serde(skip)] #[ts(skip)] pub embedding_model: String,
     pub embedding_dim: u32, pub chunk_size: u32, pub chunk_overlap: u32,
     #[serde(default)] pub keyword_only: bool, #[serde(default)] pub updated_at: String,
 }
@@ -536,6 +596,6 @@ pub struct WorkspaceHookSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct CommitMessageDraft { pub subject: String, pub body: String, pub model: String }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct FanoutBranchSummary { pub branch_id: String, pub model_id: String, pub branch_name: String, pub worktree_path: String, pub status: String, pub reply: String, #[serde(default)] #[ts(optional = nullable)] pub error: Option<String>, #[serde(default)] pub verification_status: String, #[serde(default)] pub diff: String, #[serde(default)] pub changed_files: Vec<String>, #[serde(default)] pub prompt_tokens: u32, #[serde(default)] pub completion_tokens: u32, #[serde(default)] #[ts(type = "number")] pub duration_ms: u64 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct FanoutSessionView { pub session_id: String, pub conversation_id: String, pub workspace_root: String, pub prompt: String, pub base_checkpoint_id: String, pub base_sha: String, pub status: String, #[serde(default)] #[ts(optional = nullable)] pub merged_branch_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub pre_merge_checkpoint_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub merge_outcome: Option<crate::ports::WorktreeMergeOutcome>, #[serde(default)] pub branches: Vec<FanoutBranchSummary>, pub created_at: String, pub updated_at: String }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")] pub enum QueuedMessageStatus { #[default] Pending, Dispatched, Completed, Cancelled }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")] pub enum QueuedMessageStatus { #[default] Pending, AwaitingConfirmation, Dispatched, Completed, Cancelled }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct QueuedMessage { pub id: String, pub conversation_id: String, pub content: String, #[serde(default)] pub attachments: Vec<Attachment>, #[serde(default)] pub status: QueuedMessageStatus, #[serde(default)] #[ts(optional = nullable)] pub dispatched_run_id: Option<String>, #[serde(default)] pub created_at: String, #[serde(default)] pub updated_at: String }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct MessageQueueSnapshot { pub conversation_id: String, #[serde(default)] pub paused: bool, #[serde(default)] #[ts(optional = nullable)] pub pause_reason: Option<String>, #[serde(default)] pub items: Vec<QueuedMessage> }

@@ -159,7 +159,8 @@ impl SqliteStore {
         model_id: &str,
         phase: RunPhase,
     ) -> AppResult<()> {
-        let conn = self.lock_conn()?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
         let now = Utc::now().to_rfc3339();
         let phase_str = phase_to_db(phase);
         let ended_at: Option<&str> = if phase.is_terminal() {
@@ -167,7 +168,7 @@ impl SqliteStore {
         } else {
             None
         };
-        conn.execute(
+        tx.execute(
             "INSERT INTO runs (
                 run_id, parent_run_id, conversation_id, assistant_message_id,
                 model_id, phase, started_at, updated_at, ended_at
@@ -189,6 +190,23 @@ impl SqliteStore {
             ],
         )
         .db()?;
+        if phase.is_terminal() {
+            let restored = tx.execute(
+                "UPDATE queued_messages SET status = 'pending', dispatched_run_id = NULL, updated_at = ?1
+                 WHERE dispatched_run_id = ?2 AND status = 'awaiting_confirmation'",
+                params![now, run_id],
+            ).db()?;
+            if restored > 0 {
+                tx.execute(
+                    "INSERT INTO conversation_queue_state (conversation_id, paused, pause_reason, updated_at)
+                     VALUES (?1, 1, 'input_delivery_unconfirmed', ?2)
+                     ON CONFLICT(conversation_id) DO UPDATE SET
+                     paused = 1, pause_reason = excluded.pause_reason, updated_at = excluded.updated_at",
+                    params![conversation_id, now],
+                ).db()?;
+            }
+        }
+        tx.commit().db()?;
         Ok(())
     }
 

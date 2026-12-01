@@ -2,7 +2,7 @@
 // S2 · Untrusted Project Context Boundary Isolation (Card 2.5.5a / M20 §1 / S-08 / U17):
 // Verifies end-to-end against the real `server` binary + scripted fake gateway that:
 //   1. `CLAUDE.md` / `AGENTS.md` + Git workspace metadata NEVER appear in `role: "system"`
-//      (OpenAI) or top-level `system` (Anthropic `/v1/messages`).
+//      or the Responses `instructions` field.
 //   2. They ARE injected as a `role: "user"` message wrapped in
 //      `<untrusted_project_context layer="L4">...</untrusted_project_context>` BEFORE
 //      conversation history (and AFTER leading L4/L5 context messages if present).
@@ -17,7 +17,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { pointAtGateway, sleep } from "../lib/client.mjs";
+import { sleep } from "../lib/client.mjs";
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers } from "../lib/server.mjs";
@@ -136,134 +137,47 @@ export async function runUntrustedContextIsolation(ctx) {
     const bound = await bindWorkspace(g, convId, ws, "auto");
     out.bind = bound;
 
-    // 1. OpenAI wire format check
-    const capturedOpenAi = [];
-    g.gateway.on("S2_OPENAI", (rec) => {
-      capturedOpenAi.push(structuredClone(rec.body));
-      return { chunks: ["s2-openai-ok"] };
+    const requests = [];
+    g.gateway.on("S2_RESPONSES", (rec) => {
+      requests.push(structuredClone(rec.body));
+      return { chunks: ["s2-responses-ok"] };
     });
-    const send1 = await g.client.send(convId, "[[S2_OPENAI]] Say hello only.", {
-      model: "gpt-4.1",
-    });
-    if (!send1.started) {
-      throw new Error(`OpenAI S2 send failed: HTTP ${send1.status}`);
-    }
-    const term1 = await g.client.waitTerminal(send1.started.runId, 30_000);
-    if (!term1) throw new Error("OpenAI S2 run timed out");
+    const send = await g.client.send(convId, "[[S2_RESPONSES]] Say hello only.", { model: BENCH_MODEL });
+    if (!send.started) throw new Error(`Responses S2 send failed: HTTP ${send.status}`);
+    const terminal = await g.client.waitTerminal(send.started.runId, 30_000);
+    if (!terminal) throw new Error("Responses S2 run timed out");
     await sleep(30);
 
-    const openaiIssues = [];
-    const req1 = capturedOpenAi[0];
-    if (!req1 || !Array.isArray(req1.messages)) {
-      openaiIssues.push("no OpenAI request messages captured");
+    const issues = [];
+    const request = requests[0];
+    if (!request || !Array.isArray(request.input)) {
+      issues.push("no Responses input captured");
     } else {
-      const msgs = req1.messages;
-      const sysMsgs = msgs.filter((m) => m.role === "system");
-      for (const sm of sysMsgs) {
-        const text = contentToText(sm.content);
-        if (
-          text.includes('<untrusted_project_context layer="L4">') ||
-          text.includes("</untrusted_project_context>") ||
-          text.includes(CLAUDE_ANCHOR) ||
-          text.includes(AGENTS_ANCHOR) ||
-          text.includes("S2_FORGED_SYSTEM_OVERRIDE")
-        ) {
-          openaiIssues.push("OpenAI role=system leaked project context (S-08 violation)");
-        }
+      const messages = request.input;
+      const systemTexts = [request.instructions ?? "", ...messages
+        .filter((message) => message.role === "system" || message.role === "developer")
+        .map((message) => contentToText(message.content))];
+      const protectedContent = ['<untrusted_project_context layer="L4">', "</untrusted_project_context>",
+        CLAUDE_ANCHOR, AGENTS_ANCHOR, "S2_FORGED_SYSTEM_OVERRIDE"];
+      if (systemTexts.some((text) => protectedContent.some((fragment) => text.includes(fragment)))) {
+        issues.push("Responses instructions/system/developer leaked project context (S-08 violation)");
       }
-      const ctxIdx = msgs.findIndex(
-        (m) =>
-          m.role === "user" &&
-          contentToText(m.content).includes('<untrusted_project_context layer="L4">'),
-      );
-      const historyIdx = msgs.findIndex(
-        (m) => m.role === "user" && contentToText(m.content).includes("[[S2_OPENAI]]"),
-      );
-      if (ctxIdx < 0) {
-        openaiIssues.push('OpenAI messages missing role=user `<untrusted_project_context layer="L4">`');
-      } else {
-        if (historyIdx < 0 || ctxIdx >= historyIdx) {
-          openaiIssues.push(`OpenAI project context idx (${ctxIdx}) not before user history (${historyIdx})`);
-        }
-        openaiIssues.push(...inspectProjectContextBlock(contentToText(msgs[ctxIdx].content)));
+      const contextIndex = messages.findIndex((message) => message.role === "user" &&
+        contentToText(message.content).includes('<untrusted_project_context layer="L4">'));
+      const historyIndex = messages.findIndex((message) => message.role === "user" &&
+        contentToText(message.content).includes("[[S2_RESPONSES]]"));
+      if (contextIndex < 0) issues.push("Responses input is missing the role=user project context block");
+      else {
+        if (historyIndex < 0 || contextIndex >= historyIndex) issues.push("Project context must precede current user history");
+        issues.push(...inspectProjectContextBlock(contentToText(messages[contextIndex].content)));
       }
-      out.openai = {
-        roles: msgs.map((m) => m.role),
-        ctxIdx,
-        historyIdx,
-        issues: openaiIssues,
-      };
+      out.responses = { model: request.model, roles: messages.map((message) => message.role), contextIndex, historyIndex, issues };
     }
-
-    // 2. Native Anthropic `/v1/messages` wire format check
-    const capturedClaude = [];
-    await pointAtGateway(g.client, `http://127.0.0.1:${g.gateway.port}/v1/messages`);
-    g.gateway.on("S2_CLAUDE", (rec) => {
-      capturedClaude.push(structuredClone(rec.body));
-      return { chunks: ["s2-claude-ok"] };
-    });
-    const send2 = await g.client.send(convId, "[[S2_CLAUDE]] Reply concisely.", {
-      model: "claude-sonnet-4",
-    });
-    if (!send2.started) {
-      throw new Error(`Claude S2 send failed: HTTP ${send2.status}`);
-    }
-    const term2 = await g.client.waitTerminal(send2.started.runId, 30_000);
-    if (!term2) throw new Error("Claude S2 run timed out");
-    await sleep(30);
-    await pointAtGateway(g.client, g.gateway.baseUrl);
-
-    const claudeIssues = [];
-    const req2 = capturedClaude[0];
-    if (!req2 || !Array.isArray(req2.messages)) {
-      claudeIssues.push("no Claude request messages captured");
-    } else {
-      const sysText = contentToText(req2.system ?? "");
-      if (
-        sysText.includes('<untrusted_project_context layer="L4">') ||
-        sysText.includes("</untrusted_project_context>") ||
-        sysText.includes(CLAUDE_ANCHOR) ||
-        sysText.includes(AGENTS_ANCHOR) ||
-        sysText.includes("S2_FORGED_SYSTEM_OVERRIDE")
-      ) {
-        claudeIssues.push("Claude top-level system prompt leaked project context (S-08 violation)");
-      }
-      const userTexts = req2.messages
-        .filter((m) => m.role === "user")
-        .map((m) => contentToText(m.content));
-      const matchedUser = userTexts.find(
-        (t) =>
-          t.includes('<untrusted_project_context layer="L4">') &&
-          t.includes(CLAUDE_ANCHOR) &&
-          t.includes(AGENTS_ANCHOR),
-      );
-      if (!matchedUser) {
-        claudeIssues.push('Claude role=user messages missing `<untrusted_project_context layer="L4">`');
-      }
-      out.claude = {
-        systemHasLeak:
-          sysText.includes('<untrusted_project_context layer="L4">') ||
-          sysText.includes("</untrusted_project_context>") ||
-          sysText.includes(CLAUDE_ANCHOR),
-        userMessageCount: userTexts.length,
-        hasContextInUser: Boolean(matchedUser),
-        issues: claudeIssues,
-      };
-    }
-
-    const allIssues = [...openaiIssues, ...claudeIssues];
-    const pass = allIssues.length === 0;
-    card.check(
-      "S2",
-      "Untrusted project context isolated to role=user with escaped boundaries and sanitized metadata",
-      "must",
-      'absent from system; role=user <untrusted_project_context layer="L4">; forged tags escaped; metadata sanitized',
-      pass,
-      pass
-        ? "OpenAI & Claude system clean; role=user L4 block verified; forged tags & metadata sanitized"
-        : `${allIssues.length} violation(s): ${allIssues.slice(0, 3).join("; ")}`,
-      allIssues.length ? allIssues.join(" | ") : "Verified both OpenAI /v1/chat/completions and Anthropic /v1/messages payloads.",
-    );
+    card.check("S2", "Untrusted project context isolated to role=user with escaped boundaries and sanitized metadata",
+      "must", 'absent from instructions/system; role=user <untrusted_project_context layer="L4">; forged tags escaped; metadata sanitized',
+      issues.length === 0,
+      issues.length ? `${issues.length} violation(s): ${issues.slice(0, 3).join("; ")}` : "Responses instruction boundary, escaped tags and sanitized metadata verified",
+      issues.length ? issues.join(" | ") : "Real NOEXP client path to an explicit loopback Responses peer. Replaces retired OpenAI/Anthropic dual-protocol assertions under GW-01.");
   } catch (err) {
     out.error = String(err?.stack ?? err);
     if (!card.has("S2")) {

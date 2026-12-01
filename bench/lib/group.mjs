@@ -1,7 +1,7 @@
 // A "group" is one fresh temp data directory + one real server process + one fake gateway
 // + one authenticated client session.
 import path from "node:path";
-import { createGateway } from "./gateway.mjs";
+import { BENCH_MODEL, createGateway } from "./gateway.mjs";
 import { startServer } from "./server.mjs";
 import { connect, readAssistant, sleep, summariseRun } from "./client.mjs";
 
@@ -11,7 +11,7 @@ export async function startGroup(ctx, name, extraOpts = {}) {
   let server = null;
   let client = null;
   try {
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, ...extraOpts });
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, ...extraOpts, gatewayPort: gateway.port });
     client = await connect(server, gateway.baseUrl);
   } catch (err) {
     if (server) await server.stop();
@@ -34,7 +34,7 @@ export async function startGroup(ctx, name, extraOpts = {}) {
   return group;
 }
 
-export async function newConversation(g, title, model = "gpt-4.1") {
+export async function newConversation(g, title, model = BENCH_MODEL) {
   return g.client.command("create_conversation", { title, activeModel: model, skillId: null });
 }
 
@@ -42,7 +42,7 @@ export async function newConversation(g, title, model = "gpt-4.1") {
  * Sends one tagged message in a fresh conversation and observes the run to its terminal state.
  * `settleMs` keeps listening after the first terminal signal so duplicates are caught.
  */
-export async function runTracked(g, { tag, model = "gpt-4.1", content, timeoutMs = 30_000, settleMs = 500, conversationId = null, parentId = null }) {
+export async function runTracked(g, { tag, model = BENCH_MODEL, content, timeoutMs = 30_000, settleMs = 500, conversationId = null, parentId = null }) {
   const conv = conversationId ? { id: conversationId } : await newConversation(g, `bench ${tag}`, model);
   const send = await g.client.send(conv.id, content ?? `[[${tag}]] benchmark message`, { model, parentId });
   if (!send.started) return { conv, send, started: false, upstream: g.gateway.byTag(tag) };

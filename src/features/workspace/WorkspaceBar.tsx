@@ -9,7 +9,6 @@ import {
   GitFork,
   Layers,
   Link2Off,
-  Loader2,
   RefreshCw,
   Terminal,
   X,
@@ -22,12 +21,14 @@ import { cn } from "@/ui/utils";
 import {
   isWorkspaceBound,
   useWorkspaceStore,
+  useWorkspaceSnapshot,
   validateBranchName,
 } from "@/features/workspace/store";
 
 export interface WorkspaceBarProps {
   conversationId: string | null;
   onWorkspaceChanged?: () => void;
+  onOpenFolder: () => void;
   onOpenDiffDrawer?: () => void;
   onOpenTerminal?: () => void;
   onOpenFanout?: () => void;
@@ -37,21 +38,18 @@ export interface WorkspaceBarProps {
 export function WorkspaceBar({
   conversationId,
   onWorkspaceChanged,
+  onOpenFolder,
   onOpenDiffDrawer,
   onOpenTerminal,
   onOpenFanout,
   className,
 }: WorkspaceBarProps) {
   const { t: tr } = useI18n();
-  const status = useWorkspaceStore((s) => s.status);
-  const loadingStatus = useWorkspaceStore((s) => s.loadingStatus);
-  const mutating = useWorkspaceStore((s) => s.mutating);
-  const error = useWorkspaceStore((s) => s.error);
+  const { status, loadingStatus, mutating, error } = useWorkspaceSnapshot(conversationId);
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
   const bindWorkspace = useWorkspaceStore((s) => s.bindWorkspace);
   const createWorktree = useWorkspaceStore((s) => s.createWorktree);
 
-  const [pathDraft, setPathDraft] = useState("");
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
   const [branchError, setBranchError] = useState<string | null>(null);
@@ -64,16 +62,6 @@ export function WorkspaceBar({
       void refreshStatus("");
     }
   }, [conversationId, refreshStatus]);
-
-  const handleBind = async () => {
-    if (!conversationId || !pathDraft.trim() || mutating) return;
-    setBarNotice(null);
-    const ok = await bindWorkspace(conversationId, pathDraft.trim());
-    if (ok) {
-      setPathDraft("");
-      onWorkspaceChanged?.();
-    }
-  };
 
   const handleUnbind = async () => {
     if (!conversationId || mutating) return;
@@ -111,56 +99,28 @@ export function WorkspaceBar({
     <div
       data-testid="workspace-bar"
       className={cn(
-        "relative flex flex-col gap-1.5 rounded-xl border border-hairline bg-surface/90 px-3 py-2",
+        "relative flex flex-col gap-1.5 rounded-xl border border-hairline bg-surface/90 px-3 py-2 overflow-hidden min-w-0 max-w-full",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         {!isBound || !status ? (
-          <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[220px]">
-            <FolderGit2 className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-            <input
-              type="text"
-              data-testid="workspace-bind-input"
-              value={pathDraft}
-              onChange={(e) => setPathDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (isImeComposing(e)) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void handleBind();
-                }
-              }}
-              placeholder={tr("workspace.bindPlaceholder")}
-              className="flex-1 min-w-[180px] h-7 rounded-lg border border-hairline bg-elevated px-2.5 font-mono text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="workspace-bind-button"
-              disabled={!conversationId || !pathDraft.trim() || mutating}
-              onClick={() => {
-                void handleBind();
-              }}
-            >
-              {mutating ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <span>{tr("workspace.bindButton")}</span>
-              )}
-            </Button>
-          </div>
+          <Button variant="outline" size="sm" data-testid="workspace-open-folder" onClick={onOpenFolder}>
+            <FolderGit2 className="h-3.5 w-3.5" />{tr("files.openFolder")}
+          </Button>
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <Badge
-              variant="neutral"
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={onOpenFolder}
+              aria-label={tr("files.workspace")}
               title={activePath ?? undefined}
-              className="font-mono max-w-[240px]"
+              className="font-mono max-w-[180px] xl:max-w-[240px] min-w-0"
             >
               <FolderGit2 className="h-3 w-3 shrink-0 text-accent-warm" />
               <span className="truncate">{activePath}</span>
-            </Badge>
+            </Button>
 
             {status.branch && (
               <Badge variant="cool" className="font-mono">
@@ -190,8 +150,7 @@ export function WorkspaceBar({
           </div>
         )}
 
-        {/* Right controls */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           {isBound && status?.isGitRepo && (
             <>
               <Button
@@ -258,6 +217,7 @@ export function WorkspaceBar({
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="h-7 w-7 p-0 shrink-0"
                 disabled={!conversationId || loadingStatus}
                 onClick={() => {
                   if (conversationId) {
@@ -267,7 +227,7 @@ export function WorkspaceBar({
                 aria-label={tr("workspace.refresh")}
               >
                 <RefreshCw
-                  className={cn("h-3 w-3", loadingStatus && "animate-spin")}
+                  className={cn("h-3.5 w-3.5", loadingStatus && "animate-spin")}
                 />
               </Button>
               <Button

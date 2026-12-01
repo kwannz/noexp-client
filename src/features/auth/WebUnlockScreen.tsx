@@ -5,18 +5,18 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
-  Lock,
   RotateCcw,
   ShieldCheck,
   Terminal,
 } from "lucide-react";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError, extractErrorMessage } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import {
   exchangeWebAccessCode,
   type AuthRequiredNotice,
 } from "@/core/transport/httpShell";
 import { isImeComposing } from "@/ui/ime";
+import { BrandMark } from "@/ui/BrandMark";
 import { Badge, Button } from "@/ui/primitives";
 
 export interface WebUnlockScreenProps {
@@ -54,7 +54,12 @@ export function WebUnlockScreen({
       setCode("");
       onUnlocked(csrf);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const raw = extractErrorMessage(err);
+      if (/invalid|expired|unauthorized|access code|bootstrap token|401/i.test(raw)) {
+        setError(tg("auth.invalidCodeError"));
+      } else {
+        setError(describeAppError(err, tg).summary);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -72,8 +77,8 @@ export function WebUnlockScreen({
     >
       <div className="w-full max-w-[440px] rounded-2xl border border-hairline bg-surface p-6 shadow-popover animate-surface-enter">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent-warm/30 bg-[var(--accent-warm-soft)]">
-            <Lock className="h-5 w-5 text-accent-warm" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-hairline bg-elevated">
+            <BrandMark size={20} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">

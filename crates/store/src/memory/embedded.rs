@@ -548,9 +548,13 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
             .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;
         let tx = conn.transaction().db()?;
         tx.execute(
-            "INSERT OR REPLACE INTO memories (
+            "INSERT INTO memories (
                 id, palace_id, room, content, source, conversation_id, message_id, created_at, embedding
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET palace_id=excluded.palace_id, room=excluded.room,
+                 content=excluded.content, source=excluded.source, conversation_id=excluded.conversation_id,
+                 message_id=excluded.message_id, created_at=excluded.created_at,
+                 embedding=COALESCE(excluded.embedding, memories.embedding)",
             params![
                 saved.id,
                 saved.palace_id,

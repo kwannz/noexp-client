@@ -150,7 +150,7 @@ export async function runExternal(ctx) {
         if (!card.has(id)) card.skip(id, name, kind, thr, `scenario aborted: ${String(err?.message ?? err).slice(0, 160)}`);
       }
     }
-    card.skip("J4", "ego lite real program: open a page, read it, close it", "scored", "completes and leaves no open space", "not run by instruction: the benchmark must not launch ego-browser; EGO_BROWSER_BIN points at a stub");
+    card.skip("J4", "ego lite real program: open a page, read it, close it", "scored", "completes and leaves no open space", "This group has no isolated ego-browser profile or explicit browser executable.");
     card.skip("J5", "OpenSSH: host aliases match the user's ssh config", "scored", "identical; no connection made", "list_ssh_config_aliases reads $HOME/.ssh/config only; the product has no way to point it at a temp ssh_config, and changing HOME for the server would also move its keychain lookups");
   } catch (err) {
     out.error = String(err?.stack ?? err);

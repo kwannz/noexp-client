@@ -243,27 +243,6 @@ test("[1.8b] unconfigured gateway send guide preserves draft+attachments, opens 
   assert.match(tEn("settings.gatewaySendGuide"), /gateway/i);
 
   const store = chatStoreMod.useChatStore;
-  assert.equal(
-    typeof store.getState().setPendingGatewaySend,
-    "function",
-    "useChatStore must expose setPendingGatewaySend",
-  );
-  assert.equal(
-    typeof store.getState().consumePendingGatewaySend,
-    "function",
-    "useChatStore must expose consumePendingGatewaySend",
-  );
-  assert.equal(
-    typeof store.getState().clearPendingGatewaySend,
-    "function",
-    "useChatStore must expose clearPendingGatewaySend",
-  );
-  assert.equal(
-    typeof chatStoreMod.resolvePostGatewaySaveSend,
-    "function",
-    "chat store must export resolvePostGatewaySaveSend",
-  );
-
   // Queue pending send with draft + attachment
   const sampleAttachment = {
     id: "att-1",
@@ -274,58 +253,23 @@ test("[1.8b] unconfigured gateway send guide preserves draft+attachments, opens 
     dataUrlOrPath: "notes.md",
     textPreview: "hello",
   };
-  store.getState().setPendingGatewaySend({
-    content: "Summarize notes.md",
-    attachments: [sampleAttachment],
-    isOverride: false,
-  });
-  assert.equal(store.getState().pendingGatewaySend?.content, "Summarize notes.md");
-  assert.equal(store.getState().pendingGatewaySend?.attachments.length, 1);
-
-  // Saving an unconfigured remote config must NOT consume or auto-send
-  const unconfiguredResult = chatStoreMod.resolvePostGatewaySaveSend(
-    {
-      gatewayBaseUrl: "https://api.openai.com/v1",
-      apiKey: "",
-      hasApiKey: false,
-    },
-    store.getState().pendingGatewaySend,
-  );
-  assert.equal(unconfiguredResult, null);
-  assert.equal(
-    store.getState().pendingGatewaySend?.content,
-    "Summarize notes.md",
-    "draft intent stays preserved when saved config is still unconfigured",
-  );
-
-  // Saving a valid keychain-backed config (apiKey redacted to "", hasApiKey: true) triggers auto-send
-  const validConfig = {
-    gatewayBaseUrl: "https://api.openai.com/v1",
-    apiKey: "",
-    hasApiKey: true,
-  };
-  const readyToSend = chatStoreMod.resolvePostGatewaySaveSend(
-    validConfig,
-    store.getState().pendingGatewaySend,
-  );
-  assert.ok(readyToSend, "must return preserved draft when gateway becomes configured");
-  assert.equal(readyToSend.content, "Summarize notes.md");
-  assert.equal(readyToSend.attachments.length, 1);
-
-  // Consuming clears pending send so a second save cannot double-send
-  const consumed = store.getState().consumePendingGatewaySend();
-  assert.equal(consumed?.content, "Summarize notes.md");
-  assert.equal(store.getState().pendingGatewaySend, null);
-  assert.equal(store.getState().consumePendingGatewaySend(), null);
-
-  // Cancelling / closing Settings clears pending auto-send intent
-  store.getState().setPendingGatewaySend({
-    content: "Draft kept in composer",
-    attachments: [],
-    isOverride: false,
-  });
-  store.getState().clearPendingGatewaySend();
-  assert.equal(store.getState().pendingGatewaySend, null);
+  const parent = { conversationId: "parent", content: "Summarize notes.md", attachments: [sampleAttachment], isOverride: false };
+  const side = { conversationId: "side", content: "Explain the reference", attachments: [], isOverride: false };
+  store.getState().setPendingGatewaySend(parent);
+  store.getState().setPendingGatewaySend(side);
+  for (const config of [
+    { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: false },
+    { gatewayBaseUrl: "https://unsupported.invalid/v1", apiKey: "", hasApiKey: true },
+  ]) {
+    assert.deepEqual(store.getState().takeConfiguredGatewaySends(config), []);
+    assert.deepEqual(store.getState().pendingGatewaySends, { parent, side });
+  }
+  const validConfig = { gatewayBaseUrl: "https://ai.noexp.net/v1", apiKey: "", hasApiKey: true };
+  assert.deepEqual(store.getState().takeConfiguredGatewaySends(validConfig), [parent, side]);
+  assert.deepEqual(store.getState().takeConfiguredGatewaySends(validConfig), []);
+  store.getState().setPendingGatewaySend(parent);
+  store.getState().clearPendingGatewaySends();
+  assert.deepEqual(store.getState().takeConfiguredGatewaySends(validConfig), []);
 });
 
 test("[1.8c] ErrorToast separates enter/shake animations, exports 1.8s copied reset + smooth exit, pauses/resumes timer on hover, and renders Open Settings for 401", async () => {

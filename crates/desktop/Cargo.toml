@@ -12,9 +12,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-app = { path = "../app" }
+app = { path = "../app", features = ["desktop-updates"] }
 kernel = { path = "../kernel" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "zip"] }
+tempfile = "3"
 tracing = "0.1"

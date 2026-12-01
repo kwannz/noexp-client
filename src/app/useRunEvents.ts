@@ -1,26 +1,28 @@
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import type { SplitPaneTab } from "@/core/layoutModel";
+import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AskRequest,
   BrowserSpaceState,
   Conversation,
-  ConversationTreeView,
   GlobalConfig,
   RunAttemptResetPayload,
   RunDeltaPayload,
   RunDonePayload,
   RunErrorPayload,
   RunPhasePayload,
+  RunUsagePayload,
   SshHostSummary,
 } from "@/core/bindings";
-import type { ArtifactPreview } from "@/core/artifacts";
 import { isUserApprovalDecline } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { RunSequenceGap } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
-import { createRunStreamCoordinator } from "@/app/runStreamBuffer";
+import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useChatStore } from "@/features/chat/store";
+import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
@@ -37,11 +39,10 @@ export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
 interface UseRunEventsParams {
   activeConvIdRef: MutableRefObject<string | null>;
   searchQueryRef: MutableRefObject<string>;
-  treeViewRef?: MutableRefObject<ConversationTreeView | null>;
-  setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
+  autoPreviewOwnerRef: MutableRefObject<string | null>;
+  setTreeView: RunStreamCoordinatorOptions["setTreeView"];
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
-  setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal" | "review">>;
+  setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
@@ -61,10 +62,9 @@ interface UseRunEventsParams {
 export function useRunEvents({
   activeConvIdRef,
   searchQueryRef,
-  treeViewRef,
+  autoPreviewOwnerRef,
   setTreeView,
   setConfig,
-  setArtifact,
   setSplitTab,
   setSplitOpen,
   setConversations,
@@ -77,6 +77,7 @@ export function useRunEvents({
   onRunFinishedForConv,
 }: UseRunEventsParams) {
   const { t } = useI18n();
+  const [usageByConversation, setUsageByConversation] = useState<Record<string, RunUsagePayload>>({});
   const tRef = useRef(t);
   tRef.current = t;
   const attemptTrackerRef = useRef(createAttemptRollbackTracker());
@@ -95,23 +96,16 @@ export function useRunEvents({
     const attemptTracker = attemptTrackerRef.current;
     const replayInFlight = new Set<string>();
 
-    const openArtifactPreviewIfFound = (content: string, messageId: string) => {
-      const found = extractLatestPreviewableArtifact(content, messageId);
-      if (found) {
-        setArtifact(found);
-        setSplitTab("preview");
-        // U-10: Do not forcibly cover chat on narrow viewports
-        if (shouldAutoOpenPreviewSplit()) {
-          setSplitOpen(true);
-        }
-      }
+    const openArtifactPreviewIfFound = (conversationId: string, content: string, messageId: string) => {
+      if (activeConvIdRef.current !== conversationId || autoPreviewOwnerRef.current !== conversationId) return;
+      if (!extractLatestPreviewableArtifact(content, messageId)) return;
+      setSplitTab("preview");
+      if (shouldAutoOpenPreviewSplit()) setSplitOpen(true);
     };
 
     const resyncTreeForConversation = (conversationId: string, reason: string) => {
-      if (activeConvIdRef.current !== conversationId) return;
-      void ipc
-        .getConversationTree(conversationId)
-        .then(setTreeView)
+      if (!useChatStore.getState().trees[conversationId]) return;
+      void refreshOpenChatTree(conversationId)
         .catch((treeErr) => {
           console.warn(`[noexp/runStore] tree resync failed (${reason}):`, treeErr);
         });
@@ -138,6 +132,11 @@ export function useRunEvents({
       }
     };
 
+    const handleUsageEvent = (ev: RunUsagePayload) => {
+      if (!coordinatorRef?.handleUsage(ev).applied) return;
+      setUsageByConversation((prev) => ({ ...prev, [ev.conversationId]: ev }));
+    };
+
     const handleDoneEvent = (ev: RunDonePayload) => {
       const done = coordinatorRef?.handleDone(ev);
       if (!done?.applied) return;
@@ -152,18 +151,17 @@ export function useRunEvents({
         ev.groundingWarnings ?? [],
       );
 
-      if (activeConvIdRef.current === ev.conversationId) {
-        onRunFinishedForConvRef.current?.(ev.conversationId);
+      if (useChatStore.getState().trees[ev.conversationId]) {
+        if (activeConvIdRef.current === ev.conversationId) onRunFinishedForConvRef.current?.(ev.conversationId);
         if (done.mergedInPlace && done.finishedContent !== null) {
-          openArtifactPreviewIfFound(done.finishedContent, ev.messageId);
+          openArtifactPreviewIfFound(ev.conversationId, done.finishedContent, ev.messageId);
         } else {
-          void ipc
-            .getConversationTree(ev.conversationId)
+          void refreshOpenChatTree(ev.conversationId)
             .then((view) => {
-              setTreeView(view);
+              if (!view || cancelled) return;
               const finished = view.nodes[ev.messageId];
               if (finished) {
-                openArtifactPreviewIfFound(finished.content, finished.id);
+                openArtifactPreviewIfFound(ev.conversationId, finished.content, finished.id);
               }
             })
             .catch((err) => {
@@ -228,6 +226,9 @@ export function useRunEvents({
         case "run:attempt_reset":
           coordinatorRef.handleAttemptReset(payload as RunAttemptResetPayload);
           break;
+        case "run:usage":
+          handleUsageEvent(payload as RunUsagePayload);
+          break;
         case "run:done":
           handleDoneEvent(payload as RunDonePayload);
           break;
@@ -269,7 +270,7 @@ export function useRunEvents({
 
     const coordinator = createRunStreamCoordinator({
       setTreeView,
-      getCurrentTree: treeViewRef ? () => treeViewRef.current : undefined,
+      getCurrentTree: (id) => useChatStore.getState().trees[id] ?? null,
       onSequenceGap: handleSequenceGap,
       attemptTracker,
     });
@@ -287,6 +288,7 @@ export function useRunEvents({
         ipc.listen("run:delta", (ev) => {
           coordinator.handleDelta(ev);
         }),
+        ipc.listen("run:usage", handleUsageEvent),
         ipc.listen("run:done", handleDoneEvent),
         ipc.listen("run:error", handleErrorEvent),
 
@@ -335,7 +337,7 @@ export function useRunEvents({
                   ...prev,
                   conversation: { ...prev.conversation, title: ev.title },
                 }
-              : prev,
+              : prev, ev.conversationId,
           );
         }),
       ]);
@@ -357,8 +359,7 @@ export function useRunEvents({
   }, [
     activeConvIdRef,
     searchQueryRef,
-    treeViewRef,
-    setArtifact,
+    autoPreviewOwnerRef,
     setConfig,
     setConversations,
     setPendingApprovals,
@@ -368,4 +369,5 @@ export function useRunEvents({
     setSshProfiles,
     setTreeView,
   ]);
+  return usageByConversation;
 }

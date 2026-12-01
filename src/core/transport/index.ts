@@ -1,3 +1,4 @@
+import { NOEXP_GATEWAY_URL } from "@/core/models";
 import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -53,6 +54,7 @@ import { createQueueTransport } from "@/core/transport/queueCommands";
 import { createSkillsTransport } from "@/core/transport/skillsCommands";
 import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
+import { createComputerTransport } from "@/core/transport/computerCommands";
 
 export type { HarnessEventName, HarnessEventPayload };
 
@@ -85,33 +87,10 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-export function isLocalGatewayUrl(baseUrl: string): boolean {
-  try {
-    const u = new URL(baseUrl.trim());
-    return (
-      u.hostname === "localhost" ||
-      u.hostname === "127.0.0.1" ||
-      u.hostname === "::1" ||
-      u.hostname === "[::1]"
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Single shared gateway-configuration check (M12 #6 / U-01).
- * Loopback gateways (Ollama, LM Studio, etc.) do not require an API key;
- * remote gateways require either a saved keychain key (`hasApiKey`) or inline `apiKey`.
- */
 export function isGatewayConfigured(
   config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
 ): boolean {
-  if (!config) return false;
-  const baseUrl = config.gatewayBaseUrl.trim();
-  if (!baseUrl) return false;
-  if (isLocalGatewayUrl(baseUrl)) return true;
-  return Boolean(config.hasApiKey || config.apiKey.trim());
+  return !!config && config.gatewayBaseUrl === NOEXP_GATEWAY_URL && Boolean(config.hasApiKey || config.apiKey.trim());
 }
 
 export function getPreviewSandboxUrl(env?: {
@@ -300,7 +279,7 @@ export const ipc = {
 
   async forkConversation(params: {
     conversationId: string;
-    fromMessageId: string;
+    fromMessageId?: string | null;
   }): Promise<Conversation> {
     return callCommand<Conversation>({
       cmd: "fork_conversation",
@@ -807,6 +786,7 @@ export const ipc = {
   ...createSkillsTransport(callCommand),
   ...createTasksTransport(callCommand),
   ...createWorkspaceTransport(callCommand),
+  ...createComputerTransport(callCommand),
 
   async replayEvents(params: {
     runId?: string;

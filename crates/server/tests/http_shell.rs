@@ -3,6 +3,11 @@ use std::fs;
 use std::time::Duration;
 
 use app::InstanceLock;
+#[path = "../../../tests/support/application.rs"]
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+use base64::Engine;
 use kernel::{AppError, RunEvent, RunPhase};
 use serde_json::{json, Value};
 use server::{start_server, ServerConfig};
@@ -134,6 +139,7 @@ async fn exchange_session(port: u16, bootstrap_token: &str) -> (String, String) 
         .headers
         .get("set-cookie")
         .expect("Set-Cookie header required");
+    assert!(set_cookie.starts_with(&format!("noexp_session_{port}=")));
     assert!(set_cookie.contains("HttpOnly"));
     assert!(set_cookie.contains("SameSite=Strict"));
     assert!(set_cookie.contains("Path=/"));
@@ -363,7 +369,7 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
     fs::create_dir_all(&dist_dir).expect("dist dir");
     fs::write(
         dist_dir.join("index.html"),
-        "<!doctype html><html><body>noexp-ui</body></html>",
+        include_str!("../../../index.html"),
     )
     .expect("index.html");
     fs::write(dir.path().join("secret.txt"), "outside-dist").expect("secret outside dist");
@@ -394,12 +400,22 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
     // 2. Root serves dist/index.html with strict app CSP.
     let index = send_raw_http(port, "GET", "/", Some(&host), &[], None).await;
     assert_eq!(index.status, 200);
-    assert!(index.body.contains("noexp-ui"));
+    assert!(index.body.contains("id=\"root\""));
     let app_csp = index
         .headers
         .get("content-security-policy")
         .expect("app CSP header");
     assert!(app_csp.contains("default-src 'self'"));
+    let script = index.body.split_once("<script>").expect("pre-paint script").1
+        .split_once("</script>").expect("script end").0;
+    let script_digest = kernel::sha256_hex(script.as_bytes());
+    let csp_digest = app_csp.split_whitespace()
+        .find_map(|token| token.strip_prefix("'sha256-").and_then(|value| value.strip_suffix("';")))
+        .expect("script digest in response CSP");
+    let digest_bytes = base64::engine::general_purpose::STANDARD.decode(csp_digest)
+        .expect("valid CSP digest");
+    let csp_hex: String = digest_bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(csp_hex, script_digest, "served CSP must authorize the real pre-paint script");
     let frame_src = app_csp
         .split(';')
         .map(str::trim)
@@ -481,61 +497,20 @@ async fn dual_instance_lock_blocks_second_shell_until_first_exits() {
 }
 
 #[tokio::test]
-async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream() {
-    // 1. Spawn a local scripted OpenAI SSE fake gateway.
-    let gw_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fake gw");
-    let gw_addr = gw_listener.local_addr().expect("gw addr");
+async fn http_shell_e2e_conversation_with_responses_peer_and_event_stream() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback gateway");
+    let address = listener.local_addr().expect("gateway address");
     let gw_task = tokio::spawn(async move {
-        let (mut sock, _) = gw_listener.accept().await.expect("accept gw");
-        let mut buf = vec![0_u8; 32_768];
-        let mut total = 0;
-        loop {
-            let n = sock.read(&mut buf[total..]).await.expect("read gw req");
-            if n == 0 {
-                break;
-            }
-            total += n;
-            let text = String::from_utf8_lossy(&buf[..total]);
-            if let Some(header_end) = text.find("\r\n\r\n") {
-                let content_len = text[..header_end]
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|v| v.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                if total >= header_end + 4 + content_len {
-                    break;
-                }
-            }
-        }
-
-        let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"<think>HTTP shell plan</think>\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"Hello from \"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"noexp HTTP shell!\"}}]}\n\n",
-            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"total_tokens\":28}}\n\n",
-            "data: [DONE]\n\n"
-        );
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            sse.len(),
-            sse
-        );
-        sock.write_all(resp.as_bytes()).await.expect("write gw sse");
+        let frames = responses::streamed("http", "HTTP shell plan", &["Hello from ", "noexp HTTP shell!"],
+            Some(json!({"input_tokens":20,"output_tokens":8,"total_tokens":28})));
+        let received = responses::serve(&listener, "200 OK", "text/event-stream", &frames).await;
+        assert!(received.has_bearer);
+        assert_eq!(received.body["model"], kernel::DEFAULT_MODEL_ID);
     });
 
-    // 2. Start the HTTP shell and authenticate.
     let dir = tempdir().expect("tempdir");
-    let srv = start_server(ServerConfig {
-        db_path: dir.path().join("e2e.db"),
-        dist_dir: dir.path().join("dist"),
-        port: 0,
-        ..ServerConfig::default()
-    })
-    .await
-    .expect("start server");
+    let srv = server::start_server_with_context(support::open(dir.path(), address), dir.path().join("dist"), 0, None)
+        .await.expect("start HTTP shell");
     let port = srv.port();
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://127.0.0.1:{port}");
@@ -547,16 +522,17 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
         ("X-Noexp-Csrf", csrf.as_str()),
     ];
 
-    // 3. Configure gateway URL + API key via POST /api/command.
+    // 3. Save the fixed NOEXP configuration through the real HTTP shell.
     let save_cfg_body = json!({
         "cmd": "save_config",
         "args": {
             "config": {
-                "gatewayBaseUrl": format!("http://{gw_addr}/v1"),
+                "gatewayBaseUrl": kernel::DEFAULT_GATEWAY_URL,
+                "gatewayTransport": "http",
                 "apiKey": "sk-http-shell-e2e",
                 "globalUserRules": "Be concise.",
                 "balanceUsd": 0.0,
-                "defaultModel": "gpt-4.1",
+                "defaultModel": kernel::DEFAULT_MODEL_ID,
                 "maxSelfHealRetries": 1
             }
         }
@@ -582,7 +558,7 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
         "cmd": "create_conversation",
         "args": {
             "title": "HTTP E2E",
-            "activeModel": "gpt-4.1",
+            "activeModel": kernel::DEFAULT_MODEL_ID,
             "presetId": null
         }
     })
@@ -655,7 +631,7 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
                 "conversationId": conv_id,
                 "parentId": null,
                 "content": "Say hello",
-                "model": "gpt-4.1",
+                "model": kernel::DEFAULT_MODEL_ID,
                 "presetId": null,
                 "attachments": [],
                 "enableThinking": false,
@@ -701,7 +677,7 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
     .await
     .expect("timeout waiting for harness:done over /api/events");
 
-    gw_task.await.expect("fake gw task");
+    gw_task.await.expect("Responses peer");
     assert!(saw_done, "must receive harness:done over /api/events");
 
     let combined_reasoning: String = events
@@ -760,12 +736,13 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
         "cmd": "save_config",
         "args": {
             "config": {
-                "gatewayBaseUrl": format!("http://{gw_addr}/v1"),
+                "gatewayBaseUrl": kernel::DEFAULT_GATEWAY_URL,
+                "gatewayTransport": "http",
                 "apiKey": "",
                 "hasApiKey": false,
                 "globalUserRules": "Be concise.",
                 "balanceUsd": 0.0,
-                "defaultModel": "gpt-4.1",
+                "defaultModel": kernel::DEFAULT_MODEL_ID,
                 "maxSelfHealRetries": 1
             }
         }

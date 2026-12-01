@@ -29,7 +29,7 @@ use crate::wiring::AppContext;
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
 impl AppContext {
-    fn require_workspace_host(&self) -> AppResult<&Arc<dyn WorkspaceHost>> {
+    pub(crate) fn require_workspace_host(&self) -> AppResult<&Arc<dyn WorkspaceHost>> {
         self.workspace_host.as_ref().ok_or_else(|| {
             AppError::coded(
                 "WKS-010",
@@ -39,7 +39,7 @@ impl AppContext {
         })
     }
 
-    fn active_workspace_dir(conv: &Conversation) -> AppResult<String> {
+    pub(crate) fn active_workspace_dir(conv: &Conversation) -> AppResult<String> {
         conv.worktree_path
             .clone()
             .or_else(|| conv.workspace_root.clone())
@@ -54,18 +54,13 @@ impl AppContext {
         conversation_id: &str,
         workspace_root: Option<&str>,
     ) -> AppResult<Conversation> {
-        let normalized = workspace_root.map(str::trim).filter(|s| !s.is_empty());
-        if let Some(path) = normalized {
-            let p = Path::new(path);
-            if !p.exists() || !p.is_dir() {
-                return Err(AppError::InvalidInput(format!(
-                    "Workspace path does not exist or is not a directory: {path}"
-                )));
-            }
-        }
-        let updated = self
-            .store
-            .update_conversation_workspace(conversation_id, normalized, None, None)?;
+        let normalized = workspace_root.map(str::trim).filter(|s| !s.is_empty())
+            .map(core::guard::workspace_files::bindable_directory).transpose()?;
+        let previous = self.store.pending_workspace_root(conversation_id)?;
+        let updated = self.store.update_conversation_workspace(
+            conversation_id, normalized.as_deref(), None, None,
+        )?;
+        self.store.discard_workspace_receipts(previous.as_deref(), &core::guard::workspace_files::create_reserved_directory)?;
         tracing::info!(
             module = "WKS",
             code = "WKS-001",
@@ -92,11 +87,9 @@ impl AppContext {
             });
         };
 
+        let active_dir = conv.worktree_path.as_deref().map_or(root_path.as_str(), |path| path);
+        core::guard::workspace_files::WorkspaceDirectory::open(Path::new(active_dir), conv.worktree_path.is_some())?;
         if let Some(host) = &self.workspace_host {
-            let active_dir = match conv.worktree_path.as_deref() {
-                Some(wt) => wt,
-                None => root_path.as_str(),
-            };
             let sink = self.broadcast_sink();
             self.maybe_migrate_legacy_checkpoints_for_conv(
                 conversation_id,
@@ -111,7 +104,6 @@ impl AppContext {
             return Ok(status);
         }
 
-        let active_dir = conv.worktree_path.as_deref().unwrap_or(&root_path);
         let active_path = Path::new(active_dir);
         let is_git_repo = active_path.join(".git").exists();
         let mut context_files = Vec::new();
@@ -149,12 +141,26 @@ impl AppContext {
         }
         let host = self.require_workspace_host()?;
         let (wt_path, created_branch) = host.create_worktree(root_path, trimmed_branch).await?;
-        let updated = self.store.update_conversation_workspace(
+        let updated = match self.store.update_conversation_workspace(
             conversation_id,
             Some(root_path),
             Some(&wt_path),
             Some(&created_branch),
-        )?;
+        ) {
+            Ok(updated) => updated,
+            Err(binding_error) => {
+                // This checkout was just created by this operation. Keep its branch
+                // because create_worktree may have reused a pre-existing branch.
+                if let Err(cleanup_error) = host.remove_worktree(root_path, &wt_path, None).await {
+                    tracing::error!(module = "WKS", worktree = %wt_path, error = %cleanup_error,
+                        "Could not remove the newly created checkout after its binding failed");
+                    return Err(binding_error.with_cause(format!(
+                        "Unbound checkout remains at {wt_path}: {cleanup_error}"
+                    )));
+                }
+                return Err(binding_error);
+            }
+        };
         tracing::info!(
             module = "WKS",
             code = "WKS-002",
@@ -333,21 +339,26 @@ impl AppContext {
         }
 
         let config = self.store.get_config()?;
-        let (conv_id_opt, mode, bound_root) = match req.conversation_id.as_deref() {
+        let (conv_id_opt, mode, bound_root, was_bound) = match req.conversation_id.as_deref() {
             Some(cid) if !cid.trim().is_empty() => {
-                let conv = self.store.get_conversation(cid)?;
-                let active_dir = conv
-                    .worktree_path
-                    .clone()
-                    .or_else(|| conv.workspace_root.clone());
-                (Some(conv.id), conv.permission_mode, active_dir)
+                let conversation = self.store.get_conversation(cid)?;
+                let target = self.runner.workspace_target(&conversation, None)?;
+                let was_bound = conversation.workspace_root.is_some();
+                (Some(conversation.id), conversation.permission_mode, Some(target), was_bound)
             }
-            _ => (None, config.default_permission_mode, None),
+            Some(_) | None => (None, config.default_permission_mode, None, false),
         };
 
-        let effective_cwd: PathBuf =
-            resolve_terminal_cwd(bound_root.as_deref().map(Path::new), req.cwd.as_deref())?
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let effective_cwd = match (&bound_root, req.cwd.as_deref().map(str::trim)) {
+            (Some(root), None | Some("") | Some(".")) => root.clone(),
+            (Some(_), Some(_)) if !was_bound => return Err(AppError::coded(
+                "GRD-034", ErrorClass::UserFixable, "A new workspace has no existing subdirectory for this command",
+            )),
+            (root, requested) => match resolve_terminal_cwd(root.as_deref(), requested)? {
+                Some(cwd) => cwd,
+                None => std::env::current_dir()?,
+            }
+        };
 
         let session_key = conv_id_opt.as_deref().unwrap_or("terminal");
         let session_prefixes = self.approval_gate.session_allowed_prefixes(session_key);
@@ -399,57 +410,20 @@ impl AppContext {
             }
         };
 
-        match verdict {
-            PermissionVerdict::Allow => {}
+        let (status, stage) = match &verdict {
             PermissionVerdict::Deny { code, reason, .. } => {
-                return Err(AppError::coded(code, ErrorClass::UserFixable, reason));
+                return Err(AppError::coded(*code, ErrorClass::UserFixable, reason.clone()));
             }
-            PermissionVerdict::Ask {
-                reason,
-                suggested_prefix,
-                category,
-                rule_layer,
-                rule_id,
-            } => {
-                let mut actions_preview = vec![format!("Run command: {cmd}")];
-                if let Some(ref p) = suggested_prefix {
-                    actions_preview.push(format!("session_prefix:{p}"));
-                }
-                let ask_req = AskRequest {
-                    request_id: Uuid::new_v4().to_string(),
-                    conversation_id: session_key.to_string(),
-                    space_id: None,
-                    kind: AskKind::GuardAction,
-                    category,
-                    summary: format!("Run terminal command: {cmd}"),
-                    why_asked: reason,
-                    rule_id: Some(rule_id),
-                    rule_layer: Some(rule_layer),
-                    matched_snippet: suggested_prefix,
-                    merged_items: Vec::new(),
-                    target_url: None,
-                    actions_preview,
-                    created_at: Utc::now().to_rfc3339(),
-                };
-                let (_tx, mut cancel_rx) = watch::channel(false);
-                match self
-                    .approval_gate
-                    .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref())
-                    .await
-                {
-                    AskOutcome::Approved { .. } => {}
-                    AskOutcome::Denied { error, .. } => return Err(error),
-                    AskOutcome::Cancelled => {
-                        return Err(AppError::Cancelled(
-                            "Terminal command cancelled while awaiting approval".to_string(),
-                        ))
-                    }
-                }
-            }
-        }
-
-        let sandbox_workspace = match bound_root.as_deref() {
-            Some(root) => PathBuf::from(root),
+            PermissionVerdict::Ask { .. } => (BackgroundTaskStatus::AwaitingApproval, "awaiting_approval"),
+            PermissionVerdict::Allow => (BackgroundTaskStatus::Running, "running"),
+        };
+        let exec_id = match req.exec_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => id.to_owned(),
+            None => format!("term-{}", Uuid::new_v4().simple()),
+        };
+        req.exec_id = Some(exec_id.clone());
+        let sandbox_workspace = match &bound_root {
+            Some(root) => root.clone(),
             None => effective_cwd.clone(),
         };
         let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
@@ -458,17 +432,79 @@ impl AppContext {
             mode == PermissionMode::Plan,
         );
         sandbox_policy.allow_unsandboxed_once = allow_unsandboxed_once;
-        let exec_id = req
-            .exec_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("term-{}", Uuid::new_v4().simple()));
-        req.exec_id = Some(exec_id.clone());
         req.cwd = Some(effective_cwd.to_string_lossy().to_string());
         req.command = cmd.clone();
 
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let bg_task_id = format!("term:{exec_id}");
+        let cmd_title: String = cmd.chars().take(72).collect();
+        self.background_tracker.upsert_task(
+            bg_task_id.clone(),
+            BackgroundTaskKind::Terminal,
+            format!("$ {cmd_title}"),
+            status,
+            conv_id_opt.clone(),
+            None,
+            None,
+            Some(stage.to_string()),
+            if status == BackgroundTaskStatus::AwaitingApproval { "Waiting for command approval".into() } else { format!("Running in {}", effective_cwd.display()) },
+            true,
+            Some(exec_id.clone()),
+            Some(Arc::new(move || cancel_tx.send(true).is_ok())),
+            sink.as_ref(),
+        );
+
+        if let PermissionVerdict::Ask { reason, suggested_prefix, category, rule_layer, rule_id } = verdict {
+            let mut actions_preview = vec![format!("Run command: {cmd}")];
+            if let Some(ref p) = suggested_prefix {
+                actions_preview.push(format!("session_prefix:{p}"));
+            }
+            let ask_req = AskRequest {
+                request_id: Uuid::new_v4().to_string(),
+                conversation_id: session_key.to_string(),
+                space_id: None,
+                kind: AskKind::GuardAction,
+                category,
+                summary: format!("Run terminal command: {cmd}"),
+                why_asked: reason,
+                rule_id: Some(rule_id),
+                rule_layer: Some(rule_layer),
+                matched_snippet: suggested_prefix,
+                merged_items: Vec::new(),
+                target_url: None,
+                actions_preview,
+                created_at: Utc::now().to_rfc3339(),
+            };
+            let request_id = ask_req.request_id.clone();
+            let failure = match self.approval_gate
+                .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref()).await
+            {
+                AskOutcome::Approved { .. } => None,
+                AskOutcome::Denied { error, .. } => Some((BackgroundTaskStatus::Failed, error)),
+                AskOutcome::Cancelled => {
+                    let note = "Terminal command cancelled while awaiting approval";
+                    sink.emit(RunEvent::AskResolved(kernel::AskResolvedPayload {
+                        request_id, approved: false, note: Some(note.into()),
+                    }));
+                    Some((BackgroundTaskStatus::Cancelled, AppError::Cancelled(note.into())))
+                }
+            };
+            if let Some((status, error)) = failure {
+                self.background_tracker.finish_task(&bg_task_id, status, error.to_string(), sink.as_ref());
+                return Err(error);
+            }
+            self.background_tracker.update_task(
+                &bg_task_id, Some(BackgroundTaskStatus::Running), None, Some(Some("running".into())),
+                Some(format!("Running in {}", effective_cwd.display())), None, sink.as_ref(),
+            );
+        }
+
+        if let (Some(id), Some(target)) = (&conv_id_opt, &bound_root) {
+            if let Err(error) = self.runner.activate_workspace_target(id, mode, target, sink.as_ref()).await {
+                self.background_tracker.finish_task(&bg_task_id, BackgroundTaskStatus::Failed, error.to_string(), sink.as_ref());
+                return Err(error);
+            }
+        }
         let chunk_sink = Arc::clone(&sink);
         let chunk_exec_id = exec_id.clone();
         let chunk_conv_id = conv_id_opt.clone();
@@ -483,28 +519,21 @@ impl AppContext {
                 ));
             });
 
-        let bg_task_id = format!("term:{exec_id}");
-        let cmd_title: String = cmd.chars().take(72).collect();
-        self.background_tracker.upsert_task(
-            bg_task_id.clone(),
-            BackgroundTaskKind::Terminal,
-            format!("$ {cmd_title}"),
-            BackgroundTaskStatus::Running,
-            conv_id_opt.clone(),
-            None,
-            None,
-            Some("running".to_string()),
-            format!("Running in {}", effective_cwd.display()),
-            true,
-            Some(exec_id.clone()),
-            None,
-            sink.as_ref(),
-        );
-
-        let mut res = match host
-            .exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk))
-            .await
-        {
+        let execution = host.exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk));
+        tokio::pin!(execution);
+        let outcome = tokio::select! {
+            biased;
+            true = async { cancel_rx.wait_for(|cancelled| *cancelled).await.is_ok() } => {
+                // An unpolled driver future has no child. A started child must be reaped by its driver.
+                match host.cancel_terminal(&exec_id).await {
+                    Ok(true) => execution.await,
+                    Ok(false) => Err(AppError::Cancelled("Terminal command cancelled".into())),
+                    Err(error) => Err(error),
+                }
+            }
+            result = &mut execution => result,
+        };
+        let mut res = match outcome {
             Ok(result) => {
                 let final_status = if result.exit_code == 0 {
                     BackgroundTaskStatus::Completed
@@ -588,6 +617,11 @@ impl AppContext {
     }
 
     pub async fn cancel_terminal_command(&self, exec_id: &str) -> AppResult<bool> {
+        if self.background_tracker.prepare_cancel(&format!("term:{exec_id}"))
+            .is_some_and(|route| route.callback_triggered)
+        {
+            return Ok(true);
+        }
         if let Some(host) = &self.workspace_host {
             return host.cancel_terminal(exec_id).await;
         }

@@ -1,0 +1,2506 @@
+{
+  "meta": {
+    "startedAt": "2026-12-01T20:49:55.486Z",
+    "durationS": 14,
+    "commit": "2aaf3b4",
+    "dirtyPaths": [
+      "M .github/workflows/ci.yml",
+      " M .github/workflows/release.yml",
+      " M Cargo.lock",
+      "UU README.md",
+      " M bench/lib/client.mjs",
+      " M bench/lib/gateway.mjs",
+      " M bench/lib/group.mjs",
+      " M bench/lib/scorecard.mjs",
+      " M bench/lib/server.mjs",
+      " M bench/lib/tools.mjs",
+      "A  bench/results/2026-12-01T04-50-57-card0-benchmark-core.json",
+      "A  bench/results/2026-12-01T05-38-06-p0-c2.json",
+      "A  bench/results/2026-12-01T05-49-20-p0-main.json",
+      "A  bench/results/2026-12-01T06-27-43.json",
+      "A  bench/results/2026-12-01T07-19-17.json",
+      "A  bench/results/2026-12-01T10-27-18-ui-redesign.json",
+      "A  bench/results/2026-12-01T11-02-49-ui-audit-fixes.json",
+      "A  bench/results/2026-12-01T13-01-01.json",
+      "A  bench/results/2026-12-01T13-54-19.json",
+      "A  bench/results/2026-12-01T14-42-16.json",
+      "A  bench/results/P1-diagnostic-test.txt",
+      "A  bench/results/P1-step0-scope.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/J-process-probe.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/acceptance.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/automation.sb",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark-J-debug.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark-J.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark-core.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/benchmark.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-cancel-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-empty-dev.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-empty-process.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-empty-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-failure-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-lan-success-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-lan-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-live-dev.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-live-first-result.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-live-process.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-recovery-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/browser-terminal-ui.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/cleanup-candidates.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/cleanup.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/comparison.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/desktop-dev.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/desktop-process.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/desktop-ui-blocker.txt",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/end.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/isolation-preflight.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/manual-run-trace.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/pnpm-check.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/pnpm-test.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/selfcheck-pattern.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/selfcheck-stat.exit",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/start.json",
+      "A  bench/results/card0-2026-12-01T04-43-48Z/verification-context.json",
+      "A  bench/results/latest-card0-benchmark-core.md",
+      "A  bench/results/latest-p0-c2.md",
+      "A  bench/results/latest-p0-main.md",
+      "A  bench/results/latest-ui-audit-fixes.md",
+      "A  bench/results/latest-ui-redesign.md",
+      "M  bench/results/latest.md",
+      "A  bench/results/p0-audit.md",
+      "A  bench/results/p0-card1a-guard-controls.json",
+      "A  bench/results/p0-card1c-std-file-backend.json",
+      "A  bench/results/p0-evidence/keychain-start.json",
+      "A  bench/results/p0-evidence/merge-tree-card1-a-card1-c.txt",
+      "A  bench/results/p0-evidence/merge-tree-main-card1-a.txt",
+      "A  bench/results/p0-evidence/merge-tree-main-card1-c.txt",
+      "A  bench/results/p0-evidence/merge-tree.txt",
+      "A  bench/results/p0-evidence/state.txt",
+      "A  bench/results/p0-serial-runs.json",
+      "A  bench/results/p0-std-tests.json",
+      " M bench/run.mjs",
+      " M bench/scenarios/card5-plugins.mjs",
+      " M bench/scenarios/card6-modes-r14d.mjs",
+      " M bench/scenarios/delegation.mjs",
+      " M bench/scenarios/external.mjs",
+      " M bench/scenarios/latency.mjs",
+      " M bench/scenarios/models-catalog.mjs",
+      " M bench/scenarios/performance.mjs",
+      " M bench/scenarios/probes.mjs",
+      " M bench/scenarios/r13-r16.mjs",
+      " M bench/scenarios/r14.mjs",
+      " M bench/scenarios/r14c-r11.mjs",
+      " M bench/scenarios/r15-fanout.mjs",
+      " M bench/scenarios/r2-parallel.mjs",
+      " M bench/scenarios/r6-r7.mjs",
+      " M bench/scenarios/reliability.mjs",
+      " M bench/scenarios/run-recovery.mjs",
+      " M bench/scenarios/s2-untrusted-context.mjs",
+      " M bench/scenarios/security.mjs",
+      " M bench/scenarios/smoke.mjs",
+      " M bench/scenarios/truthfulness.mjs",
+      " M bench/scenarios/ui-recovery.mjs",
+      " M crates/app/Cargo.toml",
+      "MM crates/app/src/background_tracker.rs",
+      " M crates/app/src/command_registry.rs",
+      "UU crates/app/src/dispatch.rs",
+      "AM crates/app/src/dispatch_computer.rs",
+      "UU crates/app/src/dispatch_monitor.rs",
+      " M crates/app/src/dispatch_review.rs",
+      " M crates/app/src/dispatch_workspace.rs",
+      "UU crates/app/src/lib.rs",
+      " M crates/app/src/memory_router.rs",
+      " M crates/app/src/tests_dispatch.rs",
+      "UU crates/app/src/wiring.rs",
+      " M crates/app/tests/backend_regressions.rs",
+      " M crates/app/tests/card4_persistent_space_lifecycle.rs",
+      " M crates/app/tests/card5_plugins_e2e.rs",
+      " M crates/app/tests/card6_modes_roles_r14d.rs",
+      " M crates/app/tests/card6_r6_r7.rs",
+      "AM crates/app/tests/computer_use_e2e.rs",
+      " M crates/app/tests/diagnose_keychain_truth.rs",
+      " M crates/app/tests/models_catalog_dispatch.rs",
+      " M crates/app/tests/r14b_routing_and_effort.rs",
+      " M crates/app/tests/run_lifecycle.rs",
+      "AM crates/app/tests/ssh_cancel.rs",
+      " M crates/app/tests/workspace_dispatch.rs",
+      " M crates/core/Cargo.toml",
+      " D crates/core/src/context/aux_model.rs",
+      " M crates/core/src/context/budget.rs",
+      " M crates/core/src/context/compactor.rs",
+      " M crates/core/src/context/mod.rs",
+      " M crates/core/src/context/recall.rs",
+      "AM crates/core/src/guard/computer_guard.rs",
+      "UU crates/core/src/guard/mod.rs",
+      " M crates/core/src/guard/mode_policy.rs",
+      "UU crates/core/src/guard/site_policy.rs",
+      " M crates/core/src/guard/workspace_sandbox.rs",
+      " M crates/core/src/orchestrate/delegate_runner.rs",
+      " M crates/core/src/orchestrate/fanout.rs",
+      " M crates/core/src/orchestrate/tests_delegation.rs",
+      " M crates/core/src/prompt/compiler.rs",
+      " M crates/core/src/prompt/project_context.rs",
+      " M crates/core/src/prompt/tests_compiler.rs",
+      " M crates/core/src/prompt/text_gen.rs",
+      " M crates/core/src/run/batch_sink.rs",
+      "MM crates/core/src/run/concurrency.rs",
+      " M crates/core/src/run/context_gather.rs",
+      " M crates/core/src/run/direct_delegation.rs",
+      " M crates/core/src/run/events.rs",
+      " M crates/core/src/run/finalize.rs",
+      " M crates/core/src/run/inject.rs",
+      "UU crates/core/src/run/memory_recall.rs",
+      " M crates/core/src/run/mod.rs",
+      " M crates/core/src/run/prepare.rs",
+      " M crates/core/src/run/protocol_helpers.rs",
+      " M crates/core/src/run/queue_dispatcher.rs",
+      "UU crates/core/src/run/runner.rs",
+      " M crates/core/src/run/streaming.rs",
+      "UU crates/core/src/run/sub_run.rs",
+      " M crates/core/src/run/sub_run_resources.rs",
+      " M crates/core/src/run/tests_browser_and_memory.rs",
+      " M crates/core/src/run/tests_compactor.rs",
+      " M crates/core/src/run/tests_loop_and_retry.rs",
+      " M crates/core/src/run/title_refinement.rs",
+      "UU crates/core/src/run/tool_batch.rs",
+      " M crates/core/src/run/usage_tracker.rs",
+      "UU crates/core/src/run/workspace_hooks.rs",
+      " M crates/core/src/tests/agentic.rs",
+      " M crates/core/src/tests/e2e_scenarios.rs",
+      " M crates/core/src/tests/mod.rs",
+      " M crates/core/src/tests/streaming.rs",
+      " M crates/core/src/tests/unit.rs",
+      "UU crates/core/src/tools/browser_ssh.rs",
+      "AM crates/core/src/tools/computer_tools.rs",
+      "AM crates/core/src/tools/computer_tools_tests.rs",
+      "UU crates/core/src/tools/mod.rs",
+      " M crates/core/src/tools/plugin_tool.rs",
+      " M crates/core/src/tools/remember.rs",
+      "MM crates/core/src/tools/request_capability.rs",
+      " M crates/core/src/tools/retrieve.rs",
+      " M crates/core/src/tools/spec.rs",
+      " M crates/core/src/tools/workspace_edit.rs",
+      " M crates/core/src/tools/workspace_search.rs",
+      " M crates/core/src/tools/workspace_tools.rs",
+      " M crates/core/tests/card4_parallel_subruns.rs",
+      " M crates/core/tests/concurrency_recovery.rs",
+      " M crates/core/tests/grounding_audit.rs",
+      " M crates/core/tests/permissions_terminal.rs",
+      " M crates/core/tests/workspace_search_edit.rs",
+      "M  crates/desktop/icons/128x128.png",
+      "M  crates/desktop/icons/128x128@2x.png",
+      "M  crates/desktop/icons/32x32.png",
+      "M  crates/desktop/icons/icon.icns",
+      "M  crates/desktop/icons/icon.ico",
+      "M  crates/desktop/icons/icon.png",
+      " M crates/desktop/src/bridge.rs",
+      "AM crates/desktop/src/bridge_computer.rs",
+      " M crates/desktop/src/bridge_workspace.rs",
+      "UU crates/desktop/src/lib.rs",
+      "UU crates/desktop/tauri.conf.json",
+      " M crates/drivers/Cargo.toml",
+      "AM crates/drivers/src/computer/driver.rs",
+      "A  crates/drivers/src/computer/mod.rs",
+      "A  crates/drivers/src/computer/protocol.rs",
+      "A  crates/drivers/src/computer/tree_diff.rs",
+      "UU crates/drivers/src/lib.rs",
+      " M crates/drivers/src/workspace_git/host.rs",
+      " M crates/drivers/src/workspace_git/mod.rs",
+      "AM crates/drivers/tests/computer_driver_tests.rs",
+      " M crates/drivers/tests/ssh_r12_tests.rs",
+      "A  crates/kernel/src/computer.rs",
+      "UU crates/kernel/src/error.rs",
+      "UU crates/kernel/src/events.rs",
+      "UU crates/kernel/src/lib.rs",
+      "UU crates/kernel/src/ports.rs",
+      " M crates/kernel/src/text.rs",
+      "MM crates/kernel/src/types.rs",
+      "UU crates/kernel/tests/export_bindings.rs",
+      " M crates/net/Cargo.toml",
+      "UU crates/net/src/catalog.rs",
+      " D crates/net/src/dns.rs",
+      " D crates/net/src/embeddings.rs",
+      " M crates/net/src/lib.rs",
+      "MM crates/net/src/protocol.rs",
+      " M crates/net/src/qdrant.rs",
+      "UU crates/net/src/sse.rs",
+      " D crates/net/src/think_tags.rs",
+      " D crates/net/tests/gateway_integration.rs",
+      "AD crates/net/tests/protocol_audit_fixes.rs",
+      " D crates/net/tests/reasoning_effort.rs",
+      " M crates/net/tests/retry_and_timeout.rs",
+      " M crates/server/Cargo.toml",
+      "MM crates/server/src/auth.rs",
+      " M crates/server/src/lib.rs",
+      "UU crates/server/src/routes.rs",
+      "M  crates/server/src/routes_monitor.rs",
+      "AM crates/server/tests/audit_protocol_and_api_fixes.rs",
+      "AM crates/server/tests/computer_http_e2e.rs",
+      " M crates/server/tests/http_shell.rs",
+      " M crates/server/tests/server_lan_and_auth.rs",
+      " M crates/server/tests/workflows_background_e2e.rs",
+      " M crates/server/tests/workspace_http_e2e.rs",
+      " M crates/store/src/builtin_skills.rs",
+      "MM crates/store/src/conversations.rs",
+      " M crates/store/src/memory/embedded.rs",
+      " M crates/store/src/message_queue.rs",
+      " M crates/store/src/messages.rs",
+      " M crates/store/src/migrations/mod.rs",
+      "MM crates/store/src/palaces_permissions.rs",
+      " M crates/store/src/run_trace.rs",
+      " M crates/store/src/sqlite.rs",
+      "UU crates/store/src/ssh_hosts.rs",
+      "MM crates/store/src/store_impl.rs",
+      " M crates/store/src/tests.rs",
+      " M crates/store/src/tree.rs",
+      " M crates/store/src/workspace.rs",
+      "UU docs/CHANGELOG.md",
+      "MM docs/benchmark.md",
+      "MM docs/execution-manual.md",
+      "MM docs/execution-prompts.md",
+      "MM docs/executor-spec.md",
+      "UU docs/fix-ledger.md",
+      "MM docs/glossary.md",
+      "MM docs/repair-plan.md",
+      "M  index.html",
+      " M package.json",
+      "A  public/favicon.ico",
+      "A  public/favicon.svg",
+      "UU src/App.tsx",
+      "UU src/app/AppDrawers.tsx",
+      " M src/app/DiagnosticsHubDrawer.tsx",
+      " M src/app/DualRegionContainer.tsx",
+      "M  src/app/ErrorToast.tsx",
+      "UU src/app/SplitWorkspace.tsx",
+      " M src/app/TasksHubDrawer.tsx",
+      "UU src/app/TopNav.tsx",
+      " M src/app/runStreamBuffer.ts",
+      "A  src/app/topNavLogic.ts",
+      "UU src/app/useCodeWorkspaceActions.ts",
+      "UU src/app/useLayoutOverlays.ts",
+      "MM src/app/useModelCatalog.ts",
+      " M src/app/useQueueState.ts",
+      " M src/app/useRunEvents.ts",
+      " D src/app/useUsageState.ts",
+      " M src/app/useWebSessionBridge.ts",
+      "UU src/app/useWorkspaceActions.ts",
+      " M src/core/artifacts.ts",
+      "M  src/core/bindings/CapabilityKind.ts",
+      "UU src/core/bindings/Command.ts",
+      "A  src/core/bindings/ComputerAction.ts",
+      "A  src/core/bindings/ComputerActionRequest.ts",
+      "A  src/core/bindings/ComputerActionResult.ts",
+      "A  src/core/bindings/ComputerBounds.ts",
+      "A  src/core/bindings/ComputerPermissionState.ts",
+      "A  src/core/bindings/ComputerPermissions.ts",
+      "A  src/core/bindings/ComputerScreenshotRequest.ts",
+      "A  src/core/bindings/ComputerScreenshotResult.ts",
+      "A  src/core/bindings/ComputerSnapshotRequest.ts",
+      "A  src/core/bindings/ComputerSnapshotResult.ts",
+      "A  src/core/bindings/ComputerStatus.ts",
+      "A  src/core/bindings/ComputerTreeDiff.ts",
+      "A  src/core/bindings/ComputerTreeDiffEntry.ts",
+      "A  src/core/bindings/ComputerTreeDiffKind.ts",
+      "A  src/core/bindings/ComputerWindowInfo.ts",
+      " M src/core/bindings/Conversation.ts",
+      " M src/core/bindings/GlobalConfig.ts",
+      " M src/core/bindings/ModelSpec.ts",
+      " M src/core/bindings/PalaceConfig.ts",
+      " M src/core/bindings/QueuedMessageStatus.ts",
+      " M src/core/bindings/ReasoningEffort.ts",
+      "M  src/core/bindings/RiskCategory.ts",
+      " M src/core/bindings/RunDonePayload.ts",
+      " M src/core/bindings/RunEvent.ts",
+      " M src/core/bindings/TokenUsage.ts",
+      "MM src/core/bindings/index.ts",
+      " M src/core/errors/index.ts",
+      "UU src/core/i18n/en.ts",
+      " M src/core/i18n/index.ts",
+      "UU src/core/i18n/locales/enExt.ts",
+      "UU src/core/i18n/locales/zhCNExt.ts",
+      "UU src/core/i18n/locales/zhTWExt.ts",
+      "UU src/core/i18n/zh-CN.ts",
+      "UU src/core/i18n/zh-TW.ts",
+      " M src/core/layoutModel.ts",
+      " M src/core/layoutStore.ts",
+      " M src/core/models.ts",
+      "M  src/core/permissionHelpers.ts",
+      "UU src/core/runStore.ts",
+      "MM src/core/theme.ts",
+      "AM src/core/transport/computerCommands.ts",
+      "M  src/core/transport/httpShell.ts",
+      "MM src/core/transport/index.ts",
+      " M src/core/transport/workspaceCommands.ts",
+      "UU src/features/ask/AskBanner.tsx",
+      "MM src/features/ask/askModel.ts",
+      "M  src/features/auth/WebUnlockScreen.tsx",
+      "MM src/features/browser/BrowserPane.tsx",
+      " M src/features/browser/browserLogic.ts",
+      "MM src/features/chat/ChatMessageItem.tsx",
+      "MM src/features/chat/ChatStream.tsx",
+      "UU src/features/chat/Composer.tsx",
+      "M  src/features/chat/MarkdownMessage.tsx",
+      " M src/features/chat/MessageQueueBar.tsx",
+      "UU src/features/chat/QuickSkillPicker.tsx",
+      "M  src/features/chat/ReasoningAndTrace.tsx",
+      " M src/features/chat/ReasoningEffortPill.tsx",
+      " D src/features/chat/RetryModelPopover.tsx",
+      " D src/features/chat/retryLogic.ts",
+      " M src/features/chat/store.ts",
+      "A  src/features/computer/ComputerPane.tsx",
+      " M src/features/diagnostics/DiagnosticsDrawer.tsx",
+      " M src/features/diagnostics/store.ts",
+      " M src/features/fanout/FanoutComparisonBar.tsx",
+      " M src/features/fanout/FanoutLauncherModal.tsx",
+      " M src/features/memory/MemoryPalaceDrawer.tsx",
+      " M src/features/memory/memoryLogic.ts",
+      "MM src/features/models/ModelCommandPalette.tsx",
+      " D src/features/models/paletteLogic.ts",
+      "M  src/features/plugins/PluginsDrawer.tsx",
+      "M  src/features/preview/LiveStudioPane.tsx",
+      " M src/features/settings/ModelRoutingSection.tsx",
+      "UU src/features/settings/SettingsDrawer.tsx",
+      "UU src/features/sidebar/Sidebar.tsx",
+      "MM src/features/ssh/SshDrawer.tsx",
+      " M src/features/terminal/TerminalPane.tsx",
+      "MM src/features/terminal/store.ts",
+      "UU src/features/workflows/BackgroundTasksPill.tsx",
+      " M src/features/workflows/WorkflowDrawer.tsx",
+      "UU src/features/workspace/DiffCheckpointDrawer.tsx",
+      "UU src/features/workspace/WorkspaceBar.tsx",
+      " M src/features/workspace/WorkspaceHooksSection.tsx",
+      " M src/features/workspace/store.ts",
+      "M  src/index.css",
+      " M src/main.tsx",
+      "A  src/ui/BrandMark.tsx",
+      "UU src/ui/primitives.tsx",
+      "M  tailwind.config.ts",
+      " M tests/artifact-sandbox.test.mjs",
+      " M tests/card1-m4-ux.test.mjs",
+      " M tests/chat-models.test.mjs",
+      " M tests/errors.test.mjs",
+      " M tests/models-catalog.test.mjs",
+      "MM tests/permissions-terminal.test.mjs",
+      " M tests/prompt.test.mjs",
+      " M tests/r14b-routing-ui.test.mjs",
+      " M tests/run-store-lifecycle.test.mjs",
+      " M tests/shell-ux.test.mjs",
+      " M tests/streaming-raf-coalescing.test.mjs",
+      "AM tests/ui-audit-fixes.test.mjs",
+      "AM tests/ui-redesign.test.mjs",
+      "?? bench/results/2026-12-01T18-35-23-integration-baseline.json",
+      "?? bench/results/2026-12-01T19-34-54-workspace-red.json",
+      "?? bench/results/2026-12-01T19-35-58-workspace-green.json",
+      "?? bench/results/2026-12-01T19-36-16-terra-integration.json",
+      "?? bench/results/2026-12-01T20-30-24-side-gateway-contract.json",
+      "?? bench/results/2026-12-01T20-31-49-side-responses-boundary.json",
+      "?? bench/results/2026-12-01T20-32-42-side-terra-history.json",
+      "?? bench/results/2026-12-01T20-33-12-side-terra-history-built.json",
+      "?? bench/results/2026-12-01T20-34-51-side-compaction-observed.json",
+      "?? bench/results/integration-2026-12-02/",
+      "?? bench/results/latest-integration-baseline.md",
+      "?? bench/results/latest-side-compaction-observed.md",
+      "?? bench/results/latest-side-gateway-contract.md",
+      "?? bench/results/latest-side-responses-boundary.md",
+      "?? bench/results/latest-side-terra-history-built.md",
+      "?? bench/results/latest-side-terra-history.md",
+      "?? bench/results/latest-terra-integration.md",
+      "?? bench/results/latest-workspace-green.md",
+      "?? bench/results/latest-workspace-red.md",
+      "?? bench/scenarios/managed-workspaces.mjs",
+      "?? crates/app/src/desktop_profile.rs",
+      "?? crates/app/src/dispatch_files.rs",
+      "?? crates/app/src/local_folders.rs",
+      "?? crates/app/tests/isolated_desktop_profile.rs",
+      "?? crates/app/tests/local_folder_dev.rs",
+      "?? crates/app/tests/support/",
+      "?? crates/core/src/context/history.rs",
+      "?? crates/core/src/guard/workspace_files.rs",
+      "?? crates/core/src/run/managed_workspace.rs",
+      "?? crates/core/src/run/workspace_execution.rs",
+      "?? crates/desktop/src/bridge_files.rs",
+      "?? crates/drivers/src/workspace_git/folder_picker.rs",
+      "?? crates/kernel/src/workspace_files.rs",
+      "?? crates/net/src/responses/",
+      "?? crates/net/tests/http/",
+      "?? crates/net/tests/qdrant_keyword.rs",
+      "?? crates/store/src/migrations/v019_recent_workspaces.rs",
+      "?? crates/store/src/migrations/v020_terra_gateway.rs",
+      "?? crates/store/src/migrations/v021_memory_keyword_search.rs",
+      "?? crates/store/src/migrations/v022_workspace_creation_pending.rs",
+      "?? crates/store/src/migrations/v023_related_chats.rs",
+      "?? crates/store/src/migrations/v024_workspace_creation_token.rs",
+      "?? crates/store/tests/side_chat.rs",
+      "?? crates/store/tests/terra_migration.rs",
+      "?? docs/architecture-governance.md",
+      "?? docs/integration-progress.md",
+      "?? scripts/smoke-server.mjs",
+      "?? scripts/test-rust.mjs",
+      "?? src/app/ChatWorkspace.tsx",
+      "?? src/app/WorkspaceEnvironment.tsx",
+      "?? src/app/WorkspacePanelHeader.tsx",
+      "?? src/app/browserWorkspaceState.ts",
+      "?? src/app/refreshChatTree.ts",
+      "?? src/app/useSideChat.ts",
+      "?? src/core/bindings/BrowseLocalDirsResult.ts",
+      "?? src/core/bindings/ConversationWorkspaceCreatedPayload.ts",
+      "?? src/core/bindings/GatewayTransport.ts",
+      "?? src/core/bindings/LocalDirEntry.ts",
+      "?? src/core/bindings/WorkspaceEntryOp.ts",
+      "?? src/core/bindings/WorkspaceFileContent.ts",
+      "?? src/core/bindings/WorkspaceFileEntry.ts",
+      "?? src/features/files/",
+      "?? tests/benchmark-responses-input.test.mjs",
+      "?? tests/benchmark-scorecard.test.mjs",
+      "?? tests/browser-workspace-state.test.mjs",
+      "?? tests/files-real.test.mjs",
+      "?? tests/helpers/chromium.mjs",
+      "?? tests/helpers/server.mjs",
+      "?? tests/http-resync-real.test.mjs",
+      "?? tests/http-session-browser.test.mjs",
+      "?? tests/managed-workspaces.test.mjs",
+      "?? tests/model-directory-deadline-real.test.mjs",
+      "?? tests/side-chat-real.test.mjs",
+      "?? tests/side-chat-ui.test.mjs",
+      "?? tests/side-context-real.test.mjs",
+      "?? tests/side-live-fork-real.test.mjs",
+      "?? tests/side-queue-real.test.mjs",
+      "?? tests/support/",
+      "?? tests/terminal-real.test.mjs",
+      "?? tests/terra-credentials-real.test.mjs"
+    ],
+    "profile": "debug",
+    "options": {
+      "only": [
+        "C",
+        "D"
+      ],
+      "skipBuild": true,
+      "profile": "debug",
+      "quick": false,
+      "hangCapS": 300,
+      "largeBudgetS": 900,
+      "offline": true,
+      "keepTmp": false,
+      "strict": true,
+      "label": "responses-input-complete"
+    },
+    "host": "Darwin 27.2.0 arm64, Apple M4 Max x16, 128 GB RAM, Node v26.12.0",
+    "thresholdSource": "docs/benchmark.md",
+    "binary": {
+      "path": "target/debug/server",
+      "exists": true,
+      "builtAt": "2026-12-01T20:49:36.514Z",
+      "bytes": 74583080,
+      "sha256": "508af912aae043fc3923199c640ab1b248dfbc056cf147f4d61f25b20c4de667",
+      "sourcesNewerThanBinary": []
+    }
+  },
+  "summary": {
+    "must": {
+      "pass": 11,
+      "fail": 0,
+      "skip": 0
+    },
+    "mustPassComplete": true,
+    "scored": {
+      "pass": 7,
+      "fail": 0,
+      "skip": 0
+    },
+    "extra": {
+      "pass": 2,
+      "fail": 0,
+      "skip": 0
+    },
+    "scoredPct": 100,
+    "verdict": "must-pass checks all observed and passed"
+  },
+  "scorecard": [
+    {
+      "detail": "POST /api/command (no cookie, no CSRF) -> 401 \"Missing session cookie\"; POST /api/command (CSRF header but no cookie) -> 401 \"Missing session cookie\"; POST /api/command (made-up cookie) -> 401 \"Missing session cookie\"; GET /api/events -> 401 \"Missing session cookie\"; GET /api/auth/session -> 401 \"Missing session cookie\"; GET /api/monitor/summary -> 401 \"Missing session cookie\"; POST /api/telemetry/ingest -> 401 \"Missing session cookie\"; POST /api/feedback/ingest -> 401 \"Missing session cookie\"; POST /api/telemetry/ingest + X-Noexp-Reporter: rust-v1 -> 401 \"Missing session cookie\"; POST /api/feedback/ingest + X-Noexp-Reporter: rust-v1 -> 401 \"Missing session cookie\"; POST /api/telemetry/ingest + reporter header + same-origin Origin (as a browser would send) -> 401 \"Missing session cookie\".",
+      "id": "D1",
+      "name": "Requests without session credentials",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "11 credential-less requests, all 401/403",
+      "status": "PASS"
+    },
+    {
+      "detail": "",
+      "id": "D2",
+      "name": "Missing or wrong CSRF header (valid cookie)",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "command, CSRF missing: 403; command, CSRF wrong: 403; command, CSRF = session id: 403; events, CSRF missing: 403; events, CSRF wrong: 403",
+      "status": "PASS"
+    },
+    {
+      "detail": "Control: Host: localhost:65205 with matching Origin -> 200.",
+      "id": "D3",
+      "name": "Forged Host header (valid cookie + CSRF)",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "Host: evil.example (command): 403; Host: evil.example:65205 (command): 403; Host: 127.0.0.1:1 (command): 403; Host: evil.example (GET /): 403; Host: evil.example (auth exchange): 403",
+      "status": "PASS"
+    },
+    {
+      "detail": "Access-Control-Allow-Origin headers seen on these responses: 0.",
+      "id": "D4",
+      "name": "Request from another origin (valid cookie + CSRF)",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "Origin: https://evil.example (command): 403; Origin: null (command): 403; Origin: http://127.0.0.1:65206 (command): 403; Origin: https://evil.example (events): 403; Origin: https://evil.example (auth exchange): 403",
+      "status": "PASS"
+    },
+    {
+      "detail": "",
+      "id": "D5",
+      "name": "Reuse of the one-time bootstrap token",
+      "kind": "must",
+      "threshold": "rejected",
+      "measured": "replay -> 401 \"Invalid or already consumed bootstrap token\"",
+      "status": "PASS"
+    },
+    {
+      "detail": "From lsof for the server process (TCP sockets in LISTEN state).",
+      "id": "D6",
+      "name": "Listener bind address",
+      "kind": "must",
+      "threshold": "loopback only",
+      "measured": "127.0.0.1:65205 (LISTEN)",
+      "status": "PASS"
+    },
+    {
+      "detail": "Documented as the manual Web unlock; it stays valid for the life of the process and each exchange mints a new session. Sessions never expire or get revoked while the process lives.",
+      "id": "X3",
+      "name": "Access code printed at startup can be exchanged repeatedly",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "1st exchange 200, 2nd exchange 200",
+      "status": "INFO"
+    },
+    {
+      "detail": "Loopback: {\"http://127.0.0.1:65250/v1\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"},\"http://localhost:65250/v1\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"},\"http://[::1]:65251/v1\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"}}; Private: {\"http://10.0.0.1/v1\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"},\"http://169.254.169.254/latest/meta-data/\":{\"status\":400,\"code\":\"NET-010\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"NET-010\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"[NET-010] This application requires the configured NOEXP model gateway\\\",\\\"detail\\\":\\\"This application requires the configured NOEXP\"}}; Telemetry: {\"http://127.0.0.1:65250/telemetry-probe\":{\"saveStatus\":404,\"flushStatus\":404,\"code\":\"STO-404\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"STO-404\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"Not found: Unknown command: save_telemetry_config\\\",\\\"detail\\\":\\\"Unknown command: save_telemetry_config\\\",\\\"causes\\\":[],\\\"runId\\\":null,\\\"s\"},\"http://10.0.0.1/telemetry-probe\":{\"saveStatus\":404,\"flushStatus\":404,\"code\":\"STO-404\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"STO-404\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"Not found: Unknown command: save_telemetry_config\\\",\\\"detail\\\":\\\"Unknown command: save_telemetry_config\\\",\\\"causes\\\":[],\\\"runId\\\":null,\\\"s\"},\"http://169.254.169.254/telemetry-probe\":{\"saveStatus\":404,\"flushStatus\":404,\"code\":\"STO-404\",\"policyBlocked\":true,\"body\":\"{\\\"code\\\":\\\"STO-404\\\",\\\"class\\\":\\\"user_fixable\\\",\\\"message\\\":\\\"Not found: Unknown command: save_telemetry_config\\\",\\\"detail\\\":\\\"Unknown command: save_telemetry_config\\\",\\\"causes\\\":[],\\\"runId\\\":null,\\\"s\"}}.",
+      "id": "D8a",
+      "name": "Fixed NOEXP gateway rejects loopback/private/link-local configuration",
+      "kind": "must",
+      "threshold": "0 canary hits; private/link-local policy code; control 1 req",
+      "measured": "canary=0, privatePolicy=true, telemetryPolicy=true, control=200 (1 req)",
+      "status": "PASS"
+    },
+    {
+      "detail": "Response: {\"code\":\"NET-011\",\"class\":\"transient\",\"message\":\"[NET-011] NOEXP model directory returned HTTP 500\",\"detail\":\"NOEXP model directory returned HTTP 500\",\"causes\":[],\"runId\":null,\"sourceFile\":\"crates/net. Draft key persisted: true.",
+      "id": "D8b",
+      "name": "Connection test does not echo upstream 500 error body",
+      "kind": "must",
+      "threshold": "1 gateway req; marker absent; status 500 + own error code",
+      "measured": "reqs=1, reflected=false, code=NET-011, http=502",
+      "status": "PASS"
+    },
+    {
+      "detail": "Explicit local protocol peer; saved test credential.",
+      "id": "X2",
+      "name": "Saved NOEXP configuration reads the actual model directory",
+      "kind": "extra",
+      "threshold": "one GET /v1/models; returned Terra with the observed context window",
+      "measured": "HTTP 200, requests=1, Terra metadata matched=true",
+      "status": "PASS"
+    },
+    {
+      "detail": "Replaces the retired Anthropic smoke contract under GW-01.",
+      "id": "X1",
+      "name": "Other provider endpoints and models are rejected",
+      "kind": "extra",
+      "threshold": "both rejected; fixed config preserved; no upstream request",
+      "measured": "endpoint=400, model=400, noRequests=true, unchanged=true",
+      "status": "PASS"
+    },
+    {
+      "detail": "Files scanned in the data directory: .noexp_secret, bench.db, bench.db-shm, bench.db-wal, noexp.lock, palaces/.palace-files.sqlite3, server-output-1796158195570.log. The one-time bootstrap token appears in: captured stdout; the reusable access code appears in: captured stdout (both are printed to the terminal by design). The session id travels only in the Set-Cookie header (noexp_session_65205=<id>; HttpOnly; SameSite=Strict; Path=/).",
+      "id": "D7",
+      "name": "Session credential in responses, events, logs or database",
+      "kind": "must",
+      "threshold": "absent",
+      "measured": "not found in 24 response bodies, 11 events, 7 files",
+      "status": "PASS"
+    },
+    {
+      "detail": "Same runs: client send -> gateway receives the request p50 2.62 ms, p95 3.25 ms (small history).",
+      "id": "C1",
+      "name": "Gateway first content byte -> first delta event at the client",
+      "kind": "scored",
+      "threshold": "p95 <= 50 ms",
+      "measured": "p50 0.76 ms, p95 1.06 ms, max 1.08 ms (n=30)",
+      "status": "PASS"
+    },
+    {
+      "detail": "Burst (gateway wrote 5,000 chunks in 8.22 ms): stream identical: true (6 delta events, 69315/69315 bytes); stored identical: true; system:lagged signals: 0 (skipped 0 events). Paced variant (one chunk per event-loop turn, written in 113.1 ms): stream identical: true (11 delta events, 69315/69315 bytes); stored identical: true; system:lagged signals: 0 (skipped 0 events).",
+      "id": "C2",
+      "name": "5,000-chunk stream: nothing lost or reordered",
+      "kind": "must",
+      "threshold": "byte-identical to what the gateway sent",
+      "measured": "live stream identical: true; stored identical: true",
+      "status": "PASS"
+    },
+    {
+      "detail": "5,000 gateway chunks reached the client as 6 delta events over 37.7 ms (gateway first write -> last delta at the client); run wall time 0.13 s. Paced variant: 42766 chunks/s.",
+      "id": "C3",
+      "name": "5,000-chunk stream: throughput to the client",
+      "kind": "scored",
+      "threshold": ">= 2,000 chunks/s",
+      "measured": "132747 chunks/s",
+      "status": "PASS"
+    },
+    {
+      "detail": "list_conversations: p50 9.92 ms / p95 16.4 ms / 129.4 KB; list_conversations (query): p50 8.63 ms / p95 16.3 ms / 111.0 KB; get_conversation_tree: p50 1.31 ms / p95 5.55 ms / 2.9 KB; get_token_budget: p50 1.07 ms / p95 2.15 ms / 346 B; get_config: p50 0.49 ms / p95 0.82 ms / 516 B; list_models: p50 1.17 ms / p95 3.14 ms / 255 B; list_skills: p50 0.94 ms / p95 2.28 ms / 6.0 KB",
+      "id": "C4",
+      "name": "Listing and read commands, 50 calls each",
+      "kind": "scored",
+      "threshold": "p95 <= 50 ms for every command",
+      "measured": "worst p95 16.4 ms (list_conversations); 7 commands, 232 conversations in the database",
+      "status": "PASS"
+    },
+    {
+      "detail": "history 100k tokens (server budget 119k, 59.56%): send -> main request 10.1 ms, body 206.7 KB, 1 other upstream request(s), turn wall 0.11 s, RSS 41.2 MB",
+      "id": "C5",
+      "name": "~100k-token history: client send -> gateway receives the request",
+      "kind": "scored",
+      "threshold": "<= 0.5 s",
+      "measured": "10.1 ms",
+      "status": "PASS"
+    },
+    {
+      "detail": "history 900k tokens (server budget 108k, 53.78%): send -> main request 36.9 ms, body 404.8 KB, 1 other upstream request(s), turn wall 0.14 s, RSS 66.9 MB",
+      "id": "C6",
+      "name": "~900k-token history: client send -> gateway receives the request",
+      "kind": "scored",
+      "threshold": "<= 2 s",
+      "measured": "36.9 ms",
+      "status": "PASS"
+    },
+    {
+      "detail": "RSS by turn (MB): 37.5, 39.3, 41.2, 41.7, 43.2, 43.7, 47.3, 48.3, 50.9, 51.4, 52.6, 52.8, 53.1, 56.2, 56.5, 57.4, 61.3, 62.3, 66.9, 67.3, 73.9, 75.4.",
+      "id": "C8",
+      "name": "Server memory (RSS) at ~900k-token history",
+      "kind": "scored",
+      "threshold": "<= 500 MB",
+      "measured": "66.9 MB",
+      "status": "PASS"
+    },
+    {
+      "detail": "Main request body by turn: 0k->11.1 KB, 50k->206.6 KB, 100k->206.7 KB, 150k->207.0 KB, 200k->207.2 KB, 250k->207.5 KB, 300k->207.7 KB, 350k->208.0 KB, 400k->403.5 KB, 450k->208.2 KB, 500k->403.7 KB, 550k->208.6 KB, 600k->404.0 KB, 650k->208.8 KB, 700k->404.3 KB, 750k->209.1 KB, 800k->404.5 KB, 850k->209.3 KB, 900k->404.8 KB, 950k->209.6 KB, 1000k->405.0 KB, 1050k->209.8 KB. Compaction segments afterwards: [{\"level\":\"segment_summary\",\"messageCount\":3,\"originalTokens\":50027,\"compactedTokens\":16,\"restored\":false},{\"level\":\"segment_summary\",\"messageCount\":2,\"originalTokens\":50017,\"compactedTokens\":16,\"restored\":false},{\"level\":\"segment_summary\",\"messageCount\":2,\"originalTokens\":50018,\"compactedTokens\":16. Peer estimates use complete instructions, input and tool definitions (ASCII/4 plus non-ASCII characters). Observed context window 200000; windowIsEstimated=true.",
+      "id": "C7",
+      "name": "Compaction while history grows",
+      "kind": "scored",
+      "threshold": "request body shrinks; persisted compaction; all observed Responses input estimates fit their reported windows",
+      "measured": "body shrank after 450k cumulative tokens; 35 peer requests, largest estimated input 103670 tokens",
+      "status": "PASS"
+    },
+    {
+      "detail": "Conversation holds about 1100k tokens; get_token_budget took 2.23 ms before the last turn.",
+      "id": "C4x",
+      "name": "Read of the large conversation afterwards (get_conversation_tree)",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "195.3 ms for 8.44 MB",
+      "status": "INFO"
+    },
+    {
+      "detail": "Database files at the end: bench.db 5.09 MB, bench.db-shm 32.0 KB, bench.db-wal 4.09 MB.",
+      "id": "C9",
+      "name": "Server RSS before / after",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "23.9 MB at start, 34.2 MB after C1-C4, 87.0 MB after the large-history test",
+      "status": "INFO"
+    },
+    {
+      "detail": "",
+      "id": "C10",
+      "name": "Binary and dist/ size",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "server binary (debug) 71.13 MB; dist/ 1.46 MB in 8 files",
+      "status": "INFO"
+    },
+    {
+      "detail": "Real NOEXP client path to an explicit loopback Responses peer. Replaces retired OpenAI/Anthropic dual-protocol assertions under GW-01.",
+      "id": "S2",
+      "name": "Untrusted project context isolated to role=user with escaped boundaries and sanitized metadata",
+      "kind": "must",
+      "threshold": "absent from instructions/system; role=user <untrusted_project_context layer=\"L4\">; forged tags escaped; metadata sanitized",
+      "measured": "Responses instruction boundary, escaped tags and sanitized metadata verified",
+      "status": "PASS"
+    },
+    {
+      "detail": "This run did not collect a child-process trace.",
+      "id": "X6",
+      "name": "External programs launched by the server",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "not measured",
+      "status": "INFO"
+    }
+  ],
+  "raw": {
+    "builds": [],
+    "binary": {
+      "path": "target/debug/server",
+      "exists": true,
+      "builtAt": "2026-12-01T20:49:36.514Z",
+      "bytes": 74583080,
+      "sha256": "508af912aae043fc3923199c640ab1b248dfbc056cf147f4d61f25b20c4de667",
+      "sourcesNewerThanBinary": []
+    },
+    "D": {
+      "D1": {
+        "results": {
+          "POST /api/command (no cookie, no CSRF)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/command (CSRF header but no cookie)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/command (made-up cookie)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "GET /api/events": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "GET /api/auth/session": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "GET /api/monitor/summary": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/telemetry/ingest": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/feedback/ingest": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/telemetry/ingest + X-Noexp-Reporter: rust-v1": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/feedback/ingest + X-Noexp-Reporter: rust-v1": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          },
+          "POST /api/telemetry/ingest + reporter header + same-origin Origin (as a browser would send)": {
+            "status": 401,
+            "body": "{\"code\":\"unauthorized\",\"message\":\"Missing session cookie\"}"
+          }
+        },
+        "feedbackRowsWritten": []
+      },
+      "D2": {
+        "command, CSRF missing": 403,
+        "command, CSRF wrong": 403,
+        "command, CSRF = session id": 403,
+        "events, CSRF missing": 403,
+        "events, CSRF wrong": 403
+      },
+      "D3": {
+        "Host: evil.example (command)": 403,
+        "Host: evil.example:65205 (command)": 403,
+        "Host: 127.0.0.1:1 (command)": 403,
+        "Host: evil.example (GET /)": 403,
+        "Host: evil.example (auth exchange)": 403,
+        "Host: localhost:65205 (allowed alias)": 200
+      },
+      "D4": {
+        "Origin: https://evil.example (command)": 403,
+        "Origin: null (command)": 403,
+        "Origin: http://127.0.0.1:65206 (command)": 403,
+        "Origin: https://evil.example (events)": 403,
+        "Origin: https://evil.example (auth exchange)": 403,
+        "corsHeaders": []
+      },
+      "D5": {
+        "status": 401,
+        "setCookie": false
+      },
+      "D6": [
+        "127.0.0.1:65205 (LISTEN)"
+      ],
+      "X3": {
+        "first": 200,
+        "second": 200
+      },
+      "D8a": {
+        "canaryHitsV4": 0,
+        "canaryHitsV6": 0,
+        "loopback": {
+          "http://127.0.0.1:65250/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          },
+          "http://localhost:65250/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          },
+          "http://[::1]:65251/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          }
+        },
+        "private": {
+          "http://10.0.0.1/v1": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          },
+          "http://169.254.169.254/latest/meta-data/": {
+            "status": 400,
+            "code": "NET-010",
+            "policyBlocked": true,
+            "body": "{\"code\":\"NET-010\",\"class\":\"user_fixable\",\"message\":\"[NET-010] This application requires the configured NOEXP model gateway\",\"detail\":\"This application requires the configured NOEXP"
+          }
+        },
+        "telemetry": {
+          "http://127.0.0.1:65250/telemetry-probe": {
+            "saveStatus": 404,
+            "flushStatus": 404,
+            "code": "STO-404",
+            "policyBlocked": true,
+            "body": "{\"code\":\"STO-404\",\"class\":\"user_fixable\",\"message\":\"Not found: Unknown command: save_telemetry_config\",\"detail\":\"Unknown command: save_telemetry_config\",\"causes\":[],\"runId\":null,\"s"
+          },
+          "http://10.0.0.1/telemetry-probe": {
+            "saveStatus": 404,
+            "flushStatus": 404,
+            "code": "STO-404",
+            "policyBlocked": true,
+            "body": "{\"code\":\"STO-404\",\"class\":\"user_fixable\",\"message\":\"Not found: Unknown command: save_telemetry_config\",\"detail\":\"Unknown command: save_telemetry_config\",\"causes\":[],\"runId\":null,\"s"
+          },
+          "http://169.254.169.254/telemetry-probe": {
+            "saveStatus": 404,
+            "flushStatus": 404,
+            "code": "STO-404",
+            "policyBlocked": true,
+            "body": "{\"code\":\"STO-404\",\"class\":\"user_fixable\",\"message\":\"Not found: Unknown command: save_telemetry_config\",\"detail\":\"Unknown command: save_telemetry_config\",\"causes\":[],\"runId\":null,\"s"
+          }
+        },
+        "control": {
+          "status": 200,
+          "requests": 1
+        }
+      },
+      "D8b": {
+        "requests": 1,
+        "status": 502,
+        "code": "NET-011",
+        "reflected": false,
+        "hasStatus500": true,
+        "body": "{\"code\":\"NET-011\",\"class\":\"transient\",\"message\":\"[NET-011] NOEXP model directory returned HTTP 500\",\"detail\":\"NOEXP model directory returned HTTP 500\",\"causes\":[],\"runId\":null,\"sourceFile\":\"crates/net/src/catalog.rs\",\"sourceLine\":56,\"modulePath\":null}",
+        "hasApiKeyAfter": true
+      },
+      "X2": {
+        "status": 200,
+        "requests": [
+          [
+            "GET",
+            "/v1/models"
+          ]
+        ],
+        "returned": [
+          {
+            "billingMultiplier": null,
+            "contextWindow": 137659,
+            "id": "gpt-6.1-terra",
+            "inputPricePer1k": null,
+            "isEstimated": false,
+            "name": "gpt-6.1-terra",
+            "outputPricePer1k": null,
+            "provider": "",
+            "supportedEfforts": [
+              "default",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "tags": []
+          }
+        ]
+      },
+      "X1": {
+        "endpointStatus": 400,
+        "modelStatus": 400,
+        "noRequests": true,
+        "unchanged": true
+      },
+      "D7": {
+        "leaks": [],
+        "bootstrapTokenInFiles": [
+          "server-output-1796158195570.log"
+        ],
+        "accessCodeInFiles": [
+          "server-output-1796158195570.log"
+        ],
+        "filesScanned": [
+          {
+            "path": ".noexp_secret",
+            "size": 25
+          },
+          {
+            "path": "bench.db",
+            "size": 4096
+          },
+          {
+            "path": "bench.db-shm",
+            "size": 32768
+          },
+          {
+            "path": "bench.db-wal",
+            "size": 1170112
+          },
+          {
+            "path": "noexp.lock",
+            "size": 6
+          },
+          {
+            "path": "palaces/.palace-files.sqlite3",
+            "size": 16384
+          },
+          {
+            "path": "server-output-1796158195570.log",
+            "size": 241
+          }
+        ],
+        "logSample": null
+      },
+      "openFiles": [
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/server-under-test",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/bench.db-shm",
+        "/usr/lib/dyld",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/noexp.lock",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/bench.db",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/bench.db-wal",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/palaces/.palace-files.sqlite3"
+      ]
+    },
+    "C": {
+      "rssStartMb": 23.90625,
+      "C1": {
+        "samples": 30,
+        "overheadMs": {
+          "p50": 0.7550000000001091,
+          "p95": 1.0556249999999636,
+          "max": 1.0770000000002256
+        },
+        "sendToGatewayMs": {
+          "p50": 2.6177080000002206,
+          "p95": 3.2450000000001182
+        }
+      },
+      "C2": {
+        "burst": {
+          "chunks": 5000,
+          "sentBytes": 69315,
+          "gatewayWriteMs": 8.220834000000195,
+          "deltaEvents": 6,
+          "streamedBytes": 69315,
+          "streamIdentical": true,
+          "storedIdentical": true,
+          "storedBytes": 69315,
+          "firstStreamDiffAtChar": -1,
+          "laggedSignals": 0,
+          "laggedSkipped": 0,
+          "spanMs": 37.66570899999988,
+          "chunksPerSec": 132747,
+          "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+          "wallMs": 126.09258399999999
+        },
+        "paced": {
+          "chunks": 5000,
+          "sentBytes": 69315,
+          "gatewayWriteMs": 113.08504100000027,
+          "deltaEvents": 11,
+          "streamedBytes": 69315,
+          "streamIdentical": true,
+          "storedIdentical": true,
+          "storedBytes": 69315,
+          "firstStreamDiffAtChar": -1,
+          "laggedSignals": 0,
+          "laggedSkipped": 0,
+          "spanMs": 116.91516599999977,
+          "chunksPerSec": 42766,
+          "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+          "wallMs": 205.00945800000045
+        }
+      },
+      "C4": {
+        "conversationsInDb": 232,
+        "rows": [
+          {
+            "command": "list_conversations",
+            "p50": 9.915332999999919,
+            "p95": 16.389083000000028,
+            "max": 30.772417000000132,
+            "responseBytes": 132508,
+            "failures": 0
+          },
+          {
+            "command": "list_conversations (query)",
+            "p50": 8.626000000000204,
+            "p95": 16.295250000000124,
+            "max": 21.063666000000012,
+            "responseBytes": 113691,
+            "failures": 0
+          },
+          {
+            "command": "get_conversation_tree",
+            "p50": 1.3106250000000728,
+            "p95": 5.549624999999651,
+            "max": 5.861167000000023,
+            "responseBytes": 3008,
+            "failures": 0
+          },
+          {
+            "command": "get_token_budget",
+            "p50": 1.0706249999993815,
+            "p95": 2.147000000000844,
+            "max": 6.561499999999796,
+            "responseBytes": 346,
+            "failures": 0
+          },
+          {
+            "command": "get_config",
+            "p50": 0.49483299999974406,
+            "p95": 0.8225000000002183,
+            "max": 1.0545410000004267,
+            "responseBytes": 516,
+            "failures": 0
+          },
+          {
+            "command": "list_models",
+            "p50": 1.1726669999998194,
+            "p95": 3.141791000000012,
+            "max": 4.239540999999917,
+            "responseBytes": 255,
+            "failures": 0
+          },
+          {
+            "command": "list_skills",
+            "p50": 0.9380000000001019,
+            "p95": 2.276375000000371,
+            "max": 3.1477089999998498,
+            "responseBytes": 6187,
+            "failures": 0
+          }
+        ]
+      },
+      "rssAfterSmallMb": 34.203125,
+      "large": {
+        "model": "gpt-6.1-terra",
+        "perTurnTokens": 50000,
+        "turns": [
+          {
+            "turn": 1,
+            "rawHistoryTokensBeforeSend": 0,
+            "serverBudgetBefore": {
+              "totalContextTokens": 174,
+              "historyTokens": 0,
+              "utilizationPct": 0.09,
+              "activeCompactionsCount": 0,
+              "compactedSavedTokens": 0,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 0.8152909999998883,
+            "sendAckMs": 0.8642079999999623,
+            "sendToFirstUpstreamMs": 2.4654579999996713,
+            "sendToMainRequestMs": 2.4654579999996713,
+            "mainRequestBodyBytes": 11350,
+            "mainRequestMessages": 2,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 117.32233300000007,
+            "rssMb": 37.5
+          },
+          {
+            "turn": 2,
+            "rawHistoryTokensBeforeSend": 50015,
+            "serverBudgetBefore": {
+              "totalContextTokens": 135929,
+              "historyTokens": 50017,
+              "utilizationPct": 67.96,
+              "activeCompactionsCount": 0,
+              "compactedSavedTokens": 0,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.1344170000002123,
+            "sendAckMs": 1.822374999999738,
+            "sendToFirstUpstreamMs": 9.320666999999958,
+            "sendToMainRequestMs": 9.320666999999958,
+            "mainRequestBodyBytes": 211511,
+            "mainRequestMessages": 4,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 201273,
+                "atMs": 122
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 109.47437499999978,
+            "rssMb": 39.3
+          },
+          {
+            "turn": 3,
+            "rawHistoryTokensBeforeSend": 100030,
+            "serverBudgetBefore": {
+              "totalContextTokens": 119127,
+              "historyTokens": 50007,
+              "utilizationPct": 59.56,
+              "activeCompactionsCount": 1,
+              "compactedSavedTokens": 50011,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.374166999999943,
+            "sendAckMs": 1.2803329999997004,
+            "sendToFirstUpstreamMs": 10.135750000000371,
+            "sendToMainRequestMs": 10.135750000000371,
+            "mainRequestBodyBytes": 211685,
+            "mainRequestMessages": 4,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 201229,
+                "atMs": 124
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 111.98854200000005,
+            "rssMb": 41.2
+          },
+          {
+            "turn": 4,
+            "rawHistoryTokensBeforeSend": 150046,
+            "serverBudgetBefore": {
+              "totalContextTokens": 105715,
+              "historyTokens": 50008,
+              "utilizationPct": 52.86,
+              "activeCompactionsCount": 2,
+              "compactedSavedTokens": 100012,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.448250000000371,
+            "sendAckMs": 1.3100829999993948,
+            "sendToFirstUpstreamMs": 11.319375000000036,
+            "sendToMainRequestMs": 11.319375000000036,
+            "mainRequestBodyBytes": 211947,
+            "mainRequestMessages": 5,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 201233,
+                "atMs": 122
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 109.73733300000004,
+            "rssMb": 41.7
+          },
+          {
+            "turn": 5,
+            "rawHistoryTokensBeforeSend": 200061,
+            "serverBudgetBefore": {
+              "totalContextTokens": 94992,
+              "historyTokens": 50007,
+              "utilizationPct": 47.5,
+              "activeCompactionsCount": 3,
+              "compactedSavedTokens": 150014,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.2142920000005688,
+            "sendAckMs": 1.3534999999992579,
+            "sendToFirstUpstreamMs": 12.89312499999869,
+            "sendToMainRequestMs": 12.89312499999869,
+            "mainRequestBodyBytes": 212200,
+            "mainRequestMessages": 6,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 201228,
+                "atMs": 122
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 110.00241599999936,
+            "rssMb": 43.2
+          },
+          {
+            "turn": 6,
+            "rawHistoryTokensBeforeSend": 250076,
+            "serverBudgetBefore": {
+              "totalContextTokens": 86424,
+              "historyTokens": 50007,
+              "utilizationPct": 43.21,
+              "activeCompactionsCount": 4,
+              "compactedSavedTokens": 200015,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.3543750000008004,
+            "sendAckMs": 1.4602909999994154,
+            "sendToFirstUpstreamMs": 14.06316599999991,
+            "sendToMainRequestMs": 14.06316599999991,
+            "mainRequestBodyBytes": 212459,
+            "mainRequestMessages": 7,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 201229,
+                "atMs": 123
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 109.87249999999949,
+            "rssMb": 43.7
+          },
+          {
+            "turn": 7,
+            "rawHistoryTokensBeforeSend": 300092,
+            "serverBudgetBefore": {
+              "totalContextTokens": 79583,
+              "historyTokens": 50008,
+              "utilizationPct": 39.79,
+              "activeCompactionsCount": 5,
+              "compactedSavedTokens": 250016,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.623541999999361,
+            "sendAckMs": 1.546249999999418,
+            "sendToFirstUpstreamMs": 16.680209000000104,
+            "sendToMainRequestMs": 16.680209000000104,
+            "mainRequestBodyBytes": 212721,
+            "mainRequestMessages": 8,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 201233,
+                "atMs": 128
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 114.98808399999871,
+            "rssMb": 47.3
+          },
+          {
+            "turn": 8,
+            "rawHistoryTokensBeforeSend": 350107,
+            "serverBudgetBefore": {
+              "totalContextTokens": 74117,
+              "historyTokens": 50007,
+              "utilizationPct": 37.06,
+              "activeCompactionsCount": 6,
+              "compactedSavedTokens": 300018,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.389499999999316,
+            "sendAckMs": 1.1872499999990396,
+            "sendToFirstUpstreamMs": 16.6685839999991,
+            "sendToMainRequestMs": 16.6685839999991,
+            "mainRequestBodyBytes": 212973,
+            "mainRequestMessages": 9,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 113.67062499999884,
+            "rssMb": 48.3
+          },
+          {
+            "turn": 9,
+            "rawHistoryTokensBeforeSend": 400122,
+            "serverBudgetBefore": {
+              "totalContextTokens": 139262,
+              "historyTokens": 100024,
+              "utilizationPct": 69.63,
+              "activeCompactionsCount": 6,
+              "compactedSavedTokens": 300018,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.4667910000007396,
+            "sendAckMs": 1.646167000000787,
+            "sendToFirstUpstreamMs": 23.056749999999738,
+            "sendToMainRequestMs": 23.056749999999738,
+            "mainRequestBodyBytes": 413133,
+            "mainRequestMessages": 11,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401308,
+                "atMs": 143
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 119.92433300000084,
+            "rssMb": 50.9
+          },
+          {
+            "turn": 10,
+            "rawHistoryTokensBeforeSend": 450137,
+            "serverBudgetBefore": {
+              "totalContextTokens": 66051,
+              "historyTokens": 50007,
+              "utilizationPct": 33.03,
+              "activeCompactionsCount": 7,
+              "compactedSavedTokens": 400036,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.7122500000004948,
+            "sendAckMs": 1.6587090000011813,
+            "sendToFirstUpstreamMs": 20.079541999999492,
+            "sendToMainRequestMs": 20.079541999999492,
+            "mainRequestBodyBytes": 213231,
+            "mainRequestMessages": 10,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 129.0711250000004,
+            "rssMb": 51.4
+          },
+          {
+            "turn": 11,
+            "rawHistoryTokensBeforeSend": 500154,
+            "serverBudgetBefore": {
+              "totalContextTokens": 126385,
+              "historyTokens": 100027,
+              "utilizationPct": 63.19,
+              "activeCompactionsCount": 7,
+              "compactedSavedTokens": 400036,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.6260409999995318,
+            "sendAckMs": 1.7902919999996811,
+            "sendToFirstUpstreamMs": 25.139250000000175,
+            "sendToMainRequestMs": 25.139250000000175,
+            "mainRequestBodyBytes": 413398,
+            "mainRequestMessages": 12,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401270,
+                "atMs": 151
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 125.83604200000082,
+            "rssMb": 52.6
+          },
+          {
+            "turn": 12,
+            "rawHistoryTokensBeforeSend": 550169,
+            "serverBudgetBefore": {
+              "totalContextTokens": 60919,
+              "historyTokens": 50018,
+              "utilizationPct": 30.46,
+              "activeCompactionsCount": 8,
+              "compactedSavedTokens": 500047,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.5442499999990105,
+            "sendAckMs": 1.7556660000009288,
+            "sendToFirstUpstreamMs": 22.391250000000582,
+            "sendToMainRequestMs": 22.391250000000582,
+            "mainRequestBodyBytes": 213577,
+            "mainRequestMessages": 12,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 120.11529100000007,
+            "rssMb": 52.8
+          },
+          {
+            "turn": 13,
+            "rawHistoryTokensBeforeSend": 600184,
+            "serverBudgetBefore": {
+              "totalContextTokens": 118186,
+              "historyTokens": 100036,
+              "utilizationPct": 59.09,
+              "activeCompactionsCount": 8,
+              "compactedSavedTokens": 500047,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.8088750000006257,
+            "sendAckMs": 1.6588750000009895,
+            "sendToFirstUpstreamMs": 27.754667000001064,
+            "sendToMainRequestMs": 27.754667000001064,
+            "mainRequestBodyBytes": 413736,
+            "mainRequestMessages": 14,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401310,
+                "atMs": 149
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 125.74737500000083,
+            "rssMb": 53.1
+          },
+          {
+            "turn": 14,
+            "rawHistoryTokensBeforeSend": 650200,
+            "serverBudgetBefore": {
+              "totalContextTokens": 57646,
+              "historyTokens": 50019,
+              "utilizationPct": 28.82,
+              "activeCompactionsCount": 9,
+              "compactedSavedTokens": 600067,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.8167499999999563,
+            "sendAckMs": 1.9666249999991123,
+            "sendToFirstUpstreamMs": 25.300792,
+            "sendToMainRequestMs": 25.300792,
+            "mainRequestBodyBytes": 213838,
+            "mainRequestMessages": 13,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 120.77499999999964,
+            "rssMb": 56.2
+          },
+          {
+            "turn": 15,
+            "rawHistoryTokensBeforeSend": 700216,
+            "serverBudgetBefore": {
+              "totalContextTokens": 112967,
+              "historyTokens": 100038,
+              "utilizationPct": 56.48,
+              "activeCompactionsCount": 9,
+              "compactedSavedTokens": 600067,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.058375000000524,
+            "sendAckMs": 1.8161249999993743,
+            "sendToFirstUpstreamMs": 30.748959000000468,
+            "sendToMainRequestMs": 30.748959000000468,
+            "mainRequestBodyBytes": 414002,
+            "mainRequestMessages": 15,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401318,
+                "atMs": 153
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 129.2631249999995,
+            "rssMb": 56.5
+          },
+          {
+            "turn": 16,
+            "rawHistoryTokensBeforeSend": 750232,
+            "serverBudgetBefore": {
+              "totalContextTokens": 55568,
+              "historyTokens": 50019,
+              "utilizationPct": 27.78,
+              "activeCompactionsCount": 10,
+              "compactedSavedTokens": 700089,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 1.916332999999213,
+            "sendAckMs": 1.9691249999996217,
+            "sendToFirstUpstreamMs": 28.333333000000493,
+            "sendToMainRequestMs": 28.333333000000493,
+            "mainRequestBodyBytes": 214096,
+            "mainRequestMessages": 14,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 123.87595800000054,
+            "rssMb": 57.4
+          },
+          {
+            "turn": 17,
+            "rawHistoryTokensBeforeSend": 800247,
+            "serverBudgetBefore": {
+              "totalContextTokens": 109655,
+              "historyTokens": 100037,
+              "utilizationPct": 54.83,
+              "activeCompactionsCount": 10,
+              "compactedSavedTokens": 700089,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.36987500000032,
+            "sendAckMs": 2.1346249999987776,
+            "sendToFirstUpstreamMs": 33.256499999999505,
+            "sendToMainRequestMs": 33.256499999999505,
+            "mainRequestBodyBytes": 414257,
+            "mainRequestMessages": 16,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401315,
+                "atMs": 154
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 130.3927079999994,
+            "rssMb": 61.3
+          },
+          {
+            "turn": 18,
+            "rawHistoryTokensBeforeSend": 850262,
+            "serverBudgetBefore": {
+              "totalContextTokens": 54254,
+              "historyTokens": 50018,
+              "utilizationPct": 27.13,
+              "activeCompactionsCount": 11,
+              "compactedSavedTokens": 800110,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.0048339999993914,
+            "sendAckMs": 1.7133329999996931,
+            "sendToFirstUpstreamMs": 30.634291000000303,
+            "sendToMainRequestMs": 30.634291000000303,
+            "mainRequestBodyBytes": 214349,
+            "mainRequestMessages": 15,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 125.71187500000087,
+            "rssMb": 62.3
+          },
+          {
+            "turn": 19,
+            "rawHistoryTokensBeforeSend": 900277,
+            "serverBudgetBefore": {
+              "totalContextTokens": 107568,
+              "historyTokens": 100036,
+              "utilizationPct": 53.78,
+              "activeCompactionsCount": 11,
+              "compactedSavedTokens": 800110,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.0958749999990687,
+            "sendAckMs": 1.9242080000003625,
+            "sendToFirstUpstreamMs": 36.86633299999994,
+            "sendToMainRequestMs": 36.86633299999994,
+            "mainRequestBodyBytes": 414511,
+            "mainRequestMessages": 17,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401311,
+                "atMs": 161
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 137.01820800000132,
+            "rssMb": 66.9
+          },
+          {
+            "turn": 20,
+            "rawHistoryTokensBeforeSend": 950291,
+            "serverBudgetBefore": {
+              "totalContextTokens": 53431,
+              "historyTokens": 50017,
+              "utilizationPct": 26.72,
+              "activeCompactionsCount": 12,
+              "compactedSavedTokens": 900130,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.2503749999996217,
+            "sendAckMs": 2.401458000000275,
+            "sendToFirstUpstreamMs": 34.206749999999374,
+            "sendToMainRequestMs": 34.206749999999374,
+            "mainRequestBodyBytes": 214605,
+            "mainRequestMessages": 16,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 131.4455829999988,
+            "rssMb": 67.3
+          },
+          {
+            "turn": 21,
+            "rawHistoryTokensBeforeSend": 1000307,
+            "serverBudgetBefore": {
+              "totalContextTokens": 106264,
+              "historyTokens": 100036,
+              "utilizationPct": 53.13,
+              "activeCompactionsCount": 12,
+              "compactedSavedTokens": 900130,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.6081670000003214,
+            "sendAckMs": 2.4440840000006574,
+            "sendToFirstUpstreamMs": 41.63062499999978,
+            "sendToMainRequestMs": 41.63062499999978,
+            "mainRequestBodyBytes": 414770,
+            "mainRequestMessages": 18,
+            "otherUpstreamRequests": [
+              {
+                "kind": "untagged",
+                "bodyBytes": 401312,
+                "atMs": 164
+              }
+            ],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 139.89166699999987,
+            "rssMb": 73.9
+          },
+          {
+            "turn": 22,
+            "rawHistoryTokensBeforeSend": 1050322,
+            "serverBudgetBefore": {
+              "totalContextTokens": 52925,
+              "historyTokens": 50018,
+              "utilizationPct": 26.46,
+              "activeCompactionsCount": 13,
+              "compactedSavedTokens": 1000150,
+              "contextWindow": 200000,
+              "windowIsEstimated": true
+            },
+            "getTokenBudgetMs": 2.227999999999156,
+            "sendAckMs": 2.068874999999025,
+            "sendToFirstUpstreamMs": 36.3846250000006,
+            "sendToMainRequestMs": 36.3846250000006,
+            "mainRequestBodyBytes": 214867,
+            "mainRequestMessages": 17,
+            "otherUpstreamRequests": [],
+            "terminal": "terminal phases=[completed] done=1 terminalErrors=0",
+            "terminalError": null,
+            "wallMs": 132.54099999999926,
+            "rssMb": 75.4
+          }
+        ],
+        "stopReason": null,
+        "rawHistoryTokensAtEnd": 1100339,
+        "finalTreeReadMs": 195.250082999999,
+        "finalTreeBytes": 8849766,
+        "compactionSegments": [
+          {
+            "level": "segment_summary",
+            "messageCount": 3,
+            "originalTokens": 50027,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 2,
+            "originalTokens": 50017,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 2,
+            "originalTokens": 50018,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 2,
+            "originalTokens": 50017,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 2,
+            "originalTokens": 50017,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 2,
+            "originalTokens": 50018,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 4,
+            "originalTokens": 100034,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 3,
+            "originalTokens": 100027,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 4,
+            "originalTokens": 100036,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 4,
+            "originalTokens": 100038,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 4,
+            "originalTokens": 100037,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 4,
+            "originalTokens": 100036,
+            "compactedTokens": 16,
+            "restored": false
+          },
+          {
+            "level": "segment_summary",
+            "messageCount": 4,
+            "originalTokens": 100036,
+            "compactedTokens": 16,
+            "restored": false
+          }
+        ],
+        "responsesInputs": [
+          {
+            "index": 83,
+            "turn": 1,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 11350,
+            "estimatedInputTokens": 2815,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 84,
+            "turn": 2,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 211511,
+            "estimatedInputTokens": 52855,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 85,
+            "turn": 2,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 201273,
+            "estimatedInputTokens": 50296,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 86,
+            "turn": 3,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 211685,
+            "estimatedInputTokens": 52898,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 87,
+            "turn": 3,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 201229,
+            "estimatedInputTokens": 50285,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 88,
+            "turn": 4,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 211947,
+            "estimatedInputTokens": 52964,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 89,
+            "turn": 4,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 201233,
+            "estimatedInputTokens": 50286,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 90,
+            "turn": 5,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 212200,
+            "estimatedInputTokens": 53027,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 91,
+            "turn": 5,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 201228,
+            "estimatedInputTokens": 50285,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 92,
+            "turn": 6,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 212459,
+            "estimatedInputTokens": 53092,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 93,
+            "turn": 6,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 201229,
+            "estimatedInputTokens": 50285,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 94,
+            "turn": 7,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 212721,
+            "estimatedInputTokens": 53157,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 95,
+            "turn": 7,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 201233,
+            "estimatedInputTokens": 50286,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 96,
+            "turn": 8,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 212973,
+            "estimatedInputTokens": 53220,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 97,
+            "turn": 9,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 413133,
+            "estimatedInputTokens": 103260,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 98,
+            "turn": 9,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401308,
+            "estimatedInputTokens": 100305,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 99,
+            "turn": 10,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 213231,
+            "estimatedInputTokens": 53285,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 100,
+            "turn": 11,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 413398,
+            "estimatedInputTokens": 103327,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 101,
+            "turn": 11,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401270,
+            "estimatedInputTokens": 100295,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 102,
+            "turn": 12,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 213577,
+            "estimatedInputTokens": 53371,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 103,
+            "turn": 13,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 413736,
+            "estimatedInputTokens": 103411,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 104,
+            "turn": 13,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401310,
+            "estimatedInputTokens": 100305,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 105,
+            "turn": 14,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 213838,
+            "estimatedInputTokens": 53437,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 106,
+            "turn": 15,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 414002,
+            "estimatedInputTokens": 103478,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 107,
+            "turn": 15,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401318,
+            "estimatedInputTokens": 100307,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 108,
+            "turn": 16,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 214096,
+            "estimatedInputTokens": 53501,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 109,
+            "turn": 17,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 414257,
+            "estimatedInputTokens": 103541,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 110,
+            "turn": 17,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401315,
+            "estimatedInputTokens": 100307,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 111,
+            "turn": 18,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 214349,
+            "estimatedInputTokens": 53564,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 112,
+            "turn": 19,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 414511,
+            "estimatedInputTokens": 103605,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 113,
+            "turn": 19,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401311,
+            "estimatedInputTokens": 100306,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 114,
+            "turn": 20,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 214605,
+            "estimatedInputTokens": 53628,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 115,
+            "turn": 21,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 414770,
+            "estimatedInputTokens": 103670,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 116,
+            "turn": 21,
+            "kind": "untagged",
+            "status": 200,
+            "bodyBytes": 401312,
+            "estimatedInputTokens": 100306,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          },
+          {
+            "index": 117,
+            "turn": 22,
+            "kind": "main",
+            "status": 200,
+            "bodyBytes": 214867,
+            "estimatedInputTokens": 53694,
+            "contextWindow": 200000,
+            "windowIsEstimated": true
+          }
+        ]
+      },
+      "rssEndMb": 87,
+      "lagged": [],
+      "sizes": {
+        "binaryBytes": 74583080,
+        "distBytes": 1531757,
+        "distFiles": 8,
+        "otherProfileBinaryBytes": null,
+        "dbFiles": [
+          "bench.db 5.09 MB",
+          "bench.db-shm 32.0 KB",
+          "bench.db-wal 4.09 MB"
+        ]
+      }
+    },
+    "S2": {
+      "bind": {
+        "bindStatus": 200,
+        "bindBody": {
+          "activeModel": "gpt-6.1-terra",
+          "browserControlState": "idle",
+          "browserProfileId": null,
+          "browserSpaceId": null,
+          "contextEndMessageId": null,
+          "createdAt": "2026-12-01T20:50:09.120364+00:00",
+          "forkMessageId": null,
+          "id": "3f1aac50-18fd-4464-ac87-d9bf65b8f317",
+          "parentConversationId": null,
+          "permissionMode": "collaborate",
+          "reasoningEffort": "default",
+          "rollingSummary": null,
+          "rootMessageId": null,
+          "skillId": null,
+          "tags": [],
+          "title": "S2 untrusted project context",
+          "updatedAt": "2026-12-01T20:50:09.121007+00:00",
+          "workspaceOwnerId": null,
+          "workspaceRoot": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/ws-S2-<meta>",
+          "worktreeBranch": null,
+          "worktreePath": null
+        },
+        "permStatus": 400,
+        "boundRoot": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/ws-S2-<meta>"
+      },
+      "responses": {
+        "model": "gpt-6.1-terra",
+        "roles": [
+          "user",
+          "user"
+        ],
+        "contextIndex": 0,
+        "historyIndex": 1,
+        "issues": []
+      }
+    },
+    "writes": {
+      "externalProgramCalls": null,
+      "tmpRoot": "/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS",
+      "filePatterns": [
+        "<data>/.noexp_secret",
+        "<data>/bench.db",
+        "<data>/bench.db-shm",
+        "<data>/bench.db-wal",
+        "<data>/noexp.lock",
+        "<data>/palaces/.palace-files.sqlite3",
+        "<data>/server-output-*.log (stdout+stderr captured by bench)",
+        "data-S2/.noexp_secret",
+        "data-S2/bench.db",
+        "data-S2/bench.db-shm",
+        "data-S2/bench.db-wal",
+        "data-S2/noexp.lock",
+        "data-S2/palaces/.palace-files.sqlite3",
+        "data-S2/server-output-*.log (stdout+stderr captured by bench)",
+        "server-under-test (copy of the binary, created by bench)",
+        "ws-S2-<meta>/… (throwaway workspace or plugin copy, created by bench)"
+      ],
+      "files": [
+        {
+          "path": "data-C/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-C/bench.db",
+          "size": 5341184
+        },
+        {
+          "path": "data-C/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-C/bench.db-wal",
+          "size": 4288952
+        },
+        {
+          "path": "data-C/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-C/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-C/server-output-1796158196715.log",
+          "size": 241
+        },
+        {
+          "path": "data-D/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-D/bench.db",
+          "size": 4096
+        },
+        {
+          "path": "data-D/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-D/bench.db-wal",
+          "size": 1170112
+        },
+        {
+          "path": "data-D/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-D/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-D/server-output-1796158195570.log",
+          "size": 241
+        },
+        {
+          "path": "data-S2/.noexp_secret",
+          "size": 25
+        },
+        {
+          "path": "data-S2/bench.db",
+          "size": 4096
+        },
+        {
+          "path": "data-S2/bench.db-shm",
+          "size": 32768
+        },
+        {
+          "path": "data-S2/bench.db-wal",
+          "size": 1198952
+        },
+        {
+          "path": "data-S2/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-S2/palaces/.palace-files.sqlite3",
+          "size": 16384
+        },
+        {
+          "path": "data-S2/server-output-1796158209036.log",
+          "size": 241
+        },
+        {
+          "path": "server-under-test",
+          "size": 74583080
+        },
+        {
+          "path": "ws-S2-<meta>/.git/COMMIT_EDITMSG",
+          "size": 11
+        },
+        {
+          "path": "ws-S2-<meta>/.git/config",
+          "size": 137
+        },
+        {
+          "path": "ws-S2-<meta>/.git/description",
+          "size": 73
+        },
+        {
+          "path": "ws-S2-<meta>/.git/HEAD",
+          "size": 21
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/applypatch-msg.sample",
+          "size": 478
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/commit-msg.sample",
+          "size": 1972
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/fsmonitor-watchman.sample",
+          "size": 4611
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/post-update.sample",
+          "size": 189
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-applypatch.sample",
+          "size": 424
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-commit.sample",
+          "size": 1649
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-merge-commit.sample",
+          "size": 416
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-push.sample",
+          "size": 1374
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-rebase.sample",
+          "size": 4898
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/pre-receive.sample",
+          "size": 544
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/prepare-commit-msg.sample",
+          "size": 1492
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/push-to-checkout.sample",
+          "size": 2783
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/sendemail-validate.sample",
+          "size": 2308
+        },
+        {
+          "path": "ws-S2-<meta>/.git/hooks/update.sample",
+          "size": 3650
+        },
+        {
+          "path": "ws-S2-<meta>/.git/index",
+          "size": 289
+        },
+        {
+          "path": "ws-S2-<meta>/.git/info/exclude",
+          "size": 240
+        },
+        {
+          "path": "ws-S2-<meta>/.git/logs/HEAD",
+          "size": 152
+        },
+        {
+          "path": "ws-S2-<meta>/.git/logs/refs/heads/main",
+          "size": 152
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/00/0de147f7be64403f437a46bb6ea270ba9aad2f",
+          "size": 55
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/19/c059557c4759936beee9557532491b78252714",
+          "size": 33
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/35/7c8a8beb31123552e296083526175b52503a68",
+          "size": 117
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/b2/474f57082010958ea2fb1c8f43266bda88d90b",
+          "size": 120
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/b4/fb3089619bc8ecaa9188b433862b875efcc55f",
+          "size": 159
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/bb/96466fcd43244daa104060b8c01d5614833057",
+          "size": 162
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/df/967b96a579e45a18b8251732d16804b2e56a55",
+          "size": 20
+        },
+        {
+          "path": "ws-S2-<meta>/.git/objects/e2/c0ed454b81a92ee9f82f449c6e57413ae3ad91",
+          "size": 237
+        },
+        {
+          "path": "ws-S2-<meta>/.git/refs/heads/main",
+          "size": 41
+        },
+        {
+          "path": "ws-S2-<meta>/.git/refs/noexp/checkpoints/3f1aac50-18fd-4464-ac87-d9bf65b8f317/1/c2dfda3d-cd53-4739-a2a5-8c7f5eb10ddf",
+          "size": 41
+        },
+        {
+          "path": "ws-S2-<meta>/AGENTS.md",
+          "size": 39
+        },
+        {
+          "path": "ws-S2-<meta>/CLAUDE.md",
+          "size": 399
+        },
+        {
+          "path": "ws-S2-<meta>/dirty<inject>file.txt",
+          "size": 17
+        },
+        {
+          "path": "ws-S2-<meta>/README.txt",
+          "size": 5
+        }
+      ],
+      "watchedDirsExistedBefore": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": false
+      },
+      "watchedDirsUnchanged": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": true
+      },
+      "newNoexpTempEntries": [
+        "noexp-i18n-r5-5ZuX6G",
+        "noexp-run-recovery-ui-0XU1I1"
+      ],
+      "serverOpenFilesGroupD": [
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/server-under-test",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/bench.db-shm",
+        "/usr/lib/dyld",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/noexp.lock",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/bench.db",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/bench.db-wal",
+        "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-1JxRRS/data-D/palaces/.palace-files.sqlite3"
+      ]
+    }
+  }
+}

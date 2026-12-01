@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { percentile, sleep, summariseRun } from "../lib/client.mjs";
-import { estimateTokens } from "../lib/gateway.mjs";
+import { BENCH_MODEL, estimateTokens } from "../lib/gateway.mjs";
 import { newConversation, runTracked, startGroup } from "../lib/group.mjs";
 import { fmtBytes, fmtMs, fmtS } from "../lib/scorecard.mjs";
 
@@ -148,10 +148,12 @@ function bigReplyChunks(turn, chars) {
 }
 
 async function largeHistory(g, out, card, opts) {
-  const model = "gemini-2.5-pro";
+  const model = BENCH_MODEL;
   const perTurnTokens = 50_000;
   const maxTurns = opts.quick ? 4 : 22;
   const turns = [];
+  const windows = [];
+  const firstRequest = g.gateway.requests.length;
   let currentTurn = 0;
   g.gateway.on("CL", (rec) => {
     // A summarisation request quotes old turns (and their tags); only the short live message is a real turn.
@@ -177,6 +179,8 @@ async function largeHistory(g, out, card, opts) {
     const budgetRes = await g.client.commandRaw("get_token_budget", { conversationId: conv.id });
     const budgetMs = performance.now() - tB;
     const budget = budgetRes.json ?? {};
+    windows.push({ firstRequest: reqsBefore, turn: k, contextWindow: budget.contextWindow ?? null,
+      windowIsEstimated: budget.windowIsEstimated ?? null });
     const send = await g.client.send(conv.id, `[[CL]] turn ${k}: continue.`, { model });
     if (!send.started) {
       stopReason = `turn ${k}: send rejected HTTP ${send.status} ${JSON.stringify(send.error).slice(0, 200)}`;
@@ -187,11 +191,11 @@ async function largeHistory(g, out, card, opts) {
     const s = summariseRun(g.client, send.started.runId);
     const during = g.gateway.requests.slice(reqsBefore);
     const main = during.find((r) => r.kind === "main") ?? null;
-    const others = during.filter((r) => r.kind !== "main" && r.stream !== null);
+    const others = during.filter((r) => r !== main && r.pathname === "/v1/responses");
     const turn = {
       turn: k,
       rawHistoryTokensBeforeSend: rawHistoryTokens,
-      serverBudgetBefore: { totalContextTokens: budget.totalContextTokens, historyTokens: budget.historyTokens, utilizationPct: budget.utilizationPct, activeCompactionsCount: budget.activeCompactionsCount, compactedSavedTokens: budget.compactedSavedTokens, contextWindow: budget.contextWindow },
+      serverBudgetBefore: { totalContextTokens: budget.totalContextTokens, historyTokens: budget.historyTokens, utilizationPct: budget.utilizationPct, activeCompactionsCount: budget.activeCompactionsCount, compactedSavedTokens: budget.compactedSavedTokens, contextWindow: budget.contextWindow, windowIsEstimated: budget.windowIsEstimated },
       getTokenBudgetMs: budgetMs,
       sendAckMs: send.tAck - send.tSend,
       sendToFirstUpstreamMs: during.length ? during[0].tBodyDone - send.tSend : null,
@@ -226,7 +230,15 @@ async function largeHistory(g, out, card, opts) {
   const treeMs = performance.now() - tT;
   const segRes = await g.client.commandRaw("list_compaction_segments", { conversationId: conv.id });
   const segments = Array.isArray(segRes.json) ? segRes.json.map((x) => ({ level: x.level, messageCount: x.messageCount, originalTokens: x.originalTokens, compactedTokens: x.compactedTokens, restored: x.restored })) : segRes.json;
-  out.large = { model, perTurnTokens, turns, stopReason, rawHistoryTokensAtEnd: rawHistoryTokens, finalTreeReadMs: treeMs, finalTreeBytes: treeRes.text.length, compactionSegments: segments };
+  const responsesInputs = g.gateway.requests.slice(firstRequest)
+    .filter((request) => request.pathname === "/v1/responses")
+    .map((request) => {
+      const budget = windows.findLast((sample) => sample.firstRequest <= request.index);
+      return { index: request.index, turn: budget?.turn ?? null, kind: request.kind, status: request.status,
+        bodyBytes: request.bodySize, estimatedInputTokens: request.estimatedInputTokens ?? null,
+        contextWindow: budget?.contextWindow ?? null, windowIsEstimated: budget?.windowIsEstimated ?? null };
+    });
+  out.large = { model, perTurnTokens, turns, stopReason, rawHistoryTokensAtEnd: rawHistoryTokens, finalTreeReadMs: treeMs, finalTreeBytes: treeRes.text.length, compactionSegments: segments, responsesInputs };
 
   const closest = (target) => turns.filter((t) => t.sendToMainRequestMs !== null).reduce((a, t) => (a === null || Math.abs(t.rawHistoryTokensBeforeSend - target) < Math.abs(a.rawHistoryTokensBeforeSend - target) ? t : a), null);
   const describe = (t) => `history ${Math.round(t.rawHistoryTokensBeforeSend / 1000)}k tokens (server budget ${Math.round((t.serverBudgetBefore.totalContextTokens ?? 0) / 1000)}k, ${t.serverBudgetBefore.utilizationPct}%): send -> main request ${fmtMs(t.sendToMainRequestMs)}, body ${fmtBytes(t.mainRequestBodyBytes)}, ${t.otherUpstreamRequests.length} other upstream request(s), turn wall ${fmtS(t.wallMs)}, RSS ${t.rssMb} MB`;
@@ -255,15 +267,23 @@ async function largeHistory(g, out, card, opts) {
       break;
     }
   }
-  const window = turns[0]?.serverBudgetBefore.contextWindow ?? 1_000_000;
+  const window = windows[0]?.contextWindow ?? null;
   const maxRaw = sized.length ? sized[sized.length - 1].rawHistoryTokensBeforeSend : 0;
   const sizeLine = `Main request body by turn: ${sized.map((t) => `${Math.round(t.rawHistoryTokensBeforeSend / 1000)}k->${fmtBytes(t.mainRequestBodyBytes)}`).join(", ")}. Compaction segments afterwards: ${JSON.stringify(segments).slice(0, 300)}.${stopReason ? ` Stopped: ${stopReason}.` : ""}`;
   if (shrinkAt) {
-    card.check("C7", "Compaction while history grows", "scored", "request body shrinks before history exceeds the context window", shrinkAt.rawHistoryTokensBeforeSend <= window, `body shrank at ${Math.round(shrinkAt.rawHistoryTokensBeforeSend / 1000)}k tokens of history (window ${Math.round(window / 1000)}k)`, sizeLine);
-  } else if (maxRaw >= window * 0.95 || (stopReason && !opts.quick && !/time budget/.test(stopReason))) {
-    card.check("C7", "Compaction while history grows", "scored", "request body shrinks before history exceeds the context window", false, `no shrink observed up to ${Math.round(maxRaw / 1000)}k tokens of history (window ${Math.round(window / 1000)}k)`, sizeLine);
+    const measured = responsesInputs.length > 0 && responsesInputs.every((r) =>
+      Number.isFinite(r.estimatedInputTokens) && Number.isFinite(r.contextWindow) && r.contextWindow > 0);
+    const largest = measured ? Math.max(...responsesInputs.map((r) => r.estimatedInputTokens)) : null;
+    const withinWindow = measured && responsesInputs.every((r) => r.estimatedInputTokens <= r.contextWindow);
+    const compacted = Array.isArray(segments) && segments.some((segment) => !segment.restored && segment.messageCount > 0);
+    card.check("C7", "Compaction while history grows", "scored", "request body shrinks; persisted compaction; all observed Responses input estimates fit their reported windows",
+      compacted && withinWindow,
+      `body shrank after ${Math.round(shrinkAt.rawHistoryTokensBeforeSend / 1000)}k cumulative tokens; ${responsesInputs.length} peer requests, largest estimated input ${largest ?? "unmeasured"} tokens`,
+      `${sizeLine} Peer estimates use complete instructions, input and tool definitions (ASCII/4 plus non-ASCII characters). Observed context window ${window ?? "unavailable"}; windowIsEstimated=${windows[0]?.windowIsEstimated ?? "unknown"}.`);
+  } else if ((Number.isFinite(window) && window > 0 && maxRaw >= window * 0.95) || (stopReason && !opts.quick && !/time budget/.test(stopReason))) {
+    card.check("C7", "Compaction while history grows", "scored", "request body shrinks before history exceeds the context window", false, `no shrink observed up to ${Math.round(maxRaw / 1000)}k tokens of history (window ${window ? Math.round(window / 1000) + "k" : "unavailable"})`, sizeLine);
   } else {
-    card.skip("C7", "Compaction while history grows", "scored", "request body shrinks before history exceeds the context window", `history only reached ${Math.round(maxRaw / 1000)}k of a ${Math.round(window / 1000)}k window (${opts.quick ? "--quick" : stopReason})`);
+    card.skip("C7", "Compaction while history grows", "scored", "request body shrinks before history exceeds the context window", `history only reached ${Math.round(maxRaw / 1000)}k (window ${window ? Math.round(window / 1000) + "k" : "unavailable"}) (${opts.quick ? "--quick" : stopReason})`);
   }
   card.info("C4x", "Read of the large conversation afterwards (get_conversation_tree)", `${fmtMs(treeMs)} for ${fmtBytes(treeRes.text.length)}`, `Conversation holds about ${Math.round(rawHistoryTokens / 1000)}k tokens; get_token_budget took ${turns.length ? fmtMs(turns[turns.length - 1].getTokenBudgetMs) : "n/a"} before the last turn.`);
 }

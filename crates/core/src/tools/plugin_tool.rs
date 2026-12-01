@@ -30,7 +30,7 @@ pub const MAX_PLUGIN_TOOL_NAME_LEN: usize = 64;
 pub const MAX_PLUGIN_DESCRIPTION_CHARS: usize = 280;
 const MAX_ARGS_PREVIEW_CHARS: usize = 320;
 
-/// Returns `true` iff `name` strictly conforms to OpenAI & Anthropic tool-name schema
+/// Returns `true` iff `name` conforms to the Responses function-name schema
 /// `^[a-zA-Z0-9_-]{1,64}$`.
 pub fn is_valid_model_tool_name(name: &str) -> bool {
     !name.is_empty()
@@ -70,7 +70,7 @@ fn fnv1a_32_hex(input: &str) -> String {
 }
 
 /// Formats a model-safe qualified tool name `plugin__<sanitized_id>__<sanitized_tool>`
-/// strictly conforming to OpenAI & Anthropic `^[a-zA-Z0-9_-]{1,64}$`.
+/// conforming to Responses `^[a-zA-Z0-9_-]{1,64}$`.
 /// Names exceeding 64 bytes are deterministically truncated with a stable 8-hex suffix.
 pub fn format_plugin_tool_name(plugin_id: &str, tool_name: &str) -> String {
     let clean_id = sanitize_tool_segment(plugin_id);
@@ -144,7 +144,7 @@ pub fn sanitize_untrusted_plugin_description(raw: &str) -> String {
     out
 }
 
-/// Canonical OpenAI / Claude tool declaration generated for a plugin tool.
+/// Responses function declaration generated for a plugin tool.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginToolSpec {
     pub name: String,
@@ -153,23 +153,8 @@ pub struct PluginToolSpec {
 }
 
 impl PluginToolSpec {
-    pub fn to_openai_value(&self) -> Value {
-        json!({
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
-            }
-        })
-    }
-
-    pub fn to_claude_value(&self) -> Value {
-        json!({
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.parameters,
-        })
+    pub fn response_tool(&self) -> Value {
+        crate::tools::spec::response_tool(&self.name, &self.description, &self.parameters)
     }
 }
 
@@ -272,18 +257,8 @@ impl PluginToolSnapshot {
             .collect()
     }
 
-    pub fn to_openai_tools(&self) -> Vec<Value> {
-        self.to_specs()
-            .iter()
-            .map(PluginToolSpec::to_openai_value)
-            .collect()
-    }
-
-    pub fn to_claude_tools(&self) -> Vec<Value> {
-        self.to_specs()
-            .iter()
-            .map(PluginToolSpec::to_claude_value)
-            .collect()
+    pub fn response_tools(&self) -> Vec<Value> {
+        self.to_specs().iter().map(PluginToolSpec::response_tool).collect()
     }
 }
 
@@ -443,7 +418,7 @@ pub enum PluginToolOutcome {
 
 /// Full Section 6.9 guarded plugin tool execution pipeline:
 /// 1. Resolves tool against the Run-start frozen `PluginToolSnapshot`;
-/// 2. Checks live `Store` plugin record (`Tampered` / `Disabled` rejected immediately);
+/// 2. Checks the captured plugin record; the live host validates its manifest and process;
 /// 3. Runs noexp-side guardrails (`assess_plugin_tool_call`), which ALWAYS override `auto_approve`;
 /// 4. If `auto_approve == false` (default), prompts the user via `AskGate`;
 /// 5. Invokes `PluginHost::call_tool`; if `PLG-010` (tamper) occurs, marks plugin `Tampered`
@@ -804,15 +779,11 @@ mod tests {
         assert!(!tool.description.contains("<system>"));
         assert!(tool.description.chars().count() <= MAX_PLUGIN_DESCRIPTION_CHARS);
 
-        let oa = snap.to_openai_tools();
-        let cl = snap.to_claude_tools();
-        assert_eq!(oa.len(), 1);
-        assert_eq!(cl.len(), 1);
-        assert_eq!(oa[0]["function"]["name"], cl[0]["name"]);
-        assert!(is_valid_model_tool_name(
-            oa[0]["function"]["name"].as_str().expect("tool name str")
-        ));
-        assert_eq!(oa[0]["function"]["parameters"], cl[0]["input_schema"]);
+        let functions = snap.response_tools();
+        assert_eq!(functions.len(), 1);
+        assert_eq!(functions[0]["name"], "plugin__enabled-p__echo_text");
+        assert!(is_valid_model_tool_name(functions[0]["name"].as_str().expect("tool name")));
+        assert_eq!(functions[0]["parameters"], tool.input_schema);
     }
 
     #[tokio::test]

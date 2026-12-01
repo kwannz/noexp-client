@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
+  RefreshCw,
   AlertTriangle,
   Check,
   ChevronLeft,
@@ -14,7 +15,6 @@ import type {
   RunPhase,
   InterruptedRunInfo,
   MessageNode,
-  ModelSpec,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
@@ -28,7 +28,6 @@ import {
   LiveAgentTrace,
   ReasoningCard,
 } from "@/features/chat/ReasoningAndTrace";
-import { RetryModelPopover } from "@/features/chat/RetryModelPopover";
 
 const COPY_FEEDBACK_RESET_MS = 1800;
 
@@ -97,16 +96,15 @@ export interface ChatMessageItemProps {
   branchDir: -1 | 1 | undefined;
   isStreamingThis: boolean;
   harnessPhase: RunPhase;
-  isRetryOpen: boolean;
-  models: ModelSpec[];
   highlighted?: boolean;
   locatableMessageIds?: ReadonlySet<string>;
   interruptedRun?: InterruptedRunInfo | null;
   onContinueInterruptedRun?: (info: InterruptedRunInfo) => void;
   onSwitchBranch: (parentId: string, childId: string, dir: -1 | 1) => void;
-  onRetryWithModel: (assistantMessageId: string, modelId: string) => void;
-  onRetryOpenChange: (messageId: string, open: boolean) => void;
-  onForkFromMessage: (messageId: string) => void;
+  onRetryWithModel: (assistantMessageId: string) => void;
+  onForkFromMessage?: (messageId: string) => void;
+  referenceOnly?: boolean;
+  onReturnToParent?: (text: string) => void;
   onToggleMute: (messageId: string, muted: boolean) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onLocateMessage?: (messageId: string) => void;
@@ -122,16 +120,15 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   branchDir,
   isStreamingThis,
   harnessPhase,
-  isRetryOpen,
-  models,
   highlighted = false,
   locatableMessageIds,
   interruptedRun = null,
   onContinueInterruptedRun,
   onSwitchBranch,
   onRetryWithModel,
-  onRetryOpenChange,
   onForkFromMessage,
+  referenceOnly = false,
+  onReturnToParent,
   onToggleMute,
   onPreviewArtifact,
   onLocateMessage,
@@ -139,7 +136,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
 }: ChatMessageItemProps) {
   const { t } = useI18n();
   const articleRef = useRef<HTMLElement | null>(null);
-  const keepActionsVisible = msg.mutedFromContext || isRetryOpen;
+  const keepActionsVisible = msg.mutedFromContext;
   const extractedDelegates = useMemo(
     () =>
       msg.role === "user" || isStreamingThis
@@ -161,16 +158,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     observer.observe(el);
     return () => observer.disconnect();
   }, [msg.id, onMeasureHeight]);
-
-  const handleSelectRetryModel = useCallback(
-    (modelId: string) => onRetryWithModel(msg.id, modelId),
-    [msg.id, onRetryWithModel],
-  );
-
-  const handleRetryOpen = useCallback(
-    (isOpen: boolean) => onRetryOpenChange(msg.id, isOpen),
-    [msg.id, onRetryOpenChange],
-  );
 
   return (
     <article
@@ -216,7 +203,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           )}
         </div>
 
-        {hasSiblings && parentId && (
+        {!referenceOnly && hasSiblings && parentId && (
           <div className="inline-flex items-center gap-0.5 rounded-md bg-surface border border-hairline px-1 py-0.5">
             <button
               type="button"
@@ -252,7 +239,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <div className="flex justify-end">
           <div
             className={cn(
-              "max-w-[88%] sm:max-w-[85%] rounded-2xl px-4 py-3 bg-surface border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap shadow-sm",
+              "max-w-[88%] sm:max-w-[85%] rounded-lg px-4 py-3 bg-surface border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap",
               msg.mutedFromContext
                 ? "border-dashed border-strong"
                 : "border-hairline",
@@ -318,7 +305,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
 
           {!msg.content && isStreamingThis ? null : !msg.content ? (
             <div className="py-1.5 text-[12.5px] text-ink-muted italic">
-              {t("chat.noResponse")}
+              {t(referenceOnly ? "side.noReplyAtFork" : "chat.noResponse")}
             </div>
           ) : isStreamingThis ? (
             <StreamingMessage content={msg.content} />
@@ -349,7 +336,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   </div>
                 )}
               </div>
-              {onContinueInterruptedRun && (
+              {!referenceOnly && onContinueInterruptedRun && (
                 <button
                   type="button"
                   data-testid="continue-interrupted-run-btn"
@@ -382,16 +369,13 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         >
           <CopyMessageButton content={msg.content} />
 
-          {msg.role === "assistant" && (
-            <RetryModelPopover
-              models={models}
-              currentModel={msg.model}
-              onSelect={handleSelectRetryModel}
-              onOpenChange={handleRetryOpen}
-            />
+          {!referenceOnly && msg.role === "assistant" && (
+            <button type="button" onClick={() => onRetryWithModel(msg.id)} className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle">
+              <RefreshCw className="h-3 w-3" /><span>{t("chat.retry")}</span>
+            </button>
           )}
 
-          <Tooltip label={t("chat.forkTooltip")} side="top">
+          {onForkFromMessage && <Tooltip label={t("chat.forkTooltip")} side="top">
             <button
               type="button"
               onClick={() => onForkFromMessage(msg.id)}
@@ -400,9 +384,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <GitBranch className="h-3 w-3" />
               <span>{t("chat.fork")}</span>
             </button>
-          </Tooltip>
+          </Tooltip>}
 
-          <Tooltip
+
+          {!referenceOnly && <Tooltip
             label={
               msg.mutedFromContext
                 ? t("chat.restoreContext")
@@ -432,21 +417,26 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 </>
               )}
             </button>
-          </Tooltip>
+          </Tooltip>}
         </div>
+
+        {!referenceOnly && onReturnToParent && msg.role === "assistant" && !isStreamingThis && msg.content.trim() && (
+          <button type="button" onClick={() => onReturnToParent(msg.content)}
+            className="inline-flex h-7 shrink-0 items-center rounded-md px-2 text-[11px] font-medium text-accent-warm hover:bg-subtle">
+            {t("side.sendToParent")}
+          </button>
+        )}
 
         {msg.role === "assistant" && msg.tokenUsage && (
           <div className="font-mono text-[10.5px] tabular-nums text-ink-muted flex items-center gap-1.5">
             <span>
               {t("chat.tokenUsage", {
-                prompt: formatTokens(msg.tokenUsage.promptTokens),
-                completion: formatTokens(msg.tokenUsage.completionTokens),
+                prompt: msg.tokenUsage.promptTokens === null ? "—" : formatTokens(msg.tokenUsage.promptTokens),
+                completion: msg.tokenUsage.completionTokens === null ? "—" : formatTokens(msg.tokenUsage.completionTokens),
               })}
             </span>
-            <span>·</span>
-            <span className="text-ink-secondary">
-              {formatUsd(msg.tokenUsage.costUsd, 5)}
-            </span>
+            {msg.tokenUsage.costUsd !== null && <span className="text-ink-secondary">· {formatUsd(msg.tokenUsage.costUsd, 5)}</span>}
+            {msg.tokenUsage.totalTokens !== null && <span>{t("chat.reportedTotal", { count: formatTokens(msg.tokenUsage.totalTokens) })}</span>}
             {msg.model && (
               <>
                 <span>·</span>

@@ -1,0 +1,94 @@
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use core::guard::workspace_files::{bindable_directory, protected, text_path, WorkspaceDirectory};
+use kernel::{AppError, AppResult, BrowseLocalDirsResult, LocalDirEntry};
+
+use crate::AppContext;
+
+pub(super) fn has_git_marker(path: &Path) -> AppResult<bool> {
+    match fs::symlink_metadata(path.join(".git")) {
+        Ok(meta) => Ok(meta.is_dir() || meta.is_file()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
+impl AppContext {
+    pub(crate) async fn create_workspace(
+        &self, id: &str, name: Option<&str>, sink: &dyn kernel::EventSink,
+    ) -> AppResult<kernel::WorkspaceStatus> {
+        let conversation = self.store.get_conversation(id)?;
+        self.runner.ensure_workspace(conversation, name, sink).await?;
+        self.get_workspace_status(id).await
+    }
+
+    pub(crate) async fn reveal_workspace(&self, id: &str) -> AppResult<bool> {
+        let conversation = self.store.get_conversation(id)?;
+        let path = Self::active_workspace_dir(&conversation)?;
+        WorkspaceDirectory::open(Path::new(&path), conversation.worktree_path.is_some())?;
+        self.require_workspace_host()?.reveal_directory(&path).await?;
+        Ok(true)
+    }
+
+    pub(crate) async fn pick_native_folder(&self) -> AppResult<Option<String>> {
+        self.require_workspace_host()?
+            .pick_native_folder()
+            .await?
+            .as_deref()
+            .map(bindable_directory)
+            .transpose()
+    }
+
+    pub(crate) async fn browse_local_directories(
+        &self,
+        path: Option<&str>,
+    ) -> AppResult<BrowseLocalDirsResult> {
+        let home = || {
+            std::env::home_dir().ok_or_else(|| {
+                AppError::InvalidInput(
+                    "The operating system did not provide a home directory".into(),
+                )
+            })
+        };
+        let requested = match path {
+            None | Some("~") => home()?,
+            Some(raw) if raw.starts_with("~/") => home()?.join(&raw[2..]),
+            Some(raw) => PathBuf::from(raw),
+        };
+        let current = PathBuf::from(bindable_directory(text_path(&requested)?)?);
+        let mut directories = Vec::new();
+        let directory = WorkspaceDirectory::open(&current, false)?;
+        for child in directory.folder_names()? {
+            let path = current.join(&child);
+            let is_git_repo = has_git_marker(&path)?
+                && self
+                    .require_workspace_host()?
+                    .is_git_worktree(text_path(&path)?)
+                    .await?;
+            directories.push(LocalDirEntry {
+                name: child,
+                path: text_path(&path)?.to_owned(),
+                is_git_repo,
+            });
+        }
+        directories.sort_by(|a, b| a.name.cmp(&b.name));
+        let recent_folders = self
+            .store
+            .recent_workspace_roots(12)?
+            .into_iter()
+            .filter(|path| protected(Path::new(path)).is_none())
+            .collect();
+        Ok(BrowseLocalDirsResult {
+            current_path: text_path(&current)?.to_owned(),
+            parent_path: current
+                .parent()
+                .map(text_path)
+                .transpose()?
+                .map(str::to_owned),
+            directories,
+            recent_folders,
+        })
+    }
+}

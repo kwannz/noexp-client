@@ -354,12 +354,12 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             run_id: "r1".to_string(),
             conversation_id: "c1".to_string(),
             message_id: "m1".to_string(),
-            usage: TokenUsage {
-                prompt_tokens: 10,
-                completion_tokens: 5,
-                total_tokens: 15,
-                cost_usd: 0.0,
-            },
+            usage: Some(TokenUsage {
+                prompt_tokens: Some(10),
+                completion_tokens: Some(5),
+                total_tokens: Some(15),
+                cost_usd: Some(0.0),
+            }),
             balance_usd: 0.0,
             budget: TokenBudget {
                 system_protocol_tokens: 0,

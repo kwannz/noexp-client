@@ -9,12 +9,11 @@
 //
 // Run standalone: `node bench/scenarios/r6-r7.mjs`
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ShellClient, pointAtGateway } from "../lib/client.mjs";
-import { createGateway } from "../lib/gateway.mjs";
+import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 
@@ -43,8 +42,8 @@ export async function runR6(ctx) {
 
     gateway = await createGateway();
     gateway.state.captureText = true;
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    client = new ShellClient(server.port);
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
+    client = new ShellClient(server.port, server.testGatewayAddress);
     const ex = await client.exchange(server.bootstrapToken);
     if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
     await client.openEvents();
@@ -57,7 +56,7 @@ export async function runR6(ctx) {
     // --- Part A: Queue 2 messages during active run -> strict FIFO + 1 terminal each ---
     const convOrder = await client.command("create_conversation", {
       title: "R6 FIFO Order",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
 
@@ -123,7 +122,7 @@ export async function runR6(ctx) {
     // --- Part B: Failed run pauses queue; Resume dispatches ---
     const convPause = await client.command("create_conversation", {
       title: "R6 Fail/Cancel Pause",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     let failArrived;
@@ -209,7 +208,7 @@ export async function runR6(ctx) {
     // --- Part D: Mid-run `inject` delivers between tool calls ---
     const convInject = await client.command("create_conversation", {
       title: "R6 Mid-Run Inject",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     await client.command("bind_workspace", {
@@ -327,81 +326,6 @@ export async function runR6(ctx) {
   }
 }
 
-async function createExactUsageGateway() {
-  let reqIndex = 0;
-  const server = http.createServer((req, res) => {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      const url = new URL(req.url, "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname.endsWith("/models")) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            object: "list",
-            data: [{ id: "gpt-4.1", object: "model", owned_by: "openai" }],
-          }),
-        );
-        return;
-      }
-      let body = {};
-      try {
-        body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-      } catch {
-        body = {};
-      }
-      const msgs = Array.isArray(body.messages) ? body.messages : [];
-      const lastUser = [...msgs].reverse().find((m) => m.role === "user")?.content ?? "";
-      reqIndex += 1;
-
-      res.writeHead(200, {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
-        connection: "close",
-      });
-      res.write(
-        `data: ${JSON.stringify({
-          id: `r7-${reqIndex}`,
-          object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { content: "r7-reply" }, finish_reason: null }],
-        })}\n\n`,
-      );
-      if (String(lastUser).includes("[[R7_WITH_USAGE_1]]")) {
-        res.write(
-          `data: ${JSON.stringify({
-            id: `r7-${reqIndex}`,
-            object: "chat.completion.chunk",
-            choices: [],
-            usage: { prompt_tokens: 777, completion_tokens: 123, total_tokens: 900 },
-          })}\n\n`,
-        );
-      } else if (String(lastUser).includes("[[R7_WITH_USAGE_2]]")) {
-        res.write(
-          `data: ${JSON.stringify({
-            id: `r7-${reqIndex}`,
-            object: "chat.completion.chunk",
-            choices: [],
-            usage: { prompt_tokens: 900, completion_tokens: 100, total_tokens: 1000 },
-          })}\n\n`,
-        );
-      }
-      // For [[R7_NO_USAGE]], deliberately omit the `usage` object completely!
-      res.write("data: [DONE]\n\n");
-      res.end();
-    });
-  });
-
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  return {
-    baseUrl: `http://127.0.0.1:${port}/v1`,
-    close: () => new Promise((r) => server.close(r)),
-  };
-}
-
 export async function runR7(ctx) {
   const { card, raw } = ctx;
   const out = (raw.R7 = {});
@@ -410,9 +334,12 @@ export async function runR7(ctx) {
   let gateway = null;
   try {
     const dataDir = path.join(ctx.tmpRoot, "data-R7");
-    gateway = await createExactUsageGateway();
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    client = new ShellClient(server.port);
+    gateway = await createGateway();
+    gateway.on("R7_WITH_USAGE_1", { chunks: ["r7-reply"], usage: { input_tokens: 777, output_tokens: 123, total_tokens: 900 } });
+    gateway.on("R7_WITH_USAGE_2", { chunks: ["r7-reply"], usage: { input_tokens: 900, output_tokens: 100, total_tokens: 1000 } });
+    gateway.on("R7_NO_USAGE", { chunks: ["r7-reply"], usage: false });
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
+    client = new ShellClient(server.port, server.testGatewayAddress);
     const ex = await client.exchange(server.bootstrapToken);
     if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
     await client.openEvents();
@@ -421,7 +348,7 @@ export async function runR7(ctx) {
     // Conversation A: gateway reports exact usage across 2 turns
     const convExact = await client.command("create_conversation", {
       title: "R7 Exact Gateway Usage",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     const s1 = await client.send(convExact.id, "[[R7_WITH_USAGE_1]] first");
@@ -432,7 +359,7 @@ export async function runR7(ctx) {
     // Conversation B: gateway omits `usage` completely -> MUST emit null (zero estimation)
     const convNull = await client.command("create_conversation", {
       title: "R7 Omitted Usage Null",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     const s3 = await client.send(

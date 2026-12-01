@@ -1,0 +1,344 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { bundleHarness } from "./helpers/ssr.mjs";
+
+const exec = promisify(execFile);
+const cacheDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".test-cache");
+await mkdir(cacheDir, { recursive: true });
+const outDir = await mkdtemp(path.join(cacheDir, "ui-audit-"));
+test.after(() => rm(outDir, { recursive: true, force: true }));
+const ui = await bundleHarness(outDir, "audit", [
+  'export { I18nProvider, createTranslator } from "@/core/i18n";',
+  'export { createDefaultLayout, isCenterApprovalCovered, resizeRegionsFromPointer, resolveViewportTier, shouldAutoCollapsePeerPane, swapLayoutPanels } from "@/core/layoutModel";',
+  'export { useLayoutStore } from "@/core/layoutStore";',
+  'export { TopNav } from "@/app/TopNav";',
+  'export { AppDrawers } from "@/app/AppDrawers";',
+  'export { ErrorToast } from "@/app/ErrorToast";',
+  'export { buildTopNavSystemMenuEntries } from "@/app/topNavLogic";',
+  'export { SplitWorkspace } from "@/app/SplitWorkspace";',
+  'export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";',
+  'export { WorkspaceDiffPanel } from "@/features/workspace/DiffCheckpointDrawer";',
+  'export { useWorkspaceStore } from "@/features/workspace/store";',
+  'export { appendTerminalChunk, applyBackgroundTerminalTask } from "@/features/terminal/store";',
+  'export { AskBanner, deriveSessionCommandPrefix } from "@/features/ask/AskBanner";',
+  'export { isLocalTerminalApproval, filterVisibleActionPreviews, formatAskWhyAsked } from "@/features/ask/askModel";',
+  'export { resolveQuickSkillDisplayTitle, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";',
+  'export { BrowserPane } from "@/features/browser/BrowserPane";',
+  'export { LiveStudioPane } from "@/features/preview/LiveStudioPane";',
+  'export { Sidebar } from "@/features/sidebar/Sidebar";',
+], { liveZustand: true });
+const h = React.createElement;
+const en = ui.createTranslator("en");
+const noop = () => {};
+const sidebarProps = {
+  open: true, isOverlay: false, searchQuery: "", conversations: [], activeConversationId: null,
+  presets: [], activePresetId: null, onCloseOverlay: noop,
+};
+const model = {
+  id: "gpt-6.1-terra", name: "GPT 6.1 Terra", provider: "openai", tags: ["Vision", "Tools"],
+  billingMultiplier: 0.5, contextWindow: 200000, inputPricePer1k: 0.0006, outputPricePer1k: 0.003,
+  isEstimated: true, supportedEfforts: [],
+};
+
+test("[UI-Audit-10] unbound, loading and failed workspace reads never claim an empty successful diff", (ctx) => {
+  const previous = ui.useWorkspaceStore.getState();
+  ctx.after(() => ui.useWorkspaceStore.setState(previous));
+  for (const state of [
+    { status: null, loadingStatus: false, error: null },
+    { status: null, loadingStatus: true, error: null },
+    { status: null, loadingStatus: false, error: "Workspace read failed" },
+  ]) {
+    ui.useWorkspaceStore.setState({ byConversation: { unbound: { ...state, diffText: "", hooks: [] } } });
+    const html = render(ui.WorkspaceDiffPanel, { conversationId: "unbound", active: true });
+    assert.ok(!html.includes(en("workspace.changedFiles", { count: 0 })), "No fabricated zero count");
+    assert.ok(!html.includes(en("workspace.diffEmpty")), "No successful empty state before a successful read");
+    if (state.loadingStatus) assert.match(html, /role="status"/);
+    else if (state.error) assert.ok(html.includes(state.error));
+    else assert.ok(html.includes(en("review.noWorkspaceBody")));
+  }
+});
+function render(component, props) {
+  return renderToStaticMarkup(h(ui.I18nProvider, null, h(component, props)));
+}
+function buttonWith(html, attribute) {
+  const tag = html.match(/<button\b[^>]*>/g)?.find((button) => button.includes(attribute));
+  assert.ok(tag, "Missing rendered button with " + attribute);
+  return tag;
+}
+function chatPixels(layout, available) {
+  return available * layout.regions.find((region) => region.id === layout.placement.chat).width / 100;
+}
+
+test("[B-Files-1] the workspace provides a Files view with a real unbound-folder action", () => {
+  const html = render(ui.SplitWorkspace, {
+    open: true, isOverlay: false, isDragging: false, resolvedTheme: "dark", tab: "files",
+    onTabChange: noop, onClose: noop, spaces: [], activeSpaceId: null,
+    lastExecResult: null, artifact: null, pendingApprovals: [], onResolveApproval: noop,
+    onOpenFolder: noop,
+  });
+  assert.match(html, /title="Files"/);
+  assert.match(html, /data-testid="files-open-folder"/);
+});
+
+test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles workspace visibility", () => {
+  for (const splitOpen of [false, true]) {
+    const html = render(ui.TopNav, {
+      sidebarOpen: false, activeModel: null, budget: null, activeSshProfile: null,
+      splitOpen, splitTab: "terminal", hasReadyArtifact: false, dirtyDiffCount: 0,
+      onToggleSplit: noop, config: null, resolvedTheme: "dark", pendingApprovalCount: 0,
+    });
+    for (const key of ["nav.diffTab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
+      assert.ok(!html.includes(`>${en(key)}<`), "The global bar must not repeat " + en(key));
+    }
+    assert.match(buttonWith(html, 'aria-label="' + en("nav.toggleWorkspaceAria") + '"'),
+      new RegExp('aria-expanded="' + splitOpen + '"'));
+  }
+  const split = render(ui.SplitWorkspace, {
+    open: true, isOverlay: false, isDragging: false, resolvedTheme: "dark", tab: "terminal",
+    onTabChange: noop, onClose: noop, spaces: [], activeSpaceId: null,
+    lastExecResult: null, artifact: null, pendingApprovals: [], onResolveApproval: noop,
+  });
+  for (const key of ["nav.diffTab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
+    assert.equal(split.split(`title="${en(key)}"`).length - 1, 1, key);
+  }
+});
+
+test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one line and the budget button names its visible usage", () => {
+  for (const [size, collapse] of [[1024, true], [1200, true], [1440, false]]) {
+    assert.equal(ui.shouldAutoCollapsePeerPane(size), collapse);
+  }
+  const layout = ui.createDefaultLayout(ui.resolveViewportTier(1024));
+  const dragged = ui.resizeRegionsFromPointer(layout, 0, 1024, 0);
+  assert.ok(chatPixels(dragged, 1024) >= 360, "Chat must retain 360px when dragging all the way left at 1024px");
+  const html = render(ui.TopNav, {
+    sidebarOpen: false, onToggleSidebar: noop, activeModel: model, modelPaletteOpen: false,
+    onToggleModelPalette: noop, budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1 },
+    hasMessages: true, budgetOpen: false, onToggleBudgetDrawer: noop, activeSshProfile: null,
+    sshOpen: false, onToggleSshDrawer: noop, splitOpen: false, splitTab: "diff",
+    hasReadyArtifact: false, onToggleSplit: noop, config: null, settingsOpen: false,
+    onToggleSettings: noop, resolvedTheme: "dark", onToggleQuickTheme: noop, pendingApprovalCount: 0,
+    gatewayConnected: false,
+  });
+  assert.ok(!html.includes(en("computer.tabTitle")), "HTTP navigation excludes Desktop");
+  assert.match(buttonWith(html, 'data-testid="topnav-tools-trigger"'), /whitespace-nowrap/);
+  assert.match(buttonWith(html, 'aria-label="' + en("nav.toggleBudgetAria") + ' 1%"'), /<button/);
+  assert.match(html, />1%<\/span>/);
+  assert.match(html, /class="hidden xl:flex[^"]*"/);
+});
+
+test("[UI-Audit-2] a bound Git workspace renders wrapping actions and a refresh button at least 24px square", async (ctx) => {
+  const root = await mkdtemp(path.join(outDir, "workspace-with-a-long-label-"));
+  await exec("git", ["init", "-q", "-b", "audit"], { cwd: root });
+  await writeFile(path.join(root, "AGENTS.md"), "UI test workspace\n");
+  const { stdout } = await exec("git", ["status", "--porcelain"], { cwd: root });
+  const { stdout: branch } = await exec("git", ["branch", "--show-current"], { cwd: root });
+  const changes = stdout.trimEnd().split("\n");
+  const previous = ui.useWorkspaceStore.getState().byConversation;
+  ctx.after(() => ui.useWorkspaceStore.setState({ byConversation: previous }));
+  ui.useWorkspaceStore.setState({ byConversation: { "workspace-audit": { status: {
+    rootPath: root, worktreePath: null, branch: branch.trim(), isGitRepo: true, dirtyCount: changes.length,
+    changedFiles: changes.map((line) => line.slice(3)), contextFiles: ["AGENTS.md"], checkpoints: [],
+  } } } });
+  const html = render(ui.WorkspaceBar, { conversationId: "workspace-audit", onOpenTerminal: noop });
+  assert.ok(html.includes(root));
+  assert.match(html, /data-testid="workspace-bar"[^>]*overflow-hidden[^>]*min-w-0/);
+  assert.match(html, /class="flex flex-wrap items-center gap-1\.5 min-w-0 max-w-full">\s*<button/);
+  const button = buttonWith(html, 'aria-label="' + en("workspace.refresh") + '"');
+  for (const axis of ["h", "w"]) {
+    const scale = button.match(new RegExp("\\b" + axis + "-(\\d+)\\b"));
+    assert.ok(scale && Number(scale[1]) * 4 >= 24, axis + " dimension: " + button);
+  }
+});
+
+test("[UI-Audit-3] process output and terminal background events reconcile completion, failure and cancellation", () => {
+  const entry = ui.appendTerminalChunk([], {
+    execId: "workspace-terminal", conversationId: "chat-1", stream: "stdout", chunk: "output\n",
+  });
+  const event = {
+    taskId: "term:workspace-terminal", kind: "terminal", title: "$ git status", status: "running",
+    conversationId: "chat-1", runId: "operation-1", startedAt: "2026-01-02T10:00:00Z",
+    updatedAt: "2026-01-02T10:00:01Z", cancellable: false, logSummary: "",
+  };
+  for (const [status, summary, expected, exit] of [
+    ["completed", "exit 0 (245ms)", "done", 0],
+    ["failed", "exit 1 (245ms)", "error", 1],
+    ["cancelled", "stopped", "cancelled", null],
+  ]) {
+    const [done] = ui.applyBackgroundTerminalTask(entry, { ...event, status, logSummary: summary });
+    assert.equal(done.command, "git status");
+    assert.equal(done.stdout, "output\n");
+    assert.equal(done.status, expected);
+    assert.equal(done.exitCode, exit);
+    if (status !== "cancelled") assert.equal(done.durationMs, 245);
+  }
+  const [created] = ui.applyBackgroundTerminalTask([], event);
+  assert.equal(created.storedOutputId, null);
+  assert.equal(created.conversationId, "chat-1");
+});
+
+test("[UI-Audit-4] local approvals render their command and localized reason while keeping session prefix metadata out of previews", () => {
+  const request = {
+    requestId: "ask-1", conversationId: "chat-1", spaceId: null, kind: "guard_action", category: "high_risk_ssh",
+    summary: "Run terminal command: git status --short", ruleLayer: "default", ruleId: "perm.collaborate_command",
+    whyAsked: "Collaborate mode requires confirmation before executing: git status --short",
+    matchedSnippet: "git status:*", mergedItems: [], targetUrl: null, createdAt: "2026-01-02T10:00:00Z",
+    actionsPreview: ["Run command: git status --short", "session_prefix:git status:*"],
+  };
+  assert.equal(ui.isLocalTerminalApproval(request), true);
+  assert.equal(ui.isLocalTerminalApproval({ ...request, ruleId: "ssh.command" }), false);
+  assert.deepEqual(ui.filterVisibleActionPreviews(request.actionsPreview), [request.actionsPreview[0]]);
+  assert.equal(ui.deriveSessionCommandPrefix(request), "git status:*");
+  const html = render(ui.AskBanner, { docked: true, approvals: [request], onResolve: noop });
+  assert.ok(html.includes(en("ask.risk.local_terminal")));
+  assert.ok(!html.includes(en("ask.risk.high_risk_ssh")));
+  assert.ok(html.includes("git status:*"));
+  assert.ok(!html.includes("session_prefix:"));
+  for (const locale of ["zh-CN", "zh-TW"]) {
+    const reason = ui.formatAskWhyAsked(request.whyAsked, ui.createTranslator(locale));
+    assert.notEqual(reason, request.whyAsked, locale);
+    assert.ok(reason.includes("git status --short"));
+  }
+});
+
+test("[UI-Audit-5] drawer errors use a centered toast, locking suppresses it, and approval feedback is localized", () => {
+  const toast = { id: 1, kind: "error", text: "Workspace could not open" };
+  const alone = render(ui.ErrorToast, { toast, onDismiss: noop, onInspectRun: noop });
+  assert.ok(alone.includes(toast.text));
+  assert.match(alone, /^<div[^>]*left-1\/2/);
+  for (const key of ["ask.approvedToast", "ask.declinedToast", "auth.invalidCodeError"]) {
+    assert.notEqual(ui.createTranslator("zh-CN")(key), en(key));
+    assert.notEqual(ui.createTranslator("zh-TW")(key), en(key));
+  }
+  const props = {
+    activeConvId: null, treeView: null, config: null, theme: "system", themePreset: "warm",
+    selectedPresetId: null, catalogModels: [], pinnedModelIds: [], customModelIds: [], selectedModelId: "",
+    modelCatalogStatus: "idle", modelCatalogError: null, isLiveSynced: false, isSyncingModels: false,
+    sshProfiles: [], activeSshProfileId: null, toast, onCloseDrawer: noop,
+    onDismissToast: noop, onInspectRun: noop, onWebAuthUnlocked: noop,
+  };
+  const unlocked = render(ui.AppDrawers, { ...props, webAuthNotice: null });
+  const locked = render(ui.AppDrawers, { ...props, webAuthNotice: { status: 401, reason: "expired" } });
+  assert.ok(unlocked.includes(toast.text));
+  assert.ok(!unlocked.includes('data-testid="web-unlock-screen"'));
+  assert.ok(locked.includes('data-testid="web-unlock-screen"'));
+  assert.ok(!locked.includes(toast.text));
+});
+
+test("[UI-Audit-6] the skill trigger localizes built-ins, sidebars are inert only while closed, and favicon assets carry the cursor artwork", async () => {
+  const skill = {
+    id: "code-review", title: "Code Review", subtitle: "Review changes", icon: "code", systemPrompt: "",
+    enabledTools: [], defaultModel: "", category: "programming", tags: [], version: "1",
+    allowedTools: [], checklist: [], usageCount: 0, updatedAt: "2026-01-02T10:00:00Z",
+  };
+  const t = ui.createTranslator("zh-CN");
+  assert.equal(ui.resolveQuickSkillDisplayTitle(skill, t), t("preset.code-review.title"));
+  assert.ok(render(ui.QuickSkillPicker, { presets: [skill], onApplySkill: noop }).includes('data-testid="composer-skill-trigger"'));
+  for (const isOverlay of [false, true]) {
+    const open = render(ui.Sidebar, { ...sidebarProps, isOverlay, open: true }).match(/^<[^>]+>/)[0];
+    const closed = render(ui.Sidebar, { ...sidebarProps, isOverlay, open: false }).match(/^<[^>]+>/)[0];
+    assert.match(closed, /aria-hidden="true"/);
+    assert.match(closed, /inert=""/);
+    assert.match(open, /aria-hidden="false"/);
+    assert.doesNotMatch(open, /inert=/);
+  }
+  const [icon, vector] = await Promise.all([readFile("public/favicon.ico"), readFile("public/favicon.svg", "utf8")]);
+  assert.equal(icon.readUInt16LE(2), 1);
+  assert.match(vector, /<svg\b/);
+  assert.match(vector, /<path[^>]*d="M14\.5 18h5\.5"/);
+});
+
+test("[UI-Audit-7] overlays preserve access to approvals and live drag respects sidebar width on either side", () => {
+  assert.equal(ui.isCenterApprovalCovered(false, false, true, true), false);
+  assert.equal(ui.isCenterApprovalCovered(false, true, true, false), true);
+  assert.equal(ui.isCenterApprovalCovered(false, true, false, true), true);
+  assert.equal(ui.isCenterApprovalCovered(true, false, false, false), true);
+  const layout = ui.createDefaultLayout("medium");
+  const available = 1280 - layout.sidebar.width;
+  const closed = ui.resizeRegionsFromPointer(layout, 0, 1280, 0);
+  const open = ui.resizeRegionsFromPointer(layout, layout.sidebar.width, available, 0);
+  const swapped = ui.resizeRegionsFromPointer(ui.swapLayoutPanels(layout), 0, available, 1280);
+  assert.ok(chatPixels(open, available) >= 360, "Chat needs 360px beside a left sidebar");
+  assert.ok(chatPixels(swapped, available) >= 360, "Chat needs 360px after swapping regions");
+  assert.ok(1280 - chatPixels(closed, 1280) > available - chatPixels(open, available));
+  assert.equal(open.regions[0].width + open.regions[1].width, 100);
+});
+
+test("[UI-Audit-8] Browser, Preview and split containers exclude inactive content from focus", (ctx) => {
+  for (const [component, props] of [
+    [ui.BrowserPane, { spaces: [], activeSpaceId: null, lastExecResult: null }],
+    [ui.LiveStudioPane, { open: true, widthPx: 480, resolvedTheme: "dark", artifact: null, artifacts: [] }],
+  ]) {
+    const hidden = render(component, { ...props, visible: false }).match(/^<[^>]+>/)[0];
+    const active = render(component, { ...props, visible: true }).match(/^<[^>]+>/)[0];
+    assert.match(hidden, /aria-hidden="true"/);
+    assert.match(hidden, /inert=""/);
+    assert.doesNotMatch(active, /inert=/);
+  }
+  const splitProps = {
+    isOverlay: false, isDragging: false, resolvedTheme: "dark", onTabChange: noop, onClose: noop,
+    spaces: [], activeSpaceId: null, lastExecResult: null, artifact: null,
+    pendingApprovals: [], onResolveApproval: noop,
+  };
+  const closed = render(ui.SplitWorkspace, { ...splitProps, open: false, tab: "diff" }).match(/^<[^>]+>/)[0];
+  assert.match(closed, /aria-hidden="true"/);
+  assert.match(closed, /inert=""/);
+  const diff = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "diff" });
+  const hiddenReview = diff.match(/<div\b[^>]*data-split-tab="review"[^>]*>/)[0];
+  assert.match(hiddenReview, /inert=""/);
+  assert.match(hiddenReview, /\binvisible\b/);
+  const review = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "review" });
+  assert.ok(review.includes('data-split-tab="review"'));
+  assert.ok(!review.includes(en("computer.tabTitle")), "HTTP split selector excludes Desktop");
+  const webDesktop = render(ui.SplitWorkspace, { ...splitProps, open: true, tab: "desktop" });
+  assert.ok(!webDesktop.includes(en("computer.windowsHeading")), "HTTP cannot mount the Desktop panel");
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true, value: { __TAURI_INTERNALS__: {} },
+  });
+  ctx.after(() => {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else delete globalThis.window;
+  });
+  const nativeDesktop = renderToStaticMarkup(h(ui.SplitWorkspace, { ...splitProps, open: true, tab: "desktop" }));
+  assert.ok(nativeDesktop.includes(en("computer.tabTitle")), "native split selector exposes Desktop");
+  assert.ok(nativeDesktop.includes(en("computer.windowsHeading")), "native Desktop panel mounts");
+  for (const label of ["nav.diffTab", "review.tabTitle", "nav.terminalShort"]) {
+    assert.ok(review.includes(en(label)), label);
+  }
+});
+
+test("[UI-Audit-9] the System budget command selects its real drawer, pending approval wins over running, and web and desktop icons agree", async () => {
+  const layout = ui.useLayoutStore.getState();
+  const items = ui.buildTopNavSystemMenuEntries({
+    budgetOpen: false, budgetCompactLabel: "14%", onToggleBudgetDrawer: () => layout.openDrawer("budget"),
+  });
+  assert.equal(items[0].id, "budget");
+  assert.equal(items[0].badgeText, "14%");
+  items[0].onSelect();
+  assert.equal(ui.useLayoutStore.getState().activeDrawer, "budget");
+  layout.closeAllOverlays();
+  const conversation = {
+    id: "chat-1", title: "Working directory", activeModel: model.id, skillId: null, rootMessageId: null,
+    rollingSummary: null, browserControlState: "idle", tags: [], permissionMode: "collaborate",
+    reasoningEffort: "default", workspaceRoot: "/tmp/workspace", worktreePath: null, worktreeBranch: null,
+    createdAt: "2026-01-02T10:00:00Z", updatedAt: "2026-01-02T10:00:00Z",
+  };
+  const props = { ...sidebarProps, conversations: [conversation], activeConversationId: conversation.id, runningConversationIds: new Set([conversation.id]) };
+  assert.ok(render(ui.Sidebar, props).includes(en("sidebar.statusRunning")));
+  const pending = render(ui.Sidebar, { ...props, approvalConversationIds: new Set([conversation.id]) });
+  assert.ok(pending.includes(en("sidebar.statusApproval")));
+  assert.ok(!pending.includes(en("sidebar.statusRunning")));
+  const [icns, ico, favicon] = await Promise.all([
+    readFile("crates/desktop/icons/icon.icns"), readFile("crates/desktop/icons/icon.ico"), readFile("public/favicon.ico"),
+  ]);
+  assert.equal(icns.subarray(0, 4).toString("ascii"), "icns");
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.deepEqual(ico, favicon);
+});

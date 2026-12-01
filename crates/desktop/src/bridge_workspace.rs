@@ -27,6 +27,20 @@ pub async fn bind_workspace(
 }
 
 #[tauri::command]
+pub async fn create_workspace(
+    app: AppHandle, state: State<'_, AppContext>, conversation_id: String, name: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CreateWorkspace { conversation_id, name }).await
+}
+
+#[tauri::command]
+pub async fn reveal_workspace(
+    app: AppHandle, state: State<'_, AppContext>, conversation_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::RevealWorkspace { conversation_id }).await
+}
+
+#[tauri::command]
 pub async fn get_workspace_status(
     app: AppHandle,
     state: State<'_, AppContext>,

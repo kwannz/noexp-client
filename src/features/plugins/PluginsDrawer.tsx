@@ -252,7 +252,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       onClose={onClose}
       title={t7("drawerTitle")}
       subtitle={t7("drawerSubtitle")}
-      widthClass="w-[540px]"
+      widthClass="w-full sm:w-[540px]"
     >
       <div className="p-4 space-y-4">
         {/* Honest Section 6.9 Trust Disclosure — always visible, never claims OS sandbox */}

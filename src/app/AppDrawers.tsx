@@ -11,10 +11,10 @@ import type {
   SshHostConfig,
   SshHostSummary,
 } from "@/core/bindings";
-import type { ThreePartErrorView } from "@/core/errors";
+import type { ReportContext, ThreePartErrorView } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
 import type { ModelCatalogStatus } from "@/core/models";
-import type { ThemePreference } from "@/core/theme";
+import type { ThemePreference, ThemePreset } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
 import type { AuthRequiredNotice } from "@/core/transport/httpShell";
 import { DrawerBackdrop } from "@/ui/primitives";
@@ -40,18 +40,9 @@ export interface AppDrawersProps {
   onOpenPluginsDrawer: () => void;
 
   catalogModels: ModelSpec[];
-  selectedModelId: string;
-  pinnedModelIds: string[];
-  customModelIds: string[];
-  gatewayBaseUrl?: string;
-  isLiveSynced: boolean;
   modelCatalogStatus: ModelCatalogStatus;
   modelCatalogError: string | null;
   onOpenSettings: () => void;
-  onSelectModel: (modelId: string) => void;
-  onTogglePinModel: (modelId: string) => void;
-  onAddCustomModel: (model: ModelSpec) => void;
-  onRemoveCustomModel: (modelId: string) => void;
   onSyncModels: () => Promise<void>;
   isSyncingModels: boolean;
 
@@ -88,7 +79,6 @@ export interface AppDrawersProps {
     profileId: string,
     command: string,
   ) => Promise<SshExecResult | null>;
-  onCancelActiveRun?: () => Promise<void>;
   onFetchOffloadedRef: (refId: string) => Promise<StoredOutput | null>;
 
   settingsFocusApiKeyNonce?: number;
@@ -96,10 +86,11 @@ export interface AppDrawersProps {
   config: GlobalConfig | null;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
+  themePreset: ThemePreset;
+  onThemePresetChange: (next: ThemePreset) => void;
   onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
 
-  onSelectConversation?: (conversationId: string) => void;
   onWorkflowChanged?: () => void;
 
   selectedPresetId: string | null;
@@ -109,13 +100,10 @@ export interface AppDrawersProps {
   showToast: (text: string) => void;
   toast: ToastMessage | null;
   onDismissToast: () => void;
-  onInspectRun: (runId: string) => void;
+  onInspectRun: (runId: string | null, conversationId?: string | null) => void;
   onReportErrorView: (view: ThreePartErrorView) => void;
   onOpenSettingsFromToast?: () => void;
-  onReportFromDiagnostics: (prefill: {
-    runId?: string | null;
-    errorCode?: string | null;
-  }) => void;
+  onReportFromDiagnostics: (prefill: ReportContext) => void;
   onInspectHotspot: (hotspot: ErrorHotspot) => void;
   onReportHotspot: (hotspot: ErrorHotspot) => void;
   onOpenFeedbackInbox: () => void;
@@ -133,21 +121,11 @@ export function AppDrawers(props: AppDrawersProps) {
       <ModelCommandPalette
         open={modelPaletteOpen}
         onClose={() => setModelPaletteOpen(false)}
-        models={props.catalogModels}
-        activeModelId={props.selectedModelId}
-        pinnedModelIds={props.pinnedModelIds}
-        customModelIds={props.customModelIds}
-        gatewayBaseUrl={props.gatewayBaseUrl}
-        isLiveSynced={props.isLiveSynced}
+        model={props.catalogModels[0] ?? null}
         catalogStatus={props.modelCatalogStatus}
         catalogError={props.modelCatalogError}
         onOpenSettings={props.onOpenSettings}
-        onSelectModel={props.onSelectModel}
-        onTogglePinModel={props.onTogglePinModel}
-        onAddCustomModel={props.onAddCustomModel}
-        onRemoveCustomModel={props.onRemoveCustomModel}
         onSyncModels={props.onSyncModels}
-        isSyncingModels={props.isSyncingModels}
       />
 
       {/* Single shared backdrop for all slide-over drawers (M12 #6) */}
@@ -184,11 +162,11 @@ export function AppDrawers(props: AppDrawersProps) {
         onCancelPortForward={props.onCancelSshPortForward}
         onOpenForwardInPreview={props.onOpenForwardInPreview}
         onExecuteCommand={props.onExecuteSshCommand}
-        onCancelActiveRun={props.onCancelActiveRun}
         onFetchOffloadedRef={props.onFetchOffloadedRef}
       />
 
       <SettingsDrawer
+        isSyncingModels={props.isSyncingModels}
         open={activeDrawer === "settings"}
         onClose={props.onCloseDrawer}
         focusApiKeyNonce={props.settingsFocusApiKeyNonce}
@@ -199,10 +177,11 @@ export function AppDrawers(props: AppDrawersProps) {
         modelCatalogError={props.modelCatalogError}
         theme={props.theme}
         onThemeChange={props.onThemeChange}
+        themePreset={props.themePreset}
+        onThemePresetChange={props.onThemePresetChange}
         onSaveConfig={props.onSaveConfig}
         onSyncModels={props.onSyncModels}
         onTestConnection={props.onTestConnection}
-        isSyncingModels={props.isSyncingModels}
         onOpenRules={props.onOpenRulesDrawer}
         onOpenRoles={props.onOpenRolesDrawer}
         onOpenPlugins={props.onOpenPluginsDrawer}
@@ -256,7 +235,6 @@ export function AppDrawers(props: AppDrawersProps) {
         onClose={props.onCloseDrawer}
         activeConvId={props.activeConvId}
         onInspectRun={props.onInspectRun}
-        onSelectConversation={props.onSelectConversation}
         onWorkflowChanged={props.onWorkflowChanged}
       />
 
@@ -273,7 +251,7 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <ErrorToast
-        toast={props.toast}
+        toast={props.webAuthNotice === null ? props.toast : null}
         onDismiss={props.onDismissToast}
         onInspectRun={props.onInspectRun}
         onReportIssue={props.onReportErrorView}

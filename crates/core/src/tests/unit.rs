@@ -6,48 +6,15 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use kernel::AppError;
-use net::synthesize_model_spec;
 use kernel::{EventSink, RunEvent};
 use crate::run::LoopGuard;
 use kernel::ToolCallRequest;
-use crate::run::protocol_helpers::{build_claude_message_content, build_openai_message_content};
-use crate::tools::spec::{build_claude_tools, build_openai_tools};
+use crate::run::protocol_helpers::response_input;
+use crate::tools::spec::{active_tool_specs, response_tools};
 use crate::run::PreparedRun;
-use super::{read_http_request, setup_runner_with_gateway};
-use net::ThinkStreamParser;
+use super::{accept_generation, setup_runner_with_gateway};
 use kernel::{Attachment, RunPhase, RetryMessageRequest, SendMessageRequest, Store};
-use crate::prompt::CompiledMessage;
-
-#[test]
-fn think_stream_parser_handles_arbitrary_chunk_splits_and_utf8() {
-    let mut parser = ThinkStreamParser::new();
-    let chunks = [
-        "Intro ",
-        "<t",
-        "hi",
-        "nk>深度思",
-        "考 step 1",
-        "</th",
-        "in",
-        "k>Final ",
-        "<div>HTML</div>",
-        " answer!",
-    ];
-
-    let mut reasoning = String::new();
-    let mut content = String::new();
-    for c in chunks {
-        let parsed = parser.push_content(c);
-        reasoning.push_str(&parsed.reasoning);
-        content.push_str(&parsed.content);
-    }
-    let tail = parser.finish();
-    reasoning.push_str(&tail.reasoning);
-    content.push_str(&tail.content);
-
-    assert_eq!(reasoning, "深度思考 step 1");
-    assert_eq!(content, "Intro Final <div>HTML</div> answer!");
-}
+use crate::prompt::{CompiledMessage, CompiledPrompt};
 
 #[test]
 fn loop_guard_breaks_on_max_steps_and_duplicate_signatures() {
@@ -76,10 +43,10 @@ fn loop_guard_breaks_on_max_steps_and_duplicate_signatures() {
 
 #[test]
 fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
-    let (store, runner) =
-        setup_runner_with_gateway("https://api.openai.com/v1".to_string(), 1, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(([127,0,0,1],1).into(), 1, 10.0);
     let conv = store
-        .create_conversation(Some("Sync Guard".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("Sync Guard".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
@@ -89,7 +56,7 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
                 conversation_id: conv.id.clone(),
                 parent_id: None,
                 content: "Hello outside runtime".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
@@ -110,7 +77,7 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
             RetryMessageRequest {
                 conversation_id: conv.id,
                 target_assistant_id: "non-existent".to_string(),
-                model: "gpt-4.1".to_string(),
+                model: kernel::DEFAULT_MODEL_ID.into(),
                 enable_thinking: false,
                 enable_browser: false,
                 reasoning_effort: None,
@@ -122,7 +89,7 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
 }
 
 #[test]
-fn multimodal_payloads_serialize_images_for_openai_and_claude() {
+fn multimodal_prompt_serializes_native_responses_image_and_text() {
     let msg = CompiledMessage {
         role: "user".to_string(),
         content: "Describe this screenshot".to_string(),
@@ -136,62 +103,29 @@ fn multimodal_payloads_serialize_images_for_openai_and_claude() {
         }],
     };
 
-    let openai_val = build_openai_message_content(&msg);
-    let openai_arr = openai_val.as_array().expect("openai array");
-    assert_eq!(openai_arr.len(), 2);
-    assert_eq!(openai_arr[0]["type"], "text");
-    assert_eq!(openai_arr[1]["type"], "image_url");
-    assert_eq!(
-        openai_arr[1]["image_url"]["url"],
-        "data:image/png;base64,iVBORw0KGgo="
-    );
-
-    let claude_val = build_claude_message_content(&msg);
-    let claude_arr = claude_val.as_array().expect("claude array");
-    assert_eq!(claude_arr.len(), 2);
-    assert_eq!(claude_arr[0]["type"], "text");
-    assert_eq!(claude_arr[1]["type"], "image");
-    assert_eq!(claude_arr[1]["source"]["type"], "base64");
-    assert_eq!(claude_arr[1]["source"]["media_type"], "image/png");
-    assert_eq!(claude_arr[1]["source"]["data"], "iVBORw0KGgo=");
+    let input = response_input(&CompiledPrompt {
+        system_prompt: "Describe an image".into(),
+        messages: vec![msg],
+        budget: calculate_token_budget("Describe an image", "", None, None, &[], 128_000),
+    });
+    let parts = input[0]["content"].as_array().expect("multimodal message");
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["type"], "input_text");
+    assert_eq!(parts[0]["text"], "Describe this screenshot");
+    assert_eq!(parts[1]["type"], "input_image");
+    assert_eq!(parts[1]["image_url"], "data:image/png;base64,iVBORw0KGgo=");
 }
 
-
-#[test]
-fn test_synthesize_model_spec_preserves_display_name_and_billing() {
-    let luna = synthesize_model_spec("gpt-6-luna", Some("GPT-6 Luna"), Some("openai"), None);
-    assert_eq!(luna.id, "gpt-6-luna");
-    assert_eq!(luna.name, "GPT-6 Luna");
-    assert_eq!(luna.provider, "openai");
-    assert!((luna.billing_multiplier - 0.2).abs() < f64::EPSILON);
-    assert!(luna.tags.contains(&"Fast".to_string()));
-
-    let astra =
-        synthesize_model_spec("gpt-6.2-astra", Some("GPT-6.2 Astra"), Some("openai"), Some(256_000));
-    assert_eq!(astra.name, "GPT-6.2 Astra");
-    assert_eq!(astra.context_window, 256_000);
-    assert!((astra.billing_multiplier - 2.5).abs() < f64::EPSILON);
-}
 
 #[tokio::test]
 async fn browser_tool_declarations_and_execution_reject_eval_js() {
-    let openai_json = serde_json::to_string(&build_openai_tools(true, false, false))
-        .expect("serialize openai tools");
-    assert!(
-        !openai_json.contains("eval_js"),
-        "OpenAI tool declaration must not advertise eval_js"
-    );
-    let claude_json = serde_json::to_string(&build_claude_tools(true, false, false))
-        .expect("serialize claude tools");
-    assert!(
-        !claude_json.contains("eval_js"),
-        "Claude tool declaration must not advertise eval_js"
-    );
-
-    let (store, runner) =
-        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
+    let tools = response_tools(&active_tool_specs(true, false, false));
+    let browser = tools.iter().find(|tool| tool["name"] == "ego_browser_run").expect("browser tool");
+    assert!(!browser["parameters"].to_string().contains("eval_js"));
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
     let conv = store
-        .create_conversation(Some("S-03 Test".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("S-03 Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let _keep_tx = cancel_tx;
@@ -201,7 +135,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         role: None,
         conversation_id: conv.id,
         assistant_message_id: "msg-s03".to_string(),
-        model_id: "gpt-4.1".to_string(),
+        model_id: kernel::DEFAULT_MODEL_ID.into(),
         skill_id: None,
         enable_thinking: false,
         reasoning_effort: kernel::ReasoningEffort::Default,
@@ -210,6 +144,8 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         preload_skills: Vec::new(),
         should_refine_title: false,
         cancel_rx,
+        pending_user_inputs: Vec::new(),
+        directory_wait: std::time::Duration::ZERO,
         enqueued_at: std::time::Instant::now(),
     };
     let tc = ToolCallRequest {
@@ -224,19 +160,17 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
     };
 
     let empty_palaces: Vec<String> = Vec::new();
-    let empty_kw = std::collections::HashSet::new();
     let mut tool_ctx = crate::tools::browser_ssh::ToolExecContext {
         store: runner.store.as_ref(),
         browser: runner.browser.as_ref(),
+        computer: None,
         approvals: runner.approvals.as_ref(),
         ssh: runner.ssh.as_ref(),
         memory_store: None,
-        embedder: None,
         plugin_host: None,
         plugin_snapshot: None,
         plugin_guard_policy: None,
         mounted_palace_ids: &empty_palaces,
-        keyword_only_palaces: &empty_kw,
         tainted_by_untrusted: false,
         untrusted_sources: &[],
         run_id: &prepared.run_id,
@@ -261,17 +195,17 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
 #[tokio::test]
 async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() {
     // Case 1: Pre-compile DB failure (`get_tree_view` fails after prepare because conversation was deleted).
-    let (store, runner) =
-        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
     let conv = store
-        .create_conversation(Some("R-01 Pre-Compile".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("R-01 Pre-Compile".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     let (_started, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv.id.clone(),
             parent_id: None,
             content: "hello".to_string(),
-            model: Some("gpt-4.1".to_string()),
+            model: Some(kernel::DEFAULT_MODEL_ID.into()),
             skill_id: None,
             attachments: Vec::new(),
             enable_thinking: false,
@@ -321,17 +255,17 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     // Case 2: `finalize_completed` failure when conversation is deleted mid-stream.
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
-    let (store2, runner2) =
-        setup_runner_with_gateway(format!("http://{addr}/v1"), 0, 10.0);
+    let (_temp, store2, runner2) =
+        setup_runner_with_gateway(addr, 0, 10.0);
     let conv2 = store2
-        .create_conversation(Some("R-01 Finalize".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("R-01 Finalize".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv2");
     let (_started2, prepared2) = runner2
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv2.id.clone(),
             parent_id: None,
             content: "stream then disappear".to_string(),
-            model: Some("gpt-4.1".to_string()),
+            model: Some(kernel::DEFAULT_MODEL_ID.into()),
             skill_id: None,
             attachments: Vec::new(),
             enable_thinking: false,
@@ -343,15 +277,14 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     let store2_for_server = Arc::clone(&store2);
     let conv2_id_for_server = conv2.id.clone();
     let server_task = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let _req = read_http_request(&mut socket).await;
+        let (mut socket, _req) = accept_generation(&listener).await;
         // Delete conversation mid-stream so finalize_completed's DB update fails via `?`.
         store2_for_server
             .delete_conversation(&conv2_id_for_server)
             .expect("delete conv2 mid-stream");
         let sse_body = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"partial ok\"}}]}\n\n",
-            "data: [DONE]\n\n"
+            "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"partial ok\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"output\":[]}}\n\n"
         );
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -392,21 +325,21 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     );
 
     // Case 3: Already-handled error (empty API key) must not duplicate terminal events.
-    let (store3, runner3) =
-        setup_runner_with_gateway("http://127.0.0.1:1/v1".to_string(), 0, 10.0);
+    let (_temp, store3, runner3) =
+        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
     let mut cfg3 = store3.get_config().expect("cfg3");
     cfg3.api_key = String::new();
     cfg3.has_api_key = false;
     store3.save_config(&cfg3).expect("save cfg3");
     let conv3 = store3
-        .create_conversation(Some("R-01 NoDup".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("R-01 NoDup".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv3");
     let (_started3, prepared3) = runner3
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv3.id,
             parent_id: None,
             content: "hi".to_string(),
-            model: Some("gpt-4.1".to_string()),
+            model: Some(kernel::DEFAULT_MODEL_ID.into()),
             skill_id: None,
             attachments: Vec::new(),
             enable_thinking: false,
@@ -444,14 +377,14 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
-    let (store, runner) =
-        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
     store.save_config(&cfg).expect("save empty api_key");
     let conv = store
-        .create_conversation(Some("R-01 Spawn Defer".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("R-01 Spawn Defer".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
 
     let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
@@ -473,7 +406,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
                 conversation_id: conv.id,
                 parent_id: None,
                 content: "trigger fast fail".to_string(),
-                model: Some("gpt-4.1".to_string()),
+                model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
@@ -572,7 +505,6 @@ fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
 use crate::context::calculate_token_budget;
 use kernel::{estimate_tokens, BrowserAction, RiskCategory};
-use net::find_model;
 
 #[test]
 fn token_estimator_and_shared_dto_serialization() {
@@ -586,8 +518,6 @@ fn token_estimator_and_shared_dto_serialization() {
     assert!(budget.utilization_pct > 0.0);
 
     // Verify camelCase & snake_case DTO contracts and known metadata lookup
-    assert!(find_model("claude-sonnet-4").is_some_and(|m| !m.is_estimated));
-    assert!(find_model("unknown-live-model").is_none());
     let risk_json = serde_json::to_string(&RiskCategory::CaptchaOr2fa).expect("serialize risk");
     assert_eq!(risk_json, "\"captcha_or_2fa\"");
 
@@ -761,22 +691,22 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
 
 #[tokio::test]
 async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
-    let (store, runner) =
-        setup_runner_with_gateway("https://api.example.com/v1".to_string(), 0, 10.0);
+    let (_temp, store, runner) =
+        setup_runner_with_gateway(([127,0,0,1],1).into(), 0, 10.0);
     let mut cfg = store.get_config().expect("cfg");
     cfg.api_key = String::new();
     cfg.has_api_key = false;
     store.save_config(&cfg).expect("clear api key");
 
     let conv = store
-        .create_conversation(Some("Trace Test".to_string()), Some("gpt-4.1".to_string()), None)
+        .create_conversation(Some("Trace Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.into()), None)
         .expect("conv");
     let (started, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv.id.clone(),
             parent_id: None,
             content: "hello".to_string(),
-            model: Some("gpt-4.1".to_string()),
+            model: Some(kernel::DEFAULT_MODEL_ID.into()),
             skill_id: None,
             attachments: vec![],
             enable_thinking: false,

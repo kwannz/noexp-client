@@ -16,7 +16,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Scorecard, renderMarkdown } from "../lib/scorecard.mjs";
 import { connect, sleep, summariseRun } from "../lib/client.mjs";
-import { createGateway } from "../lib/gateway.mjs";
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import { newConversation, startGroup } from "../lib/group.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 import { APPROVE_ONCE, bindWorkspace, makeWorkspace, toolTurn } from "../lib/tools.mjs";
@@ -130,7 +130,7 @@ async function checkT1ScheduledTimeout(g, card, out) {
       skillId: null,
       roleId: null,
       conversationId: null,
-      model: "gpt-4.1",
+      model: BENCH_MODEL,
       timeoutSecs: 1,
       trigger: { kind: "interval", secs: 3600 },
       enabled: true,
@@ -241,7 +241,7 @@ async function checkT2WorkflowCancelHonestState(ctx, g, card, out) {
     return { chunks: ["done"] };
   });
 
-  const send = await g.client.send(conv.id, "[[T2run]] invoke slow plugin", { model: "gpt-4.1" });
+  const send = await g.client.send(conv.id, "[[T2run]] invoke slow plugin", { model: BENCH_MODEL });
   const runId = send.started?.runId ?? null;
 
   // Poll until the plugin background task appears as active (`running`)
@@ -388,7 +388,6 @@ async function checkT4AddressPolicyDns(ctx, card, out) {
 
 async function checkT5DiagnoseKeychainTruth(ctx, card, out) {
   const dataDir = path.join(ctx.tmpRoot, "data-T5");
-  const gateway = await createGateway();
   let server = null;
   let client = null;
   const secretPath = path.join(dataDir, ".noexp_secret");
@@ -405,7 +404,7 @@ async function checkT5DiagnoseKeychainTruth(ctx, card, out) {
     // Now perform a real secret write via save_config
     const cfg = await client.command("get_config");
     await client.command("save_config", {
-      config: { ...cfg, gatewayBaseUrl: gateway.baseUrl, apiKey: "sk-bench-t5-ok", hasApiKey: false },
+      config: { ...cfg, apiKey: "sk-bench-t5-ok", hasApiKey: false },
     });
     const d2 = await client.command("run_diagnose");
     const kc2 = d2.items.find((i) => i.subsystem === "keychain");
@@ -421,7 +420,7 @@ async function checkT5DiagnoseKeychainTruth(ctx, card, out) {
     fs.rmSync(secretPath, { force: true });
     fs.mkdirSync(secretPath);
     const failSave = await client.commandRaw("save_config", {
-      config: { ...cfg, gatewayBaseUrl: gateway.baseUrl, apiKey: "sk-bench-t5-fail", hasApiKey: false },
+      config: { ...cfg, apiKey: "sk-bench-t5-fail", hasApiKey: false },
     });
     const d3 = await client.command("run_diagnose");
     const kc3 = d3.items.find((i) => i.subsystem === "keychain");
@@ -448,7 +447,6 @@ async function checkT5DiagnoseKeychainTruth(ctx, card, out) {
     }
     if (client) client.close();
     if (server) await server.stop();
-    await gateway.close();
   }
 }
 

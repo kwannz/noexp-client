@@ -3,11 +3,11 @@
 //! - Level-4 pure-user automatic distillation after Level-3 compaction (Section 6.6)
 //! - Dynamic active tool flags combining conversation capabilities, browser availability & palaces
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use kernel::{
-    BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment, Embedder, EventSink,
+    BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment, EventSink,
     RunPhase, MemorySearchHit, MemoryStore, MessageNode, MessageRole, Skill,
     SshHostState, Store,
 };
@@ -45,6 +45,9 @@ pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
             | "workspace_terminal_exec"
             | "workspace_glob"
             | "workspace_grep"
+            | "computer_observe"
+            | "computer_act"
+            | "computer_screenshot"
     ) || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
         || tool_name.starts_with(LEGACY_PLUGIN_TOOL_PREFIX)
 }
@@ -180,13 +183,17 @@ pub(crate) fn init_run_untrusted_state(
     conversation_id: &str,
     project_context_block: Option<&str>,
     history_nodes: &[MessageNode],
+    reference_nodes: &[MessageNode],
 ) -> (Vec<String>, bool) {
-    let sources = snapshot_untrusted_sources(
+    let mut sources = snapshot_untrusted_sources(
         corpus,
         conversation_id,
         project_context_block,
         history_nodes,
     );
+    sources.extend(reference_nodes.iter()
+        .filter(|node| !node.muted_from_context && node.role != MessageRole::System && !node.content.trim().is_empty())
+        .map(|node| node.content.chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect::<String>()));
     let current_turn_is_untrusted = history_nodes
         .iter()
         .rev()
@@ -223,7 +230,7 @@ pub(crate) fn record_tool_untrusted_if_needed(
 pub(crate) fn load_mounted_palace_context(
     store: &dyn Store,
     conversation_id: &str,
-) -> (Vec<String>, HashSet<String>) {
+) -> Vec<String> {
     let mounts = match store.list_conversation_palaces(conversation_id) {
         Ok(list) => list,
         Err(err) => {
@@ -233,17 +240,13 @@ pub(crate) fn load_mounted_palace_context(
                 error = %err,
                 "Failed to list mounted palaces for conversation"
             );
-            return (Vec::new(), HashSet::new());
+            return Vec::new();
         }
     };
     let mut palace_ids = Vec::with_capacity(mounts.len());
-    let mut keyword_only = HashSet::new();
     for mount in mounts {
         match store.get_palace(&mount.palace_id) {
             Ok(cfg) => {
-                if cfg.keyword_only {
-                    keyword_only.insert(cfg.id.clone());
-                }
                 palace_ids.push(cfg.id);
             }
             Err(err) => {
@@ -256,16 +259,14 @@ pub(crate) fn load_mounted_palace_context(
             }
         }
     }
-    (palace_ids, keyword_only)
+    palace_ids
 }
 
 /// Runs automatic L5 Memory Palace recall for the latest user query and records recalled
 /// palace/entry IDs in `run_trace` (Section 6.6 L484).
 pub(crate) async fn recall_l5_memories_for_turn(
     mounted_palace_ids: &[String],
-    keyword_only_palaces: &HashSet<String>,
     memory_store: Option<&Arc<dyn MemoryStore>>,
-    embedder: Option<&Arc<dyn Embedder>>,
     history_nodes: &[MessageNode],
     trace: &RunTraceRecorder<'_>,
 ) -> Vec<MemorySearchHit> {
@@ -287,9 +288,7 @@ pub(crate) async fn recall_l5_memories_for_turn(
 
     match recall_mounted_memories(
         mounted_palace_ids,
-        keyword_only_palaces,
         mem_store.as_ref(),
-        embedder.map(|e| e.as_ref()),
         latest_user_query,
         None,
         DEFAULT_RECALL_BUDGET_TOKENS,
@@ -362,9 +361,7 @@ pub(crate) fn build_distill_turns_for_segment(slice: &[MessageNode]) -> Vec<Dist
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn maybe_auto_distill_level4_after_compaction(
     mounted_palace_ids: &[String],
-    keyword_only_palaces: &HashSet<String>,
     memory_store: Option<&Arc<dyn MemoryStore>>,
-    embedder: Option<&Arc<dyn Embedder>>,
     history_nodes: &[MessageNode],
     segments_created: &[CompactionSegment],
     prepared: &PreparedRun,
@@ -417,14 +414,11 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
         return;
     }
 
-    let keyword_only = keyword_only_palaces.contains(writable_palace);
     match auto_distill_pure_user_memories(
         writable_palace,
         &prepared.conversation_id,
         &distill_turns,
         mem_store.as_ref(),
-        embedder.map(|e| e.as_ref()),
-        keyword_only,
     )
     .await
     {
@@ -541,6 +535,7 @@ pub(crate) async fn compute_active_tool_flags(
         has_mounted_palaces,
         has_writable_palace: has_mounted_palaces,
         allow_request_capability,
+        allow_computer_requests: false,
     }
 }
 

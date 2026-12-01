@@ -107,7 +107,7 @@ test("[Card 1.2] runStore detects sequence gaps instead of ignoring them and sup
   assert.equal(first.gap, null);
 
   // seq=4 arrives when lastSeq=1 -> MUST report gap instead of silently applying
-  const gapped = useRunStore.getState().onDeltaEvent({
+  const gapped = useRunStore.getState().onStreamEvent({
     runId: "run-gap",
     conversationId: "conv-2",
     messageId: "msg-2",

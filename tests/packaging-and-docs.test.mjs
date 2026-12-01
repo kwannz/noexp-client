@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const rootDir = path.resolve(".");
 
@@ -31,8 +32,7 @@ test("[A-11] package.json, tauri.conf.json, three-platform icons (PNG/ICNS/ICO),
     "string",
     "scripts.tauri:build required",
   );
-  assert.match(pkg.scripts["tauri:dev"], /tauri dev/);
-  assert.match(pkg.scripts["tauri:build"], /tauri build/);
+
 
   const tauriConf = JSON.parse(
     await readFile(
@@ -263,4 +263,26 @@ test("[A-10] README.md documents all package.json commands and troubleshooting, 
       `docs/glossary.md must include error prefix \`${prefix}\``,
     );
   }
+});
+
+const hostClient = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform];
+
+test("[A-11] the host's platform entry opens the real Tauri build and dev commands", () => {
+  for (const action of ["build", "dev"]) {
+    const result = spawnSync(`pnpm tauri:${action} --client ${hostClient} --help`, {
+      cwd: rootDir, encoding: "utf8", shell: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /--config <CONFIG>/);
+    assert.match(result.stdout, /--target <TARGET>/);
+  }
+});
+
+test("[A-11] selecting another native platform fails before beginning a host build", () => {
+  const otherClient = hostClient === "windows" ? "macos" : "windows";
+  const result = spawnSync(`pnpm tauri:build --client ${otherClient} --help`, {
+    cwd: rootDir, encoding: "utf8", shell: true,
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, new RegExp(`Requested ${otherClient} client.*${hostClient}`));
 });

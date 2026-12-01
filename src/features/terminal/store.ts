@@ -5,6 +5,7 @@
  */
 import { create } from "zustand";
 import type {
+  BackgroundTaskInfo,
   TerminalExecResult,
   TerminalStreamChunkPayload,
 } from "@/core/bindings";
@@ -21,6 +22,7 @@ export interface TerminalEntry {
   stdout: string;
   stderr: string;
   status: TerminalEntryStatus;
+  manualControl?: "running" | "cancelling";
   exitCode: number | null;
   durationMs: number | null;
   storedOutputId: string | null;
@@ -135,6 +137,7 @@ export function applyTerminalResult(
     if (i !== idx) return entry;
     return {
       ...entry,
+      manualControl: undefined,
       execId: result.execId,
       cwd: result.cwd || entry.cwd,
       command: result.command || entry.command,
@@ -150,6 +153,83 @@ export function applyTerminalResult(
 }
 
 /**
+ * Reconciles `background:task_updated` events emitted by agent `workspace_terminal_exec`
+ * runs (`taskId = "term:<execId>"`) so TerminalPane displays the real command title,
+ * final status, exit code, and duration instead of staying stuck on "Running" with a raw uuid.
+ */
+export function applyBackgroundTerminalTask(
+  entries: TerminalEntry[],
+  task: BackgroundTaskInfo,
+): TerminalEntry[] {
+  if (task.kind !== "terminal" || !task.taskId.startsWith("term:")) {
+    return entries;
+  }
+  const execId = task.taskId.slice("term:".length);
+  if (!execId) return entries;
+
+  const parsedCommand = task.title.replace(/^\$\s*/, "").trim();
+  const exitMatch = task.logSummary.match(/exit[=\s]+(-?\d+)/i);
+  const durationMatch = task.logSummary.match(/(?:^|[\s(])(\d+)\s*ms\b/i);
+  const parsedExit = exitMatch ? Number(exitMatch[1]) : null;
+  const parsedDuration = durationMatch ? Number(durationMatch[1]) : null;
+
+  const nextStatus: TerminalEntryStatus =
+    task.status === "completed"
+      ? "done"
+      : task.status === "cancelled"
+        ? "cancelled"
+        : task.status === "failed"
+          ? "error"
+          : "running";
+
+  const idx = entries.findIndex((entry) => entry.execId === execId);
+  if (idx === -1) {
+    return [
+      ...entries,
+      {
+        execId,
+        conversationId: task.conversationId ?? null,
+        cwd: "",
+        command: parsedCommand,
+        stdout: "",
+        stderr: "",
+        status: nextStatus,
+        exitCode: parsedExit ?? (nextStatus === "done" ? 0 : null),
+        durationMs: parsedDuration,
+        storedOutputId: null,
+        errorMessage:
+          nextStatus === "error" && !exitMatch && task.logSummary.trim()
+            ? task.logSummary.trim()
+            : null,
+        startedAt: task.startedAt || new Date().toISOString(),
+      },
+    ];
+  }
+
+  return entries.map((entry, i) => {
+    if (i !== idx) return entry;
+    // Never downgrade an entry that already has full TerminalExecResult details from direct exec
+    if (entry.status !== "running" && nextStatus === "running") {
+      return entry;
+    }
+    return {
+      ...entry,
+      conversationId: entry.conversationId ?? task.conversationId ?? null,
+      command: entry.command || parsedCommand,
+      status: nextStatus,
+      exitCode:
+        entry.exitCode ?? parsedExit ?? (nextStatus === "done" ? 0 : null),
+      durationMs: entry.durationMs ?? parsedDuration,
+      errorMessage:
+        entry.errorMessage ??
+        (nextStatus === "error" && !exitMatch && task.logSummary.trim()
+          ? task.logSummary.trim()
+          : null),
+    };
+  });
+}
+
+/**
  * Filters terminal entries to the active conversation so switching conversations
  * never leaks command history across threads.
  */
@@ -157,7 +237,7 @@ export function selectConversationTerminalEntries(
   entries: readonly TerminalEntry[],
   conversationId: string | null | undefined,
 ): TerminalEntry[] {
-  if (!conversationId) return [...entries];
+  if (!conversationId) return entries.filter((entry) => entry.conversationId === null);
   return entries.filter(
     (entry) => !entry.conversationId || entry.conversationId === conversationId,
   );
@@ -165,40 +245,40 @@ export function selectConversationTerminalEntries(
 
 interface TerminalStoreState {
   entries: TerminalEntry[];
-  runningExecId: string | null;
-  cancellingExecId: string | null;
-  error: string | null;
+  streamError: string | null;
   expandedOutputs: Record<string, ExpandedOutputState>;
 
   runCommand: (input: RunTerminalCommandInput) => Promise<TerminalExecResult | null>;
-  cancelActive: () => Promise<boolean>;
+  cancelActive: (execId: string) => Promise<boolean>;
   toggleFullOutput: (execId: string, refId: string) => Promise<void>;
   clearEntries: (conversationId?: string | null) => void;
-  clearError: () => void;
   subscribeStream: () => Promise<() => void>;
 }
 
-export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
+export const useTerminalStore = create<TerminalStoreState>((set, get) => {
+  const updateEntry = (execId: string, change: (entry: TerminalEntry) => TerminalEntry) =>
+    set((state) => ({ entries: state.entries.map((entry) => entry.execId === execId ? change(entry) : entry) }));
+  return {
   entries: [],
-  runningExecId: null,
-  cancellingExecId: null,
-  error: null,
+  streamError: null,
   expandedOutputs: {},
 
   async runCommand(input) {
     const trimmed = input.command.trim();
     if (!trimmed) return null;
-    if (get().runningExecId !== null) return null;
+    const conversationId = input.conversationId ?? null;
+    if (get().entries.some((entry) => entry.conversationId === conversationId && entry.manualControl)) return null;
 
     const execId = generateTerminalExecId();
     const entry: TerminalEntry = {
       execId,
-      conversationId: input.conversationId ?? null,
+      conversationId,
       cwd: input.cwd ?? "",
       command: trimmed,
       stdout: "",
       stderr: "",
       status: "running",
+      manualControl: "running",
       exitCode: null,
       durationMs: null,
       storedOutputId: null,
@@ -206,72 +286,41 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       startedAt: new Date().toISOString(),
     };
 
-    set((state) => ({
-      entries: [...state.entries, entry],
-      runningExecId: execId,
-      cancellingExecId: null,
-      error: null,
-    }));
+    set((state) => ({ entries: [...state.entries, entry] }));
 
     try {
       const result = await ipc.executeTerminalCommand({
         execId,
-        conversationId: input.conversationId ?? null,
+        conversationId,
         cwd: input.cwd ?? null,
         command: trimmed,
         timeoutSecs: input.timeoutSecs ?? null,
       });
-      const wasCancelled = get().cancellingExecId === execId;
-      set((state) => ({
-        entries: applyTerminalResult(state.entries, execId, result, wasCancelled),
-      }));
+      const wasCancelled = get().entries.find((entry) => entry.execId === execId)?.manualControl === "cancelling";
+      set((state) => ({ entries: applyTerminalResult(state.entries, execId, result, wasCancelled) }));
       return result;
     } catch (err) {
-      const message = extractErrorMessage(err);
-      const wasCancelled = get().cancellingExecId === execId;
-      set((state) => ({
-        error: wasCancelled ? null : message,
-        entries: state.entries.map((item) =>
-          item.execId === execId
-            ? {
-                ...item,
-                status: wasCancelled ? "cancelled" : "error",
-                errorMessage: wasCancelled ? null : message,
-              }
-            : item,
-        ),
+      updateEntry(execId, (entry) => ({
+        ...entry,
+        status: entry.manualControl === "cancelling" ? "cancelled" : "error",
+        errorMessage: entry.manualControl === "cancelling" ? null : extractErrorMessage(err),
+        manualControl: undefined,
       }));
       return null;
-    } finally {
-      set((state) => ({
-        runningExecId: state.runningExecId === execId ? null : state.runningExecId,
-        cancellingExecId:
-          state.cancellingExecId === execId ? null : state.cancellingExecId,
-      }));
     }
   },
 
-  async cancelActive() {
-    const activeId = get().runningExecId;
-    if (!activeId) return false;
-    set({ cancellingExecId: activeId, error: null });
+  async cancelActive(execId) {
+    const active = get().entries.find((entry) => entry.execId === execId);
+    if (active?.manualControl !== "running") return false;
+    updateEntry(execId, (entry) => ({ ...entry, manualControl: "cancelling", errorMessage: null }));
     try {
-      const cancelled = await ipc.cancelTerminalCommand(activeId);
-      if (!cancelled) {
-        set((state) => ({
-          cancellingExecId:
-            state.cancellingExecId === activeId ? null : state.cancellingExecId,
-        }));
-      }
-      return cancelled;
+      if (await ipc.cancelTerminalCommand(execId)) return true;
     } catch (err) {
-      set((state) => ({
-        error: extractErrorMessage(err),
-        cancellingExecId:
-          state.cancellingExecId === activeId ? null : state.cancellingExecId,
-      }));
-      return false;
+      updateEntry(execId, (entry) => ({ ...entry, errorMessage: extractErrorMessage(err) }));
     }
+    updateEntry(execId, (entry) => entry.manualControl === "cancelling" ? { ...entry, manualControl: "running" } : entry);
+    return false;
   },
 
   async toggleFullOutput(execId, refId) {
@@ -337,13 +386,10 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   clearEntries(conversationId?: string | null) {
     set((state) => {
-      const remaining = state.entries.filter((entry) => {
-        if (entry.execId === state.runningExecId) return true;
-        if (!conversationId) return false;
-        return Boolean(
-          entry.conversationId && entry.conversationId !== conversationId,
-        );
-      });
+      const current = conversationId ?? null;
+      const remaining = state.entries.filter((entry) =>
+        entry.conversationId !== current || entry.status === "running" || entry.manualControl,
+      );
       const remainingIds = new Set(remaining.map((entry) => entry.execId));
       const nextExpanded: Record<string, ExpandedOutputState> = {};
       for (const [execId, value] of Object.entries(state.expandedOutputs)) {
@@ -354,26 +400,31 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       return {
         entries: remaining,
         expandedOutputs: nextExpanded,
-        error: null,
       };
     });
   },
 
-  clearError() {
-    set({ error: null });
-  },
-
   async subscribeStream() {
     try {
-      const unlisten = await ipc.listen("terminal:stream_chunk", (payload) => {
+      const unlistenChunk = await ipc.listen("terminal:stream_chunk", (payload) => {
         set((state) => ({
           entries: appendTerminalChunk(state.entries, payload),
         }));
       });
-      return unlisten;
+      const unlistenTask = await ipc.listen("background:task_updated", (payload) => {
+        if (payload.kind !== "terminal") return;
+        set((state) => ({
+          entries: applyBackgroundTerminalTask(state.entries, payload),
+        }));
+      });
+      return () => {
+        unlistenChunk();
+        unlistenTask();
+      };
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ streamError: extractErrorMessage(err) });
       return () => {};
     }
   },
-}));
+};
+});

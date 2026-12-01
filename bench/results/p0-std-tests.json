@@ -1,0 +1,63 @@
+{
+  "main": {
+    "rev": "65fd03308c5e43e852c708c4dfa4d8f58511e0e6",
+    "tracked_diff_equal": true,
+    "started_at": "2026-12-01T13:46:47.760239+08:00",
+    "node_pass": 110,
+    "node_fail": 0,
+    "rust_pass": 246,
+    "rust_fail": 0,
+    "rust_ignored": 1,
+    "rust_filtered": 0,
+    "rust_suites": 43,
+    "sample_named_tests_passed": [],
+    "errors": [],
+    "pnpm_copy_verification": "warn; offline",
+    "exit": 0,
+    "finished_at": "2026-12-01T13:47:20.350039+08:00"
+  },
+  "card1-a": {
+    "rev": "1b2a4bf190d0e4dce12cdd0b77c6645f1cf0eddf",
+    "tracked_diff_equal": true,
+    "started_at": "2026-12-01T13:47:23.829234+08:00",
+    "node_pass": 110,
+    "node_fail": 0,
+    "rust_pass": 252,
+    "rust_fail": 0,
+    "rust_ignored": 1,
+    "rust_filtered": 0,
+    "rust_suites": 44,
+    "sample_named_tests_passed": [
+      "I2",
+      "I4",
+      "I6b",
+      "F3",
+      "F3-migration"
+    ],
+    "errors": [],
+    "pnpm_copy_verification": "warn; offline",
+    "exit": 0,
+    "finished_at": "2026-12-01T13:47:49.259444+08:00"
+  },
+  "card1-c": {
+    "rev": "d567e4e93e568ae32402c5224251547faf14190a",
+    "tracked_diff_equal": true,
+    "started_at": "2026-12-01T13:47:52.701545+08:00",
+    "node_pass": 110,
+    "node_fail": 0,
+    "rust_pass": 246,
+    "rust_fail": 2,
+    "rust_ignored": 1,
+    "rust_filtered": 0,
+    "rust_suites": 35,
+    "sample_named_tests_passed": [],
+    "errors": [
+      "thread 'tests::schema_init_config_balance_and_presets' (4437673) panicked at crates/store/src/secrets.rs:36:9:",
+      "thread 'migrations::tests::legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations' (4437662) panicked at crates/store/src/secrets.rs:36:9:",
+      "error: test failed, to rerun pass `-p store --lib`"
+    ],
+    "pnpm_copy_verification": "warn; offline",
+    "exit": 101,
+    "finished_at": "2026-12-01T13:48:17.169209+08:00"
+  }
+}

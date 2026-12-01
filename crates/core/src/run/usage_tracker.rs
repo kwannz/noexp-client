@@ -59,19 +59,13 @@ impl ConversationUsageTracker {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            let entry = guard.entry(prepared.conversation_id.clone()).or_default();
-            if let Some(inp) = input_tokens {
-                entry.input_tokens = Some(match entry.input_tokens {
-                    Some(prev) => prev.saturating_add(inp),
-                    None => inp,
-                });
-            }
-            if let Some(out) = output_tokens {
-                entry.output_tokens = Some(match entry.output_tokens {
-                    Some(prev) => prev.saturating_add(out),
-                    None => out,
-                });
-            }
+            let entry = guard.entry(prepared.conversation_id.clone()).or_insert(ConvUsageTotals {
+                input_tokens: Some(0),
+                output_tokens: Some(0),
+                ..ConvUsageTotals::default()
+            });
+            entry.input_tokens = entry.input_tokens.zip(input_tokens).map(|(sum, count)| sum.saturating_add(count));
+            entry.output_tokens = entry.output_tokens.zip(output_tokens).map(|(sum, count)| sum.saturating_add(count));
             if is_root {
                 entry.last_root_context_tokens = input_tokens;
                 entry.last_root_context_window = context_window;
@@ -127,6 +121,8 @@ mod tests {
             preload_skills: Vec::new(),
             should_refine_title: false,
             cancel_rx,
+            pending_user_inputs: Vec::new(),
+            directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         }
     }

@@ -27,13 +27,11 @@ impl RunEngine {
     pub(crate) async fn stream_turn_with_retry(
         &self,
         turn: u32,
-        is_claude: bool,
         config: &GlobalConfig,
-        openai_messages: &[Value],
-        openai_tools: &[Value],
-        claude_system: &str,
-        claude_messages: &[Value],
-        claude_tools: &[Value],
+        gateway_window: Option<u32>,
+        instructions: &str,
+        input: &[Value],
+        tools: &[Value],
         max_retries: u32,
         prepared: &mut PreparedRun,
         reasoning_timer: &mut ReasoningTimer,
@@ -45,13 +43,11 @@ impl RunEngine {
         let result = self
             .stream_turn_loop(
                 turn,
-                is_claude,
                 config,
-                openai_messages,
-                openai_tools,
-                claude_system,
-                claude_messages,
-                claude_tools,
+                gateway_window,
+                instructions,
+                input,
+                tools,
                 max_retries,
                 prepared,
                 &timer_cell,
@@ -70,19 +66,18 @@ impl RunEngine {
     async fn stream_turn_loop(
         &self,
         turn: u32,
-        is_claude: bool,
         config: &GlobalConfig,
-        openai_messages: &[Value],
-        openai_tools: &[Value],
-        claude_system: &str,
-        claude_messages: &[Value],
-        claude_tools: &[Value],
+        gateway_window: Option<u32>,
+        instructions: &str,
+        input: &[Value],
+        tools: &[Value],
         max_retries: u32,
         prepared: &mut PreparedRun,
         reasoning_timer: &Mutex<ReasoningTimer>,
         trace: &RunTraceRecorder<'_>,
         sink: &dyn EventSink,
     ) -> Result<StreamAttemptOutput, (AppError, String, String)> {
+        let pending_inputs = std::mem::take(&mut prepared.pending_user_inputs);
         for attempt in 0..=max_retries {
             if *prepared.cancel_rx.borrow() {
                 return Ok(StreamAttemptOutput {
@@ -91,7 +86,8 @@ impl RunEngine {
                     tool_calls: Vec::new(),
                     reported_usage: GatewayReportedUsage::default(),
                     cancelled: true,
-                    warnings: Vec::new(),
+                    responses_output: Vec::new(),
+
                 });
             }
 
@@ -114,20 +110,29 @@ impl RunEngine {
             );
             emit_phase(sink, prepared, RunPhase::Streaming, Some(detail));
 
+            let prepared_snapshot = prepared.clone();
+            let on_notice = |code, warning: &'static str| {
+                let error = AppError::coded(code, ErrorClass::Transient, warning).with_module(module_path!());
+                trace.record(RunPhase::Streaming, turn, attempt, 0, "responses_transport_notice", Some(code), warning.to_owned());
+                emit_app_error(sink, &prepared_snapshot, &error, None, false);
+            };
+            let on_accepted = || {
+                if self.store.confirm_run_inputs(&prepared_snapshot.run_id, &prepared_snapshot.assistant_message_id, &pending_inputs)? {
+                    crate::run::queue_dispatcher::emit_queue_snapshot(self, &prepared_snapshot.conversation_id, sink);
+                }
+                Ok(())
+            };
             let req = ModelStreamRequest {
-                is_claude,
+                on_accepted: (!pending_inputs.is_empty()).then_some(&on_accepted),
+                directory_wait: std::mem::take(&mut prepared.directory_wait),
+                on_notice: Some(&on_notice),
                 config,
-                model_id: &prepared.model_id,
-                enable_thinking: prepared.enable_thinking,
+                instructions,
+                input: input.into(),
+                tools,
                 reasoning_effort: prepared.reasoning_effort,
-                openai_messages,
-                openai_tools,
-                claude_system,
-                claude_messages,
-                claude_tools,
             };
 
-            let prepared_snapshot = prepared.clone();
             let on_parsed = |reasoning: &str, content: &str| {
                 emit_delta_pair(reasoning, content, reasoning_timer, &prepared_snapshot, sink);
             };
@@ -144,21 +149,6 @@ impl RunEngine {
 
             match attempt_result {
                 Ok(output) => {
-                    for warning in &output.warnings {
-                        let warn_err =
-                            AppError::coded("NET-014", ErrorClass::Transient, warning.clone())
-                                .with_module(module_path!());
-                        trace.record(
-                            RunPhase::Streaming,
-                            turn,
-                            attempt,
-                            0,
-                            "reasoning_effort_downgraded",
-                            Some("NET-014"),
-                            warning.clone(),
-                        );
-                        emit_app_error(sink, prepared, &warn_err, None, false);
-                    }
                     if !output.cancelled {
                         let (prev_cap, next_cap) = self
                             .concurrency
@@ -191,27 +181,19 @@ impl RunEngine {
                             output.cancelled
                         ),
                     );
-                    let total_tokens = output
-                        .reported_usage
-                        .prompt_tokens
-                        .unwrap_or(0)
-                        .saturating_add(output.reported_usage.completion_tokens.unwrap_or(0));
-                    trace.record_completion_metric(
-                        "stream_turn_ok",
-                        u32::try_from(elapsed_ms).unwrap_or(u32::MAX),
-                        total_tokens,
-                    );
+                    if let Some(total) = output.reported_usage.total_tokens {
+                        trace.record_completion_metric(
+                            "stream_turn_ok",
+                            match u32::try_from(elapsed_ms) { Ok(ms) => ms, Err(_) => u32::MAX },
+                            total,
+                        );
+                    }
                     if !output.cancelled {
-                        let context_window = self
-                            .model_client
-                            .find_model(&prepared.model_id)
-                            .filter(|spec| !spec.is_estimated && spec.context_window > 0)
-                            .map(|spec| u64::from(spec.context_window));
                         let usage_payload = self.usage_tracker.record_turn_usage(
                             prepared,
                             turn,
                             output.reported_usage,
-                            context_window,
+                            gateway_window.filter(|window| *window > 0).map(u64::from),
                         );
                         sink.emit(RunEvent::UsageUpdate(usage_payload));
                     }
@@ -294,7 +276,8 @@ impl RunEngine {
                                         tool_calls: Vec::new(),
                                         reported_usage: GatewayReportedUsage::default(),
                                         cancelled: true,
-                                        warnings: Vec::new(),
+                                        responses_output: Vec::new(),
+
                                     });
                                 }
                             }
@@ -311,7 +294,7 @@ impl RunEngine {
                         0,
                         "attempt_failed",
                         &attempt_err.error,
-                        u32::try_from(elapsed_ms).unwrap_or(u32::MAX),
+                        match u32::try_from(elapsed_ms) { Ok(ms) => ms, Err(_) => u32::MAX },
                         0,
                     );
                     emit_app_error(

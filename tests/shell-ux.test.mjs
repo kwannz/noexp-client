@@ -32,7 +32,7 @@ function createMemoryStorage(initial = {}) {
   };
 }
 
-test("[A-12][U-14] product rename to noexp, legacy prism-* localStorage migration, and clean trilingual dictionaries", async () => {
+test("[A-12][U-14] product rename to noexp, legacy theme and locale storage migration, and clean trilingual dictionaries", async () => {
   const [indexHtml, { en }, { zhCN }, { zhTW }] = await Promise.all([
     readFile(path.join(rootDir, "index.html"), "utf8"),
     importTsModule("src/core/i18n/en.ts", "i18n-en-rename"),
@@ -63,19 +63,14 @@ test("[A-12][U-14] product rename to noexp, legacy prism-* localStorage migratio
   const storage = createMemoryStorage({
     "prism-theme": "light",
     "prism-locale": "zh-CN",
-    "prism-model-prefs-v1": JSON.stringify({
-      pinnedIds: ["gpt-5.4"],
-      customModels: [],
-    }),
   });
   globalThis.localStorage = storage;
   globalThis.window = { localStorage: storage };
 
   try {
-    const [themeMod, i18nMod, modelsMod] = await Promise.all([
+    const [themeMod, i18nMod] = await Promise.all([
       importTsModule("src/core/theme.ts", "theme"),
       importTsModule("src/core/i18n/index.ts", "i18n"),
-      importTsModule("src/core/models.ts", "models"),
     ]);
 
     assert.equal(themeMod.readStoredPreference(), "light");
@@ -84,9 +79,6 @@ test("[A-12][U-14] product rename to noexp, legacy prism-* localStorage migratio
     assert.equal(i18nMod.detectInitialLocale(), "zh-CN");
     assert.equal(storage.getItem("noexp-locale"), "zh-CN");
 
-    const prefs = modelsMod.loadModelPreferences();
-    assert.deepEqual(prefs.pinnedIds, ["gpt-5.4"]);
-    assert.ok(storage.getItem("noexp-model-prefs-v1"));
   } finally {
     globalThis.localStorage = origLocalStorage;
     globalThis.window = origWindow;
@@ -156,7 +148,7 @@ test("[U-11][U-09] 7.1 three-part error translator localizes structured errors &
   assert.equal(describedGrd.nextStep, tZh("error.grd.next"));
 });
 
-test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard & renders S-04 keychain status and unit explanation", async () => {
+test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer marks editable changes and displays the profile credential storage and Terra model", async () => {
   const settingsHarness = await bundleHarness(
     outDir,
     "settings-ux-harness",
@@ -168,12 +160,13 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard & renders S-04
   );
 
   const baseConfig = {
-    gatewayBaseUrl: "https://api.example.com/v1",
+    gatewayBaseUrl: "https://ai.noexp.net/v1",
+    gatewayTransport: "websocket",
     apiKey: "",
     hasApiKey: true,
     apiKeyHint: "sk-...9999",
     keychainDegraded: false,
-    defaultModel: "gpt-5.4",
+    defaultModel: "gpt-6.1-terra",
     globalUserRules: "",
     maxSelfHealRetries: 3,
     defaultPermissionMode: "collaborate",
@@ -188,7 +181,7 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard & renders S-04
   );
   assert.equal(
     settingsHarness.isSettingsDraftDirty(
-      { ...baseConfig, gatewayBaseUrl: "https://changed.example.com/v1" },
+      { ...baseConfig, gatewayTransport: "http" },
       baseConfig,
     ),
     true,
@@ -224,19 +217,7 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard & renders S-04
         open: true,
         onClose: () => {},
         config: { ...baseConfig, keychainDegraded: true },
-        models: [
-          {
-            id: "gpt-5.4",
-            name: "GPT 5.4",
-            provider: "openai",
-            contextWindow: 128000,
-            inputPricePer1k: 0.0025,
-            outputPricePer1k: 0.01,
-            billingMultiplier: 1.0,
-            isEstimated: true,
-            tags: [],
-          },
-        ],
+        models: [],
         theme: "system",
         onThemeChange: () => {},
         onSaveConfig: async () => true,
@@ -253,14 +234,8 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard & renders S-04
       }),
     ),
   );
-  assert.ok(
-    html.includes(tEn("settings.priceUnitNote")),
-    "SettingsDrawer must render price unit explanation",
-  );
-  assert.ok(
-    html.includes(tEn("settings.keychainDegraded")),
-    "SettingsDrawer must render S-04 keychain degraded status",
-  );
+  assert.ok(html.includes(">gpt-6.1-terra<"));
+  assert.ok(html.includes(tEn("settings.keychainDegraded")));
 });
 
 test("[D-07][U-09][U-10] useRunEvents responsive preview split threshold", async () => {
@@ -272,27 +247,23 @@ test("[D-07][U-09][U-10] useRunEvents responsive preview split threshold", async
   assert.equal(eventsMod.shouldAutoOpenPreviewSplit(1440), true);
 });
 
-test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pulse, adapts shortcuts & renders Diagnostics entry", async () => {
+test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pulse, adapts shortcuts & opens Diagnostics from System", async () => {
   const navHarness = await bundleHarness(
     outDir,
     "topnav-ux-harness",
     [
       `export { TopNav } from "@/app/TopNav";`,
+      `export { buildTopNavSystemMenuEntries } from "@/app/topNavLogic";`,
+      `export { useLayoutStore } from "@/core/layoutStore";`,
       `export { I18nProvider, createTranslator } from "@/core/i18n";`,
     ],
     { liveZustand: true },
   );
 
-  const estimatedModel = {
-    id: "est-model",
-    name: "Estimated Model",
-    provider: "openai",
-    contextWindow: 128000,
-    inputPricePer1k: 0.001,
-    outputPricePer1k: 0.002,
-    billingMultiplier: 1.5,
-    isEstimated: true,
-    tags: [],
+  const catalogModel = {
+    id: "gpt-6.1-terra", name: "gpt-6.1-terra", provider: "Gateway",
+    contextWindow: null, inputPricePer1k: null, outputPricePer1k: null,
+    billingMultiplier: 1.5, isEstimated: false, tags: [], supportedEfforts: [],
   };
   const budget = {
     systemProtocolTokens: 500,
@@ -314,13 +285,13 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
   const baseProps = {
     sidebarOpen: true,
     onToggleSidebar: () => {},
-    activeModel: estimatedModel,
+    activeModel: catalogModel,
     modelPaletteOpen: false,
     onToggleModelPalette: () => {},
     budget,
     budgetOpen: false,
     onToggleBudgetDrawer: () => {},
-    onToggleDiagnostics: () => {},
+    onToggleDiagnostics: () => navHarness.useLayoutStore.getState().openDiagnosticsTab("trace"),
     activeSshProfile: null,
     sshOpen: false,
     onToggleSshDrawer: () => {},
@@ -349,11 +320,9 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
     /animate-pulse/,
     "disconnected gateway button in TopNav must not pulse",
   );
-  assert.equal(
-    emptyHtml.includes("3.1%"),
-    false,
-    "TopNav must hide empty context pill when hasMessages is false",
-  );
+  const tEn = navHarness.createTranslator("en");
+  const budgetLabel = `aria-label="${tEn("nav.toggleBudgetAria")} 3%"`;
+  assert.equal(emptyHtml.includes(budgetLabel), false);
 
   const activeHtml = renderToStaticMarkup(
     React.createElement(
@@ -362,19 +331,27 @@ test("[U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pu
       React.createElement(navHarness.TopNav, { ...baseProps, hasMessages: true }),
     ),
   );
-  assert.ok(
-    activeHtml.includes("3%") || activeHtml.includes("3.1%"),
-    "TopNav must render context pill when hasMessages is true",
-  );
-  const tEn = navHarness.createTranslator("en");
-  assert.ok(
-    activeHtml.includes("Estimated Model") && activeHtml.includes("1.5"),
-    "TopNav must render active estimated model name & multiplier",
-  );
-  assert.ok(
-    activeHtml.includes(`aria-label="${tEn("nav.toggleDiagnosticsAria")}"`),
-    "TopNav must render Diagnostics entry when onToggleDiagnostics is provided",
-  );
+  assert.ok(activeHtml.includes(budgetLabel), "Populated conversations expose the context budget");
+  assert.match(activeHtml, />gpt-6\.1-terra<\/span>/);
+  assert.match(activeHtml, />1\.5x<\/span>/);
+  const systemTrigger = activeHtml.match(/<button\b[^>]*data-testid="topnav-system-trigger"[^>]*>/)?.[0];
+  assert.ok(systemTrigger, "TopNav exposes its System menu to keyboard and pointer users");
+  assert.match(systemTrigger, /aria-haspopup="menu"/);
+  assert.match(systemTrigger, /aria-expanded="false"/);
+  assert.ok(systemTrigger.includes(`aria-label="${tEn("nav.systemMenu")}"`));
+
+  const layout = navHarness.useLayoutStore;
+  layout.getState().setDiagnosticsTab("monitor");
+  const menuInput = {
+    ...baseProps, budgetCompactLabel: "3%", diagnosticsOpen: false,
+    monitorOpen: false, feedbackOpen: false, rulesOpen: false, rolesOpen: false,
+  };
+  const diagnostics = navHarness.buildTopNavSystemMenuEntries(menuInput).find((entry) => entry.id === "diagnostics");
+  assert.ok(diagnostics);
+  assert.equal(diagnostics.active, false);
+  diagnostics.onSelect();
+  assert.equal(layout.getState().activeDrawer, "diagnostics");
+  assert.equal(layout.getState().diagnosticsTab, "trace");
 });
 
 test("[U-12] Dialog and Drawer render ARIA role=dialog and aria-modal=true", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -17,10 +17,18 @@ import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
+  isWorkspaceBound,
   parseUnifiedDiffStats,
   useWorkspaceStore,
+  useWorkspaceSnapshot,
 } from "@/features/workspace/store";
 import { WorkspaceHooksSection } from "@/features/workspace/WorkspaceHooksSection";
+
+export interface WorkspaceDiffPanelProps {
+  conversationId: string | null;
+  active: boolean;
+  mode?: "drawer" | "split";
+}
 
 export interface DiffCheckpointDrawerProps {
   open: boolean;
@@ -30,18 +38,13 @@ export interface DiffCheckpointDrawerProps {
 
 type DrawerTab = "diff" | "checkpoints" | "hooks";
 
-export function DiffCheckpointDrawer({
-  open,
-  onClose,
+export function WorkspaceDiffPanel({
   conversationId,
-}: DiffCheckpointDrawerProps) {
+  active,
+  mode = "drawer",
+}: WorkspaceDiffPanelProps) {
   const { t: tr } = useI18n();
-  const status = useWorkspaceStore((s) => s.status);
-  const diffText = useWorkspaceStore((s) => s.diffText);
-  const hooks = useWorkspaceStore((s) => s.hooks);
-  const loadingDiff = useWorkspaceStore((s) => s.loadingDiff);
-  const mutating = useWorkspaceStore((s) => s.mutating);
-  const error = useWorkspaceStore((s) => s.error);
+  const { status, diffText, hooks, loadingDiff, loadingStatus, mutating, error } = useWorkspaceSnapshot(conversationId);
   const refreshDiff = useWorkspaceStore((s) => s.refreshDiff);
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
   const refreshHooks = useWorkspaceStore((s) => s.refreshHooks);
@@ -55,16 +58,20 @@ export function DiffCheckpointDrawer({
   );
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
+  const refresh = useCallback(async () => {
+    if (!conversationId) return;
+    const current = await refreshStatus(conversationId);
+    if (isWorkspaceBound(current)) {
+      await Promise.all([refreshDiff(conversationId), refreshHooks(conversationId)]);
+    }
+  }, [conversationId, refreshDiff, refreshStatus, refreshHooks]);
+
   useEffect(() => {
-    if (!open || !conversationId) return;
+    if (!active) return;
     setPendingRollbackId(null);
     setActionNotice(null);
-    void Promise.all([
-      refreshStatus(conversationId),
-      refreshDiff(conversationId),
-      refreshHooks(conversationId),
-    ]);
-  }, [open, conversationId, refreshDiff, refreshStatus, refreshHooks]);
+    void refresh();
+  }, [active, refresh]);
 
   const diffStats = parseUnifiedDiffStats(diffText);
   const checkpoints = status?.checkpoints ?? [];
@@ -90,15 +97,41 @@ export function DiffCheckpointDrawer({
     }
   };
 
+  if (loadingStatus || !isWorkspaceBound(status) || error) {
+    return (
+      <div className="flex min-h-40 flex-col items-center justify-center gap-3 p-6 text-center text-[12.5px] text-ink-muted">
+        {loadingStatus ? (
+          <div role="status" aria-label={tr("common.loading")}>
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+        ) : error ? (
+          <>
+            <div role="alert" className="flex items-center gap-2 text-accent-rose">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span className="break-words">{error}</span>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => void refresh()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              {tr("workspace.refresh")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <FileDiff className="h-5 w-5" />
+            <p>{tr("review.noWorkspaceBody")}</p>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={tr("workspace.drawerTitle")}
-      subtitle={tr("workspace.drawerSubtitle")}
-      widthClass="w-full sm:w-[560px]"
+    <div
+      className={cn(
+        "space-y-4",
+        mode === "split" && "h-full flex flex-col p-3.5 overflow-y-auto",
+      )}
     >
-      <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
           <SegmentedControl<DrawerTab>
             value={tab}
@@ -134,14 +167,7 @@ export function DiffCheckpointDrawer({
             variant="ghost"
             size="sm"
             disabled={!conversationId || loadingDiff || mutating}
-            onClick={() => {
-              if (!conversationId) return;
-              void Promise.all([
-                refreshStatus(conversationId),
-                refreshDiff(conversationId),
-                refreshHooks(conversationId),
-              ]);
-            }}
+            onClick={() => void refresh()}
           >
             <RefreshCw
               className={cn("h-3.5 w-3.5", loadingDiff && "animate-spin")}
@@ -149,13 +175,6 @@ export function DiffCheckpointDrawer({
             <span>{tr("workspace.refresh")}</span>
           </Button>
         </div>
-
-        {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="break-all">{error}</span>
-          </div>
-        )}
 
         {actionNotice && (
           <div className="flex items-center gap-2 rounded-lg border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-[12px] text-accent-emerald">
@@ -377,6 +396,28 @@ export function DiffCheckpointDrawer({
           </div>
         )}
       </div>
+  );
+}
+
+export function DiffCheckpointDrawer({
+  open,
+  onClose,
+  conversationId,
+}: DiffCheckpointDrawerProps) {
+  const { t: tr } = useI18n();
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tr("workspace.drawerTitle")}
+      subtitle={tr("workspace.drawerSubtitle")}
+      widthClass="w-full sm:w-[560px]"
+    >
+      <WorkspaceDiffPanel
+        conversationId={conversationId}
+        active={open}
+        mode="drawer"
+      />
     </Drawer>
   );
 }

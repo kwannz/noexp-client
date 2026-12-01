@@ -1,3 +1,4 @@
+import { parseAppError } from "@/core/errors";
 import type {
   BrowserProfileInfo,
   BrowserSpaceStatus,
@@ -9,25 +10,13 @@ export interface BrowserActionControlState {
   disabled: boolean;
 }
 
-export function extractErrorMessage(err: unknown): string {
-  if (err instanceof Error) {
-    return err.message;
-  }
-  if (typeof err === "string") {
-    return err;
-  }
-  if (err && typeof err === "object" && "message" in err) {
-    const msg = (err as { message?: unknown }).message;
-    if (typeof msg === "string") return msg;
-  }
-  return String(err);
-}
-
 /**
  * Returns true when an error indicates that `ego-browser` is not installed or its daemon is unreachable.
  */
 export function isEgoUnavailableError(err: unknown): boolean {
-  const text = extractErrorMessage(err).toLowerCase();
+  const parsed = parseAppError(err);
+  if (parsed.code === "BRW-050") return true;
+  const text = parsed.message.toLowerCase();
   return (
     text.includes("ego-browser binary not found") ||
     text.includes("configured ego-browser binary does not exist") ||

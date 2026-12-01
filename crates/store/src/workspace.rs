@@ -2,12 +2,12 @@
 //! Git checkpoints, and managed local terminal execution history.
 
 use chrono::Utc;
-use rusqlite::{params, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, Conversation, GitCheckpoint, PermissionMode, TerminalExecResult};
+use kernel::{AppError, AppResult, Conversation, GitCheckpoint, PermissionMode, TerminalExecResult, WorkspaceProvisionStep};
 
 pub(crate) fn permission_mode_str(mode: PermissionMode) -> &'static str {
     match mode {
@@ -33,6 +33,83 @@ pub(crate) fn parse_permission_mode(raw: &str) -> PermissionMode {
     }
 }
 
+fn record_workspace_visit(tx: &Transaction<'_>, path: &str) -> AppResult<()> {
+    tx.execute("INSERT OR REPLACE INTO recent_workspaces (path) VALUES (?1)", [path]).db()?;
+    Ok(())
+}
+
+fn workspace_owner(conn: &Connection, id: &str) -> AppResult<String> {
+    conn.query_row(
+        "SELECT COALESCE(workspace_owner_id, id) FROM conversations WHERE id = ?1",
+        [id], |row| row.get(0),
+    ).optional().db()?.ok_or_else(|| AppError::NotFound(format!("Conversation not found: {id}")))
+}
+
+fn finish_workspace_receipt(
+    conn: &mut Connection,
+    id: &str,
+    create: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
+) -> AppResult<Option<String>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).db()?;
+    let published: Option<(String, String, [u8; 16])> = tx.query_row(
+        "SELECT w.id, w.workspace_root, w.workspace_creation_token FROM conversations c
+         JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id)
+         WHERE c.id = ?1 AND w.workspace_creation_pending = 0 AND w.workspace_creation_token IS NOT NULL",
+        [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional().db()?;
+    let Some((owner, path, token)) = published else { return Ok(None); };
+    tx.execute(
+        "UPDATE conversations SET workspace_creation_token = NULL, updated_at = ?2 WHERE id = ?1",
+        params![owner, Utc::now().to_rfc3339()],
+    ).db()?;
+    create(&path, WorkspaceProvisionStep::RemoveReceipt(token))?;
+    record_workspace_visit(&tx, &path)?;
+    tx.commit().db()?;
+    Ok(Some(path))
+}
+
+fn discard_workspace_receipt(
+    conn: &mut Connection, path: &str, token: [u8; 16],
+    apply: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
+) -> AppResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).db()?;
+    if tx.execute("DELETE FROM abandoned_workspace_receipts WHERE token = ?1", [token]).db()? != 0 {
+        apply(path, WorkspaceProvisionStep::Discard(token))?;
+    }
+    tx.commit().db()
+}
+
+fn retain_abandoned_receipt(tx: &Transaction<'_>, owner: &str) -> AppResult<()> {
+    tx.execute(
+        "INSERT INTO abandoned_workspace_receipts(token, path)
+         SELECT workspace_creation_token, workspace_root FROM conversations
+         WHERE id = ?1 AND workspace_creation_token IS NOT NULL", [owner],
+    ).db()?;
+    Ok(())
+}
+
+/// Keep one binding owner when deleting a parent; related chat history and files survive.
+pub(crate) fn preserve_related_workspace(tx: &Transaction<'_>, id: &str) -> AppResult<()> {
+    let successor: Option<String> = tx.query_row(
+        "SELECT id FROM conversations WHERE workspace_owner_id = ?1 ORDER BY created_at, id LIMIT 1",
+        [id], |row| row.get(0),
+    ).optional().db()?;
+    if let Some(successor) = successor {
+        tx.execute(
+            "UPDATE conversations SET workspace_owner_id = NULL,
+             workspace_root = (SELECT workspace_root FROM conversations WHERE id = ?1),
+             workspace_creation_pending = (SELECT workspace_creation_pending FROM conversations WHERE id = ?1),
+             workspace_creation_token = (SELECT workspace_creation_token FROM conversations WHERE id = ?1)
+             WHERE id = ?2", params![id, successor],
+        ).db()?;
+        tx.execute("UPDATE conversations SET workspace_owner_id = ?2 WHERE workspace_owner_id = ?1",
+            params![id, successor]).db()?;
+    } else {
+        retain_abandoned_receipt(tx, id)?;
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub fn update_conversation_workspace(
         &self,
@@ -45,22 +122,154 @@ impl SqliteStore {
         let wt_path = worktree_path.map(str::trim).filter(|s| !s.is_empty());
         let wt_branch = worktree_branch.map(str::trim).filter(|s| !s.is_empty());
         let now = Utc::now().to_rfc3339();
-        let conn = self.lock_conn()?;
-        let affected = conn
-            .execute(
-                "UPDATE conversations
-                 SET workspace_root = ?1, worktree_path = ?2, worktree_branch = ?3, updated_at = ?4
-                 WHERE id = ?5",
-                params![root, wt_path, wt_branch, now, conversation_id],
-            )
-            .db()?;
-        drop(conn);
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+        let owner = workspace_owner(&tx, conversation_id)?;
+        let previous_root: Option<String> = tx.query_row(
+            "SELECT workspace_root FROM conversations WHERE id = ?1", [&owner], |row| row.get(0),
+        ).db()?;
+        if wt_path.is_some() && (root.is_none() || previous_root.as_deref() != root) {
+            return Err(AppError::coded(
+                "WKS-033", kernel::ErrorClass::UserFixable,
+                "The workspace binding changed while creating the worktree. The current folder was kept; retry from that folder.",
+            ));
+        }
+        if previous_root.as_deref() != root || wt_path.is_none() {
+            tx.execute(
+                "UPDATE conversations SET worktree_path = NULL, worktree_branch = NULL, updated_at = ?2
+                 WHERE id = ?1 OR workspace_owner_id = ?1", params![owner, now],
+            ).db()?;
+        }
+        retain_abandoned_receipt(&tx, &owner)?;
+        tx.execute(
+            "UPDATE conversations SET workspace_creation_pending = 0, workspace_creation_token = NULL, workspace_root = ?1, updated_at = ?2 WHERE id = ?3",
+            params![root, now, owner],
+        ).db()?;
+        let affected = tx.execute(
+            "UPDATE conversations SET worktree_path = ?1, worktree_branch = ?2, updated_at = ?3 WHERE id = ?4",
+            params![wt_path, wt_branch, now, conversation_id],
+        ).db()?;
         if affected == 0 {
             return Err(AppError::NotFound(format!(
                 "Conversation not found: {conversation_id}"
             )));
         }
+        if let Some(path) = root {
+            record_workspace_visit(&tx, path)?;
+        }
+        tx.commit().db()?;
+        drop(conn);
         self.get_conversation(conversation_id)
+    }
+
+    pub(crate) fn pending_workspace_destination(&self, id: &str) -> AppResult<Option<String>> {
+        self.lock_read_conn()?.query_row(
+            "SELECT w.workspace_root FROM conversations c JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id) WHERE c.id = ?1 AND (w.workspace_creation_pending = 1 OR w.workspace_creation_token IS NOT NULL)",
+            [id], |row| row.get(0),
+        ).optional().db()
+    }
+
+    /// Record the target and its nonce before touching the filesystem. Keep the nonce after
+    /// publication until the user can receive an empty directory without its temporary receipt.
+    pub(crate) fn provision_workspace_root(
+        &self,
+        id: &str,
+        proposed: &str,
+        create: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
+    ) -> AppResult<Option<String>> {
+        let mut conn = self.lock_conn()?;
+        let reservation = conn.transaction_with_behavior(TransactionBehavior::Immediate).db()?;
+        let owner = workspace_owner(&reservation, id)?;
+        let (root, pending, token): (Option<String>, bool, Option<[u8; 16]>) = reservation.query_row(
+            "SELECT workspace_root, workspace_creation_pending, workspace_creation_token FROM conversations WHERE id = ?1",
+            [&owner], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).db()?;
+        if root.is_some() && !pending && token.is_none() {
+            return Ok(None);
+        }
+        if token.is_none() {
+            // A pre-v024 pending destination keeps its path; an existing unmarked leaf is foreign.
+            reservation.execute(
+                "UPDATE conversations SET workspace_root = COALESCE(workspace_root, ?2),
+                 workspace_creation_pending = 1, workspace_creation_token = ?3 WHERE id = ?1",
+                params![owner, proposed, Uuid::new_v4().into_bytes()],
+            ).db()?;
+        }
+        reservation.commit().db()?;
+
+        let publish = conn.transaction_with_behavior(TransactionBehavior::Immediate).db()?;
+        // Between transactions a related chat may have inherited the reservation.
+        let owner = workspace_owner(&publish, id)?;
+        let pending: Option<(String, [u8; 16])> = publish.query_row(
+            "SELECT workspace_root, workspace_creation_token FROM conversations
+             WHERE id = ?1 AND workspace_creation_pending = 1", [&owner],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().db()?;
+        if let Some((path, token)) = pending {
+            create(&path, WorkspaceProvisionStep::Publish(token))?;
+            publish.execute(
+                "UPDATE conversations SET workspace_creation_pending = 0 WHERE id = ?1", [&owner],
+            ).db()?;
+        }
+        publish.commit().db()?;
+        finish_workspace_receipt(&mut conn, id, create)
+    }
+
+    /// A previously committed publication needs only its receipt removed. Never create a
+    /// directory at startup. Unavailable media remain pending and can be retried from the chat.
+    pub fn recover_published_workspaces(
+        &self,
+        create: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
+    ) -> AppResult<()> {
+        let mut conn = self.lock_conn()?;
+        let ids = {
+            let mut query = conn.prepare("SELECT id FROM conversations WHERE
+                workspace_creation_pending = 0 AND workspace_creation_token IS NOT NULL").db()?;
+            let rows = query.query_map([], |row| row.get::<_, String>(0)).db()?;
+            rows.collect::<Result<Vec<_>, _>>().db()?
+        };
+        for id in ids {
+            if let Err(error) = finish_workspace_receipt(&mut conn, &id, create) {
+                tracing::warn!(conversation_id = %id, code = %error.code(), %error,
+                    "The workspace receipt still needs cleanup; opening the workspace will retry");
+            }
+        }
+        drop(conn);
+        self.discard_abandoned_workspace_receipts(None, create)
+    }
+
+    /// Rows have no conversation foreign key: deletion and release of the filesystem receipt
+    /// are separate commits. Delete each row transactionally with its own idempotent cleanup.
+    pub(crate) fn discard_abandoned_workspace_receipts(
+        &self, report_path: Option<&str>, apply: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
+    ) -> AppResult<()> {
+        let mut conn = self.lock_conn()?;
+        let abandoned = {
+            let mut query = conn.prepare("SELECT path, token FROM abandoned_workspace_receipts").db()?;
+            let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, [u8; 16]>(1)?))).db()?;
+            rows.collect::<Result<Vec<_>, _>>().db()?
+        };
+        let mut pending_error = None;
+        for (path, token) in abandoned {
+            if let Err(error) = discard_workspace_receipt(&mut conn, &path, token, apply) {
+                tracing::warn!(code = %error.code(), %path, %error, "Abandoned workspace receipt cleanup is pending");
+                if report_path == Some(path.as_str()) {
+                    pending_error = Some(AppError::coded("WKS-035", kernel::ErrorClass::UserFixable,
+                        "The conversation change was saved. Cleanup of its previous workspace receipt will retry.")
+                        .with_cause(error.to_string()));
+                }
+            }
+        }
+        match pending_error { Some(error) => Err(error), None => Ok(()) }
+    }
+
+    pub fn recent_workspace_roots(&self, limit: u32) -> AppResult<Vec<String>> {
+        let conn = self.lock_conn()?;
+        let mut statement = conn.prepare(
+            "SELECT path FROM recent_workspaces ORDER BY visit_id DESC LIMIT ?1"
+        ).db()?;
+        let paths = statement.query_map([limit], |row| row.get(0)).db()?;
+        paths.collect::<rusqlite::Result<Vec<_>>>().db()
     }
 
     pub fn update_conversation_permission(

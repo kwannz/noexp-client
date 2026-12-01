@@ -9,12 +9,13 @@ use uuid::Uuid;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
-    AppError, AppResult, Attachment, MessageQueueSnapshot, QueuedMessage, QueuedMessageStatus,
+    AppError, AppResult, Attachment, MessageNode, MessageQueueSnapshot, MessageRole, QueuedMessage, QueuedMessageStatus,
 };
 
 fn status_to_db(status: QueuedMessageStatus) -> &'static str {
     match status {
         QueuedMessageStatus::Pending => "pending",
+        QueuedMessageStatus::AwaitingConfirmation => "awaiting_confirmation",
         QueuedMessageStatus::Dispatched => "dispatched",
         QueuedMessageStatus::Completed => "completed",
         QueuedMessageStatus::Cancelled => "cancelled",
@@ -24,6 +25,7 @@ fn status_to_db(status: QueuedMessageStatus) -> &'static str {
 fn status_from_db(raw: &str) -> AppResult<QueuedMessageStatus> {
     match raw {
         "pending" => Ok(QueuedMessageStatus::Pending),
+        "awaiting_confirmation" => Ok(QueuedMessageStatus::AwaitingConfirmation),
         "dispatched" => Ok(QueuedMessageStatus::Dispatched),
         "completed" => Ok(QueuedMessageStatus::Completed),
         "cancelled" => Ok(QueuedMessageStatus::Cancelled),
@@ -86,7 +88,7 @@ fn read_queue_snapshot_in_tx(
             "SELECT id, conversation_id, content, attachments_json, status,
                     dispatched_run_id, created_at, updated_at
              FROM queued_messages
-             WHERE conversation_id = ?1 AND status IN ('pending', 'dispatched')
+             WHERE conversation_id = ?1 AND status IN ('pending', 'awaiting_confirmation', 'dispatched')
              ORDER BY created_at ASC, rowid ASC",
         )
         .db()?;
@@ -300,12 +302,12 @@ impl SqliteStore {
         Ok(Some(conversation_id))
     }
 
-    /// Atomically dequeues the oldest `pending` message for `conversation_id` (only when the
-    /// conversation queue is not paused), transitioning it to `dispatched` with `dispatched_run_id`.
-    pub fn dequeue_next_queued_message(
+    /// Claims a specified pending draft, or the oldest one for automatic dispatch when the queue is open.
+    pub fn claim_queued_message(
         &self,
         conversation_id: &str,
         dispatched_run_id: &str,
+        message_id: Option<&str>,
     ) -> AppResult<Option<QueuedMessage>> {
         let clean_conv = conversation_id.trim();
         let clean_run = dispatched_run_id.trim();
@@ -316,32 +318,19 @@ impl SqliteStore {
         }
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
-        let paused: i64 = match tx
-            .query_row(
-                "SELECT paused FROM conversation_queue_state WHERE conversation_id = ?1",
-                params![clean_conv],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?
-        {
-            Some(flag) => flag,
-            None => 0,
-        };
-        if paused != 0 {
-            tx.commit().db()?;
-            return Ok(None);
-        }
-
         let next_raw = tx
             .query_row(
                 "SELECT id, conversation_id, content, attachments_json, status,
                         dispatched_run_id, created_at, updated_at
                  FROM queued_messages
                  WHERE conversation_id = ?1 AND status = 'pending'
+                   AND ((?2 IS NOT NULL AND id = ?2) OR
+                        (?2 IS NULL AND NOT EXISTS (
+                           SELECT 1 FROM conversation_queue_state WHERE conversation_id = ?1 AND paused != 0
+                        )))
                  ORDER BY created_at ASC, rowid ASC
                  LIMIT 1",
-                params![clean_conv],
+                params![clean_conv, message_id],
                 parse_queued_row,
             )
             .optional()
@@ -351,13 +340,18 @@ impl SqliteStore {
             return Ok(None);
         };
         let mut item = hydrate_queued_row(raw)?;
+        let status = if message_id.is_some() {
+            QueuedMessageStatus::AwaitingConfirmation
+        } else {
+            QueuedMessageStatus::Dispatched
+        };
         let now = Utc::now().to_rfc3339();
         let updated_rows = tx
             .execute(
                 "UPDATE queued_messages
-                 SET status = 'dispatched', dispatched_run_id = ?1, updated_at = ?2
+                 SET status = ?4, dispatched_run_id = ?1, updated_at = ?2
                  WHERE id = ?3 AND status = 'pending'",
-                params![clean_run, now, item.id],
+                params![clean_run, now, item.id, status_to_db(status)],
             )
             .db()?;
         if updated_rows == 0 {
@@ -365,10 +359,68 @@ impl SqliteStore {
             return Ok(None);
         }
         tx.commit().db()?;
-        item.status = QueuedMessageStatus::Dispatched;
+        item.status = status;
         item.dispatched_run_id = Some(clean_run.to_string());
         item.updated_at = now;
         Ok(Some(item))
+    }
+
+    /// Records all user inputs acknowledged by this model turn, in the order they were sent.
+    /// Keeps the running assistant's ID and the parent's selected sibling stable.
+    pub fn confirm_run_inputs(&self, run_id: &str, assistant_id: &str, queued_ids: &[String]) -> AppResult<bool> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).db()?;
+        let (conversation_id, old_parent): (String, String) = tx.query_row(
+            "SELECT conversation_id, parent_id FROM message_nodes WHERE id = ?1 AND role = 'assistant'",
+            [assistant_id], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).db()?;
+        let (children_json, active): (String, Option<String>) = tx.query_row(
+            "SELECT children_ids_json, active_child_id FROM message_nodes WHERE id = ?1",
+            [&old_parent], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).db()?;
+        let mut children: Vec<String> = serde_json::from_str(&children_json)?;
+        let slot = children.iter_mut().find(|id| id.as_str() == assistant_id)
+            .ok_or_else(|| AppError::Storage("Running assistant is missing from its parent's branches".into()))?;
+        let mut parent = old_parent.clone();
+        let mut first = None;
+        let now = Utc::now().to_rfc3339();
+        for id in queued_ids {
+            let raw = tx.query_row(
+                "SELECT id, conversation_id, content, attachments_json, status, dispatched_run_id, created_at, updated_at
+                 FROM queued_messages WHERE id = ?1 AND conversation_id = ?2 AND dispatched_run_id = ?3",
+                params![id, conversation_id, run_id], parse_queued_row,
+            ).db()?;
+            let item = hydrate_queued_row(raw)?;
+            match item.status {
+                QueuedMessageStatus::Completed => continue,
+                QueuedMessageStatus::AwaitingConfirmation => {}
+                QueuedMessageStatus::Pending | QueuedMessageStatus::Dispatched | QueuedMessageStatus::Cancelled =>
+                    return Err(AppError::Storage("Run input is missing its delivery reservation".into())),
+            }
+            let node = MessageNode {
+                id: item.id, conversation_id: conversation_id.clone(), parent_id: Some(parent),
+                children_ids: Vec::new(), active_child_id: None, role: MessageRole::User, model: None,
+                content: item.content, reasoning: None, reasoning_duration_ms: None, muted_from_context: false,
+                token_count: 0, attachments: item.attachments, token_usage: None, created_at: now.clone(),
+            };
+            crate::messages::insert_message_node(&tx, &node)?;
+            tx.execute("UPDATE queued_messages SET status = 'completed', updated_at = ?1 WHERE id = ?2",
+                params![now, node.id]).db()?;
+            if first.is_none() {
+                first = Some(node.id.clone());
+            }
+            parent = node.id;
+        }
+        let Some(first) = first else { return Ok(false); };
+        *slot = first.clone();
+        let selected = if active.as_deref() == Some(assistant_id) { Some(first) } else { active };
+        tx.execute("UPDATE message_nodes SET children_ids_json = ?1, active_child_id = ?2 WHERE id = ?3",
+            params![serde_json::to_string(&children)?, selected, old_parent]).db()?;
+        tx.execute("UPDATE message_nodes SET children_ids_json = ?1, active_child_id = ?2 WHERE id = ?3",
+            params![serde_json::to_string(&[assistant_id])?, assistant_id, parent]).db()?;
+        tx.execute("UPDATE message_nodes SET parent_id = ?1 WHERE id = ?2", params![parent, assistant_id]).db()?;
+        tx.commit().db()?;
+        Ok(true)
     }
 
     pub fn set_message_queue_paused(
@@ -458,8 +510,8 @@ impl SqliteStore {
                         q.dispatched_run_id, q.created_at, q.updated_at
                  FROM queued_messages q
                  LEFT JOIN runs r ON r.run_id = q.dispatched_run_id
-                 WHERE q.status = 'dispatched'
-                   AND (q.dispatched_run_id IS NULL OR q.dispatched_run_id = '' OR r.run_id IS NULL)
+                 WHERE (q.status IN ('dispatched', 'awaiting_confirmation') AND r.run_id IS NULL)
+                    OR (q.status = 'awaiting_confirmation' AND r.phase IN ('completed', 'failed', 'cancelled', 'interrupted'))
                  ORDER BY q.created_at ASC, q.rowid ASC",
             )
             .db()?;
@@ -491,7 +543,7 @@ impl SqliteStore {
                     updated_at = excluded.updated_at",
                 params![
                     conv_id,
-                    "Recovered orphaned dispatched message on startup",
+                    "input_delivery_unconfirmed",
                     now,
                 ],
             )

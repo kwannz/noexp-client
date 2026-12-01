@@ -2,13 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use tokio::sync::watch;
 use kernel::{
-    estimate_tokens, is_loopback_gateway_url, should_use_native_claude_api, AppError, AppResult,
+    estimate_message_tokens, estimate_tokens, AppError, AppResult,
     Attachment, CompactionLevel, CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit,
     MessageNode, MessageRole, ModelClient, ModelStreamRequest, PermissionMode,
-    PromptEnhanceResult, ReasoningEffort, Skill, TokenBudget, WorkflowStage, WorkflowState,
+    PromptEnhanceResult, Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
@@ -22,7 +21,7 @@ use crate::prompt::templates::{
     wrap_untrusted_block,
 };
 use crate::prompt::text_gen::{
-    build_enhance_prompt, decode_enhanced_prompt_output, resolve_auxiliary_model, AuxTaskKind,
+    build_enhance_prompt, decode_enhanced_prompt_output,
 };
 
 const DEFAULT_RAG_MMR_LAMBDA: f32 = 0.7;
@@ -242,7 +241,7 @@ fn format_size_bytes(size_bytes: u64) -> String {
     }
 }
 
-fn format_attachment_index(attachments: &[Attachment]) -> String {
+pub(crate) fn format_attachment_index(attachments: &[Attachment]) -> String {
     let lines: Vec<String> = attachments
         .iter()
         .map(|att| {
@@ -256,6 +255,54 @@ fn format_attachment_index(attachments: &[Attachment]) -> String {
         })
         .collect();
     format!("[Attachments]\n{}", lines.join("\n"))
+}
+
+/// One inert, indivisible message carries the inherited transcript and its scoped image parts.
+pub(crate) struct SideReference {
+    message: CompiledMessage,
+    tokens: u32,
+}
+
+impl SideReference {
+    pub(crate) fn local_window(&self, total_window: u32, system_prompt: &str, calibration: f64) -> AppResult<u32> {
+        let reserved = crate::context::budget::calibrated_tokens(self.tokens, calibration);
+        let fixed = estimate_tokens(system_prompt);
+        let local = total_window.saturating_sub(reserved);
+        if self.tokens.saturating_add(fixed) >= total_window || local <= fixed {
+            return Err(AppError::coded("CTX-012", ErrorClass::UserFixable, format!(
+                "Side chat reference ({} estimated tokens) and required instructions cannot fit the model context window ({total_window}). Open the side chat from an earlier message.",
+                self.tokens,
+            )));
+        }
+        Ok(local)
+    }
+}
+
+pub(crate) fn compile_side_reference(nodes: &[MessageNode]) -> Option<SideReference> {
+    let mut entries = Vec::new();
+    let mut attachments = Vec::new();
+    let mut framing_tokens = 0_u32;
+    for node in nodes.iter().filter(|node| !node.muted_from_context && node.role != MessageRole::System) {
+        if node.content.trim().is_empty() && node.attachments.is_empty() {
+            continue;
+        }
+        let mut entry = format!("[{}]\n{}", node.role.as_str(), node.content);
+        if !node.attachments.is_empty() {
+            entry.push('\n');
+            entry.push_str(&format_attachment_index(&node.attachments));
+            attachments.extend_from_slice(&node.attachments);
+        }
+        framing_tokens = framing_tokens.saturating_add(
+            estimate_message_tokens(node).saturating_sub(estimate_tokens(&node.content)),
+        );
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let content = wrap_untrusted_block("untrusted_history", r#"kind="side_reference""#, &entries.join("\n\n"));
+    let tokens = estimate_tokens(&content).saturating_add(framing_tokens);
+    Some(SideReference { message: CompiledMessage { role: "user".into(), content, attachments }, tokens })
 }
 
 fn format_rag_section(selected: &[MemorySearchHit]) -> String {
@@ -455,6 +502,7 @@ pub fn compile_prompt_with_skills(
     compile_prompt_with_base_system(
         &base,
         input.rolling_summary,
+        None,
         input.active_path,
         input.segments,
         input.rag_docs,
@@ -478,6 +526,7 @@ pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledP
 pub(crate) fn compile_prompt_with_base_system(
     base: &BaseSystemPrompt,
     rolling_summary: Option<&str>,
+    side_reference: Option<SideReference>,
     active_path: &[MessageNode],
     segments: &[CompactionSegment],
     rag_docs: &[MemorySearchHit],
@@ -567,6 +616,9 @@ pub(crate) fn compile_prompt_with_base_system(
         stored_outputs_count,
     );
     budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+    if let Some(reference) = &side_reference {
+        budget.history_tokens = budget.history_tokens.saturating_add(reference.tokens);
+    }
     budget.skill_tokens = budget
         .skill_tokens
         .saturating_add(workspace_skills_tokens);
@@ -635,6 +687,9 @@ pub(crate) fn compile_prompt_with_base_system(
         });
     }
 
+    if let Some(reference) = side_reference {
+        messages.push(reference.message);
+    }
     for (idx, node) in active_path.iter().enumerate() {
         if let Some(segs) = summary_at_start.get(&idx) {
             for seg in segs {
@@ -677,8 +732,8 @@ pub(crate) fn compile_prompt_with_base_system(
                 content = format!("{content}\n\n{index}");
             }
         }
-        let role = if node.role == MessageRole::System {
-            // Historical system nodes in conversation path cannot inject into system privilege level.
+        let role = if matches!(node.role, MessageRole::System | MessageRole::Tool) {
+            // Stored receipts have no matching live call ID. Preserve them as untrusted history.
             "user".to_string()
         } else {
             node.role.as_str().to_string()
@@ -696,11 +751,7 @@ pub(crate) fn compile_prompt_with_base_system(
         Err(_) => u32::MAX,
     };
     let raw_total = base_total_with_segments.saturating_add(rag_tokens_u32);
-    let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
-        ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
-    } else {
-        raw_total
-    };
+    let calibrated_total = crate::context::budget::calibrated_tokens(raw_total, calibration_factor);
     budget.total_context_tokens = calibrated_total;
     budget.utilization_pct = if context_window > 0 {
         let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
@@ -717,29 +768,23 @@ pub(crate) fn compile_prompt_with_base_system(
 }
 
 /// Calls the configured model gateway via the single `ModelClient::stream_turn` entry to
-/// rewrite `raw_prompt` using `resolve_auxiliary_model` (M8 / M20 §3 / T-08).
+/// rewrite `raw_prompt` on Terra (M8 / M20 §3 / T-08).
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
     raw_prompt: &str,
     preset: Option<&Skill>,
-    conversation_active_model: Option<&str>,
+    _conversation_active_model: Option<&str>,
 ) -> AppResult<PromptEnhanceResult> {
-    let model_id = resolve_auxiliary_model(
-        config,
-        AuxTaskKind::PromptEnhance,
-        conversation_active_model,
-    );
     let trimmed = raw_prompt.trim();
     if trimmed.is_empty() {
         return Ok(PromptEnhanceResult {
             enhanced_prompt: String::new(),
-            model: model_id,
+            model: kernel::DEFAULT_MODEL_ID.into(),
         });
     }
 
-    if config.gateway_base_url.trim().is_empty()
-        || (config.api_key.trim().is_empty() && !is_loopback_gateway_url(&config.gateway_base_url))
+    if config.api_key.trim().is_empty()
     {
         return Err(AppError::coded(
             "NET-030",
@@ -749,28 +794,8 @@ pub async fn enhance_prompt_via_gateway(
     }
 
     let (system_prompt, user_prompt) = build_enhance_prompt(trimmed, preset);
-    let openai_messages = vec![
-        json!({ "role": "system", "content": system_prompt }),
-        json!({ "role": "user", "content": user_prompt }),
-    ];
-    let claude_messages = vec![json!({ "role": "user", "content": user_prompt })];
-    let model_spec = model_client.find_model(&model_id);
-    let is_claude =
-        should_use_native_claude_api(&config.gateway_base_url, model_spec.as_ref(), &model_id);
     let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-
-    let req = ModelStreamRequest {
-        is_claude,
-        config,
-        model_id: &model_id,
-        enable_thinking: false,
-        reasoning_effort: ReasoningEffort::Default,
-        openai_messages: &openai_messages,
-        openai_tools: &[],
-        claude_system: &system_prompt,
-        claude_messages: &claude_messages,
-        claude_tools: &[],
-    };
+    let req = ModelStreamRequest::auxiliary(config, &system_prompt, &user_prompt);
 
     let attempt = match tokio::time::timeout(
         ENHANCE_PROMPT_TIMEOUT,
@@ -791,31 +816,22 @@ pub async fn enhance_prompt_via_gateway(
         }
     };
 
-    let output = attempt.map_err(|attempt_err| {
-        let msg = attempt_err.error.to_string();
-        let lower = msg.to_ascii_lowercase();
-        if lower.contains("http 4") || lower.contains("http 5") {
-            let class = if lower.contains("http 401")
-                || lower.contains("http 403")
-                || lower.contains("http 404")
-            {
-                ErrorClass::UserFixable
-            } else {
-                ErrorClass::Transient
-            };
-            AppError::coded("NET-032", class, format!("Prompt enhancement failed: {msg}"))
-        } else {
-            AppError::coded(
-                "NET-031",
-                ErrorClass::Transient,
-                format!("Prompt enhancement request failed: {msg}"),
-            )
-        }
+    let output = attempt.map_err(|attempt_err| match attempt_err.upstream_response_class {
+        Some(class) => AppError::coded(
+            "NET-032",
+            class,
+            format!("Prompt enhancement failed: {}", attempt_err.error),
+        ),
+        None => AppError::coded(
+            "NET-031",
+            ErrorClass::Transient,
+            format!("Prompt enhancement request failed: {}", attempt_err.error),
+        ),
     })?;
 
     let enhanced_prompt = decode_enhanced_prompt_output(&output.content)?;
     Ok(PromptEnhanceResult {
         enhanced_prompt,
-        model: model_id,
+        model: kernel::DEFAULT_MODEL_ID.into(),
     })
 }

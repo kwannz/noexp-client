@@ -14,8 +14,7 @@ export interface TasksHubDrawerProps {
   open: boolean;
   onClose: () => void;
   activeConvId: string | null;
-  onInspectRun: (runId: string) => void;
-  onSelectConversation?: (conversationId: string) => void;
+  onInspectRun: (runId: string | null, conversationId?: string | null) => void;
   onWorkflowChanged?: () => void;
 }
 
@@ -29,7 +28,6 @@ export function TasksHubDrawer({
   onClose,
   activeConvId,
   onInspectRun,
-  onSelectConversation,
   onWorkflowChanged,
 }: TasksHubDrawerProps) {
   const { t } = useI18n();
@@ -90,10 +88,7 @@ export function TasksHubDrawer({
             open={open}
             onClose={onClose}
             conversationId={activeConvId}
-            onOpenTrace={(runId) => {
-              if (runId) onInspectRun(runId);
-            }}
-            onSelectConversation={onSelectConversation}
+            onOpenTrace={onInspectRun}
             onWorkflowChanged={() => onWorkflowChanged?.()}
           />
         )}

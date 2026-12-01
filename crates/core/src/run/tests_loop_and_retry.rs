@@ -1,564 +1,241 @@
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
-use tempfile::tempdir;
-use tokio::sync::watch;
-
-use drivers::{MockBrowserDriver, MockSshExecutor};
-use kernel::{
-    AppError, AppResult, EventSink, GatewayReportedUsage, GlobalConfig, RunEvent, RunPhase,
-    ModelClient, ModelSpec, ModelStreamRequest, SendMessageRequest, Store,
-    StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
-};
+use kernel::{AppError, Conversation, EventSink, RunEvent, RunPhase, Store};
+use serde_json::{json, Value};
 use store::SqliteStore;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
 
-use crate::guard::AskGate;
 use crate::run::RunEngine;
-use crate::tools::SshManager;
+use crate::tests::{message_request, responses, setup_runner_with_gateway, tool_output};
 
-struct RecordingSink {
-    events: Mutex<Vec<RunEvent>>,
+struct LocalRun {
+    dir: tempfile::TempDir,
+    store: Arc<SqliteStore>,
+    runner: RunEngine,
+    chat: Conversation,
+    listener: TcpListener,
 }
 
-impl RecordingSink {
-    fn new() -> Self {
-        Self {
-            events: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn events(&self) -> Vec<RunEvent> {
-        self.events.lock().expect("events lock").clone()
-    }
-}
-
-impl EventSink for RecordingSink {
-    fn emit(&self, event: RunEvent) {
-        self.events.lock().expect("events lock").push(event);
-    }
-}
-
-enum ScriptStep {
-    Return(Result<StreamAttemptOutput, StreamAttemptError>),
-    StreamThenFail {
-        delta: String,
-        error: StreamAttemptError,
-    },
-    Panic(String),
-    AssertToolLessAndReturn(StreamAttemptOutput),
-}
-
-struct ScriptedModelClient {
-    steps: Mutex<VecDeque<ScriptStep>>,
-    call_count: AtomicUsize,
-    saw_tool_less_wrap_up: AtomicBool,
-}
-
-impl ScriptedModelClient {
-    fn new(steps: Vec<ScriptStep>) -> Self {
-        Self {
-            steps: Mutex::new(steps.into()),
-            call_count: AtomicUsize::new(0),
-            saw_tool_less_wrap_up: AtomicBool::new(false),
-        }
+impl LocalRun {
+    async fn open(retries: u32) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback gateway");
+        let (dir, store, runner) = setup_runner_with_gateway(listener.local_addr().expect("address"), retries, 0.0);
+        let host = drivers::LocalWorkspaceHost::with_data_dir(dir.path().join("workspace-driver"));
+        let runner = runner.with_workspace_host(Arc::new(host)).with_data_dir(dir.path().to_owned())
+            .with_retry_base_backoff(Duration::from_millis(5));
+        let ws = dir.path().join("workspace");
+        std::fs::create_dir(&ws).expect("isolated workspace");
+        std::fs::write(ws.join("marker.txt"), "REAL-WORKSPACE-MARKER").expect("real document");
+        let new_chat = store.create_conversation(Some("Run lifecycle test".into()), None, None).expect("chat");
+        let chat = store.update_conversation_workspace(&new_chat.id, ws.canonicalize().expect("bound root").to_str(),
+            None, None).expect("bind real directory");
+        Self {dir, store, runner, chat, listener}
     }
 }
 
-#[async_trait]
-impl ModelClient for ScriptedModelClient {
-    async fn stream_turn(
-        &self,
-        req: ModelStreamRequest<'_>,
-        _cancel_rx: &mut watch::Receiver<bool>,
-        on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync),
-    ) -> Result<StreamAttemptOutput, StreamAttemptError> {
-        self.call_count.fetch_add(1, Ordering::SeqCst);
-        let step = self
-            .steps
-            .lock()
-            .expect("steps lock")
-            .pop_front()
-            .expect("unexpected extra model call");
-        match step {
-            ScriptStep::Return(Ok(out)) => {
-                if !out.reasoning.is_empty() || !out.content.is_empty() {
-                    on_parsed(&out.reasoning, &out.content);
-                }
-                Ok(out)
-            }
-            ScriptStep::Return(Err(err)) => Err(err),
-            ScriptStep::StreamThenFail { delta, error } => {
-                on_parsed("", &delta);
-                Err(error)
-            }
-            ScriptStep::Panic(msg) => panic!("{msg}"),
-            ScriptStep::AssertToolLessAndReturn(out) => {
-                assert!(
-                    req.openai_tools.is_empty() && req.claude_tools.is_empty(),
-                    "R-02 wrap-up call MUST have no tools enabled"
-                );
-                self.saw_tool_less_wrap_up.store(true, Ordering::SeqCst);
-                if !out.content.is_empty() {
-                    on_parsed("", &out.content);
-                }
-                Ok(out)
-            }
-        }
+fn with_tool(id: &str, name: &str, args: Value, text: &str) -> String {
+    let mut output = Vec::new();
+    if !text.is_empty() {
+        output.extend(responses::message(text).as_array().expect("message item").iter().cloned());
     }
-
-    async fn sync_gateway_models(&self, _config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
-        Ok(vec![self.synthesize_model_spec("gpt-4.1")])
-    }
-
-    fn find_model(&self, model_id: &str) -> Option<ModelSpec> {
-        net::find_model(model_id)
-    }
-
-    fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec {
-        net::synthesize_model_spec(model_id, None, None, None)
-    }
-}
-
-fn setup_runner(
-    client: Arc<dyn ModelClient>,
-) -> (
-    tempfile::TempDir,
-    Arc<SqliteStore>,
-    Arc<AskGate>,
-    RunEngine,
-    String,
-) {
-    let dir = tempdir().expect("tempdir");
-    let store = Arc::new(SqliteStore::open(dir.path().join("stage4.db")).expect("open db"));
-    let cfg = GlobalConfig {
-        gateway_base_url: "http://127.0.0.1:1/v1".to_string(),
-        api_key: "sk-stage4-test".to_string(),
-        default_model: "gpt-4.1".to_string(),
-        ..Default::default()
-    };
-    store.save_config(&cfg).expect("save config");
-    let conv = store
-        .create_conversation(Some("Stage4 Test".to_string()), Some("gpt-4.1".to_string()), None)
-        .expect("create conv");
-
-    let approvals = Arc::new(AskGate::default());
-    let browser = Arc::new(MockBrowserDriver::default());
-    let ssh_store: Arc<dyn Store> = store.clone();
-    let ssh = Arc::new(SshManager::new(
-        ssh_store.clone(),
-        Arc::new(MockSshExecutor::default()),
-    ));
-    let runner = RunEngine::new(client, ssh_store, browser, approvals.clone(), ssh)
-        .with_retry_base_backoff(Duration::from_millis(10));
-    (dir, store, approvals, runner, conv.id)
+    output.push(json!({"type":"function_call","id":format!("fc_{id}"),"call_id":id,"name":name,
+        "arguments":args.to_string(),"status":"completed"}));
+    responses::completed("resp_tool", Value::Array(output))
 }
 
 #[tokio::test]
-async fn h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace() {
-    let client = Arc::new(ScriptedModelClient::new(vec![ScriptStep::Panic(
-        "simulated parser panic".to_string(),
-    )]));
-    let (_dir, store, _approvals, runner, conv_id) = setup_runner(client);
-    let sink = Arc::new(RecordingSink::new());
-
-    let (started, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id,
-            parent_id: None,
-            content: "Trigger panic".to_string(),
-            attachments: vec![],
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let err = runner
-        .execute_run(prepared, sink.clone())
-        .await
-        .expect_err("panic must convert to AppError::Bug");
-
-    assert!(
-        matches!(err, AppError::Bug { ref code, .. } if code == "RUN-900"),
-        "expected RUN-900 Bug error, got {err:?}"
-    );
-
-    let events = sink.events();
-    let terminal_phases: Vec<RunPhase> = events
-        .iter()
-        .filter_map(|e| match e {
-            RunEvent::Phase(p)
-                if matches!(
-                    p.phase,
-                    RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed
-                ) =>
-            {
-                Some(p.phase)
+async fn terminal_panic_recovery_keeps_the_last_completed_turn_and_records_one_failure() {
+    for completed_turn in [false, true] {
+        let LocalRun {dir: _dir, store, runner, chat, listener} = LocalRun::open(0).await;
+        let peer = tokio::spawn(async move {
+            if completed_turn {
+                let first = with_tool("call_read", "workspace_read_file", json!({"path":"marker.txt"}),
+                    "Turn 1 verified output.");
+                responses::serve(&listener, "200 OK", "text/event-stream", &first).await;
             }
+            let wire = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"fault-point\"}\n\n";
+            let request = responses::serve(&listener, "200 OK", "text/event-stream", wire).await;
+            if completed_turn {
+                assert!(tool_output(&request, "call_read").contains("REAL-WORKSPACE-MARKER"));
+            }
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let sink: Arc<dyn EventSink> = Arc::new(move |event| {
+            if matches!(&event, RunEvent::Delta(d) if d.delta == "fault-point") {
+                panic!("subscriber failed on an actual gateway delta");
+            }
+            captured.lock().expect("events").push(event);
+        });
+        let (started, work) = runner.prepare_send_message(&message_request(&chat.id, "Read data.")).expect("prepare");
+        let err = runner.execute_run(work, sink).await.expect_err("catch subscriber panic");
+        assert!(matches!(err, AppError::Bug { ref code, .. } if code == "RUN-900"));
+        peer.await.expect("real upstream");
+        let events = events.lock().expect("recorded events");
+        let phases: Vec<_> = events.iter().filter_map(|event| match event {
+            RunEvent::Phase(p) if matches!(p.phase, RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed) => Some(p.phase),
             _ => None,
-        })
-        .collect();
-    assert_eq!(terminal_phases, vec![RunPhase::Failed]);
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, RunEvent::Error(err) if err.terminal)));
-
-    let traces = store
-        .list_run_trace(Some(&started.run_id), None, 200)
-        .expect("list run trace");
-    assert!(
-        traces
-            .iter()
-            .any(|t| t.event == "run_panic_recovered" && t.error_code.as_deref() == Some("RUN-900")),
-        "expected run_panic_recovered trace entry, got {traces:?}"
-    );
-}
-
-#[tokio::test]
-async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
-    // Part A: Turn 1 emits partial text + browser payment action -> approval rejected -> text preserved!
-    let client = Arc::new(ScriptedModelClient::new(vec![ScriptStep::Return(Ok(
-        StreamAttemptOutput {
-            content: "Verified cart summary before checkout.".to_string(),
-            reasoning: "Need user confirmation for payment.".to_string(),
-            tool_calls: vec![ToolCallRequest {
-                id: "call_pay".to_string(),
-                name: "ego_browser_run".to_string(),
-                arguments: r##"{"actions":[{"type":"click","selector":"#pay-now-btn"}]}"##
-                    .to_string(),
-            }],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        },
-    ))]));
-    let (_dir, store, approvals, runner, conv_id) = setup_runner(client);
-    let sink = Arc::new(RecordingSink::new());
-
-    let (started, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id.clone(),
-            parent_id: None,
-            content: "Checkout".to_string(),
-            attachments: vec![],
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let approvals_clone = approvals.clone();
-    let reject_task = tokio::spawn(async move {
-        for _ in 0..40 {
-            let pending = approvals_clone.list_pending();
-            if let Some(req) = pending.first() {
-                approvals_clone
-                    .resolve_approval(&req.request_id, false, None)
-                    .expect("reject approval");
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        }).collect();
+        assert_eq!(phases, [RunPhase::Failed]);
+        assert!(events.iter().any(|event| matches!(event, RunEvent::Error(error) if error.terminal)));
+        let traces = store.list_run_trace(Some(&started.run_id), None, 200).expect("panic traces");
+        assert!(traces.iter().any(|t| t.event == "run_panic_recovered" && t.error_code.as_deref() == Some("RUN-900")));
+        if completed_turn {
+            let saved = store.get_message_node(&started.assistant_message_id).expect("persisted prior turn");
+            assert_eq!(saved.content, "Turn 1 verified output.");
         }
-        panic!("never saw pending approval request");
-    });
+    }
+}
 
-    let err = runner
-        .execute_run(prepared, sink)
-        .await
-        .expect_err("rejection must fail");
-    reject_task.await.expect("reject join");
+#[tokio::test]
+async fn declined_tool_persists_delivered_text_and_reasoning_without_creating_the_file() {
+    let LocalRun {dir, store, runner, chat, listener} = LocalRun::open(0).await;
+    let peer = tokio::spawn(async move {
+        let call = with_tool("call_write", "workspace_write_file", json!({"path":"declined.txt","content":"declined write"}),
+            "Verified the draft before writing.");
+        let reasoning = json!({"type":"response.reasoning_summary_text.delta",
+            "output_index":1,"summary_index":0,"delta":"Needs approval."});
+        responses::serve(&listener, "200 OK", "text/event-stream", &format!("data: {reasoning}\n\n{call}")).await;
+    });
+    let approvals = runner.approvals.clone();
+    let resolved = Arc::new(Mutex::new(Vec::new()));
+    let answers = resolved.clone();
+    let sink: Arc<dyn EventSink> = Arc::new(move |event| match event {
+        RunEvent::AskRequired(ask) => {
+            assert!(ask.actions_preview.iter().any(|action| action.contains("declined.txt")));
+            approvals.resolve_approval(&ask.request_id, false, None).expect("decline exactly this write");
+        }
+        RunEvent::AskResolved(ask) => answers.lock().expect("resolutions").push(ask.approved),
+        _ => {}
+    });
+    let (started, work) = runner.prepare_send_message(&message_request(&chat.id, "Write the approved draft.")).expect("prepare");
+    let err = runner.execute_run(work, sink).await.expect_err("approval rejection");
     assert!(matches!(err, AppError::ApprovalRejected(_)));
-
-    let saved = store
-        .get_message_node(&started.assistant_message_id)
-        .expect("saved node");
-    assert_eq!(saved.content, "Verified cart summary before checkout.");
-    assert_eq!(
-        saved.reasoning.as_deref(),
-        Some("Need user confirmation for payment.")
-    );
-
-    // Part B: Turn 1 emits partial text + safe tool call, Turn 2 panics -> Turn 1 text preserved!
-    let client_panic = Arc::new(ScriptedModelClient::new(vec![
-        ScriptStep::Return(Ok(StreamAttemptOutput {
-            content: "Turn 1 verified output.".to_string(),
-            reasoning: String::new(),
-            tool_calls: vec![ToolCallRequest {
-                id: "call_snap".to_string(),
-                name: "ego_browser_run".to_string(),
-                arguments: r#"{"actions":[{"type":"snapshot"}]}"#.to_string(),
-            }],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        })),
-        ScriptStep::Panic("boom on turn 2".to_string()),
-    ]));
-    let (_dir2, store2, _approvals2, runner2, conv_id2) = setup_runner(client_panic);
-    let (started2, prepared2) = runner2
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id2,
-            parent_id: None,
-            content: "Snapshot then panic".to_string(),
-            attachments: vec![],
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare2");
-
-    let err2 = runner2
-        .execute_run(prepared2, Arc::new(RecordingSink::new()))
-        .await
-        .expect_err("panic must return Bug");
-    assert!(matches!(err2, AppError::Bug { .. }));
-    let saved2 = store2
-        .get_message_node(&started2.assistant_message_id)
-        .expect("saved2");
-    assert_eq!(saved2.content, "Turn 1 verified output.");
+    peer.await.expect("upstream");
+    let saved = store.get_message_node(&started.assistant_message_id).expect("stored partial");
+    assert_eq!(saved.content, "Verified the draft before writing.");
+    assert_eq!(saved.reasoning.as_deref(), Some("Needs approval."));
+    assert_eq!(*resolved.lock().expect("decisions"), [false]);
+    assert!(!dir.path().join("workspace/declined.txt").exists());
 }
 
 #[tokio::test]
-async fn h3_cancel_interrupts_retry_backoff_promptly() {
-    let client = Arc::new(ScriptedModelClient::new(vec![ScriptStep::Return(Err(
-        StreamAttemptError {
-            error: AppError::Gateway(
-                "Gateway returned HTTP 429 (retry-after: 5s): rate limited".to_string(),
-            ),
-            retryable: true,
-            partial_content: "partial before 429".to_string(),
-            partial_reasoning: String::new(),
-        },
-    ))]));
-    let (_dir, _store, _approvals, runner, conv_id) = setup_runner(client);
-    let sink = Arc::new(RecordingSink::new());
-
-    let (started, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id,
-            parent_id: None,
-            content: "Wait on backoff".to_string(),
-            attachments: vec![],
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            enable_thinking: false,
-            enable_browser: false,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let runner_cancel = runner.clone();
-    let run_id = started.run_id.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert!(runner_cancel.cancel_run(&run_id));
+async fn cancellation_interrupts_a_real_five_second_retry_after() {
+    let LocalRun {dir: _dir, store, runner, chat, listener} = LocalRun::open(1).await;
+    let peer = tokio::spawn(async move {
+        let (mut socket, _) = responses::accept(&listener).await;
+        socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await.expect("real Retry-After header");
+        drop(socket);
+        assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err(),
+            "no new connection during the cancelled backoff");
     });
-
-    let t0 = Instant::now();
-    let outcome = runner
-        .execute_run(prepared, sink.clone())
-        .await
-        .expect("cancel returns Ok(cancelled)");
-    let elapsed = t0.elapsed();
-
-    assert!(outcome.cancelled);
-    assert!(
-        elapsed < Duration::from_millis(600),
-        "cancel should interrupt 5s Retry-After sleep promptly, took {elapsed:?}"
-    );
-    assert!(sink.events().iter().any(|e| matches!(
-        e,
-        RunEvent::Phase(p) if p.phase == RunPhase::Cancelled
-    )));
+    let sleeping = Arc::new(tokio::sync::Notify::new());
+    let started_backoff = sleeping.clone();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let sink: Arc<dyn EventSink> = Arc::new(move |event| {
+        if matches!(&event, RunEvent::Phase(p) if p.phase == RunPhase::SelfHealing) {
+            started_backoff.notify_one();
+        }
+        captured.lock().expect("events").push(event);
+    });
+    let (started, work) = runner.prepare_send_message(&message_request(&chat.id, "Stop during the retry delay.")).expect("prepare");
+    let cancel = async {
+        sleeping.notified().await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let at = Instant::now();
+        assert!(runner.cancel_run(&started.run_id));
+        at
+    };
+    let (result, cancelled_at) = tokio::time::timeout(Duration::from_secs(2),
+        async { tokio::join!(runner.execute_run(work, sink), cancel) }).await.expect("cancel reached the waiting run");
+    assert!(result.expect("orderly cancellation").cancelled);
+    assert!(cancelled_at.elapsed() < Duration::from_millis(600));
+    let trace = store.list_run_trace(Some(&started.run_id), None, 100).expect("retry trace");
+    assert!(trace.iter().any(|e| e.event == "attempt_retry" && e.summary.contains("5000ms")));
+    assert!(events.lock().expect("events").iter().any(|e| matches!(e, RunEvent::Phase(p) if p.phase == RunPhase::Cancelled)));
+    peer.await.expect("single request");
 }
 
 #[tokio::test]
-async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
-    let client = Arc::new(ScriptedModelClient::new(vec![
-        // Turn 1: emits text + safe tool call
-        ScriptStep::Return(Ok(StreamAttemptOutput {
-            content: "Turn 1 done. ".to_string(),
-            reasoning: String::new(),
-            tool_calls: vec![ToolCallRequest {
-                id: "call_1".to_string(),
-                name: "ego_browser_run".to_string(),
-                arguments: r#"{"actions":[{"type":"snapshot"}]}"#.to_string(),
-            }],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        })),
-        // Turn 2, attempt 0: streams partial text then fails transiently
-        ScriptStep::StreamThenFail {
-            delta: "stale-attempt-0-text".to_string(),
-            error: StreamAttemptError {
-                error: AppError::Gateway("Gateway returned HTTP 503: temporary".to_string()),
-                retryable: true,
-                partial_content: "stale-attempt-0-text".to_string(),
-                partial_reasoning: String::new(),
-            },
-        },
-        // Turn 2, attempt 1: succeeds cleanly
-        ScriptStep::Return(Ok(StreamAttemptOutput {
-            content: "Turn 2 final answer.".to_string(),
-            reasoning: String::new(),
-            tool_calls: vec![],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        })),
-    ]));
-    let (_dir, store, _approvals, runner, conv_id) = setup_runner(client);
-    let sink = Arc::new(RecordingSink::new());
-
-    let (started, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id,
-            parent_id: None,
-            content: "Multi-turn retry".to_string(),
-            attachments: vec![],
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let outcome = runner
-        .execute_run(prepared, sink.clone())
-        .await
-        .expect("run should recover on retry");
-    assert_eq!(outcome.content, "Turn 1 done. Turn 2 final answer.");
-
-    let events = sink.events();
-    let resets: Vec<(u32, u32)> = events
-        .iter()
-        .filter_map(|e| match e {
+async fn second_turn_before_and_after_gateway_acceptance_preserves_the_correct_output() {
+    for accepted in [false, true] {
+        let LocalRun {dir: _dir, store, runner, chat, listener} = LocalRun::open(1).await;
+        let peer = tokio::spawn(async move {
+            let first = with_tool("call_read", "workspace_read_file", json!({"path":"marker.txt"}), "Turn 1 done. ");
+            responses::serve(&listener, "200 OK", "text/event-stream", &first).await;
+            let error = json!({"type":"error","status":503,"error":{"code":"server_error","message":"upstream unavailable"}});
+            let failed = if accepted {
+                let partial = json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Retained partial."});
+                let events = format!("data: {partial}\n\ndata: {error}\n\n");
+                responses::serve(&listener, "200 OK", "text/event-stream", &events).await
+            } else {
+                responses::serve(&listener, "503 Service Unavailable", "application/json", r#"{"error":{"message":"upstream unavailable"}}"#).await
+            };
+            assert!(tool_output(&failed, "call_read").contains("REAL-WORKSPACE-MARKER"));
+            if accepted {
+                assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err(),
+                    "an accepted turn cannot be replayed automatically");
+            } else {
+                let final_reply = responses::completed("resp_ok", responses::message("Turn 2 final answer."));
+                let retry = responses::serve(&listener, "200 OK", "text/event-stream", &final_reply).await;
+                assert_eq!(failed.body["input"], retry.body["input"]);
+            }
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let (started, work) = runner.prepare_send_message(&message_request(&chat.id, "Read the marker then report.")).expect("prepare");
+        let out = runner.execute_run(work, Arc::new(move |e| captured.lock().expect("events").push(e))).await;
+        peer.await.expect("real retry boundary");
+        let events = events.lock().expect("events");
+        let resets: Vec<_> = events.iter().filter_map(|e| match e {
             RunEvent::AttemptReset(p) => Some((p.turn, p.attempt)),
             _ => None,
-        })
-        .collect();
-    assert_eq!(
-        resets,
-        vec![(2, 1)],
-        "H4/R-04: retry on turn 2 must emit AttemptReset(turn=2, attempt=1)"
-    );
-
-    let persisted = store
-        .get_message_node(&started.assistant_message_id)
-        .expect("persisted node");
-    assert_eq!(persisted.content, "Turn 1 done. Turn 2 final answer.");
-    assert!(!persisted.content.contains("stale-attempt-0-text"));
-
-    // H5: verify run_trace has monotonic seq covering compiling -> streaming -> tool -> self_healing -> completed
-    let traces = store
-        .list_run_trace(Some(&started.run_id), None, 200)
-        .expect("list run trace");
-    for pair in traces.windows(2) {
-        assert!(pair[0].seq < pair[1].seq, "run_trace seq must be strictly increasing");
+        }).collect();
+        let saved = store.get_message_node(&started.assistant_message_id).expect("stored result");
+        if accepted {
+            assert!(out.is_err());
+            assert!(resets.is_empty());
+            assert_eq!(saved.content, "Turn 1 done. Retained partial.");
+        } else {
+            assert_eq!(resets, [(2, 1)]);
+            assert_eq!(out.expect("recovered").content, "Turn 1 done. Turn 2 final answer.");
+            assert_eq!(saved.content, "Turn 1 done. Turn 2 final answer.");
+            let trace = store.list_run_trace(Some(&started.run_id), None, 200).expect("chronological trace");
+            assert!(trace.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+            for phase in ["compiling_prompt","streaming","executing_tool","self_healing","completed"] {
+                assert!(trace.iter().any(|record| record.phase == phase), "missing {phase}");
+            }
+            assert_eq!(trace.last().expect("last recorded phase").phase, "completed");
+        }
     }
-    let phases: Vec<&str> = traces.iter().map(|t| t.phase.as_str()).collect();
-    assert!(phases.contains(&"compiling_prompt"));
-    assert!(phases.contains(&"streaming"));
-    assert!(phases.contains(&"executing_tool"));
-    assert!(phases.contains(&"self_healing"));
-    assert_eq!(phases.last().copied(), Some("completed"));
 }
 
 #[tokio::test]
-async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() {
-    let repeated_call = ToolCallRequest {
-        id: "call_dup".to_string(),
-        name: "ego_browser_run".to_string(),
-        arguments: r#"{"steps":[{"action":"snapshot"}]}"#.to_string(),
-    };
-    let client = Arc::new(ScriptedModelClient::new(vec![
-        // Repeat 1 (allowed)
-        ScriptStep::Return(Ok(StreamAttemptOutput {
-            content: "Initial check complete.".to_string(),
-            reasoning: String::new(),
-            tool_calls: vec![repeated_call.clone()],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        })),
-        // Repeat 2 (allowed; max_repeat_signature == 2)
-        ScriptStep::Return(Ok(StreamAttemptOutput {
-            content: String::new(),
-            reasoning: String::new(),
-            tool_calls: vec![repeated_call.clone()],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        })),
-        // Repeat 3 (triggers LoopBroken -> tool-less wrap-up!)
-        ScriptStep::Return(Ok(StreamAttemptOutput {
-            content: String::new(),
-            reasoning: String::new(),
-            tool_calls: vec![repeated_call],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        })),
-        // Wrap-up turn (MUST have zero tools)
-        ScriptStep::AssertToolLessAndReturn(StreamAttemptOutput {
-            content: "Limit reached: summarized findings so far.".to_string(),
-            reasoning: String::new(),
-            tool_calls: vec![],
-            reported_usage: GatewayReportedUsage::default(),
-            cancelled: false,
-            warnings: Vec::new(),
-        }),
-    ]));
-    let client_ref = client.clone();
-    let (_dir, store, _approvals, runner, conv_id) = setup_runner(client);
-    let sink = Arc::new(RecordingSink::new());
-
-    let (started, prepared) = runner
-        .prepare_send_message(&SendMessageRequest {
-            conversation_id: conv_id,
-            parent_id: None,
-            content: "Keep checking".to_string(),
-            attachments: vec![],
-            model: Some("gpt-4.1".to_string()),
-            skill_id: None,
-            enable_thinking: false,
-            enable_browser: true,
-            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
-        })
-        .expect("prepare");
-
-    let outcome = runner
-        .execute_run(prepared, sink)
-        .await
-        .expect("loop limit wrap-up should complete cleanly");
-
-    assert!(client_ref.saw_tool_less_wrap_up.load(Ordering::SeqCst));
+async fn actual_repeated_tool_results_conclude_with_a_tool_less_wrap_up() {
+    let LocalRun {dir: _dir, store, runner, chat, listener} = LocalRun::open(0).await;
+    let peer = tokio::spawn(async move {
+        for (index, text) in ["Initial check complete. ", "", ""].into_iter().enumerate() {
+            let call = with_tool(&format!("read_{index}"), "workspace_read_file", json!({"path":"marker.txt"}), text);
+            let req = responses::serve(&listener, "200 OK", "text/event-stream", &call).await;
+            if index > 0 {
+                assert!(tool_output(&req, &format!("read_{}",index - 1)).contains("REAL-WORKSPACE-MARKER"));
+            }
+        }
+        let wrap = responses::completed("resp_wrap", responses::message("Limit reached: summarized findings so far."));
+        let request = responses::serve(&listener, "200 OK", "text/event-stream", &wrap).await;
+        assert!(request.body.get("tools").is_none_or(|tools| tools.as_array().expect("tool array").is_empty()));
+        assert!(request.body["input"].to_string().contains("REAL-WORKSPACE-MARKER"));
+    });
+    let (started, work) = runner.prepare_send_message(&message_request(&chat.id, "Read the marker repeatedly.")).expect("prepare");
+    let outcome = runner.execute_run(work, Arc::new(|_: RunEvent| {})).await.expect("loop limit wrap-up");
+    peer.await.expect("actual tool-less request");
     assert!(outcome.content.contains("Initial check complete."));
-    assert!(outcome
-        .content
-        .contains("Limit reached: summarized findings so far."));
-
-    let saved = store
-        .get_message_node(&started.assistant_message_id)
-        .expect("saved node");
-    assert_eq!(saved.content, outcome.content);
-
-    let traces = store
-        .list_run_trace(Some(&started.run_id), None, 200)
-        .expect("list run trace");
-    assert!(
-        traces.iter().any(|t| t.event == "loop_limit_wrap_up"),
-        "expected loop_limit_wrap_up trace event"
-    );
+    assert!(outcome.content.contains("Limit reached: summarized findings so far."));
+    assert_eq!(store.get_message_node(&started.assistant_message_id).expect("saved").content, outcome.content);
+    assert!(store.list_run_trace(Some(&started.run_id),None,200).expect("trace").iter()
+        .any(|entry| entry.event == "loop_limit_wrap_up"));
 }

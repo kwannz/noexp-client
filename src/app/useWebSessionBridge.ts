@@ -9,16 +9,16 @@ import {
 import type {
   AskRequest,
   BrowserSpaceState,
-  ConversationTreeView,
   ErrorHotspot,
 } from "@/core/bindings";
 import {
   buildFeedbackPrefill,
   parseAppError,
   type ThreePartErrorView,
+  type ReportContext,
 } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
-import { getActiveRunIdForConversation } from "@/core/runStore";
+import { useRunStore } from "@/core/runStore";
 import { ipc, isTauriRuntime } from "@/core/transport";
 import {
   exchangeWebAccessCode,
@@ -27,6 +27,8 @@ import {
   subscribeWebAuthRequired,
   type AuthRequiredNotice,
 } from "@/core/transport/httpShell";
+import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useChatStore } from "@/features/chat/store";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { useFeedbackStore } from "@/features/feedback/store";
 import { useWorkflowStore } from "@/features/workflows/store";
@@ -71,27 +73,14 @@ export async function processHashUnlockUrl({
   }
 }
 
-export interface FeedbackPrefill {
-  title?: string;
-  errorCode?: string | null;
-  sourceFile?: string | null;
-  sourceLine?: number | null;
-  modulePath?: string | null;
-  runId?: string | null;
-  conversationId?: string | null;
-  tags?: string[];
-}
-
 export interface UseWebSessionBridgeOptions {
   activeConvIdRef: RefObject<string | null>;
-  setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
 }
 
 export function useWebSessionBridge({
   activeConvIdRef,
-  setTreeView,
   setPendingApprovals,
   setSpaces,
 }: UseWebSessionBridgeOptions) {
@@ -100,7 +89,7 @@ export function useWebSessionBridge({
   );
   const [bootstrapNonce, setBootstrapNonce] = useState(0);
 
-  const handleWebAuthUnlocked = useCallback(() => {
+  const reloadSession = useCallback(() => {
     setWebAuthNotice(null);
     setBootstrapNonce((n) => n + 1);
   }, []);
@@ -113,16 +102,12 @@ export function useWebSessionBridge({
     });
     const unsubResync = subscribeTransportResync(() => {
       const convId = activeConvIdRef.current;
+      for (const id of Object.keys(useChatStore.getState().trees)) {
+        void refreshOpenChatTree(id).catch((err) => {
+          console.warn("[noexp/resync] failed to refresh conversation tree:", err);
+        });
+      }
       if (convId) {
-        void ipc
-          .getConversationTree(convId)
-          .then((view) => setTreeView(view))
-          .catch((err) => {
-            console.warn(
-              "[noexp/resync] failed to refresh conversation tree:",
-              err,
-            );
-          });
         void useWorkflowStore
           .getState()
           .refreshWorkflow(convId)
@@ -166,7 +151,7 @@ export function useWebSessionBridge({
         replaceUrl: (cleaned) => {
           window.history.replaceState(null, "", cleaned);
         },
-        onUnlocked: handleWebAuthUnlocked,
+        onUnlocked: reloadSession,
         onError: (notice) => setWebAuthNotice(notice),
       });
     };
@@ -179,10 +164,9 @@ export function useWebSessionBridge({
     };
   }, [
     activeConvIdRef,
-    handleWebAuthUnlocked,
+    reloadSession,
     setPendingApprovals,
     setSpaces,
-    setTreeView,
   ]);
 
   useEffect(() => {
@@ -194,35 +178,34 @@ export function useWebSessionBridge({
       replaceUrl: (cleaned) => {
         window.history.replaceState(null, "", cleaned);
       },
-      onUnlocked: handleWebAuthUnlocked,
+      onUnlocked: reloadSession,
       onError: (notice) => setWebAuthNotice(notice),
     });
-  }, [handleWebAuthUnlocked, webAuthNotice]);
+  }, [reloadSession, webAuthNotice]);
 
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {
+      const owner = view.runId ? useRunStore.getState().runs[view.runId]?.conversationId
+        ?? useDiagnosticsStore.getState().events.find((event) => event.runId === view.runId)?.conversationId : null;
       useLayoutStore.getState().openDiagnosticsTab("feedback");
       void useFeedbackStore
         .getState()
         .prepareFromError(
-          buildFeedbackPrefill(view, view.runId, activeConvIdRef.current),
+          buildFeedbackPrefill(view, view.runId, owner),
         );
     },
-    [activeConvIdRef],
+    [],
   );
 
   const handleReportFromDiagnostics = useCallback(
-    (prefill: { runId?: string | null; errorCode?: string | null }) => {
+    (prefill: ReportContext) => {
       useLayoutStore.getState().openDiagnosticsTab("feedback");
       void useFeedbackStore.getState().prepareFromError({
         title: prefill.errorCode ? `[${prefill.errorCode}]` : "",
-        errorCode: prefill.errorCode ?? null,
-        runId:
-          prefill.runId ?? getActiveRunIdForConversation(activeConvIdRef.current),
-        conversationId: activeConvIdRef.current,
+        ...prefill,
       });
     },
-    [activeConvIdRef],
+    [],
   );
 
   const handleReportHotspot = useCallback(
@@ -237,11 +220,10 @@ export function useWebSessionBridge({
         sourceFile: hotspot.sourceFile ?? null,
         sourceLine: hotspot.sourceLine ?? null,
         modulePath: hotspot.modulePath ?? null,
-        conversationId: activeConvIdRef.current,
         tags: ["hotspot"],
       });
     },
-    [activeConvIdRef],
+    [],
   );
 
   const handleInspectHotspot = useCallback((_hotspot: ErrorHotspot) => {
@@ -257,7 +239,7 @@ export function useWebSessionBridge({
   return {
     webAuthNotice,
     bootstrapNonce,
-    handleWebAuthUnlocked,
+    reloadSession,
     handleReportErrorView,
     handleReportFromDiagnostics,
     handleReportHotspot,

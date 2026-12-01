@@ -1,0 +1,58 @@
+{
+  "recordedAt": "2026-12-01T20:47:13.334043+00:00",
+  "status": "partial manual Web acceptance, not final snapshot",
+  "gateway": "https://ai.noexp.net/v1",
+  "model": "gpt-6.1-terra",
+  "serverSha256": "b701bfbefb0d22356e94e2cdf9387e590a31b4fe3537858f512b4ef3d00cc7a2",
+  "frontend": "UI10; UI11 and later fixes require repeat acceptance",
+  "distFiles": {
+    "dist/favicon.ico": "180c5dfbff7b29710a8092a22525eb09aacccd0f8e26181af542e731d6cb2ec7",
+    "dist/index.html": "7e076b16d6d14281df58816b6c4742deaa2c18c2d200dd01aa85bc474c76dad3",
+    "dist/favicon.svg": "3b3c1382d917ad4e0080a3dd78776824f1ab1bc02c4317fb3e6742709f295162",
+    "dist/assets/index-DKLjS-RO.js": "318eb4340b8f9eefcf0679957883220f61c51f9c2c5452ad8aab8ac27fa3bbec",
+    "dist/assets/vendor-react-lX1bqz96.js": "da2af89bb066535c1419921f9d680b3e51e077cb6ec43099c1f1da5d9d8c1bd4",
+    "dist/assets/index-9L58iJt7.css": "6c718014eed8b9fa35da6b347ec97e4d0ef5969e8cdac20ebdeec553c85bb119",
+    "dist/assets/vendor-sandbox-CcC_XfAM.js": "38fda76aff01ac77220678c34b220e0dbe469d486c400f04215064580abcab25",
+    "dist/assets/vendor-markdown-DtFF6wX-.js": "cc73adb26d6f4416ebb9f38f0d587b4db4d2666f0d06bbf5ff0d706be7a616d6"
+  },
+  "relatedChat": {
+    "id": "ed0f1ff0-cc77-4b6c-ae6a-e4ad956f6c0a",
+    "parent_conversation_id": "bbe64404-323d-4f96-a0ea-398aa89a35be",
+    "context_end_message_id": "8a6161f3-4641-4256-9a0b-5654d70661da",
+    "workspace_owner_id": "bbe64404-323d-4f96-a0ea-398aa89a35be",
+    "workspace_root": null,
+    "permission_mode": "collaborate"
+  },
+  "latestMessages": [
+    {
+      "role": "assistant",
+      "content": "青柠",
+      "usage": {
+        "promptTokens": 2251,
+        "completionTokens": 7,
+        "totalTokens": 2258,
+        "costUsd": null
+      }
+    },
+    {
+      "role": "user",
+      "content": "重启后的侧聊验收：参考词是什么？只回复该词，不使用工具。",
+      "usage": null
+    }
+  ],
+  "observed": [
+    "Restarted isolated real server and unlocked at new listener port",
+    "Opened the persisted existing side relation and reference cutoff",
+    "Real NOEXP reply used the inherited reference word, 2251 input + 7 output = 2258 total, no reported cost",
+    "Main draft remained while side replied and while switching narrow panes",
+    "English light and Traditional Chinese dark at 390x844: document width 390, no horizontal overflow; screenshots inspected",
+    "Missing parent reply at fork is now labelled explicitly"
+  ],
+  "notCovered": [
+    "Final snapshot native replay",
+    "All four states in each language and theme",
+    "Real LAN device",
+    "Real gateway failure",
+    "Frame presentation timing"
+  ]
+}

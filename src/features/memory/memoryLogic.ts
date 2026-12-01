@@ -12,11 +12,10 @@ export function createEmptyPalaceDraft(): PalaceConfig {
     externalUrl: null,
     externalApiKey: "",
     hasExternalApiKey: false,
-    embeddingModel: "text-embedding-3-small",
     embeddingDim: 1536,
     chunkSize: 512,
     chunkOverlap: 64,
-    keywordOnly: false,
+    keywordOnly: true,
     updatedAt: "",
   };
 }

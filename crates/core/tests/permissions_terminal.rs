@@ -18,7 +18,7 @@ use core::guard::{
 };
 use core::tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
-    to_claude_tools, to_openai_tools, workspace_tool_specs, WorkspaceReadArgs,
+    response_tools, workspace_tool_specs, WorkspaceReadArgs,
     WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
 };
 use drivers::{resolve_git_binary, LocalWorkspaceHost};
@@ -386,13 +386,13 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
     // 1. ToolSpec OpenAI/Claude schema parity for all 6 workspace tools (including R13 glob/grep/edit)
     let specs = workspace_tool_specs();
     assert_eq!(specs.len(), 6);
-    let oa = to_openai_tools(&specs);
-    let cl = to_claude_tools(&specs);
-    for ((spec, o), c) in specs.iter().zip(&oa).zip(&cl) {
-        assert_eq!(o["function"]["name"], spec.name);
-        assert_eq!(c["name"], spec.name);
-        assert_eq!(o["function"]["parameters"], spec.parameters);
-        assert_eq!(c["input_schema"], spec.parameters);
+    let tools = response_tools(&specs);
+    assert_eq!(tools.len(), specs.len());
+    for (spec, tool) in specs.iter().zip(&tools) {
+        assert_eq!(tool["type"], "function");
+        assert_eq!(tool["name"], spec.name);
+        assert_eq!(tool["description"], spec.description);
+        assert_eq!(tool["parameters"], spec.parameters);
     }
 
     // 2. Async end-to-end tool execution using REAL drivers::LocalWorkspaceHost in a real git repo

@@ -13,8 +13,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ShellClient, pointAtGateway } from "../lib/client.mjs";
-import { createGateway } from "../lib/gateway.mjs";
+import { BENCH_MODEL, createGateway } from "../lib/gateway.mjs";
 import { Scorecard } from "../lib/scorecard.mjs";
+import { waitForRunWithApprovals } from "../lib/tools.mjs";
 import { killAllServers, startServer } from "../lib/server.mjs";
 
 export async function runR14c(ctx) {
@@ -32,8 +33,8 @@ export async function runR14c(ctx) {
 
     gateway = await createGateway();
     gateway.state.captureText = true;
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    client = new ShellClient(server.port);
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
+    client = new ShellClient(server.port, server.testGatewayAddress);
     const ex = await client.exchange(server.bootstrapToken);
     if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
     await client.openEvents();
@@ -41,7 +42,7 @@ export async function runR14c(ctx) {
 
     const conv = await client.command("create_conversation", {
       title: "R14c Strict Verifier & Role Matrix",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     await client.command("bind_workspace", {
@@ -78,7 +79,7 @@ export async function runR14c(ctx) {
           ],
         };
       }
-      const toolMsg = (rec.body?.messages ?? []).find((m) => m.role === "tool");
+      const toolMsg = rec.toolMessages.find((m) => m.id === "tc_del_r14c");
       if (toolMsg?.content) {
         try {
           parentToolPayload = JSON.parse(toolMsg.content);
@@ -90,8 +91,8 @@ export async function runR14c(ctx) {
     });
 
     gateway.on("R14C_CHILD", (rec) => {
-      const sys = (rec.body?.messages ?? []).find((m) => m.role === "system")?.content ?? "";
-      const tools = (rec.body?.tools ?? []).map((t) => t?.function?.name).filter(Boolean);
+      const sys = rec.systemText;
+      const tools = rec.toolNames;
       const lastUser = rec.lastUserText ?? "";
       if (lastUser.startsWith("Evaluate whether the worker output")) {
         verifierTurn += 1;
@@ -129,8 +130,8 @@ export async function runR14c(ctx) {
 
     const sentA = await client.send(conv.id, "[[R14C_PARENT]] Verify strict JSON verifier");
     if (sentA.status !== 200) throw new Error(`send R14C_PARENT failed: ${sentA.status}`);
-    const termA = await client.waitTerminal(sentA.started.runId, 20_000);
-    if (!termA) throw new Error("R14C_PARENT did not reach terminal state");
+    const runA = await waitForRunWithApprovals(client, conv.id, sentA, { timeoutMs: 20_000 });
+    if (!runA.terminal) throw new Error("R14C_PARENT did not reach terminal state");
 
     const traces = await client.command("get_run_trace", {
       runId: null,
@@ -142,7 +143,7 @@ export async function runR14c(ctx) {
       traces.some(
         (t) =>
           t.role === "verifier" &&
-          typeof t.summary === "string" &&
+          t.event === "verifier_parse_failed" && t.errorCode === "VER-001" &&
           t.summary.includes("PASS looks good"),
       );
 
@@ -151,7 +152,7 @@ export async function runR14c(ctx) {
     for (const role of ["researcher", "verifier"]) {
       const parentTag = `R14C_RO_P_${role}`;
       const childTag = `R14C_RO_C_${role}`;
-      const toolResults = [];
+      const toolResults = new Map();
       let childSeq = 0;
 
       gateway.on(parentTag, (_rec, seq) =>
@@ -173,11 +174,7 @@ export async function runR14c(ctx) {
 
       gateway.on(childTag, (rec) => {
         childSeq += 1;
-        for (const m of rec.body?.messages ?? []) {
-          if (m.role === "tool" && typeof m.content === "string") {
-            toolResults.push(m.content);
-          }
-        }
+        for (const message of rec.toolMessages) toolResults.set(message.id, message.content);
         if (childSeq === 1) {
           return {
             toolCalls: [
@@ -216,13 +213,14 @@ export async function runR14c(ctx) {
 
       const sentRo = await client.send(conv.id, `[[${parentTag}]] Check ${role} write block`);
       if (sentRo.status !== 200) throw new Error(`send ${parentTag} failed`);
-      const termRo = await client.waitTerminal(sentRo.started.runId, 20_000);
-      if (!termRo) throw new Error(`${parentTag} did not terminate`);
+      const runRo = await waitForRunWithApprovals(client, conv.id, sentRo, { timeoutMs: 20_000 });
+      if (!runRo.terminal) throw new Error(`${parentTag} did not terminate`);
       blockedChecks.push({
         role,
         editAndWriteBlocked:
-          toolResults.length >= 2 &&
-          toolResults.every((msg) => msg.includes("not permitted for sub-agent role")),
+          runRo.approvals.length === 0 &&
+          [`tc_edit_${role}`, `tc_write_${role}`].every((id) =>
+            toolResults.get(id)?.includes("not permitted for sub-agent role")),
       });
     }
 
@@ -241,6 +239,8 @@ export async function runR14c(ctx) {
       !verifierTools.includes("workspace_write_file") &&
       !verifierTools.includes("workspace_terminal_exec");
     const strictVerifierOk =
+      runA.approvals.length === 0 &&
+      parentToolPayload?.evidence?.length > 0 &&
       parentToolPayload?.verified === false &&
       parentToolPayload?.status === "incomplete" &&
       parentToolPayload?.rework_attempts === 1 &&
@@ -302,8 +302,8 @@ export async function runR11(ctx) {
 
     gateway = await createGateway();
     gateway.state.captureText = true;
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
-    client = new ShellClient(server.port);
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, gatewayPort: gateway.port });
+    client = new ShellClient(server.port, server.testGatewayAddress);
     const ex = await client.exchange(server.bootstrapToken);
     if (ex.status !== 200) throw new Error(`auth exchange failed: HTTP ${ex.status}`);
     await client.openEvents();
@@ -311,7 +311,7 @@ export async function runR11(ctx) {
 
     const conv = await client.command("create_conversation", {
       title: "R11 Background Command Wake-up",
-      activeModel: "gpt-4.1",
+      activeModel: BENCH_MODEL,
       skillId: null,
     });
     const { execFileSync } = await import("node:child_process");

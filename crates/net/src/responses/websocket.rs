@@ -1,0 +1,299 @@
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use futures_util::{SinkExt, StreamExt};
+use kernel::{
+    ErrorClass, ModelStreamRequest, ReasoningEffort, StreamAttemptError, StreamAttemptOutput,
+};
+use serde::Serialize;
+use serde_json::Value;
+use tokio::net::TcpStream;
+use tokio::sync::{watch, Mutex};
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{self, client::IntoClientRequest, protocol::WebSocketConfig, Message},
+    MaybeTlsStream, WebSocketStream,
+};
+
+use super::{
+    events::{Accumulator, OnDelta},
+    request::CreateResponse,
+    wait, Wait, MAX_EVENT_BYTES,
+};
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+#[derive(Default, Clone)]
+pub(crate) struct Sessions(Arc<Mutex<Vec<Arc<Lane>>>>);
+
+struct Lane {
+    owner: watch::Receiver<bool>,
+    state: Mutex<LaneState>,
+}
+
+#[derive(Default)]
+struct LaneState {
+    socket: Option<Socket>,
+    previous: Option<Previous>,
+    http_only: bool,
+}
+
+struct Previous {
+    id: String,
+    prefix: Vec<Value>,
+    instructions: String,
+    tools: Vec<Value>,
+    effort: ReasoningEffort,
+    auth_scope: String,
+}
+
+#[derive(Serialize)]
+struct Create<'a> {
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    #[serde(flatten)]
+    body: &'a CreateResponse,
+}
+
+impl Sessions {
+    async fn lane(&self, owner: &watch::Receiver<bool>) -> Arc<Lane> {
+        let mut entries = self.0.lock().await;
+        if let Some(lane) = entries.iter().find(|entry| entry.owner.same_channel(owner)) {
+            return Arc::clone(lane);
+        }
+        let lane = Arc::new(Lane {
+            owner: owner.clone(),
+            state: Mutex::new(LaneState::default()),
+        });
+        entries.push(Arc::clone(&lane));
+        let weak = Arc::downgrade(&self.0);
+        let mut life = owner.clone();
+        tokio::spawn(async move {
+            // The run either cancels or drops its cancellation sender at teardown.
+            let completed = life.wait_for(|cancelled| *cancelled).await;
+            drop(completed);
+            if let Some(entries) = weak.upgrade() {
+                entries
+                    .lock()
+                    .await
+                    .retain(|entry| !entry.owner.same_channel(&life));
+            }
+        });
+        lane
+    }
+}
+
+pub(super) enum Outcome {
+    Finished(StreamAttemptOutput),
+    UseHttp { notify: bool },
+}
+
+pub(super) async fn stream(
+    sessions: &Sessions,
+    req: &ModelStreamRequest<'_>,
+    origin: &str,
+    first: Instant,
+    idle: Duration,
+    cancel: &mut watch::Receiver<bool>,
+    emit: OnDelta<'_>,
+) -> Result<Outcome, StreamAttemptError> {
+    let deadline = tokio::time::Instant::from_std(first);
+    let mut acc = Accumulator::new(req.on_accepted);
+    if *cancel.borrow() {
+        return Ok(Outcome::Finished(acc.finish(true)?));
+    }
+    let lane = sessions.lane(cancel).await;
+    let mut lane = match wait(lane.state.lock(), cancel, deadline).await {
+        Wait::Ready(lane) => lane,
+        Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
+        Wait::TimedOut => return Err(acc.error("Timed out waiting for the Responses WebSocket")),
+    };
+    if lane.http_only {
+        return Ok(Outcome::UseHttp { notify: false });
+    }
+    let mut body = CreateResponse::from(req);
+    let full = body.input.clone();
+    let scope = kernel::sha256_hex(req.config.api_key.as_bytes());
+    if lane
+        .previous
+        .as_ref()
+        .is_some_and(|prev| prev.auth_scope != scope)
+    {
+        lane.socket = None;
+        lane.previous = None;
+    }
+    let mut socket = match lane.socket.take() {
+        Some(socket) => socket,
+        None => {
+            lane.previous = None;
+            let mut url = reqwest::Url::parse(origin)
+                .map_err(|_| acc.error("Invalid Responses WebSocket origin"))?;
+            let scheme = match url.scheme() {
+                "https" => "wss",
+                "http" => "ws",
+                _other => return Err(acc.error("Invalid Responses WebSocket transport")),
+            };
+            url.set_scheme(scheme)
+                .map_err(|_| acc.error("Cannot construct Responses WebSocket address"))?;
+            url.set_path(&format!("{}/responses", url.path().trim_end_matches('/')));
+            let mut request = url
+                .as_str()
+                .into_client_request()
+                .map_err(|_| acc.error("Cannot create Responses WebSocket upgrade"))?;
+            if !req.config.api_key.trim().is_empty() {
+                let mut auth = tungstenite::http::HeaderValue::from_str(&format!(
+                    "Bearer {}",
+                    req.config.api_key.trim()
+                ))
+                .map_err(|_| acc.error("Invalid gateway authorization header"))?;
+                auth.set_sensitive(true);
+                request
+                    .headers_mut()
+                    .insert(tungstenite::http::header::AUTHORIZATION, auth);
+            }
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(MAX_EVENT_BYTES))
+                .max_frame_size(Some(MAX_EVENT_BYTES));
+            match wait(
+                connect_async_with_config(request, Some(config), false),
+                cancel,
+                deadline,
+            )
+            .await
+            {
+                Wait::Ready(Ok((socket, _))) => socket,
+                Wait::Ready(Err(tungstenite::Error::Http(reply)))
+                    if matches!(reply.status().as_u16(), 404 | 405 | 426 | 501) =>
+                {
+                    lane.http_only = true;
+                    return Ok(Outcome::UseHttp { notify: true });
+                }
+                Wait::Ready(Err(tungstenite::Error::Http(reply))) => {
+                    let status = reply.status();
+                    let mut error = acc.error(format!(
+                        "Responses WebSocket upgrade returned HTTP {}",
+                        status.as_u16()
+                    ));
+                    error.upstream_response_class =
+                        Some(if status.is_client_error() && status.as_u16() != 429 {
+                            ErrorClass::UserFixable
+                        } else {
+                            ErrorClass::Transient
+                        });
+                    return Err(error);
+                }
+                Wait::Ready(Err(_error)) => {
+                    return Err(acc.transport_error("Could not establish the Responses WebSocket"))
+                }
+                Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
+                Wait::TimedOut => {
+                    return Err(acc.transport_error("Responses WebSocket upgrade timed out"))
+                }
+            }
+        }
+    };
+    if let Some(previous) = lane.previous.take() {
+        if previous.instructions == body.instructions
+            && previous.tools == body.tools
+            && previous.effort == req.reasoning_effort
+            && full.starts_with(&previous.prefix)
+        {
+            body.input = full[previous.prefix.len()..].to_vec();
+            body.previous_response_id = Some(previous.id);
+        }
+    }
+    let mut recovered = false;
+    'create: loop {
+        let frame = serde_json::to_string(&Create {
+            event_type: "response.create",
+            body: &body,
+        })
+        .map_err(|error| acc.error(format!("Cannot encode Responses request: {error}")))?;
+        match wait(socket.send(Message::Text(frame.into())), cancel, deadline).await {
+            Wait::Ready(Ok(())) => {}
+            Wait::Ready(Err(_error)) => {
+                return Err(acc.error("Connection interrupted while sending Responses create"))
+            }
+            Wait::TimedOut => return Err(acc.transport_error("Sending Responses create timed out")),
+            Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
+        }
+        let mut next_deadline = deadline;
+        loop {
+            match wait(socket.next(), cancel, next_deadline).await {
+                Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
+                Wait::TimedOut => {
+                    return Err(
+                        acc.transport_error("Responses WebSocket first-event or idle timeout")
+                    )
+                }
+                Wait::Ready(None | Some(Ok(Message::Close(_)))) => {
+                    return Err(acc.error("Responses WebSocket closed before completion"))
+                }
+                Wait::Ready(Some(Err(_error))) => {
+                    return Err(acc.error("Responses WebSocket interrupted"))
+                }
+                Wait::Ready(Some(Ok(Message::Text(text)))) => {
+                    let before = acc.progress;
+                    match acc.event(text.as_bytes(), emit) {
+                        Ok(true) => {
+                            let id = acc.response_id.take();
+                            let output = acc.finish(false)?;
+                            if let Some(id) = id {
+                                let mut prefix = full;
+                                prefix.extend(output.responses_output.iter().cloned());
+                                lane.previous = Some(Previous {
+                                    id,
+                                    prefix,
+                                    instructions: body.instructions,
+                                    tools: body.tools,
+                                    effort: req.reasoning_effort,
+                                    auth_scope: scope,
+                                });
+                            }
+                            lane.socket = Some(socket);
+                            return Ok(Outcome::Finished(output));
+                        }
+                        Ok(false) => {
+                            if acc.progress != before {
+                                next_deadline = tokio::time::Instant::now() + idle;
+                            }
+                        }
+                        Err(_error)
+                            if acc.previous_missing
+                                && body.previous_response_id.is_some()
+                                && !recovered =>
+                        {
+                            let notice =
+                                "Gateway response context expired. Resending the full input.";
+                            tracing::warn!(code = "NET-016", notice);
+                            if let Some(observer) = req.on_notice {
+                                observer("NET-016", notice);
+                            }
+                            recovered = true;
+                            body.previous_response_id = None;
+                            body.input = full.clone();
+                            acc = Accumulator::new(req.on_accepted);
+                            continue 'create;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                Wait::Ready(Some(Ok(Message::Ping(_)))) => {
+                    match wait(socket.flush(), cancel, next_deadline).await {
+                        Wait::Ready(Ok(())) => {}
+                        Wait::Cancelled => return Ok(Outcome::Finished(acc.finish(true)?)),
+                        Wait::TimedOut | Wait::Ready(Err(_)) => {
+                            return Err(acc.error("Responses WebSocket pong failed"))
+                        }
+                    }
+                }
+                Wait::Ready(Some(Ok(Message::Pong(_)))) => {}
+                Wait::Ready(Some(Ok(Message::Binary(_) | Message::Frame(_)))) => {
+                    return Err(acc.error("Unexpected binary Responses frame"))
+                }
+            }
+        }
+    }
+}

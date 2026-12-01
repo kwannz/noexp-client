@@ -299,7 +299,7 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
   });
   assert.equal(tree.nodes["a-g1"].content, "Hello ");
 
-  // Simulate replay delivering seq 3 and seq 4, followed by buffered seq 5 and immediate run:done (seq 6)
+  // Replay delivers both missing text packets. The server then reports usage before finishing the run.
   coordinator.handleDelta({
     runId: "run-gap-1",
     conversationId: "conv-gap",
@@ -315,6 +315,10 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     seq: 4,
   });
 
+  const usage = { runId: "run-gap-1", conversationId: "conv-gap", messageId: "a-g1",
+    turn: 1, inputTokens: 42, outputTokens: 17, seq: 5 };
+  assert.equal(coordinator.handleUsage(usage).applied, true);
+  assert.equal(coordinator.handleUsage(usage).applied, false, "replayed usage must not advance the cursor twice");
   // Before rAF fires, run:done arrives -> must flush seq 3+4 and merge metadata incrementally in-place
   const doneResult = coordinator.handleDone({
     runId: "run-gap-1",
@@ -324,7 +328,7 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
       promptTokens: 42,
       completionTokens: 17,
       totalTokens: 59,
-      costUsd: 0.0012,
+      costUsd: null,
     },
     balanceUsd: 9.99,
     budget: {
@@ -333,7 +337,7 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
     },
     reasoningDurationMs: 320,
     groundingWarnings: [],
-    seq: 5,
+    seq: 6,
     terminal: true,
   });
 
@@ -346,4 +350,33 @@ test("[Card 3.6] sequence gap triggers replay and run:done flushes pending delta
   assert.equal(frameQueue.size, 0, "pending rAF must be cancelled after immediate flush");
 
   coordinator.dispose();
+});
+
+test("[SIDE-01] one frame applies interleaved parent and side deltas to both conversations", async () => {
+  const { createRunStreamCoordinator, insertSendPlaceholderNodes } = await loadModules();
+  const trees = new Map();
+  for (const id of ["parent", "side"]) {
+    const tree = makeBaseTree(id);
+    trees.set(id, insertSendPlaceholderNodes(tree, {
+      conversation: tree.conversation, conversationId: id, parentId: null,
+      userMessageId: `user-${id}`, assistantMessageId: `reply-${id}`,
+      userContent: id, attachments: [], model: "gpt-6.1-terra",
+    }));
+  }
+  const stream = createRunStreamCoordinator({
+    getCurrentTree: (id) => trees.get(id),
+    setTreeView: (update, id = "parent") => trees.set(id, update(trees.get(id))),
+    scheduleFrame: () => 1, cancelFrame: () => {}, onSequenceGap: assert.fail,
+  });
+  try {
+    for (const id of trees.keys()) {
+      const event = { conversationId: id, runId: `run-${id}`, messageId: `reply-${id}` };
+      stream.handlePhase({ ...event, phase: "streaming", seq: 1, terminal: false });
+      stream.handleDelta({ ...event, delta: id, seq: 2 });
+    }
+    stream.flushNow();
+    assert.deepEqual([...trees.values()].map((tree) => tree.activePath.at(-1).content), ["parent", "side"]);
+  } finally {
+    stream.dispose();
+  }
 });

@@ -4,22 +4,22 @@ import {
   Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
 } from "lucide-react";
 import type {
-  Attachment, BrowserSpaceState, RunPhase, ModelSpec, PermissionMode, ReasoningEffort, Skill,
+  Attachment, BrowserSpaceState, RunPhase, PermissionMode, ReasoningEffort, Skill,
 } from "@/core/bindings";
 import {
   formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor,
 } from "@/core/atMentions";
-import { useI18n } from "@/core/i18n";
+import { translatePreset, useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
-import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
+import { cn } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
-import { useChatStore } from "@/features/chat/store";
+import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { processAttachmentFiles, readFileAsAttachment } from "@/features/chat/attachments";
 import {
   createVoiceMergeState, mergeVoiceRecognitionResults,
@@ -29,10 +29,11 @@ import {
 export const nextPermissionMode = cyclePermissionMode;
 
 interface ComposerProps {
+  conversationId?: string | null;
   value: string;
   onChange: (val: string) => void;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
-  activeModel: ModelSpec | null;
+  autoFocus?: boolean;
   attachments: Attachment[];
   onAddAttachments: (files: Attachment[]) => void;
   onRemoveAttachment: (id: string) => void;
@@ -60,6 +61,7 @@ interface ComposerProps {
   queueSlot?: React.ReactNode;
   usageSlot?: React.ReactNode;
   onCancel: () => void;
+  dismissPopovers?: boolean;
 }
 
 interface SpeechRecognitionLike {
@@ -83,10 +85,11 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
 }
 
 export function Composer({
+  conversationId = null,
   value,
   onChange,
   inputRef,
-  activeModel,
+  autoFocus,
   attachments,
   onAddAttachments,
   onRemoveAttachment,
@@ -114,20 +117,23 @@ export function Composer({
   queueSlot,
   usageSlot,
   onCancel,
+  dismissPopovers = false,
 }: ComposerProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
-  const gatewayConfigured = useChatStore((s) => s.gatewayConfigured);
-  const stashedDraft = useChatStore((s) => s.stashedDraft);
-  const clearStashedDraft = useChatStore((s) => s.clearStashedDraft);
-  const enhancedSnapshot = useChatStore((s) => s.enhancedSnapshot);
-  const setEnhancedSnapshot = useChatStore((s) => s.setEnhancedSnapshot);
-
   useEffect(() => {
-    useChatStore.getState().setCurrentDraft(value);
-  }, [value]);
+    const input = resolvedRef.current;
+    if (autoFocus && input) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }, [autoFocus, resolvedRef]);
+  const gatewayConfigured = useChatStore((s) => s.gatewayConfigured);
+  const { stashedDraft, enhancedSnapshot } = useChatStore((state) => selectChatDraft(state, conversationId));
+  const updateDraft = useChatStore((state) => state.updateDraft);
+  const clearStashedDraft = () => updateDraft(conversationId, { stashedDraft: null });
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -246,15 +252,6 @@ export function Composer({
       setMentionIndex(Math.max(0, mentionItems.length - 1));
     }
   }, [mentionItems.length, mentionIndex]);
-
-  const draftEstimate = useMemo(() => {
-    const textTokens = value.trim() ? estimateTokens(value) : 0;
-    const attTokens = attachments.length * 256;
-    const total = textTokens + attTokens;
-    const inputRate = activeModel?.inputPricePer1k ?? 0.002;
-    const cost = (total / 1000) * inputRate;
-    return { tokens: total, cost };
-  }, [value, attachments.length, activeModel?.inputPricePer1k]);
 
   const updateMentionFromText = (nextVal: string, cursorPos?: number) => {
     const pos = cursorPos ?? nextVal.length;
@@ -459,7 +456,7 @@ export function Composer({
   const formattedVoiceTime = `${String(Math.floor(voiceSecs / 60)).padStart(2, "0")}:${String(voiceSecs % 60).padStart(2, "0")}`;
 
   return (
-    <div className="shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
+    <div className="workspace-composer shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
       <div className="mx-auto w-full max-w-[780px] relative">
         {/* M6 3-Section @ Mention Popover: Roles / Skills / Tools */}
         {mentionQuery !== null && mentionItems.length > 0 && (
@@ -554,7 +551,7 @@ export function Composer({
                   type="button"
                   onClick={() => {
                     onChange(enhancedSnapshot.originalPrompt);
-                    setEnhancedSnapshot(null);
+                    updateDraft(conversationId, { enhancedSnapshot: null });
                     setShowEnhanceDiff(true);
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
@@ -566,7 +563,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => {
-                    setEnhancedSnapshot(null);
+                    updateDraft(conversationId, { enhancedSnapshot: null });
                     setShowEnhanceDiff(true);
                   }}
                   className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-subtle text-ink-primary hover:bg-elevated transition-colors"
@@ -618,7 +615,7 @@ export function Composer({
               <span className="font-medium text-ink-primary">
                 {phaseLabel}
               </span>
-              {phaseDetail && (
+              {phaseDetail && phaseDetail !== "Generation cancelled by user" && (
                 <span className="text-ink-muted truncate max-w-[340px]">
                   · {phaseDetail}
                 </span>
@@ -648,15 +645,15 @@ export function Composer({
             void handleFiles(files);
           }}
           className={cn(
-            "relative rounded-2xl bg-surface border shadow-composer transition-colors duration-[150ms]",
+            "workspace-composer-card relative rounded-[8px] bg-surface border shadow-composer transition-colors duration-[150ms]",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
               : "border-hairline focus-within:border-strong",
           )}
         >
           {isDragOver && (
-            <div className="pointer-events-none absolute inset-0 z-20 rounded-2xl bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
-              <Upload className="h-4 w-4" />
+            <div className="pointer-events-none absolute inset-0 z-20 rounded-[8px] bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
+              <Upload className="h-4 w-4" strokeWidth={1.5} />
               <span>{t("composer.dropFiles")}</span>
             </div>
           )}
@@ -720,8 +717,8 @@ export function Composer({
           />
 
           {/* Bottom Controls Bar */}
-          <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:shrink-0">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -734,10 +731,10 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
                   aria-label={t("composer.attachAria")}
                 >
-                  <Paperclip className="h-3.5 w-3.5" />
+                  <Paperclip className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
               </Tooltip>
 
@@ -750,10 +747,10 @@ export function Composer({
                     setMentionQuery("");
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
                   aria-label={t("composer.mentionAria")}
                 >
-                  <AtSign className="h-3.5 w-3.5" />
+                  <AtSign className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
               </Tooltip>
 
@@ -761,16 +758,17 @@ export function Composer({
               <Tooltip label={t("composer.toggleBrowserTooltip")} side="top">
                 <button
                   type="button"
+                  aria-label={t("composer.toggleBrowserTooltip")}
                   aria-pressed={enableBrowser}
                   onClick={onToggleBrowser}
                   className={cn(
-                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-lg text-[11.5px] font-medium border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[6px] text-[11.5px] font-medium border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
                     enableBrowser
                       ? "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/35"
                       : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
                   )}
                 >
-                  <Globe className="h-3.5 w-3.5" />
+                  <Globe className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span className="hidden min-[400px]:inline">ego lite</span>
                 </button>
               </Tooltip>
@@ -778,10 +776,10 @@ export function Composer({
               <PermissionModePill
                 mode={permissionMode}
                 onChange={onChangePermissionMode}
+                dismissSignal={dismissPopovers}
               />
 
               <ReasoningEffortPill
-                activeModel={activeModel}
                 effort={reasoningEffort}
                 onChange={onChangeReasoningEffort}
               />
@@ -790,13 +788,16 @@ export function Composer({
                 presets={presets}
                 onApplySkill={handleQuickInjectSkill}
                 onOpenSkillsDrawer={onOpenSkillsDrawer}
+                dismissSignal={dismissPopovers}
               />
 
               {/* Active Scenario Preset Badge */}
               {activePreset && (
                 <Badge variant="warm" className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter">
                   <Sparkles className="h-3 w-3" />
-                  <span className="truncate max-w-[120px]">{activePreset.title}</span>
+                  <span className="truncate max-w-[120px]">
+                    {translatePreset(activePreset, t).title}
+                  </span>
                   <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
                     <X className="h-3 w-3" />
                   </button>
@@ -811,15 +812,8 @@ export function Composer({
             </div>
 
             {/* Right Actions: Usage Meter + Draft Estimate + Voice + Enhance + Send / Stop */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2 [&>*]:shrink-0">
               {usageSlot}
-              {draftEstimate.tokens > 0 && !isListening && (
-                <span className="hidden md:inline font-mono text-[10.5px] tabular-nums text-ink-muted">
-                  ~{formatTokens(draftEstimate.tokens)} tok · ~
-                  {formatUsd(draftEstimate.cost, 4)}
-                </span>
-              )}
-
               {speechSupported && (
                 <Tooltip
                   label={isListening ? t("composer.stopVoice") : t("composer.startVoice")}
@@ -854,6 +848,7 @@ export function Composer({
                   type="button"
                   disabled={!value.trim() || isEnhancing || isStreaming}
                   onClick={onEnhancePrompt}
+                  aria-label={t("composer.enhance")}
                   className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-elevated/60 hover:bg-subtle border border-hairline text-[12px] text-ink-secondary hover:text-accent-warm disabled:opacity-40 transition-all duration-[140ms] active:scale-[0.97]"
                 >
                   {isEnhancing ? (

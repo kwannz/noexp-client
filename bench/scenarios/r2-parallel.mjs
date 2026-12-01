@@ -4,11 +4,11 @@
 //   R2   [must]   Two parallel Builder sub-runs edit the SAME file simultaneously -> isolated
 //                 <data_dir>/worktrees/<run_id> worktrees, zero overwrite, conflict reported
 //                 verbatim without auto-resolving, zero leftover worktrees/branches.
-//   M14b [scored] Three parallel Researcher sub-runs browse 3 local HTTP test sites concurrently ->
+//   M14b [must] Three parallel Researcher sub-runs browse 3 local HTTP test sites concurrently ->
 //                 per-page locks inside one persistent space, overlapping request timestamps
 //                 recorded on both gateway and local HTTP sites, pages closed on exit while
 //                 conversation space persists.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -43,103 +43,33 @@ function git(dir, args) {
   });
 }
 
-function startLocalSite(label, delayMs = 260) {
+function startLocalSite(label, release) {
   const hits = [];
+  const arrived = Promise.withResolvers();
+  const page = "/page-" + label;
   const server = http.createServer((req, res) => {
-    const tStart = performance.now();
-    setTimeout(() => {
-      const tEnd = performance.now();
-      hits.push({ label, url: req.url, tStart, tEnd });
-      const html = `<!doctype html><html><head><title>Site ${label}</title></head><body><h1>SITE_${label}_OK</h1></body></html>`;
+    if (req.url !== page) { res.writeHead(404); res.end(); return; }
+    const hit = { label, tStart: performance.now(), tEnd: null };
+    hits.push(hit);
+    arrived.resolve();
+    const send = () => {
+      if (res.writableEnded || res.destroyed) return;
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(html);
-    }, delayMs);
+      res.end("<!doctype html><title>Site " + label + "</title><h1>SITE_" + label + "_OK</h1>");
+      hit.tEnd = performance.now();
+    };
+    // A serialized browser still finishes so the overlap check yields a measured failure.
+    const deadline = setTimeout(send, 6000);
+    release.then(() => { clearTimeout(deadline); send(); });
   });
   return new Promise((resolve, reject) => {
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      resolve({
-        label,
-        url: `http://127.0.0.1:${port}/page-${label}`,
-        hits,
-        close: () => new Promise((r) => server.close(() => r())),
-      });
-    });
-  });
-}
-
-function writeBenchEgoDriver(dir) {
-  const driverPath = path.join(dir, "ego-bench-parallel-driver.mjs");
-  const counterFile = path.join(dir, "ego-page-counter.txt");
-  const logFile = path.join(dir, "ego-page-events.jsonl");
-  const routeMapFile = path.join(dir, "ego-route-map.json");
-  fs.writeFileSync(counterFile, "1", "utf8");
-  fs.writeFileSync(routeMapFile, "{}", "utf8");
-  const script = `#!/usr/bin/env node
-import fs from "node:fs";
-
-const counterFile = ${JSON.stringify(counterFile)};
-const logFile = ${JSON.stringify(logFile)};
-const routeMapFile = ${JSON.stringify(routeMapFile)};
-
-if (process.argv.includes("--version")) {
-  console.log("ego-browser 0.6.4.23");
-  process.exit(0);
-}
-
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c) => { input += c; });
-process.stdin.on("end", async () => {
-  try {
-    const inputMatch = input.match(/const INPUT = (\\{[^\\n]+\\});/);
-    const parsedInput = inputMatch ? JSON.parse(inputMatch[1]) : {};
-    if (input.includes("NOEXP_OP:CLOSE_PAGE")) {
-      const pageLabel = parsedInput.pageLabel ?? "unknown";
-      fs.appendFileSync(logFile, JSON.stringify({ event: "closePage", pageLabel }) + "\\n");
-      console.log("__NOEXP_EGO_RESULT__:" + JSON.stringify({ closed: true, pageLabel }));
-      process.exit(0);
-    }
-    if (input.includes("NOEXP_OP:NEW_PAGE")) {
-      const pageLabel = "p_" + process.pid + "_" + Math.random().toString(36).slice(2, 6);
-      fs.appendFileSync(logFile, JSON.stringify({ event: "newPage", pageLabel }) + "\\n");
-      console.log("__NOEXP_EGO_RESULT__:" + JSON.stringify({ taskSpaceId: 101, pageLabel }));
-      process.exit(0);
-    }
-    if (input.includes("task.finish(")) {
-      fs.appendFileSync(logFile, JSON.stringify({ event: "finishSpace" }) + "\\n");
-      console.log("__NOEXP_EGO_RESULT__:" + JSON.stringify({ finished: true }));
-      process.exit(0);
-    }
-    const navAction = (parsedInput.actions ?? []).find((a) => a.type === "navigate");
-    const url = navAction?.url ?? "about:blank";
-    const pageLabel = parsedInput.preferredPageLabel ?? "p1";
-    const routeMap = JSON.parse(fs.readFileSync(routeMapFile, "utf8"));
-    const fetchUrl = routeMap[url] ?? url;
-    let body = "";
-    if (fetchUrl.startsWith("http://127.0.0.1:")) {
-      const resp = await fetch(fetchUrl);
-      body = await resp.text();
-    }
-    fs.appendFileSync(logFile, JSON.stringify({ event: "navigate", pageLabel, url }) + "\\n");
-    console.log("__NOEXP_EGO_RESULT__:" + JSON.stringify({
-      taskSpaceId: 101,
-      pageLabel,
-      url,
-      title: "Loaded " + url,
-      snapshot: body || "blank",
-      screenshotBase64: null,
-      stepLogs: ["navigated " + url + " on " + pageLabel]
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve({
+      label, hits, arrival: arrived.promise,
+      url: "http://127.0.0.1:" + server.address().port + page,
+      close: () => new Promise((done) => server.close(done)),
     }));
-  } catch (err) {
-    console.error(String(err));
-    process.exit(1);
-  }
-});
-`;
-  fs.writeFileSync(driverPath, script, { mode: 0o755 });
-  return { driverPath, logFile, routeMapFile };
+  });
 }
 
 function intervalsOverlapAll(intervals) {
@@ -273,153 +203,135 @@ async function checkR2ParallelWorktrees(ctx, g, card, out) {
   );
 }
 
-async function checkM14bParallelBrowsing(ctx, g, egoLogFile, routeMapFile, card, out) {
-  const sites = await Promise.all([
-    startLocalSite("S1", 280),
-    startLocalSite("S2", 280),
-    startLocalSite("S3", 280),
-  ]);
-  const routeMap = {};
-  const publicUrls = sites.map((site, idx) => {
-    const pubUrl = `https://site-${idx + 1}.noexp.test/page-${site.label}`;
-    routeMap[pubUrl] = site.url;
-    return pubUrl;
-  });
-  fs.writeFileSync(routeMapFile, JSON.stringify(routeMap), "utf8");
-  try {
-    const conv = (await newConversation(g, "m14b parallel browsing")).id;
-    // Pre-allocate persistent space for the conversation.
-    await g.client.commandRaw("allocate_browser_space", { conversationId: conv, profileId: null });
-
-    const tags = ["M14B_1", "M14B_2", "M14B_3"];
-    sites.forEach((site, idx) => {
-      const tag = tags[idx];
-      const pubUrl = publicUrls[idx];
-      g.gateway.on(tag, (rec) => {
-        const toolCount = (rec.toolMessages ?? []).length;
-        if (toolCount === 0) {
-          return {
-            chunks: [`browsing ${site.label}. `],
-            toolCalls: [
-              {
-                id: `call_${tag}_browse`,
-                name: "ego_browser_run",
-                arguments: JSON.stringify({
-                  actions: [
-                    { type: "navigate", url: pubUrl },
-                    { type: "snapshot", max_chars: 800 },
-                  ],
-                }),
-              },
-            ],
-          };
-        }
-        return { chunks: [`Read ${site.label} successfully.`] };
-      });
+async function inspectContractSpace(binary, spaceId, profileId, finish = false) {
+  const selection = typeof spaceId === "number" ? JSON.stringify(spaceId)
+    : JSON.stringify(spaceId) + ", { profileId: " + JSON.stringify(profileId) + " }";
+  const script = "const task = await taskSpace(" + selection + ");\n"
+    + (finish ? "await task.finish({ keep: [] }); console.log('NOEXP_PAGES null');"
+      : "console.log('NOEXP_PAGES ' + JSON.stringify({ id: task.spaceId, pages: (await task.pages()).map(p => p.label) }));");
+  const stdout = await new Promise((resolve, reject) => {
+    const process = execFile(binary, ["nodejs"], { encoding: "utf8", timeout: 15000 }, (error, output) => {
+      if (error) reject(error); else resolve(output);
     });
+    process.stdin.end(script);
+  });
+  const line = stdout.split("\n").find((line) => line.startsWith("NOEXP_PAGES "));
+  if (!line) throw new Error("The real browser did not return its TaskSpace page inventory");
+  return JSON.parse(line.slice("NOEXP_PAGES ".length));
+}
 
-    const turn = await toolTurn(
-      g,
-      conv,
-      "M14B_ROOT",
-      sites.map((site, idx) =>
-        delegate(
-          `[[@${tags[idx]}]] Open ${publicUrls[idx]} using ego_browser_run and report its heading.`,
-          "researcher",
-        ),
-      ),
-      { onApproval: APPROVE_ONCE, timeoutMs: 60_000 },
+async function checkM14bParallelBrowsing(g, binary, profile, card, out) {
+  const title = "Three parallel Researcher sub-runs browse 3 local HTTP sites concurrently on separate pages";
+  const threshold = "three overlapping page requests and model runs, three closed child pages, retained conversation space";
+  const profiles = await g.client.command("list_browser_profiles");
+  const dedicated = profiles.find((item) =>
+    item.name === "noexp-contract" && !item.isDefault && (item.id === profile || item.name === profile));
+  if (!dedicated) {
+    card.skip("M14b", title, "must", threshold, "No dedicated non-default noexp-contract profile matches NOEXP_EGO_CONTRACT_PROFILE.");
+    return;
+  }
+  const conv = (await newConversation(g, "m14b parallel browsing")).id;
+  const allocated = await g.client.command("allocate_browser_space", {
+    conversationId: conv, profileId: dedicated.id,
+  });
+  const sites = [];
+  let before;
+  const release = Promise.withResolvers();
+  try {
+    for (const label of ["S1", "S2", "S3"]) sites.push(await startLocalSite(label, release.promise));
+    // Open only the named space just allocated for this conversation in the verified contract profile.
+    before = await inspectContractSpace(binary, "noexp-" + allocated.spaceId, dedicated.id);
+    const tags = sites.map((site, idx) => "M14B_" + (idx + 1));
+    for (const [index, site] of sites.entries()) {
+      g.gateway.on(tags[index], (request) => {
+        const tool = request.toolMessages?.find((message) => message.id === "call_" + tags[index] + "_browse");
+        if (tool) return { chunks: [String(tool.content)] };
+        return { chunks: ["Reading the requested page."], toolCalls: [{
+          id: "call_" + tags[index] + "_browse", name: "ego_browser_run",
+          arguments: JSON.stringify({ actions: [
+            { type: "navigate", url: site.url }, { type: "snapshot", max_chars: 800 },
+          ] }),
+        }] };
+      });
+    }
+    const running = toolTurn(g, conv, "M14B_ROOT", sites.map((site, index) =>
+      delegate("[[@" + tags[index] + "]] Open " + site.url + " using ego_browser_run and report its heading.", "researcher"),
+    ), { onApproval: APPROVE_ONCE, timeoutMs: 60000 });
+    let during = null;
+    try {
+      const allArrived = Promise.all(sites.map((site) => site.arrival)).then(() => true);
+      if (await Promise.race([allArrived, running.then(() => false)])) {
+        during = await inspectContractSpace(binary, before.id);
+      }
+    } finally {
+      release.resolve();
+    }
+    const turn = await running;
+    const after = await inspectContractSpace(binary, before.id);
+    const spaces = await g.client.command("list_browser_spaces");
+    const visits = sites.flatMap((site) => site.hits);
+    const httpOverlap = sites.every((site) => site.hits.length === 1)
+      && visits.every((hit) => hit.tEnd !== null) && intervalsOverlapAll(visits);
+    const requests = tags.map((tag) => g.gateway.byTag(tag));
+    const gatewayOverlap = requests.every((list) => list.length > 0) && intervalsOverlapAll(
+      requests.map((list) => ({ tStart: list[0].tArrive, tEnd: list.at(-1).tEnd })),
     );
-
-    const allHits = sites.flatMap((s) => s.hits);
-    const httpOverlap = allHits.length === 3 && intervalsOverlapAll(allHits);
-
-    const gwReqs = tags.map((t) => g.gateway.byTag(t)).filter((arr) => arr.length > 0);
-    const gwIntervals = gwReqs.map((arr) => ({
-      tStart: arr[0].tArrive,
-      tEnd: arr[arr.length - 1].tEnd ?? performance.now(),
-    }));
-    const gatewayOverlap = gwIntervals.length === 3 && intervalsOverlapAll(gwIntervals);
-
-    const egoEvents = fs.existsSync(egoLogFile)
-      ? fs
-          .readFileSync(egoLogFile, "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => JSON.parse(l))
-      : [];
-    const openedPages = egoEvents.filter((e) => e.event === "newPage").map((e) => e.pageLabel);
-    const closedPages = egoEvents.filter((e) => e.event === "closePage").map((e) => e.pageLabel);
-    const navPages = new Set(egoEvents.filter((e) => e.event === "navigate").map((e) => e.pageLabel));
-    const finishedSpace = egoEvents.some((e) => e.event === "finishSpace");
-
-    const spacesAfter = (await g.client.commandRaw("list_browser_spaces")).json ?? [];
-    const spacePersisted = Array.isArray(spacesAfter) && spacesAfter.length >= 1 && !finishedSpace;
-
-    const allPagesClosed =
-      openedPages.length === 3 &&
-      new Set(openedPages).size === 3 &&
-      openedPages.every((p) => closedPages.includes(p));
-
-    out.M14b = {
-      httpHits: allHits.map((h) => ({
-        label: h.label,
-        startMs: Math.round(h.tStart - allHits[0].tStart),
-        endMs: Math.round(h.tEnd - allHits[0].tStart),
-      })),
-      httpOverlap,
-      gatewayOverlap,
-      openedPages,
-      closedPages,
-      distinctNavPages: [...navPages],
-      allPagesClosed,
-      spacePersisted,
-      resultsCount: turn.results.length,
-      approvals: turn.approvals,
-      childResults: turn.results.map((r) => r.raw?.slice(0, 260)),
-    };
-
-    const ok = httpOverlap && gatewayOverlap && allPagesClosed && spacePersisted && navPages.size === 3;
-    card.check(
-      "M14b",
-      "Three parallel Researcher sub-runs browse 3 local HTTP sites concurrently on separate pages",
-      "must",
-      "all 3 HTTP requests overlap in wall-clock time, distinct pages opened & closed, persistent space kept alive",
-      ok,
-      `httpOverlap=${httpOverlap} gwOverlap=${gatewayOverlap} pages=${openedPages.join(",")} closed=${closedPages.length}/3 spacePersisted=${spacePersisted}`,
-    );
+    const summaries = requests.map((list, index) => list.flatMap((request) => request.toolMessages ?? [])
+      .find((message) => message.id === "call_" + tags[index] + "_browse")?.content ?? "");
+    const headings = summaries.map((summary, index) => String(summary).includes("SITE_" + sites[index].label + "_OK"));
+    const opened = during?.pages.filter((label) => !before.pages.includes(label)) ?? [];
+    const closed = opened.filter((label) => !after.pages.includes(label));
+    const spacePersisted = after.id === before.id && spaces.some((s) => s.spaceId === allocated.spaceId && s.conversationId === conv);
+    const ok = !turn.timedOut && httpOverlap && gatewayOverlap && headings.every(Boolean)
+      && new Set(opened).size === 3 && closed.length === 3 && spacePersisted;
+    out.M14b = { httpOverlap, gatewayOverlap, headings, opened, closed, spacePersisted, summaries, visits };
+    card.check("M14b", title, "must", threshold, ok,
+      "HTTP overlap=" + httpOverlap + " gateway overlap=" + gatewayOverlap + " child headings=" + headings.filter(Boolean).length
+      + "/3 distinct pages=" + new Set(opened).size + " closed=" + closed.length + "/3 space persisted=" + spacePersisted,
+      summaries.some((summary) => String(summary).includes("BRW-021"))
+        ? "The product's private-network guard rejected the direct loopback destinations (BRW-021)." : "");
   } finally {
-    await Promise.all(sites.map((s) => s.close()));
+    release.resolve();
+    try {
+      if (before) await inspectContractSpace(binary, before.id, undefined, true);
+    } finally {
+      await Promise.all(sites.map((site) => site.close()));
+      await g.client.command("release_browser_space", { spaceId: allocated.spaceId });
+    }
   }
 }
 
 export async function runR2Parallel(ctx) {
   const { card, raw } = ctx;
   const out = (raw.R2_PARALLEL = {});
-  const egoDriverDir = fs.mkdtempSync(path.join(ctx.tmpRoot, "ego-driver-"));
-  const { driverPath, logFile, routeMapFile } = writeBenchEgoDriver(egoDriverDir);
-  let g = null;
+  const gitGroup = await startGroup(ctx, "R2Parallel");
   try {
-    g = await startGroup(ctx, "R2Parallel", {
-      extraEnv: { EGO_BROWSER_BIN: driverPath },
-    });
-    g.gateway.state.captureText = true;
-    for (const [id, name, tier, fn] of [
-      ["R2", "parallel Builder sub-run Git worktree isolation & conflict reporting", "must", () => checkR2ParallelWorktrees(ctx, g, card, out)],
-      ["M14b", "parallel Researcher sub-run per-page browsing concurrency", "must", () => checkM14bParallelBrowsing(ctx, g, logFile, routeMapFile, card, out)],
-    ]) {
-      try {
-        await fn();
-      } catch (err) {
-        out[`${id}_error`] = String(err?.stack ?? err);
-        if (!card.has(id)) {
-          card.skip(id, name, tier, "see docs/benchmark.md", `aborted: ${String(err?.message ?? err).slice(0, 160)}`);
-        }
-      }
-    }
+    gitGroup.gateway.state.captureText = true;
+    await checkR2ParallelWorktrees(ctx, gitGroup, card, out);
   } finally {
-    if (g) await g.stop();
+    await gitGroup.stop();
+  }
+
+  const profile = process.env.NOEXP_EGO_CONTRACT_PROFILE?.trim();
+  const binary = process.env.EGO_BROWSER_BIN?.trim();
+  if (!profile || !binary) {
+    const missing = [!profile && "NOEXP_EGO_CONTRACT_PROFILE", !binary && "EGO_BROWSER_BIN"].filter(Boolean);
+    out.M14b = { missing };
+    card.skip("M14b", "Three parallel Researcher sub-runs on separate pages in a persistent conversation space", "must",
+      "three overlapping page requests and model runs, three closed child pages, retained conversation space",
+      "Real browser isolation requires " + missing.join(" and ") + ". The full researcher path also applies S-10 to loopback navigation.");
+    return;
+  }
+
+  const browserGroup = await startGroup(ctx, "M14b", { extraEnv: { EGO_BROWSER_BIN: binary } });
+  try {
+    browserGroup.gateway.state.captureText = true;
+    await checkM14bParallelBrowsing(browserGroup, binary, profile, card, out);
+  } catch (error) {
+    card.check("M14b", "Three parallel Researcher sub-runs on separate pages in a persistent conversation space", "must",
+      "three overlapping page requests and model runs, three closed child pages, retained conversation space", false, String(error.message));
+  } finally {
+    await browserGroup.stop();
   }
 }
 

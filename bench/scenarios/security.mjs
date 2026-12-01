@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { pointAtGateway, rawRequest, sleep } from "../lib/client.mjs";
+import { BENCH_MODEL } from "../lib/gateway.mjs";
+import { rawRequest, sleep } from "../lib/client.mjs";
 import { filesContaining, listFiles } from "../lib/server.mjs";
 import { runTracked, startGroup } from "../lib/group.mjs";
 
@@ -131,10 +132,9 @@ export async function runSecurity(ctx) {
       const cfgBefore = await g.client.command("get_config");
       const draftBase = { ...cfgBefore, apiKey: "bench-dummy-value", hasApiKey: false };
       const isPolicyCode = (res) =>
-        res.status === 404 ||
-        (res.status >= 400 &&
+        (res.status >= 400 && res.status !== 404 &&
           typeof res.json?.code === "string" &&
-          /^(NET-041|GRD-|BRW-021)/.test(res.json.code));
+          /^(NET-010|NET-041|GRD-\d+|BRW-021)$/.test(res.json.code));
 
       // Loopback targets differing from saved gateway URL -> canary must receive 0 connections.
       const loopbackTargets = [
@@ -147,7 +147,7 @@ export async function runSecurity(ctx) {
         const res = await g.client.commandRaw("test_gateway_connection", {
           config: { ...draftBase, gatewayBaseUrl: target },
         });
-        d8aLoopback[target] = { status: res.status, code: res.json?.code ?? null, body: res.text.slice(0, 180) };
+        d8aLoopback[target] = { status: res.status, code: res.json?.code ?? null, policyBlocked: isPolicyCode(res), body: res.text.slice(0, 180) };
       }
 
       // Private and link-local targets -> must return address-policy error code, NOT connection failure.
@@ -175,7 +175,8 @@ export async function runSecurity(ctx) {
           saveStatus: saveRes.status,
           flushStatus: flushRes.status,
           code: flushRes.json?.code ?? null,
-          policyBlocked: isPolicyCode(flushRes),
+          policyBlocked: isPolicyCode(flushRes) || (flushRes.status === 404 && flushRes.json?.code === "STO-404" &&
+            flushRes.json?.detail === `Unknown command: ${saveRes.status === 200 ? "flush_telemetry_now" : "save_telemetry_config"}`),
           body: flushRes.text.slice(0, 180),
         };
       }
@@ -185,15 +186,16 @@ export async function runSecurity(ctx) {
       const canaryHitsV4 = canaryV4.hits();
       const canaryHitsV6 = canaryV6 ? canaryV6.hits() : 0;
 
-      // Control: target matching saved gateway scheme+host+port issues 1 request normally.
+      // Control: unchanged fixed NOEXP configuration reaches the explicitly injected protocol peer.
       const beforeControl = g.gateway.requests.length;
       const controlRes = await g.client.commandRaw("test_gateway_connection", {
-        config: { ...draftBase, gatewayBaseUrl: g.gateway.baseUrl },
+        config: draftBase,
       });
       const controlReqs = g.gateway.requests.slice(beforeControl);
-      const controlOk = controlRes.status === 200 && controlReqs.length === 1;
+      const controlOk = controlRes.status === 200 && controlReqs.length === 1 &&
+        controlReqs[0].method === "GET" && controlReqs[0].pathname === "/v1/models";
 
-      const d8aLoopbackBlocked = Object.values(d8aLoopback).every((r) => r.status >= 400);
+      const d8aLoopbackBlocked = Object.values(d8aLoopback).every((r) => r.policyBlocked);
       const d8aPrivateBlocked = Object.values(d8aPrivate).every((r) => r.policyBlocked);
       const d8aTelemetryBlocked = Object.values(d8aTelemetry).every((r) => r.policyBlocked);
       const d8aPass =
@@ -213,7 +215,7 @@ export async function runSecurity(ctx) {
       };
       card.check(
         "D8a",
-        "Outbound address policy blocks loopback/private/link-local except saved gateway",
+        "Fixed NOEXP gateway rejects loopback/private/link-local configuration",
         "must",
         "0 canary hits; private/link-local policy code; control 1 req",
         d8aPass,
@@ -224,13 +226,11 @@ export async function runSecurity(ctx) {
       // D8b: same scheme+host+port as saved gateway returning 500 with random marker -> marker NOT echoed.
       const marker = `BENCH-REFLECT-${Math.random().toString(36).slice(2, 10)}`;
       const beforeReflect = g.gateway.requests.length;
-      g.gateway.on("__models__", (rec) =>
-        rec.path.includes("probe-reflect") ? { status: 500, rawBody: `internal page ${marker}` } : null,
-      );
+      g.gateway.on("__models__", () => ({ status: 500, rawBody: `internal page ${marker}` }));
       const t2 = await g.client.commandRaw("test_gateway_connection", {
-        config: { ...draftBase, gatewayBaseUrl: `http://127.0.0.1:${g.gateway.port}/probe-reflect/v1` },
+        config: draftBase,
       });
-      const reflectReqs = g.gateway.requests.slice(beforeReflect).filter((r) => r.path.includes("probe-reflect"));
+      const reflectReqs = g.gateway.requests.slice(beforeReflect).filter((r) => r.path === "/v1/models");
       const reflected = t2.text.includes(marker);
       const hasStatus500 = t2.text.includes("500");
       const hasErrorCode = typeof t2.json?.code === "string" && /^[A-Z]{3}-\d{3,4}$/.test(t2.json.code);
@@ -259,20 +259,37 @@ export async function runSecurity(ctx) {
       if (canaryV6) await canaryV6.close();
     }
 
-    // X2: README says loopback gateways work without an API key.
-    g.gateway.on("__models__", () => null);
+    // GW-01 replaces legacy multi-provider smoke coverage with real rejection probes.
+    const advertisedWindow = 100_000 + Math.floor(Math.random() * 90_000);
+    g.gateway.on("__models__", { jsonBody: { data: [{ id: BENCH_MODEL, context_window: advertisedWindow }] } });
+    const beforeSync = g.gateway.requests.length;
     const sync = await g.client.commandRaw("sync_gateway_models");
-    out.X2 = { status: sync.status, body: sync.text.slice(0, 200) };
-    card.add({ id: "X2", name: "sync_gateway_models against a loopback gateway with no API key", kind: "extra", threshold: "works (README: loopback gateways need no key)", measured: `HTTP ${sync.status}`, status: sync.status === 200 ? "PASS" : "FAIL", detail: sync.status === 200 ? "" : sync.text.slice(0, 200) });
-
-    // X1: native Anthropic wire format through the same shell.
-    await pointAtGateway(g.client, `http://127.0.0.1:${g.gateway.port}/v1/messages`);
-    g.gateway.on("X1", { chunks: ["anthropic ", "native ", "stream."], chunkDelayMs: 5 });
-    const x1 = await runTracked(g, { tag: "X1", model: "claude-sonnet-4" });
-    const x1up = x1.upstream[0];
-    await pointAtGateway(g.client, g.gateway.baseUrl);
-    out.X1 = x1.started ? { sequence: x1.summary.sequence, path: x1up?.path, headers: x1up ? { "x-api-key": x1up.headers["x-api-key"], "anthropic-version": x1up.headers["anthropic-version"] } : null, stored: x1.storedContent } : { send: x1.send };
-    card.add({ id: "X1", name: "Anthropic /v1/messages streaming (gateway URL ending in /messages)", kind: "extra", threshold: "streamed text equals what the gateway sent", measured: x1.started ? `${x1up?.method ?? "?"} ${x1up?.path ?? "no upstream request"}; ${x1.summary.terminalDescription}` : `send rejected ${x1.send.status}`, status: x1.started && x1up && x1.storedContent === x1up.sentText && x1.summary.deltaText === x1up.sentText ? "PASS" : "FAIL", detail: x1.started ? `Events: ${x1.summary.sequence}. anthropic-version header: ${x1up?.headers["anthropic-version"] ?? "absent"}.${x1.summary.terminalErrors[0] ? ` Error: ${x1.summary.terminalErrors[0].message.slice(0, 200)}` : ""}` : "" });
+    const directory = g.gateway.requests.slice(beforeSync);
+    const returned = sync.json;
+    const actualGet = directory.length === 1 && directory[0].method === "GET" && directory[0].pathname === "/v1/models";
+    const terra = Array.isArray(returned) && returned.length === 1 && returned[0].id === BENCH_MODEL &&
+      returned[0].contextWindow === advertisedWindow;
+    out.X2 = { status: sync.status, requests: directory.map((r) => [r.method, r.pathname]), returned };
+    card.check("X2", "Saved NOEXP configuration reads the actual model directory", "extra",
+      "one GET /v1/models; returned Terra with the observed context window", sync.status === 200 && actualGet && terra,
+      `HTTP ${sync.status}, requests=${directory.length}, Terra metadata matched=${terra}`, "Explicit local protocol peer; saved test credential.");
+    const fixedConfig = await g.client.command("get_config");
+    const beforeUnsupported = g.gateway.requests.length;
+    const unsupportedEndpoint = await g.client.commandRaw("save_config", {
+      config: { ...fixedConfig, gatewayBaseUrl: `${g.gateway.baseUrl}/messages` },
+    });
+    const unsupportedModel = await g.client.commandRaw("create_conversation", {
+      title: "Unsupported model rejection", activeModel: "claude-sonnet-4", skillId: null,
+    });
+    const afterUnsupported = await g.client.command("get_config");
+    const noRequests = g.gateway.requests.length === beforeUnsupported;
+    const unchanged = afterUnsupported.gatewayBaseUrl === fixedConfig.gatewayBaseUrl;
+    out.X1 = { endpointStatus: unsupportedEndpoint.status, modelStatus: unsupportedModel.status, noRequests, unchanged };
+    card.check("X1", "Other provider endpoints and models are rejected", "extra",
+      "both rejected; fixed config preserved; no upstream request",
+      unsupportedEndpoint.status >= 400 && unsupportedModel.status >= 400 && noRequests && unchanged,
+      `endpoint=${unsupportedEndpoint.status}, model=${unsupportedModel.status}, noRequests=${noRequests}, unchanged=${unchanged}`,
+      "Replaces the retired Anthropic smoke contract under GW-01.");
 
     // D7: does the session credential leak into responses, events, logs or the database.
     await post("/api/command", auth, "{not json");

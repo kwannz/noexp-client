@@ -1,0 +1,253 @@
+mod events;
+mod request;
+mod websocket;
+pub(crate) use websocket::Sessions;
+#[cfg(test)]
+mod tests;
+
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use kernel::{ModelClient, ModelStreamRequest, StreamAttemptError, StreamAttemptOutput};
+use serde::Serialize;
+use tokio::sync::watch;
+
+use crate::sse::HttpModelClient;
+use events::{Accumulator, OnDelta, Response};
+use request::CreateResponse;
+
+const MAX_EVENT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Serialize)]
+struct HttpCreate<'a> {
+    #[serde(flatten)]
+    request: &'a CreateResponse,
+    stream: bool,
+}
+
+#[derive(Default)]
+struct EventStream {
+    line: Vec<u8>,
+    data: Vec<u8>,
+}
+
+impl EventStream {
+    fn consume(
+        &mut self,
+        bytes: &[u8],
+        state: &mut Accumulator<'_>,
+        emit: OnDelta<'_>,
+    ) -> Result<bool, StreamAttemptError> {
+        for chunk in bytes.split_inclusive(|byte| *byte == b'\n') {
+            if self
+                .line
+                .len()
+                .saturating_add(chunk.len())
+                .saturating_add(self.data.len())
+                > MAX_EVENT_BYTES
+            {
+                return Err(state.error("Responses stream event exceeds the size limit"));
+            }
+            self.line.extend_from_slice(chunk);
+            if !self.line.ends_with(b"\n") {
+                continue;
+            }
+            self.line.pop();
+            if self.line.last() == Some(&b'\r') {
+                self.line.pop();
+            }
+            if self.line.is_empty() && !self.data.is_empty() {
+                if state.event(&self.data, emit)? {
+                    return Ok(true);
+                }
+                self.data.clear();
+            } else if let Some(value) = self.line.strip_prefix(b"data:") {
+                if !self.data.is_empty() {
+                    self.data.push(b'\n');
+                }
+                let value = match value.strip_prefix(b" ") {
+                    Some(value) => value,
+                    None => value,
+                };
+                self.data.extend_from_slice(value);
+            }
+            self.line.clear();
+        }
+        Ok(false)
+    }
+}
+
+pub(crate) async fn stream_http(
+    client: &HttpModelClient,
+    req: &ModelStreamRequest<'_>,
+    origin: &str,
+    first_deadline: Instant,
+    idle: Duration,
+    cancel: &mut watch::Receiver<bool>,
+    emit: OnDelta<'_>,
+) -> Result<StreamAttemptOutput, StreamAttemptError> {
+    let mut state = Accumulator::new(req.on_accepted);
+    if *cancel.borrow() {
+        return state.finish(true);
+    }
+    let body = CreateResponse::from(req);
+    let mut request = client
+        .client()
+        .post(format!("{origin}/responses"))
+        .header("accept", "text/event-stream")
+        .json(&HttpCreate {
+            request: &body,
+            stream: true,
+        });
+    if !req.config.api_key.trim().is_empty() {
+        request = request.bearer_auth(req.config.api_key.trim());
+    }
+    let remaining = first_deadline.saturating_duration_since(Instant::now());
+    let Some(response) = client
+        .send_gateway_request(request, remaining, cancel)
+        .await?
+    else {
+        return state.finish(true);
+    };
+    let content_type = match response.headers().get(reqwest::header::CONTENT_TYPE) {
+        Some(value) => value
+            .to_str()
+            .map_err(|_| state.error("Invalid Content-Type from Responses"))?,
+        None => return Err(state.error("Responses reply has no Content-Type")),
+    };
+    let media_type = match content_type.split_once(';') {
+        Some((kind, _)) => kind,
+        None => content_type,
+    };
+    let is_json = match media_type.trim() {
+        "application/json" => true,
+        "text/event-stream" => false,
+        other => return Err(state.error(format!("Unsupported Responses content type {other}"))),
+    };
+    let mut frames = EventStream::default();
+    let mut json = Vec::new();
+    let mut stream = response.bytes_stream();
+    let mut deadline = tokio::time::Instant::from_std(first_deadline);
+    let mut cancel_open = true;
+    loop {
+        let next = tokio::select! {
+            biased;
+            result = cancel.changed(), if cancel_open => {
+                if result.is_err() { cancel_open = false; }
+                if *cancel.borrow() { return state.finish(true); }
+                continue;
+            }
+            () = tokio::time::sleep_until(deadline) => {
+                let mut error = state.error("Responses first-byte or stream idle timeout");
+                error.upstream_response_class = None;
+                return Err(error);
+            },
+            next = stream.next() => next,
+        };
+        let Some(chunk) = next else {
+            break;
+        };
+        let bytes =
+            chunk.map_err(|_| state.error("Connection interrupted while reading Responses"))?;
+        if bytes.is_empty() {
+            continue;
+        }
+        if is_json {
+            if json.len().saturating_add(bytes.len()) > MAX_EVENT_BYTES {
+                return Err(state.error("Responses JSON exceeds the size limit"));
+            }
+            json.extend_from_slice(&bytes);
+            deadline = tokio::time::Instant::now() + idle;
+        } else {
+            let before = state.progress;
+            if frames.consume(&bytes, &mut state, emit)? {
+                return state.finish(false);
+            }
+            if state.progress != before {
+                deadline = tokio::time::Instant::now() + idle;
+            }
+        }
+    }
+    if is_json {
+        let value: serde_json::Value =
+            serde_json::from_slice(&json).map_err(|error| state.invalid_event(error))?;
+        if let Some(error) = crate::protocol::gateway_response_error(&value, "", "") {
+            return Err(error);
+        }
+        let response: Response =
+            serde_json::from_value(value).map_err(|error| state.invalid_event(error))?;
+        state.terminal(response, emit)?;
+    }
+    state.finish(false)
+}
+
+pub(crate) async fn stream(
+    client: &HttpModelClient,
+    req: &ModelStreamRequest<'_>,
+    origin: &str,
+    cancel: &mut watch::Receiver<bool>,
+    emit: OnDelta<'_>,
+) -> Result<StreamAttemptOutput, StreamAttemptError> {
+    let deadline =
+        Instant::now() + crate::sse::effective_first_byte_timeout(client.first_byte_timeout)
+            .saturating_sub(req.directory_wait);
+    let idle = client.chunk_idle_timeout;
+    match wait(client.model_spec(req.config, false), cancel, deadline.into()).await {
+        Wait::Ready(Ok(_)) => {}
+        Wait::Ready(Err(error)) => return Err(StreamAttemptError {
+            error, retryable: false, upstream_response_class: None,
+            partial_content: String::new(), partial_reasoning: String::new(),
+        }),
+        Wait::Cancelled => return Accumulator::default().finish(true),
+        Wait::TimedOut => return Err(Accumulator::default().transport_error("Gateway first-byte timeout while verifying model availability")),
+    }
+    match req.config.gateway_transport {
+        kernel::GatewayTransport::Http => {
+            stream_http(client, req, origin, deadline, idle, cancel, emit).await
+        }
+        kernel::GatewayTransport::Websocket => {
+            match websocket::stream(&client.sessions, req, origin, deadline, idle, cancel, emit)
+                .await?
+            {
+                websocket::Outcome::Finished(output) => Ok(output),
+                websocket::Outcome::UseHttp { notify } => {
+                    if notify {
+                        let notice =
+                            "WebSocket upgrade unavailable. Switching to Responses over HTTP.";
+                        tracing::warn!(code = "NET-015", notice);
+                        if let Some(observer) = req.on_notice {
+                            observer("NET-015", notice);
+                        }
+                    }
+                    stream_http(client, req, origin, deadline, idle, cancel, emit).await
+                }
+            }
+        }
+    }
+}
+
+enum Wait<T> {
+    Ready(T),
+    Cancelled,
+    TimedOut,
+}
+async fn wait<F: std::future::Future>(
+    future: F,
+    cancel: &mut watch::Receiver<bool>,
+    deadline: tokio::time::Instant,
+) -> Wait<F::Output> {
+    if *cancel.borrow() {
+        return Wait::Cancelled;
+    }
+    tokio::pin!(future);
+    tokio::select! {
+        biased;
+        cancelled=async { cancel.wait_for(|value|*value).await.is_ok() } => {
+            if cancelled { Wait::Cancelled } else {
+                match tokio::time::timeout_at(deadline,future).await { Ok(value)=>Wait::Ready(value),Err(_)=>Wait::TimedOut }
+            }
+        }
+        ()=tokio::time::sleep_until(deadline)=>Wait::TimedOut,
+        output=&mut future=>Wait::Ready(output),
+    }
+}

@@ -8,6 +8,7 @@
 //
 // Exports `runLatency(ctx)` and is also directly runnable via:
 //   node bench/scenarios/latency.mjs [--profile=debug|release] [--samples=10] [--strict]
+import { BENCH_MODEL } from "../lib/gateway.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -97,7 +98,7 @@ export function formatBreakdownTable(summary) {
 
 async function measureOneTurn(g, convId, tag, promptText) {
   const beforeCount = g.gateway.byTag(tag).length;
-  const send = await g.client.send(convId, `[[${tag}]] ${promptText}`, { model: "gpt-4.1" });
+  const send = await g.client.send(convId, `[[${tag}]] ${promptText}`, { model: BENCH_MODEL });
   if (!send.started) {
     throw new Error(`send_message failed for ${tag}: HTTP ${send.status} ${JSON.stringify(send.error)}`);
   }
@@ -196,7 +197,7 @@ export async function runLatency(ctx) {
     fs.writeFileSync(path.join(ws, "notes.tmp"), "untracked working note\n");
 
     // 3. Create conversation, mount palace, bind workspace, seed realistic multi-turn history.
-    const conv = await newConversation(g, "latency benchmark", "gpt-4.1");
+    const conv = await newConversation(g, "latency benchmark", BENCH_MODEL);
     const mountRes = await g.client.commandRaw("mount_palaces", {
       conversationId: conv.id,
       palaceIds: [palaceId],
@@ -219,14 +220,14 @@ export async function runLatency(ctx) {
 
     // Seed a couple extra turns + a retry sibling branch so history has non-trivial tree shape.
     const seed1 = await g.client.send(conv.id, "[[L1S]] Summarize the deployment host ironbark.", {
-      model: "gpt-4.1",
+      model: BENCH_MODEL,
     });
     if (seed1.started) await g.client.waitTerminal(seed1.started.runId, 30_000);
     if (seed1.started?.assistantMessageId) {
       const retry = await g.client.commandRaw("retry_message_with_model", {
         conversationId: conv.id,
         targetAssistantId: seed1.started.assistantMessageId,
-        model: "gpt-4.1",
+        model: BENCH_MODEL,
         enableThinking: false,
         enableBrowser: false,
       });

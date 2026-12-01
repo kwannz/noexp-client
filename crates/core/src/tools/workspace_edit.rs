@@ -9,26 +9,24 @@
 //! - Unconditionally enforces `check_read_before_edit` (`GRD-040`).
 //! - Rejects empty `old_string`, no-op (`old_string == new_string`), 0 matches (`WKS-020`),
 //!   and ambiguous multi-match without `replace_all` (`WKS-021`).
-//! - Writes atomically via same-directory temporary file + `std::fs::rename`.
+//! - Writes through the same checked workspace file boundary as the editor.
 //! - Records the edit in `RunGroundingLedger::record_edited_file`.
 
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use uuid::Uuid;
+use crate::guard::workspace_files::WorkspaceTextFile;
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::{
-    evaluate_workspace_action_with_grants, resolve_sandboxed_path, PermissionVerdict,
+    evaluate_workspace_action_with_grants, PermissionVerdict,
     WorkspaceAction,
 };
 use crate::tools::workspace_tools::{
     conversation_has_file_edit_grant, enforce_verdict, record_workspace_trace,
-    WorkspaceToolContext, MAX_WORKSPACE_READ_BYTES,
+    WorkspaceToolContext,
 };
 use kernel::{AppError, AppResult, ErrorClass};
 
@@ -133,9 +131,9 @@ pub async fn execute_workspace_edit_file(
     }
 
     // 4. Read existing file and verify match uniqueness BEFORE asking in Supervised mode.
-    let resolved = resolve_sandboxed_path(ctx.workspace_root, &raw, true)?;
-    let (original, match_count, existing_perms) =
-        read_and_validate_edit_target(&resolved, trimmed, &args)?;
+    let target = WorkspaceTextFile::for_model(ctx.workspace_root, &raw)?;
+    let (original, match_count, initial_revision) =
+        read_and_validate_edit_target(&target, trimmed, &args)?;
 
     // 5. Enforce Supervised AskGate (Allow passes immediately; Ask waits on AskGate).
     let needs_ask = matches!(verdict, PermissionVerdict::Ask { .. });
@@ -147,10 +145,10 @@ pub async fn execute_workspace_edit_file(
     .await?;
 
     // Re-read after an async Ask wait so concurrent modifications cannot be silently clobbered.
-    let (latest_original, final_matches, final_perms) = if needs_ask {
-        read_and_validate_edit_target(&resolved, trimmed, &args)?
+    let (latest_original, final_matches, final_revision) = if needs_ask {
+        read_and_validate_edit_target(&target, trimmed, &args)?
     } else {
-        (original, match_count, existing_perms)
+        (original, match_count, initial_revision)
     };
 
     let (updated, replacements) = if args.replace_all {
@@ -166,7 +164,8 @@ pub async fn execute_workspace_edit_file(
     };
 
     // 6. Atomic write: same-directory temp file + rename.
-    atomic_write_file(&resolved, updated.as_bytes(), trimmed, final_perms)?;
+    let (lines_added, lines_removed, diff_preview) = build_diff_summary(trimmed, &latest_original, &updated);
+    target.save(updated, Some(&final_revision))?;
 
     // 7. Record edited file in RunGroundingLedger.
     {
@@ -182,9 +181,6 @@ pub async fn execute_workspace_edit_file(
             );
         }
     }
-
-    let (lines_added, lines_removed, diff_preview) =
-        build_diff_summary(trimmed, &latest_original, &updated);
 
     record_workspace_trace(
         ctx,
@@ -206,35 +202,11 @@ pub async fn execute_workspace_edit_file(
 }
 
 fn read_and_validate_edit_target(
-    resolved: &Path,
+    target: &WorkspaceTextFile,
     display_path: &str,
     args: &WorkspaceEditArgs,
-) -> AppResult<(String, usize, fs::Permissions)> {
-    let meta = fs::metadata(resolved).map_err(|err| {
-        AppError::InvalidInput(format!(
-            "Target file '{display_path}' does not exist or cannot be inspected: {err}"
-        ))
-    })?;
-    if !meta.is_file() {
-        return Err(AppError::InvalidInput(format!(
-            "Target '{display_path}' is not a regular file"
-        )));
-    }
-    if meta.len() > MAX_WORKSPACE_READ_BYTES {
-        return Err(AppError::coded(
-            "WKS-011",
-            ErrorClass::UserFixable,
-            format!(
-                "File '{display_path}' ({} bytes) exceeds maximum editable size of {MAX_WORKSPACE_READ_BYTES} bytes",
-                meta.len()
-            ),
-        ));
-    }
-    let permissions = meta.permissions();
-    let original = fs::read_to_string(resolved).map_err(|err| {
-        AppError::InvalidInput(format!("Failed to read '{display_path}': {err}"))
-    })?;
-
+) -> AppResult<(String, usize, String)> {
+    let (original, revision) = target.read_editable()?;
     let match_count = original.matches(&args.old_string).count();
     if match_count == 0 {
         return Err(AppError::coded(
@@ -254,60 +226,7 @@ fn read_and_validate_edit_target(
             ),
         ));
     }
-    Ok((original, match_count, permissions))
-}
-
-fn atomic_write_file(
-    resolved: &Path,
-    bytes: &[u8],
-    display_path: &str,
-    existing_perms: fs::Permissions,
-) -> AppResult<()> {
-    let parent = resolved.parent().ok_or_else(|| {
-        AppError::Internal(format!(
-            "Target '{display_path}' has no parent directory for atomic write"
-        ))
-    })?;
-    let tmp_name = format!(".noexp-edit-{}.tmp", Uuid::new_v4().simple());
-    let tmp_path = parent.join(tmp_name);
-
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::set_permissions(&tmp_path, existing_perms)?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        if let Err(rm_err) = fs::remove_file(&tmp_path) {
-            tracing::debug!(
-                path = %tmp_path.display(),
-                error = %rm_err,
-                "Failed to clean temporary edit file after write error"
-            );
-        }
-        return Err(AppError::Internal(format!(
-            "Failed to stage atomic write for '{display_path}': {err}"
-        )));
-    }
-
-    if let Err(err) = fs::rename(&tmp_path, resolved) {
-        if let Err(rm_err) = fs::remove_file(&tmp_path) {
-            tracing::debug!(
-                path = %tmp_path.display(),
-                error = %rm_err,
-                "Failed to clean temporary edit file after rename error"
-            );
-        }
-        return Err(AppError::Internal(format!(
-            "Failed to atomically replace '{display_path}': {err}"
-        )));
-    }
-    Ok(())
+    Ok((original, match_count, revision))
 }
 
 fn build_diff_summary(path: &str, original: &str, updated: &str) -> (usize, usize, String) {

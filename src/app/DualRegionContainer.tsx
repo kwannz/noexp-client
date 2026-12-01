@@ -1,5 +1,6 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { PanelKind, RegionId, WorkspaceLayout } from "@/core/layoutModel";
+import { MAX_REGION_PCT, MIN_CHAT_WIDTH_PX } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
 import { SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -17,6 +18,7 @@ interface DualRegionContainerProps {
   onResetSplitWidth: () => void;
   chatPane: ReactNode;
   workspacePane: ReactNode;
+  sideChat?: boolean;
 }
 
 export function DualRegionContainer({
@@ -32,6 +34,7 @@ export function DualRegionContainer({
   onResetSplitWidth,
   chatPane,
   workspacePane,
+  sideChat = false,
 }: DualRegionContainerProps) {
   const { t } = useI18n();
 
@@ -48,8 +51,8 @@ export function DualRegionContainer({
               value={narrowActivePane}
               onChange={onNarrowPaneChange}
               options={[
-                { value: "chat", label: t("layout.chatPaneTitle") },
-                { value: "workspace", label: t("layout.workspacePaneTitle") },
+                { value: "chat", label: t(sideChat ? "side.main" : "layout.chatPaneTitle") },
+                { value: "workspace", label: t(sideChat ? "side.title" : "layout.workspacePaneTitle") },
               ]}
             />
           </div>
@@ -78,6 +81,7 @@ export function DualRegionContainer({
   const regionB = layout.regions[1];
   const panelFor = (id: RegionId) =>
     layout.placement.chat === id ? chatPane : workspacePane;
+  const minChatWidth = `min(${MIN_CHAT_WIDTH_PX}px, ${MAX_REGION_PCT}%)`;
 
   return (
     <div
@@ -86,7 +90,7 @@ export function DualRegionContainer({
     >
       <div
         data-region="a"
-        style={{ flex: `${regionA.width} 1 0%`, contain: "layout style" }}
+        style={{ flex: `${regionA.width} 1 0%`, minWidth: layout.placement.chat === regionA.id ? minChatWidth : undefined, contain: "layout style" }}
         className={cn(
           "min-w-0 h-full flex overflow-hidden relative",
           dragSwapTargetRegion === "a" &&
@@ -107,7 +111,7 @@ export function DualRegionContainer({
       >
         <span
           className={cn(
-            "h-full w-px transition-colors duration-[150ms]",
+            "h-full w-px transition-colors duration-[var(--dur-fast)]",
             isDraggingSplit
               ? "bg-accent-warm w-[2px]"
               : "bg-transparent group-hover:bg-accent-warm/70",
@@ -117,7 +121,7 @@ export function DualRegionContainer({
 
       <div
         data-region="b"
-        style={{ flex: `${regionB.width} 1 0%`, contain: "layout style" }}
+        style={{ flex: `${regionB.width} 1 0%`, minWidth: layout.placement.chat === regionB.id ? minChatWidth : undefined, contain: "layout style" }}
         className={cn(
           "min-w-0 h-full flex overflow-hidden relative",
           dragSwapTargetRegion === "b" &&

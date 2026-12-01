@@ -8,17 +8,12 @@
 //! - When the conversation is idle, a new run is spawned automatically with the injected
 //!   message.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
+use kernel::{AppError, AppResult, EventSink, QueuedMessageStatus, SendMessageRequest};
 
-use kernel::{AppError, AppResult, EventSink, RunPhase, SendMessageRequest};
-
-use crate::run::events::RunTraceRecorder;
-use crate::run::memory_recall::{
-    is_untrusted_user_node, record_untrusted_snippet, UntrustedCorpusRegistry,
-};
+use crate::run::events::TerminalTrackingSink;
 use crate::run::runner::RunEngine;
 
 /// Message injected into an active run or used to wake an idle conversation.
@@ -28,6 +23,7 @@ pub struct InjectedMessage {
     pub source: String,
     /// Full message text delivered to the model.
     pub content: String,
+    pub(crate) queued_message_id: Option<String>,
 }
 
 impl InjectedMessage {
@@ -35,6 +31,7 @@ impl InjectedMessage {
         Self {
             source: source.into(),
             content: content.into(),
+            queued_message_id: None,
         }
     }
 
@@ -59,39 +56,27 @@ pub enum InjectOutcome {
     },
 }
 
-#[derive(Default)]
-struct InjectState {
-    active_by_conversation: HashMap<String, String>,
-    queues_by_run: HashMap<String, VecDeque<InjectedMessage>>,
+struct ActiveRootRun {
+    run_id: String,
+    conversation_id: String,
+    sink: Arc<TerminalTrackingSink>,
+    pending: VecDeque<InjectedMessage>,
 }
 
-/// Thread-safe registry tracking active root runs per conversation and pending injected messages.
+/// Root runs in registration order, including concurrently streaming branches of one conversation.
 #[derive(Default)]
 pub struct InjectRegistry {
-    state: Mutex<InjectState>,
+    runs: Mutex<Vec<ActiveRootRun>>,
 }
 
-/// RAII guard unregistering a conversation's active root run from `InjectRegistry` on drop.
 pub(crate) struct ActiveConversationRunGuard {
     registry: Arc<InjectRegistry>,
-    conversation_id: String,
     run_id: String,
 }
 
 impl Drop for ActiveConversationRunGuard {
     fn drop(&mut self) {
-        let mut guard = match self.registry.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let is_same = match guard.active_by_conversation.get(&self.conversation_id) {
-            Some(current) => current == &self.run_id,
-            None => false,
-        };
-        if is_same {
-            guard.active_by_conversation.remove(&self.conversation_id);
-        }
-        guard.queues_by_run.remove(&self.run_id);
+        self.registry.lock().retain(|run| run.run_id != self.run_id);
     }
 }
 
@@ -100,58 +85,44 @@ impl InjectRegistry {
         Self::default()
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<ActiveRootRun>> {
+        match self.runs.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    pub(crate) fn live_sinks(&self, conversation_id: &str) -> Vec<Arc<TerminalTrackingSink>> {
+        self.lock().iter().filter(|run| run.conversation_id == conversation_id)
+            .map(|run| Arc::clone(&run.sink)).collect()
+    }
+
     pub(crate) fn register_active_run(
         self: &Arc<Self>,
         conversation_id: &str,
         run_id: &str,
+        sink: Arc<TerminalTrackingSink>,
     ) -> ActiveConversationRunGuard {
-        let mut guard = match self.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard
-            .active_by_conversation
-            .insert(conversation_id.to_string(), run_id.to_string());
-        guard
-            .queues_by_run
-            .entry(run_id.to_string())
-            .or_insert_with(VecDeque::new);
+        self.lock().push(ActiveRootRun {
+            run_id: run_id.to_string(),
+            conversation_id: conversation_id.to_string(),
+            sink,
+            pending: VecDeque::new(),
+        });
         ActiveConversationRunGuard {
             registry: Arc::clone(self),
-            conversation_id: conversation_id.to_string(),
             run_id: run_id.to_string(),
         }
     }
 
     pub fn active_run_for_conversation(&self, conversation_id: &str) -> Option<String> {
-        let guard = match self.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard.active_by_conversation.get(conversation_id).cloned()
+        self.lock().iter().rev().find(|run| run.conversation_id == conversation_id)
+            .map(|run| run.run_id.clone())
     }
 
-    pub fn enqueue_for_run(&self, run_id: &str, message: InjectedMessage) -> bool {
-        let mut guard = match self.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        match guard.queues_by_run.get_mut(run_id) {
-            Some(queue) => {
-                queue.push_back(message);
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn drain_for_run(&self, run_id: &str) -> Vec<InjectedMessage> {
-        let mut guard = match self.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        match guard.queues_by_run.get_mut(run_id) {
-            Some(queue) => queue.drain(..).collect(),
+    pub(crate) fn drain_for_run(&self, run_id: &str) -> Vec<InjectedMessage> {
+        match self.lock().iter_mut().find(|run| run.run_id == run_id) {
+            Some(run) => run.pending.drain(..).collect(),
             None => Vec::new(),
         }
     }
@@ -165,7 +136,7 @@ pub fn inject(
     engine: &RunEngine,
     conversation_id: &str,
     run_id: Option<&str>,
-    message: InjectedMessage,
+    mut message: InjectedMessage,
     sink: Arc<dyn EventSink>,
 ) -> AppResult<InjectOutcome> {
     let clean_conv = conversation_id.trim();
@@ -174,31 +145,44 @@ pub fn inject(
             "inject requires a non-empty conversation_id".to_string(),
         ));
     }
-    if message.content.trim().is_empty() {
+    if let Some(id) = message.queued_message_id.as_deref() {
+        let queue = engine.store.list_message_queue(clean_conv)?;
+        if !queue.items.iter().any(|item| item.id == id && item.status == QueuedMessageStatus::Pending) {
+            return Err(AppError::NotFound("The queued message is no longer pending in this conversation.".into()));
+        }
+    } else if message.content.trim().is_empty() {
         return Err(AppError::InvalidInput(
             "inject requires non-empty message content".to_string(),
         ));
     }
 
-    let candidate_run_id = match run_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(explicit) => Some(explicit.to_string()),
-        None => engine.injections.active_run_for_conversation(clean_conv),
-    };
-
-    if let Some(active_run_id) = candidate_run_id {
-        if engine.injections.enqueue_for_run(&active_run_id, message.clone()) {
-            tracing::info!(
-                module = "RUN",
-                code = "RUN-060",
-                conversation_id = %clean_conv,
-                run_id = %active_run_id,
-                source = %message.source,
-                "Queued injected message into active run"
-            );
-            return Ok(InjectOutcome::QueuedIntoActiveRun {
-                run_id: active_run_id,
-            });
+    let explicit = run_id.map(str::trim).filter(|id| !id.is_empty());
+    {
+        let mut runs = engine.injections.lock();
+        if let Some(id) = message.queued_message_id.as_deref() {
+            if runs.iter().any(|run| run.pending.iter().any(|pending| pending.queued_message_id.as_deref() == Some(id))) {
+                return Err(AppError::InvalidInput("This queued message is already scheduled for delivery.".into()));
+            }
         }
+        let target = runs.iter_mut().rev().find(|run| {
+            run.conversation_id == clean_conv && explicit.is_none_or(|id| id == run.run_id)
+        });
+        if let Some(run) = target {
+            if message.source == "user" && message.queued_message_id.is_none() {
+                let saved = engine.store.enqueue_message(clean_conv, &message.content, &[])?;
+                message.queued_message_id = Some(saved.id);
+            }
+            let run_id = run.run_id.clone();
+            tracing::info!(
+                module = "RUN", code = "RUN-060", conversation_id = %clean_conv,
+                run_id = %run_id, source = %message.source, "Queued injected message into active run"
+            );
+            run.pending.push_back(message);
+            return Ok(InjectOutcome::QueuedIntoActiveRun { run_id });
+        }
+    }
+    if explicit.is_some() || message.queued_message_id.is_some() {
+        return Err(AppError::InvalidInput("The selected reply is no longer running in this conversation.".into()));
     }
 
     let conv = engine.store.get_conversation(clean_conv)?;
@@ -228,70 +212,4 @@ pub fn inject(
         run_id: started.run_id,
         assistant_message_id: started.assistant_message_id,
     })
-}
-
-/// Drains any pending injected messages for `run_id` and appends them to the active
-/// OpenAI / Claude message vectors before the next model turn. When `assistant_reply` is
-/// non-empty (e.g. a text-only turn that is continuing because an injected message arrived),
-/// records the assistant's reply first so provider turn alternation stays valid.
-/// Returns `true` if at least one message was injected.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn drain_injected_into_messages(
-    registry: &InjectRegistry,
-    untrusted_corpus: &UntrustedCorpusRegistry,
-    conversation_id: &str,
-    run_id: &str,
-    turn: u32,
-    is_claude: bool,
-    assistant_reply: Option<&str>,
-    openai_messages: &mut Vec<Value>,
-    claude_messages: &mut Vec<Value>,
-    tainted_by_untrusted: &mut bool,
-    untrusted_sources: &mut Vec<String>,
-    trace: &RunTraceRecorder<'_>,
-) -> bool {
-    let drained = registry.drain_for_run(run_id);
-    if drained.is_empty() {
-        return false;
-    }
-    if let Some(reply) = assistant_reply.filter(|s| !s.trim().is_empty()) {
-        if is_claude {
-            claude_messages.push(json!({ "role": "assistant", "content": reply }));
-        } else {
-            openai_messages.push(json!({ "role": "assistant", "content": reply }));
-        }
-    }
-    for msg in &drained {
-        let formatted = msg.format_for_turn();
-        if msg.source.starts_with("system:") || is_untrusted_user_node(&formatted) {
-            *tainted_by_untrusted = true;
-            record_untrusted_snippet(untrusted_corpus, conversation_id, &formatted);
-            let clipped: String = formatted.trim().chars().take(8_000).collect();
-            if !clipped.is_empty() {
-                untrusted_sources.push(clipped);
-            }
-        }
-        if is_claude {
-            claude_messages.push(json!({
-                "role": "user",
-                "content": formatted,
-            }));
-        } else {
-            openai_messages.push(json!({
-                "role": "user",
-                "content": formatted,
-            }));
-        }
-        let preview: String = msg.content.chars().take(200).collect();
-        trace.record(
-            RunPhase::CompilingPrompt,
-            turn,
-            0,
-            0,
-            "inject_delivered",
-            None,
-            format!("source={} preview={preview}", msg.source),
-        );
-    }
-    true
 }

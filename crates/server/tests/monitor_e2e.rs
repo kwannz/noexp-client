@@ -7,22 +7,25 @@
 //! 3. Corrupt SSE stream emits `RunEvent::Error` with `errorCode` + `sourceFile:sourceLine`
 //!    and broadcast overflow emits `system:lagged` for client resync via `GetConversationTree`
 //! 4. Desktop `SubmitFeedback` redacts secrets, appends monotonic `run_trace` seq, and
-//!    non-blockingly forwards to self-hosted `/api/feedback/ingest`
-//! 5. Desktop `FlushTelemetryNow` uploads Tier 1 Stats (with `sourceFile:sourceLine`, zero body)
+//!    keeps a local record of the reported failure
+//! 5. Explicit reporter requests submit feedback and stats (with source location and no chat body)
 //!    to `/api/telemetry/ingest` and `GET /api/monitor/summary` aggregates the exact hotspot
 
 use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
 
-use app::AppContext;
+#[path = "../../../tests/support/application.rs"]
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use kernel::{
     AppErrorPayload, Command, Conversation, FeedbackReport, GlobalConfig, GuardRuleException,
     RunEvent, RunPhase, RunPhasePayload, MonitorDashboardSnapshot, RunStartedResponse,
     SendMessageRequest,
 };
 use serde_json::{json, Value};
-use server::{start_server_with_context, ServerConfig};
+use server::start_server_with_context;
 use tempfile::tempdir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -111,32 +114,15 @@ fn decode_chunked(raw: &str) -> String {
     out
 }
 
-async fn spawn_corrupt_sse_gateway() -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind corrupt gateway");
-    let addr = listener.local_addr().expect("gateway addr");
+async fn spawn_corrupt_sse_gateway() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback peer");
+    let addr = listener.local_addr().expect("gateway address");
     let handle = tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 8192];
-            let Ok(n) = sock.read(&mut buf).await else {
-                continue;
-            };
-            if n == 0 {
-                continue;
-            }
-            let body = "data: {not-valid-sse-json\n\n";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            if sock.write_all(resp.as_bytes()).await.is_err() {
-                continue;
-            }
-        }
+        let request = responses::serve(&listener, "200 OK", "text/event-stream", "data: {not-valid-sse-json\n\n").await;
+        assert!(request.has_bearer);
+        assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
     });
-    (format!("http://{addr}/v1"), handle)
+    (addr, handle)
 }
 
 #[tokio::test]
@@ -147,24 +133,18 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     fs::write(dist_dir.join("index.html"), "<!doctype html><html><body>noexp</body></html>")
         .expect("write index");
 
-    let http_ctx = AppContext::open(dir.path().join("http-server.db")).expect("open http ctx");
+    let (address, gw_task) = spawn_corrupt_sse_gateway().await;
+    let http_ctx = support::open(&dir.path().join("http"), address);
     let broadcast_for_lag = http_ctx.broadcast_sink();
-    let cfg_srv = ServerConfig {
-        db_path: dir.path().join("http-server.db"),
-        dist_dir: dist_dir.clone(),
-        port: 0,
-        ..ServerConfig::default()
-    };
-    let srv = start_server_with_context(http_ctx, cfg_srv.dist_dir, cfg_srv.port, None)
+    let srv = start_server_with_context(http_ctx, dist_dir, 0, None)
         .await
         .expect("start HTTP shell");
     let port = srv.port();
     let origin = format!("http://127.0.0.1:{port}");
     let access_code = srv.access_code().to_string();
 
-    let desktop_ctx = AppContext::open(dir.path().join("desktop.db")).expect("open desktop ctx");
+    let desktop_ctx = support::context(&dir.path().join("desktop"), address, "local-monitor-test");
     let desktop_sink = desktop_ctx.broadcast_sink();
-    let (gw_url, gw_task) = spawn_corrupt_sse_gateway().await;
 
     // 1. Unauthenticated /api/command returns 401 -> unlock with session access_code
     let unauth = raw_http(
@@ -254,7 +234,6 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
             .expect("desktop get_config"),
     )
     .expect("parse cfg");
-    d_cfg.gateway_base_url = gw_url.clone();
     d_cfg.max_self_heal_retries = 0;
     desktop_ctx
         .dispatch(Command::SaveConfig { config: d_cfg }, desktop_sink.clone())
@@ -266,7 +245,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
             .dispatch(
                 Command::CreateConversation {
                     title: Some("Phase 1C E2E".to_string()),
-                    active_model: Some("gpt-4.1".to_string()),
+                    active_model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                     skill_id: None,
                 },
                 desktop_sink.clone(),
@@ -285,7 +264,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
                         conversation_id: d_conv.id.clone(),
                         parent_id: None,
                         content: "SECRET_USER_BODY_ZERO_LEAK".to_string(),
-                        model: Some("gpt-4.1".to_string()),
+                        model: Some(kernel::DEFAULT_MODEL_ID.to_string()),
                         skill_id: None,
                         attachments: Vec::new(),
                         enable_thinking: false,
@@ -496,6 +475,6 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         "ingested feedback must never retain raw secrets"
     );
 
-    gw_task.abort();
+    gw_task.await.expect("Responses peer received the corrupt-stream test request");
     srv.shutdown().await.expect("shutdown server");
 }

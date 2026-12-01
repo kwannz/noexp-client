@@ -6,10 +6,11 @@ use uuid::Uuid;
 use core::orchestrate::FanoutController;
 use core::{AskGate, RunEngine, SshManager};
 use drivers::{
-    EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor,
+    AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost,
+    McpStdioPluginHost, SystemSshExecutor,
 };
 use kernel::{
-    AppError, AppResult, BrowserDriver, EventSink, RunEvent, MemoryStore, ModelClient,
+    AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, RunEvent, MemoryStore, ModelClient,
     PluginHost, SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
@@ -54,30 +55,85 @@ impl AppContext {
         db_path: impl AsRef<Path>,
         secret_mode: SecretBackendMode,
     ) -> AppResult<Self> {
+        Self::open_with_computer(db_path, secret_mode, None)
+    }
+
+    /// Creates the native shell context with its local desktop driver.
+    pub fn open_desktop(
+        db_path: impl AsRef<Path>,
+        secret_mode: SecretBackendMode,
+    ) -> AppResult<Self> {
+        Self::open_with_computer(db_path, secret_mode, Some(Arc::new(AgentDesktopDriver::default())))
+    }
+
+    pub(crate) fn open_with_computer(
+        db_path: impl AsRef<Path>,
+        secret_mode: SecretBackendMode,
+        computer: Option<Arc<dyn ComputerDriver>>,
+    ) -> AppResult<Self> {
+        #[cfg(not(feature = "test-gateway"))]
+        if std::env::var_os("NOEXP_TEST_GATEWAY_ADDR").is_some() {
+            return Err(AppError::InvalidInput("A loopback test gateway requires a server built with the test-gateway feature".into()));
+        }
         let db_path_ref = db_path.as_ref();
         let data_dir = match db_path_ref.parent().filter(|p| !p.as_os_str().is_empty()) {
             Some(parent) => parent.to_path_buf(),
             None => PathBuf::from("."),
         };
         let sqlite = SqliteStore::open_with_secret_mode(db_path_ref, secret_mode)?;
+        sqlite.recover_published_workspaces(&core::guard::workspace_files::create_reserved_directory)?;
         let store: Arc<dyn Store> = Arc::new(sqlite);
-        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
+        #[cfg(not(feature = "test-gateway"))]
+        let model_client = HttpModelClient::production()?;
+        #[cfg(feature = "test-gateway")]
+        let model_client = match std::env::var_os("NOEXP_TEST_GATEWAY_ADDR") {
+            None => HttpModelClient::production()?,
+            Some(address) => {
+                if std::env::var_os("NOEXP_TEST_MODE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+                    return Err(AppError::InvalidInput("The test gateway requires NOEXP_TEST_MODE=1".into()));
+                }
+                let address = address.to_str()
+                    .ok_or_else(|| AppError::InvalidInput("Invalid test gateway address encoding".into()))?
+                    .parse().map_err(|_| AppError::InvalidInput("The test gateway requires a numeric loopback socket address".into()))?;
+                HttpModelClient::for_loopback(address)?
+            }
+        };
+        let model_client: Arc<dyn ModelClient> = Arc::new(model_client);
         let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        Self::with_ports_and_dirs(
+        let documents = match std::env::var_os("NOEXP_WORKSPACE_DOCUMENTS_DIR") {
+            Some(root) => Some(PathBuf::from(root)),
+            None if std::env::var_os("NOEXP_TEST_MODE").as_deref() == Some(std::ffi::OsStr::new("1")) => {
+                Some(data_dir.join("Documents"))
+            }
+            None => {
+                #[cfg(target_os = "macos")]
+                {
+                    use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
+                    NSFileManager::defaultManager()
+                        .URLsForDirectory_inDomains(NSSearchPathDirectory::DocumentDirectory, NSSearchPathDomainMask::UserDomainMask)
+                        .firstObject().and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string()))
+                }
+                #[cfg(not(target_os = "macos"))]
+                { dirs::document_dir() }
+            }
+        };
+        Self::compose(
             store,
             model_client,
             browser,
             ssh_driver,
+            computer,
             data_dir.join("palaces"),
             data_dir,
+            documents,
         )
     }
 
     pub fn open_in_memory() -> AppResult<Self> {
         let sqlite = SqliteStore::open_in_memory()?;
         let store: Arc<dyn Store> = Arc::new(sqlite);
-        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
+        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::production()?);
         let browser: Arc<dyn BrowserDriver> =
             Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
@@ -109,6 +165,20 @@ impl AppContext {
         ssh_driver: Arc<dyn SshDriver>,
         palaces_dir: impl AsRef<Path>,
         secrets_dir: impl AsRef<Path>,
+    ) -> AppResult<Self> {
+        let documents = secrets_dir.as_ref().join("Documents");
+        Self::compose(store, model_client, browser, ssh_driver, None, palaces_dir, secrets_dir, Some(documents))
+    }
+
+    fn compose(
+        store: Arc<dyn Store>,
+        model_client: Arc<dyn ModelClient>,
+        browser: Arc<dyn BrowserDriver>,
+        ssh_driver: Arc<dyn SshDriver>,
+        computer: Option<Arc<dyn ComputerDriver>>,
+        palaces_dir: impl AsRef<Path>,
+        secrets_dir: impl AsRef<Path>,
+        workspace_documents: Option<PathBuf>,
     ) -> AppResult<Self> {
         // Card 2.3 / M12 #4 startup assertion: single static command table has zero duplicates.
         crate::command_registry::assert_command_table_unique()?;
@@ -219,21 +289,24 @@ impl AppContext {
             }
             let _sequenced = wakeup_log.publish(event);
         });
-        let runner = core::orchestrate::wire_orchestrator(
-            RunEngine::new(
-                Arc::clone(&model_client),
-                Arc::clone(&store),
-                Arc::clone(&browser),
-                Arc::clone(&approval_gate),
-                Arc::clone(&ssh),
-            )
-            .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
-            .with_embedder(memory.embedder_arc())
-            .with_plugin_host(Arc::clone(&plugin_host_dyn))
-            .with_workspace_host(Arc::clone(&workspace_host_dyn))
-            .with_data_dir(data_dir.clone())
-            .with_wakeup_sink(wakeup_sink),
-        );
+        let runner = RunEngine::new(
+            Arc::clone(&model_client),
+            Arc::clone(&store),
+            Arc::clone(&browser),
+            Arc::clone(&approval_gate),
+            Arc::clone(&ssh),
+        )
+        .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
+        .with_plugin_host(Arc::clone(&plugin_host_dyn))
+        .with_workspace_documents(workspace_documents)
+        .with_workspace_host(Arc::clone(&workspace_host_dyn))
+        .with_data_dir(data_dir.clone())
+        .with_wakeup_sink(wakeup_sink);
+        let runner = match computer {
+            Some(driver) => runner.with_computer_driver(driver),
+            None => runner,
+        };
+        let runner = core::orchestrate::wire_orchestrator(runner);
         // Persist PLG-011 protocol defects (including asynchronous post-response duplicate JSON-RPC
         // IDs) into SQLite and immediately invalidate RunEngine's cached plugin tool snapshot.
         {
@@ -296,6 +369,11 @@ impl AppContext {
     pub fn with_workspace_host(mut self, host: Arc<dyn WorkspaceHost>) -> Self {
         self.runner = self.runner.with_workspace_host(Arc::clone(&host));
         self.workspace_host = Some(host);
+        self
+    }
+
+    pub fn with_computer_driver(mut self, driver: Arc<dyn ComputerDriver>) -> Self {
+        self.runner = self.runner.with_computer_driver(driver);
         self
     }
 

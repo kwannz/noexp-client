@@ -227,11 +227,17 @@ impl BackgroundTaskTracker {
         } else {
             None
         };
+        let stage = match status {
+            BackgroundTaskStatus::Completed => Some(Some("completed".to_string())),
+            BackgroundTaskStatus::Failed => Some(Some("failed".to_string())),
+            BackgroundTaskStatus::Cancelled => Some(Some("cancelled".to_string())),
+            _ => None,
+        };
         self.update_task(
             task_id,
             Some(status),
             progress,
-            None,
+            stage,
             Some(log_summary.into()),
             None,
             sink,
@@ -524,7 +530,11 @@ impl AppContext {
                     .target_id
                     .as_deref()
                     .unwrap_or_else(|| task_id.strip_prefix("term:").unwrap_or(task_id));
-                self.cancel_terminal_command(exec_id).await? || route.callback_triggered
+                if route.callback_triggered { return Ok(true); }
+                match &self.workspace_host {
+                    Some(host) => host.cancel_terminal(exec_id).await?,
+                    None => false,
+                }
             }
             BackgroundTaskKind::AgentRun | BackgroundTaskKind::SubAgent => {
                 let mut ok = route.callback_triggered;
@@ -607,6 +617,7 @@ impl AppContext {
                         | RunEvent::SshStatusUpdated(_)
                         | RunEvent::MemoryRemembered(_)
                         | RunEvent::TerminalStreamChunk(_)
+                        | RunEvent::ConversationWorkspaceCreated(_)
                         | RunEvent::ConversationTitleUpdated(_) => {}
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -707,9 +718,11 @@ impl AppContext {
         command: &str,
         conversation_id: Option<String>,
         sink: &dyn EventSink,
-    ) -> String {
+    ) -> (String, tokio::sync::watch::Receiver<bool>) {
         let ssh_task_id = format!("ssh:{}", uuid::Uuid::new_v4().simple());
         let cmd_preview: String = command.trim().chars().take(60).collect();
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let cancel_cb: CancelCallback = Arc::new(move || cancel_tx.send(true).is_ok());
         self.background_tracker.upsert_task(
             ssh_task_id.clone(),
             BackgroundTaskKind::Ssh,
@@ -720,12 +733,12 @@ impl AppContext {
             None,
             Some("running".to_string()),
             format!("Executing on {alias}"),
-            false,
+            true,
             Some(profile_id.to_string()),
-            None,
+            Some(cancel_cb),
             sink,
         );
-        ssh_task_id
+        (ssh_task_id, cancel_rx)
     }
 
     pub(crate) fn track_ssh_finish(
@@ -885,7 +898,7 @@ impl EventSink for AgentRunTrackingSink {
                 self.tracker.finish_task(
                     &format!("run:{}", d.run_id),
                     BackgroundTaskStatus::Completed,
-                    format!("{} tokens", d.usage.total_tokens),
+                    match d.usage.as_ref().and_then(|usage|usage.total_tokens) { Some(tokens)=>format!("{tokens} tokens"),None=>String::new() },
                     self.inner.as_ref(),
                 );
             }
@@ -900,5 +913,64 @@ impl EventSink for AgentRunTrackingSink {
             _ => {}
         }
         self.inner.emit(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::{BackgroundTaskKind, BackgroundTaskStatus, EventSink, RunEvent};
+
+    struct NoopSink;
+    impl EventSink for NoopSink {
+        fn emit(&self, _event: RunEvent) {}
+    }
+
+    #[test]
+    fn finish_task_updates_stage_away_from_running() {
+        let tracker = BackgroundTaskTracker::new();
+        let sink = NoopSink;
+        tracker.upsert_task(
+            "sched:job-1".to_string(),
+            BackgroundTaskKind::Schedule,
+            "Daily Digest".to_string(),
+            BackgroundTaskStatus::Running,
+            None,
+            None,
+            Some(50),
+            Some("running".to_string()),
+            "Executing".to_string(),
+            true,
+            None,
+            None,
+            &sink,
+        );
+
+        let completed = tracker
+            .finish_task("sched:job-1", BackgroundTaskStatus::Completed, "done", &sink)
+            .expect("finished task");
+        assert_eq!(completed.status, BackgroundTaskStatus::Completed);
+        assert_eq!(completed.stage.as_deref(), Some("completed"));
+        assert_eq!(completed.progress_pct, Some(100));
+
+        tracker.upsert_task(
+            "term:exec-2".to_string(),
+            BackgroundTaskKind::Terminal,
+            "$ false".to_string(),
+            BackgroundTaskStatus::Running,
+            None,
+            None,
+            None,
+            Some("running".to_string()),
+            "Running".to_string(),
+            true,
+            None,
+            None,
+            &sink,
+        );
+        let failed = tracker
+            .finish_task("term:exec-2", BackgroundTaskStatus::Failed, "exit=1", &sink)
+            .expect("failed task");
+        assert_eq!(failed.stage.as_deref(), Some("failed"));
     }
 }

@@ -297,10 +297,15 @@ pub async fn start_server_with_context_and_config(
 pub async fn start_server_with_auth(
     ctx: AppContext,
     config: ServerConfig,
-    auth: AuthManager,
+    mut auth: AuthManager,
     bootstrap_token: String,
     instance_lock: Option<InstanceLock>,
 ) -> AppResult<StartedServer> {
+    if ctx.runner.computer_driver().is_some() {
+        return Err(AppError::InvalidInput(
+            "The HTTP server requires an application context without native computer control".to_string(),
+        ));
+    }
     let bind_ip = config.effective_bind_ip();
     let bind_addr = SocketAddr::new(bind_ip, config.port);
     let listener = TcpListener::bind(bind_addr).await.map_err(|err| {
@@ -312,6 +317,7 @@ pub async fn start_server_with_auth(
         .local_addr()
         .map_err(|err| AppError::Internal(format!("Failed to read bound address: {err}")))?;
     let actual_port = actual_addr.port();
+    auth.cookie_name = format!("{}_{actual_port}", auth::SESSION_COOKIE_PREFIX);
 
     let lan_enabled = config.allow_lan || !bind_ip.is_loopback();
     let mut extra_hosts = config.allowed_hosts.clone();

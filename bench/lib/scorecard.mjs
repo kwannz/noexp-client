@@ -41,6 +41,7 @@ export class Scorecard {
     const scoredTotal = scored.pass + scored.fail + scored.skip;
     return {
       must,
+      mustPassComplete: must.fail === 0 && must.skip === 0,
       scored,
       extra,
       scoredPct: scoredTotal ? Math.round((scored.pass / scoredTotal) * 1000) / 10 : null,

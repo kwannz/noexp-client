@@ -1,16 +1,15 @@
 //! Project Context Anchoring (`crates/core/src/prompt/project_context.rs`, Layer 1).
 //!
 //! Safely reads `CLAUDE.md` / `AGENTS.md` from the bound workspace root (via Layer 0
-//! `resolve_sandboxed_path` so symlinks cannot escape the repository), applies UTF-8 safe
+//! directory handle with the shared text-file policy), applies UTF-8 safe
 //! char truncation, sanitizes Git branch/path metadata (M20 §1), and wraps the
 //! entire block in `<untrusted_project_context>` with forged boundary tags neutralized.
 
-use std::fs;
 use std::path::Path;
 
 use kernel::WorkspaceStatus;
 
-use crate::guard::resolve_sandboxed_path;
+use crate::guard::workspace_files::WorkspaceDirectory;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
 /// Untrusted isolation tag name for anchored project instructions and Git context.
@@ -57,9 +56,13 @@ pub fn build_project_context_block_with_limit(
     workspace_root: &Path,
     max_doc_chars: usize,
 ) -> Option<String> {
-    if !workspace_root.exists() || !workspace_root.is_dir() {
-        return None;
-    }
+    let directory = match WorkspaceDirectory::open(workspace_root,true) {
+        Ok(directory) => directory,
+        Err(err) => {
+            tracing::warn!(code = "WKS-033", error = %err, "Cannot open workspace for project instructions");
+            return None;
+        }
+    };
 
     let mut sections: Vec<String> = Vec::new();
 
@@ -122,15 +125,14 @@ pub fn build_project_context_block_with_limit(
     }
 
     for rel in PROJECT_INSTRUCTION_FILES {
-        let candidate = Path::new(rel);
-        let Ok(resolved) = resolve_sandboxed_path(workspace_root, candidate, false) else {
-            continue;
-        };
-        if !resolved.is_file() {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&resolved) else {
-            continue;
+        let raw = match directory.discover_text(Path::new(rel)) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(err) => {
+                tracing::warn!(code = "WKS-024", path = %rel, error = %err, "Cannot read optional project instructions");
+                sections.push(format!("### {rel}\nDocument unavailable: {err}"));
+                continue;
+            }
         };
         let clipped = truncate_chars(&raw, max_doc_chars);
         if clipped.is_empty() {

@@ -1,7 +1,7 @@
 /**
  * Single Source of Truth (M12 #6):
  * Sole owner of bound Git workspace status, working-tree diff, and checkpoints
- * (`status`, `diffText`).
+ * (per-conversation status, diff, hooks and operation feedback).
  * Drawer visibility is owned by `useLayoutStore`.
  */
 import { create } from "zustand";
@@ -92,7 +92,8 @@ export function parseUnifiedDiffStats(diffText: string): UnifiedDiffStats {
   };
 }
 
-interface WorkspaceStoreState {
+interface WorkspaceSnapshot {
+  creation: { path: string; dismissed: boolean } | null;
   status: WorkspaceStatus | null;
   diffText: string;
   hooks: WorkspaceHookSummary[];
@@ -101,9 +102,12 @@ interface WorkspaceStoreState {
   loadingHooks: boolean;
   mutating: boolean;
   error: string | null;
-  notice: string | null;
+}
 
-  clearFeedback: () => void;
+interface WorkspaceStoreState {
+  byConversation: Record<string, WorkspaceSnapshot>;
+  recordCreation: (conversationId: string, path: string) => boolean;
+  dismissCreation: (conversationId: string) => void;
   refreshStatus: (conversationId: string) => Promise<WorkspaceStatus | null>;
   refreshDiff: (conversationId: string) => Promise<string | null>;
   refreshHooks: (conversationId: string) => Promise<WorkspaceHookSummary[]>;
@@ -129,178 +133,212 @@ interface WorkspaceStoreState {
   ) => Promise<boolean>;
 }
 
-export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
-  status: null,
-  diffText: "",
-  hooks: [],
-  loadingStatus: false,
-  loadingDiff: false,
-  loadingHooks: false,
-  mutating: false,
-  error: null,
-  notice: null,
+const EMPTY_WORKSPACE: WorkspaceSnapshot = {
+  creation: null,
+  status: null, diffText: "", hooks: [], loadingStatus: false, loadingDiff: false,
+  loadingHooks: false, mutating: false, error: null,
+};
 
-  clearFeedback() {
-    set({ error: null, notice: null });
-  },
+export function useWorkspaceSnapshot(conversationId: string | null) {
+  return useWorkspaceStore((state) => conversationId ? state.byConversation[conversationId] ?? EMPTY_WORKSPACE : EMPTY_WORKSPACE);
+}
 
-  async refreshStatus(conversationId) {
-    if (!conversationId) {
-      set({ status: null });
-      return null;
-    }
-    set({ loadingStatus: true, error: null });
-    try {
-      const status = await ipc.getWorkspaceStatus(conversationId);
-      set({ status, loadingStatus: false });
-      return status;
-    } catch (err) {
-      set({
-        status: null,
-        loadingStatus: false,
-        error: extractErrorMessage(err),
-      });
-      return null;
-    }
-  },
+export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
+  const versions = new Map<string, number>();
+  const update = (conversationId: string, patch: Partial<WorkspaceSnapshot>) => {
+    set((state) => ({ byConversation: {
+      ...state.byConversation,
+      [conversationId]: { ...state.byConversation[conversationId] ?? EMPTY_WORKSPACE, ...patch },
+    } }));
+  };
+  // Each resource owns its completion order; late reads cannot replace newer data.
+  const beginRead = (conversationId: string, resource: string) => {
+    const key = JSON.stringify([conversationId, resource]);
+    const version = (versions.get(key) ?? 0) + 1;
+    versions.set(key, version);
+    return (patch: Partial<WorkspaceSnapshot>) => {
+      if (versions.get(key) === version) update(conversationId, patch);
+    };
+  };
+  const invalidateReads = (conversationId: string) => {
+    for (const resource of ["status", "diff", "hooks"]) beginRead(conversationId, resource);
+  };
+  return {
+    byConversation: {},
 
-  async refreshDiff(conversationId) {
-    if (!conversationId) {
-      set({ diffText: "" });
-      return null;
-    }
-    set({ loadingDiff: true, error: null });
-    try {
-      const diffText = await ipc.getGitDiff(conversationId);
-      set({ diffText, loadingDiff: false });
-      return diffText;
-    } catch (err) {
-      set({
-        loadingDiff: false,
-        error: extractErrorMessage(err),
-      });
-      return null;
-    }
-  },
-
-  async refreshHooks(conversationId) {
-    if (!conversationId) {
-      set({ hooks: [] });
-      return [];
-    }
-    set({ loadingHooks: true });
-    try {
-      const hooks = await ipc.listWorkspaceHooks(conversationId);
-      set({ hooks, loadingHooks: false });
-      return hooks;
-    } catch (err) {
-      set({
-        hooks: [],
-        loadingHooks: false,
-        error: extractErrorMessage(err),
-      });
-      return [];
-    }
-  },
-
-  async approveHooks(conversationId, configSha256) {
-    if (!conversationId || !configSha256.trim()) return false;
-    set({ mutating: true, error: null, notice: null });
-    try {
-      const hooks = await ipc.approveWorkspaceHooks(
-        conversationId,
-        configSha256.trim(),
-      );
-      set({ hooks, mutating: false });
+    recordCreation(conversationId, path) {
+      if (get().byConversation[conversationId]?.creation?.path === path) return false;
+      update(conversationId, { creation: { path, dismissed: false } });
       return true;
-    } catch (err) {
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return false;
-    }
-  },
+    },
 
-  async bindWorkspace(conversationId, workspaceRoot) {
-    if (!conversationId) return false;
-    const normalized = workspaceRoot ? workspaceRoot.trim() : null;
-    set({ mutating: true, error: null, notice: null });
-    try {
-      await ipc.bindWorkspace(conversationId, normalized || null);
-      if (normalized) {
-        await get().refreshStatus(conversationId);
-      } else {
-        set({ status: null, diffText: "" });
+    dismissCreation(conversationId) {
+      const creation = get().byConversation[conversationId]?.creation;
+      if (creation) update(conversationId, { creation: { ...creation, dismissed: true } });
+    },
+
+    async refreshStatus(conversationId) {
+      if (!conversationId) {
+        return null;
       }
-      set({ mutating: false });
-      return true;
-    } catch (err) {
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return false;
-    }
-  },
+      const finish = beginRead(conversationId, "status");
+      update(conversationId, { loadingStatus: true, error: null });
+      try {
+        const status = await ipc.getWorkspaceStatus(conversationId);
+        finish({ status, loadingStatus: false });
+        return status;
+      } catch (err) {
+        finish({
+          status: null,
+          loadingStatus: false,
+          error: extractErrorMessage(err),
+        });
+        return null;
+      }
+    },
 
-  async createWorktree(conversationId, branchName) {
-    if (!conversationId) return false;
-    const trimmed = branchName.trim();
-    if (!validateBranchName(trimmed)) {
-      return false;
-    }
-    set({ mutating: true, error: null, notice: null });
-    try {
-      await ipc.createGitWorktree(conversationId, trimmed);
-      await get().refreshStatus(conversationId);
-      set({ mutating: false });
-      return true;
-    } catch (err) {
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return false;
-    }
-  },
+    async refreshDiff(conversationId) {
+      if (!conversationId) {
+        return null;
+      }
+      const finish = beginRead(conversationId, "diff");
+      update(conversationId, { loadingDiff: true, error: null });
+      try {
+        const diffText = await ipc.getGitDiff(conversationId);
+        finish({ diffText, loadingDiff: false });
+        return diffText;
+      } catch (err) {
+        finish({
+          loadingDiff: false,
+          error: extractErrorMessage(err),
+        });
+        return null;
+      }
+    },
 
-  async createCheckpoint(conversationId, label) {
-    if (!conversationId) return null;
-    const trimmed = label.trim();
-    if (!trimmed) return null;
-    set({ mutating: true, error: null, notice: null });
-    try {
-      const created = await ipc.createCheckpoint(conversationId, trimmed);
-      await get().refreshStatus(conversationId);
-      set({ mutating: false });
-      return created;
-    } catch (err) {
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return null;
-    }
-  },
+    async refreshHooks(conversationId) {
+      if (!conversationId) {
+        return [];
+      }
+      const finish = beginRead(conversationId, "hooks");
+      update(conversationId, { loadingHooks: true });
+      try {
+        const hooks = await ipc.listWorkspaceHooks(conversationId);
+        finish({ hooks, loadingHooks: false });
+        return hooks;
+      } catch (err) {
+        finish({
+          hooks: [],
+          loadingHooks: false,
+          error: extractErrorMessage(err),
+        });
+        return [];
+      }
+    },
 
-  async rollbackCheckpoint(conversationId, checkpointId) {
-    if (!conversationId || !checkpointId) return false;
-    set({ mutating: true, error: null, notice: null });
-    try {
-      await ipc.rollbackCheckpoint(conversationId, checkpointId);
-      await Promise.all([
-        get().refreshStatus(conversationId),
-        get().refreshDiff(conversationId),
-      ]);
-      set({ mutating: false });
-      return true;
-    } catch (err) {
-      set({
-        mutating: false,
-        error: extractErrorMessage(err),
-      });
-      return false;
-    }
-  },
-}));
+    async approveHooks(conversationId, configSha256) {
+      if (!conversationId || !configSha256.trim()) return false;
+      update(conversationId, { mutating: true, error: null });
+      try {
+        const hooks = await ipc.approveWorkspaceHooks(
+          conversationId,
+          configSha256.trim(),
+        );
+        update(conversationId, { hooks, mutating: false });
+        return true;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return false;
+      }
+    },
+
+    async bindWorkspace(conversationId, workspaceRoot) {
+      if (!conversationId) return false;
+      const normalized = workspaceRoot ? workspaceRoot.trim() : null;
+      update(conversationId, { mutating: true, error: null });
+      try {
+        await ipc.bindWorkspace(conversationId, normalized || null);
+        invalidateReads(conversationId);
+        update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
+        if (normalized) {
+          await get().refreshStatus(conversationId);
+        } else {
+          update(conversationId, { status: null, diffText: "" });
+        }
+        update(conversationId, { mutating: false });
+        return true;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return false;
+      }
+    },
+
+    async createWorktree(conversationId, branchName) {
+      if (!conversationId) return false;
+      const trimmed = branchName.trim();
+      if (!validateBranchName(trimmed)) {
+        return false;
+      }
+      update(conversationId, { mutating: true, error: null });
+      try {
+        await ipc.createGitWorktree(conversationId, trimmed);
+        invalidateReads(conversationId);
+        update(conversationId, { ...EMPTY_WORKSPACE, mutating: true });
+        await get().refreshStatus(conversationId);
+        update(conversationId, { mutating: false });
+        return true;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return false;
+      }
+    },
+
+    async createCheckpoint(conversationId, label) {
+      if (!conversationId) return null;
+      const trimmed = label.trim();
+      if (!trimmed) return null;
+      update(conversationId, { mutating: true, error: null });
+      try {
+        const created = await ipc.createCheckpoint(conversationId, trimmed);
+        await get().refreshStatus(conversationId);
+        update(conversationId, { mutating: false });
+        return created;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return null;
+      }
+    },
+
+    async rollbackCheckpoint(conversationId, checkpointId) {
+      if (!conversationId || !checkpointId) return false;
+      update(conversationId, { mutating: true, error: null });
+      try {
+        await ipc.rollbackCheckpoint(conversationId, checkpointId);
+        await Promise.all([
+          get().refreshStatus(conversationId),
+          get().refreshDiff(conversationId),
+        ]);
+        update(conversationId, { mutating: false });
+        return true;
+      } catch (err) {
+        update(conversationId, {
+          mutating: false,
+          error: extractErrorMessage(err),
+        });
+        return false;
+      }
+    },
+  };
+});

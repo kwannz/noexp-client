@@ -3,15 +3,14 @@
 //! while partial streamed output is preserved (B8/B10).
 use std::sync::{Arc, Mutex};
 
-use app::AppContext;
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use core::compile_prompt;
-use drivers::{EgoLiteDriver, SystemSshExecutor};
 use kernel::{
     EventSink, GlobalConfig, RunEvent, RunPhase, MessageNode, MessageRole,
-    SendMessageRequest, Store,
+    SendMessageRequest, DEFAULT_MODEL_ID,
 };
-use net::HttpModelClient;
-use store::{MemorySecretStore, SqliteStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -24,21 +23,8 @@ fn failed_or_cancelled_empty_reply_is_removed_from_the_message_tree() {
     runtime.block_on(async {
         for cancel in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let sqlite = SqliteStore::open_with_secret_backend(
-                dir.path().join("lifecycle.db"),
-                Arc::new(MemorySecretStore::default()),
-            )
-            .unwrap();
-            let store: Arc<dyn Store> = Arc::new(sqlite);
-            let ctx = AppContext::with_ports_and_dirs(
-                store,
-                Arc::new(HttpModelClient::default()),
-                Arc::new(EgoLiteDriver::default()),
-                Arc::new(SystemSshExecutor::default()),
-                dir.path().join("palaces"),
-                dir.path(),
-            )
-            .unwrap();
+            let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let ctx = support::open(dir.path(), peer.local_addr().unwrap());
             let conversation = ctx.create_conversation(None, None, None).unwrap();
             let (started, prepared) = ctx
                 .runner
@@ -112,55 +98,28 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server_task = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut req_buf = [0u8; 4096];
-            let _ = socket.read(&mut req_buf).await;
-            let header = concat!(
-                "HTTP/1.1 200 OK\r\n",
-                "Content-Type: text/event-stream\r\n",
-                "Cache-Control: no-cache\r\n",
-                "Connection: close\r\n\r\n"
-            );
-            socket.write_all(header.as_bytes()).await.unwrap();
-            for chunk in ["partial-", "chunk-"] {
-                let frame = format!(
-                    "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{chunk}\"}}}}]}}\n\n"
-                );
-                socket.write_all(frame.as_bytes()).await.unwrap();
-                socket.flush().await.unwrap();
+            let (mut socket, request) = responses::accept(&listener).await;
+            assert_eq!(request.body["model"], DEFAULT_MODEL_ID);
+            assert!(request.has_bearer);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+            for delta in ["partial-", "chunk-"] {
+                let event = serde_json::json!({"type":"response.output_text.delta","item_id":"m",
+                    "output_index":0,"content_index":0,"delta":delta});
+                socket.write_all(format!("data: {event}\n\n").as_bytes()).await.unwrap();
             }
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let mut eof = [0; 1];
+            assert_eq!(socket.read(&mut eof).await.unwrap(), 0, "cancelling closes the live Responses stream");
         });
-
         let dir = tempfile::tempdir().unwrap();
-        let sqlite = SqliteStore::open_with_secret_backend(
-            dir.path().join("partial.db"),
-            Arc::new(MemorySecretStore::default()),
-        )
-        .unwrap();
-        let store: Arc<dyn Store> = Arc::new(sqlite);
-        let ctx = AppContext::with_ports_and_dirs(
-            store,
-            Arc::new(HttpModelClient::default()),
-            Arc::new(EgoLiteDriver::default()),
-            Arc::new(SystemSshExecutor::default()),
-            dir.path().join("palaces"),
-            dir.path(),
-        )
-        .unwrap();
-        let mut cfg = ctx.store.get_config().unwrap();
-        cfg.gateway_base_url = format!("http://{addr}/v1");
-        cfg.api_key = "test-key".to_string();
-        ctx.store.save_config(&cfg).unwrap();
-
-        let conversation = ctx.create_conversation(None, Some("gpt-4.1".into()), None).unwrap();
+        let ctx = support::context(dir.path(), addr, "loopback-test");
+        let conversation = ctx.create_conversation(None, Some(DEFAULT_MODEL_ID.into()), None).unwrap();
         let (started, prepared) = ctx
             .runner
             .prepare_send_message(&SendMessageRequest {
                 conversation_id: conversation.id.clone(),
                 parent_id: None,
                 content: "Stream partial text then cancel.".into(),
-                model: Some("gpt-4.1".into()),
+                model: Some(DEFAULT_MODEL_ID.into()),
                 skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
@@ -190,7 +149,7 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
             .get(&started.assistant_message_id)
             .expect("partial assistant message must be preserved on mid-stream cancel");
         assert_eq!(assistant.content, "partial-chunk-");
-        server_task.abort();
+        tokio::time::timeout(std::time::Duration::from_secs(3), server_task).await.expect("cancelled socket closes").unwrap();
 
         // Also verify prompt compiler filters out any empty assistant messages in history (M4)
         let history = vec![
@@ -218,7 +177,7 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
                 children_ids: vec!["u2".into()],
                 active_child_id: Some("u2".into()),
                 role: MessageRole::Assistant,
-                model: Some("gpt-4.1".into()),
+                model: Some(DEFAULT_MODEL_ID.into()),
                 content: "   ".into(),
                 reasoning: None,
                 reasoning_duration_ms: None,
@@ -269,24 +228,10 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
 #[test]
 fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partial_text() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("crash-recovery.db");
-
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = peer.local_addr().unwrap();
     let (conv_id, run_id, assistant_msg_id) = {
-        let sqlite = SqliteStore::open_with_secret_backend(
-            &db_path,
-            Arc::new(MemorySecretStore::default()),
-        )
-        .unwrap();
-        let store: Arc<dyn Store> = Arc::new(sqlite);
-        let ctx = AppContext::with_ports_and_dirs(
-            store,
-            Arc::new(HttpModelClient::default()),
-            Arc::new(EgoLiteDriver::default()),
-            Arc::new(SystemSshExecutor::default()),
-            dir.path().join("palaces"),
-            dir.path(),
-        )
-        .unwrap();
+        let ctx = support::open(dir.path(), address);
         let conv = ctx.create_conversation(Some("Crash Test".into()), None, None).unwrap();
         let (started, _prepared) = ctx
             .runner
@@ -325,7 +270,7 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
                 role: Some("assistant".into()),
                 event: "run_start".into(),
                 error_code: None,
-                summary: "model=gpt-4.1".into(),
+                summary: format!("model={DEFAULT_MODEL_ID}"),
             })
             .unwrap();
         ctx.store
@@ -349,21 +294,7 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
     };
 
     // Reopen AppContext on the same SQLite database (simulating restart after crash).
-    let sqlite_reopened = SqliteStore::open_with_secret_backend(
-        &db_path,
-        Arc::new(MemorySecretStore::default()),
-    )
-    .unwrap();
-    let store_reopened: Arc<dyn Store> = Arc::new(sqlite_reopened);
-    let ctx_reopened = AppContext::with_ports_and_dirs(
-        store_reopened,
-        Arc::new(HttpModelClient::default()),
-        Arc::new(EgoLiteDriver::default()),
-        Arc::new(SystemSshExecutor::default()),
-        dir.path().join("palaces"),
-        dir.path(),
-    )
-    .unwrap();
+    let ctx_reopened = support::open(dir.path(), address);
 
     let trace = ctx_reopened
         .store

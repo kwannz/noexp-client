@@ -1,0 +1,489 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import { build } from "vite";
+import { connect } from "../bench/lib/client.mjs";
+import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
+import { startServer } from "../bench/lib/server.mjs";
+import { buildServer } from "./helpers/server.mjs";
+import { chromiumExecutable, startTestChromium } from "./helpers/chromium.mjs";
+
+async function until(check, description, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const result = await check();
+    if (result) return result;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.fail(description);
+}
+
+test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit return, and restore a persisted side chat", async (t) => {
+  const executable = chromiumExecutable();
+  if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-side-chat-"));
+  const gateway = await createGateway();
+  let server, client, browser;
+  try {
+    const binary = await buildServer();
+    const distDir = path.join(dir, "dist");
+    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const documents = path.join(dir, "documents");
+    await mkdir(documents);
+    const start = async () => {
+      server = await startServer({ binary, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port,
+        extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents } });
+      client = await connect(server, gateway.baseUrl);
+    };
+    await start();
+    const parent = await client.command("create_conversation", { title: "Side acceptance", activeModel: BENCH_MODEL });
+    await client.command("set_conversation_permission", { conversationId: parent.id, mode: "plan" });
+    gateway.on("side-fail", { status: 400, jsonBody: { error: { message: "Side validation failed", code: "invalid_request_error" } } });
+    gateway.on("side-main", { chunks: ["Parent starting", " ", "Parent finished"], chunkDelayMs: 6500 });
+    gateway.on("side-artifact", { chunks: [
+      "```html\n<!doctype html><html><body><h1>Side preview</h1><script>throw new Error('Scoped preview failure')</script></body></html>\n```",
+    ] });
+    gateway.on("side-result", { chunks: ["Selected side result."] });
+    const [installedSkill] = await client.command("list_skills");
+    assert.ok(installedSkill);
+    const quotedPartial = `Side partial @builder @skill:${installedSkill.id} stays literal`;
+    gateway.on("side-stop", { chunks: [quotedPartial, " should stop"], stallAfter: 1 });
+    browser = await startTestChromium(executable, path.join(dir, "chromium"));
+    const page = await browser.open("about:blank");
+    await page.call("Page.enable");
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+    const wide = "main", side = 'section[aria-label="Side chat"]';
+    const click = async (scope, label) => {
+      const point = await until(() => page.evaluate(`(async () => {
+        const el = [...(document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button') ?? [])]
+          .find((b) => b.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !b.disabled &&
+            (b.textContent.trim() === ${JSON.stringify(label)} || b.firstElementChild?.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}));
+        if (!el) return null;
+        el.scrollIntoView({ block: "nearest" });
+        const first = el.getBoundingClientRect();
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        if (!el.isConnected) return null;
+        const rect = el.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (Math.abs(rect.x - first.x) + Math.abs(rect.y - first.y) > 0.2) return null;
+        return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })()`), `The ${label} action should be visible and reachable in ${scope}`);
+      await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+      await page.call("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+      await page.call("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+    };
+    const key = async (value, code, modifiers = 0) => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await page.call("Input.dispatchKeyEvent", { type, key: value, code, modifiers });
+      }
+    };
+    const historyPoint = (title) => page.evaluate(`(() => {
+      const el = [...document.querySelectorAll('aside span')].find((s) => !s.childElementCount && s.textContent.trim() === ${JSON.stringify(title)} && s.checkVisibility());
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    const selectHistory = async (title) => {
+      const point = await until(() => historyPoint(title), "The chat must be selectable in history: " + title);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+      }
+    };
+    const report = async (description) => {
+      await until(() => page.evaluate('document.querySelector("#feedback-desc-input")?.checkVisibility()'), "A report form must open");
+      await page.evaluate('document.querySelector("#feedback-desc-input").focus(); document.querySelector("#feedback-desc-input").select()');
+      await page.call("Input.insertText", { text: description });
+      await click("body", "Submit feedback");
+      const saved = await until(async () => (await client.command("list_feedback", { limit: 20 })).find((item) => item.description === description),
+        "The feedback should be persisted in the real local database");
+      await key("Escape", "Escape");
+      return saved;
+    };
+    const textIn = (scope) => page.evaluate(`document.querySelector(${JSON.stringify(scope + " textarea")})?.value`);
+    const fill = async (scope, content) => {
+      await until(() => page.evaluate(`(() => {
+        const input = document.querySelector(${JSON.stringify(scope + " textarea")});
+        if (!input?.checkVisibility()) return false; input.focus(); input.select(); return true;
+      })()`), "The target composer must be visible");
+      await page.call("Input.insertText", { text: content });
+      assert.equal(await textIn(scope), content);
+    };
+    const navigate = () => page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
+    const ready = () => until(() => page.evaluate('[...document.querySelectorAll("main button")].some((b) => b.textContent.trim() === "Open a side chat" && !b.disabled)'), "The selected parent should load");
+    let initialTreeRequest, failedTreeStatus;
+    const stopIntercepting = page.on("Fetch.requestPaused", ({ requestId, request, responseStatusCode }) => {
+      const cmd = request.postData && JSON.parse(request.postData);
+      const parentTree = cmd?.cmd === "get_conversation_tree" && cmd.args.conversationId === parent.id;
+      if (responseStatusCode === undefined && parentTree && !initialTreeRequest) {
+        initialTreeRequest = requestId;
+        return;
+      }
+      if (parentTree && responseStatusCode >= 400) failedTreeStatus = responseStatusCode;
+      void page.call(responseStatusCode === undefined ? "Fetch.continueRequest" : "Fetch.continueResponse", { requestId });
+    });
+    await page.call("Fetch.enable", { patterns: ["Request", "Response"].map((requestStage) => ({ urlPattern: "*/api/command", requestStage })) });
+    await navigate();
+    await until(() => initialTreeRequest, "The actual initial parent tree request should be in flight");
+    assert.equal(await page.evaluate("!!document.querySelector('main textarea')"), false, "Typing must wait until the draft has a conversation owner");
+    assert.match(await page.evaluate('document.querySelector("main [role=status]").textContent'), /Loading/);
+    const database = new DatabaseSync(server.dbPath);
+    try {
+      database.exec("ALTER TABLE message_nodes RENAME TO interrupted_side_test_nodes");
+      await page.call("Fetch.continueRequest", { requestId: initialTreeRequest });
+      await until(() => page.evaluate('!!document.querySelector("main [role=alert] button")'), "The real tree storage failure must expose a retry");
+      assert.equal(failedTreeStatus, 500);
+      assert.equal(await page.evaluate("!!document.querySelector('main textarea')"), false);
+      database.exec("ALTER TABLE interrupted_side_test_nodes RENAME TO message_nodes");
+    } finally {
+      database.close();
+    }
+    await click("main [role=alert]", "Retry");
+    await ready();
+    stopIntercepting();
+    await page.call("Fetch.disable");
+    await fill(wide, "Parent draft");
+    await click(wide, "Open a side chat");
+    await fill(side, "Side draft");
+    const list = () => client.command("list_conversations", { query: null });
+    const child = (await list()).find((c) => c.parentConversationId === parent.id);
+    assert.ok(child);
+    assert.equal(child.forkMessageId, null);
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(side + " select")}).selectedOptions[0].text`), "Side acceptance · Side chat");
+
+    const permission = (scope) => page.evaluate(`(() => { const pill = document.querySelector(${JSON.stringify(scope)}).querySelector('[data-testid="permission-mode-pill"]'); return [pill.dataset.permissionMode, pill.disabled]; })()`);
+    assert.deepEqual(await permission(wide), ["plan", false]);
+    assert.deepEqual(await permission(side), ["plan", true]);
+    await page.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await click('[data-testid="narrow-pane-switcher"]', "Side chat");
+    assert.equal(await textIn(side), "Side draft");
+    await click(side, "Close side chat");
+    await t.test("closing a side chat at 390px moves keyboard focus to the main draft", async () => {
+      await until(() => page.evaluate('document.activeElement === document.querySelector("main textarea")'), "Closing must restore keyboard focus to the visible main composer", 1000);
+    });
+    await click(wide, "Open a side chat");
+    await t.test("opening a side chat at 390px puts keyboard input in the side draft", async () => {
+      await until(() => page.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(side + " textarea")})`), "Opening must focus the visible side composer", 1000);
+      await page.call("Input.insertText", { text: " after reopen" });
+      assert.equal(await textIn(side), "Side draft after reopen");
+    });
+    await until(async () => (await textIn(side))?.startsWith("Side draft"), "Opening at 390px must reveal the side composer directly");
+    await click('[data-testid="narrow-pane-switcher"]', "Main chat");
+    assert.equal(await textIn(wide), "Parent draft");
+    await t.test("closing Settings on the narrow main pane restores input to the main draft", async () => {
+      await fill(wide, "Parent draft");
+      await key(",", "Comma", 2);
+      await until(() => page.evaluate('document.querySelector(\'[role="dialog"][aria-label="Settings"]\')?.contains(document.activeElement)'), "Keyboard focus must enter the settings drawer");
+      await key("Escape", "Escape");
+      await until(() => page.evaluate('document.activeElement === document.querySelector("main textarea")'), "Dismissing settings must return focus to the visible main composer");
+      await page.call("Input.insertText", { text: " after settings" });
+      assert.equal(await textIn(wide), "Parent draft after settings");
+    });
+    await click(wide, "Open a side chat");
+    await until(async () => (await textIn(side))?.startsWith("Side draft"), "Reopening the side must preserve its draft after main-pane settings");
+    assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await page.call("Emulation.clearDeviceMetricsOverride");
+    await until(() => page.evaluate('[...document.querySelectorAll("textarea")].filter((el) => el.checkVisibility()).length === 2'), "Both panes should mount in the wide layout");
+    let parentSendReceipt;
+    const stopHoldingParent = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+      const command = request.postData && JSON.parse(request.postData);
+      if (!parentSendReceipt && command?.cmd === "send_message" && command.args.req.conversationId === parent.id) parentSendReceipt = requestId;
+      else void page.call("Fetch.continueResponse", { requestId });
+    });
+    await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+    await fill(wide, "[[side-main]]");
+    await click(wide, "Send message");
+    await until(() => gateway.byTag("side-main").some((r) => r.chunksWritten), "Parent stream should start");
+    await fill(side, "[[side-result]]");
+    await click(side, "Send message");
+    await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side)})?.textContent.includes("Selected side result.")`), "Side response should arrive alongside the parent run");
+    const tree = (id) => client.command("get_conversation_tree", { conversationId: id });
+    assert.deepEqual((await tree(parent.id)).activePath.filter((m) => m.role === "user").map((m) => m.content), ["[[side-main]]"]);
+    await t.test("an explicit side return enters its parent's queue before the original send acknowledgement arrives", async () => {
+      await until(() => parentSendReceipt, "Hold the genuine response to the main send");
+      try {
+        await click(side, "Send to main chat");
+        await until(async () => (await client.command("list_queued_messages", { conversationId: parent.id })).items.some((item) => item.content === "Selected side result."),
+          "The side result must reach the running parent's durable queue before its send acknowledgement", 2500);
+      } finally {
+        await page.call("Fetch.continueResponse", { requestId: parentSendReceipt });
+        stopHoldingParent();
+        await page.call("Fetch.disable");
+      }
+    });
+    await fill(side, "[[side-stop]]");
+    await click(side, "Send message");
+    await until(() => gateway.byTag("side-stop").some((r) => r.chunksWritten), "Side reply should stream before Stop");
+    await click(side, "Close side chat");
+    await click(wide, "Open a side chat");
+    await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side)})?.textContent.includes("Side partial")`), "Reopening a live side run should keep its streamed text");
+    await click(side, "Stop response");
+    assert.ok(await client.waitFor((e) => e.event === "run:phase" && e.payload.conversationId === child.id && e.payload.phase === "cancelled", 10000));
+    assert.ok(await client.waitFor((e) => e.event === "run:done" && e.payload.conversationId === parent.id, 30000), "The parent must finish after stopping the side");
+    await t.test("explicitly returned cancelled text is a literal quote and manual mentions still delegate", async () => {
+      const cancelled = await client.waitFor((e) => e.event === "run:phase" && e.payload.conversationId === child.id && e.payload.phase === "cancelled", 3000);
+      assert.ok(cancelled);
+      assert.equal((await tree(child.id)).nodes[cancelled.payload.messageId].content, quotedPartial);
+      const userMessages = async () => (await tree(parent.id)).activePath.filter((m) => m.role === "user");
+      assert.equal((await userMessages()).filter((m) => m.content === quotedPartial).length, 0);
+      const sends = [];
+      await page.call("Network.enable");
+      const listen = page.on("Network.requestWillBeSent", ({ request }) => {
+        if (!request.url.endsWith("/api/command") || !request.postData) return;
+        const command = JSON.parse(request.postData);
+        if (command.cmd === "send_message" && command.args.req.conversationId === parent.id) sends.push(command.args.req);
+      });
+      try {
+        await until(async () => !(await client.command("list_background_tasks")).some((task) => task.conversationId === parent.id &&
+          ["queued", "running", "awaiting_approval"].includes(task.status)), "The explicitly returned text should take the normal idle-parent send path");
+        const row = side + ' article[data-message-id="' + cancelled.payload.messageId + '"]';
+        await click(row, "Send to main chat");
+        const returned = await until(() => sends.find((request) => request.content === quotedPartial), "The selected cancelled prefix should reach the parent as one real send");
+        await until(async () => (await userMessages()).filter((m) => m.content === quotedPartial).length === 1, "Persist exactly the selected visible text in the parent");
+        const manual = `Manual @builder @skill:${installedSkill.id} describe this local test`;
+        await fill(wide, manual);
+        await click(wide, "Send message");
+        const composed = await until(() => sends.find((request) => request.content === manual), "Manual role syntax must still be submitted from the main composer");
+        assert.deepEqual(composed.directDelegations.map((item) => item.roleId), ["builder"]);
+        assert.deepEqual(composed.preloadSkills, [installedSkill.id]);
+        assert.deepEqual(returned.directDelegations, [], "Quoting a role name cannot issue a delegated task");
+        assert.deepEqual(returned.preloadSkills, []);
+      } finally {
+        listen();
+      }
+    });
+    await fill(side, "[[side-fail]]");
+    await click(side, "Send message");
+    const failedSide = await client.waitFor((e) => e.event === "run:phase" && e.payload.conversationId === child.id && e.payload.phase === "failed", 12000);
+    assert.ok(failedSide, "A real HTTP 400 should end the side run");
+    await t.test("feedback from a side run error is linked to its own conversation", async () => {
+      await click("body", "Report Issue");
+      const saved = await report("The side request failed validation");
+      assert.equal(saved.runId, failedSide.payload.runId);
+      assert.equal(saved.conversationId, child.id);
+    });
+    await page.call("Network.enable");
+    await page.call("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await click(side, "Close side chat");
+    assert.equal(await page.evaluate(`!!document.querySelector(${JSON.stringify(side)})`), false);
+    await page.call("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await click(wide, "Open a side chat");
+    await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side)})?.textContent.includes("Selected side result.")`), "Reopening after reconnect restores the side history");
+    client.close();
+    await server.stop();
+    await start();
+    await navigate();
+    await ready();
+    await click(wide, "Open a side chat");
+    await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side)})?.textContent.includes("Selected side result.")`), "Persisted parent relationship should restore the same chat after server restart");
+    assert.deepEqual((await list()).filter((c) => c.parentConversationId === parent.id).map((c) => c.id), [child.id]);
+    await fill(wide, "Parent draft after restart");
+    await click(side, "Skills");
+    await click(side, "Skills Library");
+    await click("body", "Apply");
+    await until(async () => (await tree(child.id)).conversation.skillId, "The side's selected skill should be persisted");
+    assert.equal((await tree(parent.id)).conversation.skillId, null, "Applying the skill must leave the parent selection intact");
+    await fill(side, "[[side-artifact]]");
+    await click(side, "Send message");
+    await click(side, "Open Preview");
+    await until(() => page.evaluate(`!document.querySelector(${JSON.stringify(side)})`), "Explicitly opening a side artifact should show the workspace");
+    await click("body", "Fix with AI");
+    await until(async () => (await textIn(side))?.includes("Scoped preview failure"), "The preview's fix draft should return to the originating side");
+    assert.equal(await textIn(wide), "Parent draft after restart");
+
+    let pendingCreate;
+    const stopCreateIntercept = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+      const command = request.postData && JSON.parse(request.postData);
+      if (!pendingCreate && command?.cmd === "create_conversation") pendingCreate = requestId;
+      else void page.call("Fetch.continueResponse", { requestId });
+    });
+    await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+    await click("body", "New Chat");
+    await until(() => pendingCreate, "The real new chat creation response should be in flight");
+    assert.equal(await page.evaluate('!!document.querySelector("main textarea:not([disabled]):not([readonly])")'), false,
+      "The old main composer must stop accepting input as soon as a new chat is requested");
+    await page.call("Fetch.continueResponse", { requestId: pendingCreate });
+    await ready();
+    await until(async () => await textIn(wide) === "", "The actual newly created chat should have its own empty draft");
+    stopCreateIntercept();
+    await page.call("Fetch.disable");
+    await fill(wide, "New chat draft");
+    await page.call("Input.insertText", { text: " is owned" });
+    assert.equal(await textIn(wide), "New chat draft is owned");
+    await selectHistory(parent.title);
+    await until(async () => await textIn(wide) === "Parent draft after restart", "Returning to the original parent should preserve its draft");
+
+    await t.test("a side task opens its conversation's trace without switching the main chat", async () => {
+      const execId = "side-trace-check";
+      const workspace = path.join(documents, "trace-workspace");
+      await mkdir(workspace);
+      await client.command("bind_workspace", { conversationId: parent.id, workspaceRoot: workspace });
+      const execution = client.command("execute_terminal_command", {
+        req: { execId, conversationId: child.id, command: "pwd", timeoutSecs: 5 },
+      });
+      const observed = await until(async () => {
+        const ask = (await client.command("list_pending_asks")).find((item) => item.conversationId === child.id);
+        if (ask) await client.command("resolve_ask", { requestId: ask.requestId, approved: true, decision: { decision: "approve_once" } });
+        return (await client.command("list_background_tasks")).find((item) => item.taskId === "term:" + execId);
+      }, "The actual terminal command must create a side-owned task");
+      assert.equal((await execution).exitCode, 0);
+      assert.equal(observed.conversationId, child.id);
+      assert.equal(observed.runId, null);
+
+      await click("body", "Tools");
+      await click("body", "Tasks (Todos · Workflows · Schedules)");
+      await click("body", "Workflows");
+      await click('[data-testid="bg-task-card-term:side-trace-check"]', "Trace");
+      await until(() => page.evaluate('[...document.querySelectorAll("button")].some((el) => el.checkVisibility() && el.textContent.trim() === "Report Issue")'), "Trace must open for a task with only a conversation ID");
+      await click("body", "Refresh");
+      await click("body", "Report Issue");
+      const saved = await report("The side task has a persisted trace");
+      assert.equal(saved.conversationId, child.id);
+      assert.equal(saved.runId, failedSide.payload.runId, "The trace should report its actual side error");
+      assert.equal(await textIn(wide), "Parent draft after restart", "Inspecting a side task must preserve the main chat selection");
+    });
+
+    await t.test("a side skills drawer closes when its owner leaves the workspace", async () => {
+      await key("Escape", "Escape");
+      await selectHistory(parent.title);
+      await ready();
+      await click(wide, "Open a side chat");
+      await click(side, "Skills");
+      await click(side, "Skills Library");
+      await key("O", "KeyO", 10);
+      await until(async () => await textIn(wide) === "", "The global new-chat shortcut should select a new owner");
+      await until(() => page.evaluate('!document.querySelector(\'[role="dialog"][aria-label="Skills Library"]\')'), "Changing the main owner must close the previous side skill drawer");
+      assert.ok((await tree(child.id)).conversation.skillId);
+      await key("Escape", "Escape");
+    });
+
+    await t.test("a delayed rename updates only the chat that was renamed", async () => {
+      const other = (await list()).find((c) => c.id !== parent.id && !c.parentConversationId);
+      assert.ok(other);
+      const otherTitle = "Unrelated rename destination";
+      await client.command("rename_conversation", { conversationId: other.id, title: otherTitle });
+      await page.call("Page.reload", { ignoreCache: true });
+      await ready();
+      await selectHistory(parent.title);
+      await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(parent.title)})`), "The parent must be selected before it is renamed");
+      let pendingRename;
+      const release = page.on("Fetch.requestPaused", ({ requestId, request }) => {
+        if (!pendingRename && JSON.parse(request.postData ?? "{}").cmd === "rename_conversation") pendingRename = requestId;
+        else void page.call("Fetch.continueResponse", { requestId });
+      });
+      await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Response" }] });
+      try {
+        const point = await historyPoint(parent.title);
+        await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await click("aside .group:hover", "Rename conversation");
+        await page.evaluate('document.activeElement.select()');
+        await page.call("Input.insertText", { text: "Renamed original parent" });
+        await key("Enter", "Enter");
+        await until(() => pendingRename, "The server should have processed the rename while the browser awaits its response");
+        await selectHistory(otherTitle);
+        await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(otherTitle)})`), "The unrelated chat must be visible before the rename response arrives");
+        await page.call("Fetch.continueResponse", { requestId: pendingRename });
+        await until(() => historyPoint("Renamed original parent"), "The original title should update in history");
+        assert.equal(await page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(otherTitle)})`), true);
+        assert.equal((await tree(other.id)).conversation.title, otherTitle);
+      } finally {
+        release();
+        await page.call("Fetch.disable");
+      }
+    });
+
+    await t.test("each chat preview uses its own versions while a main response finishes", async (t) => {
+      const owner = await client.command("create_conversation", { title: "Version isolation", activeModel: BENCH_MODEL });
+      await page.call("Page.reload", { ignoreCache: true });
+      await ready();
+      await selectHistory(owner.title);
+      await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(owner.title)})`), "Select the new version history");
+      await click(wide, "Open a side chat");
+      await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`), "The side should fork before the main creates an artifact");
+      const markdown = (...titles) => titles.map((title) => "```html\n<h1>" + title + "</h1>\n```").join("\n\n");
+      gateway.on("versions-main", { chunks: [markdown("Main one", "Main two")] });
+      gateway.on("versions-side", { chunks: [markdown("Side one", "Side two")] });
+      gateway.on("versions-followup", { chunks: [markdown("Main four")] });
+      let resume;
+      gateway.on("versions-late", {
+        chunks: ["Preparing the main preview.\n", markdown("Main three")],
+        pauseBeforeChunk: { index: 1, resume: new Promise((resolve) => { resume = resolve; }) },
+      });
+      const versionSelect = 'select[aria-label="Select artifact version"]';
+      const versions = () => page.evaluate(`[...document.querySelector(${JSON.stringify(versionSelect)}).options].map((o) => o.textContent.split(" · ")[1])`);
+      const visiblePreview = () => page.evaluate('[...document.querySelectorAll("iframe[title]")].find((frame) => frame.checkVisibility({visibilityProperty:true}))?.title');
+      const submit = async (scope, tag) => { await fill(scope, "[[" + tag + "]]"); await click(scope, "Send message"); };
+      await submit(wide, "versions-main");
+      await until(() => page.evaluate('document.querySelector("main")?.textContent.includes("Main two")'), "Both main artifacts should stream into the main transcript");
+      await submit(side, "versions-side");
+      await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side)})?.textContent.includes("Side two")`), "Both side artifacts should stream into the side transcript");
+      try {
+        await submit(wide, "versions-late");
+        await until(() => gateway.byTag("versions-late").some((r) => r.chunksWritten === 1), "The late main artifact must remain in flight");
+        await click(side, "Open Preview");
+        await until(async () => await visiblePreview() === "Side one", "The sandbox should first display the explicitly opened side artifact");
+        await t.test("the side version list contains only side artifacts", async () => {
+          assert.deepEqual(await versions(), ["Side one", "Side two"]);
+        });
+        resume();
+        await until(() => page.evaluate('[...document.querySelectorAll("main button")].every((b) => b.getAttribute("aria-label") !== "Stop response") && document.querySelector("main")?.textContent.includes("Main three")'),
+          "The late main response must visibly complete before rechecking the side preview");
+        await t.test("a completed main artifact preserves the open side preview and its version selection", async () => {
+          assert.equal(await visiblePreview(), "Side one");
+          await page.evaluate(`document.querySelector(${JSON.stringify(versionSelect)}).focus()`);
+          for (const [text, code, windowsVirtualKeyCode] of [["v", "KeyV", 86], ["2", "Digit2", 50]]) {
+            await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: text, code, windowsVirtualKeyCode, text });
+            await page.call("Input.dispatchKeyEvent", { type: "keyUp", key: text, code, windowsVirtualKeyCode });
+          }
+          await until(async () => await visiblePreview() === "Side two", "Selecting the next version should display the second side artifact");
+        });
+        await click(wide, "Open a side chat");
+        await fill(side, "Side draft beside its preview");
+        await click(side, "Close side chat");
+        await until(async () => await visiblePreview() === "Side two", "Closing the reopened side chat must reveal its selected preview version");
+        await submit(wide, "versions-followup");
+        await until(() => page.evaluate('[...document.querySelectorAll("main button")].every((b) => b.getAttribute("aria-label") !== "Stop response") && document.querySelector("main")?.textContent.includes("Main four")'), "A later main run should finish with another main artifact");
+        assert.equal(await visiblePreview(), "Side two");
+        assert.deepEqual(await versions(), ["Side one", "Side two"]);
+        await click(wide, "Open a side chat");
+        await until(async () => await textIn(side) === "Side draft beside its preview", "Reopening after the later stream must restore the side draft");
+        await click(side, "Close side chat");
+        await click(wide, "Open Preview");
+        await until(async () => await visiblePreview() === "Main one", "The main preview should open when explicitly selected");
+        assert.deepEqual(await versions(), ["Main one", "Main two", "Main three", "Main four"]);
+
+        await t.test("unlocking an empty workspace clears a preview owned by the previous session", async () => {
+          await click(wide, "Open a side chat");
+          await click(side, "Open Preview");
+          await until(async () => await visiblePreview() === "Side one", "A side preview must be visible before the session is locked");
+          await page.call("Network.clearBrowserCookies");
+          await click(wide, "Open a side chat");
+          await until(() => page.evaluate('document.querySelector("#web-unlock-code-input")?.checkVisibility()'), "Clearing this isolated profile's credentials should require a fresh session");
+          for (const conversation of await list()) {
+            await client.command("delete_conversation", { conversationId: conversation.id });
+          }
+          assert.equal((await list()).length, 0, "The empty bootstrap should create a new chat after unlock");
+          await page.evaluate('document.querySelector("#web-unlock-code-input").focus()');
+          await page.call("Input.insertText", { text: server.accessCode });
+          await click('[data-testid="web-unlock-screen"]', "Unlock session");
+          const replacement = await until(async () => (await list())[0], "The unlocked server should create a replacement root");
+          assert.notEqual(replacement.id, owner.id);
+          await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(replacement.title)})`), "The replacement chat must be selected before checking its preview");
+          assert.equal(await visiblePreview(), undefined, "Deleted session content must leave the preview along with its owner");
+        });
+      } finally {
+        resume();
+      }
+    });
+
+  } finally {
+    await browser?.stop();
+    client?.close();
+    await server?.stop();
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

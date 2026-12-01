@@ -61,6 +61,7 @@ impl EventSink for SequencingSink {
             | RunEvent::BackgroundTaskUpdated(_)
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::QueueUpdated(_)
+            | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
         self.inner.emit(event);
@@ -119,6 +120,7 @@ impl PendingStreamEvent {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
@@ -145,6 +147,7 @@ impl PendingStreamEvent {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Terminal(buf) => match incoming {
@@ -171,6 +174,7 @@ impl PendingStreamEvent {
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
+                | RunEvent::ConversationWorkspaceCreated(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
         }
@@ -335,6 +339,7 @@ impl CoalescingEventSink {
             | RunEvent::BackgroundTaskUpdated(_)
             | RunEvent::QueueUpdated(_)
             | RunEvent::UsageUpdate(_)
+            | RunEvent::ConversationWorkspaceCreated(_)
             | RunEvent::ConversationTitleUpdated(_)) => Err(other),
         }
     }

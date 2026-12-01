@@ -30,6 +30,18 @@ test.after(async () => {
   await rm(outDir, { recursive: true, force: true });
 });
 
+test("[SIDE-01] oversized reference errors use the shared localized recovery message", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "side-errors.mjs");
+  const calls = [];
+  const view = describeAppError({ code: "CTX-012", class: "user_fixable",
+    message: "Side chat reference exceeds the context window", detail: "estimated tokens: 140000", causes: [] },
+  (key) => { calls.push(key); return key; });
+  assert.equal(view.summary, "error.sideContext.summary");
+  assert.equal(view.nextStep, "error.sideContext.next");
+  assert.deepEqual(calls, ["error.sideContext.summary", "error.sideContext.next"]);
+  assert.ok(view.diagnosticText.includes("140000"));
+});
+
 test("[Goal-1B] parseAppError preserves sourceFile:sourceLine and modulePath across Tauri, HTTP, JSON, and Windows paths", async () => {
   const { parseAppError, describeAppError, buildFeedbackPrefill } =
     await loadTsModule("src/core/errors/index.ts", "errors.mjs");

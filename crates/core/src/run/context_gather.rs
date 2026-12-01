@@ -11,15 +11,15 @@
 //! warning (`RUN-061`..`RUN-064`), recorded in `run_trace`, and surfaced to the
 //! user with an explicit non-terminal notice ("这次没带上").
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{watch, Notify};
 
 use kernel::{
-    AppResult, BrowserDriver, CompactionSegment, Conversation, Embedder, EventSink, GlobalConfig,
-    MemorySearchHit, MemoryStore, MessageNode, ModelClient, ModelSpec, RunErrorPayload, RunEvent,
+    AppResult, BrowserDriver, CompactionSegment, Conversation, EventSink, GlobalConfig,
+    MemorySearchHit, MemoryStore, MessageNode, ModelClient, RunErrorPayload, RunEvent,
     RunPhase, Skill, Store, WorkspaceHost,
 };
 
@@ -89,17 +89,14 @@ pub(crate) struct GatherContextInput<'a> {
     pub browser: &'a dyn BrowserDriver,
     pub ssh: &'a SshManager,
     pub memory_store: Option<&'a Arc<dyn MemoryStore>>,
-    pub embedder: Option<&'a Arc<dyn Embedder>>,
     pub workspace_host: Option<&'a dyn WorkspaceHost>,
     pub config: &'a GlobalConfig,
     pub preset: Option<&'a Skill>,
     pub conversation: &'a Conversation,
     pub prepared: &'a PreparedRun,
-    pub model_spec: &'a ModelSpec,
     pub base_system_prompt: &'a str,
     pub history_nodes: &'a [MessageNode],
     pub mounted_palace_ids: &'a [String],
-    pub keyword_only_palaces: &'a HashSet<String>,
     pub stored_outputs_count: usize,
     pub context_window: u32,
     pub calibration_factor: f64,
@@ -153,9 +150,7 @@ pub(crate) async fn gather_pre_request_context(
             timeouts.memory_recall,
             recall_l5_memories_for_turn(
                 input.mounted_palace_ids,
-                input.keyword_only_palaces,
                 input.memory_store,
-                input.embedder,
                 input.history_nodes,
                 input.trace,
             ),
@@ -258,8 +253,6 @@ pub(crate) async fn gather_pre_request_context(
                         input.config,
                         input.base_system_prompt,
                         &input.prepared.conversation_id,
-                        &input.prepared.model_id,
-                        Some(input.model_spec),
                         input.conversation.rolling_summary.as_deref(),
                         input.history_nodes,
                         input.stored_outputs_count,
@@ -350,6 +343,7 @@ pub(crate) async fn gather_pre_request_context(
                 has_mounted_palaces,
                 has_writable_palace: has_mounted_palaces,
                 allow_request_capability: false,
+                allow_computer_requests: false,
             }
         }
     };
@@ -411,15 +405,13 @@ pub(crate) struct PostTurnCompactionJob {
     pub store: Arc<dyn Store>,
     pub model_client: Arc<dyn ModelClient>,
     pub memory_store: Option<Arc<dyn MemoryStore>>,
-    pub embedder: Option<Arc<dyn Embedder>>,
     pub registry: CompactionInFlightRegistry,
     pub config: GlobalConfig,
     pub base_system_prompt: String,
     pub prepared: PreparedRun,
-    pub model_spec: ModelSpec,
     pub rolling_summary: Option<String>,
+    pub reference_end_id: Option<String>,
     pub mounted_palace_ids: Vec<String>,
-    pub keyword_only_palaces: HashSet<String>,
     pub stored_outputs_count: usize,
     pub context_window: u32,
     pub calibration_factor: f64,
@@ -516,26 +508,21 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
             &job.prepared.conversation_id,
         );
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-        let outcome = maybe_compact_context(
-            job.store.as_ref(),
-            job.model_client.as_ref(),
-            &job.config,
-            &job.base_system_prompt,
-            &job.prepared.conversation_id,
-            &job.prepared.model_id,
-            Some(&job.model_spec),
-            job.rolling_summary.as_deref(),
-            &active_path,
-            job.stored_outputs_count,
-            job.context_window,
-            job.calibration_factor,
-            job.window_is_estimated,
-            &mut cancel_rx,
-        )
-        .await;
+        let outcome = async {
+            let history = crate::context::RunHistory::for_active_path(
+                job.store.as_ref(), job.reference_end_id.as_deref(), &active_path,
+            )?;
+            let report = maybe_compact_context(
+                job.store.as_ref(), job.model_client.as_ref(), &job.config, &job.base_system_prompt,
+                &job.prepared.conversation_id, job.rolling_summary.as_deref(), history.current,
+                job.stored_outputs_count, job.context_window, job.calibration_factor,
+                job.window_is_estimated, &mut cancel_rx,
+            ).await?;
+            Ok::<_, kernel::AppError>((report, history.current))
+        }.await;
 
         match outcome {
-            Ok(report) => {
+            Ok((report, current)) => {
                 if !report.segments_created.is_empty() {
                     let saved: u32 = report
                         .segments_created
@@ -555,10 +542,8 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                     );
                     maybe_auto_distill_level4_after_compaction(
                         &job.mounted_palace_ids,
-                        &job.keyword_only_palaces,
                         job.memory_store.as_ref(),
-                        job.embedder.as_ref(),
-                        &active_path,
+                        current,
                         &report.segments_created,
                         &job.prepared,
                         &trace,
@@ -622,6 +607,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
 
 #[cfg(test)]
 mod tests {
+    use kernel::ModelSpec;
     use super::*;
     use std::sync::Mutex;
 
@@ -674,6 +660,19 @@ mod tests {
 
     #[async_trait]
     impl WorkspaceHost for SlowWorkspaceHost {
+        async fn is_git_worktree(&self, root: &str) -> AppResult<bool> {
+            drivers::workspace_git::LocalWorkspaceHost::new().is_git_worktree(root).await
+        }
+        async fn init_git(&self, root: &str, directory: std::fs::File) -> AppResult<()> {
+            drivers::workspace_git::LocalWorkspaceHost::new().init_git(root, directory).await
+        }
+        async fn reveal_directory(&self, _directory: &str) -> AppResult<()> {
+            panic!("Context gathering must never show the native file manager")
+        }
+        async fn pick_native_folder(&self) -> AppResult<Option<String>> {
+            panic!("Context gathering must never open a user-facing native dialog")
+        }
+
         async fn inspect_workspace(
             &self,
             _root_path: &str,
@@ -783,25 +782,8 @@ mod tests {
 
     #[async_trait]
     impl ModelClient for NoopModelClient {
-        fn find_model(&self, id: &str) -> Option<ModelSpec> {
-            Some(self.synthesize_model_spec(id))
-        }
-        fn synthesize_model_spec(&self, id: &str) -> ModelSpec {
-            ModelSpec {
-                id: id.to_string(),
-                name: id.to_string(),
-                provider: "test".to_string(),
-                context_window: 128_000,
-                tags: Vec::new(),
-                billing_multiplier: 1.0,
-                input_price_per_1k: 0.0,
-                output_price_per_1k: 0.0,
-                is_estimated: false,
-                supported_efforts: vec![kernel::ReasoningEffort::Default],
-            }
-        }
-        async fn sync_gateway_models(&self, _cfg: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
-            Ok(Vec::new())
+        async fn model_spec(&self, _config: &GlobalConfig, _refresh: bool) -> AppResult<ModelSpec> {
+            Ok(crate::tests::loopback_model_spec().await)
         }
         async fn stream_turn(
             &self,
@@ -826,7 +808,6 @@ mod tests {
             .expect("bind ws");
         let config = store.get_config().expect("cfg");
         let model_client = NoopModelClient;
-        let model_spec = model_client.synthesize_model_spec("gpt-4.1");
         let browser = IdleBrowser;
         let ssh = SshManager::new(Arc::clone(&store), Arc::new(IdleSsh));
         let slow_mem: Arc<dyn MemoryStore> = Arc::new(SlowMemoryStore);
@@ -847,6 +828,8 @@ mod tests {
             preload_skills: Vec::new(),
             should_refine_title: false,
             cancel_rx: cancel_rx.clone(),
+            pending_user_inputs: Vec::new(),
+            directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         };
         let user_node = MessageNode {
@@ -867,7 +850,6 @@ mod tests {
             created_at: String::new(),
         };
         let mounted = vec!["palace-slow".to_string()];
-        let kw = HashSet::from(["palace-slow".to_string()]);
         let trace = RunTraceRecorder::new(store.as_ref(), &prepared.run_id, &prepared.conversation_id);
         let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let ev_clone = Arc::clone(&events);
@@ -882,17 +864,14 @@ mod tests {
                 browser: &browser,
                 ssh: &ssh,
                 memory_store: Some(&slow_mem),
-                embedder: None,
                 workspace_host: Some(&slow_ws),
                 config: &config,
                 preset: None,
                 conversation: &conv,
                 prepared: &prepared,
-                model_spec: &model_spec,
                 base_system_prompt: "system",
                 history_nodes: &[user_node],
                 mounted_palace_ids: &mounted,
-                keyword_only_palaces: &kw,
                 stored_outputs_count: 0,
                 context_window: 128_000,
                 calibration_factor: 1.0,

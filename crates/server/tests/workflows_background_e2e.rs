@@ -138,7 +138,7 @@ async fn unlock_http_shell(port: u16, access_code: &str) -> (String, String, Str
         if let Some((k, v)) = line.split_once(':') {
             if k.eq_ignore_ascii_case("set-cookie") {
                 if let Some(pair) = v.trim().split(';').next() {
-                    if pair.starts_with("noexp_session=") {
+                    if pair.starts_with(&format!("noexp_session_{port}=")) {
                         cookie = pair.to_string();
                     }
                 }

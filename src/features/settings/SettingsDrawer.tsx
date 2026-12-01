@@ -21,9 +21,16 @@ import {
 } from "lucide-react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import type { ThemePreference } from "@/core/theme";
-import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
-import { extractGatewayHost, type ModelCatalogStatus } from "@/core/models";
+import {
+  THEME_PRESETS,
+  type ThemePreference,
+  type ThemePreset,
+} from "@/core/theme";
+import {
+  isTauriRuntime,
+  type GatewayTestResult,
+} from "@/core/transport";
+import { NOEXP_GATEWAY_URL, NOEXP_MODEL_ID, type ModelCatalogStatus } from "@/core/models";
 import { cn, copyToClipboard } from "@/ui/utils";
 import {
   Badge,
@@ -43,6 +50,8 @@ interface SettingsDrawerProps {
   modelCatalogError?: string | null;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
+  themePreset?: ThemePreset;
+  onThemePresetChange?: (next: ThemePreset) => void;
   onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
   onSyncModels: () => Promise<void>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
@@ -54,29 +63,19 @@ interface SettingsDrawerProps {
   showGatewaySendGuide?: boolean;
 }
 
-const PROVIDER_QUICK_PRESETS = [
-  { label: "OpenAI", url: "https://api.openai.com/v1" },
-  { label: "Anthropic", url: "https://api.anthropic.com/v1" },
-  { label: "OpenRouter", url: "https://openrouter.ai/api/v1" },
-  { label: "Ollama Local", url: "http://localhost:11434/v1" },
-];
-
 export function isSettingsDraftDirty(
   draft: GlobalConfig | null,
   config: GlobalConfig | null,
 ): boolean {
   if (!draft || !config) return false;
   return (
-    draft.gatewayBaseUrl !== config.gatewayBaseUrl ||
+    draft.gatewayTransport !== config.gatewayTransport ||
     draft.apiKey !== config.apiKey ||
     draft.hasApiKey !== config.hasApiKey ||
-    draft.defaultModel !== config.defaultModel ||
     draft.globalUserRules !== config.globalUserRules ||
     draft.maxSelfHealRetries !== config.maxSelfHealRetries ||
     draft.defaultPermissionMode !== config.defaultPermissionMode ||
     draft.strictGrounding !== config.strictGrounding ||
-    (draft.auxiliaryModel ?? null) !== (config.auxiliaryModel ?? null) ||
-    (draft.commitModel ?? null) !== (config.commitModel ?? null) ||
     (draft.defaultReasoningEffort ?? "default") !==
       (config.defaultReasoningEffort ?? "default") ||
     (draft.commitStyle || "repo_conventions") !==
@@ -97,6 +96,8 @@ export function SettingsDrawer({
   modelCatalogError = null,
   theme,
   onThemeChange,
+  themePreset = "warm",
+  onThemePresetChange,
   onSaveConfig,
   onSyncModels,
   onTestConnection,
@@ -141,7 +142,6 @@ export function SettingsDrawer({
   if (!draft) return null;
 
   const isDirty = isSettingsDraftDirty(draft, config);
-  const hasDraftDefaultInList = models.some((m) => m.id === draft.defaultModel);
   const isNativeTauri = isTauriRuntime();
 
   const requestClose = () => {
@@ -164,7 +164,7 @@ export function SettingsDrawer({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const ok = await onSaveConfig({ ...draft, balanceUsd: liveBalanceUsd });
+      const ok = await onSaveConfig({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd });
       if (ok) {
         setConfirmDiscard(false);
         onClose();
@@ -183,15 +183,6 @@ export function SettingsDrawer({
         balanceUsd: liveBalanceUsd,
       });
       setTestResult(res);
-      if (
-        res.ok &&
-        res.models.length > 0 &&
-        !res.models.some((m) => m.id === draft.defaultModel)
-      ) {
-        setDraft((prev) =>
-          prev ? { ...prev, defaultModel: res.models[0].id } : prev,
-        );
-      }
     } finally {
       setTesting(false);
     }
@@ -201,13 +192,12 @@ export function SettingsDrawer({
   const handleSyncClick = async () => {
     if (
       config &&
-      (draft.gatewayBaseUrl !== config.gatewayBaseUrl ||
-        draft.apiKey !== config.apiKey ||
+      (draft.apiKey !== config.apiKey ||
         draft.hasApiKey !== config.hasApiKey)
     ) {
-      const saved = await onSaveConfig({ ...draft, balanceUsd: liveBalanceUsd });
-      if (!saved) return;
-      setConfirmDiscard(false);
+      const saved = await onSaveConfig({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd });
+      if (saved) setConfirmDiscard(false);
+      return;
     }
     await onSyncModels();
   };
@@ -280,40 +270,111 @@ export function SettingsDrawer({
           </div>
         )}
 
-        {/* Appearance Theme Switcher */}
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated/70 border border-hairline p-3">
-          <div>
-            <div className="text-[12.5px] font-medium text-ink-primary">
-              {t("settings.appearance")}
+        {/* Appearance Theme Switcher & 3 Built-in Palette Presets */}
+        <div className="rounded-lg bg-elevated/60 border border-hairline p-3 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-medium text-ink-primary">
+                {t("settings.appearance")}
+              </div>
+              <div className="text-[11px] text-ink-muted">
+                {t("settings.appearanceDesc")}
+              </div>
             </div>
-            <div className="text-[11px] text-ink-muted">
-              {t("settings.appearanceDesc")}
-            </div>
+            <SegmentedControl
+              size="xs"
+              value={theme}
+              onChange={onThemeChange}
+              options={[
+                {
+                  value: "system",
+                  label: t("settings.theme.system"),
+                  icon: <Monitor className="h-3 w-3" strokeWidth={1.5} />,
+                },
+                {
+                  value: "light",
+                  label: t("settings.theme.light"),
+                  icon: <Sun className="h-3 w-3" strokeWidth={1.5} />,
+                },
+                {
+                  value: "dark",
+                  label: t("settings.theme.dark"),
+                  icon: <Moon className="h-3 w-3" strokeWidth={1.5} />,
+                },
+              ]}
+            />
           </div>
-          <SegmentedControl
-            size="xs"
-            value={theme}
-            onChange={onThemeChange}
-            options={[
-              {
-                value: "system",
-                label: t("settings.theme.system"),
-                icon: <Monitor className="h-3 w-3" />,
-              },
-              {
-                value: "light",
-                label: t("settings.theme.light"),
-                icon: <Sun className="h-3 w-3" />,
-              },
-              {
-                value: "dark",
-                label: t("settings.theme.dark"),
-                icon: <Moon className="h-3 w-3" />,
-              },
-            ]}
-          />
+
+          {onThemePresetChange && (
+            <div className="pt-2.5 border-t border-hairline space-y-2">
+              <div>
+                <div className="text-[12px] font-medium text-ink-primary">
+                  {t("settings.themePreset")}
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  {t("settings.themePresetDesc")}
+                </div>
+              </div>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                role="radiogroup"
+                aria-label={t("settings.themePreset")}
+              >
+                {THEME_PRESETS.map((presetId) => {
+                  const selected = themePreset === presetId;
+                  const swatches =
+                    presetId === "warm"
+                      ? ["#F6F3EC", "#191716", "#C15F3C"]
+                      : presetId === "codex"
+                        ? ["#FFFFFF", "#11151E", "#2563EB"]
+                        : ["#FAF9FC", "#0B0E14", "#DF6B9B"];
+                  return (
+                    <button
+                      key={presetId}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`theme-preset-${presetId}`}
+                      onClick={() => onThemePresetChange(presetId)}
+                      className={cn(
+                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 transition-all duration-[140ms] active:scale-[0.98]",
+                        selected
+                          ? "bg-surface border-accent-warm/60 ring-1 ring-accent-warm/25"
+                          : "bg-canvas/70 border-hairline hover:bg-surface hover:border-strong",
+                      )}
+                    >
+                      <div className="flex items-center justify-between w-full mb-1.5">
+                        <span className="inline-flex items-center gap-1">
+                          {swatches.map((hex) => (
+                            <span
+                              key={hex}
+                              className="h-3 w-3 rounded-full border border-hairline"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                        {selected && (
+                          <Check
+                            className="h-3 w-3 text-accent-warm shrink-0"
+                            strokeWidth={2}
+                          />
+                        )}
+                      </div>
+                      <div className="text-[11.5px] font-medium text-ink-primary leading-tight">
+                        {t(`settings.preset.${presetId}`)}
+                      </div>
+                      <div className="text-[10px] text-ink-muted leading-snug mt-0.5 line-clamp-2">
+                        {t(`settings.preset.${presetId}Desc`)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
+        {draft.gatewayMigrationNotice && <p role="status" className="rounded-lg border border-hairline p-3 text-sm text-ink-secondary">{t("settings.gatewayMigrated")}</p>}
         {/* Transport & Gateway Connection Card */}
         <div className="rounded-xl bg-elevated/70 border border-hairline p-4 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -328,15 +389,13 @@ export function SettingsDrawer({
               </Badge>
             </div>
             <div className="font-mono text-[13px] font-medium text-ink-primary truncate mt-1">
-              {draft.gatewayBaseUrl.trim()
-                ? extractGatewayHost(draft.gatewayBaseUrl)
-                : t("common.none")}
+              {NOEXP_GATEWAY_URL}
             </div>
           </div>
           <Button
             variant="outline"
             size="sm"
-            disabled={testing || !draft.gatewayBaseUrl.trim()}
+            disabled={testing || (!draft.hasApiKey && !draft.apiKey.trim())}
             onClick={() => void handleTest()}
           >
             {testing ? (
@@ -383,39 +442,6 @@ export function SettingsDrawer({
             </div>
           </div>
         )}
-
-        {/* Gateway Base URL + Quick Provider Chips */}
-        <div className="space-y-2">
-          <label className="flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
-            <Server className="h-3.5 w-3.5 text-accent-cool" />
-            {t("settings.gatewayUrl")}
-          </label>
-          <input
-            value={draft.gatewayBaseUrl}
-            onChange={(e) =>
-              setDraft({ ...draft, gatewayBaseUrl: e.target.value })
-            }
-            placeholder="https://api.openai.com/v1"
-            className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 transition-colors"
-          />
-          <div className="flex flex-wrap gap-1.5">
-            {PROVIDER_QUICK_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                onClick={() => setDraft({ ...draft, gatewayBaseUrl: p.url })}
-                className={cn(
-                  "h-6 px-2 rounded-md text-[11px] border transition-colors",
-                  draft.gatewayBaseUrl.trim() === p.url
-                    ? "bg-[var(--accent-cool-soft)] border-accent-cool/40 text-accent-cool font-medium"
-                    : "bg-canvas border-hairline text-ink-secondary hover:text-ink-primary",
-                )}
-              >
-                {p.label === "Ollama Local" ? t("settings.ollamaLocal") : p.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
         {/* API Key with S-04 Keychain Status, Reveal & Copy */}
         <div className="space-y-1.5">
@@ -519,7 +545,7 @@ export function SettingsDrawer({
             <Button
               variant="outline"
               size="xs"
-              disabled={isSyncingModels || !draft.gatewayBaseUrl.trim()}
+              disabled={isSyncingModels || (!draft.hasApiKey && !draft.apiKey.trim())}
               onClick={() => void handleSyncClick()}
             >
               <RefreshCw
@@ -533,32 +559,7 @@ export function SettingsDrawer({
                 : t("settings.syncModels")}
             </Button>
           </div>
-          <select
-            value={draft.defaultModel}
-            onChange={(e) =>
-              setDraft({ ...draft, defaultModel: e.target.value })
-            }
-            className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline text-[13px] text-ink-primary focus:outline-none focus:border-accent-warm/60 transition-colors"
-          >
-            {models.length === 0 && !draft.defaultModel.trim() && (
-              <option value="" disabled className="bg-surface">
-                {modelCatalogStatus === "error"
-                  ? t("models.unavailableTitle")
-                  : t("models.unconfiguredTitle")}
-              </option>
-            )}
-            {!hasDraftDefaultInList && draft.defaultModel.trim() && (
-              <option value={draft.defaultModel} className="bg-surface">
-                {t("settings.customModelOption", { model: draft.defaultModel })}
-              </option>
-            )}
-            {models.map((m) => (
-              <option key={m.id} value={m.id} className="bg-surface">
-                {m.name} ({m.billingMultiplier.toFixed(1)}x
-                {m.isEstimated ? ` · ${t("settings.estimatedBadge")}` : ""})
-              </option>
-            ))}
-          </select>
+          <div className="font-mono text-sm text-ink-primary">{NOEXP_MODEL_ID}</div>
           {models.length === 0 &&
             (modelCatalogStatus === "error" ? (
               <div
@@ -571,21 +572,17 @@ export function SettingsDrawer({
                   {modelCatalogError ? ` · ${modelCatalogError}` : ""}
                 </span>
               </div>
-            ) : !draft.gatewayBaseUrl.trim() ||
-              modelCatalogStatus === "unconfigured" ? (
+            ) : modelCatalogStatus === "unconfigured" ? (
               <p className="text-[11px] text-accent-warm">
                 {t("models.unconfiguredTitle")} · {t("models.unconfiguredDesc")}
               </p>
             ) : null)}
-          <p className="text-[11px] text-ink-muted">
-            {t("settings.priceUnitNote")}
-          </p>
+
         </div>
 
         {/* Auxiliary & Commit Model Routing + Reasoning Effort + Commit Style */}
         <ModelRoutingSection
           draft={draft}
-          models={models}
           onChange={(patch) =>
             setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
           }

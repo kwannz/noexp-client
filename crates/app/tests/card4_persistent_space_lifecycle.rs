@@ -263,7 +263,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
         let ssh: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
         let ctx = AppContext::with_ports(
             Arc::clone(&store),
-            Arc::new(HttpModelClient::default()),
+            Arc::new(HttpModelClient::production().expect("HTTP transport")),
             browser.clone(),
             ssh,
         );

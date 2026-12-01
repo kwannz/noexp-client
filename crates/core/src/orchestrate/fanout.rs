@@ -1,4 +1,4 @@
-//! Layer 3 R15 Prompt Fanout / Multi-Model Parallel Comparison (`crates/core/src/orchestrate/fanout.rs`).
+//! Layer 3 R15 parallel agent comparison (`crates/core/src/orchestrate/fanout.rs`).
 //!
 //! Strictly reuses:
 //! - Card 4 R2 parameterized worktrees (`WorkspaceHost::create_worktree_in`, `merge_worktree_branch`, `remove_worktree`)
@@ -65,29 +65,6 @@ impl Drop for ActiveFanoutGuard {
     }
 }
 
-fn sanitize_model_slug(model_id: &str) -> String {
-    let mut slug = String::new();
-    let mut last_dash = false;
-    for ch in model_id.trim().chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-            last_dash = false;
-        } else if !last_dash && !slug.is_empty() {
-            slug.push('-');
-            last_dash = true;
-        }
-        if slug.len() >= 32 {
-            break;
-        }
-    }
-    let trimmed = slug.trim_matches('-');
-    if trimmed.is_empty() {
-        "model".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 fn emit_fanout_task_update(
     sink: &dyn EventSink,
     session: &FanoutSessionView,
@@ -115,7 +92,7 @@ fn emit_fanout_task_update(
     sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
         task_id: format!("fanout:{}", session.session_id),
         kind: BackgroundTaskKind::Workflow,
-        title: format!("Prompt Fanout ({} models)", session.branches.len()),
+        title: format!("Prompt Fanout ({} agents)", session.branches.len()),
         status,
         conversation_id: Some(session.conversation_id.clone()),
         run_id: Some(session.session_id.clone()),
@@ -260,7 +237,7 @@ impl FanoutController {
         runner.store.get_fanout_session(session_id, conversation_id)
     }
 
-    /// Starts a 2..=4 model parallel comparison on isolated Git worktrees (M21 R15).
+    /// Starts a comparison of 2..=4 agents on isolated Git worktrees (M21 R15).
     pub async fn start_prompt_fanout(
         &self,
         runner: &RunEngine,
@@ -276,15 +253,15 @@ impl FanoutController {
             ));
         }
 
-        let clean_targets: Vec<String> = targets
-            .iter()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .collect();
-        if !(MIN_FANOUT_TARGETS..=MAX_FANOUT_TARGETS).contains(&clean_targets.len()) {
+        if !(MIN_FANOUT_TARGETS..=MAX_FANOUT_TARGETS).contains(&targets.len()) {
             return Err(AppError::InvalidInput(format!(
-                "Prompt fanout requires between {MIN_FANOUT_TARGETS} and {MAX_FANOUT_TARGETS} target models (received {}).",
-                clean_targets.len()
+                "Prompt fanout requires between {MIN_FANOUT_TARGETS} and {MAX_FANOUT_TARGETS} agents (received {}).",
+                targets.len()
+            )));
+        }
+        if targets.iter().any(|target| target.trim() != kernel::DEFAULT_MODEL_ID) {
+            return Err(AppError::InvalidInput(format!(
+                "All fanout agents require model {}.", kernel::DEFAULT_MODEL_ID
             )));
         }
 
@@ -347,10 +324,10 @@ impl FanoutController {
                 );
             }
 
-            let mut allocated: Vec<FanoutBranchSummary> = Vec::with_capacity(clean_targets.len());
-            for (idx, model_id) in clean_targets.iter().enumerate() {
-                let slug = format!("{idx}-{}", sanitize_model_slug(model_id));
-                let branch_name = format!("noexp/fanout/{sid}/{slug}");
+            let mut allocated: Vec<FanoutBranchSummary> = Vec::with_capacity(targets.len());
+            for idx in 0..targets.len() {
+                let model_id = kernel::DEFAULT_MODEL_ID;
+                let branch_name = format!("noexp/fanout/{sid}/agent-{}", idx + 1);
                 match host
                     .create_worktree_in(
                         &active_str,
@@ -363,7 +340,7 @@ impl FanoutController {
                     Ok((wt_path, validated_branch)) => {
                         allocated.push(FanoutBranchSummary {
                             branch_id: format!("{sid}-b{idx}"),
-                            model_id: model_id.clone(),
+                            model_id: model_id.to_owned(),
                             branch_name: validated_branch,
                             worktree_path: wt_path,
                             status: "pending".to_string(),

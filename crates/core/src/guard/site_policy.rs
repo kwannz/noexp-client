@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use chrono::Utc;
@@ -89,12 +88,43 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
         None => authority,
     };
 
-    let (host_raw, port_opt) = split_host_and_port(host_port, invalid_code)?;
+    let (host_raw, port_opt, is_bracketed) = split_host_and_port(host_port, invalid_code)?;
+    if is_bracketed {
+        let ipv6_raw = host_raw.trim();
+        if ipv6_raw.contains('%') {
+            return Err(AppError::coded(
+                invalid_code,
+                ErrorClass::UserFixable,
+                format!("IPv6 zone identifiers are not allowed in URL: '{trimmed}'"),
+            ));
+        }
+        let parsed_v6 = ipv6_raw.parse::<Ipv6Addr>().map_err(|_| {
+            AppError::coded(
+                invalid_code,
+                ErrorClass::UserFixable,
+                format!("Malformed bracketed IPv6 literal in URL: '{trimmed}'"),
+            )
+        })?;
+        let host = parsed_v6.to_string();
+        let port = port_opt.unwrap_or(default_port);
+        let canonical_origin = if port == default_port {
+            format!("{scheme}://[{host}]")
+        } else {
+            format!("{scheme}://[{host}]:{port}")
+        };
+        return Ok(ParsedHttpOrigin {
+            scheme,
+            host,
+            port,
+            canonical_origin,
+        });
+    }
+
     let host_trimmed = host_raw.trim().trim_end_matches('.').to_ascii_lowercase();
     if host_trimmed.is_empty()
         || host_trimmed
             .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
+            .any(|c| c.is_whitespace() || c.is_control() || c == '%')
     {
         return Err(AppError::coded(
             invalid_code,
@@ -176,68 +206,46 @@ pub fn validate_outbound_url(
     ))
 }
 
-/// Async outbound URL policy check with DNS resolution (4.5 / D8a):
-/// runs lexical validation first, exempts exact saved-gateway origins, and resolves
-/// domain names via `resolver` so any domain resolving to a blocked IP (loopback,
-/// RFC1918 private, link-local, CGNAT, multicast/reserved) receives the exact same
-/// `blocked_code` (`NET-041`) rejection as specifying that IP directly.
-pub async fn validate_outbound_url_with_resolver<F, Fut>(
-    raw_url: &str,
-    saved_gateway_url: Option<&str>,
-    invalid_code: &'static str,
-    blocked_code: &'static str,
-    resolver: F,
-) -> AppResult<ParsedHttpOrigin>
-where
-    F: FnOnce(String, u16) -> Fut,
-    Fut: Future<Output = Result<Vec<IpAddr>, String>>,
-{
-    let target = validate_outbound_url(raw_url, saved_gateway_url, invalid_code, blocked_code)?;
-    if matches_saved_gateway(&target, saved_gateway_url, invalid_code) {
-        return Ok(target);
-    }
-    // Literal IP addresses were already validated by `validate_outbound_url`.
-    if target.host.parse::<IpAddr>().is_ok() || parse_non_canonical_ipv4(&target.host).is_some() {
-        return Ok(target);
-    }
-
-    let resolved_ips = resolver(target.host.clone(), target.port)
-        .await
-        .map_err(|reason| {
-            AppError::coded(
-                invalid_code,
-                ErrorClass::Transient,
-                format!(
-                    "DNS resolution failed for outbound host '{}' (port {}): {reason}",
-                    target.host, target.port
-                ),
-            )
-        })?;
-    if resolved_ips.is_empty() {
-        return Err(AppError::coded(
-            invalid_code,
-            ErrorClass::Transient,
-            format!(
-                "DNS resolution returned no addresses for outbound host '{}'",
-                target.host
-            ),
-        ));
-    }
-
-    for ip in resolved_ips {
-        if let Some(reason) = check_blocked_ip(ip) {
+/// Validates a gateway base URL before persisting it via `save_config`:
+/// allows public HTTP(S) endpoints and local loopback (`localhost`, `127.0.0.0/8`, `::1`),
+/// while rejecting cloud metadata IMDS, link-local, RFC1918 private, and internal destinations.
+pub fn validate_gateway_config_url(raw_url: &str) -> AppResult<ParsedHttpOrigin> {
+    let target = parse_http_origin(raw_url, "NET-040")?;
+    if let Some(reason) = check_blocked_host(&target.host) {
+        if !is_loopback_host(&target.host) {
             return Err(AppError::coded(
-                blocked_code,
+                "NET-041",
                 ErrorClass::UserFixable,
                 format!(
-                    "Blocked outbound request to internal/private destination '{}' (port {}): DNS resolved to {ip} ({reason})",
+                    "Blocked outbound request to internal/private destination '{}' (port {}): {reason}",
                     target.host, target.port
                 ),
             ));
         }
     }
-
     Ok(target)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    if host == "localhost"
+        || host == "ip6-localhost"
+        || host == "ip6-loopback"
+        || host.ends_with(".localhost")
+    {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        };
+    }
+    if let Some(ipv4) = parse_non_canonical_ipv4(host) {
+        return ipv4.is_loopback();
+    }
+    false
 }
 
 /// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
@@ -260,7 +268,7 @@ pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
 fn split_host_and_port<'a>(
     host_port: &'a str,
     invalid_code: &'static str,
-) -> AppResult<(&'a str, Option<u16>)> {
+) -> AppResult<(&'a str, Option<u16>, bool)> {
     if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ipv6, tail)) = rest.split_once(']') else {
             return Err(AppError::coded(
@@ -270,7 +278,7 @@ fn split_host_and_port<'a>(
             ));
         };
         if tail.is_empty() {
-            return Ok((ipv6, None));
+            return Ok((ipv6, None, true));
         }
         let Some(port_str) = tail.strip_prefix(':') else {
             return Err(AppError::coded(
@@ -286,12 +294,12 @@ fn split_host_and_port<'a>(
                 format!("Invalid port '{port_str}' in URL"),
             )
         })?;
-        return Ok((ipv6, Some(port)));
+        return Ok((ipv6, Some(port), true));
     }
 
     if let Some((host, port_str)) = host_port.rsplit_once(':') {
         if port_str.is_empty() {
-            return Ok((host, None));
+            return Ok((host, None, false));
         }
         let port = port_str.parse::<u16>().map_err(|_| {
             AppError::coded(
@@ -300,9 +308,9 @@ fn split_host_and_port<'a>(
                 format!("Invalid port '{port_str}' in URL"),
             )
         })?;
-        Ok((host, Some(port)))
+        Ok((host, Some(port), false))
     } else {
-        Ok((host_port, None))
+        Ok((host_port, None, false))
     }
 }
 
@@ -363,10 +371,36 @@ fn check_blocked_ipv4(v4: Ipv4Addr) -> Option<&'static str> {
     None
 }
 
-fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
-    if let Some(mapped_v4) = v6.to_ipv4_mapped() {
-        return check_blocked_ipv4(mapped_v4);
+fn extract_embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(mapped) = v6.to_ipv4_mapped() {
+        return Some(mapped);
     }
+    let [s0, s1, s2, s3, s4, s5, s6, s7] = v6.segments();
+    let tail_v4 = Ipv4Addr::new((s6 >> 8) as u8, s6 as u8, (s7 >> 8) as u8, s7 as u8);
+    // IPv4-compatible `::a.b.c.d` (excluding `::` and `::1`)
+    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0, 0] && !v6.is_unspecified() && !v6.is_loopback()
+    {
+        return Some(tail_v4);
+    }
+    // IPv4-translated `::ffff:0:a.b.c.d` (RFC 2765) & NAT64 well-known `64:ff9b::/96` (RFC 6052)
+    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0xffff, 0]
+        || [s0, s1, s2, s3, s4, s5] == [0x0064, 0xff9b, 0, 0, 0, 0]
+    {
+        return Some(tail_v4);
+    }
+    // 6to4 `2002::/16` embeds IPv4 in segments 1 and 2
+    if s0 == 0x2002 {
+        return Some(Ipv4Addr::new(
+            (s1 >> 8) as u8,
+            s1 as u8,
+            (s2 >> 8) as u8,
+            s2 as u8,
+        ));
+    }
+    None
+}
+
+fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     if v6.is_loopback() {
         return Some("loopback IPv6 address (::1)");
     }
@@ -376,7 +410,19 @@ fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     if v6.is_multicast() {
         return Some("multicast IPv6 address");
     }
-    let seg0 = v6.segments()[0];
+    if let Some(embedded_v4) = extract_embedded_ipv4(v6) {
+        if let Some(reason) = check_blocked_ipv4(embedded_v4) {
+            return Some(reason);
+        }
+    }
+    let [seg0, seg1, seg2, ..] = v6.segments();
+    // Local-use IPv4/IPv6 translation prefix `64:ff9b:1::/48` (RFC 8215)
+    if seg0 == 0x0064 && seg1 == 0xff9b && seg2 == 0x0001 {
+        return Some("local-use NAT64 IPv6 address (64:ff9b:1::/48)");
+    }
+    if seg0 == 0x2001 && (seg1 == 0x0db8 || seg1 == 0x0002) {
+        return Some("documentation or benchmarking IPv6 address");
+    }
     if (seg0 & 0xfe00) == 0xfc00 {
         return Some("unique-local private IPv6 address (fc00::/7)");
     }
@@ -697,53 +743,35 @@ mod tests {
     }
 
     #[test]
-    fn outbound_dns_policy_blocks_domains_resolving_to_internal_ips_and_allows_public_or_saved() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
+    fn p1_2_blocks_ipv6_zone_ids_ipv4_compatible_nat64_and_6to4_ssrf_bypasses() {
+        let bypass_vectors = [
+            "http://[fe80::1%25en0]/",
+            "http://[::ffff:169.254.169.254%25lo0]/latest/meta-data/",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://[::169.254.169.254]/latest/meta-data/",
+            "http://[::127.0.0.1]/v1",
+            "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+            "http://[64:ff9b:1::1]/v1",
+            "http://[2002:a9fe:a9fe::1]/latest/meta-data/",
+            "http://[fd00:ec2::254]/latest/meta-data/",
+            "http://[not-a-valid-ipv6]/v1",
+        ];
+        for url in bypass_vectors {
+            let nav_err = validate_navigation_url(url)
+                .expect_err(&format!("navigation SSRF guard must reject {url}"));
+            assert!(matches!(nav_err.code(), "BRW-020" | "BRW-021"));
 
-        rt.block_on(async {
-            // Domain resolving to public + loopback must be blocked with NET-041
-            let err = validate_outbound_url_with_resolver(
-                "https://mixed.example.test/v1",
-                None,
-                "NET-040",
-                "NET-041",
-                |_host, _port| async {
-                    Ok(vec![
-                        IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
-                        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
-                    ])
-                },
-            )
-            .await
-            .expect_err("mixed public+loopback must be rejected");
-            assert_eq!(err.code(), "NET-041");
+            let out_err = validate_outbound_url(url, None, "NET-040", "NET-041")
+                .expect_err(&format!("outbound SSRF guard must reject {url}"));
+            assert!(matches!(out_err.code(), "NET-040" | "NET-041"));
 
-            // Domain resolving purely to public IP is allowed
-            let ok = validate_outbound_url_with_resolver(
-                "https://api.example.test/v1",
-                None,
-                "NET-040",
-                "NET-041",
-                |_host, _port| async { Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))]) },
-            )
-            .await
-            .expect("public IP allowed");
-            assert_eq!(ok.canonical_origin, "https://api.example.test");
-
-            // Exact saved gateway origin is exempted without blocking
-            let saved_ok = validate_outbound_url_with_resolver(
-                "http://local-gw.example.test:8080/v1",
-                Some("http://local-gw.example.test:8080/v1"),
-                "NET-040",
-                "NET-041",
-                |_host, _port| async { Ok(vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))]) },
-            )
-            .await
-            .expect("exact saved gateway allowed");
-            assert_eq!(saved_ok.canonical_origin, "http://local-gw.example.test:8080");
-        });
+            if url != "http://[::127.0.0.1]/v1" {
+                let gw_err = validate_gateway_config_url(url)
+                    .expect_err(&format!("save_config SSRF guard must reject {url}"));
+                assert!(matches!(gw_err.code(), "NET-040" | "NET-041"));
+            }
+        }
+        // Also reject IPv4-compatible loopback on save_config unless canonical loopback (`::1` or `::ffff:127.0.0.1`)
+        assert!(validate_gateway_config_url("http://[::127.0.0.1]/v1").is_err());
     }
 }
