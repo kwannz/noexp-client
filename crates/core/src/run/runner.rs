@@ -142,6 +142,9 @@ impl RunEngine {
         approvals: Arc<AskGate>,
         ssh: Arc<SshManager>,
     ) -> Self {
+        let resource_locks = Arc::new(KeyedResourceLocks::new());
+        let lock_counter: Arc<dyn crate::guard::ask_gate::HeldLockCounter> = resource_locks.clone();
+        approvals.attach_held_lock_counter(lock_counter);
         Self {
             model_client,
             store,
@@ -155,7 +158,7 @@ impl RunEngine {
             data_dir: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
             sub_run_slots: Arc::new(tokio::sync::Semaphore::new(DEFAULT_SUB_RUN_CONCURRENCY)),
-            resource_locks: Arc::new(KeyedResourceLocks::new()),
+            resource_locks,
             resources: RunResourceRegistry::new(),
             delegate_executor: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),

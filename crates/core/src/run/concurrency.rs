@@ -10,10 +10,13 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex};
 
+use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
 
 use kernel::ToolCallRequest;
+
+use crate::guard::ask_gate::{scope_ask_lock_lease, HeldLockCounter, TaskResourceLockLease};
 
 pub const DEFAULT_TOOL_CONCURRENCY: usize = 3;
 pub const DEFAULT_SUB_RUN_CONCURRENCY: usize = 3;
@@ -247,6 +250,40 @@ impl KeyedResourceLocks {
     }
 }
 
+impl HeldLockCounter for KeyedResourceLocks {
+    fn held_locks_count(&self, run_id: &str) -> usize {
+        KeyedResourceLocks::held_locks_count(self, run_id)
+    }
+}
+
+struct ActiveResourceLockLease {
+    locks: Arc<KeyedResourceLocks>,
+    run_id: Option<String>,
+    key: String,
+    guard: AsyncMutex<Option<EitherLockGuard>>,
+}
+
+#[async_trait]
+impl TaskResourceLockLease for ActiveResourceLockLease {
+    async fn release_before_ask(&self) {
+        let mut slot = self.guard.lock().await;
+        drop(slot.take());
+    }
+
+    async fn reacquire_after_ask(&self) {
+        let new_guard = match &self.run_id {
+            Some(rid) => EitherLockGuard::Tracked {
+                _guard: self.locks.lock_key_for_run(rid, &self.key).await,
+            },
+            None => EitherLockGuard::Plain {
+                _guard: self.locks.lock_key(&self.key).await,
+            },
+        };
+        let mut slot = self.guard.lock().await;
+        *slot = Some(new_guard);
+    }
+}
+
 /// Scoped context used to compute narrow M14 resource lock keys.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ResourceLockScope<'a> {
@@ -352,6 +389,37 @@ pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) ->
     )
 }
 
+async fn run_with_optional_resource_lock<R, Fut>(
+    locks: Arc<KeyedResourceLocks>,
+    run_id: Option<String>,
+    key: Option<String>,
+    fut: Fut,
+) -> R
+where
+    Fut: Future<Output = R>,
+{
+    match key {
+        Some(k) => {
+            let initial = match &run_id {
+                Some(rid) => EitherLockGuard::Tracked {
+                    _guard: locks.lock_key_for_run(rid, &k).await,
+                },
+                None => EitherLockGuard::Plain {
+                    _guard: locks.lock_key(&k).await,
+                },
+            };
+            let lease: Arc<dyn TaskResourceLockLease> = Arc::new(ActiveResourceLockLease {
+                locks,
+                run_id,
+                key: k,
+                guard: AsyncMutex::new(Some(initial)),
+            });
+            scope_ask_lock_lease(lease, fut).await
+        }
+        None => fut.await,
+    }
+}
+
 /// Runs a batch of indexed tasks concurrently up to `cap`, serializing same-key tasks via `locks`,
 /// and ALWAYS returning `Result<R, String>` in exact original index order without ever panicking
 /// via `.expect` if a worker task panics (M14 / Card 4.2).
@@ -376,16 +444,14 @@ where
     if effective_cap == 1 || total == 1 {
         let mut results = Vec::with_capacity(total);
         for (idx, (key, item)) in items.into_iter().enumerate() {
-            let _guard = match (&run_id, key) {
-                (Some(rid), Some(k)) => Some(EitherLockGuard::Tracked {
-                    _guard: locks.lock_key_for_run(rid, &k).await,
-                }),
-                (None, Some(k)) => Some(EitherLockGuard::Plain {
-                    _guard: locks.lock_key(&k).await,
-                }),
-                (_, None) => None,
-            };
-            results.push(Ok(worker(idx, item).await));
+            let out = run_with_optional_resource_lock(
+                Arc::clone(&locks),
+                run_id.clone(),
+                key,
+                worker(idx, item),
+            )
+            .await;
+            results.push(Ok(out));
         }
         return results;
     }
@@ -414,15 +480,6 @@ where
                 if let Some(rx) = prev_rx {
                     let _prev_done = rx.await;
                 }
-                let _resource_guard = match (&run_id_c, key) {
-                    (Some(rid), Some(k)) => Some(EitherLockGuard::Tracked {
-                        _guard: locks_c.lock_key_for_run(rid, &k).await,
-                    }),
-                    (None, Some(k)) => Some(EitherLockGuard::Plain {
-                        _guard: locks_c.lock_key(&k).await,
-                    }),
-                    (_, None) => None,
-                };
                 let permit = match sem_c.acquire_owned().await {
                     Ok(p) => p,
                     Err(err) => {
@@ -432,7 +489,13 @@ where
                         return Err(format!("batch concurrency semaphore closed: {err}"));
                     }
                 };
-                let out = worker_c(idx, item).await;
+                let out = run_with_optional_resource_lock(
+                    locks_c,
+                    run_id_c,
+                    key,
+                    worker_c(idx, item),
+                )
+                .await;
                 drop(permit);
                 if let Some(tx) = next_tx {
                     let _notified = tx.send(());
