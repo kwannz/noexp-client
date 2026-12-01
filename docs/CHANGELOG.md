@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **UI-Browser-2.** The existing ego driver now accepts framed results from stdout or stderr while retaining diagnostic notices and private-destination restrictions. The real integrated Web flow retrieves the public page DOM without losing either chat draft; loopback remains blocked. [Evidence](../bench/results/integration-2026-12-02/browser-framed-integration.json)
+
 - **PLAT-UPDATE-01.** The existing settings drawer now owns update-source editing through its one bottom save action. Save responses are scoped to the opening session; closing through shortcuts, the header or backdrop requires an explicit dirty-state choice. Review initially focuses Later and ignores held Enter repeats. The existing native source store, signed updater and package tools are reused. Current Node checks pass 232/232; final unified native acceptance remains open. [Evidence](../bench/results/integration-2026-12-02/settings-r4-integration.json)
 
 - **UX-APPROVED-01 / SIDE-01.** Integrated the approved single right tool/side-chat layout, narrow three-view navigation, file selection references, distinct empty states and newer-preview prompt. Existing chat and preview owners are reused. Root preview regression passes 20/20; real Web/NOEXP/file/terminal observations are partial. Whole-page reload loses unsent drafts; persistence remains an explicit development item. [Evidence](integration-progress.md#current-status)

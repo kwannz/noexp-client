@@ -1,0 +1,4 @@
+started /private/tmp/noexp-approved-browser/root-hJSIuv ui 249bff4e3119892c4bcaf9e584c7640899a29e0ea9ed74047c73bc7ac77c97c8 server cc556a9e8aba959db66a4606ec271c35b5a56716055cb5f6b75f7983a6f024c1
+FAIL AssertionError [ERR_ASSERTION]: Named service failed to become ready: Please complete the onboarding process first. A setup window has opened; follow the on-screen instructions to continue. After completing onboarding, open a new terminal window for the command to take effect.
+
+    at file:///private/tmp/noexp-approved-browser/verify.mjs:27:2

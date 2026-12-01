@@ -16,6 +16,22 @@ mod ego_unit_tests {
     use kernel::AppError;
     use kernel::{BrowserAction, BrowserSpaceStatus};
 
+    #[test]
+    fn reads_framed_browser_result_from_either_process_stream() {
+        for stream in ["stdout", "stderr"] {
+            let output = std::process::Command::new("node")
+                .args(["-e", "process.stdout.write('diagnostic\\n'); process[process.argv[1]].write('__NOEXP_EGO_RESULT__:' + JSON.stringify(process.argv[1]) + '\\n')", stream])
+                .output().expect("run Node");
+            assert!(output.status.success());
+            let framed = crate::ego::script::result_stream(
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            );
+            let result: String = crate::ego::script::parse_sentinel_json(&framed).unwrap();
+            assert_eq!(result, stream);
+        }
+    }
+
     #[tokio::test]
     async fn multi_space_allocation_isolation_and_stale_reclamation() {
         let driver = MockBrowserDriver::new(Duration::from_millis(30), 2);

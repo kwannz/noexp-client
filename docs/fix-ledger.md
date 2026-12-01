@@ -310,3 +310,7 @@
 ### PLAT-UPDATE-01（PLAT-01）：唯一设置保存与更新确认
 
 复用原生更新入口与单一设置抽屉，加入更新源/坏源恢复/未保存状态，异步保存回执只影响原打开会话。Ctrl/Cmd+,、顶栏、遮罩和重复 Escape 全部经过同一关闭关口，只有显式放弃才丢草稿；长按 Enter 不跳过“稍后”焦点。状态 6/6，根全 Node 232/232，检查/构建通过。真实 Chrome/HTTP/SQLite 关闭红绿及独立 Linux AppImage 签名升级证据分别记录，不能当成同版原生验收。[证据范围](../bench/results/integration-2026-12-02/settings-r4-integration.json)。
+
+### UI-Browser-2（UX-01）：真实 ego stderr 回执引发 502
+
+实际 ego lite 2.2.1 将带标记结果输出 stderr，原链路只解析 stdout，公开网页经批准仍报 BRW-001/502。统一脚本输出按标记选择流，全部现有浏览器调用者复用，保留 stderr notice 和私网策略。根驱动 12/12；真实 Chrome/Rust/ego 公开网页 200 且读取实际 DOM，BRW-021 拒绝未触及私网目标，双草稿保持。全新 QA profile 需 onboarding 的失败保留，复用已存在独立 QA profile 后通过。[证据](../bench/results/integration-2026-12-02/browser-framed-integration.json) · [真实流程](../bench/results/integration-2026-12-02/noexp-browser-root-real-green.log)。

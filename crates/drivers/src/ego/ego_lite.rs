@@ -38,7 +38,7 @@ pub(super) fn compute_step_timeout_ms(process_timeout_ms: u64) -> u64 {
 /// Output captured from a single `ego-browser nodejs` process invocation, including any
 /// `[ego-browser:notice]` lines surfaced on stdout or stderr (M14).
 pub(super) struct ScriptRunOutput {
-    pub(super) stdout: String,
+    pub(super) result_stream: String,
     pub(super) notices: Vec<String>,
 }
 
@@ -732,7 +732,7 @@ impl EgoLiteDriver {
             )));
         }
 
-        Ok(ScriptRunOutput { stdout, notices })
+        Ok(ScriptRunOutput { result_stream: super::script::result_stream(stdout, stderr), notices })
     }
 }
 

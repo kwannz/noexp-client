@@ -1,0 +1,8 @@
+started /private/tmp/noexp-approved-browser/root-reused-profile-Ck7Qrd ui 249bff4e3119892c4bcaf9e584c7640899a29e0ea9ed74047c73bc7ac77c97c8 server cc556a9e8aba959db66a4606ec271c35b5a56716055cb5f6b75f7983a6f024c1
+named service ready
+app booted
+bound folder
+browser tab selected
+local 400 BRW-021 "[BRW-021] Blocked internal/private browser destination '127.0.0.1': loopback IPv4 address (127.0.0.0/8)"
+public {"cmd":"execute_browser_script","status":200,"code":null,"target":"https://example.com/","title":"Example Domain","url":"https://example.com/","imageBytes":0,"error":"","semantic":"[p1 \"Example Domain\" | space \"noexp-space-6addcdb9\"(1): 1 managed, 0 untracked — p1* \"Example Domain\"]\nroot\n  svg_root\n  paragraph\n    text \"该域名仅用于文档示例，无需获得许可。这并非一项服务，请勿将其用于测试和监控目的。\"\n  paragraph\n    text \"This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.\"\n  paragraph\n    text \"هذا النطاق مُخصص للاستخدام في أمثلة التوثيق دون الحاجة إلى إذن. هذه ليست خدمة، يُرجى تجنب الاعتماد عليها لأغراض الاختبار والمراقبة.\"\n  paragraph\n    text \"L’usage de ce domaine est réservé à des exemples de documentation, sans autorisation préalable. Il ne s’agit pas d’un service ; son utilisat","keys":["cleanedUp","spaceId","stepLogs","title","url"]}
+PASS

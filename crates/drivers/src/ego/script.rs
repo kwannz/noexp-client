@@ -482,27 +482,28 @@ if (existing) {{
     )
 }
 
+fn sentinel_payload(stream: &str) -> Option<&str> {
+    stream.lines().rev().find_map(|line| line.strip_prefix(RESULT_SENTINEL))
+}
+
+/// Ego lite versions can print the framed script result on stdout or stderr.
+pub(super) fn result_stream(stdout: String, stderr: String) -> String {
+    if sentinel_payload(&stdout).is_some() { stdout } else { stderr }
+}
+
 pub(crate) fn parse_sentinel_json<T: serde::de::DeserializeOwned>(
-    stdout: &str,
+    stream: &str,
 ) -> Result<T, AppError> {
-    let payload = stdout
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(RESULT_SENTINEL))
-        .ok_or_else(|| {
-            AppError::Browser(format!(
-                "ego-browser output missing result sentinel; stdout: {}",
-                truncate_chars(stdout.trim(), 240)
-            ))
-        })?;
+    let payload = sentinel_payload(stream)
+        .ok_or_else(|| AppError::Browser("ego-browser output missing result sentinel".into()))?;
 
     serde_json::from_str::<T>(payload).map_err(|err| {
         AppError::Browser(format!("Failed to parse ego-browser JSON output: {err}"))
     })
 }
 
-pub(crate) fn parse_ego_script_output(stdout: &str) -> Result<EgoScriptOutput, AppError> {
-    parse_sentinel_json(stdout)
+pub(crate) fn parse_ego_script_output(stream: &str) -> Result<EgoScriptOutput, AppError> {
+    parse_sentinel_json(stream)
 }
 
 pub(crate) fn last_requested_snapshot_limit(actions: &[BrowserAction]) -> Option<usize> {

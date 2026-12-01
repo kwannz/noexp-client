@@ -1,0 +1,19 @@
+{
+  "requirement": "UI-Browser-2 / UX-01",
+  "sourceBase": "af333fc",
+  "patchSha256": "5483a6fa3ff33340be525b1b2a622324912867b67e60d3d8cdd2659470e9deb8",
+  "serverSha256": "cc556a9e8aba959db66a4606ec271c35b5a56716055cb5f6b75f7983a6f024c1",
+  "uiEntrySha256": "249bff4e3119892c4bcaf9e584c7640899a29e0ea9ed74047c73bc7ac77c97c8",
+  "environment": "macOS real Chrome UI + Rust HTTP/SQLite + ego lite v2.2.1 in existing isolated QA profile",
+  "result": "public https://example.com/ returns 200, real title/URL/DOM; private loopback stays rejected BRW-021 and target counter does not increase; main/side drafts remain",
+  "testCounts": {
+    "driverTests": 12,
+    "realWebBrowserFlow": 1
+  },
+  "limits": [
+    "Driver tests are distinct from actual ego acceptance",
+    "A brand-new ego QA profile required onboarding; failure retained, rerun uses pre-existing isolated QA profile",
+    "No model request in this browser flow",
+    "Desktop/LAN/final unified whole-product acceptance remains open"
+  ]
+}
