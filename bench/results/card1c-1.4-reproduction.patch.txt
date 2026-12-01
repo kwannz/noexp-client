@@ -1,0 +1,43 @@
+--- crates/core/src/orchestrate/tests_stage6.rs
++++ crates/core/src/orchestrate/tests_stage6.rs
+@@ -428,6 +428,7 @@
+         );
+         s1.write_all(resp429.as_bytes()).await.expect("w429");
+ 
++        for _success in 0..5 {
+         // Attempt 1: 200 OK
+         let (mut s2, _) = listener.accept().await.expect("accept 200");
+         let _r2 = read_http_req(&mut s2).await;
+@@ -436,9 +437,11 @@
+             "data: [DONE]\n\n"
+         );
+         s2.write_all(sse_resp(sse).as_bytes()).await.expect("w200");
++        }
+     });
+ 
+-    let store = Arc::new(SqliteStore::open_in_memory().expect("db"));
++    let dir = tempfile::tempdir().expect("temp db dir");
++    let store = Arc::new(SqliteStore::open(dir.path().join("test.db")).expect("db"));
+     store
+         .save_config(&GlobalConfig {
+             gateway_base_url: format!("http://{addr}/v1"),
+@@ -489,7 +492,19 @@
+         .list_run_trace(Some(&run_id), None, 50)
+         .expect("traces");
+     assert!(traces.iter().any(|t| t.event == "concurrency_throttled"));
++    // Four more successes after the first recovery request: five in total.
++    for success in 2..=5 {
++        let (_, prepared) = runner.prepare_send_message(&SendMessageRequest {
++            conversation_id: conv.id.clone(), parent_id: None,
++            content: format!("success {success}"), model: Some("gpt-4.1".into()),
++            preset_id: None, attachments: vec![], enable_thinking: false,
++            enable_browser: false,
++        }).expect("prepare recovery request");
++        runner.execute_run(prepared, Arc::new(|_event: HarnessEvent| {})).await.expect("successful HTTP turn");
++    }
+     server.await.expect("join");
++    assert_eq!(runner.current_tool_concurrency(), 3,
++        "card 1.4: five consecutive successful HTTP turns must restore the default cap");
+ }
+ 
+ struct TrackingBrowser {
