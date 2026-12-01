@@ -282,23 +282,246 @@ pub fn matches_any_command_prefix(
         .any(|pat| matches_command_prefix(command, pat))
 }
 
+const DISALLOWED_SESSION_PREFIX_HEADS: &[&str] = &[
+    "rm",
+    "sh",
+    "bash",
+    "zsh",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "pwsh",
+    "sudo",
+    "su",
+];
+
+/// Validates whether a candidate session command prefix is safe to memorize in `AskGate`.
+/// Rejects empty prefixes, shell control operators, Fixed-baseline commands, and bare
+/// shells / privilege escalators / `rm`.
+pub fn is_safe_session_prefix(prefix: &str) -> bool {
+    let clean = prefix.trim();
+    if clean.is_empty() || has_shell_control_operators(clean) {
+        return false;
+    }
+    let stripped = clean
+        .strip_suffix(":*")
+        .or_else(|| clean.strip_suffix('*'))
+        .unwrap_or(clean)
+        .trim();
+    if stripped.is_empty()
+        || check_fixed_command_baseline(clean).is_some()
+        || check_fixed_command_baseline(stripped).is_some()
+    {
+        return false;
+    }
+    let tokens: Vec<String> = stripped
+        .split_whitespace()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let Some(head) = tokens.first() else {
+        return false;
+    };
+    if DISALLOWED_SESSION_PREFIX_HEADS.contains(&head.as_str()) {
+        return false;
+    }
+    // Also refuse memorizing destructive/mutating git subcommand prefixes across a session.
+    if head == "git" {
+        if let Some(sub) = tokens.get(1) {
+            if matches!(
+                sub.as_str(),
+                "push" | "reset" | "clean" | "checkout" | "rebase"
+            ) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Suggests a safe Claude Code style session prefix (e.g., `"cargo test:*"`) for AskGate UI.
 pub fn suggest_command_prefix(command: &str) -> Option<String> {
     if has_shell_control_operators(command) || check_fixed_command_baseline(command).is_some() {
         return None;
     }
     let tokens: Vec<&str> = command.split_whitespace().collect();
-    match tokens.as_slice() {
-        [] => None,
-        [single] => Some((*single).to_string()),
+    let candidate = match tokens.as_slice() {
+        [] => return None,
+        [single] => (*single).to_string(),
         [first, second, ..] => {
             if second.starts_with('-') {
-                Some(format!("{first}:*"))
+                format!("{first}:*")
             } else {
-                Some(format!("{first} {second}:*"))
+                format!("{first} {second}:*")
+            }
+        }
+    };
+    if is_safe_session_prefix(&candidate) {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+fn check_segment_fixed_baseline(segment: &str) -> Option<FixedBaselineViolation> {
+    let raw_tokens: Vec<&str> = segment.split_whitespace().collect();
+    if raw_tokens.is_empty() {
+        return None;
+    }
+
+    // Skip leading sudo / env / KEY=VAL wrappers to inspect the real executable.
+    let mut idx = 0usize;
+    while idx < raw_tokens.len() {
+        let lower_tok = raw_tokens[idx].to_ascii_lowercase();
+        if matches!(lower_tok.as_str(), "sudo" | "env") {
+            idx += 1;
+            while idx < raw_tokens.len() && raw_tokens[idx].starts_with('-') {
+                idx += 1;
+            }
+            continue;
+        }
+        if raw_tokens[idx].contains('=') && !raw_tokens[idx].starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        break;
+    }
+    if idx >= raw_tokens.len() {
+        return None;
+    }
+
+    let head = raw_tokens[idx].to_ascii_lowercase();
+    let args = &raw_tokens[idx + 1..];
+
+    // Token-level `rm` check: catches `rm -rf`, `rm -r -f`, `rm --recursive --force`, `rm -R /`
+    if head == "rm" {
+        let mut has_recursive = false;
+        let mut has_force = false;
+        let mut targets_root_or_home = false;
+        let mut after_double_dash = false;
+        for arg in args {
+            if !after_double_dash && *arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if !after_double_dash && arg.starts_with("--") {
+                let low = arg.to_ascii_lowercase();
+                if low == "--recursive" {
+                    has_recursive = true;
+                } else if low == "--force" {
+                    has_force = true;
+                }
+                continue;
+            }
+            if !after_double_dash && arg.starts_with('-') && arg.len() > 1 {
+                for ch in arg[1..].chars() {
+                    if ch == 'r' || ch == 'R' {
+                        has_recursive = true;
+                    } else if ch == 'f' {
+                        has_force = true;
+                    }
+                }
+                continue;
+            }
+            if *arg == "/" || *arg == "~" || arg.starts_with("~/") {
+                targets_root_or_home = true;
+            }
+        }
+        if has_recursive && (has_force || targets_root_or_home) {
+            return Some(FixedBaselineViolation {
+                rule_id: "fixed.destructive_rm",
+                category: RiskCategory::DeleteData,
+                reason: "Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands"
+                    .to_string(),
+            });
+        }
+    }
+
+    // Token-level `git` check: skips global git options (`-C dir`, `-c k=v`, etc.)
+    if head == "git" {
+        let mut g = 0usize;
+        while g < args.len() {
+            let tok = args[g];
+            if matches!(tok, "-C" | "-c" | "--git-dir" | "--work-tree") {
+                g += 2;
+                continue;
+            }
+            if tok.starts_with('-') {
+                g += 1;
+                continue;
+            }
+            break;
+        }
+        if g < args.len() {
+            let sub = args[g].to_ascii_lowercase();
+            let sub_args = &args[g + 1..];
+            if sub == "push" {
+                let mut after_double_dash = false;
+                for arg in sub_args {
+                    if !after_double_dash && *arg == "--" {
+                        after_double_dash = true;
+                        continue;
+                    }
+                    let low = arg.to_ascii_lowercase();
+                    let is_force_flag = !after_double_dash
+                        && (low == "-f"
+                            || low == "--force"
+                            || low.starts_with("--force-")
+                            || low.starts_with("--force="));
+                    let is_force_refspec =
+                        !arg.starts_with('-') && arg.starts_with('+') && arg.len() > 1;
+                    if is_force_flag || is_force_refspec {
+                        return Some(FixedBaselineViolation {
+                            rule_id: "fixed.git_destructive",
+                            category: RiskCategory::DeleteData,
+                            reason: "Fixed safety baseline blocks force-push, hard reset, or Git hook tampering"
+                                .to_string(),
+                        });
+                    }
+                }
+            } else if sub == "clean" {
+                let mut has_force = false;
+                let mut has_dir = false;
+                for arg in sub_args {
+                    if *arg == "--" {
+                        break;
+                    }
+                    let low = arg.to_ascii_lowercase();
+                    if low == "--force" {
+                        has_force = true;
+                    } else if arg.starts_with('-') && !arg.starts_with("--") {
+                        for ch in arg[1..].chars() {
+                            if ch == 'f' {
+                                has_force = true;
+                            } else if ch == 'd' {
+                                has_dir = true;
+                            }
+                        }
+                    }
+                }
+                if has_force && has_dir {
+                    return Some(FixedBaselineViolation {
+                        rule_id: "fixed.git_destructive",
+                        category: RiskCategory::DeleteData,
+                        reason: "Fixed safety baseline blocks force-push, hard reset, or Git hook tampering"
+                            .to_string(),
+                    });
+                }
+            } else if sub == "reset"
+                && sub_args
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case("--hard"))
+            {
+                return Some(FixedBaselineViolation {
+                    rule_id: "fixed.git_destructive",
+                    category: RiskCategory::DeleteData,
+                    reason: "Fixed safety baseline blocks force-push, hard reset, or Git hook tampering"
+                        .to_string(),
+                });
             }
         }
     }
+
+    None
 }
 
 /// Fixed safety baseline for local terminal commands — NEVER auto-allowed in ANY `PermissionMode`.
@@ -309,12 +532,15 @@ pub fn check_fixed_command_baseline(command: &str) -> Option<FixedBaselineViolat
         return None;
     }
 
-    // 1. Destructive recursive deletion or disk wipe
-    if lower.contains("rm -rf")
-        || lower.contains("rm -fr")
-        || lower.contains("rm -r /")
-        || lower.contains("rm -r ~")
-        || lower.contains("del /f /s /q")
+    // 0. Token-level subcommand segment checks (catches split flags & remote-before-flag forms)
+    for segment in command.split([';', '|', '&', '\n']) {
+        if let Some(violation) = check_segment_fixed_baseline(segment) {
+            return Some(violation);
+        }
+    }
+
+    // 1. Additional platform disk-wipe / fork-bomb patterns
+    if lower.contains("del /f /s /q")
         || lower.contains("remove-item -recurse -force")
         || lower.contains("mkfs.")
         || lower.contains("dd if=")
@@ -328,15 +554,8 @@ pub fn check_fixed_command_baseline(command: &str) -> Option<FixedBaselineViolat
         });
     }
 
-    // 2. Destructive Git history / force-push / hooks tampering
-    if lower.contains("git push --force")
-        || lower.contains("git push -f")
-        || lower.contains("git push --force-with-lease")
-        || lower.contains("git reset --hard")
-        || lower.contains("git clean -fd")
-        || lower.contains(".git/hooks")
-        || lower.contains(".git\\hooks")
-    {
+    // 2. Git hook tampering
+    if lower.contains(".git/hooks") || lower.contains(".git\\hooks") {
         return Some(FixedBaselineViolation {
             rule_id: "fixed.git_destructive",
             category: RiskCategory::DeleteData,

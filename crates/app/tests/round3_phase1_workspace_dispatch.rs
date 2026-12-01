@@ -197,7 +197,7 @@ impl WorkspaceHost for StubAppWorkspaceHost {
 
 #[test]
 fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");

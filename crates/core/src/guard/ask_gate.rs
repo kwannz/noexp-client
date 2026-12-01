@@ -345,9 +345,7 @@ impl AskGate {
                 if let KernelDecision::AllowSessionPrefix { ref prefix } = decision {
                     let clean = prefix.trim();
                     if pending.request.rule_layer != Some(RuleLayer::Fixed)
-                        && !clean.is_empty()
-                        && crate::guard::workspace_sandbox::check_fixed_command_baseline(clean)
-                            .is_none()
+                        && crate::guard::workspace_sandbox::is_safe_session_prefix(clean)
                     {
                         let list = state
                             .allowed_session_prefixes
