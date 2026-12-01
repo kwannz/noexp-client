@@ -23,7 +23,7 @@ export interface TerminalEntry {
   status: TerminalEntryStatus;
   exitCode: number | null;
   durationMs: number | null;
-  offloadedRefId: string | null;
+  storedOutputId: string | null;
   errorMessage: string | null;
   startedAt: string;
 }
@@ -82,7 +82,7 @@ export function appendTerminalChunk(
         status: "running",
         exitCode: null,
         durationMs: null,
-        offloadedRefId: null,
+        storedOutputId: null,
         errorMessage: null,
         startedAt: new Date().toISOString(),
       },
@@ -124,7 +124,7 @@ export function applyTerminalResult(
         status: nextStatus,
         exitCode: result.exitCode,
         durationMs: result.durationMs,
-        offloadedRefId: result.offloadedRefId ?? null,
+        storedOutputId: result.storedOutputId ?? null,
         errorMessage: null,
         startedAt: new Date().toISOString(),
       },
@@ -143,7 +143,7 @@ export function applyTerminalResult(
       status: nextStatus,
       exitCode: result.exitCode,
       durationMs: result.durationMs,
-      offloadedRefId: result.offloadedRefId ?? null,
+      storedOutputId: result.storedOutputId ?? null,
       errorMessage: null,
     };
   });
@@ -201,7 +201,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       status: "running",
       exitCode: null,
       durationMs: null,
-      offloadedRefId: null,
+      storedOutputId: null,
       errorMessage: null,
       startedAt: new Date().toISOString(),
     };
@@ -304,7 +304,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }));
 
     try {
-      const stored = await ipc.fetchOffloadedRef(refId);
+      const stored = await ipc.fetchStoredOutput(refId);
       set((state) => ({
         expandedOutputs: {
           ...state.expandedOutputs,

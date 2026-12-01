@@ -7,7 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import type {
-  ApprovalRequest,
+  AskRequest,
   BrowserSpaceState,
   ConversationTreeView,
   ErrorHotspot,
@@ -81,7 +81,7 @@ export interface FeedbackPrefill {
 export interface UseWebSessionBridgeOptions {
   activeConvIdRef: RefObject<string | null>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
-  setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
+  setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
 }
 
@@ -134,12 +134,12 @@ export function useWebSessionBridge({
       }
       void useWorkflowStore
         .getState()
-        .refreshTasks()
+        .refreshBackgroundJobs()
         .catch((err) => {
-          console.warn("[noexp/resync] failed to refresh background tasks:", err);
+          console.warn("[noexp/resync] failed to refresh background jobs:", err);
         });
       void ipc
-        .listPendingApprovals()
+        .listPendingAsks()
         .then((approvals) => setPendingApprovals(approvals))
         .catch((err) => {
           console.warn(

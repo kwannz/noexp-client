@@ -11,18 +11,18 @@ use tokio::sync::watch;
 use drivers::{MockBrowserDriver, MockSshExecutor};
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserDriver, BrowserExecResult, BrowserSpaceState,
-    BrowserSpaceStatus, EventSink, GlobalConfig, HarnessEvent, OffloadedRef, SendMessageRequest,
+    BrowserSpaceStatus, EventSink, GlobalConfig, RunEvent, StoredOutput, SendMessageRequest,
     SshHostConfig, SshRawOutput, Store, ToolCallRequest,
 };
 use net::HttpModelClient;
 use store::SqliteStore;
 
-use crate::guard::ApprovalGate;
+use crate::guard::AskGate;
 use crate::orchestrate::{
     compute_remaining_child_budget, wire_orchestrator, AdaptiveConcurrency, BatchToolScheduler,
     BuiltInRole, DelegateToolPayload,
 };
-use crate::run::{HarnessRunner, SubRunSpec};
+use crate::run::{RunEngine, SubRunSpec};
 use crate::tools::SshManager;
 
 async fn read_http_req(socket: &mut tokio::net::TcpStream) -> String {
@@ -200,11 +200,11 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
     let ssh = Arc::new(SshManager::new(store.clone(), mock_ssh.clone()));
     ssh.connect_profile("prod-1", true).await.expect("connect");
 
-    let runner = wire_orchestrator(HarnessRunner::new(
+    let runner = wire_orchestrator(RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         Arc::new(MockBrowserDriver::default()),
-        Arc::new(ApprovalGate::new()),
+        Arc::new(AskGate::new()),
         ssh,
     ));
 
@@ -225,14 +225,14 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
         )
         .expect("seed history");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_, prep1) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv.id.clone(),
             parent_id: None,
             content: "Please check prod-1 uptime via sub-agent".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
@@ -249,7 +249,7 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
             parent_id: None,
             content: "Delegate a quick summary".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
@@ -407,7 +407,7 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
         "cap=3 should execute independent calls concurrently"
     );
 
-    // 2. AdaptiveConcurrency unit check + real HTTP 429 integration on HarnessRunner
+    // 2. AdaptiveConcurrency unit check + real HTTP 429 integration on RunEngine
     let ctrl = AdaptiveConcurrency::default();
     assert_eq!(ctrl.current_cap(), 3);
     assert_eq!(ctrl.on_rate_limit(), (3, 2));
@@ -448,11 +448,11 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
             ..Default::default()
         })
         .expect("cfg");
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         Arc::new(MockBrowserDriver::default()),
-        Arc::new(ApprovalGate::new()),
+        Arc::new(AskGate::new()),
         Arc::new(SshManager::new(
             store.clone(),
             Arc::new(MockSshExecutor::new()),
@@ -470,14 +470,14 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
             parent_id: None,
             content: "trigger 429".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
         })
         .expect("prep");
     let run_id = prep.run_id.clone();
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     runner.execute_run(prep, sink).await.expect("recovered");
 
     assert_eq!(
@@ -725,17 +725,17 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
         .await
         .expect("alloc parent space");
 
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         browser.clone(),
-        Arc::new(ApprovalGate::new()),
+        Arc::new(AskGate::new()),
         Arc::new(SshManager::new(
             store.clone(),
             Arc::new(MockSshExecutor::new()),
         )),
     );
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     // Sub-run A: completes normally -> parent browser space MUST remain open (finish_calls empty)!
     let (_tx_a, rx_a) = watch::channel(false);
@@ -830,11 +830,11 @@ async fn scenario4_simple_greeting_triggers_zero_delegation() {
             ..Default::default()
         })
         .expect("cfg");
-    let runner = wire_orchestrator(HarnessRunner::new(
+    let runner = wire_orchestrator(RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         Arc::new(MockBrowserDriver::default()),
-        Arc::new(ApprovalGate::new()),
+        Arc::new(AskGate::new()),
         Arc::new(SshManager::new(
             store.clone(),
             Arc::new(MockSshExecutor::new()),
@@ -849,13 +849,13 @@ async fn scenario4_simple_greeting_triggers_zero_delegation() {
             parent_id: None,
             content: "你好！".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
         })
         .expect("prep");
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let out = runner.execute_run(prep, sink).await.expect("run ok");
     assert!(out.content.contains("Hello!"));
     assert_eq!(request_count.load(Ordering::SeqCst), 1);
@@ -878,7 +878,7 @@ async fn scenario4_simple_greeting_triggers_zero_delegation() {
 fn evidence_collector_accepts_only_real_stored_refs() {
     let store = SqliteStore::open_in_memory().expect("db");
     store
-        .save_offloaded_ref(&OffloadedRef {
+        .save_stored_output(&StoredOutput {
             ref_id: "ref_sub_real01".to_string(),
             source: "sub_run:test:ssh_exec".to_string(),
             preview: "ok".to_string(),

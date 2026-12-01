@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import type {
-  OffloadedRef,
+  StoredOutput,
   SshConfigAlias,
   SshExecResult,
   SshHostConfig,
@@ -51,7 +51,7 @@ interface SshDrawerProps {
     command: string,
   ) => Promise<SshExecResult | null>;
   onCancelActiveRun?: () => Promise<void>;
-  onFetchOffloadedRef: (refId: string) => Promise<OffloadedRef | null>;
+  onFetchOffloadedRef: (refId: string) => Promise<StoredOutput | null>;
 }
 
 const QUICK_COMMANDS: Array<{ labelKey: TranslationKey; cmd: string }> = [
@@ -127,7 +127,7 @@ export function SshDrawer({
   const activeRunTokenRef = useRef(0);
   const [cancelledNotice, setCancelledNotice] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<SshExecResult | null>(null);
-  const [expandedRef, setExpandedRef] = useState<OffloadedRef | null>(null);
+  const [expandedRef, setExpandedRef] = useState<StoredOutput | null>(null);
   const [loadingRef, setLoadingRef] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -666,7 +666,7 @@ export function SshDrawer({
                   {lastResult.stderr ? `\n[stderr]\n${lastResult.stderr}` : ""}
                 </pre>
 
-                {lastResult.offloadedRefId && (
+                {lastResult.storedOutputId && (
                   <div className="px-3 py-2 border-t border-hairline bg-surface flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-accent-warm truncate">
                       <FileText className="h-3.5 w-3.5 shrink-0" />
@@ -677,7 +677,7 @@ export function SshDrawer({
                       size="xs"
                       disabled={loadingRef}
                       onClick={() =>
-                        void handleLoadRef(lastResult.offloadedRefId!)
+                        void handleLoadRef(lastResult.storedOutputId!)
                       }
                     >
                       {loadingRef

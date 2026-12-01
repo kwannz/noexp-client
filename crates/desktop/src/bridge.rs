@@ -7,14 +7,14 @@ use tauri::{AppHandle, Emitter, State};
 
 use app::AppContext;
 use kernel::{
-    AppResult, ApprovalDecision, BrowserExecRequest, CapabilityKind, ClientLogEntry, Command,
-    CustomRoleConfig, EventSink, GlobalConfig, GuardRuleException, HarnessEvent, MemoryEntry,
+    AppResult, AskDecision, BrowserExecRequest, CapabilityKind, ClientLogEntry, Command,
+    CustomRoleConfig, EventSink, GlobalConfig, GuardRuleException, RunEvent, MemoryEntry,
     MemorySource, PalaceConfig, PluginManifest, RetryMessageRequest, SendMessageRequest,
     SshExecRequest, SshHostConfig, UserGuardRule,
 };
 
 pub(crate) fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
-    Arc::new(move |event: HarnessEvent| {
+    Arc::new(move |event: RunEvent| {
         let name = event.event_name();
         match event.payload_json() {
             Ok(payload) => {
@@ -84,8 +84,8 @@ pub async fn test_gateway_connection(
 }
 
 #[tauri::command]
-pub async fn list_presets(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::ListPresets).await
+pub async fn list_skills(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListSkills).await
 }
 
 #[tauri::command]
@@ -103,7 +103,7 @@ pub async fn create_conversation(
     state: State<'_, AppContext>,
     title: Option<String>,
     model: Option<String>,
-    preset_id: Option<String>,
+    skill_id: Option<String>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
@@ -111,7 +111,7 @@ pub async fn create_conversation(
         Command::CreateConversation {
             title,
             active_model: model,
-            preset_id,
+            skill_id,
         },
     )
     .await
@@ -154,18 +154,18 @@ pub async fn update_conversation_model(
 }
 
 #[tauri::command]
-pub async fn update_conversation_preset(
+pub async fn update_conversation_skill(
     app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-    preset_id: Option<String>,
+    skill_id: Option<String>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
         state,
-        Command::UpdateConversationPreset {
+        Command::UpdateConversationSkill {
             conversation_id,
-            preset_id,
+            skill_id,
         },
     )
     .await
@@ -266,12 +266,12 @@ pub async fn get_token_budget(
 }
 
 #[tauri::command]
-pub async fn fetch_offloaded_ref(
+pub async fn fetch_stored_output(
     app: AppHandle,
     state: State<'_, AppContext>,
     ref_id: String,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::FetchOffloadedRef { ref_id }).await
+    dispatch_tauri(app, state, Command::FetchStoredOutput { ref_id }).await
 }
 
 #[tauri::command]
@@ -279,7 +279,7 @@ pub async fn enhance_prompt(
     app: AppHandle,
     state: State<'_, AppContext>,
     raw_prompt: String,
-    preset_id: Option<String>,
+    skill_id: Option<String>,
     model_id: Option<String>,
 ) -> AppResult<Value> {
     dispatch_tauri(
@@ -287,7 +287,7 @@ pub async fn enhance_prompt(
         state,
         Command::EnhancePrompt {
             raw_prompt,
-            preset_id,
+            skill_id,
             model_id,
         },
     )
@@ -393,18 +393,18 @@ pub async fn restore_compacted_segment(
 }
 
 #[tauri::command]
-pub async fn resolve_approval(
+pub async fn resolve_ask(
     app: AppHandle,
     state: State<'_, AppContext>,
     request_id: String,
     approved: bool,
     note: Option<String>,
-    decision: Option<ApprovalDecision>,
+    decision: Option<AskDecision>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
         state,
-        Command::ResolveApproval {
+        Command::ResolveAsk {
             request_id,
             approved,
             note,
@@ -415,11 +415,11 @@ pub async fn resolve_approval(
 }
 
 #[tauri::command]
-pub async fn list_pending_approvals(
+pub async fn list_pending_asks(
     app: AppHandle,
     state: State<'_, AppContext>,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::ListPendingApprovals).await
+    dispatch_tauri(app, state, Command::ListPendingAsks).await
 }
 
 #[tauri::command]

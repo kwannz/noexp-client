@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppResult, ApprovalRequest, AskKind, EventSink, RiskCategory, RuleLayer,
+    AppResult, AskRequest, AskKind, EventSink, RiskCategory, RuleLayer,
 };
 
 /// Fingerprint challenge presented to the user via `AskGate(AskKind::TrustHost)`
@@ -19,12 +19,12 @@ pub struct HostKeyChallenge {
     pub known_hosts_line: String,
 }
 
-/// Builds a Section 6.2 `ApprovalRequest` (`AskKind::TrustHost`, `RuleLayer::Fixed`)
+/// Builds a Section 6.2 `AskRequest` (`AskKind::TrustHost`, `RuleLayer::Fixed`)
 /// displaying the scanned SSH host fingerprint for explicit user confirmation.
 pub fn build_trust_host_ask_request(
     conversation_id: &str,
     challenge: &HostKeyChallenge,
-) -> ApprovalRequest {
+) -> AskRequest {
     let target = format!("{}:{}", challenge.host, challenge.port);
     let snippet = format!("{} {}", challenge.key_type, challenge.fingerprint);
     let summary = format!(
@@ -36,7 +36,7 @@ pub fn build_trust_host_ask_request(
         challenge.alias
     );
 
-    ApprovalRequest {
+    AskRequest {
         request_id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
         space_id: None,
@@ -84,7 +84,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use kernel::{AppError, ApprovalDecision, HarnessEvent};
+    use kernel::{AppError, AskDecision, RunEvent};
 
     use super::*;
 
@@ -102,9 +102,9 @@ mod tests {
     #[tokio::test]
     async fn s07_trust_host_ask_gate_never_persists_on_deny_and_persists_only_on_approve() {
         let gate = AskGate::new();
-        let captured = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let captured = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let captured_c = Arc::clone(&captured);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             captured_c.lock().unwrap().push(ev);
         });
 
@@ -145,7 +145,7 @@ mod tests {
 
         gate.resolve_with_decision(
             &pending[0].request_id,
-            ApprovalDecision::Deny {
+            AskDecision::Deny {
                 note: Some("Fingerprint mismatch".to_string()),
             },
         )
@@ -187,7 +187,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let pending2 = gate.list_pending();
         assert_eq!(pending2.len(), 1);
-        gate.resolve_with_decision(&pending2[0].request_id, ApprovalDecision::ApproveOnce)
+        gate.resolve_with_decision(&pending2[0].request_id, AskDecision::ApproveOnce)
             .expect("approve trust");
 
         let ok = approve_task.await.expect("join approve").expect("approved");

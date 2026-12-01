@@ -7,7 +7,7 @@
 import { create } from "zustand";
 import type {
   AgentRoleInfo,
-  ScenarioPreset,
+  Skill,
   ScheduleJob,
   ScheduleRunRecord,
 } from "@/core/bindings";
@@ -16,7 +16,7 @@ import { ipc } from "@/core/transport";
 
 interface SchedulesStoreState {
   jobs: ScheduleJob[];
-  skills: ScenarioPreset[];
+  skills: Skill[];
   customRoles: AgentRoleInfo[];
   runsByJob: Record<string, ScheduleRunRecord[]>;
   loading: boolean;
@@ -52,7 +52,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
     try {
       const [jobs, skills, customRoles] = await Promise.all([
         ipc.listScheduleJobs(),
-        ipc.listPresets(),
+        ipc.listSkills(),
         ipc.listAgentRoles(),
       ]);
       set({ jobs, skills, customRoles, loading: false });

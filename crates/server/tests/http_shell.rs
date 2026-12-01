@@ -3,7 +3,7 @@ use std::fs;
 use std::time::Duration;
 
 use app::InstanceLock;
-use kernel::{AppError, HarnessEvent, HarnessPhase};
+use kernel::{AppError, RunEvent, RunPhase};
 use serde_json::{json, Value};
 use server::{start_server, ServerConfig};
 use tempfile::tempdir;
@@ -660,8 +660,8 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
     let started: Value = serde_json::from_str(&send_resp.body).expect("run started json");
     let run_id = started["runId"].as_str().expect("runId").to_string();
 
-    // 7. Collect streamed HarnessEvent frames until harness:done.
-    let mut events = Vec::<HarnessEvent>::new();
+    // 7. Collect streamed RunEvent frames until harness:done.
+    let mut events = Vec::<RunEvent>::new();
     let mut saw_done = false;
     tokio::time::timeout(Duration::from_secs(5), async {
         while !saw_done {
@@ -672,9 +672,9 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
             }
             let trimmed = line.trim();
             if let Some(json_payload) = trimmed.strip_prefix("data: ") {
-                let ev: HarnessEvent =
-                    serde_json::from_str(json_payload).expect("parse HarnessEvent");
-                if matches!(&ev, HarnessEvent::Done(p) if p.run_id == run_id) {
+                let ev: RunEvent =
+                    serde_json::from_str(json_payload).expect("parse RunEvent");
+                if matches!(&ev, RunEvent::Done(p) if p.run_id == run_id) {
                     saw_done = true;
                 }
                 events.push(ev);
@@ -690,21 +690,21 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
     let combined_reasoning: String = events
         .iter()
         .filter_map(|e| match e {
-            HarnessEvent::Reasoning(p) if p.run_id == run_id => Some(p.delta.as_str()),
+            RunEvent::Reasoning(p) if p.run_id == run_id => Some(p.delta.as_str()),
             _ => None,
         })
         .collect();
     let combined_delta: String = events
         .iter()
         .filter_map(|e| match e {
-            HarnessEvent::Delta(p) if p.run_id == run_id => Some(p.delta.as_str()),
+            RunEvent::Delta(p) if p.run_id == run_id => Some(p.delta.as_str()),
             _ => None,
         })
         .collect();
     let completed_phase = events.iter().any(|e| {
         matches!(
             e,
-            HarnessEvent::Phase(p) if p.run_id == run_id && p.phase == HarnessPhase::Completed
+            RunEvent::Phase(p) if p.run_id == run_id && p.phase == RunPhase::Completed
         )
     });
 

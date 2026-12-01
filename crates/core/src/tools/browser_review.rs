@@ -3,15 +3,15 @@ use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserControlState, BrowserDriver, BrowserExecResult,
-    BrowserHandOffInfo, BrowserSpaceStatus, EventSink, HarnessEvent, HarnessPhase,
-    HarnessPhasePayload, RiskCategory, Store,
+    BrowserHandOffInfo, BrowserSpaceStatus, EventSink, RunEvent, RunPhase,
+    RunPhasePayload, RiskCategory, Store,
 };
 
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
     assess_browser_actions, build_site_access_ask_request, check_post_action_navigation,
     collect_unpermitted_origins, evaluate_browser_risk_with_policy, summarize_actions_for_log,
-    validate_navigation_url, ApprovalGate, AskOutcome, PostNavReview, RiskFinding,
+    validate_navigation_url, AskGate, AskOutcome, PostNavReview, RiskFinding,
 };
 
 pub const TAB_URL_LOG_PREFIX: &str = "tab_url: ";
@@ -116,7 +116,7 @@ pub fn detect_handoff_challenge(url: &str, snapshot: &str) -> Option<String> {
 async fn emit_space_snapshot(browser: &dyn BrowserDriver, space_id: &str, sink: &dyn EventSink) {
     if let Ok(spaces) = browser.list_spaces().await {
         if let Some(space) = spaces.into_iter().find(|s| s.space_id == space_id) {
-            sink.emit(HarnessEvent::BrowserSpaceUpdated(space));
+            sink.emit(RunEvent::BrowserSpaceUpdated(space));
         }
     }
 }
@@ -126,10 +126,10 @@ fn emit_phase(
     run_id: &str,
     conversation_id: &str,
     message_id: &str,
-    phase: HarnessPhase,
+    phase: RunPhase,
     detail: Option<String>,
 ) {
-    sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+    sink.emit(RunEvent::Phase(RunPhasePayload {
         run_id: run_id.to_string(),
         conversation_id: conversation_id.to_string(),
         message_id: message_id.to_string(),
@@ -174,7 +174,7 @@ enum GateResolution {
 async fn resolve_guardrail_finding(
     finding: RiskFinding,
     browser: &dyn BrowserDriver,
-    approvals: &ApprovalGate,
+    approvals: &AskGate,
     run_id: &str,
     conversation_id: &str,
     message_id: &str,
@@ -194,7 +194,7 @@ async fn resolve_guardrail_finding(
         run_id,
         conversation_id,
         message_id,
-        HarnessPhase::AwaitingApproval,
+        RunPhase::AwaitingApproval,
         Some(finding.summary.clone()),
     );
 
@@ -212,7 +212,7 @@ async fn resolve_guardrail_finding(
                 run_id,
                 conversation_id,
                 message_id,
-                HarnessPhase::ExecutingTool,
+                RunPhase::ExecutingTool,
                 Some(resume_detail.to_string()),
             );
             Ok(GateResolution::Proceed)
@@ -247,7 +247,7 @@ async fn resolve_guardrail_finding(
 pub async fn run_guarded_browser_actions(
     store: &dyn Store,
     browser: &dyn BrowserDriver,
-    approvals: &ApprovalGate,
+    approvals: &AskGate,
     run_id: &str,
     conversation_id: &str,
     message_id: &str,
@@ -295,7 +295,7 @@ pub async fn run_guarded_browser_actions(
                 run_id,
                 conversation_id,
                 message_id,
-                HarnessPhase::AwaitingApproval,
+                RunPhase::AwaitingApproval,
                 Some(format!(
                     "Awaiting site access approval for {}",
                     unpermitted.join(", ")
@@ -322,7 +322,7 @@ pub async fn run_guarded_browser_actions(
                         run_id,
                         conversation_id,
                         message_id,
-                        HarnessPhase::ExecutingTool,
+                        RunPhase::ExecutingTool,
                         Some("Site access granted; continuing browser actions".to_string()),
                     );
                 }
@@ -468,7 +468,7 @@ pub async fn run_guarded_browser_actions(
                     run_id,
                     conversation_id,
                     message_id,
-                    HarnessPhase::AwaitingApproval,
+                    RunPhase::AwaitingApproval,
                     Some(format!(
                         "Reviewing redirect to unpermitted site(s): {}",
                         unpermitted_origins.join(", ")

@@ -52,7 +52,8 @@ pub enum PermissionMode { Plan, #[default] Supervised, AutoEdit, Auto }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct Conversation {
-    pub id: String, pub title: String, pub active_model: String, pub preset_id: Option<String>,
+    pub id: String, pub title: String, pub active_model: String,
+    #[serde(alias = "presetId")] pub skill_id: Option<String>,
     pub root_message_id: Option<String>, pub rolling_summary: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub browser_profile_id: Option<String>,
     #[serde(default)] pub browser_control_state: BrowserControlState,
@@ -75,7 +76,7 @@ pub struct ModelSpec {
 pub enum SkillCategory { #[default] General, Research, Development, Operations, Analysis, Custom }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct ScenarioPreset {
+pub struct Skill {
     pub id: String, pub title: String, pub subtitle: String, pub icon: String,
     pub system_prompt: String, pub enabled_tools: Vec<String>, pub default_model: String,
     #[serde(default)] pub category: SkillCategory, #[serde(default)] pub tags: Vec<String>,
@@ -113,12 +114,13 @@ impl Default for GlobalConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct TokenBudget {
-    pub system_protocol_tokens: u32, pub global_rules_tokens: u32, pub preset_tokens: u32,
+    pub system_protocol_tokens: u32, pub global_rules_tokens: u32,
+    #[serde(alias = "presetTokens")] pub skill_tokens: u32,
     pub history_tokens: u32, pub muted_saved_tokens: u32,
     #[serde(default)] pub compacted_saved_tokens: u32, #[serde(default)] pub active_compactions_count: u32,
     pub summary_tokens: u32,
     #[serde(default)] #[ts(type = "number")] pub rag_tokens: usize,
-    #[serde(default)] #[ts(type = "number")] pub offloaded_refs_count: usize,
+    #[serde(default, alias = "offloadedRefsCount")] #[ts(type = "number")] pub stored_outputs_count: usize,
     pub total_context_tokens: u32, pub context_window: u32, pub utilization_pct: f64,
     #[serde(default = "default_calibration_factor")] pub calibration_factor: f64,
     #[serde(default)] pub window_is_estimated: bool,
@@ -156,10 +158,10 @@ pub struct ConversationTreeView {
     #[serde(default)] pub interrupted_runs: Vec<InterruptedRunInfo>,
 }
 
-// --- Sprint 2 & Sprint 3 shared DTOs ---
+// --- Run Lifecycle & Ask Contracts ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum HarnessPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed, Interrupted }
-impl HarnessPhase {
+pub enum RunPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed, Interrupted }
+impl RunPhase {
     pub fn is_terminal(self) -> bool {
         match self {
             Self::Idle
@@ -180,13 +182,13 @@ pub enum AskKind { #[default] GuardAction, SiteAccess, EnableCapability, TrustHo
 pub enum RuleLayer { Fixed, Default, Custom }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(tag = "decision", rename_all = "snake_case")]
-pub enum ApprovalDecision {
+pub enum AskDecision {
     ApproveOnce, ApproveForRun, AllowSessionPrefix { prefix: String },
     Deny { #[serde(default)] #[ts(optional = nullable)] note: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct ApprovalRequest {
+pub struct AskRequest {
     pub request_id: String, pub conversation_id: String, pub space_id: Option<String>,
     #[serde(default)] pub kind: AskKind, pub category: RiskCategory, pub summary: String,
     #[serde(default)] pub why_asked: String,
@@ -225,7 +227,7 @@ pub struct BrowserExecRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
     pub conversation_id: String, pub parent_id: Option<String>, pub content: String,
-    pub model: Option<String>, pub preset_id: Option<String>,
+    pub model: Option<String>, #[serde(alias = "presetId")] pub skill_id: Option<String>,
     #[serde(default)] pub attachments: Vec<Attachment>,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
 }
@@ -284,7 +286,7 @@ pub struct MemorySearchHit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationPalaceMount { pub conversation_id: String, pub palace_id: String, pub mounted_at: String }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct OffloadedRef {
+pub struct StoredOutput {
     pub ref_id: String, pub source: String, pub preview: String, pub content: String,
     #[ts(type = "number")] pub total_chars: usize, pub created_at: String,
 }
@@ -307,7 +309,7 @@ pub struct SshExecRequest { pub conversation_id: Option<String>, pub profile_id:
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshExecResult {
     pub profile_id: String, pub host: String, pub command: String, pub exit_code: i32,
-    pub stdout: String, pub stderr: String, pub offloaded_ref_id: Option<String>,
+    pub stdout: String, pub stderr: String, #[serde(alias = "offloadedRefId")] pub stored_output_id: Option<String>,
     #[ts(type = "number")] pub duration_ms: u64,
 }
 
@@ -487,7 +489,7 @@ pub struct TerminalExecRequest {
 pub struct TerminalExecResult {
     pub exec_id: String, pub cwd: String, pub command: String, pub exit_code: i32,
     pub stdout: String, pub stderr: String,
-    #[serde(default)] #[ts(optional = nullable)] pub offloaded_ref_id: Option<String>, pub duration_ms: u32,
+    #[serde(default, alias = "offloadedRefId")] #[ts(optional = nullable)] pub stored_output_id: Option<String>, pub duration_ms: u32,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum WorkflowStage { #[default] Plan, AwaitingApproval, Execute, Verify, Completed, Cancelled }

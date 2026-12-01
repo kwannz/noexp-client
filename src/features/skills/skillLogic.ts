@@ -1,4 +1,4 @@
-import type { ScenarioPreset, SkillCategory } from "@/core/bindings";
+import type { Skill, SkillCategory } from "@/core/bindings";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 
 export type SkillCategoryFilter = "all" | SkillCategory;
@@ -22,7 +22,7 @@ export const EDITABLE_SKILL_CATEGORIES: ReadonlyArray<SkillCategory> = [
   "custom",
 ];
 
-export function createBlankSkillDraft(): ScenarioPreset {
+export function createBlankSkillDraft(): Skill {
   const now = new Date().toISOString();
   return {
     id: `skill-${Date.now().toString(36)}`,
@@ -43,7 +43,7 @@ export function createBlankSkillDraft(): ScenarioPreset {
   };
 }
 
-export function duplicateSkillAsCustom(source: ScenarioPreset): ScenarioPreset {
+export function duplicateSkillAsCustom(source: Skill): Skill {
   return {
     ...source,
     id: `skill-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -58,20 +58,20 @@ export function duplicateSkillAsCustom(source: ScenarioPreset): ScenarioPreset {
   };
 }
 
-export function validateSkillDraft(draft: ScenarioPreset): string | null {
+export function validateSkillDraft(draft: Skill): string | null {
   if (!draft.title.trim()) return "Skill title is required";
   if (!draft.systemPrompt.trim()) return "System instructions are required";
   return null;
 }
 
 export function filterSkills(
-  skills: ReadonlyArray<ScenarioPreset>,
+  skills: ReadonlyArray<Skill>,
   filter: {
     category?: SkillCategoryFilter;
     tag?: string | null;
     query?: string;
   },
-): ScenarioPreset[] {
+): Skill[] {
   const cat = filter.category ?? "all";
   const tag = filter.tag?.trim().toLowerCase() ?? "";
   const q = filter.query?.trim().toLowerCase() ?? "";
@@ -96,7 +96,7 @@ export function filterSkills(
 }
 
 export function collectAllSkillTags(
-  skills: ReadonlyArray<ScenarioPreset>,
+  skills: ReadonlyArray<Skill>,
 ): string[] {
   const set = new Set<string>();
   for (const s of skills) {
@@ -109,13 +109,13 @@ export function collectAllSkillTags(
 }
 
 export function exportSkillsToJson(
-  skills: ReadonlyArray<ScenarioPreset>,
+  skills: ReadonlyArray<Skill>,
 ): string {
   return JSON.stringify(skills, null, 2);
 }
 
 export function exportSkillsToMarkdown(
-  skills: ReadonlyArray<ScenarioPreset>,
+  skills: ReadonlyArray<Skill>,
 ): string {
   return skills
     .map((s) => {
@@ -159,7 +159,7 @@ function asSkillCategory(raw: unknown): SkillCategory {
 function normalizeImportedPreset(
   raw: Record<string, unknown>,
   idx: number,
-): ScenarioPreset | null {
+): Skill | null {
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
   const systemPrompt =
     typeof raw.systemPrompt === "string"
@@ -227,12 +227,12 @@ function normalizeImportedPreset(
   };
 }
 
-function parseMarkdownSkills(text: string): ScenarioPreset[] {
+function parseMarkdownSkills(text: string): Skill[] {
   const sections = text
     .split(/\n---+\n/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const out: ScenarioPreset[] = [];
+  const out: Skill[] = [];
 
   for (let idx = 0; idx < sections.length; idx++) {
     const sec = sections[idx];
@@ -291,7 +291,7 @@ function parseMarkdownSkills(text: string): ScenarioPreset[] {
  */
 export function parseImportedSkills(
   rawText: string,
-): { ok: true; skills: ScenarioPreset[] } | { ok: false; error: string } {
+): { ok: true; skills: Skill[] } | { ok: false; error: string } {
   const trimmed = rawText.trim();
   if (!trimmed) {
     return { ok: false, error: "Import payload is empty" };
@@ -307,7 +307,7 @@ export function parseImportedSkills(
             ? normalizeImportedPreset(item as Record<string, unknown>, idx)
             : null,
         )
-        .filter((s): s is ScenarioPreset => s !== null);
+        .filter((s): s is Skill => s !== null);
       if (skills.length === 0) {
         return {
           ok: false,

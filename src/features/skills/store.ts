@@ -5,7 +5,7 @@
  * is owned by `useLayoutStore`.
  */
 import { create } from "zustand";
-import type { ScenarioPreset } from "@/core/bindings";
+import type { Skill } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@/features/skills/skillLogic";
 
 interface SkillsStoreState {
-  skills: ScenarioPreset[];
+  skills: Skill[];
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -28,8 +28,8 @@ interface SkillsStoreState {
   setTagFilter: (tag: string | null) => void;
   setSearchQuery: (q: string) => void;
   refresh: () => Promise<void>;
-  saveSkill: (preset: ScenarioPreset) => Promise<ScenarioPreset | null>;
-  deleteSkill: (presetId: string) => Promise<boolean>;
+  saveSkill: (preset: Skill) => Promise<Skill | null>;
+  deleteSkill: (skillId: string) => Promise<boolean>;
   importFromText: (rawText: string) => Promise<number | null>;
 }
 
@@ -54,7 +54,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const skills = await ipc.listPresets();
+      const skills = await ipc.listSkills();
       set({ skills, loading: false });
     } catch (err) {
       set({ error: extractErrorMessage(err), loading: false });
@@ -64,7 +64,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   saveSkill: async (preset) => {
     set({ saving: true, error: null, notice: null });
     try {
-      const saved = await ipc.saveSkillPreset({
+      const saved = await ipc.saveSkill({
         ...preset,
         updatedAt: new Date().toISOString(),
       });
@@ -83,15 +83,15 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
     }
   },
 
-  deleteSkill: async (presetId) => {
+  deleteSkill: async (skillId) => {
     set({ saving: true, error: null, notice: null });
     try {
-      const ok = await ipc.deleteSkillPreset(presetId);
+      const ok = await ipc.deleteSkill(skillId);
       set((state) => ({
         saving: false,
         notice: ok ? "deleted" : null,
         skills: ok
-          ? state.skills.filter((s) => s.id !== presetId)
+          ? state.skills.filter((s) => s.id !== skillId)
           : state.skills,
       }));
       return ok;
@@ -109,7 +109,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
     }
     set({ saving: true, error: null, notice: null });
     try {
-      const imported = await ipc.importSkillPresets(parsed.skills);
+      const imported = await ipc.importSkills(parsed.skills);
       await get().refresh();
       set({ saving: false, notice: `imported:${imported.length}` });
       return imported.length;

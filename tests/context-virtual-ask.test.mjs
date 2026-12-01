@@ -302,12 +302,12 @@ test("[R-04] harness:attempt_reset rolls back only current attempt delta and pre
   // Cleanup after run finishes
   tracker.clear("m-1");
 
-  // Verify useHarnessEvents subscribes to harness:attempt_reset and removes old self_healing full wipe
+  // Verify useRunEvents subscribes to harness:attempt_reset and removes old self_healing full wipe
   const eventsSrc = await readFile(
-    path.join(rootDir, "src/app/useHarnessEvents.ts"),
+    path.join(rootDir, "src/app/useRunEvents.ts"),
     "utf8",
   );
-  assert.match(eventsSrc, /ipc\.listen\("harness:attempt_reset"/);
+  assert.match(eventsSrc, /ipc\.listen\("run:attempt_reset"/);
   assert.match(eventsSrc, /createAttemptRollbackTracker/);
   assert.doesNotMatch(
     eventsSrc,
@@ -371,9 +371,9 @@ test("[6.2] unified Ask card formats kind, whyAsked, ruleLayer/ruleId, fingerpri
   assert.equal(guardVm.allowApproveForRun, true);
   assert.equal(guardVm.mergedItems.length, 2);
 
-  // Verify HitlApprovalBanner wires buildAskCardViewModel and ApprovalDecision forwarding
+  // Verify AskBanner wires buildAskCardViewModel and AskDecision forwarding
   const bannerSrc = await readFile(
-    path.join(rootDir, "src/features/ask/HitlApprovalBanner.tsx"),
+    path.join(rootDir, "src/features/ask/AskBanner.tsx"),
     "utf8",
   );
   const actionsSrc = await readFile(
@@ -383,7 +383,7 @@ test("[6.2] unified Ask card formats kind, whyAsked, ruleLayer/ruleId, fingerpri
   assert.match(bannerSrc, /buildAskCardViewModel\s*\(/);
   assert.match(bannerSrc, /approve_for_run/);
   assert.match(bannerSrc, /approve_once/);
-  assert.match(actionsSrc, /decision\?\s*:\s*ApprovalDecision/);
+  assert.match(actionsSrc, /decision\?\s*:\s*AskDecision/);
 });
 
 test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable honestly, and displays remote-may-still-run notice on cancel", async () => {
@@ -486,7 +486,7 @@ test("[Stage4-i18n & Gates] Stage 4 keys are merged into en/zh-CN/zh-TW with ful
   assert.ok(zhTW["budget.compactedToast"]);
 
   const eventsSrc = await readFile(
-    path.join(rootDir, "src/app/useHarnessEvents.ts"),
+    path.join(rootDir, "src/app/useRunEvents.ts"),
     "utf8",
   );
   assert.match(eventsSrc, /ssh\.cancelledRemoteNotice/);

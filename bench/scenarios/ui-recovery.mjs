@@ -58,22 +58,22 @@ export async function runUiRecovery(ctx) {
     });
 
     unlisten.push(
-      await client.listen("harness:phase", (ev) => {
+      await client.listen("run:phase", (ev) => {
         useRunStore.getState().onPhaseEvent(ev);
       }),
     );
     unlisten.push(
-      await client.listen("harness:error", (ev) => {
+      await client.listen("run:error", (ev) => {
         useRunStore.getState().onErrorEvent(ev);
       }),
     );
     unlisten.push(
-      await client.listen("harness:done", (ev) => {
+      await client.listen("run:done", (ev) => {
         useRunStore.getState().onDoneEvent(ev);
       }),
     );
     unlisten.push(
-      await client.listen("harness:delta", (ev) => {
+      await client.listen("run:delta", (ev) => {
         useRunStore.getState().onDeltaEvent(ev);
       }),
     );

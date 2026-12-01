@@ -7,7 +7,7 @@
 //! 2. Software Engineering (`software_engineer`): attempt 1 missing evidence -> verifier reject ->
 //!    rework attempt 2 (`fetch_ref`) -> verifier approve (`delegate_rework` + `delegate_verified`)
 //! 3. Operations (`operations_specialist`): 5-field Cron `ScheduleJob` (`*/5 * * * *`) ->
-//!    `run_schedule_job_now` -> `HarnessRunner` -> `operations_specialist` -> `fetch_ref` -> `verifier`
+//!    `run_schedule_job_now` -> `RunEngine` -> `operations_specialist` -> `fetch_ref` -> `verifier`
 //! 4. Precise error feedback -> self-hosted telemetry ingest -> Monitor Dashboard hotspot
 //!    aggregation with HTTP + Desktop dual-shell parity
 //! 5. TodoList + parent/child `WorkTaskItem` dual-shell parity + real pure-fs `code_metrics`
@@ -24,7 +24,7 @@ use app::code_metrics;
 use app::AppContext;
 use kernel::{
     CodeMetricsSnapshot, Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig,
-    MonitorDashboardSnapshot, OffloadedRef, RunStartedResponse, RunTraceEvent, ScheduleJob,
+    MonitorDashboardSnapshot, StoredOutput, RunStartedResponse, RunTraceEvent, ScheduleJob,
     ScheduleRunRecord, ScheduleTrigger, SendMessageRequest, TodoItem, TodoPriority,
     VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
@@ -288,7 +288,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         ("ref_ops_metrics_01", "prod_slo_snapshot", "availability=99.98% p95_ms=42 queue_depth=0 rollback_plan=verified"),
     ] {
         store_ref
-            .save_offloaded_ref(&OffloadedRef {
+            .save_stored_output(&StoredOutput {
                 ref_id: ref_id.to_string(),
                 source: source.to_string(),
                 preview: content.to_string(),
@@ -302,14 +302,14 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 1: Research Scientist ===
     let c1: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Research Audit".to_string()), active_model: Some("gpt-4.1".to_string()), preset_id: None,
+            title: Some("Research Audit".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
         }).await.body,
     ).expect("parse conv1");
     let send1 = post_cmd(port, &auth_headers, &Command::SendMessage {
         req: SendMessageRequest {
             conversation_id: c1.id.clone(), parent_id: None,
             content: "Delegate empirical paper check on ref_research_paper_01.".to_string(),
-            model: Some("gpt-4.1".to_string()), preset_id: None,
+            model: Some("gpt-4.1".to_string()), skill_id: None,
             attachments: vec![], enable_thinking: false, enable_browser: false,
         },
     }).await;
@@ -328,14 +328,14 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 2: Software Engineer (reject -> rework once -> approve) ===
     let c2: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Engineering Rework".to_string()), active_model: Some("gpt-4.1".to_string()), preset_id: None,
+            title: Some("Engineering Rework".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
         }).await.body,
     ).expect("parse conv2");
     let send2 = post_cmd(port, &auth_headers, &Command::SendMessage {
         req: SendMessageRequest {
             conversation_id: c2.id.clone(), parent_id: None,
             content: "Delegate engineering verification of ref_build_log_01.".to_string(),
-            model: Some("gpt-4.1".to_string()), preset_id: None,
+            model: Some("gpt-4.1".to_string()), skill_id: None,
             attachments: vec![], enable_thinking: false, enable_browser: false,
         },
     }).await;

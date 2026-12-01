@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, Conversation, ScenarioPreset, SkillCategory};
+use kernel::{AppError, AppResult, Conversation, Skill, SkillCategory};
 
 pub(crate) fn category_str(cat: SkillCategory) -> &'static str {
     match cat {
@@ -41,7 +41,7 @@ pub(crate) fn normalize_tags(tags: &[String]) -> Vec<String> {
 }
 
 impl SqliteStore {
-    pub fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> {
+    pub fn save_skill(&self, preset: &Skill) -> AppResult<Skill> {
         let title = preset.title.trim();
         if title.is_empty() {
             return Err(AppError::InvalidInput(
@@ -112,11 +112,11 @@ impl SqliteStore {
         )
         .db()?;
         drop(conn);
-        self.get_preset(&id)?
+        self.get_skill(&id)?
             .ok_or_else(|| AppError::Storage(format!("Saved preset disappeared: {id}")))
     }
 
-    pub fn delete_preset(&self, preset_id: &str) -> AppResult<bool> {
+    pub fn delete_skill(&self, preset_id: &str) -> AppResult<bool> {
         let conn = self.lock_conn()?;
         let affected = conn
             .execute(
@@ -127,7 +127,7 @@ impl SqliteStore {
         Ok(affected > 0)
     }
 
-    pub fn increment_preset_usage(&self, preset_id: &str) -> AppResult<()> {
+    pub fn increment_skill_usage(&self, preset_id: &str) -> AppResult<()> {
         let now = Utc::now().to_rfc3339();
         let conn = self.lock_conn()?;
         conn.execute(

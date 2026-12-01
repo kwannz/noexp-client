@@ -1,6 +1,6 @@
 //! Goal Phase 1B integration tests:
-//! - `#[track_caller]` / `AppError::bug` source_file:source_line propagation through `HarnessRunner`
-//!   into `HarnessEvent::Error`, `run_trace`, and `telemetry_events`
+//! - `#[track_caller]` / `AppError::bug` source_file:source_line propagation through `RunEngine`
+//!   into `RunEvent::Error`, `run_trace`, and `telemetry_events`
 //! - `SubmitFeedback` auto-packaged sanitized diagnostics (zero chat body, zero leaked secrets)
 //! - `ListFeedback` / `UpdateFeedbackStatus` lifecycle & `GetMonitorDashboard` aggregation
 
@@ -11,7 +11,7 @@ use std::time::Duration;
 use app::AppContext;
 use chrono::Utc;
 use kernel::{
-    Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig, HarnessEvent,
+    Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig, RunEvent,
     MonitorDashboardSnapshot, RunStartedResponse, SendMessageRequest,
 };
 use serde_json::Value;
@@ -84,9 +84,9 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
         let ctx = AppContext::open(&db_path).expect("open AppContext");
         let (gw_url, gw_task) = spawn_corrupt_and_ok_gateway().await;
 
-        let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_clone = Arc::clone(&events);
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: RunEvent| {
             events_clone.lock().unwrap().push(ev);
         });
 
@@ -108,7 +108,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                 Command::CreateConversation {
                     title: Some("Monitor Test".to_string()),
                     active_model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -127,7 +127,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                         parent_id: None,
                         content: private_prompt.to_string(),
                         model: Some("gpt-4.1".to_string()),
-                        preset_id: None,
+                        skill_id: None,
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
@@ -145,7 +145,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
             let has_terminal = events.lock().unwrap().iter().any(|e| {
                 matches!(
                     e,
-                    HarnessEvent::Error(p) if p.run_id == started_fail.run_id && p.terminal
+                    RunEvent::Error(p) if p.run_id == started_fail.run_id && p.terminal
                 )
             });
             if has_terminal {
@@ -159,12 +159,12 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
             .unwrap()
             .iter()
             .find_map(|e| match e {
-                HarnessEvent::Error(p) if p.run_id == started_fail.run_id && p.terminal => {
+                RunEvent::Error(p) if p.run_id == started_fail.run_id && p.terminal => {
                     Some(p.clone())
                 }
                 _ => None,
             })
-            .expect("terminal HarnessEvent::Error emitted");
+            .expect("terminal RunEvent::Error emitted");
         assert!(
             err_event.error_code.as_deref().is_some_and(|c| c.starts_with("NET-")),
             "expected NET-* code, got: {:?}",
@@ -189,7 +189,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
                         parent_id: None,
                         content: "Healthy turn".to_string(),
                         model: Some("gpt-4.1".to_string()),
-                        preset_id: None,
+                        skill_id: None,
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
@@ -204,7 +204,7 @@ fn phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_t
 
         for _ in 0..50 {
             let has_done = events.lock().unwrap().iter().any(|e| {
-                matches!(e, HarnessEvent::Done(p) if p.run_id == started_ok.run_id)
+                matches!(e, RunEvent::Done(p) if p.run_id == started_ok.run_id)
             });
             if has_done {
                 break;

@@ -10,12 +10,12 @@ use drivers::MockBrowserDriver;
 use kernel::BrowserDriver;
 use kernel::AppError;
 use net::sync_gateway_models;
-use kernel::{EventSink, HarnessDonePayload, HarnessEvent};
-use crate::guard::ApprovalGate;
-use crate::run::HarnessRunner;
+use kernel::{EventSink, RunDonePayload, RunEvent};
+use crate::guard::AskGate;
+use crate::run::RunEngine;
 use super::{read_http_request, setup_runner_with_gateway};
 use kernel::{
-    GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
+    GlobalConfig, RunPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
     SshHostConfig,
 };
 use drivers::MockSshExecutor;
@@ -73,7 +73,7 @@ async fn openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading() {
     };
     store.save_config(&config).expect("save config");
         let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let mock_ssh = Arc::new(MockSshExecutor::new());
     // Produce oversized stdout (> 2400 chars) to exercise automatic offload store persistence.
     mock_ssh.set_next_output(SshRawOutput {
@@ -99,17 +99,17 @@ async fn openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading() {
     ssh.connect_profile("prod-app-01", true)
         .await
         .expect("connect mock ssh");
-    let runner = HarnessRunner::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), ssh);
+    let runner = RunEngine::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), ssh);
 
     let conv = store
         .create_conversation(Some("SSH Ops".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
     let approvals_sink = Arc::clone(&approvals);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-        if let HarnessEvent::ApprovalRequired(ref req) = ev {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        if let RunEvent::AskRequired(ref req) = ev {
             assert_eq!(req.category, RiskCategory::HighRiskSsh);
             let _ = approvals_sink.resolve_approval(
                 &req.request_id,
@@ -125,7 +125,7 @@ async fn openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading() {
         parent_id: None,
         content: "Restart nginx on prod-app-01".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
@@ -134,17 +134,17 @@ async fn openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading() {
     let outcome = runner.execute_run(prepared, sink).await.expect("tool loop ok");
 
     assert!(outcome.content.contains("Nginx restarted cleanly"));
-    assert!(store.count_offloaded_refs().expect("count refs") >= 1);
+    assert!(store.count_stored_outputs().expect("count refs") >= 1);
     assert_eq!(mock_ssh.recorded_commands().len(), 1);
 
     let captured = events.lock().expect("lock").clone();
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::Phase(p) if p.phase == HarnessPhase::AwaitingApproval
+        RunEvent::Phase(p) if p.phase == RunPhase::AwaitingApproval
     )));
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::ApprovalResolved(r) if r.approved
+        RunEvent::AskResolved(r) if r.approved
     )));
 
     server.await.expect("server join");
@@ -186,11 +186,11 @@ async fn claude_agentic_browser_tool_hitl_rejection_halts_before_execution() {
     };
     store.save_config(&config).expect("save");
         let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let ssh = Arc::new(SshManager::new(Arc::clone(&store) as Arc<dyn kernel::Store>,
         Arc::new(MockSshExecutor::new()),
     ));
-    let runner = HarnessRunner::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), ssh);
+    let runner = RunEngine::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), ssh);
 
     let conv = store
         .create_conversation(
@@ -201,10 +201,10 @@ async fn claude_agentic_browser_tool_hitl_rejection_halts_before_execution() {
         .expect("conv");
 
     let approvals_sink = Arc::clone(&approvals);
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-        if let HarnessEvent::ApprovalRequired(ref req) = ev {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        if let RunEvent::AskRequired(ref req) = ev {
             assert_eq!(req.category, RiskCategory::Payment);
             let _ = approvals_sink.resolve_approval(
                 &req.request_id,
@@ -220,7 +220,7 @@ async fn claude_agentic_browser_tool_hitl_rejection_halts_before_execution() {
         parent_id: None,
         content: "Click checkout button".to_string(),
         model: Some("claude-sonnet-4".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: true,
@@ -235,11 +235,11 @@ async fn claude_agentic_browser_tool_hitl_rejection_halts_before_execution() {
     let captured = events.lock().expect("lock").clone();
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::ApprovalResolved(r) if !r.approved
+        RunEvent::AskResolved(r) if !r.approved
     )));
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::Error(e) if e.terminal
+        RunEvent::Error(e) if e.terminal
     )));
 
     server.await.expect("server join");
@@ -286,13 +286,13 @@ async fn normal_chat_omits_tools_and_routes_claude_through_openai_aggregation_ga
         )
         .expect("conv");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let req = SendMessageRequest {
         conversation_id: conv.id,
         parent_id: None,
         content: "Hello aggregation gateway".to_string(),
         model: Some("claude-sonnet-4".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
@@ -332,11 +332,11 @@ async fn live_gateway_e2e_from_env() {
     let initial_balance = live.balance_usd.unwrap_or(2.0);
     let store = Arc::new(SqliteStore::open_in_memory().expect("open sqlite"));
         let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let ssh = Arc::new(SshManager::new(Arc::clone(&store) as Arc<dyn kernel::Store>,
         Arc::new(MockSshExecutor::new()),
     ));
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>,
         Arc::clone(&store) as Arc<dyn kernel::Store>,
         browser,
@@ -427,20 +427,20 @@ async fn live_gateway_e2e_from_env() {
         )
         .expect("create conversation");
 
-    let (done_tx1, done_rx1) = tokio::sync::oneshot::channel::<Result<HarnessDonePayload, String>>();
+    let (done_tx1, done_rx1) = tokio::sync::oneshot::channel::<Result<RunDonePayload, String>>();
     let done_tx1_cell = Arc::new(Mutex::new(Some(done_tx1)));
     let delta_chunks1 = Arc::new(AtomicUsize::new(0));
     let delta_chunks1_sink = Arc::clone(&delta_chunks1);
-    let sink1: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| match ev {
-        HarnessEvent::Delta(_) => {
+    let sink1: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| match ev {
+        RunEvent::Delta(_) => {
             delta_chunks1_sink.fetch_add(1, Ordering::SeqCst);
         }
-        HarnessEvent::Done(payload) => {
+        RunEvent::Done(payload) => {
             if let Some(tx) = done_tx1_cell.lock().expect("lock").take() {
                 let _ = tx.send(Ok(payload));
             }
         }
-        HarnessEvent::Error(err) if err.terminal => {
+        RunEvent::Error(err) if err.terminal => {
             if let Some(tx) = done_tx1_cell.lock().expect("lock").take() {
                 let _ = tx.send(Err(err.message));
             }
@@ -456,7 +456,7 @@ async fn live_gateway_e2e_from_env() {
                 parent_id: None,
                 content: "Reply in exactly one short sentence: what is 2 + 2 and why is SQLite WAL useful?".to_string(),
                 model: Some(primary_model.clone()),
-                preset_id: None,
+                skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
@@ -501,20 +501,20 @@ async fn live_gateway_e2e_from_env() {
     assert_ne!(updated_conv.title, "New Chat", "auto-title should trigger");
 
     // 5. In-place sibling model switch via spawn_retry_message to secondary GPT model
-    let (done_tx2, done_rx2) = tokio::sync::oneshot::channel::<Result<HarnessDonePayload, String>>();
+    let (done_tx2, done_rx2) = tokio::sync::oneshot::channel::<Result<RunDonePayload, String>>();
     let done_tx2_cell = Arc::new(Mutex::new(Some(done_tx2)));
     let delta_chunks2 = Arc::new(AtomicUsize::new(0));
     let delta_chunks2_sink = Arc::clone(&delta_chunks2);
-    let sink2: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| match ev {
-        HarnessEvent::Delta(_) => {
+    let sink2: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| match ev {
+        RunEvent::Delta(_) => {
             delta_chunks2_sink.fetch_add(1, Ordering::SeqCst);
         }
-        HarnessEvent::Done(payload) => {
+        RunEvent::Done(payload) => {
             if let Some(tx) = done_tx2_cell.lock().expect("lock").take() {
                 let _ = tx.send(Ok(payload));
             }
         }
-        HarnessEvent::Error(err) if err.terminal => {
+        RunEvent::Error(err) if err.terminal => {
             if let Some(tx) = done_tx2_cell.lock().expect("lock").take() {
                 let _ = tx.send(Err(err.message));
             }

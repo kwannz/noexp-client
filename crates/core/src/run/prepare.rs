@@ -10,9 +10,9 @@ use kernel::{
 };
 
 use crate::run::protocol_helpers::derive_conversation_title;
-use crate::run::runner::{HarnessRunner, PreparedRun};
+use crate::run::runner::{RunEngine, PreparedRun};
 
-impl HarnessRunner {
+impl RunEngine {
     /// Persists the user message + placeholder assistant node and registers the run so the
     /// caller can return `RunStartedResponse` immediately and drive `execute_run` asynchronously.
     pub fn prepare_send_message(
@@ -33,7 +33,7 @@ impl HarnessRunner {
             .filter(|m| !m.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| conv.active_model.clone());
-        let resolved_preset = req.preset_id.clone().or_else(|| conv.preset_id.clone());
+        let resolved_skill = req.skill_id.clone().or_else(|| conv.skill_id.clone());
 
         let is_default_title = conv.title.trim().is_empty()
             || conv.title == "New Conversation"
@@ -46,13 +46,13 @@ impl HarnessRunner {
 
         if auto_title.is_some()
             || resolved_model != conv.active_model
-            || resolved_preset != conv.preset_id
+            || resolved_skill != conv.skill_id
         {
             self.store.update_conversation_meta(
                 &req.conversation_id,
                 auto_title.as_deref(),
                 Some(&resolved_model),
-                Some(resolved_preset.as_deref()),
+                Some(resolved_skill.as_deref()),
                 None,
             )?;
         }
@@ -128,7 +128,7 @@ impl HarnessRunner {
             conversation_id: req.conversation_id.clone(),
             assistant_message_id: assistant_node.id,
             model_id: resolved_model,
-            preset_id: resolved_preset,
+            skill_id: resolved_skill,
             enable_thinking: req.enable_thinking,
             enable_browser: req.enable_browser,
             cancel_rx,
@@ -201,7 +201,7 @@ impl HarnessRunner {
             conversation_id: req.conversation_id.clone(),
             assistant_message_id: sibling.id,
             model_id: model_clean.to_string(),
-            preset_id: conv.preset_id,
+            skill_id: conv.skill_id,
             enable_thinking: req.enable_thinking,
             enable_browser: req.enable_browser,
             cancel_rx,

@@ -1,12 +1,12 @@
 use serde_json::{json, Value};
 
 use kernel::{
-    estimate_tokens, GatewayReportedUsage, MessageNode, ModelSpec, ScenarioPreset, TokenUsage,
+    estimate_tokens, GatewayReportedUsage, MessageNode, ModelSpec, Skill, TokenUsage,
 };
 
 use crate::prompt::{CompiledMessage, CompiledPrompt};
 
-pub(crate) fn is_browser_tool_enabled(preset: Option<&ScenarioPreset>, enable_browser: bool) -> bool {
+pub(crate) fn is_browser_tool_enabled(preset: Option<&Skill>, enable_browser: bool) -> bool {
     if enable_browser {
         return true;
     }

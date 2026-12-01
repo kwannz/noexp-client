@@ -498,13 +498,13 @@ pub fn enforce_evidence_requirement_with_store(
     store: &dyn Store,
 ) -> DelegateResult {
     let valid_evidence =
-        filter_valid_evidence(result.evidence.clone(), |id| store.get_offloaded_ref(id).is_ok());
+        filter_valid_evidence(result.evidence.clone(), |id| store.get_stored_output(id).is_ok());
     downgrade_missing_evidence(result, valid_evidence)
 }
 
 #[cfg(test)]
 mod tests {
-    use kernel::OffloadedRef;
+    use kernel::StoredOutput;
     use store::SqliteStore;
 
     use super::*;
@@ -716,7 +716,7 @@ mod tests {
 
         // Persisting the actual StoredOutput lets it pass store-backed verification.
         store
-            .save_offloaded_ref(&OffloadedRef {
+            .save_stored_output(&StoredOutput {
                 ref_id: "ref_tool_real01".to_string(),
                 source: "tool:ssh_exec".to_string(),
                 preview: "nginx active".to_string(),

@@ -283,7 +283,7 @@ export function TasksDrawer({
   const {
     activeTab,
     todos,
-    tasks,
+    workTasks,
     skills,
     loading,
     saving,
@@ -291,23 +291,23 @@ export function TasksDrawer({
     notice,
     includeDone,
     todoTagFilter,
-    taskStatusFilter,
-    taskRoleFilter,
-    taskTagFilter,
+    workTaskStatusFilter,
+    workTaskRoleFilter,
+    workTaskTagFilter,
     clearFeedback,
     setActiveTab,
     setIncludeDone,
     setTodoTagFilter,
-    setTaskStatusFilter,
-    setTaskRoleFilter,
-    setTaskTagFilter,
+    setWorkTaskStatusFilter,
+    setWorkTaskRoleFilter,
+    setWorkTaskTagFilter,
     refresh,
     addTodo,
     toggleTodoDone,
     deleteTodo,
-    saveTask,
-    updateTaskStatus,
-    deleteTask,
+    saveWorkTask,
+    updateWorkTaskStatus,
+    deleteWorkTask,
     createSubtasksFromSkill,
   } = useTasksStore();
 
@@ -341,16 +341,16 @@ export function TasksDrawer({
     [todos, includeDone, todoTagFilter],
   );
 
-  const allTaskTags = useMemo(() => collectTagsFromItems(tasks), [tasks]);
-  const fullTaskTree = useMemo(() => buildWorkTaskTree(tasks), [tasks]);
+  const allTaskTags = useMemo(() => collectTagsFromItems(workTasks), [workTasks]);
+  const fullTaskTree = useMemo(() => buildWorkTaskTree(workTasks), [workTasks]);
   const visibleTaskTree = useMemo(
     () =>
       filterWorkTaskTree(fullTaskTree, {
-        status: taskStatusFilter,
-        role: taskRoleFilter,
-        tag: taskTagFilter,
+        status: workTaskStatusFilter,
+        role: workTaskRoleFilter,
+        tag: workTaskTagFilter,
       }),
-    [fullTaskTree, taskStatusFilter, taskRoleFilter, taskTagFilter],
+    [fullTaskTree, workTaskStatusFilter, workTaskRoleFilter, workTaskTagFilter],
   );
 
   const skillsWithChecklist = useMemo(
@@ -395,11 +395,11 @@ export function TasksDrawer({
       setFormError("Task title is required");
       return;
     }
-    if (wouldCreateTaskCycle(tasks, editingTask.id, editingTask.parentId)) {
+    if (wouldCreateTaskCycle(workTasks, editingTask.id, editingTask.parentId)) {
       setFormError(t3("tasks.cycleError"));
       return;
     }
-    const saved = await saveTask({
+    const saved = await saveWorkTask({
       ...editingTask,
       title: editingTask.title.trim(),
       description: editingTask.description.trim(),
@@ -449,14 +449,14 @@ export function TasksDrawer({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("tasks")}
+              onClick={() => setActiveTab("work_tasks")}
               className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === "tasks"
+                activeTab === "work_tasks"
                   ? "border-accent-warm/40 bg-[var(--accent-warm-soft)] text-accent-warm"
                   : "border-transparent text-ink-secondary hover:bg-subtle hover:text-ink-primary"
               }`}
             >
-              {t3("tasks.tabTasks", { count: tasks.length })}
+              {t3("tasks.tabTasks", { count: workTasks.length })}
             </button>
           </div>
           <Button
@@ -663,9 +663,9 @@ export function TasksDrawer({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <select
-                  value={taskStatusFilter}
+                  value={workTaskStatusFilter}
                   onChange={(e) =>
-                    setTaskStatusFilter(
+                    setWorkTaskStatusFilter(
                       e.target.value as "all" | WorkTaskStatus,
                     )
                   }
@@ -680,8 +680,8 @@ export function TasksDrawer({
                 </select>
 
                 <select
-                  value={taskRoleFilter}
-                  onChange={(e) => setTaskRoleFilter(e.target.value)}
+                  value={workTaskRoleFilter}
+                  onChange={(e) => setWorkTaskRoleFilter(e.target.value)}
                   className="h-7 rounded-lg border border-hairline bg-surface px-2 text-[11px] text-ink-primary"
                 >
                   <option value="all">{t3("tasks.roleAll")}</option>
@@ -701,10 +701,10 @@ export function TasksDrawer({
                     key={tag}
                     type="button"
                     onClick={() =>
-                      setTaskTagFilter(taskTagFilter === tag ? null : tag)
+                      setWorkTaskTagFilter(workTaskTagFilter === tag ? null : tag)
                     }
                     className={`rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] ${
-                      taskTagFilter === tag
+                      workTaskTagFilter === tag
                         ? "border-accent-cool/50 bg-[var(--accent-cool-soft)] text-accent-cool"
                         : "border-hairline bg-surface text-ink-muted"
                     }`}
@@ -764,12 +764,12 @@ export function TasksDrawer({
                       className="h-8 w-full rounded-lg border border-hairline bg-elevated px-2 text-xs text-ink-primary"
                     >
                       <option value="">{t3("tasks.fieldParentNone")}</option>
-                      {tasks
+                      {workTasks
                         .filter(
                           (candidate) =>
                             candidate.id !== editingTask.id &&
                             !wouldCreateTaskCycle(
-                              tasks,
+                              workTasks,
                               editingTask.id,
                               candidate.id,
                             ),
@@ -906,7 +906,7 @@ export function TasksDrawer({
                     key={node.task.id}
                     node={node}
                     skillsWithChecklist={skillsWithChecklist}
-                    onStatusChange={(t, st) => void updateTaskStatus(t, st)}
+                    onStatusChange={(t, st) => void updateWorkTaskStatus(t, st)}
                     onEdit={openTaskEditor}
                     onAddSubtask={(parentId) =>
                       openTaskEditor(createBlankWorkTask(parentId))
@@ -915,7 +915,7 @@ export function TasksDrawer({
                       const sk = skills.find((s) => s.id === skillId);
                       if (sk) void createSubtasksFromSkill(parentTask, sk);
                     }}
-                    onDelete={(id) => void deleteTask(id)}
+                    onDelete={(id) => void deleteWorkTask(id)}
                     onInspectRun={onInspectRun}
                   />
                 ))}

@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use kernel::{AppResult, EventSink, HarnessPhase, Store};
+use kernel::{AppResult, EventSink, RunPhase, Store};
 
 use crate::run::delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 use crate::run::events::RunTraceRecorder;
-use crate::run::runner::HarnessRunner;
+use crate::run::runner::RunEngine;
 use crate::run::role_resolution::resolve_agent_role;
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
 use crate::tools::delegate::{
@@ -62,7 +62,7 @@ pub fn compute_remaining_child_budget(
 }
 
 /// Collects candidate evidence reference IDs from sub-run produced refs and conclusion text,
-/// then verifies every single candidate against `store.get_offloaded_ref` via the canonical
+/// then verifies every single candidate against `store.get_stored_output` via the canonical
 /// `enforce_evidence_requirement_with_store` guard so fabricated IDs of any prefix are rejected.
 pub fn collect_verified_evidence(
     store: &dyn Store,
@@ -142,13 +142,13 @@ fn parse_verifier_verdict(raw: &str) -> VerifierVerdict {
     }
 }
 
-/// Default Layer 3 `DelegateExecutor` backed by a cycle-free clone of `HarnessRunner`.
+/// Default Layer 3 `DelegateExecutor` backed by a cycle-free clone of `RunEngine`.
 pub struct DefaultDelegateExecutor {
-    sub_runner: HarnessRunner,
+    sub_runner: RunEngine,
 }
 
 impl DefaultDelegateExecutor {
-    pub fn new(sub_runner: HarnessRunner) -> Self {
+    pub fn new(sub_runner: RunEngine) -> Self {
         Self { sub_runner }
     }
 
@@ -180,7 +180,7 @@ impl DefaultDelegateExecutor {
         };
         let serialized = serde_json::to_string(&payload)?;
         parent_trace.record(
-            HarnessPhase::ExecutingTool,
+            RunPhase::ExecutingTool,
             0,
             rework_attempts,
             cumulative_steps_used,
@@ -473,7 +473,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                         BuiltInRole::Verifier.as_str(),
                     );
                     verifier_trace.record(
-                        HarnessPhase::Failed,
+                        RunPhase::Failed,
                         0,
                         rework_attempts,
                         cumulative_steps_used,
@@ -483,7 +483,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     );
                 }
                 parent_trace.record(
-                    HarnessPhase::ExecutingTool,
+                    RunPhase::ExecutingTool,
                     0,
                     rework_attempts,
                     cumulative_steps_used,
@@ -551,7 +551,7 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     rework_attempts += 1;
                     rework_feedback = Some(missing_note.clone());
                     parent_trace.record(
-                        HarnessPhase::ExecutingTool,
+                        RunPhase::ExecutingTool,
                         0,
                         rework_attempts,
                         cumulative_steps_used,
@@ -619,9 +619,9 @@ impl DelegateExecutor for DefaultDelegateExecutor {
     }
 }
 
-/// Wires the Layer 3 `DefaultDelegateExecutor` into a `HarnessRunner` without creating any
+/// Wires the Layer 3 `DefaultDelegateExecutor` into a `RunEngine` without creating any
 /// `Arc` reference cycle (the inner sub-runner has `delegate_executor: None`).
-pub fn wire_orchestrator(runner: HarnessRunner) -> HarnessRunner {
+pub fn wire_orchestrator(runner: RunEngine) -> RunEngine {
     let executor = Arc::new(DefaultDelegateExecutor::new(runner.clone()));
     runner.with_delegate_executor(executor)
 }

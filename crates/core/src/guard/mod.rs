@@ -6,7 +6,7 @@ pub mod site_policy;
 pub mod user_rules;
 pub mod workspace_sandbox;
 
-pub use ask_gate::{ApprovalDecision, AskGate, AskOutcome, PendingAskGuard};
+pub use ask_gate::{AskDecision, AskGate, AskOutcome, PendingAskGuard};
 pub use grounding::{
     check_read_before_edit, normalize_rel_string, normalize_workspace_rel_path, CommandReceipt,
     RunGroundingLedger,
@@ -20,7 +20,7 @@ pub use workspace_sandbox::{
 pub use guardrails::{
     assess_browser_actions, assess_ssh_command, assess_ssh_command_with_policy,
     evaluate_browser_risk, evaluate_browser_risk_with_policy, format_action_log_safe,
-    summarize_actions_for_log, ApprovalGate, GuardPolicy, RiskAssessment, RiskFinding,
+    summarize_actions_for_log, GuardPolicy, RiskAssessment, RiskFinding,
     RuleException, UserRule, UserRuleAction,
 };
 pub use site_policy::{

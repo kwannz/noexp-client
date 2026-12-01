@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use core::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use kernel::{
-    AppError, AppResult, Embedder, EventSink, HarnessEvent, MemoryBackendKind, MemoryEntry,
+    AppError, AppResult, Embedder, EventSink, RunEvent, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MemoryStore, PalaceConfig, Secret,
     Store,
 };
@@ -242,7 +242,7 @@ impl RoutedMemoryStore {
             created_at: Utc::now().to_rfc3339(),
         };
         let saved = self.save(&entry, embedding.as_deref()).await?;
-        sink.emit(HarnessEvent::MemoryRemembered(MemoryRememberedPayload {
+        sink.emit(RunEvent::MemoryRemembered(MemoryRememberedPayload {
             conversation_id: saved.conversation_id.clone().unwrap_or_else(String::new),
             entry: saved.clone(),
         }));

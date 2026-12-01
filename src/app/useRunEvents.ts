@@ -1,7 +1,7 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  ApprovalRequest,
+  AskRequest,
   BrowserSpaceState,
   Conversation,
   ConversationTreeView,
@@ -28,7 +28,7 @@ export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
   return width >= PREVIEW_AUTO_OPEN_MIN_WIDTH;
 }
 
-interface UseHarnessEventsParams {
+interface UseRunEventsParams {
   activeConvIdRef: MutableRefObject<string | null>;
   searchQueryRef: MutableRefObject<string>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
@@ -37,7 +37,7 @@ interface UseHarnessEventsParams {
   setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
-  setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
+  setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
   showToast: (
@@ -51,7 +51,7 @@ interface UseHarnessEventsParams {
 }
 
 // Real-time IPC event subscriptions for runs, confirmations, browser sessions, and SSH
-export function useHarnessEvents({
+export function useRunEvents({
   activeConvIdRef,
   searchQueryRef,
   setTreeView,
@@ -67,7 +67,7 @@ export function useHarnessEvents({
   approvalDeclinedText: approvalDeclinedTextProp,
   onGroundingWarnings,
   onRunFinishedForConv,
-}: UseHarnessEventsParams) {
+}: UseRunEventsParams) {
   const { t } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
@@ -113,7 +113,7 @@ export function useHarnessEvents({
 
     const bind = async () => {
       const subs = await Promise.all([
-        ipc.listen("harness:phase", (ev) => {
+        ipc.listen("run:phase", (ev) => {
           const applied = useRunStore.getState().onPhaseEvent(ev);
           if (applied.gap) {
             handleSequenceGap(applied.gap, ev.conversationId);
@@ -214,7 +214,7 @@ export function useHarnessEvents({
           }
         }),
 
-        ipc.listen("harness:attempt_reset", (ev) => {
+        ipc.listen("run:attempt_reset", (ev) => {
           setTreeView((prev) => {
             if (!prev || prev.conversation.id !== ev.conversationId) {
               return prev;
@@ -249,7 +249,7 @@ export function useHarnessEvents({
           });
         }),
 
-        ipc.listen("harness:reasoning", (ev) => {
+        ipc.listen("run:reasoning", (ev) => {
           const applied = useRunStore.getState().onReasoningEvent(ev);
           if (applied.gap) {
             handleSequenceGap(applied.gap, ev.conversationId);
@@ -277,7 +277,7 @@ export function useHarnessEvents({
           });
         }),
 
-        ipc.listen("harness:delta", (ev) => {
+        ipc.listen("run:delta", (ev) => {
           const applied = useRunStore.getState().onDeltaEvent(ev);
           if (applied.gap) {
             handleSequenceGap(applied.gap, ev.conversationId);
@@ -305,7 +305,7 @@ export function useHarnessEvents({
           });
         }),
 
-        ipc.listen("harness:done", (ev) => {
+        ipc.listen("run:done", (ev) => {
           const applied = useRunStore.getState().onDoneEvent(ev);
           if (applied.gap) {
             handleSequenceGap(applied.gap, ev.conversationId);
@@ -379,7 +379,7 @@ export function useHarnessEvents({
             .then(setConversations);
         }),
 
-        ipc.listen("harness:error", (ev) => {
+        ipc.listen("run:error", (ev) => {
           const applied = useRunStore.getState().onErrorEvent(ev);
           if (applied.gap) {
             handleSequenceGap(applied.gap, ev.conversationId);
@@ -411,14 +411,14 @@ export function useHarnessEvents({
           );
         }),
 
-        ipc.listen("hitl:approval_required", (req) => {
+        ipc.listen("ask:required", (req) => {
           setPendingApprovals((prev) => {
             if (prev.some((p) => p.requestId === req.requestId)) return prev;
             return [...prev, req];
           });
         }),
 
-        ipc.listen("hitl:approval_resolved", (ev) => {
+        ipc.listen("ask:resolved", (ev) => {
           setPendingApprovals((prev) =>
             prev.filter((p) => p.requestId !== ev.requestId),
           );

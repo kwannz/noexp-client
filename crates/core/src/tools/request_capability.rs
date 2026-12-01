@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, CapabilityKind, EventSink, RiskCategory,
+    AppError, AppResult, AskRequest, AskKind, CapabilityKind, EventSink, RiskCategory,
     RuleLayer, Store,
 };
 
@@ -78,19 +78,19 @@ fn capability_risk_category(capability: CapabilityKind) -> RiskCategory {
     }
 }
 
-/// Builds a Section 6.2 `ApprovalRequest` (`AskKind::EnableCapability`) displaying the
+/// Builds a Section 6.2 `AskRequest` (`AskKind::EnableCapability`) displaying the
 /// requested capability and the model's concrete `reason`.
 pub fn build_enable_capability_ask_request(
     conversation_id: &str,
     capability: CapabilityKind,
     reason: &str,
-) -> ApprovalRequest {
+) -> AskRequest {
     let label = capability_label(capability);
     let clean_reason = reason.trim();
     let summary = format!("Enable {label} for this conversation");
     let why_asked = format!("The assistant requested {label}: {clean_reason}");
 
-    ApprovalRequest {
+    AskRequest {
         request_id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
         space_id: None,
@@ -193,7 +193,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use kernel::{ApprovalDecision, HarnessEvent};
+    use kernel::{AskDecision, RunEvent};
     use store::SqliteStore;
 
     use super::*;
@@ -214,7 +214,7 @@ mod tests {
     async fn rejects_empty_reason_and_unknown_fields() {
         let (db, conv_id) = setup_store();
         let gate = AskGate::new();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let empty_err = execute_request_capability_json(
             &db,
@@ -248,9 +248,9 @@ mod tests {
         let (db, conv_id) = setup_store();
         let db = Arc::new(db);
         let gate = AskGate::new();
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let events_c = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             events_c.lock().expect("lock").push(ev);
         });
 
@@ -285,7 +285,7 @@ mod tests {
             .why_asked
             .contains("Need to inspect live pricing page for comparison"));
 
-        gate.resolve_with_decision(&pending[0].request_id, ApprovalDecision::ApproveOnce)
+        gate.resolve_with_decision(&pending[0].request_id, AskDecision::ApproveOnce)
             .expect("approve capability");
 
         let (outcome, payload) = task.await.expect("join").expect("approved outcome");
@@ -342,7 +342,7 @@ mod tests {
         let (db, conv_id) = setup_store();
         let db = Arc::new(db);
         let gate = AskGate::new();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let db_c = Arc::clone(&db);
         let gate_c = gate.clone();
@@ -373,7 +373,7 @@ mod tests {
 
         gate.resolve_with_decision(
             &pending[0].request_id,
-            ApprovalDecision::Deny {
+            AskDecision::Deny {
                 note: Some("Stay offline".to_string()),
             },
         )

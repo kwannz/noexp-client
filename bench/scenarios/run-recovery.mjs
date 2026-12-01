@@ -18,13 +18,13 @@ export async function runCrashRecovery(ctx) {
     const received = await group.client.waitFor(
       (event) =>
         event.payload.runId === runId &&
-        group.client.runEvents(runId).filter((e) => e.event === "harness:delta").length === chunks.length,
+        group.client.runEvents(runId).filter((e) => e.event === "run:delta").length === chunks.length,
       5000,
     );
     if (!received) throw new Error("did not receive all three deltas before killing the server");
     evidence.shown = group.client
       .runEvents(runId)
-      .filter((e) => e.event === "harness:delta")
+      .filter((e) => e.event === "run:delta")
       .map((e) => e.payload.delta)
       .join("");
     group.client.close();

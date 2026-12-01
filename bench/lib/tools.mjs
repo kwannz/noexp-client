@@ -58,17 +58,17 @@ export async function toolTurn(g, conversationId, tag, calls, opts = {}) {
     const left = deadline - now();
     if (left <= 0) break;
     const ev = await g.client.waitFor(
-      (e) => (e.event === "hitl:approval_required" && e.payload.conversationId === conversationId && e.t >= t0 && !seen.has(e.payload.requestId)) || (e.payload?.runId === runId && ShellClient.isTerminal(e)),
+      (e) => (e.event === "ask:required" && e.payload.conversationId === conversationId && e.t >= t0 && !seen.has(e.payload.requestId)) || (e.payload?.runId === runId && ShellClient.isTerminal(e)),
       left,
     );
     if (!ev) break;
-    if (ev.event !== "hitl:approval_required") {
+    if (ev.event !== "ask:required") {
       terminal = ev;
       break;
     }
     seen.add(ev.payload.requestId);
     const decision = onApproval(ev.payload, approvals.length);
-    const res = await g.client.commandRaw("resolve_approval", { requestId: ev.payload.requestId, approved: decision.approved, note: decision.note ?? null, decision: decision.decision });
+    const res = await g.client.commandRaw("resolve_ask", { requestId: ev.payload.requestId, approved: decision.approved, note: decision.note ?? null, decision: decision.decision });
     const p = ev.payload;
     approvals.push({ summary: p.summary, whyAsked: p.whyAsked, ruleId: p.ruleId, ruleLayer: p.ruleLayer, kind: p.kind, category: p.category, actionsPreview: p.actionsPreview, answered: decision.decision?.decision ?? String(decision.approved), resolveStatus: res.status, tAskedMs: ev.t - t0 });
   }

@@ -52,7 +52,7 @@ async function cancelScenario(g, out) {
   const conv = await newConversation(g, "bench B10");
   const send = await g.client.send(conv.id, `[[${tag}]] cancel me`, { model: "gpt-4.1" });
   const runId = send.started.runId;
-  const deltas = () => g.client.runEvents(runId).filter((e) => e.event === "harness:delta");
+  const deltas = () => g.client.runEvents(runId).filter((e) => e.event === "run:delta");
   const t0 = performance.now();
   while (deltas().length < 5 && performance.now() - t0 < 10_000) await sleep(5);
   const textAtCancel = deltas().map((e) => e.payload.delta).join("");

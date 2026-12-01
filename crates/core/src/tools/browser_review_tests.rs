@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kernel::{ApprovalDecision, BrowserSpaceState};
+use kernel::{AskDecision, BrowserSpaceState};
 use store::SqliteStore;
 
 use super::*;
@@ -135,9 +135,9 @@ async fn s10_ssrf_navigation_is_rejected_before_browser_runs() {
         cleaned_up: false,
         step_logs: Vec::new(),
     });
-    let gate = ApprovalGate::new();
+    let gate = AskGate::new();
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     let err = run_guarded_browser_actions(
         &store,
@@ -180,9 +180,9 @@ async fn s09_unpermitted_redirect_pauses_in_reviewing_and_denial_hides_snapshot(
         cleaned_up: false,
         step_logs: vec!["tab_url: https://evil-redirect.example.org/phish".to_string()],
     });
-    let gate = ApprovalGate::new();
+    let gate = AskGate::new();
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     let gate_deny = gate.clone();
     tokio::spawn(async move {
@@ -196,7 +196,7 @@ async fn s09_unpermitted_redirect_pauses_in_reviewing_and_denial_hides_snapshot(
         gate_deny
             .resolve_with_decision(
                 &pending[0].request_id,
-                ApprovalDecision::Deny {
+                AskDecision::Deny {
                     note: Some("Unexpected redirect".to_string()),
                 },
             )
@@ -235,7 +235,7 @@ async fn s09_unpermitted_redirect_pauses_in_reviewing_and_denial_hides_snapshot(
         let pending = gate_allow.list_pending();
         assert_eq!(pending.len(), 1);
         gate_allow
-            .resolve_with_decision(&pending[0].request_id, ApprovalDecision::ApproveOnce)
+            .resolve_with_decision(&pending[0].request_id, AskDecision::ApproveOnce)
             .expect("approve redirect");
     });
 
@@ -285,9 +285,9 @@ async fn s09_navigate_then_click_splits_so_fresh_payment_page_gates_before_click
         cleaned_up: false,
         step_logs: vec!["navigate: https://shop.example.com/order".to_string()],
     }]);
-    let gate = ApprovalGate::new();
+    let gate = AskGate::new();
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     let gate_deny = gate.clone();
     tokio::spawn(async move {
@@ -298,7 +298,7 @@ async fn s09_navigate_then_click_splits_so_fresh_payment_page_gates_before_click
         gate_deny
             .resolve_with_decision(
                 &pending[0].request_id,
-                ApprovalDecision::Deny {
+                AskDecision::Deny {
                     note: Some("Stop before payment click".to_string()),
                 },
             )
@@ -363,9 +363,9 @@ async fn s09_cross_turn_click_uses_current_snapshot_and_redirect_to_checkout_gat
         cleaned_up: false,
         step_logs: Vec::new(),
     });
-    let gate = ApprovalGate::new();
+    let gate = AskGate::new();
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     let gate_deny1 = gate.clone();
     tokio::spawn(async move {
@@ -374,7 +374,7 @@ async fn s09_cross_turn_click_uses_current_snapshot_and_redirect_to_checkout_gat
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].category, RiskCategory::Payment);
         gate_deny1
-            .resolve_with_decision(&pending[0].request_id, ApprovalDecision::Deny { note: None })
+            .resolve_with_decision(&pending[0].request_id, AskDecision::Deny { note: None })
             .expect("deny cross-turn payment click");
     });
 
@@ -418,7 +418,7 @@ async fn s09_cross_turn_click_uses_current_snapshot_and_redirect_to_checkout_gat
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].category, RiskCategory::Payment);
         gate_deny2
-            .resolve_with_decision(&pending[0].request_id, ApprovalDecision::Deny { note: None })
+            .resolve_with_decision(&pending[0].request_id, AskDecision::Deny { note: None })
             .expect("deny redirected checkout");
     });
 
@@ -465,9 +465,9 @@ async fn r09_fresh_page_captcha_triggers_handoff_without_finish_and_records_conv
         cleaned_up: false,
         step_logs: vec!["navigate: https://portal.example.com/challenge".to_string()],
     });
-    let gate = ApprovalGate::new();
+    let gate = AskGate::new();
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     let outcome = run_guarded_browser_actions(
         &store,

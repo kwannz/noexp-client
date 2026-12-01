@@ -16,6 +16,9 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGlossaryCodeTerms } from "./check-glossary.mjs";
+
+export { checkGlossaryCodeTerms };
 
 const MAX_FILE_LINES = 1000;
 
@@ -680,9 +683,8 @@ export async function checkUiInternalTerms(rootDir) {
 
       const seenTermsOnLine = new Set();
       for (const snippet of snippets) {
-        // Ignore pure CSS variable names, IPC event channels, or dotted i18n keys
+        // Ignore pure CSS variable names or dotted i18n keys
         if (/^--[a-z0-9-]+$/i.test(snippet)) continue;
-        if (/^(?:harness|hitl):[a-z0-9_:-]+$/i.test(snippet)) continue;
         if (/^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+$/i.test(snippet)) continue;
         for (const { term, re } of termPatterns) {
           if (seenTermsOnLine.has(term)) continue;
@@ -714,6 +716,7 @@ export async function runAllChecks(rootDir) {
     "feature-isolation": await checkFrontendFeatureIsolation(rootDir),
     "swallow-or-placeholder": await checkErrorSwallowingAndPlaceholders(rootDir),
     "ui-internal-terms": await checkUiInternalTerms(rootDir),
+    "glossary-terms": await checkGlossaryCodeTerms(rootDir),
   };
 
   let totalErrors = 0;
@@ -747,6 +750,7 @@ function printReport(report) {
     "feature-isolation": "6. Frontend features/ cross-imports (Rule 4) [ENFORCED]",
     "swallow-or-placeholder": "7. Error swallowing, placeholders & debug output (Rules 13/14/18) [ENFORCED]",
     "ui-internal-terms": "8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3) [ENFORCED]",
+    "glossary-terms": "9. Glossary code terminology alignment (M12 #2 / docs/glossary.md) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

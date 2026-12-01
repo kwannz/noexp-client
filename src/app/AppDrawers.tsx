@@ -4,8 +4,8 @@ import type {
   ErrorHotspot,
   GlobalConfig,
   ModelSpec,
-  OffloadedRef,
-  ScenarioPreset,
+  StoredOutput,
+  Skill,
   SshConfigAlias,
   SshExecResult,
   SshHostConfig,
@@ -74,7 +74,7 @@ export interface AppDrawersProps {
     command: string,
   ) => Promise<SshExecResult | null>;
   onCancelActiveRun?: () => Promise<void>;
-  onFetchOffloadedRef: (refId: string) => Promise<OffloadedRef | null>;
+  onFetchOffloadedRef: (refId: string) => Promise<StoredOutput | null>;
 
   settingsFocusApiKeyNonce?: number;
   showGatewaySendGuide?: boolean;
@@ -88,7 +88,7 @@ export interface AppDrawersProps {
   onWorkflowChanged?: () => void;
 
   selectedPresetId: string | null;
-  onApplySkill: (skill: ScenarioPreset) => void;
+  onApplySkill: (skill: Skill) => void;
   onSkillsChanged: () => void;
 
   showToast: (text: string) => void;

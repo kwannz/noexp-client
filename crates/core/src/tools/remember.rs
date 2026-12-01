@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use crate::guard::{AskGate, AskOutcome};
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, Embedder, EventSink, HarnessEvent, MemoryEntry,
+    AppError, AppResult, AskRequest, AskKind, Embedder, EventSink, RunEvent, MemoryEntry,
     MemoryRememberedPayload, MemorySource, MemoryStore, RiskCategory, RuleLayer,
 };
 
@@ -48,7 +48,7 @@ pub struct RememberToolContext<'a> {
 /// 2. Strips forged boundary tags via `sanitize_memory_content` and records full provenance.
 /// 3. If `tainted_by_untrusted == true`, unconditionally blocks on `AskGate` (`RuleLayer::Fixed`)
 ///    and writes ONLY if the user explicitly approves.
-/// 4. On write, emits `HarnessEvent::MemoryRemembered` so the UI displays a 1-click Undo banner.
+/// 4. On write, emits `RunEvent::MemoryRemembered` so the UI displays a 1-click Undo banner.
 pub async fn execute_remember_tool(
     input: &RememberToolInput,
     ctx: RememberToolContext<'_>,
@@ -84,7 +84,7 @@ pub async fn execute_remember_tool(
 
     if ctx.tainted_by_untrusted {
         let preview_snippet: String = sanitized.chars().take(240).collect();
-        let req = ApprovalRequest {
+        let req = AskRequest {
             request_id: String::new(),
             conversation_id: ctx.conversation_id.to_string(),
             space_id: None,
@@ -139,7 +139,7 @@ pub async fn execute_remember_tool(
     };
 
     let saved = ctx.store.save(&entry, embedding.as_deref()).await?;
-    ctx.sink.emit(HarnessEvent::MemoryRemembered(
+    ctx.sink.emit(RunEvent::MemoryRemembered(
         MemoryRememberedPayload {
             conversation_id: ctx.conversation_id.to_string(),
             entry: saved.clone(),
@@ -164,7 +164,7 @@ mod tests {
     use crate::context::recall::{auto_distill_pure_user_memories, DistillableTurn};
     use crate::tools::retrieve::{execute_retrieve_tool, RetrieveToolContext, RetrieveToolInput};
     use kernel::{
-        estimate_tokens, ApprovalDecision as KernelDecision, MemorySearchHit, MessageRole,
+        estimate_tokens, AskDecision as KernelDecision, MemorySearchHit, MessageRole,
     };
 
     /// Lightweight in-memory multi-palace store for fast deterministic core scenario tests.
@@ -264,9 +264,9 @@ mod tests {
     async fn scenario_tainted_remember_blocked_by_ask_gate_and_pure_remember_emits_undoable_event() {
         let store = Arc::new(InMemoryPalaceStore::default());
         let gate = AskGate::new();
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let events_c = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             events_c.lock().expect("events lock").push(ev);
         });
 
@@ -375,7 +375,7 @@ mod tests {
             .expect("lock events")
             .iter()
             .filter_map(|ev| match ev {
-                HarnessEvent::MemoryRemembered(payload) => Some(payload.entry.clone()),
+                RunEvent::MemoryRemembered(payload) => Some(payload.entry.clone()),
                 _ => None,
             })
             .collect();
@@ -394,7 +394,7 @@ mod tests {
     async fn scenario_auto_distill_cascade_and_retrieve_palace_isolation() {
         let store = Arc::new(InMemoryPalaceStore::default());
         let gate = AskGate::new();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // Put a secret in unmounted Palace B
         store

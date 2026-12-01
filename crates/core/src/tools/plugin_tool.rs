@@ -11,11 +11,11 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::guard::{
-    assess_ssh_command_with_policy, evaluate_browser_risk_with_policy, ApprovalGate, AskOutcome,
+    assess_ssh_command_with_policy, evaluate_browser_risk_with_policy, AskGate, AskOutcome,
     GuardPolicy, RiskFinding,
 };
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, BrowserAction, ErrorClass, EventSink,
+    AppError, AppResult, AskRequest, AskKind, BrowserAction, ErrorClass, EventSink,
     PluginHost, PluginRecord, PluginStatus, RiskCategory, RuleLayer, Store,
 };
 
@@ -337,10 +337,10 @@ pub fn build_plugin_default_ask_request(
     plugin_id: &str,
     tool_name: &str,
     args: &Value,
-) -> ApprovalRequest {
+) -> AskRequest {
     let qualified = format_plugin_tool_name(plugin_id, tool_name);
     let preview = summarize_args_preview(args);
-    ApprovalRequest {
+    AskRequest {
         request_id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
         space_id: None,
@@ -378,7 +378,7 @@ pub enum PluginToolOutcome {
 pub async fn execute_plugin_tool(
     store: &dyn Store,
     plugin_host: &dyn PluginHost,
-    approvals: &ApprovalGate,
+    approvals: &AskGate,
     policy: &GuardPolicy,
     snapshot: &PluginToolSnapshot,
     run_id: &str,
@@ -521,7 +521,7 @@ mod tests {
     use std::time::Duration;
 
     use async_trait::async_trait;
-    use kernel::{ApprovalDecision, HarnessEvent, PluginManifest, PluginToolInfo};
+    use kernel::{AskDecision, RunEvent, PluginManifest, PluginToolInfo};
     use store::SqliteStore;
 
     use super::*;
@@ -672,10 +672,10 @@ mod tests {
         store.upsert_plugin(&rec).expect("upsert plugin");
 
         let host = FakePluginHost::new();
-        let gate = ApprovalGate::new();
+        let gate = AskGate::new();
         let policy = GuardPolicy::default();
         let (_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. Default auto_approve=false -> asks via AskGate; denying blocks execution.
         let snap_default = PluginToolSnapshot::from_records(&[rec.clone()]);
@@ -689,7 +689,7 @@ mod tests {
                 Some("plugin_tool_default_ask")
             );
             gate_deny
-                .resolve_with_decision(&pending[0].request_id, ApprovalDecision::Deny { note: None })
+                .resolve_with_decision(&pending[0].request_id, AskDecision::Deny { note: None })
                 .expect("deny");
         });
 
@@ -743,7 +743,7 @@ mod tests {
             assert_eq!(pending.len(), 1);
             assert_eq!(pending[0].category, RiskCategory::Payment);
             gate_pay
-                .resolve_with_decision(&pending[0].request_id, ApprovalDecision::Deny { note: None })
+                .resolve_with_decision(&pending[0].request_id, AskDecision::Deny { note: None })
                 .expect("deny payment");
         });
 

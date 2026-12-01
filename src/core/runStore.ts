@@ -6,11 +6,11 @@
  */
 import { create } from "zustand";
 import type {
-  HarnessDeltaPayload,
-  HarnessDonePayload,
-  HarnessErrorPayload,
-  HarnessPhase,
-  HarnessPhasePayload,
+  RunDeltaPayload,
+  RunDonePayload,
+  RunErrorPayload,
+  RunPhase,
+  RunPhasePayload,
 } from "@/core/bindings";
 
 export interface RunSequenceGap {
@@ -29,14 +29,14 @@ export interface RunRuntimeState {
   conversationId: string;
   messageId: string;
   lastSeq: number;
-  phase: HarnessPhase;
+  phase: RunPhase;
   detail: string | null;
   terminal: boolean;
   unconfirmedStop: boolean;
   updatedAt: number;
 }
 
-export function isTerminalHarnessPhase(phase: HarnessPhase): boolean {
+export function isTerminalHarnessPhase(phase: RunPhase): boolean {
   switch (phase) {
     case "completed":
     case "cancelled":
@@ -61,11 +61,11 @@ interface RunStoreState {
     conversationId: string;
     assistantMessageId: string;
   }) => void;
-  onPhaseEvent: (ev: HarnessPhasePayload) => RunEventApplyResult;
-  onDeltaEvent: (ev: HarnessDeltaPayload) => RunEventApplyResult;
-  onReasoningEvent: (ev: HarnessDeltaPayload) => RunEventApplyResult;
-  onDoneEvent: (ev: HarnessDonePayload) => RunEventApplyResult;
-  onErrorEvent: (ev: HarnessErrorPayload) => RunEventApplyResult;
+  onPhaseEvent: (ev: RunPhasePayload) => RunEventApplyResult;
+  onDeltaEvent: (ev: RunDeltaPayload) => RunEventApplyResult;
+  onReasoningEvent: (ev: RunDeltaPayload) => RunEventApplyResult;
+  onDoneEvent: (ev: RunDonePayload) => RunEventApplyResult;
+  onErrorEvent: (ev: RunErrorPayload) => RunEventApplyResult;
   markUnconfirmedStop: (runId: string) => void;
   isConversationStreaming: (conversationId: string | null) => boolean;
   activeRunForConversation: (
@@ -325,7 +325,7 @@ export function selectConversationRunView(
 ): {
   activeRunId: string | null;
   streamingMessageId: string | null;
-  harnessPhase: HarnessPhase;
+  harnessPhase: RunPhase;
   phaseDetail: string | null;
   isStreaming: boolean;
 } {

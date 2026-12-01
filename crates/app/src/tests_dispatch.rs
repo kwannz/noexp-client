@@ -5,8 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use kernel::{
-    AppError, ApprovalDecision, AskKind, Command, Conversation, ConversationTreeView,
-    GlobalConfig, HarnessEvent, MessageRole, ModelSpec, RuleLayer, SshDriver, SshHostConfig,
+    AppError, AskDecision, AskKind, Command, Conversation, ConversationTreeView,
+    GlobalConfig, RunEvent, MessageRole, ModelSpec, RuleLayer, SshDriver, SshHostConfig,
 };
 
 use crate::wiring::AppContext;
@@ -19,9 +19,9 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         .expect("build tokio runtime");
     rt.block_on(async {
         let ctx = AppContext::open_in_memory().expect("open in-memory app context");
-        let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_clone = Arc::clone(&events);
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: RunEvent| {
             events_clone.lock().unwrap().push(ev);
         });
 
@@ -68,9 +68,9 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         assert!(!models.is_empty());
 
         let presets_val = ctx
-            .dispatch(Command::ListPresets, Arc::clone(&sink))
+            .dispatch(Command::ListSkills, Arc::clone(&sink))
             .await
-            .expect("list_presets");
+            .expect("list_skills");
         assert!(presets_val.as_array().is_some_and(|a| !a.is_empty()));
 
         // 2. Conversation lifecycle via dispatch
@@ -79,7 +79,7 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
                 Command::CreateConversation {
                     title: Some("Dispatch Test".to_string()),
                     active_model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -129,7 +129,7 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         assert!(
             events.lock().unwrap().iter().any(|ev| matches!(
                 ev,
-                HarnessEvent::SshStatusUpdated(p) if p.id == "ssh-dispatch-1"
+                RunEvent::SshStatusUpdated(p) if p.id == "ssh-dispatch-1"
             )),
             "save_ssh_profile dispatch must emit SshStatusUpdated"
         );
@@ -147,9 +147,9 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
 
         // 4. Pending approvals + cancel_run (non-existent run returns false)
         let pending = ctx
-            .dispatch(Command::ListPendingApprovals, Arc::clone(&sink))
+            .dispatch(Command::ListPendingAsks, Arc::clone(&sink))
             .await
-            .expect("list_pending_approvals");
+            .expect("list_pending_asks");
         assert_eq!(pending.as_array().map(Vec::len), Some(0));
 
         let cancelled = ctx
@@ -240,9 +240,9 @@ fn s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_kn
         .expect("build runtime");
     rt.block_on(async {
         let ctx = AppContext::open_in_memory().expect("open in-memory app context");
-        let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_c = Arc::clone(&events);
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: RunEvent| {
             events_c.lock().unwrap().push(ev);
         });
 
@@ -266,12 +266,12 @@ fn s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_kn
                 .to_string(),
         };
 
-        // 1. User approves via dispatch(ResolveApproval) -> writes known_hosts with 0600!
+        // 1. User approves via dispatch(ResolveAsk) -> writes known_hosts with 0600!
         let ctx_approver = ctx.clone();
         let sink_approver = Arc::clone(&sink);
         let approver = tokio::spawn(async move {
             for _ in 0..40 {
-                let pending = ctx_approver.list_pending_approvals();
+                let pending = ctx_approver.list_pending_asks();
                 if let Some(req) = pending.first() {
                     assert_eq!(req.kind, AskKind::TrustHost);
                     assert_eq!(req.rule_layer, Some(RuleLayer::Fixed));
@@ -281,11 +281,11 @@ fn s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_kn
                         .is_some_and(|s| s.contains("SHA256:Stage4CVerifiedFingerprint")));
                     ctx_approver
                         .dispatch(
-                            Command::ResolveApproval {
+                            Command::ResolveAsk {
                                 request_id: req.request_id.clone(),
                                 approved: true,
                                 note: None,
-                                decision: Some(ApprovalDecision::ApproveOnce),
+                                decision: Some(AskDecision::ApproveOnce),
                             },
                             sink_approver,
                         )
@@ -348,7 +348,7 @@ fn t07_dispatch_compact_conversation_uses_model_backed_compaction() {
         });
 
         let ctx = AppContext::open_in_memory().expect("open in-memory app context");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
         let mut cfg = ctx.store.get_config().expect("cfg");
         cfg.gateway_base_url = format!("http://{addr}/v1");
         cfg.api_key = "sk-compact-live".to_string();
@@ -492,9 +492,9 @@ fn stage5_dispatch_palace_secrets_crud_auto_cascade_and_manual_browser_ssrf_guar
     let tmp = tempfile::tempdir().expect("tempdir");
     let db_path = tmp.path().join("noexp.db");
     let ctx = AppContext::open(&db_path).expect("open app ctx");
-    let events = Arc::new(std::sync::Mutex::new(Vec::<HarnessEvent>::new()));
+    let events = Arc::new(std::sync::Mutex::new(Vec::<RunEvent>::new()));
     let events_c = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events_c.lock().expect("lock").push(ev);
     });
 
@@ -656,7 +656,7 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
         .expect("tokio rt");
     rt.block_on(async {
         let ctx = AppContext::open_in_memory().expect("in-memory ctx");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. Plugin two-step registration lifecycle backed by real Node MCP demo plugin
         let demo_server = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

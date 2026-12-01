@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    Command, Conversation, FeedbackReport, FeedbackStatus, HarnessEvent, MonitorDashboardSnapshot,
-    ScenarioPreset, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SkillCategory, TodoItem,
+    Command, Conversation, FeedbackReport, FeedbackStatus, RunEvent, MonitorDashboardSnapshot,
+    Skill, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SkillCategory, TodoItem,
     TodoPriority, VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 
@@ -19,7 +19,7 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
 
     rt.block_on(async {
         let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. Conversation tags
         let conv: Conversation = serde_json::from_value(
@@ -27,7 +27,7 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
                 Command::CreateConversation {
                     title: Some("Phase 1A".to_string()),
                     active_model: None,
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -51,10 +51,10 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
         assert_eq!(tagged.tags, vec!["research".to_string(), "p0".to_string()]);
 
         // 2. Skill preset CRUD + export/import
-        let saved_skill: ScenarioPreset = serde_json::from_value(
+        let saved_skill: Skill = serde_json::from_value(
             ctx.dispatch(
-                Command::SaveSkillPreset {
-                    preset: ScenarioPreset {
+                Command::SaveSkill {
+                    skill: Skill {
                         id: "custom-research-skill".to_string(),
                         title: "Literature Audit".to_string(),
                         subtitle: "Systematic citation verification".to_string(),
@@ -81,8 +81,8 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
         assert_eq!(saved_skill.category, SkillCategory::Research);
         assert_eq!(saved_skill.tags, vec!["academic".to_string()]);
 
-        let exported: Vec<ScenarioPreset> = serde_json::from_value(
-            ctx.dispatch(Command::ExportSkillPresets, Arc::clone(&sink))
+        let exported: Vec<Skill> = serde_json::from_value(
+            ctx.dispatch(Command::ExportSkills, Arc::clone(&sink))
                 .await
                 .expect("export skills"),
         )

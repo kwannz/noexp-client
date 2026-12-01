@@ -1,6 +1,6 @@
 // Stage 0 end-to-end scenario safety net.
 //
-// Drives the real `HarnessRunner`, `TreeEngine`, `SqliteStore`, `ApprovalGate`,
+// Drives the real `RunEngine`, `TreeEngine`, `SqliteStore`, `AskGate`,
 // `SshManager`, and `BrowserDriver` against a local scripted fake HTTP gateway.
 // Covers the 5 core scenarios required before any Stage 1-7 refactoring:
 // 1. Conversation (multi-turn streaming, think tags, tree persistence)
@@ -19,11 +19,11 @@ use tokio::sync::Notify;
 use drivers::MockBrowserDriver;
 use kernel::BrowserDriver;
 use kernel::AppError;
-use crate::guard::ApprovalGate;
-use kernel::{EventSink, HarnessEvent};
-use crate::run::HarnessRunner;
+use crate::guard::AskGate;
+use kernel::{EventSink, RunEvent};
+use crate::run::RunEngine;
 use kernel::{
-    GlobalConfig, HarnessPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
+    GlobalConfig, RunPhase, RetryMessageRequest, RiskCategory, SendMessageRequest,
     SshHostConfig,
 };
 use drivers::MockSshExecutor;
@@ -171,10 +171,10 @@ fn setup_harness(
     max_retries: u32,
 ) -> (
     Arc<SqliteStore>,
-    Arc<ApprovalGate>,
+    Arc<AskGate>,
     Arc<MockSshExecutor>,
     Arc<SshManager>,
-    HarnessRunner,
+    RunEngine,
 ) {
     let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory sqlite"));
     let cfg = GlobalConfig {
@@ -188,12 +188,12 @@ fn setup_harness(
     };
     store.save_config(&cfg).expect("save config");
         let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let mock_ssh = Arc::new(MockSshExecutor::new());
     let ssh = Arc::new(SshManager::new(Arc::clone(&store) as Arc<dyn kernel::Store>,
         mock_ssh.clone() as Arc<dyn SshDriver>,
     ));
-    let runner = HarnessRunner::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), Arc::clone(&ssh));
+    let runner = RunEngine::new(Arc::new(net::HttpModelClient::default()) as Arc<dyn kernel::ModelClient>, Arc::clone(&store) as Arc<dyn kernel::Store>, browser, Arc::clone(&approvals), Arc::clone(&ssh));
     (store, approvals, mock_ssh, ssh, runner)
 }
 
@@ -231,7 +231,7 @@ async fn scenario_conversation_multi_turn_streaming_and_persistence() {
         .create_conversation(Some("New Chat".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("create conversation");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
     let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
         events_sink.lock().expect("lock events").push(ev);
@@ -244,7 +244,7 @@ async fn scenario_conversation_multi_turn_streaming_and_persistence() {
             parent_id: None,
             content: "Explain Rust ownership briefly".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: true,
             enable_browser: false,
@@ -265,7 +265,7 @@ async fn scenario_conversation_multi_turn_streaming_and_persistence() {
             parent_id: None,
             content: "Summarize that in one sentence".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
@@ -292,7 +292,7 @@ async fn scenario_conversation_multi_turn_streaming_and_persistence() {
     let evs = events.lock().expect("lock events");
     let done_count = evs
         .iter()
-        .filter(|e| matches!(e, HarnessEvent::Done(_)))
+        .filter(|e| matches!(e, RunEvent::Done(_)))
         .count();
     assert_eq!(done_count, 2);
 
@@ -334,7 +334,7 @@ async fn scenario_retry_transient_error_and_sibling_model_branch() {
         .create_conversation(Some("Retry Suite".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
     let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
         events_sink.lock().expect("lock events").push(ev);
@@ -347,7 +347,7 @@ async fn scenario_retry_transient_error_and_sibling_model_branch() {
             parent_id: None,
             content: "Give me a sorting algorithm".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
@@ -364,7 +364,7 @@ async fn scenario_retry_transient_error_and_sibling_model_branch() {
         assert!(
             evs.iter().any(|e| matches!(
                 e,
-                HarnessEvent::Error(err) if !err.terminal && err.retry_attempt == Some(1)
+                RunEvent::Error(err) if !err.terminal && err.retry_attempt == Some(1)
             )),
             "transient failure must emit non-terminal retry error event"
         );
@@ -440,21 +440,21 @@ async fn scenario_cancel_mid_stream_persists_partial_output() {
             parent_id: None,
             content: "Write a long essay".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
         })
         .expect("prepare");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
     let runner_cancel = runner.clone();
     let run_id_for_sink = started.run_id.clone();
     let release_for_sink = Arc::clone(&release_frame_2);
 
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-        let should_cancel = matches!(&ev, HarnessEvent::Delta(d) if !d.delta.is_empty());
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        let should_cancel = matches!(&ev, RunEvent::Delta(d) if !d.delta.is_empty());
         events_sink.lock().expect("lock events").push(ev);
         if should_cancel {
             runner_cancel.cancel_run(&run_id_for_sink);
@@ -483,12 +483,12 @@ async fn scenario_cancel_mid_stream_persists_partial_output() {
     assert!(
         matches!(
             evs.last(),
-            Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Cancelled
+            Some(RunEvent::Phase(p)) if p.phase == RunPhase::Cancelled
         ),
         "final event on mid-stream cancel must be Cancelled phase"
     );
     assert!(
-        !evs.iter().any(|e| matches!(e, HarnessEvent::Error(_))),
+        !evs.iter().any(|e| matches!(e, RunEvent::Error(_))),
         "user cancellation must not emit an error event"
     );
 
@@ -544,11 +544,11 @@ async fn scenario_approval_approved_and_rejected_flows() {
             .create_conversation(Some("Approval Grant".to_string()), Some("gpt-4.1".to_string()), None)
             .expect("conv");
 
-        let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_sink = Arc::clone(&events);
         let approvals_sink = Arc::clone(&approvals);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-            if let HarnessEvent::ApprovalRequired(ref req) = ev {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(ref req) = ev {
                 assert_eq!(req.category, RiskCategory::HighRiskSsh);
                 approvals_sink
                     .resolve_approval(&req.request_id, true, Some("approved in e2e".to_string()))
@@ -563,7 +563,7 @@ async fn scenario_approval_approved_and_rejected_flows() {
                 parent_id: None,
                 content: "Restart api on e2e-host".to_string(),
                 model: Some("gpt-4.1".to_string()),
-                preset_id: None,
+                skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
@@ -577,9 +577,9 @@ async fn scenario_approval_approved_and_rejected_flows() {
         let evs = events.lock().expect("lock events");
         assert!(evs.iter().any(|e| matches!(
             e,
-            HarnessEvent::ApprovalResolved(r) if r.approved
+            RunEvent::AskResolved(r) if r.approved
         )));
-        assert!(evs.iter().any(|e| matches!(e, HarnessEvent::Done(_))));
+        assert!(evs.iter().any(|e| matches!(e, RunEvent::Done(_))));
         gw.finish().await;
     }
 
@@ -600,11 +600,11 @@ async fn scenario_approval_approved_and_rejected_flows() {
             .create_conversation(Some("Approval Reject".to_string()), Some("gpt-4.1".to_string()), None)
             .expect("conv");
 
-        let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_sink = Arc::clone(&events);
         let approvals_sink = Arc::clone(&approvals);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-            if let HarnessEvent::ApprovalRequired(ref req) = ev {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(ref req) = ev {
                 assert_eq!(req.category, RiskCategory::Payment);
                 approvals_sink
                     .resolve_approval(&req.request_id, false, Some("user rejected".to_string()))
@@ -619,7 +619,7 @@ async fn scenario_approval_approved_and_rejected_flows() {
                 parent_id: None,
                 content: "Complete payment".to_string(),
                 model: Some("gpt-4.1".to_string()),
-                preset_id: None,
+                skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
@@ -636,11 +636,11 @@ async fn scenario_approval_approved_and_rejected_flows() {
         let evs = events.lock().expect("lock events");
         assert!(evs.iter().any(|e| matches!(
             e,
-            HarnessEvent::ApprovalResolved(r) if !r.approved
+            RunEvent::AskResolved(r) if !r.approved
         )));
         assert!(evs.iter().any(|e| matches!(
             e,
-            HarnessEvent::Error(e) if e.terminal
+            RunEvent::Error(e) if e.terminal
         )));
         assert_eq!(gw.captured_requests().len(), 1);
         gw.finish().await;
@@ -708,9 +708,9 @@ async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
         .grant_site_permission(&conv.id, "https://status.example.org")
         .expect("pre-grant benign status site for multi-step tool loop");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events_sink.lock().expect("lock events").push(ev);
     });
 
@@ -720,7 +720,7 @@ async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
             parent_id: None,
             content: "Check status page and server uptime".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: true,
@@ -757,10 +757,10 @@ async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
 
     let evs = events.lock().expect("lock events");
     assert!(
-        !evs.iter().any(|e| matches!(e, HarnessEvent::ApprovalRequired(_))),
+        !evs.iter().any(|e| matches!(e, RunEvent::AskRequired(_))),
         "benign browser navigation + readonly uptime must not prompt for approval"
     );
-    assert!(evs.iter().any(|e| matches!(e, HarnessEvent::Done(_))));
+    assert!(evs.iter().any(|e| matches!(e, RunEvent::Done(_))));
 
     gw.finish().await;
 }

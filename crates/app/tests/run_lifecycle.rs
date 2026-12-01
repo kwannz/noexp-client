@@ -7,7 +7,7 @@ use app::AppContext;
 use core::compile_prompt;
 use drivers::{EgoLiteDriver, SystemSshExecutor};
 use kernel::{
-    EventSink, GlobalConfig, HarnessEvent, HarnessPhase, MessageNode, MessageRole,
+    EventSink, GlobalConfig, RunEvent, RunPhase, MessageNode, MessageRole,
     SendMessageRequest, Store,
 };
 use net::HttpModelClient;
@@ -47,7 +47,7 @@ fn failed_or_cancelled_empty_reply_is_removed_from_the_message_tree() {
                     parent_id: None,
                     content: "Keep this user message when generation fails.".into(),
                     model: None,
-                    preset_id: None,
+                    skill_id: None,
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
@@ -78,12 +78,12 @@ fn failed_or_cancelled_empty_reply_is_removed_from_the_message_tree() {
                 .filter(|event| {
                     matches!(
                         event,
-                        HarnessEvent::Phase(p)
+                        RunEvent::Phase(p)
                             if matches!(
                                 p.phase,
-                                HarnessPhase::Completed
-                                    | HarnessPhase::Cancelled
-                                    | HarnessPhase::Failed
+                                RunPhase::Completed
+                                    | RunPhase::Cancelled
+                                    | RunPhase::Failed
                             )
                     )
                 })
@@ -160,7 +160,7 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
                 parent_id: None,
                 content: "Stream partial text then cancel.".into(),
                 model: Some("gpt-4.1".into()),
-                preset_id: None,
+                skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
@@ -172,7 +172,7 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
         let delta_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let delta_count_sink = Arc::clone(&delta_count);
         let sink: Arc<dyn EventSink> = Arc::new(move |event| {
-            if matches!(event, HarnessEvent::Delta(_)) {
+            if matches!(event, RunEvent::Delta(_)) {
                 let n = delta_count_sink.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 if n == 2 {
                     runner_for_cancel.cancel_run(&run_id_for_cancel);
@@ -293,7 +293,7 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
                 parent_id: None,
                 content: "Start a long task before crash".into(),
                 model: None,
-                preset_id: None,
+                skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,

@@ -25,7 +25,7 @@ export function shouldReuseEmptyConversation(
   if (!treeView) return false;
   if (treeView.activePath.length > 0) return false;
   if (Object.keys(treeView.nodes).length > 0) return false;
-  return (treeView.conversation.presetId ?? null) === (requestedPresetId ?? null);
+  return (treeView.conversation.skillId ?? null) === (requestedPresetId ?? null);
 }
 
 /**

@@ -6,7 +6,7 @@ use tracing::Instrument;
 
 use kernel::{
     attempt_span, AppError, ErrorClass, EventSink, GatewayReportedUsage, GlobalConfig,
-    HarnessPhase, ModelStreamRequest, StreamAttemptOutput,
+    RunPhase, ModelStreamRequest, StreamAttemptOutput,
 };
 
 use crate::run::concurrency::{is_rate_limit_error, CONCURRENCY_RECOVERY_SUCCESS_STREAK};
@@ -18,11 +18,11 @@ use crate::run::limits::{
     compute_retry_backoff, extract_retry_after_duration, runtime_jitter_seed,
     DEFAULT_RETRY_MAX_BACKOFF,
 };
-use crate::run::runner::{HarnessRunner, PreparedRun};
+use crate::run::runner::{RunEngine, PreparedRun};
 
 pub use crate::run::limits::MAX_SELF_HEAL_RETRIES;
 
-impl HarnessRunner {
+impl RunEngine {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn stream_turn_with_retry(
         &self,
@@ -103,7 +103,7 @@ impl HarnessRunner {
                 )
             };
             trace.record(
-                HarnessPhase::Streaming,
+                RunPhase::Streaming,
                 turn,
                 attempt,
                 0,
@@ -111,7 +111,7 @@ impl HarnessRunner {
                 None,
                 detail.clone(),
             );
-            emit_phase(sink, prepared, HarnessPhase::Streaming, Some(detail));
+            emit_phase(sink, prepared, RunPhase::Streaming, Some(detail));
 
             let req = ModelStreamRequest {
                 is_claude,
@@ -148,7 +148,7 @@ impl HarnessRunner {
                             .on_success_for_gateway(&config.gateway_base_url);
                         if next_cap > prev_cap {
                             trace.record(
-                                HarnessPhase::Streaming,
+                                RunPhase::Streaming,
                                 turn,
                                 attempt,
                                 0,
@@ -161,7 +161,7 @@ impl HarnessRunner {
                         }
                     }
                     trace.record(
-                        HarnessPhase::Streaming,
+                        RunPhase::Streaming,
                         turn,
                         attempt,
                         0,
@@ -195,7 +195,7 @@ impl HarnessRunner {
                             .on_rate_limit_for_gateway(&config.gateway_base_url);
                         if next_cap < prev_cap {
                             trace.record(
-                                HarnessPhase::SelfHealing,
+                                RunPhase::SelfHealing,
                                 turn,
                                 attempt,
                                 0,
@@ -230,7 +230,7 @@ impl HarnessRunner {
                             backoff.as_millis()
                         );
                         trace.record(
-                            HarnessPhase::SelfHealing,
+                            RunPhase::SelfHealing,
                             turn,
                             attempt,
                             0,
@@ -242,7 +242,7 @@ impl HarnessRunner {
                         emit_phase(
                             sink,
                             prepared,
-                            HarnessPhase::SelfHealing,
+                            RunPhase::SelfHealing,
                             Some(heal_summary),
                         );
                         emit_app_error(
@@ -273,7 +273,7 @@ impl HarnessRunner {
 
                     let retry_opt = if attempt > 0 { Some(attempt) } else { None };
                     trace.record_error(
-                        HarnessPhase::Failed,
+                        RunPhase::Failed,
                         turn,
                         attempt,
                         0,
@@ -292,7 +292,7 @@ impl HarnessRunner {
                     emit_phase(
                         sink,
                         prepared,
-                        HarnessPhase::Failed,
+                        RunPhase::Failed,
                         Some(attempt_err.error.to_string()),
                     );
                     return Err((
@@ -311,7 +311,7 @@ impl HarnessRunner {
         )
         .with_module(module_path!());
         trace.record_error(
-            HarnessPhase::Failed,
+            RunPhase::Failed,
             turn,
             max_retries,
             0,
@@ -324,7 +324,7 @@ impl HarnessRunner {
         emit_phase(
             sink,
             prepared,
-            HarnessPhase::Failed,
+            RunPhase::Failed,
             Some(fallback_err.to_string()),
         );
         Err((fallback_err, String::new(), String::new()))

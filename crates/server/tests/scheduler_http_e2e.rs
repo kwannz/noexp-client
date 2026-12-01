@@ -1,12 +1,12 @@
 //! Goal Phase 2B Full-Chain E2E Test (#139 E2E #2).
 //!
-//! Verifies end-to-end across HTTP shell + Background Tokio Scheduler + Real HarnessRunner +
+//! Verifies end-to-end across HTTP shell + Background Tokio Scheduler + Real RunEngine +
 //! DelegateRunner (`research_scientist` -> `fetch_ref` -> auto-spawned independent `verifier`):
-//! 1. Import custom Research Skill via `POST /api/command` (`import_skill_presets`) and verify export
+//! 1. Import custom Research Skill via `POST /api/command` (`import_skills`) and verify export
 //! 2. Verify 5-field Cron validation (rejects invalid 4-field Cron with `RUN-040`, computes &
 //!    recomputes `nextRunAt` when Cron expression is edited)
 //! 3. Create due scheduled job bound to imported Skill + `research_scientist` specialist role
-//! 4. Real background Tokio scheduler wakes `HarnessRunner`; parent invokes `delegate` with
+//! 4. Real background Tokio scheduler wakes `RunEngine`; parent invokes `delegate` with
 //!    `role: "research_scientist"` WITHOUT explicit `acceptance_criteria` -> proves default
 //!    specialist acceptance criteria auto-spawns independent `verifier` after `fetch_ref` evidence
 //! 5. Verifies `schedule_runs`, `run_trace` (`sub_run_start` for `research_scientist` & `verifier`,
@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use app::AppContext;
 use kernel::{
-    AppErrorPayload, Command, Conversation, GlobalConfig, MonitorDashboardSnapshot, OffloadedRef,
-    ScenarioPreset, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SkillCategory,
+    AppErrorPayload, Command, Conversation, GlobalConfig, MonitorDashboardSnapshot, StoredOutput,
+    Skill, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SkillCategory,
 };
 use serde_json::{json, Value};
 use server::{start_server_with_context, ServerConfig};
@@ -292,7 +292,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
 
     // Pre-store verifiable primary source evidence in SQLite offloaded_refs
     store_ref
-        .save_offloaded_ref(&OffloadedRef {
+        .save_stored_output(&StoredOutput {
             ref_id: "ref_phase2b_primary_01".to_string(),
             source: "benchmark_paper_2026".to_string(),
             preview: "Controlled latency benchmark report".to_string(),
@@ -303,8 +303,8 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         })
         .expect("seed offloaded ref");
 
-    // 1. Import a custom Research Skill via HTTP shell and verify ExportSkillPresets
-    let imported_skill = ScenarioPreset {
+    // 1. Import a custom Research Skill via HTTP shell and verify ExportSkills
+    let imported_skill = Skill {
         id: "custom-arxiv-audit".to_string(),
         title: "ArXiv Citation Audit".to_string(),
         subtitle: "Verify primary experimental claims".to_string(),
@@ -327,16 +327,16 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
     let import_resp = post_cmd(
         port,
         &auth_headers,
-        &Command::ImportSkillPresets {
-            presets: vec![imported_skill],
+        &Command::ImportSkills {
+            skills: vec![imported_skill],
         },
     )
     .await;
     assert_eq!(import_resp.status, 200, "import skill failed: {}", import_resp.body);
 
-    let export_resp = post_cmd(port, &auth_headers, &Command::ExportSkillPresets).await;
+    let export_resp = post_cmd(port, &auth_headers, &Command::ExportSkills).await;
     assert_eq!(export_resp.status, 200);
-    let all_skills: Vec<ScenarioPreset> =
+    let all_skills: Vec<Skill> =
         serde_json::from_str(&export_resp.body).expect("parse exported skills");
     assert_eq!(all_skills.len(), 9, "8 curated built-ins + 1 imported skill");
     assert!(all_skills.iter().any(|s| s.id == "custom-arxiv-audit"));
@@ -520,7 +520,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
 
     // 6. Verify Skill usage_count incremented & conversation multi-tags work over HTTP shell
     let refreshed_skill = store_ref
-        .get_preset("custom-arxiv-audit")
+        .get_skill("custom-arxiv-audit")
         .expect("get preset")
         .expect("skill exists");
     assert_eq!(refreshed_skill.usage_count, 1);

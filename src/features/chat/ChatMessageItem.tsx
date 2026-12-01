@@ -11,7 +11,7 @@ import {
   Play,
 } from "lucide-react";
 import type {
-  HarnessPhase,
+  RunPhase,
   InterruptedRunInfo,
   MessageNode,
   ModelSpec,
@@ -78,7 +78,7 @@ export interface ChatMessageItemProps {
   hasSiblings: boolean;
   branchDir: -1 | 1 | undefined;
   isStreamingThis: boolean;
-  harnessPhase: HarnessPhase;
+  harnessPhase: RunPhase;
   isRetryOpen: boolean;
   models: ModelSpec[];
   highlighted?: boolean;

@@ -12,12 +12,12 @@ use crate::types::{
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
     CustomRoleConfig, ExternalCliTool, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
-    GuardRuleException, HarnessPhase, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
+    GuardRuleException, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
     MemorySearchHit, MessageNode, MessageRole,
-    ModelCalibration, ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ScenarioPreset, ScheduleJob,
-    ScheduleRunRecord, SitePermission, SshConfigAlias, SshHostConfig, SshHostState,
-    TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
+    ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
+    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, RunPhase, ScheduleJob,
+    ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState,
+    StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
     UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus, WorkflowState, WorkspaceStatus,
 };
 
@@ -26,15 +26,15 @@ pub trait Store: Send + Sync {
     fn get_config(&self) -> AppResult<GlobalConfig>;
     fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig>;
     fn deduct_balance(&self, amount_usd: f64) -> AppResult<f64>;
-    fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>>;
-    fn get_preset(&self, preset_id: &str) -> AppResult<Option<ScenarioPreset>>;
-    fn create_conversation(&self, title: Option<String>, active_model: Option<String>, preset_id: Option<String>) -> AppResult<Conversation>;
+    fn list_skills(&self) -> AppResult<Vec<Skill>>;
+    fn get_skill(&self, skill_id: &str) -> AppResult<Option<Skill>>;
+    fn create_conversation(&self, title: Option<String>, active_model: Option<String>, skill_id: Option<String>) -> AppResult<Conversation>;
     fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
-    fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, preset_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;
+    fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, skill_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;
     fn rename_conversation(&self, conversation_id: &str, title: &str) -> AppResult<Conversation>;
     fn update_conversation_model(&self, conversation_id: &str, model: &str) -> AppResult<Conversation>;
-    fn update_conversation_preset(&self, conversation_id: &str, preset_id: Option<&str>) -> AppResult<Conversation>;
+    fn update_conversation_skill(&self, conversation_id: &str, skill_id: Option<&str>) -> AppResult<Conversation>;
     fn update_conversation_rolling_summary(&self, conversation_id: &str, summary: Option<&str>) -> AppResult<Conversation>;
     fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool>;
     fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode>;
@@ -53,10 +53,10 @@ pub trait Store: Send + Sync {
     fn fork_conversation(&self, conversation_id: &str, from_message_id: &str) -> AppResult<Conversation>;
     fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
-    fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef>;
-    fn save_offloaded_ref_for_conversation(&self, _conversation_id: Option<&str>, entry: &OffloadedRef) -> AppResult<OffloadedRef> { self.save_offloaded_ref(entry) }
-    fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef>;
-    fn count_offloaded_refs(&self) -> AppResult<usize>;
+    fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput>;
+    fn save_stored_output_for_conversation(&self, _conversation_id: Option<&str>, entry: &StoredOutput) -> AppResult<StoredOutput> { self.save_stored_output(entry) }
+    fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput>;
+    fn count_stored_outputs(&self) -> AppResult<usize>;
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>>;
     fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig>;
     fn save_ssh_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostConfig>;
@@ -69,7 +69,7 @@ pub trait Store: Send + Sync {
     fn append_run_trace(&self, _event: &RunTraceEvent) -> AppResult<()> { Ok(()) }
     fn list_run_trace(&self, _run_id: Option<&str>, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<RunTraceEvent>> { Ok(Vec::new()) }
     #[allow(clippy::too_many_arguments)]
-    fn upsert_run_state(&self, _run_id: &str, _parent_run_id: Option<&str>, _conversation_id: &str, _assistant_message_id: &str, _model_id: &str, _phase: HarnessPhase) -> AppResult<()> { Ok(()) }
+    fn upsert_run_state(&self, _run_id: &str, _parent_run_id: Option<&str>, _conversation_id: &str, _assistant_message_id: &str, _model_id: &str, _phase: RunPhase) -> AppResult<()> { Ok(()) }
     fn update_run_tool_state(&self, _run_id: &str, _tool_name: &str, _status: &str) -> AppResult<()> { Ok(()) }
     fn recover_interrupted_runs(&self) -> AppResult<Vec<InterruptedRunInfo>> { Ok(Vec::new()) }
     fn count_in_progress_runs(&self) -> AppResult<usize> { Ok(0) }
@@ -103,10 +103,10 @@ pub trait Store: Send + Sync {
     fn list_custom_roles(&self) -> AppResult<Vec<CustomRoleConfig>> { Ok(Vec::new()) }
     fn save_custom_role(&self, role: &CustomRoleConfig) -> AppResult<CustomRoleConfig> { Ok(role.clone()) }
     fn delete_custom_role(&self, _role_id: &str) -> AppResult<bool> { Ok(false) }
-    // Goal v0.3.0 persistence ports
-    fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> { Ok(preset.clone()) }
-    fn delete_preset(&self, _preset_id: &str) -> AppResult<bool> { Ok(false) }
-    fn increment_preset_usage(&self, _preset_id: &str) -> AppResult<()> { Ok(()) }
+    // Skills, feedback, monitor, schedules & tasks persistence ports
+    fn save_skill(&self, skill: &Skill) -> AppResult<Skill> { Ok(skill.clone()) }
+    fn delete_skill(&self, _skill_id: &str) -> AppResult<bool> { Ok(false) }
+    fn increment_skill_usage(&self, _skill_id: &str) -> AppResult<()> { Ok(()) }
     fn update_conversation_tags(&self, conversation_id: &str, _tags: &[String]) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
     fn save_feedback(&self, report: &FeedbackReport) -> AppResult<FeedbackReport> { Ok(report.clone()) }
     fn list_feedback(&self, _status: Option<FeedbackStatus>, _tag: Option<&str>, _limit: usize) -> AppResult<Vec<FeedbackReport>> { Ok(Vec::new()) }
@@ -145,7 +145,7 @@ pub trait Store: Send + Sync {
 pub trait ModelClient: Send + Sync {
     async fn stream_turn(&self, req: ModelStreamRequest<'_>, cancel_rx: &mut watch::Receiver<bool>, on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync)) -> Result<StreamAttemptOutput, StreamAttemptError>;
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>>;
-    async fn enhance_prompt(&self, config: &GlobalConfig, raw_prompt: &str, preset: Option<&ScenarioPreset>) -> AppResult<Option<String>>;
+    async fn enhance_prompt(&self, config: &GlobalConfig, raw_prompt: &str, skill: Option<&Skill>) -> AppResult<Option<String>>;
     fn find_model(&self, _model_id: &str) -> Option<ModelSpec> { None }
     fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec;
 }

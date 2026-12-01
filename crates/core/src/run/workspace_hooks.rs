@@ -1,4 +1,4 @@
-//! Workspace tool mounting, execution, and Grounding Trio hooks for `HarnessRunner`
+//! Workspace tool mounting, execution, and Grounding Trio hooks for `RunEngine`
 //! and delegated sub-runs. Keeps `runner.rs` well under the 1,000-line ceiling (Rule 10).
 
 use std::collections::HashMap;
@@ -9,12 +9,12 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, Conversation, EventSink, HarnessPhase, PermissionMode, Store,
+    AppError, AppResult, Conversation, EventSink, RunPhase, PermissionMode, Store,
     ToolCallRequest, WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
-use crate::guard::ApprovalGate;
+use crate::guard::AskGate;
 use crate::prompt::project_context::build_project_context_block;
 use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
@@ -190,7 +190,7 @@ pub(crate) fn workspace_specs_for_conversation(
 pub(crate) async fn execute_workspace_agent_tool(
     tc: &ToolCallRequest,
     store: &dyn Store,
-    ask_gate: &ApprovalGate,
+    ask_gate: &AskGate,
     workspace_host: Option<&dyn WorkspaceHost>,
     grounding_ledger: Option<&Arc<Mutex<RunGroundingLedger>>>,
     conversation_id: &str,
@@ -371,7 +371,7 @@ pub(crate) fn finish_or_retry_grounding(
     if let Some(prompt) = follow_up {
         *already_retried = true;
         trace.record(
-            HarnessPhase::SelfHealing,
+            RunPhase::SelfHealing,
             turn,
             0,
             0,
@@ -382,7 +382,7 @@ pub(crate) fn finish_or_retry_grounding(
         emit_phase(
             sink,
             prepared,
-            HarnessPhase::SelfHealing,
+            RunPhase::SelfHealing,
             Some("Strict grounding verification retry".to_string()),
         );
         emit_attempt_reset(sink, prepared, turn, 2);

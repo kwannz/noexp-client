@@ -1,12 +1,12 @@
-use kernel::{ScenarioPreset, SkillCategory};
+use kernel::{Skill, SkillCategory};
 
 /// Monotonic version of built-in skill presets; incrementing updates unmodified built-in
 /// rows in existing user databases without overwriting user-customized skills (`D-16`).
-pub const BUILTIN_PRESETS_VERSION: i64 = 3;
+pub const BUILTIN_SKILLS_VERSION: i64 = 3;
 
-pub fn default_presets() -> Vec<ScenarioPreset> {
+pub fn default_skills() -> Vec<Skill> {
     vec![
-        ScenarioPreset {
+        Skill {
             id: "code-review".to_string(),
             title: "Code Review".to_string(),
             subtitle: "Audit diffs for correctness, safety & performance".to_string(),
@@ -30,7 +30,7 @@ Cite concrete lines and provide minimal, idiomatic fixes."
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "academic-translation".to_string(),
             title: "Academic Translation".to_string(),
             subtitle: "Faithful bilingual scholarly prose & terminology".to_string(),
@@ -53,7 +53,7 @@ domain terms concisely after the translation."
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "architecture-design".to_string(),
             title: "Architecture Design".to_string(),
             subtitle: "System boundaries, trade-offs & failure modes".to_string(),
@@ -76,7 +76,7 @@ Avoid speculative over-abstraction."
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "browser-research".to_string(),
             title: "Browser Research".to_string(),
             subtitle: "Live web inspection with ego lite & confirmation guardrails".to_string(),
@@ -99,7 +99,7 @@ and pause for human approval before any payment, account mutation, submission, o
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "literature-hypothesis".to_string(),
             title: "Literature & Hypothesis Synthesis".to_string(),
             subtitle: "Structured scientific review, evidence matrix & falsifiable claims".to_string(),
@@ -123,7 +123,7 @@ Structure findings into: (1) Verified Evidence with explicit citations, (2) Cont
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "regression-hardening".to_string(),
             title: "Bug Triage & Regression Hardening".to_string(),
             subtitle: "Root-cause isolation, minimal fix & failing-first test plan".to_string(),
@@ -147,7 +147,7 @@ propose the minimal safe fix without silent error swallowing, and list verificat
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "ops-health-audit".to_string(),
             title: "Operations Health & Anomaly Audit".to_string(),
             subtitle: "Metric inspection, incident attribution & actionable runbook".to_string(),
@@ -171,7 +171,7 @@ and output prioritized mitigation steps with rollback triggers."
             usage_count: 0,
             updated_at: String::new(),
         },
-        ScenarioPreset {
+        Skill {
             id: "daily-briefing".to_string(),
             title: "Executive Daily Briefing".to_string(),
             subtitle: "Concise digest of progress, risks & next actions".to_string(),

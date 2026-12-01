@@ -1,13 +1,13 @@
 //! Round 3 v0.4.0 Phase 1A contract & dispatcher smoke tests:
 //! Verifies all 16 new workspace/permission/terminal/workflow/background commands,
-//! `GlobalConfig` & `Conversation` v009 persistence, and new `HarnessEvent` serialization.
+//! `GlobalConfig` & `Conversation` v009 persistence, and new `RunEvent` serialization.
 
 use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    ApprovalDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command,
-    Conversation, GitCheckpoint, GlobalConfig, HarnessEvent, PermissionMode,
+    AskDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command,
+    Conversation, GitCheckpoint, GlobalConfig, RunEvent, PermissionMode,
     TerminalStreamChunkPayload, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use tempfile::tempdir;
@@ -41,15 +41,15 @@ fn round3_phase1a_contracts_dispatch_and_events() {
         let ctx_for_sink = Arc::clone(&ctx);
         let approval_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let approval_seen_c = Arc::clone(&approval_seen);
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: HarnessEvent| {
-            if let HarnessEvent::ApprovalRequired(req) = ev {
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(req) = ev {
                 approval_seen_c.store(true, std::sync::atomic::Ordering::SeqCst);
-                let noop: Arc<dyn kernel::EventSink> = Arc::new(|_e: HarnessEvent| {});
-                let _resolved = ctx_for_sink.resolve_approval_with_decision(
+                let noop: Arc<dyn kernel::EventSink> = Arc::new(|_e: RunEvent| {});
+                let _resolved = ctx_for_sink.resolve_ask_with_decision(
                     &req.request_id,
                     true,
                     None,
-                    Some(ApprovalDecision::ApproveOnce),
+                    Some(AskDecision::ApproveOnce),
                     noop.as_ref(),
                 );
             }
@@ -82,7 +82,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 Command::CreateConversation {
                     title: Some("Round 3 Contract".to_string()),
                     active_model: None,
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -209,7 +209,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
         );
         assert!(verified_wf.steps[0].done);
 
-        // 5. Background tasks & HarnessEvent serialization
+        // 5. Background tasks & RunEvent serialization
         let tasks: Vec<BackgroundTaskInfo> = serde_json::from_value(
             ctx.dispatch(Command::ListBackgroundTasks, Arc::clone(&sink))
                 .await
@@ -224,7 +224,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
             "workflow lifecycle must register a live Workflow background task"
         );
 
-        let ev_bg = HarnessEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
+        let ev_bg = RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
             task_id: "bg-1".to_string(),
             kind: BackgroundTaskKind::Workflow,
             title: "Plan -> Execute".to_string(),
@@ -241,7 +241,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
         assert_eq!(ev_bg.event_name(), "background:task_updated");
         assert!(ev_bg.payload_json().is_ok());
 
-        let ev_term = HarnessEvent::TerminalStreamChunk(TerminalStreamChunkPayload {
+        let ev_term = RunEvent::TerminalStreamChunk(TerminalStreamChunkPayload {
             exec_id: "exec-1".to_string(),
             conversation_id: Some(conv.id.clone()),
             stream: "stdout".to_string(),

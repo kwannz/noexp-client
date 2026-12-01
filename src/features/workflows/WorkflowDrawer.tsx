@@ -38,11 +38,11 @@ import {
   WORKFLOW_PROGRESS_STAGES,
   buildWorkflowPlanPayload,
   createWorkflowStep,
-  formatTaskDuration,
+  formatBackgroundJobDuration,
   getWorkflowStageIndex,
-  isTaskActive,
+  isBackgroundJobActive,
   isWorkflowDraftDirty,
-  partitionBackgroundTasks,
+  partitionBackgroundJobs,
   useWorkflowStore,
 } from "@/features/workflows/store";
 
@@ -76,17 +76,17 @@ export function WorkflowDrawer({
   onWorkflowChanged,
 }: WorkflowDrawerProps) {
   const { t: tr } = useI18n();
-  const tasks = useWorkflowStore((s) => s.tasks);
+  const backgroundJobs = useWorkflowStore((s) => s.backgroundJobs);
   const workflowByConversation = useWorkflowStore(
     (s) => s.workflowByConversation,
   );
-  const loadingTasks = useWorkflowStore((s) => s.loadingTasks);
+  const loadingBackgroundJobs = useWorkflowStore((s) => s.loadingBackgroundJobs);
   const loadingWorkflow = useWorkflowStore((s) => s.loadingWorkflow);
   const mutating = useWorkflowStore((s) => s.mutating);
-  const cancellingTaskId = useWorkflowStore((s) => s.cancellingTaskId);
+  const cancellingBackgroundJobId = useWorkflowStore((s) => s.cancellingBackgroundJobId);
   const error = useWorkflowStore((s) => s.error);
-  const refreshTasks = useWorkflowStore((s) => s.refreshTasks);
-  const cancelTask = useWorkflowStore((s) => s.cancelTask);
+  const refreshBackgroundJobs = useWorkflowStore((s) => s.refreshBackgroundJobs);
+  const cancelBackgroundJob = useWorkflowStore((s) => s.cancelBackgroundJob);
   const refreshWorkflow = useWorkflowStore((s) => s.refreshWorkflow);
   const saveWorkflowPlan = useWorkflowStore((s) => s.saveWorkflowPlan);
   const approveWorkflowPlan = useWorkflowStore((s) => s.approveWorkflowPlan);
@@ -106,14 +106,14 @@ export function WorkflowDrawer({
   useEffect(() => {
     if (!open) return;
     setNotice(null);
-    void refreshTasks();
+    void refreshBackgroundJobs();
     if (conversationId) {
       void refreshWorkflow(conversationId);
     } else {
       setSummaryDraft("");
       setStepsDraft([]);
     }
-  }, [open, conversationId, refreshTasks, refreshWorkflow]);
+  }, [open, conversationId, refreshBackgroundJobs, refreshWorkflow]);
 
   useEffect(() => {
     if (!conversationId) {
@@ -137,7 +137,7 @@ export function WorkflowDrawer({
   }, [open]);
 
   const { active: activeTasks, recent: recentTasks } =
-    partitionBackgroundTasks(tasks);
+    partitionBackgroundJobs(backgroundJobs);
 
   const currentStage = activeWorkflow?.stage ?? "plan";
   const currentStageIdx = getWorkflowStageIndex(currentStage);
@@ -246,19 +246,19 @@ export function WorkflowDrawer({
               type="button"
               variant="ghost"
               size="xs"
-              disabled={loadingTasks}
+              disabled={loadingBackgroundJobs}
               onClick={() => {
-                void refreshTasks();
+                void refreshBackgroundJobs();
               }}
             >
               <RefreshCw
-                className={cn("h-3 w-3", loadingTasks && "animate-spin")}
+                className={cn("h-3 w-3", loadingBackgroundJobs && "animate-spin")}
               />
               <span>{tr("bg.refresh")}</span>
             </Button>
           </div>
 
-          {tasks.length === 0 ? (
+          {backgroundJobs.length === 0 ? (
             <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-6 text-center text-[12px] text-ink-muted">
               {tr("bg.emptyTasks")}
             </div>
@@ -274,9 +274,9 @@ export function WorkflowDrawer({
                       key={task.taskId}
                       task={task}
                       nowMs={nowMs}
-                      cancelling={cancellingTaskId === task.taskId}
+                      cancelling={cancellingBackgroundJobId === task.taskId}
                       onCancel={() => {
-                        void cancelTask(task.taskId);
+                        void cancelBackgroundJob(task.taskId);
                       }}
                       onOpenTrace={onOpenTrace}
                       onSelectConversation={onSelectConversation}
@@ -718,7 +718,7 @@ function BackgroundTaskCard({
 }) {
   const { t: tr } = useI18n();
   const Icon = TASK_KIND_ICON[task.kind] ?? Activity;
-  const active = isTaskActive(task.status);
+  const active = isBackgroundJobActive(task.status);
   const statusVariant =
     task.status === "completed"
       ? "emerald"
@@ -753,7 +753,7 @@ function BackgroundTaskCard({
                 </Badge>
               )}
               <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
-                {formatTaskDuration(
+                {formatBackgroundJobDuration(
                   task.startedAt,
                   task.updatedAt,
                   nowMs,

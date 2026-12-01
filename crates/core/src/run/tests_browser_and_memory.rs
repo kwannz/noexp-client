@@ -7,17 +7,17 @@ use tokio::net::TcpListener;
 
 use drivers::{MockBrowserDriver, MockSshExecutor};
 use kernel::{
-    AppError, AppResult, ApprovalDecision, BrowserAction, BrowserControlState, BrowserDriver,
+    AppError, AppResult, AskDecision, BrowserAction, BrowserControlState, BrowserDriver,
     BrowserExecResult, BrowserHandOffInfo, BrowserSpaceState, BrowserSpaceStatus, EventSink,
-    GlobalConfig, HarnessEvent, MemoryBackendKind, MemoryEntry, MemorySource, MemoryStore,
+    GlobalConfig, RunEvent, MemoryBackendKind, MemoryEntry, MemorySource, MemoryStore,
     PalaceConfig, SendMessageRequest,
 };
 use net::HttpModelClient;
 use store::{EmbeddedSqliteMemoryStore, SqliteStore};
 
-use crate::guard::ApprovalGate;
+use crate::guard::AskGate;
 use crate::prompt::enhance_prompt_via_gateway;
-use crate::run::HarnessRunner;
+use crate::run::RunEngine;
 use crate::tools::SshManager;
 
 async fn read_http_req(socket: &mut tokio::net::TcpStream) -> String {
@@ -135,13 +135,13 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
             ..Default::default()
         })
         .expect("cfg");
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
     let ssh = Arc::new(SshManager::new(
         store.clone(),
         Arc::new(MockSshExecutor::new()),
     ));
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         browser,
@@ -153,13 +153,13 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
         .expect("conv");
 
     let approvals_auto = approvals.clone();
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-        if let HarnessEvent::ApprovalRequired(req) = ev {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        if let RunEvent::AskRequired(req) = ev {
             let ap = approvals_auto.clone();
             let rid = req.request_id.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(10)).await;
-                let _res = ap.resolve_with_decision(&rid, ApprovalDecision::ApproveOnce);
+                let _res = ap.resolve_with_decision(&rid, AskDecision::ApproveOnce);
             });
         }
     });
@@ -170,7 +170,7 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
             parent_id: None,
             content: "Please check the latest docs".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
@@ -270,13 +270,13 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
         .set_conversation_palaces(&conv.id, &[palace.id.clone()])
         .expect("mount palace");
 
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
     let ssh = Arc::new(SshManager::new(
         store.clone(),
         Arc::new(MockSshExecutor::new()),
     ));
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         browser,
@@ -285,14 +285,14 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
     )
     .with_memory_store(mem_store.clone());
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_, prepared) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv.id.clone(),
             parent_id: None,
             content: "Which PostgreSQL production database engine are we using?".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
@@ -453,12 +453,12 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
         })
         .expect("cfg");
     let browser = Arc::new(HandOffTrackingBrowser::new());
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let ssh = Arc::new(SshManager::new(
         store.clone(),
         Arc::new(MockSshExecutor::new()),
     ));
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         browser.clone(),
@@ -472,14 +472,14 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
         .grant_site_permission(&conv.id, "https://portal.example.com")
         .expect("grant site");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let (_, prep1) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv.id.clone(),
             parent_id: None,
             content: "Open portal".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: true,
@@ -506,7 +506,7 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
             parent_id: None,
             content: "I completed the captcha".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: true,

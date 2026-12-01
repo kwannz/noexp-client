@@ -583,7 +583,7 @@ mod tests {
                     exit_code: 0,
                     stdout: "ok".to_string(),
                     stderr: String::new(),
-                    offloaded_ref_id: None,
+                    stored_output_id: None,
                     duration_ms: 145,
                 },
             )

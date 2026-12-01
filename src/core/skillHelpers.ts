@@ -1,4 +1,4 @@
-import type { ScenarioPreset } from "@/core/bindings";
+import type { Skill } from "@/core/bindings";
 
 export function normalizeEntityTag(raw: string): string | null {
   const cleaned = raw
@@ -15,7 +15,7 @@ export function normalizeEntityTag(raw: string): string | null {
  */
 export function mergeSkillIntoDraft(
   currentDraft: string,
-  skill: Pick<ScenarioPreset, "title" | "subtitle" | "checklist">,
+  skill: Pick<Skill, "title" | "subtitle" | "checklist">,
 ): { nextDraft: string; mode: "populated" | "appended" } {
   const lines: string[] = [`[${skill.title}]`];
   if (skill.checklist.length > 0) {

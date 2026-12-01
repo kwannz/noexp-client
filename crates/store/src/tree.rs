@@ -135,7 +135,7 @@ impl TreeEngine {
         let forked = self.store.create_conversation(
             Some(fork_title),
             Some(source.active_model.clone()),
-            source.preset_id.clone(),
+            source.skill_id.clone(),
         )?;
 
         if source.rolling_summary.is_some() {
@@ -197,13 +197,13 @@ impl TreeEngine {
         active_path: &[MessageNode],
     ) -> AppResult<TokenBudget> {
         let config = self.store.get_config()?;
-        let preset_prompt = match conversation.preset_id.as_deref() {
-            Some(pid) => self.store.get_preset(pid)?.map(|p| p.system_prompt),
+        let preset_prompt = match conversation.skill_id.as_deref() {
+            Some(pid) => self.store.get_skill(pid)?.map(|p| p.system_prompt),
             None => None,
         };
         let context_window = known_model_context_window(&conversation.active_model);
         let window_is_estimated = !is_known_curated_model(&conversation.active_model);
-        let offloaded_refs_count = self.store.count_offloaded_refs()?;
+        let stored_outputs_count = self.store.count_stored_outputs()?;
         let segments = self.store.list_compaction_segments(&conversation.id)?;
         let active_segments: Vec<CompactionSegment> =
             segments.into_iter().filter(|s| !s.restored).collect();
@@ -222,7 +222,7 @@ impl TreeEngine {
 
         let system_protocol_tokens = estimate_tokens(DEFAULT_SYSTEM_PROTOCOL);
         let global_rules_tokens = estimate_tokens(&config.global_user_rules);
-        let preset_tokens = preset_prompt.as_deref().map(estimate_tokens).unwrap_or(0);
+        let skill_tokens = preset_prompt.as_deref().map_or(0, estimate_tokens);
         let mut summary_tokens = conversation
             .rolling_summary
             .as_deref()
@@ -264,7 +264,7 @@ impl TreeEngine {
 
         let raw_total = system_protocol_tokens
             .saturating_add(global_rules_tokens)
-            .saturating_add(preset_tokens)
+            .saturating_add(skill_tokens)
             .saturating_add(summary_tokens)
             .saturating_add(history_tokens);
         let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
@@ -281,14 +281,14 @@ impl TreeEngine {
         Ok(TokenBudget {
             system_protocol_tokens,
             global_rules_tokens,
-            preset_tokens,
+            skill_tokens,
             history_tokens,
             muted_saved_tokens,
             compacted_saved_tokens,
             active_compactions_count: active_segments.len() as u32,
             summary_tokens,
             rag_tokens: 0,
-            offloaded_refs_count,
+            stored_outputs_count,
             total_context_tokens: calibrated_total,
             context_window,
             utilization_pct,

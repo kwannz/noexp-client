@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    Command, HarnessEvent, TodoItem, TodoPriority, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    Command, RunEvent, TodoItem, TodoPriority, VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 
 fn blank_task(title: &str) -> WorkTaskItem {
@@ -39,7 +39,7 @@ fn phase3a_todolist_crud_validation_filtering_and_toggle() {
 
     rt.block_on(async {
         let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // Empty title rejected with explicit InvalidInput error
         let empty_err = ctx

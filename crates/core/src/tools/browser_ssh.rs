@@ -9,15 +9,15 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::context::offload_large_output;
+use crate::context::store_large_output;
 use crate::context::recall::DEFAULT_RECALL_BUDGET_TOKENS;
 use kernel::{
     AppError, AppResult, BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind,
-    Embedder, EventSink, HarnessEvent, HarnessPhase, HarnessPhasePayload, MemoryStore,
-    OffloadedRef, PluginHost, Store, ToolCallRequest, DEFAULT_OFFLOAD_INLINE_CHARS,
+    Embedder, EventSink, RunEvent, RunPhase, RunPhasePayload, MemoryStore,
+    StoredOutput, PluginHost, Store, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
-use crate::guard::guardrails::{assess_ssh_command_with_policy, ApprovalGate, AskOutcome};
+use crate::guard::guardrails::{assess_ssh_command_with_policy, AskGate, AskOutcome};
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::plugin_tool::{
     execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
@@ -32,7 +32,7 @@ use crate::tools::SshManager;
 pub(crate) struct ToolExecContext<'a> {
     pub store: &'a dyn Store,
     pub browser: &'a dyn BrowserDriver,
-    pub approvals: &'a ApprovalGate,
+    pub approvals: &'a AskGate,
     pub ssh: &'a SshManager,
     pub memory_store: Option<&'a dyn MemoryStore>,
     pub embedder: Option<&'a dyn Embedder>,
@@ -48,8 +48,8 @@ pub(crate) struct ToolExecContext<'a> {
 }
 
 impl<'a> ToolExecContext<'a> {
-    fn emit_phase(&self, sink: &dyn EventSink, phase: HarnessPhase, detail: Option<String>) {
-        sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+    fn emit_phase(&self, sink: &dyn EventSink, phase: RunPhase, detail: Option<String>) {
+        sink.emit(RunEvent::Phase(RunPhasePayload {
             run_id: self.run_id.to_string(),
             conversation_id: self.conversation_id.to_string(),
             message_id: self.message_id.to_string(),
@@ -167,7 +167,7 @@ impl<'a> ToolExecContext<'a> {
                                 preferred_profile,
                             )
                             .await?;
-                        sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
+                        sink.emit(RunEvent::BrowserSpaceUpdated(allocated.clone()));
                         (
                             allocated.space_id,
                             Some(allocated.url),
@@ -193,7 +193,7 @@ impl<'a> ToolExecContext<'a> {
                                 preferred_profile,
                             )
                             .await?;
-                        sink.emit(HarnessEvent::BrowserSpaceUpdated(allocated.clone()));
+                        sink.emit(RunEvent::BrowserSpaceUpdated(allocated.clone()));
                         (
                             allocated.space_id,
                             Some(allocated.url),
@@ -267,7 +267,7 @@ impl<'a> ToolExecContext<'a> {
             }
             self.emit_phase(
                 sink,
-                HarnessPhase::AwaitingApproval,
+                RunPhase::AwaitingApproval,
                 Some(finding.summary.clone()),
             );
 
@@ -290,7 +290,7 @@ impl<'a> ToolExecContext<'a> {
 
             self.emit_phase(
                 sink,
-                HarnessPhase::ExecutingTool,
+                RunPhase::ExecutingTool,
                 Some(format!("Approval granted; executing ssh_exec on {}", profile.alias)),
             );
         }
@@ -301,7 +301,7 @@ impl<'a> ToolExecContext<'a> {
                 Some(self.conversation_id),
                 &profile.id,
                 &args.command,
-                DEFAULT_OFFLOAD_INLINE_CHARS,
+                DEFAULT_STORED_OUTPUT_INLINE_CHARS,
                 Some(self.cancel_rx.clone()),
             )
             .await
@@ -320,7 +320,7 @@ impl<'a> ToolExecContext<'a> {
             "exitCode": exec_res.exit_code,
             "stdout": exec_res.stdout,
             "stderr": exec_res.stderr,
-            "offloadedRefId": exec_res.offloaded_ref_id,
+            "storedOutputId": exec_res.stored_output_id,
             "durationMs": exec_res.duration_ms,
         });
         Ok(ToolExecOutcome::Output(serde_json::to_string(&payload)?))
@@ -336,7 +336,7 @@ impl<'a> ToolExecContext<'a> {
         let args: FetchRefArgs = serde_json::from_str(&tc.arguments)
             .map_err(|e| AppError::InvalidInput(format!("Invalid fetch_ref arguments: {e}")))?;
 
-        let entry = self.store.get_offloaded_ref(args.ref_id.trim())?;
+        let entry = self.store.get_stored_output(args.ref_id.trim())?;
         let payload = json!({
             "refId": entry.ref_id,
             "source": entry.source,
@@ -356,7 +356,7 @@ impl<'a> ToolExecContext<'a> {
         })?;
         self.emit_phase(
             sink,
-            HarnessPhase::AwaitingApproval,
+            RunPhase::AwaitingApproval,
             Some("Waiting for user confirmation to enable capability".to_string()),
         );
         match execute_request_capability_json(
@@ -418,7 +418,7 @@ impl<'a> ToolExecContext<'a> {
         if self.tainted_by_untrusted {
             self.emit_phase(
                 sink,
-                HarnessPhase::AwaitingApproval,
+                RunPhase::AwaitingApproval,
                 Some("Confirm saving memory from a turn with external tool output".to_string()),
             );
         }
@@ -458,13 +458,13 @@ impl<'a> ToolExecContext<'a> {
         let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
         let ref_id = format!("ref_tool_{short_id}");
         let (inline_text, was_offloaded) =
-            offload_large_output(&ref_id, &raw, DEFAULT_OFFLOAD_INLINE_CHARS);
+            store_large_output(&ref_id, &raw, DEFAULT_STORED_OUTPUT_INLINE_CHARS);
         if !was_offloaded {
             return Ok(raw);
         }
 
         let preview: String = inline_text.chars().take(240).collect();
-        let entry = OffloadedRef {
+        let entry = StoredOutput {
             ref_id,
             source: format!("tool:{tool_name}"),
             preview,
@@ -473,7 +473,7 @@ impl<'a> ToolExecContext<'a> {
             created_at: Utc::now().to_rfc3339(),
         };
         self.store
-            .save_offloaded_ref_for_conversation(Some(self.conversation_id), &entry)?;
+            .save_stored_output_for_conversation(Some(self.conversation_id), &entry)?;
         Ok(inline_text)
     }
 }
@@ -497,13 +497,13 @@ mod tests {
     use async_trait::async_trait;
     use kernel::{
         AppError, BrowserAction, BrowserDriver, BrowserExecResult, BrowserSpaceState,
-        BrowserSpaceStatus, EventSink, HarnessEvent, SshDriver, SshHostConfig, SshHostState,
+        BrowserSpaceStatus, EventSink, RunEvent, SshDriver, SshHostConfig, SshHostState,
         SshRawOutput, ToolCallRequest,
     };
     use store::SqliteStore;
     use tokio::sync::watch;
 
-    use crate::guard::ApprovalGate;
+    use crate::guard::AskGate;
     use crate::tools::SshManager;
 
     use super::*;
@@ -589,10 +589,10 @@ mod tests {
             .grant_site_permission(&conv.id, "https://example.com")
             .expect("grant site perm");
         let browser = SlowBrowserDriver;
-        let approvals = ApprovalGate::new();
+        let approvals = AskGate::new();
         let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
         let (cancel_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(40)).await;
@@ -643,10 +643,10 @@ mod tests {
     async fn s06_ssh_tool_rejects_model_supplied_alias_or_extra_ssh_options() {
         let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
         let browser = SlowBrowserDriver;
-        let approvals = ApprovalGate::new();
+        let approvals = AskGate::new();
         let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
         let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let empty_palaces: Vec<String> = Vec::new();
         let empty_kw: HashSet<String> = HashSet::new();

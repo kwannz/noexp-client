@@ -698,7 +698,7 @@ test("[6.3] 5 built-in roles, merged trilingual i18n parity, Rule 4 isolation, a
   assert.doesNotMatch(chatStreamSrc, /@\/features\/diagnostics/);
   assert.doesNotMatch(msgItemSrc, /@\/features\/diagnostics/);
   assert.doesNotMatch(cardSrc, /@\/features\/diagnostics/);
-  assert.match(cardSrc, /ipc\.fetchOffloadedRef\(/);
+  assert.match(cardSrc, /ipc\.fetchStoredOutput\(/);
   assert.match(cardSrc, /extractPreviewableArtifacts\(/);
   assert.match(cardSrc, /onPreviewArtifact/);
 

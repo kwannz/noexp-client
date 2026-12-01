@@ -8,14 +8,13 @@ pub mod types;
 
 pub use error::{normalize_source_file, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
-    Command, EventSink, GatewayReportedUsage, HarnessAttemptResetPayload, HarnessDeltaPayload,
-    HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhasePayload,
-    HitlApprovalResolvedPayload, MemoryRememberedPayload, ModelStreamRequest, SshRawOutput,
-    StreamAttemptError, StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest,
-    EVENT_BACKGROUND_TASK_UPDATED, EVENT_BROWSER_SPACE_UPDATED, EVENT_HARNESS_ATTEMPT_RESET,
-    EVENT_HARNESS_DELTA, EVENT_HARNESS_DONE, EVENT_HARNESS_ERROR, EVENT_HARNESS_PHASE,
-    EVENT_HARNESS_REASONING, EVENT_HITL_APPROVAL_REQUIRED, EVENT_HITL_APPROVAL_RESOLVED,
-    EVENT_MEMORY_REMEMBERED, EVENT_SSH_STATUS_UPDATED, EVENT_TERMINAL_STREAM_CHUNK,
+    AskResolvedPayload, Command, EventSink, GatewayReportedUsage, MemoryRememberedPayload,
+    ModelStreamRequest, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload,
+    RunEvent, RunPhasePayload, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
+    TerminalStreamChunkPayload, ToolCallRequest, EVENT_ASK_REQUIRED, EVENT_ASK_RESOLVED,
+    EVENT_BACKGROUND_TASK_UPDATED, EVENT_BROWSER_SPACE_UPDATED, EVENT_MEMORY_REMEMBERED,
+    EVENT_RUN_ATTEMPT_RESET, EVENT_RUN_DELTA, EVENT_RUN_DONE, EVENT_RUN_ERROR, EVENT_RUN_PHASE,
+    EVENT_RUN_REASONING, EVENT_SSH_STATUS_UPDATED, EVENT_TERMINAL_STREAM_CHUNK,
 };
 pub use ports::{
     BrowserDriver, Embedder, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost,
@@ -24,7 +23,7 @@ pub use ports::{
 pub use secret::Secret;
 pub use text::{
     estimate_message_tokens, estimate_tokens, is_claude_provider, known_model_context_window,
-    should_use_native_claude_api, DEFAULT_OFFLOAD_INLINE_CHARS,
+    should_use_native_claude_api, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;

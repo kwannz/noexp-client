@@ -5,23 +5,23 @@ use rusqlite::{params, OptionalExtension, Row};
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppResult, HarnessPhase, InterruptedRunInfo, RunTraceEvent};
+use kernel::{AppResult, RunPhase, InterruptedRunInfo, RunTraceEvent};
 
 /// Section 7.2 / 7.4: Run trace records are retained for 30 days.
 pub const RUN_TRACE_RETENTION_DAYS: i64 = 30;
 
-fn phase_to_db(phase: HarnessPhase) -> &'static str {
+fn phase_to_db(phase: RunPhase) -> &'static str {
     match phase {
-        HarnessPhase::Idle => "idle",
-        HarnessPhase::CompilingPrompt => "compiling_prompt",
-        HarnessPhase::Streaming => "streaming",
-        HarnessPhase::ExecutingTool => "executing_tool",
-        HarnessPhase::AwaitingApproval => "awaiting_approval",
-        HarnessPhase::SelfHealing => "self_healing",
-        HarnessPhase::Completed => "completed",
-        HarnessPhase::Cancelled => "cancelled",
-        HarnessPhase::Failed => "failed",
-        HarnessPhase::Interrupted => "interrupted",
+        RunPhase::Idle => "idle",
+        RunPhase::CompilingPrompt => "compiling_prompt",
+        RunPhase::Streaming => "streaming",
+        RunPhase::ExecutingTool => "executing_tool",
+        RunPhase::AwaitingApproval => "awaiting_approval",
+        RunPhase::SelfHealing => "self_healing",
+        RunPhase::Completed => "completed",
+        RunPhase::Cancelled => "cancelled",
+        RunPhase::Failed => "failed",
+        RunPhase::Interrupted => "interrupted",
     }
 }
 
@@ -157,7 +157,7 @@ impl SqliteStore {
         conversation_id: &str,
         assistant_message_id: &str,
         model_id: &str,
-        phase: HarnessPhase,
+        phase: RunPhase,
     ) -> AppResult<()> {
         let conn = self.lock_conn()?;
         let now = Utc::now().to_rfc3339();

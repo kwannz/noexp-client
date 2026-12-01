@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use kernel::{
     estimate_tokens, AppError, AppResult, Attachment, CompactionLevel, CompactionSegment,
     ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, ModelClient, PromptEnhanceResult,
-    ScenarioPreset, TokenBudget,
+    Skill, TokenBudget,
 };
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::templates::{render_layer1_protocol, wrap_untrusted_block};
@@ -53,7 +53,7 @@ Apply these cross-session preferences unless they conflict with Layer 1:\n\
 /// Builds Layer 3 (Scenario Preset & On-Demand Tool Disclosure).
 /// Only discloses tool specs that are actively enabled to keep context lean.
 fn build_layer3_preset_and_tools(
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
     enable_browser: bool,
 ) -> Option<String> {
     let mut sections: Vec<String> = Vec::new();
@@ -171,7 +171,7 @@ fn format_rag_section(selected: &[MemorySearchHit]) -> String {
 /// without additional RAG candidates (compatibility wrapper around `compile_prompt_with_rag`).
 pub fn compile_prompt(
     config: &GlobalConfig,
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
     rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     context_window: u32,
@@ -200,11 +200,11 @@ pub fn compile_prompt(
 #[allow(clippy::too_many_arguments)]
 pub fn compile_prompt_with_rag(
     config: &GlobalConfig,
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
     rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     rag_docs: &[MemorySearchHit],
-    offloaded_refs_count: usize,
+    stored_outputs_count: usize,
     context_window: u32,
     enable_thinking: bool,
     enable_browser: bool,
@@ -216,7 +216,7 @@ pub fn compile_prompt_with_rag(
         active_path,
         &[],
         rag_docs,
-        offloaded_refs_count,
+        stored_outputs_count,
         context_window,
         1.0,
         false,
@@ -231,12 +231,12 @@ pub fn compile_prompt_with_rag(
 #[allow(clippy::too_many_arguments)]
 pub fn compile_prompt_with_segments(
     config: &GlobalConfig,
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
     rolling_summary: Option<&str>,
     active_path: &[MessageNode],
     segments: &[CompactionSegment],
     rag_docs: &[MemorySearchHit],
-    offloaded_refs_count: usize,
+    stored_outputs_count: usize,
     context_window: u32,
     calibration_factor: f64,
     window_is_estimated: bool,
@@ -318,7 +318,7 @@ pub fn compile_prompt_with_segments(
         &effective_nodes,
         context_window,
         0,
-        offloaded_refs_count,
+        stored_outputs_count,
     );
     let base_total_with_segments = base_budget
         .total_context_tokens
@@ -422,7 +422,7 @@ pub fn compile_prompt_with_segments(
         &effective_nodes,
         context_window,
         rag_tokens,
-        offloaded_refs_count,
+        stored_outputs_count,
     );
     budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
     budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
@@ -434,7 +434,7 @@ pub fn compile_prompt_with_segments(
     let raw_total = budget
         .system_protocol_tokens
         .saturating_add(budget.global_rules_tokens)
-        .saturating_add(budget.preset_tokens)
+        .saturating_add(budget.skill_tokens)
         .saturating_add(budget.summary_tokens)
         .saturating_add(budget.history_tokens)
         .saturating_add(u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX));
@@ -487,7 +487,7 @@ pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
     raw_prompt: &str,
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
 ) -> AppResult<PromptEnhanceResult> {
     let trimmed = raw_prompt.trim();
     if trimmed.is_empty() {
@@ -533,7 +533,7 @@ mod tests {
 
     use super::*;
     use kernel::MessageRole;
-    use store::default_presets;
+    use store::default_skills;
 
     fn make_node(
         id: &str,
@@ -568,7 +568,7 @@ mod tests {
             ..Default::default()
         };
 
-        let presets = default_presets();
+        let presets = default_skills();
         let code_review = presets
             .iter()
             .find(|p| p.id == "code-review")
@@ -687,7 +687,7 @@ mod tests {
         // Token budget accounts for all layers and muted savings
         assert!(compiled.budget.system_protocol_tokens > 0);
         assert!(compiled.budget.global_rules_tokens > 0);
-        assert!(compiled.budget.preset_tokens > 0);
+        assert!(compiled.budget.skill_tokens > 0);
         assert!(compiled.budget.summary_tokens > 0);
         assert!(compiled.budget.history_tokens > 0);
         assert!(compiled.budget.muted_saved_tokens > 0);
@@ -781,7 +781,7 @@ mod tests {
         assert!(compiled.messages[1].content.contains("doc-wal"));
         assert!(compiled.messages[1].content.contains("doc-fk"));
         assert!(compiled.budget.rag_tokens > 0);
-        assert_eq!(compiled.budget.offloaded_refs_count, 3);
+        assert_eq!(compiled.budget.stored_outputs_count, 3);
     }
 
     #[test]

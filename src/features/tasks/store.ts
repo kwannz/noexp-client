@@ -1,11 +1,11 @@
 /**
  * Single Source of Truth (M12 #6):
- * Sole owner of personal todos (`todos`), hierarchical work tasks (`tasks`),
+ * Sole owner of personal todos (`todos`) and hierarchical work tasks (`workTasks`),
  * and their filter/tab state. Drawer visibility is owned by `useLayoutStore`.
  */
 import { create } from "zustand";
 import type {
-  ScenarioPreset,
+  Skill,
   TodoItem,
   TodoPriority,
   WorkTaskItem,
@@ -19,27 +19,27 @@ import {
 } from "@/features/tasks/taskLogic";
 
 interface TasksStoreState {
-  activeTab: "todos" | "tasks";
+  activeTab: "todos" | "work_tasks";
   todos: TodoItem[];
-  tasks: WorkTaskItem[];
-  skills: ScenarioPreset[];
+  workTasks: WorkTaskItem[];
+  skills: Skill[];
   loading: boolean;
   saving: boolean;
   error: string | null;
   notice: string | null;
   includeDone: boolean;
   todoTagFilter: string | null;
-  taskStatusFilter: "all" | WorkTaskStatus;
-  taskRoleFilter: string;
-  taskTagFilter: string | null;
+  workTaskStatusFilter: "all" | WorkTaskStatus;
+  workTaskRoleFilter: string;
+  workTaskTagFilter: string | null;
 
   clearFeedback: () => void;
-  setActiveTab: (tab: "todos" | "tasks") => void;
+  setActiveTab: (tab: "todos" | "work_tasks") => void;
   setIncludeDone: (include: boolean) => void;
   setTodoTagFilter: (tag: string | null) => void;
-  setTaskStatusFilter: (status: "all" | WorkTaskStatus) => void;
-  setTaskRoleFilter: (role: string) => void;
-  setTaskTagFilter: (tag: string | null) => void;
+  setWorkTaskStatusFilter: (status: "all" | WorkTaskStatus) => void;
+  setWorkTaskRoleFilter: (role: string) => void;
+  setWorkTaskTagFilter: (tag: string | null) => void;
   refresh: () => Promise<void>;
   addTodo: (
     title: string,
@@ -48,22 +48,22 @@ interface TasksStoreState {
   ) => Promise<TodoItem | null>;
   toggleTodoDone: (todo: TodoItem) => Promise<void>;
   deleteTodo: (todoId: string) => Promise<void>;
-  saveTask: (task: WorkTaskItem) => Promise<WorkTaskItem | null>;
-  updateTaskStatus: (
-    task: WorkTaskItem,
+  saveWorkTask: (workTask: WorkTaskItem) => Promise<WorkTaskItem | null>;
+  updateWorkTaskStatus: (
+    workTask: WorkTaskItem,
     status: WorkTaskStatus,
   ) => Promise<void>;
-  deleteTask: (taskId: string) => Promise<void>;
+  deleteWorkTask: (workTaskId: string) => Promise<void>;
   createSubtasksFromSkill: (
-    parentTask: WorkTaskItem,
-    skill: ScenarioPreset,
+    parentWorkTask: WorkTaskItem,
+    skill: Skill,
   ) => Promise<number>;
 }
 
 export const useTasksStore = create<TasksStoreState>((set, get) => ({
   activeTab: "todos",
   todos: [],
-  tasks: [],
+  workTasks: [],
   skills: [],
   loading: false,
   saving: false,
@@ -71,28 +71,29 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
   notice: null,
   includeDone: true,
   todoTagFilter: null,
-  taskStatusFilter: "all",
-  taskRoleFilter: "all",
-  taskTagFilter: null,
+  workTaskStatusFilter: "all",
+  workTaskRoleFilter: "all",
+  workTaskTagFilter: null,
 
   clearFeedback: () => set({ error: null, notice: null }),
 
   setActiveTab: (activeTab) => set({ activeTab, notice: null }),
   setIncludeDone: (includeDone) => set({ includeDone }),
   setTodoTagFilter: (todoTagFilter) => set({ todoTagFilter }),
-  setTaskStatusFilter: (taskStatusFilter) => set({ taskStatusFilter }),
-  setTaskRoleFilter: (taskRoleFilter) => set({ taskRoleFilter }),
-  setTaskTagFilter: (taskTagFilter) => set({ taskTagFilter }),
+  setWorkTaskStatusFilter: (workTaskStatusFilter) =>
+    set({ workTaskStatusFilter }),
+  setWorkTaskRoleFilter: (workTaskRoleFilter) => set({ workTaskRoleFilter }),
+  setWorkTaskTagFilter: (workTaskTagFilter) => set({ workTaskTagFilter }),
 
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const [todos, tasks, skills] = await Promise.all([
+      const [todos, workTasks, skills] = await Promise.all([
         ipc.listTodos({ includeDone: true }),
         ipc.listWorkTasks(),
-        ipc.listPresets(),
+        ipc.listSkills(),
       ]);
-      set({ todos, tasks, skills, loading: false });
+      set({ todos, workTasks, skills, loading: false });
     } catch (err) {
       set({ error: extractErrorMessage(err), loading: false });
     }
@@ -144,16 +145,16 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
     }
   },
 
-  saveTask: async (task) => {
+  saveWorkTask: async (workTask) => {
     set({ saving: true, error: null, notice: null });
     try {
       const saved = await ipc.saveWorkTask({
-        ...task,
+        ...workTask,
         updatedAt: new Date().toISOString(),
       });
-      // Re-fetch tasks so backend-computed ancestor progressPct stays authoritative
-      const allTasks = await ipc.listWorkTasks();
-      set({ saving: false, tasks: allTasks, notice: "saved" });
+      // Re-fetch work tasks so backend-computed ancestor progressPct stays authoritative
+      const allWorkTasks = await ipc.listWorkTasks();
+      set({ saving: false, workTasks: allWorkTasks, notice: "saved" });
       return saved;
     } catch (err) {
       set({ saving: false, error: extractErrorMessage(err) });
@@ -161,43 +162,43 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
     }
   },
 
-  updateTaskStatus: async (task, status) => {
+  updateWorkTaskStatus: async (workTask, status) => {
     const progressPct =
       status === "done"
         ? 100
         : status === "review"
           ? 75
           : status === "in_progress"
-            ? Math.max(25, task.progressPct)
+            ? Math.max(25, workTask.progressPct)
             : status === "todo"
               ? 0
-              : task.progressPct;
-    await get().saveTask({ ...task, status, progressPct });
+              : workTask.progressPct;
+    await get().saveWorkTask({ ...workTask, status, progressPct });
   },
 
-  deleteTask: async (taskId) => {
+  deleteWorkTask: async (workTaskId) => {
     set({ saving: true, error: null });
     try {
-      await ipc.deleteWorkTask(taskId);
-      const allTasks = await ipc.listWorkTasks();
-      set({ saving: false, tasks: allTasks });
+      await ipc.deleteWorkTask(workTaskId);
+      const allWorkTasks = await ipc.listWorkTasks();
+      set({ saving: false, workTasks: allWorkTasks });
     } catch (err) {
       set({ saving: false, error: extractErrorMessage(err) });
     }
   },
 
-  createSubtasksFromSkill: async (parentTask, skill) => {
-    const subtasks = expandSkillChecklistToSubtasks(parentTask, skill);
+  createSubtasksFromSkill: async (parentWorkTask, skill) => {
+    const subtasks = expandSkillChecklistToSubtasks(parentWorkTask, skill);
     if (subtasks.length === 0) return 0;
     set({ saving: true, error: null, notice: null });
     try {
       for (const sub of subtasks) {
         await ipc.saveWorkTask(sub);
       }
-      const allTasks = await ipc.listWorkTasks();
+      const allWorkTasks = await ipc.listWorkTasks();
       set({
         saving: false,
-        tasks: allTasks,
+        workTasks: allWorkTasks,
         notice: `subtasks:${subtasks.length}`,
       });
       return subtasks.length;

@@ -174,7 +174,7 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
             id: "conv-1",
             title: cmd.args.title ?? "New Chat",
             activeModel: cmd.args.activeModel ?? "gpt-4.1",
-            presetId: cmd.args.presetId ?? null,
+            skillId: cmd.args.skillId ?? null,
             rootMessageId: null,
             rollingSummary: null,
             createdAt: "2026-01-01T00:00:00Z",
@@ -205,7 +205,7 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
       sseRes = res;
       // Split a UTF-8 SSE frame across two chunks to verify incremental decoding
       const frame = `data: ${JSON.stringify({
-        event: "harness:delta",
+        event: "run:delta",
         payload: {
           runId: "r1",
           conversationId: "conv-1",
@@ -255,7 +255,7 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
 
     const created = await client1.sendCommand({
       cmd: "create_conversation",
-      args: { title: "Hello", activeModel: "gpt-4.1", presetId: null },
+      args: { title: "Hello", activeModel: "gpt-4.1", skillId: null },
     });
     assert.equal(created.id, "conv-1");
     assert.equal(created.activeModel, "gpt-4.1");
@@ -263,9 +263,9 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
     assert.equal(replacedUrl, `${baseUrl}/`);
     assert.equal(receivedCommands[0].args.activeModel, "gpt-4.1");
 
-    // 2. Event stream receives split UTF-8 HarnessEvent and unwraps payload
+    // 2. Event stream receives split UTF-8 RunEvent and unwraps payload
     const receivedDeltas = [];
-    const unlisten = await client1.listen("harness:delta", (payload) => {
+    const unlisten = await client1.listen("run:delta", (payload) => {
       receivedDeltas.push(payload);
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -283,7 +283,7 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
     });
     const created2 = await client2.sendCommand({
       cmd: "create_conversation",
-      args: { title: "After Reload", activeModel: "claude-sonnet-4", presetId: null },
+      args: { title: "After Reload", activeModel: "claude-sonnet-4", skillId: null },
     });
     assert.equal(created2.title, "After Reload");
     assert.equal(sessionCount, 1);

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ScenarioPreset};
+use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, Skill};
 
 use crate::protocol::{
     resolve_claude_messages_url, resolve_openai_chat_url, should_use_native_claude_api,
@@ -29,7 +29,7 @@ pub async fn request_gateway_enhancement(
     client: &reqwest::Client,
     config: &GlobalConfig,
     raw_prompt: &str,
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
 ) -> AppResult<String> {
     if config.gateway_base_url.trim().is_empty()
         || (config.api_key.trim().is_empty() && !is_loopback_gateway_url(&config.gateway_base_url))

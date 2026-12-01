@@ -32,7 +32,7 @@ pub use limits::{
     DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES,
 };
 pub use loop_guard::LoopGuard;
-pub use runner::{HarnessRunner, PreparedRun, RunOutcome};
+pub use runner::{RunEngine, PreparedRun, RunOutcome};
 pub use sub_run::{SubRunOutcome, SubRunSpec};
 
 #[cfg(test)]

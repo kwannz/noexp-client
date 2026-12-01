@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::presets::{default_presets, BUILTIN_PRESETS_VERSION};
+use crate::builtin_skills::{default_skills, BUILTIN_SKILLS_VERSION};
 use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, GlobalConfig, ScenarioPreset};
+use kernel::{AppError, AppResult, GlobalConfig, Skill};
 
 #[derive(Clone)]
 pub struct SqliteStore {
@@ -129,7 +129,7 @@ impl SqliteStore {
             }
         }
 
-        for (idx, preset) in default_presets().iter().enumerate() {
+        for (idx, preset) in default_skills().iter().enumerate() {
             let tools_json = serde_json::to_string(&preset.enabled_tools)?;
             let tags_json = serde_json::to_string(&preset.tags)?;
             let allowed_json = serde_json::to_string(&preset.allowed_tools)?;
@@ -163,7 +163,7 @@ impl SqliteStore {
                             tools_json,
                             preset.default_model,
                             idx as i64,
-                            BUILTIN_PRESETS_VERSION,
+                            BUILTIN_SKILLS_VERSION,
                             cat_str,
                             tags_json,
                             preset.version,
@@ -174,7 +174,7 @@ impl SqliteStore {
                     )
                     .db()?;
                 }
-                Some((ver, is_custom)) if is_custom == 0 && ver < BUILTIN_PRESETS_VERSION => {
+                Some((ver, is_custom)) if is_custom == 0 && ver < BUILTIN_SKILLS_VERSION => {
                     conn.execute(
                         "UPDATE scenario_presets
                          SET title = ?2,
@@ -201,7 +201,7 @@ impl SqliteStore {
                             tools_json,
                             preset.default_model,
                             idx as i64,
-                            BUILTIN_PRESETS_VERSION,
+                            BUILTIN_SKILLS_VERSION,
                             cat_str,
                             tags_json,
                             preset.version,
@@ -384,7 +384,7 @@ impl SqliteStore {
         Ok(updated)
     }
 
-    pub fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
+    pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model,
@@ -401,7 +401,7 @@ impl SqliteStore {
         Ok(presets)
     }
 
-    pub fn get_preset(&self, preset_id: &str) -> AppResult<Option<ScenarioPreset>> {
+    pub fn get_skill(&self, preset_id: &str) -> AppResult<Option<Skill>> {
         let conn = self.lock_conn()?;
         let preset = conn
             .query_row(
@@ -444,14 +444,14 @@ fn parse_skill_category(raw: &str) -> kernel::SkillCategory {
     }
 }
 
-fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<ScenarioPreset> {
+fn row_to_preset(row: &Row<'_>) -> rusqlite::Result<Skill> {
     let tools_json: String = row.get(5)?;
     let cat_raw: String = row.get(7)?;
     let tags_json: String = row.get(8)?;
     let allowed_json: String = row.get(11)?;
     let checklist_json: String = row.get(12)?;
     let usage_i64: i64 = row.get(13)?;
-    Ok(ScenarioPreset {
+    Ok(Skill {
         id: row.get(0)?,
         title: row.get(1)?,
         subtitle: row.get(2)?,

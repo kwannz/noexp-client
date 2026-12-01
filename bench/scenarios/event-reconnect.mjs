@@ -52,10 +52,10 @@ export async function runEventReconnect(ctx) {
       },
     });
     for (const name of [
-      "harness:phase",
-      "harness:delta",
-      "harness:error",
-      "harness:done",
+      "run:phase",
+      "run:delta",
+      "run:error",
+      "run:done",
     ]) {
       unlisten.push(
         await client.listen(name, (payload) =>
@@ -74,12 +74,12 @@ export async function runEventReconnect(ctx) {
     const runId = sent.started.runId;
     const deadline = performance.now() + 5000;
     while (
-      events.filter((e) => e.event === "harness:delta").length < 2 &&
+      events.filter((e) => e.event === "run:delta").length < 2 &&
       performance.now() < deadline
     ) {
       await sleep(5);
     }
-    if (events.filter((e) => e.event === "harness:delta").length < 2) {
+    if (events.filter((e) => e.event === "run:delta").length < 2) {
       throw new Error("stream never delivered two deltas");
     }
     streamController.abort();
@@ -88,7 +88,7 @@ export async function runEventReconnect(ctx) {
     const reconnectDeadline = performance.now() + 5000;
     while (
       performance.now() < reconnectDeadline &&
-      !events.some((e) => e.event === "harness:done")
+      !events.some((e) => e.event === "run:done")
     ) {
       await sleep(10);
     }
@@ -102,11 +102,11 @@ export async function runEventReconnect(ctx) {
       );
     evidence.connections = connections;
     evidence.received = runEvents
-      .filter((e) => e.event === "harness:delta")
+      .filter((e) => e.event === "run:delta")
       .map((e) => e.payload.delta)
       .join("");
     evidence.expected = chunks.join("");
-    evidence.done = runEvents.filter((e) => e.event === "harness:done").length;
+    evidence.done = runEvents.filter((e) => e.event === "run:done").length;
     evidence.sequences = sequences;
     evidence.monotonicSeqs = monotonicSeqs;
     ctx.card.check(

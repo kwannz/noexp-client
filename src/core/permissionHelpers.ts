@@ -1,4 +1,4 @@
-import type { ApprovalRequest, PermissionMode } from "@/core/bindings";
+import type { AskRequest, PermissionMode } from "@/core/bindings";
 
 export const PERMISSION_MODE_ORDER: readonly PermissionMode[] = [
   "plan",
@@ -48,7 +48,7 @@ const BLOCKED_GIT_SUBCOMMANDS = new Set([
  */
 export function deriveCommandPrefixCandidate(
   request: Pick<
-    ApprovalRequest,
+    AskRequest,
     "ruleLayer" | "kind" | "category" | "actionsPreview" | "matchedSnippet" | "summary"
   >,
 ): string | null {

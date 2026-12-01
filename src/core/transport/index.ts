@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentRoleInfo,
-  ApprovalDecision,
-  ApprovalRequest,
+  AskDecision,
+  AskRequest,
   BrowserExecRequest,
   BrowserExecResult,
   BrowserProfileInfo,
@@ -24,7 +24,7 @@ import type {
   MemoryEntry,
   MemorySource,
   ModelSpec,
-  OffloadedRef,
+  StoredOutput,
   PalaceConfig,
   PluginManifest,
   PluginRecord,
@@ -32,7 +32,7 @@ import type {
   RetryMessageRequest,
   RunStartedResponse,
   RunTraceEvent,
-  ScenarioPreset,
+  Skill,
   SendMessageRequest,
   SitePermission,
   SshConfigAlias,
@@ -184,8 +184,8 @@ export const ipc = {
     }
   },
 
-  async listPresets(): Promise<ScenarioPreset[]> {
-    return callCommand<ScenarioPreset[]>({ cmd: "list_presets" });
+  async listSkills(): Promise<Skill[]> {
+    return callCommand<Skill[]>({ cmd: "list_skills" });
   },
 
   async listConversations(query: string | null = null): Promise<Conversation[]> {
@@ -198,18 +198,18 @@ export const ipc = {
   async createConversation(params: {
     title?: string | null;
     model?: string | null;
-    presetId?: string | null;
+    skillId?: string | null;
   }): Promise<Conversation> {
     const title = params.title ?? null;
     const model = params.model ?? null;
-    const presetId = params.presetId ?? null;
+    const skillId = params.skillId ?? null;
     // Desktop Tauri bridge takes `model`, while unified HTTP Command expects `activeModel`.
     return callCommand<Conversation>(
       {
         cmd: "create_conversation",
-        args: { title, activeModel: model, presetId },
+        args: { title, activeModel: model, skillId },
       },
-      { title, model, presetId },
+      { title, model, skillId },
     );
   },
 
@@ -232,12 +232,12 @@ export const ipc = {
     });
   },
 
-  async updateConversationPreset(params: {
+  async updateConversationSkill(params: {
     conversationId: string;
-    presetId: string | null;
+    skillId: string | null;
   }): Promise<Conversation> {
     return callCommand<Conversation>({
-      cmd: "update_conversation_preset",
+      cmd: "update_conversation_skill",
       args: params,
     });
   },
@@ -330,23 +330,23 @@ export const ipc = {
     });
   },
 
-  async fetchOffloadedRef(refId: string): Promise<OffloadedRef> {
-    return callCommand<OffloadedRef>({
-      cmd: "fetch_offloaded_ref",
+  async fetchStoredOutput(refId: string): Promise<StoredOutput> {
+    return callCommand<StoredOutput>({
+      cmd: "fetch_stored_output",
       args: { refId },
     });
   },
 
   async enhancePrompt(params: {
     rawPrompt: string;
-    presetId?: string | null;
+    skillId?: string | null;
     modelId?: string | null;
   }): Promise<PromptEnhanceResult> {
     return callCommand<PromptEnhanceResult>({
       cmd: "enhance_prompt",
       args: {
         rawPrompt: params.rawPrompt,
-        presetId: params.presetId ?? null,
+        skillId: params.skillId ?? null,
         modelId: params.modelId ?? null,
       },
     });
@@ -405,14 +405,14 @@ export const ipc = {
     });
   },
 
-  async resolveApproval(params: {
+  async resolveAsk(params: {
     requestId: string;
     approved: boolean;
     note?: string | null;
-    decision?: ApprovalDecision | null;
+    decision?: AskDecision | null;
   }): Promise<boolean> {
     return callCommand<boolean>({
-      cmd: "resolve_approval",
+      cmd: "resolve_ask",
       args: {
         requestId: params.requestId,
         approved: params.approved,
@@ -422,8 +422,8 @@ export const ipc = {
     });
   },
 
-  async listPendingApprovals(): Promise<ApprovalRequest[]> {
-    return callCommand<ApprovalRequest[]>({ cmd: "list_pending_approvals" });
+  async listPendingAsks(): Promise<AskRequest[]> {
+    return callCommand<AskRequest[]>({ cmd: "list_pending_asks" });
   },
 
   async listSshConfigAliases(): Promise<SshConfigAlias[]> {

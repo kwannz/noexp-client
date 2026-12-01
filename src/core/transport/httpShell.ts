@@ -2,12 +2,12 @@ import type {
   AppErrorPayload,
   Command,
   ErrorClass,
-  HarnessEvent,
+  RunEvent,
 } from "@/core/bindings";
 
-export type HarnessEventName = HarnessEvent["event"];
+export type HarnessEventName = RunEvent["event"];
 export type HarnessEventPayload<K extends HarnessEventName> = Extract<
-  HarnessEvent,
+  RunEvent,
   { event: K }
 >["payload"];
 

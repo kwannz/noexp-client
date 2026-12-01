@@ -37,8 +37,8 @@ pub fn run() {
             let ctx = AppContext::open_with_secret_mode(db_path, secret_mode)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
-                // Forward `BackgroundTaskUpdated` plus scheduler-emitted `ApprovalRequired`,
-                // `ApprovalResolved`, `Done`, and `Error` events into the Tauri webview.
+                // Forward `BackgroundTaskUpdated` plus scheduler-emitted `AskRequired`,
+                // `AskResolved`, `Done`, and `Error` events into the Tauri webview.
                 ctx.spawn_background_event_forwarder(bridge::make_tauri_event_sink(
                     app_handle.handle().clone(),
                 ));
@@ -55,12 +55,12 @@ pub fn run() {
             bridge::list_models,
             bridge::sync_gateway_models,
             bridge::test_gateway_connection,
-            bridge::list_presets,
+            bridge::list_skills,
             bridge::list_conversations,
             bridge::create_conversation,
             bridge::rename_conversation,
             bridge::update_conversation_model,
-            bridge::update_conversation_preset,
+            bridge::update_conversation_skill,
             bridge::compact_conversation,
             bridge::delete_conversation,
             bridge::get_conversation_tree,
@@ -70,7 +70,7 @@ pub fn run() {
             bridge::get_token_budget,
             bridge::list_compaction_segments,
             bridge::restore_compacted_segment,
-            bridge::fetch_offloaded_ref,
+            bridge::fetch_stored_output,
             bridge::enhance_prompt,
             bridge::send_message,
             bridge::retry_message_with_model,
@@ -79,8 +79,8 @@ pub fn run() {
             bridge::allocate_browser_space,
             bridge::release_browser_space,
             bridge::execute_browser_script,
-            bridge::resolve_approval,
-            bridge::list_pending_approvals,
+            bridge::resolve_ask,
+            bridge::list_pending_asks,
             bridge::list_ssh_config_aliases,
             bridge::list_ssh_profiles,
             bridge::save_ssh_profile,
@@ -130,10 +130,10 @@ pub fn run() {
             bridge_monitor::get_monitor_dashboard,
             bridge_monitor::get_code_metrics,
             bridge_monitor::list_version_milestones,
-            bridge_schedules::save_skill_preset,
-            bridge_schedules::delete_skill_preset,
-            bridge_schedules::export_skill_presets,
-            bridge_schedules::import_skill_presets,
+            bridge_schedules::save_skill,
+            bridge_schedules::delete_skill,
+            bridge_schedules::export_skills,
+            bridge_schedules::import_skills,
             bridge_schedules::update_conversation_tags,
             bridge_schedules::list_schedule_jobs,
             bridge_schedules::save_schedule_job,

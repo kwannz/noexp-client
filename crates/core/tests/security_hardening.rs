@@ -30,7 +30,7 @@ use core::tools::{
     WorkspaceTerminalArgs, WorkspaceToolContext,
 };
 use kernel::{
-    AppError, AppResult, EventSink, ExternalCliTool, GitCheckpoint, GlobalConfig, HarnessEvent,
+    AppError, AppResult, EventSink, ExternalCliTool, GitCheckpoint, GlobalConfig, RunEvent,
     PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
     TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
 };
@@ -346,7 +346,7 @@ impl WorkspaceHost for CancellableSlowHost {
                 exit_code: 0,
                 stdout: String::new(),
                 stderr: String::new(),
-                offloaded_ref_id: None,
+                stored_output_id: None,
                 duration_ms: 30_000,
             })
         })
@@ -393,7 +393,7 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
         let conv = store.create_conversation(None, None, None).expect("conv");
         let gate = AskGate::new();
         let cfg = GlobalConfig::default();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. File larger than MAX_WORKSPACE_READ_BYTES (5 MiB) is rejected via metadata before reading
         let huge_path = dir.path().join("huge.bin");

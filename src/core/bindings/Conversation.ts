@@ -2,4 +2,4 @@
 import type { BrowserControlState } from "./BrowserControlState";
 import type { PermissionMode } from "./PermissionMode";
 
-export type Conversation = { id: string, title: string, activeModel: string, presetId: string | null, rootMessageId: string | null, rollingSummary: string | null, browserProfileId?: string | null, browserControlState: BrowserControlState, tags: Array<string>, permissionMode: PermissionMode, workspaceRoot?: string | null, worktreePath?: string | null, worktreeBranch?: string | null, createdAt: string, updatedAt: string, };
+export type Conversation = { id: string, title: string, activeModel: string, skillId: string | null, rootMessageId: string | null, rollingSummary: string | null, browserProfileId?: string | null, browserControlState: BrowserControlState, tags: Array<string>, permissionMode: PermissionMode, workspaceRoot?: string | null, worktreePath?: string | null, worktreeBranch?: string | null, createdAt: string, updatedAt: string, };

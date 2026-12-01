@@ -97,7 +97,7 @@ test("[1.8a] centralized error resolution follows M4 priority (translation > bac
   assert.equal(toolUserFixableView.summary, "Workspace root is read-only");
   assert.notEqual(toolUserFixableView.summary, tEn("error.input.summary"));
 
-  // HarnessErrorPayload with unknown backend errorCode -> uses backend message, NOT UI-001
+  // RunErrorPayload with unknown backend errorCode -> uses backend message, NOT UI-001
   const harnessMemView = errorsMod.describeAppError(
     {
       runId: "run-mem-1",

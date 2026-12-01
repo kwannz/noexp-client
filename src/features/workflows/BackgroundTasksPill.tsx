@@ -4,7 +4,7 @@ import { useI18n } from "@/core/i18n";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
-  partitionBackgroundTasks,
+  partitionBackgroundJobs,
   useWorkflowStore,
 } from "@/features/workflows/store";
 
@@ -26,17 +26,19 @@ export function BackgroundTasksPill({
   className,
 }: BackgroundTasksPillProps) {
   const { t } = useI18n();
-  const tasks = useWorkflowStore((s) => s.tasks);
-  const refreshTasks = useWorkflowStore((s) => s.refreshTasks);
-  const subscribeBackgroundTasks = useWorkflowStore(
-    (s) => s.subscribeBackgroundTasks,
+  const backgroundJobs = useWorkflowStore((s) => s.backgroundJobs);
+  const refreshBackgroundJobs = useWorkflowStore(
+    (s) => s.refreshBackgroundJobs,
+  );
+  const subscribeBackgroundJobs = useWorkflowStore(
+    (s) => s.subscribeBackgroundJobs,
   );
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    void refreshTasks();
-    void subscribeBackgroundTasks().then((fn) => {
+    void refreshBackgroundJobs();
+    void subscribeBackgroundJobs().then((fn) => {
       if (disposed) {
         fn();
       } else {
@@ -47,10 +49,11 @@ export function BackgroundTasksPill({
       disposed = true;
       unlisten?.();
     };
-  }, [refreshTasks, subscribeBackgroundTasks]);
+  }, [refreshBackgroundJobs, subscribeBackgroundJobs]);
 
-  const { active: activeTasks } = partitionBackgroundTasks(tasks);
-  const count = activeTasks.length;
+  const { active: activeBackgroundJobs } =
+    partitionBackgroundJobs(backgroundJobs);
+  const count = activeBackgroundJobs.length;
 
   return (
     <Tooltip

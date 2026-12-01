@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use app::AppContext;
 use kernel::{
     BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command, Conversation,
-    GlobalConfig, HarnessEvent, PermissionMode, TerminalExecRequest, WorkflowPlanStep,
+    GlobalConfig, RunEvent, PermissionMode, TerminalExecRequest, WorkflowPlanStep,
     WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use tempfile::tempdir;
@@ -62,7 +62,7 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
                 Command::CreateConversation {
                     title: Some("BG Tasks".to_string()),
                     active_model: None,
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -285,7 +285,7 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
         // Verify real-time BackgroundTaskUpdated events were broadcast
         let mut bg_events = 0usize;
         while let Ok(ev) = rx.try_recv() {
-            if matches!(ev.event, HarnessEvent::BackgroundTaskUpdated(_)) {
+            if matches!(ev.event, RunEvent::BackgroundTaskUpdated(_)) {
                 bg_events += 1;
             }
         }
@@ -326,7 +326,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 Command::CreateConversation {
                     title: Some("Plan-First Feature".to_string()),
                     active_model: None,
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -516,7 +516,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 Command::CreateConversation {
                     title: Some("Cancel Workflow".to_string()),
                     active_model: None,
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )

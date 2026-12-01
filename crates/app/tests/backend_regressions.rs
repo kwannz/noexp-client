@@ -5,7 +5,7 @@
 //!    `delete_conversation` clears session prefixes.
 //! 3. `scheduler::execute_schedule_job_with_timeout` cancels orphan runs on timeout.
 //! 4. `spawn_background_event_forwarder` forwards `BackgroundTaskUpdated`,
-//!    `ApprovalRequired`, `ApprovalResolved`, `Done`, and `Error` (and NOT `Delta`).
+//!    `AskRequired`, `AskResolved`, `Done`, and `Error` (and NOT `Delta`).
 //! 5. `concurrency.rs` FIFO same-turn `[workspace_read_file, workspace_write_file]`,
 //!    `runner.rs` `request_capability` refresh retains `workspace_*`,
 //!    `strict_grounding` audits full `total_content` + emits `AttemptReset`,
@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 use app::scheduler::execute_schedule_job_with_timeout;
 use app::AppContext;
 use kernel::{
-    ApprovalDecision, ApprovalRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    EventSink, GlobalConfig, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
-    HarnessEvent, HitlApprovalResolvedPayload, PermissionMode, RiskCategory, ScheduleJob,
+    AskDecision, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
+    EventSink, GlobalConfig, RunDeltaPayload, RunDonePayload, RunErrorPayload,
+    RunEvent, AskResolvedPayload, PermissionMode, RiskCategory, ScheduleJob,
     ScheduleTrigger, SendMessageRequest, TerminalExecRequest, TokenBudget, TokenUsage,
     WorkflowPlanStep, WorkflowStage, WorkflowState,
 };
@@ -139,7 +139,7 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
-        let noop_sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let noop_sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // Start conversation in Auto mode
         let conv = ctx
@@ -189,19 +189,19 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
         let ask_count = Arc::new(AtomicUsize::new(0));
         let ask_count_c = Arc::clone(&ask_count);
         let ctx_c = Arc::clone(&ctx);
-        let approve_sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-            if let HarnessEvent::ApprovalRequired(req) = ev {
+        let approve_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(req) = ev {
                 ask_count_c.fetch_add(1, Ordering::SeqCst);
                 let prefix = req
                     .matched_snippet
                     .clone()
                     .unwrap_or_else(|| "echo".to_string());
-                let noop: Arc<dyn EventSink> = Arc::new(|_e: HarnessEvent| {});
-                let _ok = ctx_c.resolve_approval_with_decision(
+                let noop: Arc<dyn EventSink> = Arc::new(|_e: RunEvent| {});
+                let _ok = ctx_c.resolve_ask_with_decision(
                     &req.request_id,
                     true,
                     None,
-                    Some(ApprovalDecision::AllowSessionPrefix { prefix }),
+                    Some(AskDecision::AllowSessionPrefix { prefix }),
                     noop.as_ref(),
                 );
             }
@@ -249,20 +249,20 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
         let unbound_asks = Arc::new(AtomicUsize::new(0));
         let unbound_asks_c = Arc::clone(&unbound_asks);
         let ctx_u = Arc::clone(&ctx);
-        let unbound_sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-            if let HarnessEvent::ApprovalRequired(req) = ev {
+        let unbound_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(req) = ev {
                 assert_eq!(req.conversation_id, "terminal");
                 unbound_asks_c.fetch_add(1, Ordering::SeqCst);
                 let prefix = req
                     .matched_snippet
                     .clone()
                     .unwrap_or_else(|| "echo".to_string());
-                let noop: Arc<dyn EventSink> = Arc::new(|_e: HarnessEvent| {});
-                let _ok = ctx_u.resolve_approval_with_decision(
+                let noop: Arc<dyn EventSink> = Arc::new(|_e: RunEvent| {});
+                let _ok = ctx_u.resolve_ask_with_decision(
                     &req.request_id,
                     true,
                     None,
-                    Some(ApprovalDecision::AllowSessionPrefix { prefix }),
+                    Some(AskDecision::AllowSessionPrefix { prefix }),
                     noop.as_ref(),
                 );
             }
@@ -313,24 +313,24 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
         let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
 
         // 1. Desktop background event forwarder delivers BackgroundTaskUpdated,
-        //    ApprovalRequired, ApprovalResolved, Done, Error — and drops Delta
+        //    AskRequired, AskResolved, Done, Error — and drops Delta
         let received = Arc::new(Mutex::new(Vec::<&'static str>::new()));
         let rec_c = Arc::clone(&received);
-        let desktop_sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let desktop_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             rec_c.lock().expect("lock").push(ev.event_name());
         });
         ctx.spawn_background_event_forwarder(desktop_sink);
         tokio::task::yield_now().await;
 
         let bcast = ctx.broadcast_sink();
-        bcast.emit(HarnessEvent::Delta(HarnessDeltaPayload {
+        bcast.emit(RunEvent::Delta(RunDeltaPayload {
             run_id: "r1".to_string(),
             conversation_id: "c1".to_string(),
             message_id: "m1".to_string(),
             delta: "ignored".to_string(),
             seq: Some(1),
         }));
-        bcast.emit(HarnessEvent::ApprovalRequired(ApprovalRequest {
+        bcast.emit(RunEvent::AskRequired(AskRequest {
             request_id: "req-1".to_string(),
             conversation_id: "c1".to_string(),
             space_id: None,
@@ -346,12 +346,12 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             actions_preview: Vec::new(),
             created_at: String::new(),
         }));
-        bcast.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
+        bcast.emit(RunEvent::AskResolved(AskResolvedPayload {
             request_id: "req-1".to_string(),
             approved: true,
             note: None,
         }));
-        bcast.emit(HarnessEvent::Done(HarnessDonePayload {
+        bcast.emit(RunEvent::Done(RunDonePayload {
             run_id: "r1".to_string(),
             conversation_id: "c1".to_string(),
             message_id: "m1".to_string(),
@@ -365,14 +365,14 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             budget: TokenBudget {
                 system_protocol_tokens: 0,
                 global_rules_tokens: 0,
-                preset_tokens: 0,
+                skill_tokens: 0,
                 history_tokens: 0,
                 muted_saved_tokens: 0,
                 compacted_saved_tokens: 0,
                 active_compactions_count: 0,
                 summary_tokens: 0,
                 rag_tokens: 0,
-                offloaded_refs_count: 0,
+                stored_outputs_count: 0,
                 total_context_tokens: 0,
                 context_window: 128_000,
                 utilization_pct: 0.0,
@@ -384,7 +384,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             seq: Some(2),
             terminal: true,
         }));
-        bcast.emit(HarnessEvent::Error(HarnessErrorPayload {
+        bcast.emit(RunEvent::Error(RunErrorPayload {
             run_id: "r1".to_string(),
             conversation_id: "c1".to_string(),
             message_id: "m1".to_string(),
@@ -399,13 +399,13 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
         }));
         tokio::time::sleep(Duration::from_millis(50)).await;
         let names = received.lock().expect("lock").clone();
-        assert!(names.contains(&"hitl:approval_required"));
-        assert!(names.contains(&"hitl:approval_resolved"));
-        assert!(names.contains(&"harness:done"));
-        assert!(names.contains(&"harness:error"));
-        assert!(!names.contains(&"harness:delta"));
+        assert!(names.contains(&"ask:required"));
+        assert!(names.contains(&"ask:resolved"));
+        assert!(names.contains(&"run:done"));
+        assert!(names.contains(&"run:error"));
+        assert!(!names.contains(&"run:delta"));
 
-        // 2. Scheduler timeout cancels the underlying HarnessRunner run (no orphan run)
+        // 2. Scheduler timeout cancels the underlying RunEngine run (no orphan run)
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind hanging gateway");
         let addr = listener.local_addr().expect("addr");
         let stop_server = Arc::new(AtomicBool::new(false));
@@ -543,23 +543,23 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
 
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let ev_c = Arc::clone(&events);
         let ctx_c = Arc::clone(&ctx);
         let done_notify = Arc::new(tokio::sync::Notify::new());
         let done_c = Arc::clone(&done_notify);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-            if let HarnessEvent::ApprovalRequired(ref req) = ev {
-                let noop: Arc<dyn EventSink> = Arc::new(|_e: HarnessEvent| {});
-                let _ok = ctx_c.resolve_approval_with_decision(
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(ref req) = ev {
+                let noop: Arc<dyn EventSink> = Arc::new(|_e: RunEvent| {});
+                let _ok = ctx_c.resolve_ask_with_decision(
                     &req.request_id,
                     true,
                     None,
-                    Some(ApprovalDecision::ApproveOnce),
+                    Some(AskDecision::ApproveOnce),
                     noop.as_ref(),
                 );
             }
-            let is_done = matches!(ev, HarnessEvent::Done(_) | HarnessEvent::Error(_));
+            let is_done = matches!(ev, RunEvent::Done(_) | RunEvent::Error(_));
             ev_c.lock().expect("lock").push(ev);
             if is_done {
                 done_c.notify_one();
@@ -573,7 +573,7 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
                     parent_id: None,
                     content: "Edit target.txt and check tools".to_string(),
                     model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
@@ -609,13 +609,13 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
         let evs = events.lock().expect("lock events").clone();
         assert!(
             evs.iter()
-                .any(|e| matches!(e, HarnessEvent::AttemptReset(p) if p.turn == 2 && p.attempt == 2)),
+                .any(|e| matches!(e, RunEvent::AttemptReset(p) if p.turn == 2 && p.attempt == 2)),
             "strict_grounding retry MUST emit AttemptReset(turn=2, attempt=2)"
         );
         let done_payload = evs
             .iter()
             .find_map(|e| match e {
-                HarnessEvent::Done(p) => Some(p.clone()),
+                RunEvent::Done(p) => Some(p.clone()),
                 _ => None,
             })
             .expect("Done payload emitted");
@@ -707,14 +707,14 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
 
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let ev_c = Arc::clone(&events);
         let done_notify = Arc::new(tokio::sync::Notify::new());
         let done_c = Arc::clone(&done_notify);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             let is_done = matches!(
                 ev,
-                HarnessEvent::Done(_) | HarnessEvent::Error(HarnessErrorPayload { terminal: true, .. })
+                RunEvent::Done(_) | RunEvent::Error(RunErrorPayload { terminal: true, .. })
             );
             ev_c.lock().expect("lock").push(ev);
             if is_done {
@@ -729,7 +729,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
                     parent_id: None,
                     content: "Delegate update of existing.rs".to_string(),
                     model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
@@ -766,7 +766,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         let done_payload = evs
             .iter()
             .find_map(|e| match e {
-                HarnessEvent::Done(p) => Some(p.clone()),
+                RunEvent::Done(p) => Some(p.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("parent Done event missing; events={evs:?}"));
@@ -791,7 +791,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         // 5. Raw sub-run Phase events MUST NOT leak past AgentRunTrackingSink to parent UI
         assert!(
             !evs.iter()
-                .any(|e| matches!(e, HarnessEvent::Phase(p) if p.run_id != started.run_id)),
+                .any(|e| matches!(e, RunEvent::Phase(p) if p.run_id != started.run_id)),
             "sub-agent Phase events must not clobber parent run's Phase stream"
         );
 
@@ -861,7 +861,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
                     max_duration: Duration::from_secs(30),
                     cancel_rx: parent_rx,
                 },
-                Arc::new(|_ev: HarnessEvent| {}),
+                Arc::new(|_ev: RunEvent| {}),
             )
             .await
             .expect("direct sub cancel returns Ok");
@@ -932,14 +932,14 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
 
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let ev_c = Arc::clone(&events);
         let done_notify = Arc::new(tokio::sync::Notify::new());
         let done_c = Arc::clone(&done_notify);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             let is_done = matches!(
                 ev,
-                HarnessEvent::Done(_) | HarnessEvent::Error(HarnessErrorPayload { terminal: true, .. })
+                RunEvent::Done(_) | RunEvent::Error(RunErrorPayload { terminal: true, .. })
             );
             ev_c.lock().expect("lock").push(ev);
             if is_done {
@@ -954,7 +954,7 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
                     parent_id: None,
                     content: "Read note repeatedly".to_string(),
                     model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
@@ -973,7 +973,7 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
         let done_payload = evs
             .iter()
             .find_map(|e| match e {
-                HarnessEvent::Done(p) => Some(p.clone()),
+                RunEvent::Done(p) => Some(p.clone()),
                 _ => None,
             })
             .expect("wrap-up Done payload");

@@ -84,7 +84,7 @@ async fn managed_terminal_streams_chunks_respects_cwd_and_detects_large_output()
     assert_eq!(res.exit_code, 0);
     assert!(res.stdout.contains("hello-stdout"), "stdout={}", res.stdout);
     assert!(res.stderr.contains("hello-stderr"), "stderr={}", res.stderr);
-    assert!(res.offloaded_ref_id.is_none());
+    assert!(res.stored_output_id.is_none());
     assert!(!is_large_terminal_output(&res));
     assert_eq!(host.terminal().active_count(), 0);
 

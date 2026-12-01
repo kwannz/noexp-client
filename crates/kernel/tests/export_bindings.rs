@@ -2,27 +2,26 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kernel::{
-    AgentRoleInfo, AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment,
-    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
+    AgentRoleInfo, AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
+    Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
     DiagnoseReport, ErrorClass, ErrorHotspot, ExternalCliTool, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
-    HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, HealthCheckItem, HealthCheckStatus,
-    HitlApprovalResolvedPayload, InterruptedRunInfo, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
-    MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket, ModelCalibration,
-    ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig, PermissionMode,
+    HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
+    MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket,
+    ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig, PermissionMode,
     PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
-    RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunStartedResponse, RunTraceEvent,
-    ScenarioPreset, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
-    SitePermission, SkillCategory, SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig,
-    SshHostState, SshHostSummary, TerminalExecRequest, TerminalExecResult,
-    TerminalStreamChunkPayload, TodoItem, TodoPriority,
-    TokenBudget, TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem,
-    WorkTaskStatus, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
+    RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
+    RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
+    SshExecResult, SshHostConfig, SshHostState, SshHostSummary, StoredOutput, TerminalExecRequest,
+    TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
+    TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use ts_rs::TS;
 
@@ -35,7 +34,7 @@ fn export_all_to_dir(dir: &Path) {
     MessageNode::export_all_to(dir).expect("export MessageNode");
     Conversation::export_all_to(dir).expect("export Conversation");
     ModelSpec::export_all_to(dir).expect("export ModelSpec");
-    ScenarioPreset::export_all_to(dir).expect("export ScenarioPreset");
+    Skill::export_all_to(dir).expect("export Skill");
     GlobalConfig::export_all_to(dir).expect("export GlobalConfig");
     TokenBudget::export_all_to(dir).expect("export TokenBudget");
     CompactionLevel::export_all_to(dir).expect("export CompactionLevel");
@@ -43,12 +42,12 @@ fn export_all_to_dir(dir: &Path) {
     ModelCalibration::export_all_to(dir).expect("export ModelCalibration");
     InterruptedRunInfo::export_all_to(dir).expect("export InterruptedRunInfo");
     ConversationTreeView::export_all_to(dir).expect("export ConversationTreeView");
-    HarnessPhase::export_all_to(dir).expect("export HarnessPhase");
+    RunPhase::export_all_to(dir).expect("export RunPhase");
     RiskCategory::export_all_to(dir).expect("export RiskCategory");
     AskKind::export_all_to(dir).expect("export AskKind");
     RuleLayer::export_all_to(dir).expect("export RuleLayer");
-    ApprovalDecision::export_all_to(dir).expect("export ApprovalDecision");
-    ApprovalRequest::export_all_to(dir).expect("export ApprovalRequest");
+    AskDecision::export_all_to(dir).expect("export AskDecision");
+    AskRequest::export_all_to(dir).expect("export AskRequest");
     BrowserAction::export_all_to(dir).expect("export BrowserAction");
     BrowserSpaceStatus::export_all_to(dir).expect("export BrowserSpaceStatus");
     BrowserSpaceState::export_all_to(dir).expect("export BrowserSpaceState");
@@ -70,7 +69,7 @@ fn export_all_to_dir(dir: &Path) {
     MemoryEntry::export_all_to(dir).expect("export MemoryEntry");
     MemorySearchHit::export_all_to(dir).expect("export MemorySearchHit");
     ConversationPalaceMount::export_all_to(dir).expect("export ConversationPalaceMount");
-    OffloadedRef::export_all_to(dir).expect("export OffloadedRef");
+    StoredOutput::export_all_to(dir).expect("export StoredOutput");
     SshHostState::export_all_to(dir).expect("export SshHostState");
     SshHostConfig::export_all_to(dir).expect("export SshHostConfig");
     SshHostSummary::export_all_to(dir).expect("export SshHostSummary");
@@ -124,14 +123,14 @@ fn export_all_to_dir(dir: &Path) {
     BackgroundTaskInfo::export_all_to(dir).expect("export BackgroundTaskInfo");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
 
-    HarnessPhasePayload::export_all_to(dir).expect("export HarnessPhasePayload");
-    HarnessDeltaPayload::export_all_to(dir).expect("export HarnessDeltaPayload");
-    HarnessAttemptResetPayload::export_all_to(dir).expect("export HarnessAttemptResetPayload");
-    HarnessDonePayload::export_all_to(dir).expect("export HarnessDonePayload");
-    HarnessErrorPayload::export_all_to(dir).expect("export HarnessErrorPayload");
-    HitlApprovalResolvedPayload::export_all_to(dir).expect("export HitlApprovalResolvedPayload");
+    RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");
+    RunDeltaPayload::export_all_to(dir).expect("export RunDeltaPayload");
+    RunAttemptResetPayload::export_all_to(dir).expect("export RunAttemptResetPayload");
+    RunDonePayload::export_all_to(dir).expect("export RunDonePayload");
+    RunErrorPayload::export_all_to(dir).expect("export RunErrorPayload");
+    AskResolvedPayload::export_all_to(dir).expect("export AskResolvedPayload");
     MemoryRememberedPayload::export_all_to(dir).expect("export MemoryRememberedPayload");
-    HarnessEvent::export_all_to(dir).expect("export HarnessEvent");
+    RunEvent::export_all_to(dir).expect("export RunEvent");
     Command::export_all_to(dir).expect("export Command");
     ErrorClass::export_all_to(dir).expect("export ErrorClass");
     AppErrorPayload::export_all_to(dir).expect("export AppErrorPayload");

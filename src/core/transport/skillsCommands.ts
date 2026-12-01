@@ -1,32 +1,32 @@
-import type { Conversation, ScenarioPreset } from "@/core/bindings";
+import type { Conversation, Skill } from "@/core/bindings";
 import type { CommandInvoker } from "@/core/transport/types";
 
 export function createSkillsTransport(callCommand: CommandInvoker) {
   return {
-    async saveSkillPreset(preset: ScenarioPreset): Promise<ScenarioPreset> {
-      return callCommand<ScenarioPreset>({
-        cmd: "save_skill_preset",
-        args: { preset },
+    async saveSkill(skill: Skill): Promise<Skill> {
+      return callCommand<Skill>({
+        cmd: "save_skill",
+        args: { skill },
       });
     },
 
-    async deleteSkillPreset(presetId: string): Promise<boolean> {
+    async deleteSkill(skillId: string): Promise<boolean> {
       return callCommand<boolean>({
-        cmd: "delete_skill_preset",
-        args: { presetId },
+        cmd: "delete_skill",
+        args: { skillId },
       });
     },
 
-    async exportSkillPresets(): Promise<ScenarioPreset[]> {
-      return callCommand<ScenarioPreset[]>({ cmd: "export_skill_presets" });
+    async exportSkills(): Promise<Skill[]> {
+      return callCommand<Skill[]>({ cmd: "export_skills" });
     },
 
-    async importSkillPresets(
-      presets: ScenarioPreset[],
-    ): Promise<ScenarioPreset[]> {
-      return callCommand<ScenarioPreset[]>({
-        cmd: "import_skill_presets",
-        args: { presets },
+    async importSkills(
+      skills: Skill[],
+    ): Promise<Skill[]> {
+      return callCommand<Skill[]>({
+        cmd: "import_skills",
+        args: { skills },
       });
     },
 

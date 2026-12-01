@@ -1,4 +1,4 @@
-import type { HarnessPhase } from "@/core/bindings";
+import type { RunPhase } from "@/core/bindings";
 
 export interface PhaseLabelOptions {
   hasContent?: boolean;
@@ -23,7 +23,7 @@ export interface PhaseLabelOptions {
  * ChatStream, LiveAgentTrace, and Composer (Rule 5 & U-05).
  */
 export function getRunPhaseLabel(
-  phase: HarnessPhase,
+  phase: RunPhase,
   options?: PhaseLabelOptions,
 ): string {
   const tr = options?.t;
@@ -64,7 +64,7 @@ export function getRunPhaseLabel(
  * (LiveAgentTrace), avoiding duplicate or contradictory indicators (U-05).
  */
 export function shouldShowComposerPhaseChip(
-  phase: HarnessPhase,
+  phase: RunPhase,
   isStreaming: boolean,
 ): boolean {
   if (phase === "idle" || phase === "completed") {

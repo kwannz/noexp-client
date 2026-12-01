@@ -5,7 +5,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, BrowserAction, ErrorClass, RiskCategory,
+    AppError, AppResult, AskRequest, AskKind, BrowserAction, ErrorClass, RiskCategory,
     RuleLayer,
 };
 
@@ -444,14 +444,14 @@ pub fn check_post_action_navigation(
     }
 }
 
-/// Builds a single merged Section 6.2 `ApprovalRequest` (`AskKind::SiteAccess`)
+/// Builds a single merged Section 6.2 `AskRequest` (`AskKind::SiteAccess`)
 /// asking the user to approve one or more new site origins for this conversation.
 pub fn build_site_access_ask_request(
     conversation_id: &str,
     space_id: Option<String>,
     new_origins: &[String],
     is_post_redirect_review: bool,
-) -> ApprovalRequest {
+) -> AskRequest {
     let joined = new_origins.join(", ");
     let summary = if is_post_redirect_review {
         format!("Browser navigated outside permitted sites to: {joined}")
@@ -477,7 +477,7 @@ pub fn build_site_access_ask_request(
         .map(|origin| format!("allow-site -> {origin}"))
         .collect();
 
-    ApprovalRequest {
+    AskRequest {
         request_id: Uuid::new_v4().to_string(),
         conversation_id: conversation_id.to_string(),
         space_id,

@@ -112,7 +112,7 @@ export function TokenBudgetDrawer({
     {
       key: "preset",
       label: t("budget.layer.preset"),
-      tokens: budget?.presetTokens ?? 0,
+      tokens: budget?.skillTokens ?? 0,
       color: "bg-accent-warm",
       dot: "bg-accent-warm",
     },
@@ -164,7 +164,7 @@ export function TokenBudgetDrawer({
     }
   };
 
-  const savedOutputsCount = budget?.offloadedRefsCount ?? 0;
+  const savedOutputsCount = budget?.storedOutputsCount ?? 0;
 
   return (
     <Drawer

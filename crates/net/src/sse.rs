@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use kernel::{
     AppError, AppResult, GatewayReportedUsage, GlobalConfig, ModelClient, ModelSpec,
-    ModelStreamRequest, ScenarioPreset, StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
+    ModelStreamRequest, Skill, StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
 };
 
 use crate::catalog::sync_gateway_models;
@@ -816,7 +816,7 @@ impl ModelClient for HttpModelClient {
         &self,
         config: &GlobalConfig,
         raw_prompt: &str,
-        preset: Option<&ScenarioPreset>,
+        preset: Option<&Skill>,
     ) -> AppResult<Option<String>> {
         let enhanced = request_gateway_enhancement(&self.client, config, raw_prompt, preset).await?;
         Ok(Some(enhanced))

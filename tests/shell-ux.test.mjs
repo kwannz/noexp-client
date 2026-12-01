@@ -235,10 +235,10 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard, single-click 
   assert.match(settingsSrc, /isEstimated/);
 });
 
-test("[D-07][U-09][U-10] useHarnessEvents preserves search query on done, handles neutral decline & responsive preview", async () => {
+test("[D-07][U-09][U-10] useRunEvents preserves search query on done, handles neutral decline & responsive preview", async () => {
   const [eventsMod, eventsSrc] = await Promise.all([
-    importTsModule("src/app/useHarnessEvents.ts", "useHarnessEvents"),
-    readFile(path.join(rootDir, "src/app/useHarnessEvents.ts"), "utf8"),
+    importTsModule("src/app/useRunEvents.ts", "useRunEvents"),
+    readFile(path.join(rootDir, "src/app/useRunEvents.ts"), "utf8"),
   ]);
 
   assert.equal(eventsMod.shouldAutoOpenPreviewSplit(768), false);
@@ -365,7 +365,7 @@ test("[U-19][R-11] all feature panels use useI18n and contain zero empty catch b
   const localizedPanels = [
     "src/features/settings/SettingsDrawer.tsx",
     "src/features/diagnostics/DiagnosticsDrawer.tsx",
-    "src/features/ask/HitlApprovalBanner.tsx",
+    "src/features/ask/AskBanner.tsx",
     "src/features/context/TokenBudgetDrawer.tsx",
     "src/features/browser/BrowserPane.tsx",
     "src/features/preview/LiveStudioPane.tsx",

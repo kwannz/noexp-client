@@ -14,6 +14,7 @@ import {
   checkHandwrittenIpcTypes,
   checkProdMocks,
   checkUiInternalTerms,
+  checkGlossaryCodeTerms,
   runAllChecks,
 } from "../scripts/check.mjs";
 
@@ -227,7 +228,7 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     );
     await writeFile(
       path.join(tmp, "src", "lib", "i18n", "en.ts"),
-      `export const en = {\n  "hitl.key": "Prism Studio",\n};\n`
+      `export const en = {\n  "ask.key": "Prism Studio",\n};\n`
     );
 
     const fileSize = await checkFileLineLimits(tmp);
@@ -272,6 +273,23 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
 
     const uiTerms = await checkUiInternalTerms(tmp);
     assert.ok(uiTerms.findings.length >= 5, "should flag HITL, Prism, harness, offload + i18n/en.ts Prism");
+
+    // 9. Deprecated glossary terms in Rust/TS code (M12 #2)
+    await mkdir(path.join(tmp, "src", "features", "legacy"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "src", "features", "legacy", "badGlossary.ts"),
+      [
+        `import type { ScenarioPreset, OffloadedRef } from "@/core/bindings";`,
+        `export const ch = "harness:phase";`,
+        `export const ask = "hitl:approval_required";`,
+      ].join("\n"),
+    );
+    const glossary = await checkGlossaryCodeTerms(tmp);
+    assert.equal(glossary.severity, "error");
+    assert.ok(
+      glossary.findings.length >= 4,
+      `expected >= 4 glossary code violations, got ${glossary.findings.length}`,
+    );
 
     const full = await runAllChecks(tmp);
     assert.equal(

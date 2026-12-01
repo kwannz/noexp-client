@@ -3,7 +3,7 @@ use crate::types::{MessageNode, ModelSpec};
 const MESSAGE_FRAMING_TOKENS: u32 = 4;
 const IMAGE_ATTACHMENT_TOKENS: u32 = 256;
 const FILE_ATTACHMENT_BASE_TOKENS: u32 = 64;
-pub const DEFAULT_OFFLOAD_INLINE_CHARS: usize = 2400;
+pub const DEFAULT_STORED_OUTPUT_INLINE_CHARS: usize = 2400;
 
 /// Estimates token count across ASCII (~4 chars/token) and CJK/Unicode (~1 token/char).
 pub fn estimate_tokens(text: &str) -> u32 {

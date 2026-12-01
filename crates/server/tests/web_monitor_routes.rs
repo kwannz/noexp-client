@@ -4,7 +4,7 @@ use std::fs;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{HarnessEvent, HarnessPhase, HarnessPhasePayload};
+use kernel::{RunEvent, RunPhase, RunPhasePayload};
 use serde_json::{json, Value};
 use server::{resolve_dist_dir_with, start_server, start_server_with_context, ServerConfig};
 use tempfile::tempdir;
@@ -493,11 +493,11 @@ async fn goal_p1_sse_events_emits_system_lagged_frame_on_broadcast_overflow() {
 
     // Overflow the 512-slot broadcast ring buffer synchronously so the SSE receiver hits `RecvError::Lagged(n)`.
     for i in 0..2_000_u32 {
-        sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+        sink.emit(RunEvent::Phase(RunPhasePayload {
             run_id: format!("run-lag-{i}"),
             conversation_id: "conv-lag".to_string(),
             message_id: "msg-lag".to_string(),
-            phase: HarnessPhase::Streaming,
+            phase: RunPhase::Streaming,
             detail: Some(format!("tick-{i}")),
             seq: Some(u64::from(i) + 1),
             terminal: false,

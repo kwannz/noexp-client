@@ -1,6 +1,6 @@
 /**
  * Single Source of Truth (M12 #6):
- * Sole owner of live background task statuses (`tasks`) and per-conversation
+ * Sole owner of live background job statuses (`backgroundJobs`) and per-conversation
  * Plan-First workflow state (`workflowByConversation`). Drawer visibility is
  * owned by `useLayoutStore`.
  */
@@ -23,55 +23,55 @@ export const WORKFLOW_PROGRESS_STAGES: readonly WorkflowStage[] = [
   "completed",
 ];
 
-const ACTIVE_TASK_STATUSES: ReadonlySet<BackgroundTaskStatus> = new Set([
+const ACTIVE_BACKGROUND_JOB_STATUSES: ReadonlySet<BackgroundTaskStatus> = new Set([
   "queued",
   "running",
   "awaiting_approval",
 ]);
 
-export function isTaskActive(status: BackgroundTaskStatus): boolean {
-  return ACTIVE_TASK_STATUSES.has(status);
+export function isBackgroundJobActive(status: BackgroundTaskStatus): boolean {
+  return ACTIVE_BACKGROUND_JOB_STATUSES.has(status);
 }
 
 /**
- * Pure upsert for live `background:task_updated` events, sorting active tasks first
+ * Pure upsert for live `background:task_updated` events, sorting active background jobs first
  * and most-recently-updated first within each group.
  */
-export function upsertBackgroundTask(
-  tasks: readonly BackgroundTaskInfo[],
+export function upsertBackgroundJob(
+  backgroundJobs: readonly BackgroundTaskInfo[],
   incoming: BackgroundTaskInfo,
   maxItems = 80,
 ): BackgroundTaskInfo[] {
-  const withoutOld = tasks.filter((t) => t.taskId !== incoming.taskId);
+  const withoutOld = backgroundJobs.filter((j) => j.taskId !== incoming.taskId);
   const merged = [incoming, ...withoutOld];
   merged.sort((a, b) => {
-    const aActive = isTaskActive(a.status) ? 0 : 1;
-    const bActive = isTaskActive(b.status) ? 0 : 1;
+    const aActive = isBackgroundJobActive(a.status) ? 0 : 1;
+    const bActive = isBackgroundJobActive(b.status) ? 0 : 1;
     if (aActive !== bActive) return aActive - bActive;
     return b.updatedAt.localeCompare(a.updatedAt);
   });
   return merged.slice(0, maxItems);
 }
 
-export function partitionBackgroundTasks(
-  tasks: readonly BackgroundTaskInfo[],
+export function partitionBackgroundJobs(
+  backgroundJobs: readonly BackgroundTaskInfo[],
 ): {
   active: BackgroundTaskInfo[];
   recent: BackgroundTaskInfo[];
 } {
   const active: BackgroundTaskInfo[] = [];
   const recent: BackgroundTaskInfo[] = [];
-  for (const task of tasks) {
-    if (isTaskActive(task.status)) {
-      active.push(task);
+  for (const job of backgroundJobs) {
+    if (isBackgroundJobActive(job.status)) {
+      active.push(job);
     } else {
-      recent.push(task);
+      recent.push(job);
     }
   }
   return { active, recent };
 }
 
-export function formatTaskDuration(
+export function formatBackgroundJobDuration(
   startedAt: string,
   updatedAt: string,
   nowMs?: number,
@@ -174,16 +174,16 @@ export function isWorkflowDraftDirty(
 }
 
 interface WorkflowStoreState {
-  tasks: BackgroundTaskInfo[];
+  backgroundJobs: BackgroundTaskInfo[];
   workflowByConversation: Record<string, WorkflowState>;
-  loadingTasks: boolean;
+  loadingBackgroundJobs: boolean;
   loadingWorkflow: boolean;
   mutating: boolean;
-  cancellingTaskId: string | null;
+  cancellingBackgroundJobId: string | null;
   error: string | null;
 
-  refreshTasks: () => Promise<BackgroundTaskInfo[]>;
-  cancelTask: (taskId: string) => Promise<boolean>;
+  refreshBackgroundJobs: () => Promise<BackgroundTaskInfo[]>;
+  cancelBackgroundJob: (jobId: string) => Promise<boolean>;
   refreshWorkflow: (conversationId: string) => Promise<WorkflowState | null>;
   saveWorkflowPlan: (state: WorkflowState) => Promise<WorkflowState | null>;
   approveWorkflowPlan: (conversationId: string) => Promise<WorkflowState | null>;
@@ -191,56 +191,60 @@ interface WorkflowStoreState {
     conversationId: string,
     stage: WorkflowStage,
   ) => Promise<WorkflowState | null>;
-  subscribeBackgroundTasks: () => Promise<() => void>;
+  subscribeBackgroundJobs: () => Promise<() => void>;
   clearError: () => void;
 }
 
 export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
-  tasks: [],
+  backgroundJobs: [],
   workflowByConversation: {},
-  loadingTasks: false,
+  loadingBackgroundJobs: false,
   loadingWorkflow: false,
   mutating: false,
-  cancellingTaskId: null,
+  cancellingBackgroundJobId: null,
   error: null,
 
   clearError() {
     set({ error: null });
   },
 
-  async refreshTasks() {
-    set({ loadingTasks: true, error: null });
+  async refreshBackgroundJobs() {
+    set({ loadingBackgroundJobs: true, error: null });
     try {
       const list = await ipc.listBackgroundTasks();
       const sorted = [...list].sort((a, b) => {
-        const aActive = isTaskActive(a.status) ? 0 : 1;
-        const bActive = isTaskActive(b.status) ? 0 : 1;
+        const aActive = isBackgroundJobActive(a.status) ? 0 : 1;
+        const bActive = isBackgroundJobActive(b.status) ? 0 : 1;
         if (aActive !== bActive) return aActive - bActive;
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-      set({ tasks: sorted, loadingTasks: false });
+      set({ backgroundJobs: sorted, loadingBackgroundJobs: false });
       return sorted;
     } catch (err) {
-      set({ loadingTasks: false, error: extractErrorMessage(err) });
+      set({ loadingBackgroundJobs: false, error: extractErrorMessage(err) });
       return [];
     }
   },
 
-  async cancelTask(taskId) {
-    if (!taskId) return false;
-    set({ cancellingTaskId: taskId, error: null });
+  async cancelBackgroundJob(jobId) {
+    if (!jobId) return false;
+    set({ cancellingBackgroundJobId: jobId, error: null });
     try {
-      const ok = await ipc.cancelBackgroundTask(taskId);
+      const ok = await ipc.cancelBackgroundTask(jobId);
       set((state) => ({
-        cancellingTaskId:
-          state.cancellingTaskId === taskId ? null : state.cancellingTaskId,
+        cancellingBackgroundJobId:
+          state.cancellingBackgroundJobId === jobId
+            ? null
+            : state.cancellingBackgroundJobId,
       }));
       return ok;
     } catch (err) {
       set((state) => ({
         error: extractErrorMessage(err),
-        cancellingTaskId:
-          state.cancellingTaskId === taskId ? null : state.cancellingTaskId,
+        cancellingBackgroundJobId:
+          state.cancellingBackgroundJobId === jobId
+            ? null
+            : state.cancellingBackgroundJobId,
       }));
       return false;
     }
@@ -321,11 +325,11 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
     }
   },
 
-  async subscribeBackgroundTasks() {
+  async subscribeBackgroundJobs() {
     try {
-      const unlisten = await ipc.listen("background:task_updated", (task) => {
+      const unlisten = await ipc.listen("background:task_updated", (job) => {
         set((state) => ({
-          tasks: upsertBackgroundTask(state.tasks, task),
+          backgroundJobs: upsertBackgroundJob(state.backgroundJobs, job),
         }));
       });
       return unlisten;

@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Conversation, ScenarioPreset } from "@/core/bindings";
+import type { Conversation, Skill } from "@/core/bindings";
 import {
   formatRelativeTimeLocalized,
   translatePreset,
@@ -40,15 +40,15 @@ interface SidebarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSelectConversation: (id: string) => void;
-  onNewChat: (presetId?: string | null) => void;
+  onNewChat: (skillId?: string | null) => void;
   onRenameConversation: (id: string, title: string) => void;
   onExportConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
   onUpdateConversationTags?: (id: string, tags: string[]) => Promise<void> | void;
   onOpenSkillsDrawer?: () => void;
-  presets: ScenarioPreset[];
+  presets: Skill[];
   activePresetId: string | null;
-  onSelectPreset: (preset: ScenarioPreset) => void;
+  onSelectPreset: (preset: Skill) => void;
   onClearPreset: () => void;
 }
 

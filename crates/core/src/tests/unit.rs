@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use kernel::AppError;
 use net::synthesize_model_spec;
-use kernel::{EventSink, HarnessEvent};
+use kernel::{EventSink, RunEvent};
 use crate::run::LoopGuard;
 use kernel::ToolCallRequest;
 use crate::run::protocol_helpers::{build_claude_message_content, build_openai_message_content};
@@ -15,7 +15,7 @@ use crate::tools::spec::{build_claude_tools, build_openai_tools};
 use crate::run::PreparedRun;
 use super::{read_http_request, setup_runner_with_gateway};
 use net::ThinkStreamParser;
-use kernel::{Attachment, HarnessPhase, RetryMessageRequest, SendMessageRequest, Store};
+use kernel::{Attachment, RunPhase, RetryMessageRequest, SendMessageRequest, Store};
 use crate::prompt::CompiledMessage;
 
 #[test]
@@ -81,7 +81,7 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
     let conv = store
         .create_conversation(Some("Sync Guard".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
     let send_err = runner
         .spawn_send_message(
@@ -90,7 +90,7 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
                 parent_id: None,
                 content: "Hello outside runtime".to_string(),
                 model: Some("gpt-4.1".to_string()),
-                preset_id: None,
+                skill_id: None,
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
@@ -200,7 +200,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         conversation_id: conv.id,
         assistant_message_id: "msg-s03".to_string(),
         model_id: "gpt-4.1".to_string(),
-        preset_id: None,
+        skill_id: None,
         enable_thinking: false,
         enable_browser: true,
         cancel_rx,
@@ -210,9 +210,9 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         name: "ego_browser_run".to_string(),
         arguments: r#"{"actions":[{"type":"eval_js","script":"document.title"}]}"#.to_string(),
     };
-    let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+    let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
     let events_clone = Arc::clone(&events);
-    let sink = move |ev: HarnessEvent| {
+    let sink = move |ev: RunEvent| {
         events_clone.lock().unwrap().push(ev);
     };
 
@@ -261,7 +261,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             parent_id: None,
             content: "hello".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
@@ -269,9 +269,9 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
         .expect("prepare");
     store.delete_conversation(&conv.id).expect("delete conv");
 
-    let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+    let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
     let events_clone = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events_clone.lock().unwrap().push(ev);
     });
 
@@ -284,11 +284,11 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     let recorded = events.lock().unwrap().clone();
     let terminal_errors = recorded
         .iter()
-        .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal))
+        .filter(|ev| matches!(ev, RunEvent::Error(p) if p.terminal))
         .count();
     let failed_phases = recorded
         .iter()
-        .filter(|ev| matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed))
+        .filter(|ev| matches!(ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed))
         .count();
     assert_eq!(
         terminal_errors, 1,
@@ -301,7 +301,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     assert!(
         matches!(
             recorded.last(),
-            Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Failed
+            Some(RunEvent::Phase(p)) if p.phase == RunPhase::Failed
         ),
         "Failed phase must be the final event emitted on early failure"
     );
@@ -320,7 +320,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             parent_id: None,
             content: "stream then disappear".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
@@ -348,9 +348,9 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
         socket.write_all(resp.as_bytes()).await.expect("write sse");
     });
 
-    let events2 = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+    let events2 = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
     let events2_clone = Arc::clone(&events2);
-    let sink2: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink2: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events2_clone.lock().unwrap().push(ev);
     });
 
@@ -365,7 +365,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     assert_eq!(
         recorded2
             .iter()
-            .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal))
+            .filter(|ev| matches!(ev, RunEvent::Error(p) if p.terminal))
             .count(),
         1,
         "finalize_completed error must emit exactly one terminal Error event"
@@ -373,7 +373,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     assert!(
         matches!(
             recorded2.last(),
-            Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Failed
+            Some(RunEvent::Phase(p)) if p.phase == RunPhase::Failed
         ),
         "finalize_completed error must end with Failed phase"
     );
@@ -394,15 +394,15 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             parent_id: None,
             content: "hi".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
         })
         .expect("prepare3");
-    let events3 = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+    let events3 = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
     let events3_clone = Arc::clone(&events3);
-    let sink3: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink3: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events3_clone.lock().unwrap().push(ev);
     });
     let _ = runner3
@@ -413,7 +413,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     assert_eq!(
         recorded3
             .iter()
-            .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal))
+            .filter(|ev| matches!(ev, RunEvent::Error(p) if p.terminal))
             .count(),
         1,
         "handled error must not emit duplicate terminal Error events"
@@ -421,7 +421,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
     assert_eq!(
         recorded3
             .iter()
-            .filter(|ev| matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed))
+            .filter(|ev| matches!(ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed))
             .count(),
         1,
         "handled error must not emit duplicate Failed Phase events"
@@ -440,13 +440,13 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
         .create_conversation(Some("R-01 Spawn Defer".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
 
-    let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+    let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
     let terminal_notify = Arc::new(tokio::sync::Notify::new());
     let events_clone = Arc::clone(&events);
     let notify_clone = Arc::clone(&terminal_notify);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         let is_failed =
-            matches!(&ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed);
+            matches!(&ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed);
         events_clone.lock().unwrap().push(ev);
         if is_failed {
             notify_clone.notify_one();
@@ -460,7 +460,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
                 parent_id: None,
                 content: "trigger fast fail".to_string(),
                 model: Some("gpt-4.1".to_string()),
-                preset_id: None,
+                skill_id: None,
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
@@ -476,8 +476,8 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
         let immediate = events.lock().unwrap();
         assert!(
             !immediate.iter().any(|ev| {
-                matches!(ev, HarnessEvent::Error(p) if p.terminal)
-                    || matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed)
+                matches!(ev, RunEvent::Error(p) if p.terminal)
+                    || matches!(ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed)
             }),
             "spawn_send_message must defer fast-fail terminal events until after RunStartedResponse returns"
         );
@@ -491,7 +491,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     assert_eq!(
         recorded
             .iter()
-            .filter(|ev| matches!(ev, HarnessEvent::Error(p) if p.terminal && p.run_id == started.run_id))
+            .filter(|ev| matches!(ev, RunEvent::Error(p) if p.terminal && p.run_id == started.run_id))
             .count(),
         1,
         "must emit exactly one terminal Error event for the spawned run"
@@ -499,7 +499,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     assert_eq!(
         recorded
             .iter()
-            .filter(|ev| matches!(ev, HarnessEvent::Phase(p) if p.phase == HarnessPhase::Failed && p.run_id == started.run_id))
+            .filter(|ev| matches!(ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed && p.run_id == started.run_id))
             .count(),
         1,
         "must emit exactly one Failed Phase event for the spawned run"
@@ -507,7 +507,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
     assert!(
         matches!(
             recorded.last(),
-            Some(HarnessEvent::Phase(p)) if p.phase == HarnessPhase::Failed && p.run_id == started.run_id
+            Some(RunEvent::Phase(p)) if p.phase == RunPhase::Failed && p.run_id == started.run_id
         ),
         "Failed phase must be the final event emitted for the spawned run"
     );
@@ -590,7 +590,7 @@ fn token_estimator_and_shared_dto_serialization() {
 
 #[test]
 fn rag_rrf_mmr_and_utf8_offload() {
-    use crate::context::offload_large_output;
+    use crate::context::store_large_output;
     use crate::context::{mmr_select, rrf_fuse};
     use kernel::{MemoryEntry, MemorySearchHit, MemorySource};
 
@@ -658,11 +658,11 @@ fn rag_rrf_mmr_and_utf8_offload() {
 
     // UTF-8 CJK char-safe offload
     let cjk_payload = "日志头部信息：系统运行正常。".repeat(30);
-    let (summary, offloaded) = offload_large_output("ref_test_01", &cjk_payload, 80);
+    let (summary, offloaded) = store_large_output("ref_test_01", &cjk_payload, 80);
     assert!(offloaded);
     assert!(summary.contains("fetch_ref(\"ref_test_01\")"));
 
-    let (small, small_offloaded) = offload_large_output("ref_small", "short output", 80);
+    let (small, small_offloaded) = store_large_output("ref_small", "short output", 80);
     assert!(!small_offloaded);
     assert_eq!(small, "short output");
 }
@@ -719,14 +719,14 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
         .await
         .expect("exec ssh");
     let ref_id = exec
-        .offloaded_ref_id
+        .stored_output_id
         .as_deref()
         .expect("oversized stdout offloaded");
     assert!(exec.stdout.contains(&format!("fetch_ref(\"{ref_id}\")")));
 
-    let fetched = store.get_offloaded_ref(ref_id).expect("fetch offloaded ref");
+    let fetched = store.get_stored_output(ref_id).expect("fetch offloaded ref");
     assert!(fetched.content.contains(&huge_log));
-    assert_eq!(store.count_offloaded_refs().expect("count refs"), 1);
+    assert_eq!(store.count_stored_outputs().expect("count refs"), 1);
 
     // Disconnect
     let disconnected = mgr
@@ -754,14 +754,14 @@ async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
             parent_id: None,
             content: "hello".to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
         })
         .expect("prepare");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let err = runner
         .execute_run(prepared, sink)
         .await

@@ -3,12 +3,12 @@
 //! Strictly positioned at Layer 3 (AFTER immutable Layer 1 protocol and Layer 2 user rules).
 //! Never weakens fixed safety guardrails or L1 untrusted-boundary rules.
 
-use kernel::ScenarioPreset;
+use kernel::Skill;
 
 /// Composes a Layer 3 instruction block combining an optional Skill template, its default
 /// checklist, and optional specialist role guidance.
 pub fn compose_skill_and_role_prompt(
-    skill: Option<&ScenarioPreset>,
+    skill: Option<&Skill>,
     role_override: Option<&str>,
     extra_checklist: &[String],
 ) -> String {
@@ -80,8 +80,8 @@ mod tests {
     use super::*;
     use kernel::SkillCategory;
 
-    fn sample_skill() -> ScenarioPreset {
-        ScenarioPreset {
+    fn sample_skill() -> Skill {
+        Skill {
             id: "lit-review".to_string(),
             title: "Literature Review".to_string(),
             subtitle: "Verify citations".to_string(),

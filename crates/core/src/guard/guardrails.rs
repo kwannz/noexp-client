@@ -1,4 +1,4 @@
-pub use crate::guard::ask_gate::{ApprovalDecision, AskGate, AskOutcome, PendingAskGuard};
+pub use crate::guard::ask_gate::{AskDecision, AskGate, AskOutcome, PendingAskGuard};
 pub use crate::guard::rules::{
     assess_browser_actions, assess_ssh_command, assess_ssh_command_with_policy,
     evaluate_browser_risk, evaluate_browser_risk_with_policy, format_action_log_safe,
@@ -6,15 +6,12 @@ pub use crate::guard::rules::{
     UserRuleAction, DEFAULT_RULE_IDS, FIXED_RULE_IDS,
 };
 
-/// Unified alias pointing at Section 6.2 `AskGate`.
-pub type ApprovalGate = AskGate;
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use chrono::Utc;
-    use kernel::{AppError, ApprovalRequest, AskKind, BrowserAction, RiskCategory, RuleLayer};
+    use kernel::{AppError, AskRequest, AskKind, BrowserAction, RiskCategory, RuleLayer};
 
     use super::*;
     use crate::guard::rules::catalog;
@@ -166,7 +163,7 @@ mod tests {
 
     #[tokio::test]
     async fn hitl_approval_gate_approve_resume_flow() {
-        let gate = ApprovalGate::new();
+        let gate = AskGate::new();
         let finding = assess_browser_actions(
             &[BrowserAction::Click {
                 selector: "button:has-text('Confirm Order')".to_string(),
@@ -191,7 +188,7 @@ mod tests {
                 .expect("resolve")
         });
 
-        let wait_result = ApprovalGate::await_decision(rx, Duration::from_secs(2)).await;
+        let wait_result = AskGate::await_decision(rx, Duration::from_secs(2)).await;
         assert!(wait_result.is_ok());
         assert!(resolver.await.expect("join resolver"));
         assert!(gate.list_pending().is_empty());
@@ -199,10 +196,10 @@ mod tests {
 
     #[tokio::test]
     async fn hitl_approval_gate_reject_and_timeout_flows() {
-        let gate = ApprovalGate::new();
+        let gate = AskGate::new();
 
         // Reject flow
-        let req1 = ApprovalRequest {
+        let req1 = AskRequest {
             request_id: String::new(),
             conversation_id: "conv-2".to_string(),
             space_id: Some("space-2".to_string()),
@@ -226,7 +223,7 @@ mod tests {
             .expect("resolve reject");
         assert!(resolved);
 
-        let err = ApprovalGate::await_decision(rx1, Duration::from_secs(1))
+        let err = AskGate::await_decision(rx1, Duration::from_secs(1))
             .await
             .expect_err("must reject");
         assert!(matches!(err, AppError::ApprovalRejected(ref msg) if msg.contains("Do not delete")));
@@ -237,7 +234,7 @@ mod tests {
             .expect("unknown id"));
 
         // Timeout flow + explicit pending cleanup via cancel_pending
-        let req2 = ApprovalRequest {
+        let req2 = AskRequest {
             request_id: "req-timeout".to_string(),
             conversation_id: "conv-3".to_string(),
             space_id: None,
@@ -256,7 +253,7 @@ mod tests {
         let (req2, rx2) = gate.request_approval(req2);
         assert_eq!(gate.list_pending().len(), 1);
 
-        let timeout_err = ApprovalGate::await_decision(rx2, Duration::from_millis(25))
+        let timeout_err = AskGate::await_decision(rx2, Duration::from_millis(25))
             .await
             .expect_err("must time out");
         assert!(matches!(timeout_err, AppError::ApprovalRejected(_)));

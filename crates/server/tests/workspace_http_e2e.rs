@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use app::AppContext;
 use kernel::{
-    ApprovalDecision, ApprovalRequest, Command, Conversation, DiagnoseReport, GitCheckpoint,
+    AskDecision, AskRequest, Command, Conversation, DiagnoseReport, GitCheckpoint,
     GlobalConfig, PermissionMode, RunStartedResponse, RunTraceEvent, SendMessageRequest,
     TerminalExecRequest, WorkspaceStatus,
 };
@@ -255,17 +255,17 @@ async fn wait_for_run_completed(
 async fn wait_and_resolve_pending_approval(
     port: u16,
     headers: &[(&str, &str)],
-    decision: ApprovalDecision,
-) -> ApprovalRequest {
+    decision: AskDecision,
+) -> AskRequest {
     for _ in 0..160 {
-        let resp = post_cmd(port, headers, &Command::ListPendingApprovals).await;
+        let resp = post_cmd(port, headers, &Command::ListPendingAsks).await;
         assert_eq!(resp.status, 200);
-        let pending: Vec<ApprovalRequest> = serde_json::from_str(&resp.body).expect("pending");
+        let pending: Vec<AskRequest> = serde_json::from_str(&resp.body).expect("pending");
         if let Some(req) = pending.into_iter().next() {
             let resolve_resp = post_cmd(
                 port,
                 headers,
-                &Command::ResolveApproval {
+                &Command::ResolveAsk {
                     request_id: req.request_id.clone(),
                     approved: true,
                     note: None,
@@ -390,7 +390,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         &Command::CreateConversation {
             title: Some("Phase 1C E2E".to_string()),
             active_model: Some("gpt-4o".to_string()),
-            preset_id: None,
+            skill_id: None,
         },
     )
     .await;
@@ -476,7 +476,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 model: Some("gpt-4o".to_string()),
                 enable_thinking: false,
                 enable_browser: false,
-                preset_id: None,
+                skill_id: None,
             },
         },
     )
@@ -514,7 +514,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 model: Some("gpt-4o".to_string()),
                 enable_thinking: false,
                 enable_browser: false,
-                preset_id: None,
+                skill_id: None,
             },
         },
     )
@@ -524,14 +524,14 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
 
     // Approval #1: workspace_write_file -> ApproveOnce
     let write_req =
-        wait_and_resolve_pending_approval(port, &auth_headers, ApprovalDecision::ApproveOnce).await;
+        wait_and_resolve_pending_approval(port, &auth_headers, AskDecision::ApproveOnce).await;
     assert!(write_req.summary.contains("notes.txt"));
 
     // Approval #2: first git status command -> AllowSessionPrefix { prefix: "git status:*" }
     let term1_req = wait_and_resolve_pending_approval(
         port,
         &auth_headers,
-        ApprovalDecision::AllowSessionPrefix {
+        AskDecision::AllowSessionPrefix {
             prefix: "git status:*".to_string(),
         },
     )

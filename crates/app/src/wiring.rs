@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use core::{ApprovalGate, HarnessRunner, SshManager};
+use core::{AskGate, RunEngine, SshManager};
 use drivers::{
     EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor,
 };
 use kernel::{
-    AppError, AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient,
+    AppError, AppResult, BrowserDriver, EventSink, RunEvent, MemoryStore, ModelClient,
     PluginHost, SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
@@ -25,10 +25,10 @@ pub struct AppContext {
     pub store: Arc<dyn Store>,
     pub model_client: Arc<dyn ModelClient>,
     pub browser: Arc<dyn BrowserDriver>,
-    pub approval_gate: Arc<ApprovalGate>,
+    pub approval_gate: Arc<AskGate>,
     pub ssh: Arc<SshManager>,
     pub memory: Arc<RoutedMemoryStore>,
-    pub runner: HarnessRunner,
+    pub runner: RunEngine,
     pub data_dir: PathBuf,
     pub mcp_plugin_host: Arc<McpStdioPluginHost>,
     pub plugin_host: Option<Arc<dyn PluginHost>>,
@@ -139,7 +139,7 @@ impl AppContext {
             ));
         }
 
-        let approval_gate = Arc::new(ApprovalGate::new());
+        let approval_gate = Arc::new(AskGate::new());
         let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
         let data_dir = secrets_dir.as_ref().to_path_buf();
         let memory = Arc::new(RoutedMemoryStore::open(
@@ -153,7 +153,7 @@ impl AppContext {
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =
             Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
         let runner = core::orchestrate::wire_orchestrator(
-            HarnessRunner::new(
+            RunEngine::new(
                 Arc::clone(&model_client),
                 Arc::clone(&store),
                 Arc::clone(&browser),
@@ -210,7 +210,7 @@ impl AppContext {
 
     pub fn broadcast_sink(&self) -> Arc<dyn EventSink> {
         let log = Arc::clone(&self.event_log);
-        Arc::new(move |event: HarnessEvent| {
+        Arc::new(move |event: RunEvent| {
             let _sequenced = log.publish(event);
         })
     }

@@ -181,7 +181,7 @@ impl SqliteStore {
                 res.exit_code,
                 res.stdout,
                 res.stderr,
-                res.offloaded_ref_id.as_deref(),
+                res.stored_output_id.as_deref(),
                 i64::from(res.duration_ms),
                 now,
             ],
@@ -217,7 +217,7 @@ impl SqliteStore {
                     exit_code: r.get(3)?,
                     stdout: r.get(4)?,
                     stderr: r.get(5)?,
-                    offloaded_ref_id: r.get(6)?,
+                    stored_output_id: r.get(6)?,
                     duration_ms: u32::try_from(dur.max(0)).unwrap_or(0),
                 })
             })

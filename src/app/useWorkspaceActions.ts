@@ -7,8 +7,8 @@
  *    `src/core/transport/index.ts` (Tauri invoke or `src/core/transport/httpShell.ts`),
  *    clears draft after IPC acceptance, registers run in `src/core/runStore.ts`,
  *    and refreshes `ConversationTreeView`.
- * 3. `src/app/useHarnessEvents.ts` receives sequenced backend run events
- *    (`harness:phase`/`delta`/`attempt_reset`/`done`/`error`) and updates
+ * 3. `src/app/useRunEvents.ts` receives sequenced backend run events
+ *    (`run:phase`/`delta`/`attempt_reset`/`done`/`error`) and updates
  *    `src/core/runStore.ts` + `treeView` until terminal.
  */
 import {
@@ -20,8 +20,8 @@ import {
   type SetStateAction,
 } from "react";
 import type {
-  ApprovalDecision,
-  ApprovalRequest,
+  AskDecision,
+  AskRequest,
   Attachment,
   BrowserAction,
   BrowserExecResult,
@@ -31,8 +31,8 @@ import type {
   ConversationTreeView,
   GlobalConfig,
   ModelSpec,
-  OffloadedRef,
-  ScenarioPreset,
+  StoredOutput,
+  Skill,
   SshConfigAlias,
   SshExecResult,
   SshHostConfig,
@@ -62,7 +62,7 @@ interface UseWorkspaceActionsParams {
   catalogModels: ModelSpec[];
   customModelsRef: MutableRefObject<ModelSpec[]>;
   isLiveSynced: boolean;
-  presets: ScenarioPreset[];
+  presets: Skill[];
   searchQuery: string;
   activeConvId: string | null;
   setActiveConvId: Dispatch<SetStateAction<string | null>>;
@@ -91,7 +91,7 @@ interface UseWorkspaceActionsParams {
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
   setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
-  setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
+  setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
   activeSshProfileId: string | null;
   setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
@@ -182,7 +182,7 @@ export function useWorkspaceActions({
         setTreeView(view);
         setActiveConvId(conversationId);
         setSelectedModelId(view.conversation.activeModel);
-        setSelectedPresetId(view.conversation.presetId);
+        setSelectedPresetId(view.conversation.skillId);
         // Auto-discover latest previewable artifact in loaded thread (or clear if none)
         let latestArtifact: ArtifactPreview | null = null;
         for (let i = view.activePath.length - 1; i >= 0; i--) {
@@ -211,13 +211,13 @@ export function useWorkspaceActions({
   );
 
   const handleNewChat = useCallback(
-    async (presetId: string | null = null) => {
-      if (shouldReuseEmptyConversation(treeView, presetId)) {
+    async (skillId: string | null = null) => {
+      if (shouldReuseEmptyConversation(treeView, skillId)) {
         focusComposer();
         return;
       }
       try {
-        const preset = presets.find((p) => p.id === presetId) ?? null;
+        const preset = presets.find((p) => p.id === skillId) ?? null;
         const presetModelAvailable =
           preset &&
           (!isLiveSynced ||
@@ -232,11 +232,11 @@ export function useWorkspaceActions({
         const created = await ipc.createConversation({
           title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
           model,
-          presetId,
+          skillId,
         });
         await refreshConversations(searchQuery);
         await loadConversationTree(created.id);
-        setSelectedPresetId(presetId);
+        setSelectedPresetId(skillId);
         if (preset?.enabledTools.includes("ego_lite_browser")) {
           setEnableBrowser(true);
         }
@@ -284,7 +284,7 @@ export function useWorkspaceActions({
     }
   }, [activeConvId, setActiveSpaceId, setSpaces, showToast]);
 
-  const handleSelectPreset = async (preset: ScenarioPreset) => {
+  const handleSelectPreset = async (preset: Skill) => {
     setSelectedPresetId(preset.id);
     const presetModelAvailable =
       !isLiveSynced ||
@@ -303,9 +303,9 @@ export function useWorkspaceActions({
     }
     if (activeConvId) {
       try {
-        await ipc.updateConversationPreset({
+        await ipc.updateConversationSkill({
           conversationId: activeConvId,
-          presetId: preset.id,
+          skillId: preset.id,
         });
         const view = await ipc.getConversationTree(activeConvId);
         setTreeView(view);
@@ -321,9 +321,9 @@ export function useWorkspaceActions({
     setSelectedPresetId(null);
     if (activeConvId) {
       try {
-        await ipc.updateConversationPreset({
+        await ipc.updateConversationSkill({
           conversationId: activeConvId,
-          presetId: null,
+          skillId: null,
         });
         const view = await ipc.getConversationTree(activeConvId);
         setTreeView(view);
@@ -570,7 +570,7 @@ export function useWorkspaceActions({
         const created = await ipc.createConversation({
           title: content.slice(0, 44) || t("chat.newChatTitle"),
           model: selectedModelId,
-          presetId: selectedPresetId,
+          skillId: selectedPresetId,
         });
         convId = created.id;
         setActiveConvId(convId);
@@ -587,7 +587,7 @@ export function useWorkspaceActions({
         parentId,
         content,
         model: selectedModelId,
-        presetId: selectedPresetId,
+        skillId: selectedPresetId,
         attachments: sentAttachments,
         enableThinking,
         enableBrowser,
@@ -726,7 +726,7 @@ export function useWorkspaceActions({
     try {
       const res = await ipc.enhancePrompt({
         rawPrompt,
-        presetId: selectedPresetId,
+        skillId: selectedPresetId,
         modelId: selectedModelId,
       });
       if (res.enhancedPrompt !== rawPrompt) {
@@ -920,9 +920,9 @@ export function useWorkspaceActions({
 
   const handleFetchOffloadedRef = async (
     refId: string,
-  ): Promise<OffloadedRef | null> => {
+  ): Promise<StoredOutput | null> => {
     try {
-      return await ipc.fetchOffloadedRef(refId);
+      return await ipc.fetchStoredOutput(refId);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
       return null;
@@ -932,10 +932,10 @@ export function useWorkspaceActions({
   const handleResolveApproval = async (
     requestId: string,
     approved: boolean,
-    decision?: ApprovalDecision,
+    decision?: AskDecision,
   ) => {
     try {
-      await ipc.resolveApproval({
+      await ipc.resolveAsk({
         requestId,
         approved,
         note: null,

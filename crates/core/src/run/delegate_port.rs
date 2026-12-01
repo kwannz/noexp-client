@@ -29,7 +29,7 @@ pub struct DelegateExecutionRequest {
 }
 
 /// Port implemented by `crates/core/src/orchestrate/delegate_runner.rs` (Layer 3)
-/// and injected into `HarnessRunner` at composition time.
+/// and injected into `RunEngine` at composition time.
 pub trait DelegateExecutor: Send + Sync {
     fn execute_delegate<'a>(
         &'a self,

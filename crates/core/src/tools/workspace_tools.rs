@@ -20,11 +20,11 @@ use crate::guard::{
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, BackgroundTaskKind,
-    BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, HarnessEvent, OffloadedRef,
+    AppError, AppResult, AskRequest, AskKind, BackgroundTaskInfo, BackgroundTaskKind,
+    BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, RunEvent, StoredOutput,
     PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability, Store,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
-    WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
+    WorkspaceHost, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
@@ -66,7 +66,7 @@ pub struct WorkspaceReadOutput {
     pub content: String,
     pub total_lines: usize,
     pub truncated: bool,
-    pub offloaded_ref_id: Option<String>,
+    pub stored_output_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -194,7 +194,7 @@ pub fn execute_workspace_read_file(
     let end_idx = start_idx.saturating_add(max_lines).min(total_lines);
     let sliced = all_lines[start_idx..end_idx].join("\n");
 
-    let (content, truncated, offloaded_ref_id) =
+    let (content, truncated, stored_output_id) =
         offload_if_oversized(ctx, "workspace_read_file", &sliced)?;
 
     record_workspace_trace(
@@ -209,7 +209,7 @@ pub fn execute_workspace_read_file(
         content,
         total_lines,
         truncated: truncated || end_idx < total_lines,
-        offloaded_ref_id,
+        stored_output_id,
     })
 }
 
@@ -375,7 +375,7 @@ pub async fn execute_workspace_terminal_exec(
     let exec_id_for_chunk = exec_id.clone();
     let conv_for_chunk = ctx.conversation_id.to_string();
     let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
-        sink_for_chunk.emit(HarnessEvent::TerminalStreamChunk(
+        sink_for_chunk.emit(RunEvent::TerminalStreamChunk(
             TerminalStreamChunkPayload {
                 exec_id: exec_id_for_chunk.clone(),
                 conversation_id: Some(conv_for_chunk.clone()),
@@ -402,7 +402,7 @@ pub async fn execute_workspace_terminal_exec(
                 | BackgroundTaskStatus::Running
                 | BackgroundTaskStatus::AwaitingApproval
         );
-        ctx.sink.emit(HarnessEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
+        ctx.sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
             task_id: bg_task_id.clone(),
             kind: BackgroundTaskKind::Terminal,
             title: cmd_title.clone(),
@@ -475,15 +475,15 @@ pub async fn execute_workspace_terminal_exec(
     };
 
     // Offload oversized combined output into StoredOutput if driver did not already offload it.
-    if result.offloaded_ref_id.is_none()
+    if result.stored_output_id.is_none()
         && result.stdout.chars().count() + result.stderr.chars().count()
-            > DEFAULT_OFFLOAD_INLINE_CHARS
+            > DEFAULT_STORED_OUTPUT_INLINE_CHARS
     {
         let combined = format!("STDOUT:\n{}\n\nSTDERR:\n{}", result.stdout, result.stderr);
         let (preview_stdout, _, ref_id) =
             offload_if_oversized(ctx, "workspace_terminal_exec", &combined)?;
         result.stdout = preview_stdout;
-        result.offloaded_ref_id = ref_id;
+        result.stored_output_id = ref_id;
     }
 
     if let Err(err) = ctx
@@ -536,7 +536,7 @@ async fn enforce_verdict(
             if let Some(ref prefix) = suggested_prefix {
                 actions_preview.push(format!("session_prefix:{prefix}"));
             }
-            let req = ApprovalRequest {
+            let req = AskRequest {
                 request_id: Uuid::new_v4().to_string(),
                 conversation_id: ctx.conversation_id.to_string(),
                 space_id: None,
@@ -574,14 +574,14 @@ fn offload_if_oversized(
     raw: &str,
 ) -> AppResult<(String, bool, Option<String>)> {
     let char_count = raw.chars().count();
-    if char_count <= DEFAULT_OFFLOAD_INLINE_CHARS {
+    if char_count <= DEFAULT_STORED_OUTPUT_INLINE_CHARS {
         return Ok((raw.to_string(), false, None));
     }
     let ref_id = format!("ref_wks_{}", Uuid::new_v4().simple());
-    let preview: String = raw.chars().take(DEFAULT_OFFLOAD_INLINE_CHARS).collect();
-    let saved = ctx.store.save_offloaded_ref_for_conversation(
+    let preview: String = raw.chars().take(DEFAULT_STORED_OUTPUT_INLINE_CHARS).collect();
+    let saved = ctx.store.save_stored_output_for_conversation(
         Some(ctx.conversation_id),
-        &OffloadedRef {
+        &StoredOutput {
             ref_id: ref_id.clone(),
             source: source.to_string(),
             preview: preview.clone(),
@@ -592,7 +592,7 @@ fn offload_if_oversized(
     )?;
     Ok((
         format!(
-            "{preview}\n\n[Output truncated at {DEFAULT_OFFLOAD_INLINE_CHARS}/{char_count} chars; full content stored as {}]",
+            "{preview}\n\n[Output truncated at {DEFAULT_STORED_OUTPUT_INLINE_CHARS}/{char_count} chars; full content stored as {}]",
             saved.ref_id
         ),
         true,

@@ -7,7 +7,7 @@ mod messages;
 pub mod migrations;
 mod palaces_permissions;
 mod plugins_rules_roles;
-pub mod presets;
+pub mod builtin_skills;
 pub mod run_trace;
 mod schedules;
 pub mod secrets;
@@ -23,7 +23,7 @@ mod workspace;
 
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
-pub use presets::default_presets;
+pub use builtin_skills::default_skills;
 pub use secrets::{
     KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
 };

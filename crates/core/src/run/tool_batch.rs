@@ -1,4 +1,4 @@
-//! Same-turn concurrent tool batch execution for `HarnessRunner` (Section 6.3).
+//! Same-turn concurrent tool batch execution for `RunEngine` (Section 6.3).
 //!
 //! Runs independent tool calls in a single model turn concurrently up to `AdaptiveConcurrency`
 //! (default 3, auto-decremented on HTTP 429 down to 1), serializes calls targeting the same
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
-use kernel::{tool_span, AppError, AppResult, EventSink, HarnessPhase, ToolCallRequest};
+use kernel::{tool_span, AppError, AppResult, EventSink, RunPhase, ToolCallRequest};
 
 use crate::guard::grounding::RunGroundingLedger;
 
@@ -19,7 +19,7 @@ use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::delegate_port::DelegateExecutionRequest;
 use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
-use crate::run::runner::{HarnessRunner, PreparedRun};
+use crate::run::runner::{RunEngine, PreparedRun};
 use crate::run::memory_recall::is_untrusted_tool;
 use crate::run::workspace_hooks::{execute_workspace_agent_tool, is_workspace_tool_name};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
@@ -46,7 +46,7 @@ pub(crate) enum TurnBatchSchedule {
     },
 }
 
-impl HarnessRunner {
+impl RunEngine {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_turn_tool_batch(
         &self,
@@ -71,7 +71,7 @@ impl HarnessRunner {
                 Ok(()) => {
                     let step = loop_guard.step;
                     trace.record(
-                        HarnessPhase::ExecutingTool,
+                        RunPhase::ExecutingTool,
                         turn,
                         0,
                         step,
@@ -117,7 +117,7 @@ impl HarnessRunner {
         emit_phase(
             sink.as_ref(),
             prepared,
-            HarnessPhase::ExecutingTool,
+            RunPhase::ExecutingTool,
             Some(if scheduled.len() == 1 {
                 format!("Executing tool {}", scheduled[0].1 .1.name)
             } else {

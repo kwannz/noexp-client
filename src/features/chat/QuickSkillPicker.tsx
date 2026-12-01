@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Shield, Sparkles } from "lucide-react";
-import type { PermissionMode, ScenarioPreset } from "@/core/bindings";
+import type { PermissionMode, Skill } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
@@ -82,8 +82,8 @@ export function PermissionModePill({
 }
 
 export interface QuickSkillPickerProps {
-  presets: ScenarioPreset[];
-  onApplySkill: (skill: ScenarioPreset, injectChecklist: boolean) => void;
+  presets: Skill[];
+  onApplySkill: (skill: Skill, injectChecklist: boolean) => void;
   onOpenSkillsDrawer?: () => void;
 }
 
@@ -108,7 +108,7 @@ export function QuickSkillPicker({
 
   if (presets.length === 0) return null;
 
-  const handleSelect = (skill: ScenarioPreset, inject: boolean) => {
+  const handleSelect = (skill: Skill, inject: boolean) => {
     onApplySkill(skill, inject);
     setOpen(false);
     setFilter("");

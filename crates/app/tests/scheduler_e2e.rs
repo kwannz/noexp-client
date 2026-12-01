@@ -1,6 +1,6 @@
 //! Goal Phase 2A integration tests:
 //! - 8 domain-curated Skills (Research / Development / Operations / General) + Import/Export + Tags
-//! - Background Tokio scheduler loop waking real `HarnessRunner` against a scripted fake gateway
+//! - Background Tokio scheduler loop waking real `RunEngine` against a scripted fake gateway
 //! - Persisted `schedule_runs`, `run_trace`, Skill `usage_count`, pause/resume, manual trigger, and Once auto-disable
 
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use app::AppContext;
 use chrono::{Duration as ChronoDuration, Utc};
 use kernel::{
-    Command, Conversation, GlobalConfig, HarnessEvent, ScenarioPreset, ScheduleJob,
+    Command, Conversation, GlobalConfig, RunEvent, Skill, ScheduleJob,
     ScheduleRunRecord, ScheduleTrigger, SkillCategory,
 };
 use tempfile::tempdir;
@@ -58,7 +58,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         let ctx = AppContext::open(dir.path().join("phase2a.db")).expect("open AppContext");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
         let (gw_url, gw_task) = spawn_scheduler_fake_gateway().await;
 
         // Configure local loopback gateway
@@ -75,8 +75,8 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             .expect("save config");
 
         // 1. Verify all 8 curated domain Skills (Research / Development / Operations / General)
-        let presets: Vec<ScenarioPreset> = serde_json::from_value(
-            ctx.dispatch(Command::ExportSkillPresets, Arc::clone(&sink))
+        let presets: Vec<Skill> = serde_json::from_value(
+            ctx.dispatch(Command::ExportSkills, Arc::clone(&sink))
                 .await
                 .expect("export skills"),
         )
@@ -143,7 +143,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         assert_eq!(runs.len(), 1, "background loop must fire due job exactly once");
         assert_eq!(runs[0].status, "completed");
         assert!(runs[0].summary.contains("Scheduled audit summary OK."));
-        let run_id = runs[0].run_id.as_deref().expect("real HarnessRunner run_id");
+        let run_id = runs[0].run_id.as_deref().expect("real RunEngine run_id");
 
         // Verify run_trace contains schedule_job_finished linked to the real run_id
         let traces = ctx
@@ -158,7 +158,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         // Verify Skill usage_count incremented & scheduled conversation created with tags
         let updated_skill = ctx
             .store
-            .get_preset("ops-health-audit")
+            .get_skill("ops-health-audit")
             .expect("get preset")
             .expect("preset exists");
         assert_eq!(updated_skill.usage_count, 1);

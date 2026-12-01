@@ -5,10 +5,10 @@ use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::context::offload_large_output;
+use crate::context::store_large_output;
 use kernel::{
-    AppError, AppResult, OffloadedRef, SshConfigAlias, SshDriver, SshExecResult, SshHostConfig,
-    SshHostState, SshHostSummary, Store, DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppError, AppResult, StoredOutput, SshConfigAlias, SshDriver, SshExecResult, SshHostConfig,
+    SshHostState, SshHostSummary, Store, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
@@ -161,13 +161,13 @@ impl SshManager {
         let limit = if max_inline_chars > 0 {
             max_inline_chars
         } else {
-            DEFAULT_OFFLOAD_INLINE_CHARS
+            DEFAULT_STORED_OUTPUT_INLINE_CHARS
         };
 
         let stdout_chars = raw.stdout.chars().count();
         let stderr_chars = raw.stderr.chars().count();
 
-        let (final_stdout, final_stderr, offloaded_ref_id) =
+        let (final_stdout, final_stderr, stored_output_id) =
             if stdout_chars > limit || stderr_chars > limit {
                 let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
                 let ref_id = format!("ref_ssh_{short_id}");
@@ -185,8 +185,8 @@ impl SshManager {
                     full_payload.push_str(&raw.stderr);
                 }
 
-                let (inline_stdout, _) = offload_large_output(&ref_id, &raw.stdout, limit);
-                let (inline_stderr, _) = offload_large_output(&ref_id, &raw.stderr, limit);
+                let (inline_stdout, _) = store_large_output(&ref_id, &raw.stdout, limit);
+                let (inline_stderr, _) = store_large_output(&ref_id, &raw.stderr, limit);
                 let preview = if !inline_stdout.is_empty() {
                     inline_stdout.chars().take(240).collect()
                 } else {
@@ -194,7 +194,7 @@ impl SshManager {
                 };
 
                 let total_chars = full_payload.chars().count();
-                let entry = OffloadedRef {
+                let entry = StoredOutput {
                     ref_id: ref_id.clone(),
                     source: format!("ssh:{}: {}", host.alias, clean_cmd),
                     preview,
@@ -203,7 +203,7 @@ impl SshManager {
                     created_at: Utc::now().to_rfc3339(),
                 };
                 self.store
-                    .save_offloaded_ref_for_conversation(conversation_id, &entry)?;
+                    .save_stored_output_for_conversation(conversation_id, &entry)?;
                 (inline_stdout, inline_stderr, Some(ref_id))
             } else {
                 (raw.stdout, raw.stderr, None)
@@ -216,7 +216,7 @@ impl SshManager {
             exit_code: raw.exit_code,
             stdout: final_stdout,
             stderr: final_stderr,
-            offloaded_ref_id,
+            stored_output_id: stored_output_id,
             duration_ms: raw.duration_ms,
         })
     }

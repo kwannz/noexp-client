@@ -482,17 +482,17 @@ test("[U-07] handleNewChat reuses an already-empty active conversation with matc
   );
 
   const emptyTree = {
-    conversation: { id: "c1", presetId: null },
+    conversation: { id: "c1", skillId: null },
     activePath: [],
     nodes: {},
   };
   const nonEmptyTree = {
-    conversation: { id: "c2", presetId: null },
+    conversation: { id: "c2", skillId: null },
     activePath: [{ id: "m1" }],
     nodes: { m1: { id: "m1" } },
   };
   const presetTree = {
-    conversation: { id: "c3", presetId: "coder" },
+    conversation: { id: "c3", skillId: "coder" },
     activePath: [],
     nodes: {},
   };

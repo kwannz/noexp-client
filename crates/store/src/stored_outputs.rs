@@ -5,22 +5,22 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, OffloadedRef};
+use kernel::{AppError, AppResult, StoredOutput};
 
 impl SqliteStore {
 
-    pub fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
-        self.save_offloaded_ref_for_conversation(None, entry)
+    pub fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput> {
+        self.save_stored_output_for_conversation(None, entry)
     }
 
-    pub fn save_offloaded_ref_for_conversation(
+    pub fn save_stored_output_for_conversation(
         &self,
         conversation_id: Option<&str>,
-        entry: &OffloadedRef,
-    ) -> AppResult<OffloadedRef> {
+        entry: &StoredOutput,
+    ) -> AppResult<StoredOutput> {
         if entry.ref_id.trim().is_empty() {
             return Err(AppError::InvalidInput(
-                "OffloadedRef ref_id cannot be empty".to_string(),
+                "StoredOutput ref_id cannot be empty".to_string(),
             ));
         }
         let created_at = if entry.created_at.trim().is_empty() {
@@ -33,7 +33,7 @@ impl SqliteStore {
         } else {
             entry.content.chars().count()
         };
-        let saved = OffloadedRef {
+        let saved = StoredOutput {
             ref_id: entry.ref_id.trim().to_string(),
             source: entry.source.clone(),
             preview: entry.preview.clone(),
@@ -63,7 +63,7 @@ impl SqliteStore {
         Ok(saved)
     }
 
-    pub fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
+    pub fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput> {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT ref_id, source, preview, content, total_chars, created_at
@@ -71,7 +71,7 @@ impl SqliteStore {
             params![ref_id],
             |row| {
                 let total_chars_i64: i64 = row.get(4)?;
-                Ok(OffloadedRef {
+                Ok(StoredOutput {
                     ref_id: row.get(0)?,
                     source: row.get(1)?,
                     preview: row.get(2)?,
@@ -85,7 +85,7 @@ impl SqliteStore {
         .ok_or_else(|| AppError::NotFound(format!("Offloaded ref not found: {ref_id}")))
     }
 
-    pub fn count_offloaded_refs(&self) -> AppResult<usize> {
+    pub fn count_stored_outputs(&self) -> AppResult<usize> {
         let conn = self.lock_conn()?;
         let count: i64 =
             conn.query_row("SELECT COUNT(*) FROM offloaded_refs", [], |row| row.get(0)).db()?;

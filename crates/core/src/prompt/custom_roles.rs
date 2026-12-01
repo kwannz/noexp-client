@@ -179,7 +179,7 @@ mod tests {
         };
         validate_custom_role(&ok_role, &valid_tools, 1, 32, 5, 600).expect("valid role");
 
-        let preset = kernel::ScenarioPreset {
+        let preset = kernel::Skill {
             id: format!("custom-role:{}", ok_role.id),
             title: ok_role.name.clone(),
             subtitle: ok_role.description.clone(),

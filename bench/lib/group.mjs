@@ -35,7 +35,7 @@ export async function startGroup(ctx, name, extraOpts = {}) {
 }
 
 export async function newConversation(g, title, model = "gpt-4.1") {
-  return g.client.command("create_conversation", { title, activeModel: model, presetId: null });
+  return g.client.command("create_conversation", { title, activeModel: model, skillId: null });
 }
 
 /**

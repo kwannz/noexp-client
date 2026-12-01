@@ -1,29 +1,29 @@
 //! Skill Library and Conversation Tag command handlers (`crates/app/src/dispatch_skills.rs`).
 
-use kernel::{AppResult, Conversation, ScenarioPreset};
+use kernel::{AppResult, Conversation, Skill};
 
 use crate::wiring::AppContext;
 
 impl AppContext {
-    pub fn save_skill_preset(&self, preset: ScenarioPreset) -> AppResult<ScenarioPreset> {
-        self.store.save_preset(&preset)
+    pub fn save_skill(&self, preset: Skill) -> AppResult<Skill> {
+        self.store.save_skill(&preset)
     }
 
-    pub fn delete_skill_preset(&self, preset_id: &str) -> AppResult<bool> {
-        self.store.delete_preset(preset_id)
+    pub fn delete_skill(&self, skill_id: &str) -> AppResult<bool> {
+        self.store.delete_skill(skill_id)
     }
 
-    pub fn export_skill_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
-        self.store.list_presets()
+    pub fn export_skills(&self) -> AppResult<Vec<Skill>> {
+        self.store.list_skills()
     }
 
-    pub fn import_skill_presets(
+    pub fn import_skills(
         &self,
-        presets: Vec<ScenarioPreset>,
-    ) -> AppResult<Vec<ScenarioPreset>> {
+        presets: Vec<Skill>,
+    ) -> AppResult<Vec<Skill>> {
         let mut saved = Vec::with_capacity(presets.len());
         for preset in presets {
-            saved.push(self.store.save_preset(&preset)?);
+            saved.push(self.store.save_skill(&preset)?);
         }
         Ok(saved)
     }

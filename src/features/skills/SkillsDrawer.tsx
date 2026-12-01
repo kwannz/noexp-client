@@ -15,7 +15,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { ScenarioPreset, SkillCategory } from "@/core/bindings";
+import type { Skill, SkillCategory } from "@/core/bindings";
 import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { normalizeEntityTag } from "@/core/skillHelpers";
@@ -39,7 +39,7 @@ export interface SkillsDrawerProps {
   open: boolean;
   onClose: () => void;
   activeSkillId?: string | null;
-  onApplySkill?: (skill: ScenarioPreset) => void;
+  onApplySkill?: (skill: Skill) => void;
   onSkillsChanged?: () => void;
 }
 
@@ -70,7 +70,7 @@ export function SkillsDrawer({
     importFromText,
   } = useSkillsStore();
 
-  const [editingDraft, setEditingDraft] = useState<ScenarioPreset | null>(null);
+  const [editingDraft, setEditingDraft] = useState<Skill | null>(null);
   const [isNewDraft, setIsNewDraft] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [checklistText, setChecklistText] = useState("");
@@ -89,7 +89,7 @@ export function SkillsDrawer({
     [skills, categoryFilter, tagFilter, searchQuery],
   );
 
-  const openEditor = (preset: ScenarioPreset, creating: boolean) => {
+  const openEditor = (preset: Skill, creating: boolean) => {
     setEditingDraft({ ...preset, tags: [...preset.tags] });
     setIsNewDraft(creating);
     setChecklistText(preset.checklist.join("\n"));
@@ -109,7 +109,7 @@ export function SkillsDrawer({
 
   const handleSaveDraft = async () => {
     if (!editingDraft) return;
-    const candidate: ScenarioPreset = {
+    const candidate: Skill = {
       ...editingDraft,
       title: editingDraft.title.trim(),
       subtitle: editingDraft.subtitle.trim(),

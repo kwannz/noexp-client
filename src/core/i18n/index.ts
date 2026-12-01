@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { ScenarioPreset, SshHostState } from "@/core/bindings";
+import type { Skill, SshHostState } from "@/core/bindings";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
@@ -197,7 +197,7 @@ const PRESET_KEY_MAP: Record<
 };
 
 export function translatePreset(
-  preset: ScenarioPreset,
+  preset: Skill,
   t: TranslateFn,
 ): { title: string; subtitle: string } {
   const mapped = PRESET_KEY_MAP[preset.id];

@@ -4,43 +4,43 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, Command, ScenarioPreset, ScheduleJob};
+use kernel::{AppResult, Command, Skill, ScheduleJob};
 
 use crate::bridge::dispatch_tauri;
 
 #[tauri::command]
-pub async fn save_skill_preset(
+pub async fn save_skill(
     app: AppHandle,
     state: State<'_, AppContext>,
-    preset: ScenarioPreset,
+    skill: Skill,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::SaveSkillPreset { preset }).await
+    dispatch_tauri(app, state, Command::SaveSkill { skill }).await
 }
 
 #[tauri::command]
-pub async fn delete_skill_preset(
+pub async fn delete_skill(
     app: AppHandle,
     state: State<'_, AppContext>,
-    preset_id: String,
+    skill_id: String,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::DeleteSkillPreset { preset_id }).await
+    dispatch_tauri(app, state, Command::DeleteSkill { skill_id }).await
 }
 
 #[tauri::command]
-pub async fn export_skill_presets(
+pub async fn export_skills(
     app: AppHandle,
     state: State<'_, AppContext>,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::ExportSkillPresets).await
+    dispatch_tauri(app, state, Command::ExportSkills).await
 }
 
 #[tauri::command]
-pub async fn import_skill_presets(
+pub async fn import_skills(
     app: AppHandle,
     state: State<'_, AppContext>,
-    presets: Vec<ScenarioPreset>,
+    skills: Vec<Skill>,
 ) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::ImportSkillPresets { presets }).await
+    dispatch_tauri(app, state, Command::ImportSkills { skills }).await
 }
 
 #[tauri::command]

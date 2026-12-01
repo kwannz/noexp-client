@@ -9,14 +9,14 @@ use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, ApprovalDecision as KernelDecision, ApprovalRequest, AskKind, EventSink,
-    HarnessEvent, HitlApprovalResolvedPayload, RiskCategory, RuleLayer,
+    AppError, AskDecision as KernelDecision, AskRequest, AskKind, EventSink,
+    RunEvent, AskResolvedPayload, RiskCategory, RuleLayer,
 };
 
 /// Wire-compatible resolution payload delivered to an awaiting caller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ApprovalDecision {
+pub struct AskDecision {
     pub request_id: String,
     pub approved: bool,
     pub decision: KernelDecision,
@@ -39,10 +39,10 @@ pub enum AskOutcome {
 }
 
 struct PendingAsk {
-    request: ApprovalRequest,
+    request: AskRequest,
     run_id: Option<String>,
     merge_key: Option<(String, AskKind, RiskCategory)>,
-    waiters: Vec<(u64, oneshot::Sender<ApprovalDecision>)>,
+    waiters: Vec<(u64, oneshot::Sender<AskDecision>)>,
 }
 
 #[derive(Default)]
@@ -123,8 +123,8 @@ impl AskGate {
     pub fn register_guarded(
         &self,
         run_id: Option<&str>,
-        mut req: ApprovalRequest,
-    ) -> (ApprovalRequest, oneshot::Receiver<ApprovalDecision>, PendingAskGuard) {
+        mut req: AskRequest,
+    ) -> (AskRequest, oneshot::Receiver<AskDecision>, PendingAskGuard) {
         if req.request_id.trim().is_empty() {
             req.request_id = Uuid::new_v4().to_string();
         }
@@ -204,12 +204,12 @@ impl AskGate {
         (req, rx, guard)
     }
 
-    /// Backwards-compatible registration helper returning `(ApprovalRequest, Receiver)`.
+    /// Backwards-compatible registration helper returning `(AskRequest, Receiver)`.
     #[cfg(test)]
     pub(crate) fn request_approval(
         &self,
-        req: ApprovalRequest,
-    ) -> (ApprovalRequest, oneshot::Receiver<ApprovalDecision>) {
+        req: AskRequest,
+    ) -> (AskRequest, oneshot::Receiver<AskDecision>) {
         let (registered, rx, mut guard) = self.register_guarded(None, req);
         // Legacy callers manage cleanup via `cancel_pending`; disarm so drop does not remove early.
         guard.disarm();
@@ -218,12 +218,12 @@ impl AskGate {
 
     /// Unified waiting entrypoint (Section 6.2 / R-08):
     /// - Reuses `ApproveForRun` grants for non-Fixed rules within the same run.
-    /// - Emits `HarnessEvent::ApprovalRequired` and waits without timeout until user decides or `cancel_rx` cancels.
+    /// - Emits `RunEvent::AskRequired` and waits without timeout until user decides or `cancel_rx` cancels.
     /// - Automatically cleans up via `PendingAskGuard` on every exit path (cancel, drop, panic).
     pub async fn ask_and_wait(
         &self,
         run_id: Option<&str>,
-        req: ApprovalRequest,
+        req: AskRequest,
         mut cancel_rx: Option<&mut watch::Receiver<bool>>,
         sink: &dyn EventSink,
     ) -> AskOutcome {
@@ -257,7 +257,7 @@ impl AskGate {
 
         let (registered, mut rx, mut guard) = self.register_guarded(run_id, req);
         let req_id = registered.request_id.clone();
-        sink.emit(HarnessEvent::ApprovalRequired(registered));
+        sink.emit(RunEvent::AskRequired(registered));
 
         let wait_result = if let Some(cancel) = cancel_rx.as_mut() {
             loop {
@@ -285,7 +285,7 @@ impl AskGate {
         guard.disarm();
         match wait_result {
             Ok(res) if res.approved => {
-                sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
+                sink.emit(RunEvent::AskResolved(AskResolvedPayload {
                     request_id: req_id,
                     approved: true,
                     note: res.note.clone(),
@@ -301,7 +301,7 @@ impl AskGate {
                     .clone()
                     .filter(|n| !n.trim().is_empty())
                     .unwrap_or_else(|| "Rejected by user".to_string());
-                sink.emit(HarnessEvent::ApprovalResolved(HitlApprovalResolvedPayload {
+                sink.emit(RunEvent::AskResolved(AskResolvedPayload {
                     request_id: req_id.clone(),
                     approved: false,
                     note: res.note.clone(),
@@ -317,7 +317,7 @@ impl AskGate {
         }
     }
 
-    /// Resolves a pending request with a rich Section 6.2 `ApprovalDecision`
+    /// Resolves a pending request with a rich Section 6.2 `AskDecision`
     /// (`ApproveOnce` | `ApproveForRun` | `Deny { note }`).
     pub fn resolve_with_decision(
         &self,
@@ -376,7 +376,7 @@ impl AskGate {
         let resolved_at = Utc::now().to_rfc3339();
         let mut delivered = false;
         for (_, sender) in pending.waiters {
-            let payload = ApprovalDecision {
+            let payload = AskDecision {
                 request_id: request_id.to_string(),
                 approved,
                 decision: decision.clone(),
@@ -437,7 +437,7 @@ impl AskGate {
         let resolved_at = Utc::now().to_rfc3339();
         let mut delivered = false;
         for (_, sender) in pending.waiters {
-            let payload = ApprovalDecision {
+            let payload = AskDecision {
                 request_id: request_id.to_string(),
                 approved,
                 decision: decision.clone(),
@@ -452,12 +452,12 @@ impl AskGate {
     }
 
     /// Returns all currently pending confirmation requests ordered deterministically.
-    pub fn list_pending(&self) -> Vec<ApprovalRequest> {
+    pub fn list_pending(&self) -> Vec<AskRequest> {
         let state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut items: Vec<ApprovalRequest> = state
+        let mut items: Vec<AskRequest> = state
             .pending
             .values()
             .map(|entry| entry.request.clone())
@@ -482,7 +482,7 @@ impl AskGate {
     /// Legacy timeout-based helper kept for unit tests.
     #[cfg(test)]
     pub(crate) async fn await_decision(
-        rx: oneshot::Receiver<ApprovalDecision>,
+        rx: oneshot::Receiver<AskDecision>,
         timeout: Duration,
     ) -> Result<(), AppError> {
         match tokio::time::timeout(timeout, rx).await {
@@ -512,8 +512,8 @@ impl AskGate {
 mod tests {
     use super::*;
 
-    fn sample_req(conv: &str, preview: &str, rule_layer: RuleLayer) -> ApprovalRequest {
-        ApprovalRequest {
+    fn sample_req(conv: &str, preview: &str, rule_layer: RuleLayer) -> AskRequest {
+        AskRequest {
             request_id: String::new(),
             conversation_id: conv.to_string(),
             space_id: None,
@@ -534,7 +534,7 @@ mod tests {
     #[tokio::test]
     async fn r08_raii_guard_cleans_up_pending_on_cancel_and_future_drop() {
         let gate = AskGate::new();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
 
         // 1. Cancellation via watch channel cleans up pending queue immediately.
         let (cancel_tx, mut cancel_rx) = watch::channel(false);
@@ -578,9 +578,9 @@ mod tests {
     #[tokio::test]
     async fn r08_merges_concurrent_same_run_same_kind_asks_and_honors_approve_for_run() {
         let gate = AskGate::new();
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let events_c = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             events_c.lock().unwrap().push(ev);
         });
 

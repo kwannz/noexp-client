@@ -9,8 +9,8 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
-  ApprovalDecision,
-  ApprovalRequest,
+  AskDecision,
+  AskRequest,
   RiskCategory,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
@@ -19,7 +19,7 @@ import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
 import { buildAskCardViewModel } from "@/features/ask/askModel";
 
-export function deriveSessionCommandPrefix(req: ApprovalRequest): string | null {
+export function deriveSessionCommandPrefix(req: AskRequest): string | null {
   const vm = buildAskCardViewModel(req);
   if (!vm.allowApproveForRun) return null;
   return deriveCommandPrefixCandidate(req);
@@ -29,29 +29,29 @@ const RISK_META: Record<
   RiskCategory,
   { key: TranslationKey; tone: "danger" | "warm"; isSsh?: boolean }
 > = {
-  payment: { key: "hitl.risk.payment", tone: "danger" },
-  send_communication: { key: "hitl.risk.send_communication", tone: "warm" },
-  delete_data: { key: "hitl.risk.delete_data", tone: "danger" },
-  captcha_or_2fa: { key: "hitl.risk.captcha_or_2fa", tone: "warm" },
-  external_submit: { key: "hitl.risk.external_submit", tone: "warm" },
+  payment: { key: "ask.risk.payment", tone: "danger" },
+  send_communication: { key: "ask.risk.send_communication", tone: "warm" },
+  delete_data: { key: "ask.risk.delete_data", tone: "danger" },
+  captcha_or_2fa: { key: "ask.risk.captcha_or_2fa", tone: "warm" },
+  external_submit: { key: "ask.risk.external_submit", tone: "warm" },
   high_risk_ssh: {
-    key: "hitl.risk.high_risk_ssh",
+    key: "ask.risk.high_risk_ssh",
     tone: "danger",
     isSsh: true,
   },
 };
 
 // Unified 6.2 Confirmation Card (rendered inside SplitWorkspace OR floating z-[70] above drawers)
-export function HitlApprovalBanner({
+export function AskBanner({
   approvals,
   onResolve,
   floating = false,
 }: {
-  approvals: ApprovalRequest[];
+  approvals: AskRequest[];
   onResolve: (
     requestId: string,
     approved: boolean,
-    decision?: ApprovalDecision,
+    decision?: AskDecision,
   ) => void;
   floating?: boolean;
 }) {
@@ -202,11 +202,11 @@ export function HitlApprovalBanner({
       <div className="flex flex-wrap items-center justify-between pt-1 gap-2">
         {approvals.length > 1 ? (
           <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">
-            {t("hitl.morePending", { count: approvals.length - 1 })}
+            {t("ask.morePending", { count: approvals.length - 1 })}
           </span>
         ) : (
           <span className="text-[10.5px] text-ink-muted">
-            {t("hitl.explicitConfirmation")}
+            {t("ask.explicitConfirmation")}
           </span>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -218,7 +218,7 @@ export function HitlApprovalBanner({
             }
           >
             <XCircle className="h-3.5 w-3.5" />
-            {t("hitl.rejectHalt")}
+            {t("ask.rejectHalt")}
           </Button>
           {sessionPrefix && (
             <Button

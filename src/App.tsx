@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ApprovalRequest,
+  AskRequest,
   Attachment,
   BrowserExecResult,
   BrowserSpaceState,
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  ScenarioPreset,
+  Skill,
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -21,7 +21,7 @@ import { cn, extractErrorMessage } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
 import { AppDrawers } from "@/app/AppDrawers";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
-import { useHarnessEvents } from "@/app/useHarnessEvents";
+import { useRunEvents } from "@/app/useRunEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
@@ -35,7 +35,7 @@ import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import {
-  HitlApprovalBanner,
+  AskBanner,
   SplitWorkspace,
 } from "@/app/SplitWorkspace";
 
@@ -45,7 +45,7 @@ export function App() {
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
-  const [presets, setPresets] = useState<ScenarioPreset[]>([]);
+  const [presets, setPresets] = useState<Skill[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const searchQueryRef = useRef(searchQuery);
@@ -103,7 +103,7 @@ export function App() {
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
   const [lastExecResult, setLastExecResult] = useState<BrowserExecResult | null>(null);
   const [artifact, setArtifact] = useState<ArtifactPreview | null>(null);
-  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<AskRequest[]>([]);
   const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
   const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(null);
 
@@ -260,7 +260,7 @@ export function App() {
 
   const handleSkillsChanged = useCallback(() => {
     void ipc
-      .listPresets()
+      .listSkills()
       .then((list) => setPresets(list))
       .catch((err) => {
         showToast(extractErrorMessage(err), "error", { err });
@@ -268,7 +268,7 @@ export function App() {
   }, [showToast]);
 
   const handleApplySkillFromDrawer = useCallback(
-    (skill: ScenarioPreset) => {
+    (skill: Skill) => {
       void handleSelectPreset(skill);
       handleCloseDrawer();
     },
@@ -315,10 +315,10 @@ export function App() {
           await Promise.all([
             ipc.getConfig(),
             ipc.listModels(),
-            ipc.listPresets(),
+            ipc.listSkills(),
             ipc.listConversations(null),
             ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
-            ipc.listPendingApprovals().catch(() => [] as ApprovalRequest[]),
+            ipc.listPendingAsks().catch(() => [] as AskRequest[]),
             ipc.listSshProfiles().catch(() => [] as SshHostSummary[]),
           ]);
         if (!mounted) return;
@@ -349,7 +349,7 @@ export function App() {
           setTreeView(view);
           setActiveConvId(targetConvId);
           setSelectedModelId(view.conversation.activeModel);
-          setSelectedPresetId(view.conversation.presetId);
+          setSelectedPresetId(view.conversation.skillId);
           for (let i = view.activePath.length - 1; i >= 0; i--) {
             const n = view.activePath[i];
             if (n.role === "assistant") {
@@ -364,7 +364,7 @@ export function App() {
           const first = await ipc.createConversation({
             title: tRef.current("chat.newChatTitle"),
             model: cfg.defaultModel,
-            presetId: null,
+            skillId: null,
           });
           if (!mounted) return;
           setConversations([first]);
@@ -455,7 +455,7 @@ export function App() {
     showToast,
   });
 
-  useHarnessEvents({
+  useRunEvents({
     activeConvIdRef,
     searchQueryRef,
     setTreeView,
@@ -537,7 +537,7 @@ export function App() {
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelectConversation={(id) => void loadConversationTree(id)}
-          onNewChat={(presetId) => void handleNewChat(presetId)}
+          onNewChat={(skillId) => void handleNewChat(skillId)}
           onDeleteConversation={(id) => void handleDeleteConversation(id)}
           onRenameConversation={(id, title) =>
             void handleRenameConversation(id, title)
@@ -708,7 +708,7 @@ export function App() {
 
       {/* Floating Approval Banner (z-[60]) when right split pane is collapsed OR any z-50 drawer is open */}
       {(!splitOpen || anyDrawerOpen) && (
-        <HitlApprovalBanner
+        <AskBanner
           floating
           approvals={pendingApprovals}
           onResolve={(reqId, approved, decision) =>

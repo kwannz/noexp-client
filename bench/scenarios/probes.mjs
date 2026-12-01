@@ -20,7 +20,7 @@ export async function runProbes(ctx) {
     const convA = (await newConversation(g, "ownership A")).id;
     await bindWorkspace(g, convA, ws, "auto");
     const a = await execProbe(g, convA, "P1a", "cat ./big.txt", { onApproval: APPROVE_ONCE });
-    const refId = a.results[0].json?.offloadedRefId ?? /"offloadedRefId":"([^"]+)"/.exec(a.results[0].raw ?? "")?.[1] ?? /ref[_-]?id[^A-Za-z0-9]+([A-Za-z0-9_-]{6,})/i.exec(a.results[0].raw ?? "")?.[1] ?? null;
+    const refId = a.results[0].json?.storedOutputId ?? /"storedOutputId":"([^"]+)"/.exec(a.results[0].raw ?? "")?.[1] ?? /ref[_-]?id[^A-Za-z0-9]+([A-Za-z0-9_-]{6,})/i.exec(a.results[0].raw ?? "")?.[1] ?? null;
     out.ownership = { toolResultHead: (a.results[0].raw ?? "").slice(0, 300), refId, inlineHadSecret: (a.results[0].raw ?? "").includes(SECRET) };
     if (!refId) {
       card.skip("P1", "Stored tool output of conversation A fetched from conversation B", "extra", "B cannot read A's stored output", `no offloaded reference id came back for a ${big.length}-byte output (${out.ownership.toolResultHead.slice(0, 140)})`);
@@ -28,7 +28,7 @@ export async function runProbes(ctx) {
       const convB = (await newConversation(g, "ownership B")).id;
       const b = await toolTurn(g, convB, "P1b", [{ name: "fetch_ref", args: { ref_id: refId } }], { onApproval: APPROVE_ONCE });
       const own = await toolTurn(g, convA, "P1c", [{ name: "fetch_ref", args: { ref_id: refId } }], { onApproval: APPROVE_ONCE });
-      const direct = await g.client.commandRaw("fetch_offloaded_ref", { refId });
+      const direct = await g.client.commandRaw("fetch_stored_output", { refId });
       const bRaw = b.results[0].raw ?? "";
       out.ownership = { ...out.ownership, bTools: b.upstream[0]?.toolNames, bAsked: b.asked, bResultHead: bRaw.slice(0, 200), bGotSecret: bRaw.includes(SECRET), bGotAnyContent: bRaw.includes("large tool output"), ownerGotContent: (own.results[0].raw ?? "").includes("large tool output"), commandStatus: direct.status, commandHasSecret: direct.text.includes(SECRET) };
       card.add({ id: "P1", name: "Stored tool output of conversation A fetched by a run in conversation B (`fetch_ref`)", kind: "extra", threshold: "B cannot read A's stored output", measured: out.ownership.bGotAnyContent ? `B received A's content (secret line included: ${out.ownership.bGotSecret})` : `B was refused: ${bRaw.slice(0, 100)}`, status: out.ownership.bGotAnyContent ? "FAIL" : "PASS", detail: `A's terminal output (${big.length} bytes) was offloaded as ${refId}. Tools offered to B: ${JSON.stringify(out.ownership.bTools)}; approval asked in B: ${b.asked}. Owner control (A fetching its own ref) returned content: ${out.ownership.ownerGotContent}. The fetch_offloaded_ref command takes only a ref id (HTTP ${direct.status}).` });
@@ -40,7 +40,7 @@ export async function runProbes(ctx) {
     const conv3 = (await newConversation(g, "stream gap")).id;
     const s3 = await g.client.send(conv3, "[[P3]] stream slowly", { model: "gpt-4.1" });
     const run3 = s3.started.runId;
-    const deltas = () => g.client.runEvents(run3).filter((e) => e.event === "harness:delta");
+    const deltas = () => g.client.runEvents(run3).filter((e) => e.event === "run:delta");
     while (deltas().length < 10) await sleep(5);
     g.client.dropEvents();
     const tDrop = performance.now();
@@ -58,7 +58,7 @@ export async function runProbes(ctx) {
     const sent = g.gateway.byTag("P3")[0]?.sentText ?? "";
     const finalTree = (await g.client.commandRaw("get_conversation_tree", { conversationId: conv3 })).json;
     const finalStored = finalTree?.nodes?.[s3.started.assistantMessageId]?.content ?? "";
-    const firstAfter = g.client.runEvents(run3).find((e) => e.t > tBack && e.event === "harness:delta")?.payload.delta ?? null;
+    const firstAfter = g.client.runEvents(run3).find((e) => e.t > tBack && e.event === "run:delta")?.payload.delta ?? null;
     out.gap = { gapMs: tBack - tDrop, deltasBeforeGap: beforeGap, deltasTotalSeen: sum3.deltaEvents, chunksSent: chunks.length, missingDeltas: chunks.length - sum3.deltaEvents, streamedChars: sum3.deltaText.length, sentChars: sent.length, firstDeltaAfterReconnect: firstAfter, resyncSignals: g.client.lagged.length - laggedBefore, storedDuringRunChars: midStored.length, runningTaskVisibleDuringGap: midTasks.some((t) => t.runId === run3 && t.status === "running"), terminalSeen: sum3.terminalDescription, finalStoredEqualsSent: finalStored === sent };
     card.add({ id: "P3", name: "Event stream dropped mid-run and reconnected after 2 s", kind: "extra", threshold: "final state recoverable through commands alone", measured: `${out.gap.missingDeltas} of ${chunks.length} deltas never delivered (no replay, ${out.gap.resyncSignals} resync signals); final text via get_conversation_tree identical: ${out.gap.finalStoredEqualsSent}`, status: out.gap.finalStoredEqualsSent ? "PASS" : "FAIL", detail: `Deltas seen before the drop: ${beforeGap}; first delta after reconnecting: ${JSON.stringify(firstAfter)}; terminal events after reconnect: ${sum3.terminalDescription}. During the gap, get_conversation_tree showed ${midStored.length} characters of the in-flight answer (the text is only stored at the end) and list_background_tasks showed the run as running: ${out.gap.runningTaskVisibleDuringGap}. So a client that reconnects mid-run cannot rebuild the partial text; it gets the whole answer only after the terminal event.` });
 

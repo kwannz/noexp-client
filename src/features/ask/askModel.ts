@@ -1,5 +1,5 @@
 import type {
-  ApprovalRequest,
+  AskRequest,
   AskKind,
   RuleLayer,
 } from "@/core/bindings";
@@ -35,11 +35,11 @@ const LAYER_META: Record<
 };
 
 /**
- * Formats a unified 6.2 ApprovalRequest into display metadata for the Ask card.
+ * Formats a unified 6.2 AskRequest into display metadata for the Ask card.
  * Fixed floor rules, SSH host key trust, and payment actions always require
  * explicit single-action approval (never allow `approve_for_run`).
  */
-export function buildAskCardViewModel(req: ApprovalRequest): AskCardViewModel {
+export function buildAskCardViewModel(req: AskRequest): AskCardViewModel {
   const layerMeta = req.ruleLayer ? LAYER_META[req.ruleLayer] ?? null : null;
   const isFingerprint = req.kind === "trust_host";
   const allowApproveForRun =

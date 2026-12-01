@@ -4,7 +4,7 @@
 //! 1. Unauthenticated HTTP `/api/command` returns 401 -> `access_code` unlock yields Cookie + CSRF
 //! 2. Structured `AppErrorPayload` with `#[track_caller]` `sourceFile:sourceLine` matches across
 //!    both Desktop (`AppContext::dispatch`) and HTTP (`POST /api/command`) shells
-//! 3. Corrupt SSE stream emits `HarnessEvent::Error` with `errorCode` + `sourceFile:sourceLine`
+//! 3. Corrupt SSE stream emits `RunEvent::Error` with `errorCode` + `sourceFile:sourceLine`
 //!    and broadcast overflow emits `system:lagged` for client resync via `GetConversationTree`
 //! 4. Desktop `SubmitFeedback` redacts secrets, appends monotonic `run_trace` seq, and
 //!    non-blockingly forwards to self-hosted `/api/feedback/ingest`
@@ -18,7 +18,7 @@ use std::time::Duration;
 use app::AppContext;
 use kernel::{
     AppErrorPayload, Command, Conversation, FeedbackReport, GlobalConfig, GuardRuleException,
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, MonitorDashboardSnapshot, RunStartedResponse,
+    RunEvent, RunPhase, RunPhasePayload, MonitorDashboardSnapshot, RunStartedResponse,
     SendMessageRequest,
 };
 use serde_json::{json, Value};
@@ -246,7 +246,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     );
     assert!(http_payload.source_line.is_some_and(|l| l > 0));
 
-    // 3. Corrupt SSE stream on Desktop -> HarnessEvent::Error carries errorCode + sourceFile:sourceLine
+    // 3. Corrupt SSE stream on Desktop -> RunEvent::Error carries errorCode + sourceFile:sourceLine
     let mut d_cfg: GlobalConfig = serde_json::from_value(
         desktop_ctx
             .dispatch(Command::GetConfig, desktop_sink.clone())
@@ -267,7 +267,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
                 Command::CreateConversation {
                     title: Some("Phase 1C E2E".to_string()),
                     active_model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                 },
                 desktop_sink.clone(),
             )
@@ -286,7 +286,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
                         parent_id: None,
                         content: "SECRET_USER_BODY_ZERO_LEAK".to_string(),
                         model: Some("gpt-4.1".to_string()),
-                        preset_id: None,
+                        skill_id: None,
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
@@ -303,7 +303,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         loop {
             match d_rx.recv().await {
                 Ok(sequenced) => match sequenced.event {
-                    HarnessEvent::Error(p) if p.run_id == started.run_id && p.terminal => {
+                    RunEvent::Error(p) if p.run_id == started.run_id && p.terminal => {
                         return p;
                     }
                     _ => continue,
@@ -340,11 +340,11 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         }
     }
     for idx in 0..2_000_u32 {
-        broadcast_for_lag.emit(HarnessEvent::Phase(HarnessPhasePayload {
+        broadcast_for_lag.emit(RunEvent::Phase(RunPhasePayload {
             run_id: format!("lag-run-{idx}"),
             conversation_id: "lag-conv".to_string(),
             message_id: "lag-msg".to_string(),
-            phase: HarnessPhase::Streaming,
+            phase: RunPhase::Streaming,
             detail: None,
             seq: Some(u64::from(idx) + 1),
             terminal: false,

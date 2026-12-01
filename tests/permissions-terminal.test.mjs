@@ -87,7 +87,7 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
     "cargo test:*",
   );
 
-  // Backend workspace_tools.rs real ApprovalRequest shapes
+  // Backend workspace_tools.rs real AskRequest shapes
   assert.equal(
     keysMod.deriveCommandPrefixCandidate({
       ...safeReq,
@@ -193,7 +193,7 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
   }
 
   const bannerSrc = await readFile(
-    path.resolve("src/features/ask/HitlApprovalBanner.tsx"),
+    path.resolve("src/features/ask/AskBanner.tsx"),
     "utf8",
   );
   assert.match(bannerSrc, /export function deriveSessionCommandPrefix/);
@@ -223,7 +223,7 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
       status: "running",
       exitCode: null,
       durationMs: null,
-      offloadedRefId: null,
+      storedOutputId: null,
       errorMessage: null,
       startedAt: "2026-12-01T00:00:00Z",
     },
@@ -254,14 +254,14 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
       exitCode: 0,
       stdout: "line 1\nline 2\n",
       stderr: "warn 1\n",
-      offloadedRefId: "ref-99",
+      storedOutputId: "ref-99",
       durationMs: 320,
     },
     false,
   );
   assert.equal(finished[0].status, "done");
   assert.equal(finished[0].exitCode, 0);
-  assert.equal(finished[0].offloadedRefId, "ref-99");
+  assert.equal(finished[0].storedOutputId, "ref-99");
   assert.equal(finished[0].durationMs, 320);
 
   const cancelled = termMod.applyTerminalResult(
@@ -274,7 +274,7 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
       exitCode: -1,
       stdout: "",
       stderr: "",
-      offloadedRefId: null,
+      storedOutputId: null,
       durationMs: 180,
     },
     true,
@@ -307,7 +307,7 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
   assert.match(storeSrc, /const execId = generateTerminalExecId\(\)/);
   assert.match(storeSrc, /ipc\.executeTerminalCommand\(\{/);
   assert.match(storeSrc, /ipc\.cancelTerminalCommand\(activeId\)/);
-  assert.match(storeSrc, /ipc\.fetchOffloadedRef\(refId\)/);
+  assert.match(storeSrc, /ipc\.fetchStoredOutput\(refId\)/);
   assert.match(storeSrc, /ipc\.listen\("terminal:stream_chunk"/);
 
   const paneSrc = await readFile(
@@ -518,7 +518,7 @@ test("[R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolatio
       readFile(path.resolve("src/features/workspace/DiffCheckpointDrawer.tsx"), "utf8"),
       readFile(path.resolve("src/features/settings/PermissionsSection.tsx"), "utf8"),
       readFile(path.resolve("src/features/chat/QuickSkillPicker.tsx"), "utf8"),
-      readFile(path.resolve("src/features/ask/HitlApprovalBanner.tsx"), "utf8"),
+      readFile(path.resolve("src/features/ask/AskBanner.tsx"), "utf8"),
     ]);
 
   assert.doesNotMatch(termStoreSrc + termPaneSrc, /@\/features\/(workspace|settings|chat|ask)\//);

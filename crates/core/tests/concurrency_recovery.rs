@@ -6,9 +6,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use core::{ApprovalGate, HarnessRunner, SshManager};
+use core::{AskGate, RunEngine, SshManager};
 use drivers::{MockBrowserDriver, MockSshExecutor};
-use kernel::{EventSink, GlobalConfig, HarnessEvent, SendMessageRequest};
+use kernel::{EventSink, GlobalConfig, RunEvent, SendMessageRequest};
 use net::HttpModelClient;
 use store::SqliteStore;
 
@@ -62,20 +62,20 @@ fn rate_limit_429_response() -> String {
     )
 }
 
-async fn run_one_turn(runner: &HarnessRunner, conv_id: &str, text: &str) {
+async fn run_one_turn(runner: &RunEngine, conv_id: &str, text: &str) {
     let (_, prep) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv_id.to_string(),
             parent_id: None,
             content: text.to_string(),
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
         })
         .expect("prepare send");
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     runner.execute_run(prep, sink).await.expect("execute run");
 }
 
@@ -120,11 +120,11 @@ fn concurrency_cap_decrements_on_429_and_recovers_by_one_every_5_consecutive_suc
         })
         .expect("save config");
 
-    let runner = HarnessRunner::new(
+    let runner = RunEngine::new(
         Arc::new(HttpModelClient::default()),
         store.clone(),
         Arc::new(MockBrowserDriver::default()),
-        Arc::new(ApprovalGate::new()),
+        Arc::new(AskGate::new()),
         Arc::new(SshManager::new(
             store.clone(),
             Arc::new(MockSshExecutor::new()),

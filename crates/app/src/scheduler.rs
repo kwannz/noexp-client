@@ -1,6 +1,6 @@
 //! Persistent Tokio background scheduler loop (`crates/app/src/scheduler.rs`).
 //!
-//! Periodically scans enabled `ScheduleJob` records in SQLite, wakes `HarnessRunner`
+//! Periodically scans enabled `ScheduleJob` records in SQLite, wakes `RunEngine`
 //! for every due job, records `schedule_runs` + `run_trace`, updates `next_run_at`,
 //! and supports graceful cancellation on shutdown.
 
@@ -15,8 +15,8 @@ use tokio::task::JoinHandle;
 use core::orchestrate::cron::compute_next_trigger_rfc3339;
 use core::prompt::skill_and_role::compose_skill_and_role_prompt;
 use kernel::{
-    AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, HarnessEvent,
-    HarnessPhase, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, RunEvent,
+    RunPhase, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest,
 };
 
@@ -69,14 +69,14 @@ enum RunOutcome {
 }
 
 impl EventSink for CompletionCaptureSink {
-    fn emit(&self, event: HarnessEvent) {
+    fn emit(&self, event: RunEvent) {
         match &event {
-            HarnessEvent::Delta(d) => {
+            RunEvent::Delta(d) => {
                 if let Ok(mut buf) = self.last_delta.lock() {
                     buf.push_str(&d.delta);
                 }
             }
-            HarnessEvent::Done(_) => {
+            RunEvent::Done(_) => {
                 let text = self
                     .last_delta
                     .lock()
@@ -88,7 +88,7 @@ impl EventSink for CompletionCaptureSink {
                     }
                 }
             }
-            HarnessEvent::Error(e) if e.terminal => {
+            RunEvent::Error(e) if e.terminal => {
                 if let Ok(mut tx) = self.outcome.lock() {
                     if let Some(sender) = tx.take() {
                         let _delivered = sender.send(RunOutcome::Failed {
@@ -98,7 +98,7 @@ impl EventSink for CompletionCaptureSink {
                     }
                 }
             }
-            HarnessEvent::Phase(p) if p.phase == HarnessPhase::Cancelled => {
+            RunEvent::Phase(p) if p.phase == RunPhase::Cancelled => {
                 if let Ok(mut tx) = self.outcome.lock() {
                     if let Some(sender) = tx.take() {
                         let _delivered = sender.send(RunOutcome::Cancelled);
@@ -111,7 +111,7 @@ impl EventSink for CompletionCaptureSink {
     }
 }
 
-/// Executes a persisted `ScheduleJob` once by waking `HarnessRunner`, waiting for terminal
+/// Executes a persisted `ScheduleJob` once by waking `RunEngine`, waiting for terminal
 /// completion (with bounded transient retry), persisting `schedule_runs` & `run_trace`,
 /// and advancing the job's `next_run_at` / `last_status` / `run_count`.
 pub async fn execute_schedule_job(
@@ -129,7 +129,7 @@ pub async fn execute_schedule_job(
 }
 
 /// Executes a persisted `ScheduleJob` with an explicit per-run timeout; on timeout,
-/// immediately cancels the underlying `HarnessRunner` run to eliminate orphan runs.
+/// immediately cancels the underlying `RunEngine` run to eliminate orphan runs.
 pub async fn execute_schedule_job_with_timeout(
     ctx: &AppContext,
     job_id: &str,
@@ -144,7 +144,7 @@ pub async fn execute_schedule_job_with_timeout(
     // Load optional Skill preset and increment usage count.
     let skill = match job.skill_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(skill_id) => {
-            if let Err(err) = ctx.store.increment_preset_usage(skill_id) {
+            if let Err(err) = ctx.store.increment_skill_usage(skill_id) {
                 tracing::warn!(
                     code = "SCH-003",
                     job_id = %job.id,
@@ -153,7 +153,7 @@ pub async fn execute_schedule_job_with_timeout(
                     "Failed to increment Skill usage_count for scheduled job"
                 );
             }
-            ctx.store.get_preset(skill_id)?
+            ctx.store.get_skill(skill_id)?
         }
         None => None,
     };
@@ -227,7 +227,7 @@ pub async fn execute_schedule_job_with_timeout(
             parent_id: None,
             content: effective_prompt.clone(),
             model: job.model.clone(),
-            preset_id: job.skill_id.clone(),
+            skill_id: job.skill_id.clone(),
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
@@ -244,7 +244,7 @@ pub async fn execute_schedule_job_with_timeout(
                     code = %err.code(),
                     job_id = %job.id,
                     attempt,
-                    "Scheduled job failed to start HarnessRunner: {err}"
+                    "Scheduled job failed to start RunEngine: {err}"
                 );
                 if attempt < MAX_TRANSIENT_JOB_RETRIES && err.class() == ErrorClass::Transient {
                     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -424,7 +424,7 @@ pub async fn execute_schedule_job_with_timeout(
 fn create_scheduled_conversation(
     ctx: &AppContext,
     job: &ScheduleJob,
-    skill: Option<&kernel::ScenarioPreset>,
+    skill: Option<&kernel::Skill>,
 ) -> AppResult<String> {
     let model = job
         .model

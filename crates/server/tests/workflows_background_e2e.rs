@@ -6,8 +6,8 @@
 //! 1. `CLAUDE.md` + Git status `<untrusted_project_context>` anchoring verified in actual gateway payload
 //! 2. Code-level Read-Before-Edit (`GRD-040`) blocking unread edits -> allowing after `workspace_read_file`
 //! 3. Grounded Completion Gate:
-//!    - `strict_grounding = false`: unverified "tests passed" claim populates `HarnessDonePayload.grounding_warnings` & `WorkflowState`
-//!    - `strict_grounding = true`: unverified claim triggers 1-pass `grounding_strict_retry`, model runs a real passing `node --test` command, and final `HarnessDonePayload.grounding_warnings` clears to empty!
+//!    - `strict_grounding = false`: unverified "tests passed" claim populates `RunDonePayload.grounding_warnings` & `WorkflowState`
+//!    - `strict_grounding = true`: unverified claim triggers 1-pass `grounding_strict_retry`, model runs a real passing `node --test` command, and final `RunDonePayload.grounding_warnings` clears to empty!
 //! 4. Plan-First Workflow (`Plan -> AwaitingApproval -> Approve (auto GitCheckpoint + permission upgrade) -> Execute -> Verify (real verify_cmd) -> Rollback`)
 //! 5. Real-time `BackgroundTaskUpdated` broadcasts + `<1s` `CancelBackgroundTask` killing live `sleep 30`.
 
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use app::AppContext;
 use kernel::{
-    BackgroundTaskInfo, BackgroundTaskKind, Command, Conversation, GlobalConfig, HarnessEvent,
+    BackgroundTaskInfo, BackgroundTaskKind, Command, Conversation, GlobalConfig, RunEvent,
     PermissionMode, RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
@@ -391,7 +391,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &Command::CreateConversation {
                 title: Some("Round 3 Full E2E".to_string()),
                 active_model: Some("gpt-4o".to_string()),
-                preset_id: None,
+                skill_id: None,
             },
         )
         .await
@@ -427,7 +427,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     model: Some("gpt-4o".to_string()),
                     enable_thinking: false,
                     enable_browser: false,
-                    preset_id: None,
+                    skill_id: None,
                 },
             },
         )
@@ -460,15 +460,15 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         );
     }
 
-    // Drain events and check HarnessDonePayload.grounding_warnings for Run 1
+    // Drain events and check RunDonePayload.grounding_warnings for Run 1
     let mut run1_done_warnings: Option<Vec<String>> = None;
     let mut saw_bg_event = false;
     while let Ok(sequenced) = events_rx.try_recv() {
         match sequenced.event {
-            HarnessEvent::Done(d) if d.run_id == run1.run_id => {
+            RunEvent::Done(d) if d.run_id == run1.run_id => {
                 run1_done_warnings = Some(d.grounding_warnings);
             }
-            HarnessEvent::BackgroundTaskUpdated(_) => saw_bg_event = true,
+            RunEvent::BackgroundTaskUpdated(_) => saw_bg_event = true,
             _ => {}
         }
     }
@@ -531,7 +531,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     model: Some("gpt-4o".to_string()),
                     enable_thinking: false,
                     enable_browser: false,
-                    preset_id: None,
+                    skill_id: None,
                 },
             },
         )
@@ -548,7 +548,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
 
     let mut run2_done_warnings: Option<Vec<String>> = None;
     while let Ok(sequenced) = events_rx.try_recv() {
-        if let HarnessEvent::Done(d) = sequenced.event {
+        if let RunEvent::Done(d) = sequenced.event {
             if d.run_id == run2.run_id {
                 run2_done_warnings = Some(d.grounding_warnings);
             }

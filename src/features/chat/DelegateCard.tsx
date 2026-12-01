@@ -18,7 +18,7 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import type { OffloadedRef } from "@/core/bindings";
+import type { StoredOutput } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { extractPreviewableArtifacts } from "@/core/markdown";
 import { ipc } from "@/core/transport";
@@ -38,7 +38,7 @@ import type {
 
 interface EvidenceLoadState {
   loading: boolean;
-  ref: OffloadedRef | null;
+  ref: StoredOutput | null;
   error: string | null;
 }
 
@@ -157,7 +157,7 @@ export function DelegateCard({
         [item.refId]: { loading: true, ref: null, error: null },
       }));
       try {
-        const fetched = await ipc.fetchOffloadedRef(item.refId);
+        const fetched = await ipc.fetchStoredOutput(item.refId);
         setEvidenceStateByRef((prev) => ({
           ...prev,
           [item.refId]: { loading: false, ref: fetched, error: null },

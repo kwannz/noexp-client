@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, BrowserAction, ErrorClass, RiskCategory,
+    AppError, AppResult, AskRequest, AskKind, BrowserAction, ErrorClass, RiskCategory,
     RuleLayer,
 };
 
@@ -230,8 +230,8 @@ impl RiskFinding {
         &self,
         conversation_id: String,
         space_id: Option<String>,
-    ) -> ApprovalRequest {
-        ApprovalRequest {
+    ) -> AskRequest {
+        AskRequest {
             request_id: Uuid::new_v4().to_string(),
             conversation_id,
             space_id,

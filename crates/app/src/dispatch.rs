@@ -9,13 +9,13 @@ use core::{
     HostKeyChallenge,
 };
 use kernel::{
-    AppError, AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest, BrowserExecResult,
+    AppError, AppResult, AskDecision, AskRequest, BrowserExecRequest, BrowserExecResult,
     BrowserSpaceState, ClientLogEntry, Command, CompactionSegment, Conversation,
-    ConversationTreeView, EventSink, GlobalConfig, HarnessEvent, HitlApprovalResolvedPayload,
-    MemoryStore, ModelSpec, OffloadedRef, PromptEnhanceResult, RetryMessageRequest,
-    RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest, SshConfigAlias,
+    ConversationTreeView, EventSink, GlobalConfig, RunEvent, AskResolvedPayload,
+    MemoryStore, ModelSpec, StoredOutput, PromptEnhanceResult, RetryMessageRequest,
+    RunStartedResponse, RunTraceEvent, Skill, SendMessageRequest, SshConfigAlias,
     SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary, TokenBudget,
-    DEFAULT_OFFLOAD_INLINE_CHARS,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -31,7 +31,7 @@ impl AppContext {
     async fn emit_space_snapshot(&self, sink: &dyn EventSink, space_id: &str) {
         if let Ok(spaces) = self.browser.list_spaces().await {
             if let Some(space) = spaces.into_iter().find(|s| s.space_id == space_id) {
-                sink.emit(HarnessEvent::BrowserSpaceUpdated(space));
+                sink.emit(RunEvent::BrowserSpaceUpdated(space));
             }
         }
     }
@@ -75,8 +75,8 @@ impl AppContext {
         self.model_client.sync_gateway_models(&effective).await
     }
 
-    pub fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
-        self.store.list_presets()
+    pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
+        self.store.list_skills()
     }
 
     pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
@@ -87,9 +87,9 @@ impl AppContext {
         &self,
         title: Option<String>,
         model: Option<String>,
-        preset_id: Option<String>,
+        skill_id: Option<String>,
     ) -> AppResult<Conversation> {
-        self.store.create_conversation(title, model, preset_id)
+        self.store.create_conversation(title, model, skill_id)
     }
 
     pub fn rename_conversation(
@@ -108,13 +108,13 @@ impl AppContext {
         self.store.update_conversation_model(conversation_id, model)
     }
 
-    pub fn update_conversation_preset(
+    pub fn update_conversation_skill(
         &self,
         conversation_id: &str,
-        preset_id: Option<&str>,
+        skill_id: Option<&str>,
     ) -> AppResult<Conversation> {
         self.store
-            .update_conversation_preset(conversation_id, preset_id)
+            .update_conversation_skill(conversation_id, skill_id)
     }
 
     pub async fn compact_conversation(
@@ -212,22 +212,22 @@ impl AppContext {
         self.store.get_tree_view(conversation_id)
     }
 
-    pub fn fetch_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
-        self.store.get_offloaded_ref(ref_id)
+    pub fn fetch_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput> {
+        self.store.get_stored_output(ref_id)
     }
 
     pub async fn enhance_prompt(
         &self,
         raw_prompt: &str,
-        preset_id: Option<&str>,
+        skill_id: Option<&str>,
         model_id: Option<&str>,
     ) -> AppResult<PromptEnhanceResult> {
         let mut config = self.store.get_config()?;
         if let Some(mid) = model_id.map(str::trim).filter(|s| !s.is_empty()) {
             config.default_model = mid.to_string();
         }
-        let preset = match preset_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(pid) => self.store.get_preset(pid)?,
+        let preset = match skill_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pid) => self.store.get_skill(pid)?,
             None => None,
         };
         enhance_prompt_via_gateway(
@@ -294,7 +294,7 @@ impl AppContext {
             .browser
             .allocate_space_with_profile(conversation_id, clean_profile)
             .await?;
-        sink.emit(HarnessEvent::BrowserSpaceUpdated(space.clone()));
+        sink.emit(RunEvent::BrowserSpaceUpdated(space.clone()));
         Ok(space)
     }
 
@@ -376,34 +376,34 @@ impl AppContext {
         note: Option<String>,
         sink: &dyn EventSink,
     ) -> AppResult<bool> {
-        self.resolve_approval_with_decision(request_id, approved, note, None, sink)
+        self.resolve_ask_with_decision(request_id, approved, note, None, sink)
     }
 
-    pub fn resolve_approval_with_decision(
+    pub fn resolve_ask_with_decision(
         &self,
         request_id: &str,
         approved: bool,
         note: Option<String>,
-        decision: Option<ApprovalDecision>,
+        decision: Option<AskDecision>,
         sink: &dyn EventSink,
     ) -> AppResult<bool> {
         let effective_decision = match decision {
             Some(d) => d,
-            None if approved => ApprovalDecision::ApproveOnce,
-            None => ApprovalDecision::Deny { note: note.clone() },
+            None if approved => AskDecision::ApproveOnce,
+            None => AskDecision::Deny { note: note.clone() },
         };
         let (eff_approved, eff_note) = match &effective_decision {
-            ApprovalDecision::ApproveOnce
-            | ApprovalDecision::ApproveForRun
-            | ApprovalDecision::AllowSessionPrefix { .. } => (true, note),
-            ApprovalDecision::Deny { note: deny_note } => (false, deny_note.clone().or(note)),
+            AskDecision::ApproveOnce
+            | AskDecision::ApproveForRun
+            | AskDecision::AllowSessionPrefix { .. } => (true, note),
+            AskDecision::Deny { note: deny_note } => (false, deny_note.clone().or(note)),
         };
         let resolved = self
             .approval_gate
             .resolve_with_decision(request_id, effective_decision)?;
         if resolved {
-            sink.emit(HarnessEvent::ApprovalResolved(
-                HitlApprovalResolvedPayload {
+            sink.emit(RunEvent::AskResolved(
+                AskResolvedPayload {
                     request_id: request_id.to_string(),
                     approved: eff_approved,
                     note: eff_note,
@@ -413,7 +413,7 @@ impl AppContext {
         Ok(resolved)
     }
 
-    pub fn list_pending_approvals(&self) -> Vec<ApprovalRequest> {
+    pub fn list_pending_asks(&self) -> Vec<AskRequest> {
         self.approval_gate.list_pending()
     }
 
@@ -431,7 +431,7 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
         let saved = self.ssh.save_profile(profile).await?;
-        sink.emit(HarnessEvent::SshStatusUpdated(saved.clone()));
+        sink.emit(RunEvent::SshStatusUpdated(saved.clone()));
         Ok(saved)
     }
 
@@ -538,13 +538,13 @@ impl AppContext {
         };
         match final_attempt {
             Ok(profile) => {
-                sink.emit(HarnessEvent::SshStatusUpdated(profile.clone()));
+                sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
                 Ok(profile)
             }
             Err(err) => {
                 if let Ok(mut updated) = self.ssh.get_profile(profile_id).await {
                     updated.last_error = Some(err.to_string());
-                    sink.emit(HarnessEvent::SshStatusUpdated(updated));
+                    sink.emit(RunEvent::SshStatusUpdated(updated));
                 }
                 Err(err)
             }
@@ -557,7 +557,7 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
         let profile = self.ssh.disconnect_profile(profile_id).await?;
-        sink.emit(HarnessEvent::SshStatusUpdated(profile.clone()));
+        sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
         Ok(profile)
     }
 
@@ -607,7 +607,7 @@ impl AppContext {
                 req.conversation_id.as_deref(),
                 &req.profile_id,
                 &req.command,
-                DEFAULT_OFFLOAD_INLINE_CHARS,
+                DEFAULT_STORED_OUTPUT_INLINE_CHARS,
                 None,
             )
             .await;
@@ -625,7 +625,7 @@ impl AppContext {
                                 req.conversation_id.as_deref(),
                                 &req.profile_id,
                                 &req.command,
-                                DEFAULT_OFFLOAD_INLINE_CHARS,
+                                DEFAULT_STORED_OUTPUT_INLINE_CHARS,
                                 None,
                             )
                             .await

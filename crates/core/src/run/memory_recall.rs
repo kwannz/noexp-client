@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use kernel::{
     BrowserDriver, CapabilityKind, CompactionLevel, CompactionSegment, Embedder, EventSink,
-    HarnessPhase, MemorySearchHit, MemoryStore, MessageNode, MessageRole, ScenarioPreset,
+    RunPhase, MemorySearchHit, MemoryStore, MessageNode, MessageRole, Skill,
     SshHostState, Store,
 };
 
@@ -118,7 +118,7 @@ pub(crate) async fn recall_l5_memories_for_turn(
                     .map(|h| format!("{}:{}", h.entry.palace_id, h.entry.id))
                     .collect();
                 trace.record(
-                    HarnessPhase::CompilingPrompt,
+                    RunPhase::CompilingPrompt,
                     0,
                     0,
                     0,
@@ -136,7 +136,7 @@ pub(crate) async fn recall_l5_memories_for_turn(
                 "Automatic L5 memory recall failed; continuing turn without recalled memories"
             );
             trace.record(
-                HarnessPhase::CompilingPrompt,
+                RunPhase::CompilingPrompt,
                 0,
                 0,
                 0,
@@ -233,7 +233,7 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
         Ok(saved) => {
             if !saved.is_empty() {
                 trace.record(
-                    HarnessPhase::CompilingPrompt,
+                    RunPhase::CompilingPrompt,
                     0,
                     0,
                     0,
@@ -252,7 +252,7 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
                 "Level 4 auto-distillation failed after compaction; continuing without blocking"
             );
             trace.record(
-                HarnessPhase::CompilingPrompt,
+                RunPhase::CompilingPrompt,
                 0,
                 0,
                 0,
@@ -280,7 +280,7 @@ pub(crate) async fn compute_active_tool_flags(
     browser: &dyn BrowserDriver,
     ssh: &SshManager,
     conversation_id: &str,
-    preset: Option<&ScenarioPreset>,
+    preset: Option<&Skill>,
     composer_enable_browser: bool,
     has_offloaded_refs: bool,
     mounted_palace_ids: &[String],

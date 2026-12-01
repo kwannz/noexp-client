@@ -4,7 +4,7 @@
 //! `AgentRun | SubAgent | Schedule | Terminal | Ssh | Plugin | Workflow`.
 //!
 //! Every registration, progress update, or terminal transition immediately broadcasts
-//! `HarnessEvent::BackgroundTaskUpdated(info)` via `EventSink`. Supports priority-sorted
+//! `RunEvent::BackgroundTaskUpdated(info)` via `EventSink`. Supports priority-sorted
 //! listing (active first, then recent finished) and real per-kind cancellation hooks.
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use chrono::Utc;
 
 use kernel::{
     AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, EventSink,
-    HarnessEvent, HarnessPhase, RetryMessageRequest, RunStartedResponse, SendMessageRequest,
+    RunEvent, RunPhase, RetryMessageRequest, RunStartedResponse, SendMessageRequest,
     SshExecResult, WorkflowStage, WorkflowState,
 };
 
@@ -78,7 +78,7 @@ impl BackgroundTaskTracker {
         Self::default()
     }
 
-    /// Registers or upserts a task and broadcasts `HarnessEvent::BackgroundTaskUpdated`.
+    /// Registers or upserts a task and broadcasts `RunEvent::BackgroundTaskUpdated`.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_task(
         &self,
@@ -134,7 +134,7 @@ impl BackgroundTaskTracker {
             prune_finished_locked(&mut guard);
             info
         };
-        sink.emit(HarnessEvent::BackgroundTaskUpdated(info.clone()));
+        sink.emit(RunEvent::BackgroundTaskUpdated(info.clone()));
         info
     }
 
@@ -207,7 +207,7 @@ impl BackgroundTaskTracker {
             info_opt
         };
         if let Some(ref info) = updated {
-            sink.emit(HarnessEvent::BackgroundTaskUpdated(info.clone()));
+            sink.emit(RunEvent::BackgroundTaskUpdated(info.clone()));
         }
         updated
     }
@@ -492,7 +492,7 @@ impl AppContext {
     }
 
     /// Spawns a lightweight background loop forwarding `BackgroundTaskUpdated` and
-    /// background scheduler lifecycle events (`ApprovalRequired`, `ApprovalResolved`,
+    /// background scheduler lifecycle events (`AskRequired`, `AskResolved`,
     /// `Done`, `Error`) from `AppContext::subscribe_events()` into `sink` (Desktop Tauri shell).
     /// Interactive Desktop commands emit directly to `make_tauri_event_sink` without using
     /// `events_tx`, so this forwarder produces zero duplicate events.
@@ -502,19 +502,19 @@ impl AppContext {
             loop {
                 match rx.recv().await {
                     Ok(sequenced) => match sequenced.event {
-                        ev @ (HarnessEvent::BackgroundTaskUpdated(_)
-                        | HarnessEvent::ApprovalRequired(_)
-                        | HarnessEvent::ApprovalResolved(_)
-                        | HarnessEvent::Done(_)
-                        | HarnessEvent::Error(_)) => sink.emit(ev),
-                        HarnessEvent::Phase(_)
-                        | HarnessEvent::Reasoning(_)
-                        | HarnessEvent::Delta(_)
-                        | HarnessEvent::AttemptReset(_)
-                        | HarnessEvent::BrowserSpaceUpdated(_)
-                        | HarnessEvent::SshStatusUpdated(_)
-                        | HarnessEvent::MemoryRemembered(_)
-                        | HarnessEvent::TerminalStreamChunk(_) => {}
+                        ev @ (RunEvent::BackgroundTaskUpdated(_)
+                        | RunEvent::AskRequired(_)
+                        | RunEvent::AskResolved(_)
+                        | RunEvent::Done(_)
+                        | RunEvent::Error(_)) => sink.emit(ev),
+                        RunEvent::Phase(_)
+                        | RunEvent::Reasoning(_)
+                        | RunEvent::Delta(_)
+                        | RunEvent::AttemptReset(_)
+                        | RunEvent::BrowserSpaceUpdated(_)
+                        | RunEvent::SshStatusUpdated(_)
+                        | RunEvent::MemoryRemembered(_)
+                        | RunEvent::TerminalStreamChunk(_) => {}
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -668,9 +668,9 @@ struct AgentRunTrackingSink {
 }
 
 impl EventSink for AgentRunTrackingSink {
-    fn emit(&self, event: HarnessEvent) {
+    fn emit(&self, event: RunEvent) {
         match &event {
-            HarnessEvent::Phase(p) => {
+            RunEvent::Phase(p) => {
                 let is_root = {
                     let mut guard = self
                         .root_run_id
@@ -695,32 +695,32 @@ impl EventSink for AgentRunTrackingSink {
                     )
                 };
                 let (status, stage, pct) = match p.phase {
-                    HarnessPhase::Idle => (BackgroundTaskStatus::Queued, "idle", Some(0)),
-                    HarnessPhase::CompilingPrompt => {
+                    RunPhase::Idle => (BackgroundTaskStatus::Queued, "idle", Some(0)),
+                    RunPhase::CompilingPrompt => {
                         (BackgroundTaskStatus::Running, "compiling", Some(15))
                     }
-                    HarnessPhase::Streaming => {
+                    RunPhase::Streaming => {
                         (BackgroundTaskStatus::Running, "streaming", Some(55))
                     }
-                    HarnessPhase::ExecutingTool => {
+                    RunPhase::ExecutingTool => {
                         (BackgroundTaskStatus::Running, "executing_tool", Some(70))
                     }
-                    HarnessPhase::AwaitingApproval => (
+                    RunPhase::AwaitingApproval => (
                         BackgroundTaskStatus::AwaitingApproval,
                         "awaiting_approval",
                         Some(75),
                     ),
-                    HarnessPhase::SelfHealing => {
+                    RunPhase::SelfHealing => {
                         (BackgroundTaskStatus::Running, "self_healing", Some(65))
                     }
-                    HarnessPhase::Completed => {
+                    RunPhase::Completed => {
                         (BackgroundTaskStatus::Completed, "completed", Some(100))
                     }
-                    HarnessPhase::Cancelled => {
+                    RunPhase::Cancelled => {
                         (BackgroundTaskStatus::Cancelled, "cancelled", None)
                     }
-                    HarnessPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
-                    HarnessPhase::Interrupted => {
+                    RunPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
+                    RunPhase::Interrupted => {
                         (BackgroundTaskStatus::Failed, "interrupted", None)
                     }
                 };
@@ -749,7 +749,7 @@ impl EventSink for AgentRunTrackingSink {
                     return;
                 }
             }
-            HarnessEvent::BackgroundTaskUpdated(info) => {
+            RunEvent::BackgroundTaskUpdated(info) => {
                 let target_id = if info.kind == BackgroundTaskKind::Terminal {
                     info.task_id
                         .strip_prefix("term:")
@@ -759,7 +759,7 @@ impl EventSink for AgentRunTrackingSink {
                 };
                 self.tracker.record_external_task(info.clone(), target_id);
             }
-            HarnessEvent::Done(d) => {
+            RunEvent::Done(d) => {
                 self.tracker.finish_task(
                     &format!("run:{}", d.run_id),
                     BackgroundTaskStatus::Completed,
@@ -767,7 +767,7 @@ impl EventSink for AgentRunTrackingSink {
                     self.inner.as_ref(),
                 );
             }
-            HarnessEvent::Error(e) if e.terminal => {
+            RunEvent::Error(e) if e.terminal => {
                 self.tracker.finish_task(
                     &format!("run:{}", e.run_id),
                     BackgroundTaskStatus::Failed,

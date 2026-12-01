@@ -22,9 +22,9 @@ use core::tools::{
     WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
 };
 use kernel::{
-    AppResult, ApprovalDecision, EventSink, ExternalCliTool, GitCheckpoint, GlobalConfig,
-    HarnessEvent, PermissionMode, RuleLayer, SandboxAvailability, TerminalExecRequest,
-    TerminalExecResult, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppResult, AskDecision, EventSink, ExternalCliTool, GitCheckpoint, GlobalConfig,
+    RunEvent, PermissionMode, RuleLayer, SandboxAvailability, TerminalExecRequest,
+    TerminalExecResult, WorkspaceHost, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use store::SqliteStore;
 use tempfile::tempdir;
@@ -164,7 +164,7 @@ impl WorkspaceHost for StubWorkspaceHost {
                 exit_code: 0,
                 stdout,
                 stderr: String::new(),
-                offloaded_ref_id: None,
+                stored_output_id: None,
                 duration_ms: 12,
             })
         })
@@ -508,14 +508,14 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             .expect("conv");
         let cfg = store.get_config().expect("cfg");
         let gate = AskGate::new();
-        let events = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
         let events_clone = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
             events_clone.lock().expect("lock events").push(ev);
         });
         let (_cancel_tx, cancel_rx) = watch::channel(false);
         let host = StubWorkspaceHost {
-            output_len: DEFAULT_OFFLOAD_INLINE_CHARS + 512,
+            output_len: DEFAULT_STORED_OUTPUT_INLINE_CHARS + 512,
         };
 
         // Write in AutoEdit succeeds without AskGate; read verifies content
@@ -563,7 +563,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                     gate_for_resolver
                         .resolve_with_decision(
                             &req.request_id,
-                            ApprovalDecision::AllowSessionPrefix {
+                            AskDecision::AllowSessionPrefix {
                                 prefix: "cargo check:*".to_string(),
                             },
                         )
@@ -598,7 +598,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         resolver.await.expect("resolver joined");
         assert_eq!(res1.exit_code, 0);
         assert!(
-            res1.offloaded_ref_id.is_some(),
+            res1.stored_output_id.is_some(),
             "oversized terminal output must be offloaded to StoredOutput"
         );
 
@@ -629,7 +629,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                         gate_for_unsafe
                             .resolve_with_decision(
                                 &req.request_id,
-                                ApprovalDecision::AllowSessionPrefix {
+                                AskDecision::AllowSessionPrefix {
                                     prefix: prefix_owned,
                                 },
                             )
@@ -662,7 +662,7 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         let captured = events.lock().expect("lock events");
         assert!(captured
             .iter()
-            .any(|e| matches!(e, HarnessEvent::TerminalStreamChunk(_))));
+            .any(|e| matches!(e, RunEvent::TerminalStreamChunk(_))));
         assert_eq!(
             store
                 .list_terminal_history(Some(&conv.id), 10)

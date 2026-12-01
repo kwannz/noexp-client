@@ -1,5 +1,5 @@
 import type {
-  ScenarioPreset,
+  Skill,
   TodoItem,
   TodoPriority,
   WorkTaskItem,
@@ -293,7 +293,7 @@ export function filterWorkTaskTree(
  */
 export function expandSkillChecklistToSubtasks(
   parentTask: WorkTaskItem,
-  skill: Pick<ScenarioPreset, "title" | "checklist" | "recommendedRole" | "tags">,
+  skill: Pick<Skill, "title" | "checklist" | "recommendedRole" | "tags">,
 ): WorkTaskItem[] {
   const now = new Date().toISOString();
   const baseTags = Array.from(new Set([...parentTask.tags, ...skill.tags]));

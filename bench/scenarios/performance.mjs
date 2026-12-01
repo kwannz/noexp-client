@@ -109,7 +109,7 @@ async function readLatency(g, out, card, sampleConvId) {
     ["get_token_budget", { conversationId: sampleConvId }],
     ["get_config", undefined],
     ["list_models", undefined],
-    ["list_presets", undefined],
+    ["list_skills", undefined],
   ];
   const rows = [];
   for (const [label, args, real] of cmds) {
@@ -286,7 +286,7 @@ export async function runPerformance(ctx) {
     card.check("C2", "5,000-chunk stream: nothing lost or reordered", "must", "byte-identical to what the gateway sent", burst.streamIdentical && burst.storedIdentical, `live stream identical: ${burst.streamIdentical}; stored identical: ${burst.storedIdentical}`, `Burst (gateway wrote 5,000 chunks in ${fmtMs(burst.gatewayWriteMs)}): ${integrity(burst)}. Paced variant (one chunk per event-loop turn, written in ${fmtMs(paced.gatewayWriteMs)}): ${integrity(paced)}.`);
     card.check("C3", "5,000-chunk stream: throughput to the client", "scored", ">= 2,000 chunks/s", burst.chunksPerSec !== null && burst.chunksPerSec >= 2000, burst.chunksPerSec === null ? "no deltas received" : `${burst.chunksPerSec} chunks/s`, `5,000 gateway chunks reached the client as ${burst.deltaEvents} delta events over ${fmtMs(burst.spanMs)} (gateway first write -> last delta at the client); run wall time ${fmtS(burst.wallMs)}. Paced variant: ${paced.chunksPerSec} chunks/s.`);
 
-    const sample = g.client.events.find((e) => e.event === "harness:done")?.payload.conversationId;
+    const sample = g.client.events.find((e) => e.event === "run:done")?.payload.conversationId;
     await readLatency(g, out, card, sample);
     out.rssAfterSmallMb = (g.server.rssKb() ?? 0) / 1024;
 

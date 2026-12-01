@@ -15,12 +15,12 @@ import {
   X,
 } from "lucide-react";
 import type {
-  HarnessPhase,
+  RunPhase,
   InterruptedRunInfo,
   MemoryEntry,
   MessageNode,
   ModelSpec,
-  ScenarioPreset,
+  Skill,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
@@ -54,9 +54,9 @@ interface ChatStreamProps {
   activePath: MessageNode[];
   nodes: Record<string, MessageNode>;
   models: ModelSpec[];
-  activePreset: ScenarioPreset | null;
+  activePreset: Skill | null;
   streamingMessageId: string | null;
-  harnessPhase: HarnessPhase;
+  harnessPhase: RunPhase;
   hasApiKey: boolean;
   gatewayLabel?: string;
   scrollSignal: number;

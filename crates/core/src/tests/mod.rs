@@ -7,8 +7,8 @@ use kernel::{BrowserDriver, GlobalConfig, ModelClient, SshDriver, Store};
 use net::HttpModelClient;
 use store::SqliteStore;
 
-use crate::guard::ApprovalGate;
-use crate::run::HarnessRunner;
+use crate::guard::AskGate;
+use crate::run::RunEngine;
 use crate::tools::SshManager;
 
 mod agentic;
@@ -20,7 +20,7 @@ pub(super) fn setup_runner_with_gateway(
     gateway_url: String,
     max_retries: u32,
     balance_usd: f64,
-) -> (Arc<SqliteStore>, HarnessRunner) {
+) -> (Arc<SqliteStore>, RunEngine) {
     let sqlite = Arc::new(SqliteStore::open_in_memory().expect("in-memory sqlite"));
     let config = GlobalConfig {
         gateway_base_url: gateway_url,
@@ -35,12 +35,12 @@ pub(super) fn setup_runner_with_gateway(
     let store: Arc<dyn Store> = sqlite.clone();
     let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
     let browser: Arc<dyn BrowserDriver> = Arc::new(MockBrowserDriver::default());
-    let approvals = Arc::new(ApprovalGate::new());
+    let approvals = Arc::new(AskGate::new());
     let ssh = Arc::new(SshManager::new(
         Arc::clone(&store),
         Arc::new(MockSshExecutor::new()) as Arc<dyn SshDriver>,
     ));
-    let runner = HarnessRunner::new(model_client, store, browser, approvals, ssh);
+    let runner = RunEngine::new(model_client, store, browser, approvals, ssh);
     (sqlite, runner)
 }
 

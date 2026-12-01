@@ -1,6 +1,6 @@
 use kernel::{
     AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView, GlobalConfig,
-    MessageNode, MessageRole, ModelCalibration, OffloadedRef, RunTraceEvent, ScenarioPreset,
+    MessageNode, MessageRole, ModelCalibration, StoredOutput, RunTraceEvent, Skill,
     SshHostConfig, Store, TokenBudget, TokenUsage,
 };
 
@@ -20,12 +20,12 @@ impl Store for SqliteStore {
         SqliteStore::deduct_balance(self, amount_usd)
     }
 
-    fn list_presets(&self) -> AppResult<Vec<ScenarioPreset>> {
-        SqliteStore::list_presets(self)
+    fn list_skills(&self) -> AppResult<Vec<Skill>> {
+        SqliteStore::list_skills(self)
     }
 
-    fn get_preset(&self, preset_id: &str) -> AppResult<Option<ScenarioPreset>> {
-        SqliteStore::get_preset(self, preset_id)
+    fn get_skill(&self, preset_id: &str) -> AppResult<Option<Skill>> {
+        SqliteStore::get_skill(self, preset_id)
     }
 
     fn create_conversation(
@@ -75,12 +75,12 @@ impl Store for SqliteStore {
         SqliteStore::update_conversation_model(self, conversation_id, model)
     }
 
-    fn update_conversation_preset(
+    fn update_conversation_skill(
         &self,
         conversation_id: &str,
         preset_id: Option<&str>,
     ) -> AppResult<Conversation> {
-        SqliteStore::update_conversation_preset(self, conversation_id, preset_id)
+        SqliteStore::update_conversation_skill(self, conversation_id, preset_id)
     }
 
     fn update_conversation_rolling_summary(
@@ -214,23 +214,23 @@ impl Store for SqliteStore {
         TreeEngine::new(self.clone()).get_token_budget(conversation_id)
     }
 
-    fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef> {
-        SqliteStore::save_offloaded_ref(self, entry)
+    fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput> {
+        SqliteStore::save_stored_output(self, entry)
     }
-    fn save_offloaded_ref_for_conversation(
+    fn save_stored_output_for_conversation(
         &self,
         conversation_id: Option<&str>,
-        entry: &OffloadedRef,
-    ) -> AppResult<OffloadedRef> {
-        SqliteStore::save_offloaded_ref_for_conversation(self, conversation_id, entry)
+        entry: &StoredOutput,
+    ) -> AppResult<StoredOutput> {
+        SqliteStore::save_stored_output_for_conversation(self, conversation_id, entry)
     }
 
-    fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
-        SqliteStore::get_offloaded_ref(self, ref_id)
+    fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput> {
+        SqliteStore::get_stored_output(self, ref_id)
     }
 
-    fn count_offloaded_refs(&self) -> AppResult<usize> {
-        SqliteStore::count_offloaded_refs(self)
+    fn count_stored_outputs(&self) -> AppResult<usize> {
+        SqliteStore::count_stored_outputs(self)
     }
 
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>> {
@@ -297,7 +297,7 @@ impl Store for SqliteStore {
         conversation_id: &str,
         assistant_message_id: &str,
         model_id: &str,
-        phase: kernel::HarnessPhase,
+        phase: kernel::RunPhase,
     ) -> AppResult<()> {
         SqliteStore::upsert_run_state(
             self,
@@ -472,14 +472,14 @@ impl Store for SqliteStore {
         SqliteStore::delete_custom_role(self, role_id)
     }
 
-    fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> {
-        SqliteStore::save_preset(self, preset)
+    fn save_skill(&self, preset: &Skill) -> AppResult<Skill> {
+        SqliteStore::save_skill(self, preset)
     }
-    fn delete_preset(&self, preset_id: &str) -> AppResult<bool> {
-        SqliteStore::delete_preset(self, preset_id)
+    fn delete_skill(&self, preset_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_skill(self, preset_id)
     }
-    fn increment_preset_usage(&self, preset_id: &str) -> AppResult<()> {
-        SqliteStore::increment_preset_usage(self, preset_id)
+    fn increment_skill_usage(&self, preset_id: &str) -> AppResult<()> {
+        SqliteStore::increment_skill_usage(self, preset_id)
     }
     fn update_conversation_tags(
         &self,

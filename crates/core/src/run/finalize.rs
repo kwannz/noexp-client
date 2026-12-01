@@ -11,7 +11,7 @@ use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, ConversationTreeView, EventSink, GatewayReportedUsage, GlobalConfig,
-    HarnessDonePayload, HarnessEvent, HarnessPhase, ModelCalibration, ModelSpec, ToolCallRequest,
+    RunDonePayload, RunEvent, RunPhase, ModelCalibration, ModelSpec, ToolCallRequest,
 };
 
 use crate::context::compact_conversation_with_model as run_model_compaction;
@@ -22,7 +22,7 @@ use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, ReasoningTimer, RunTraceRecorder,
 };
 use crate::run::protocol_helpers::compute_token_usage;
-use crate::run::runner::{HarnessRunner, PreparedRun, RunOutcome};
+use crate::run::runner::{RunEngine, PreparedRun, RunOutcome};
 use crate::run::workspace_hooks::{evaluate_run_grounding, sync_ledger_to_workflow_state};
 
 /// Shared partial output buffer allowing the outer panic recovery handler (H1/H2)
@@ -89,7 +89,7 @@ fn extract_panic_message(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
-impl HarnessRunner {
+impl RunEngine {
     pub(crate) fn persist_partial_output(
         &self,
         run_id: &str,
@@ -216,7 +216,7 @@ impl HarnessRunner {
             .filter(|s| !s.is_empty())
             .unwrap_or("Generation cancelled by user");
         trace.record(
-            HarnessPhase::Cancelled,
+            RunPhase::Cancelled,
             0,
             0,
             0,
@@ -227,7 +227,7 @@ impl HarnessRunner {
         emit_phase(
             sink,
             prepared,
-            HarnessPhase::Cancelled,
+            RunPhase::Cancelled,
             Some(cancel_msg.to_string()),
         );
         Ok(RunOutcome {
@@ -315,7 +315,7 @@ impl HarnessRunner {
         let budget = self.store.get_token_budget(&prepared.conversation_id)?;
 
         trace.record(
-            HarnessPhase::Completed,
+            RunPhase::Completed,
             0,
             0,
             0,
@@ -326,8 +326,8 @@ impl HarnessRunner {
                 usage.prompt_tokens, usage.completion_tokens, usage.total_tokens
             ),
         );
-        emit_phase(sink, prepared, HarnessPhase::Completed, None);
-        sink.emit(HarnessEvent::Done(HarnessDonePayload {
+        emit_phase(sink, prepared, RunPhase::Completed, None);
+        sink.emit(RunEvent::Done(RunDonePayload {
             run_id: prepared.run_id.clone(),
             conversation_id: prepared.conversation_id.clone(),
             message_id: prepared.assistant_message_id.clone(),
@@ -471,7 +471,7 @@ impl HarnessRunner {
         partial_buf.set(&total_content, &total_reasoning);
 
         trace.record(
-            HarnessPhase::Streaming,
+            RunPhase::Streaming,
             turn,
             0,
             step,
@@ -597,7 +597,7 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                     "loop_limit_wrap_up_failed",
                 );
                 trace.record(
-                    HarnessPhase::Failed,
+                    RunPhase::Failed,
                     wrap_up_turn,
                     0,
                     step,
@@ -606,7 +606,7 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                     reason.clone(),
                 );
                 emit_error(sink, prepared, &reason, None, true);
-                emit_phase(sink, prepared, HarnessPhase::Failed, Some(reason));
+                emit_phase(sink, prepared, RunPhase::Failed, Some(reason));
                 Err(loop_err)
             }
         }

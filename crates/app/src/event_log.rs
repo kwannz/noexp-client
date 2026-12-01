@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use kernel::HarnessEvent;
+use kernel::RunEvent;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -20,7 +20,7 @@ pub const EVENT_REPLAY_BUFFER_CAPACITY: usize = 8192;
 pub struct SequencedStreamEvent {
     pub stream_id: u64,
     #[serde(flatten)]
-    pub event: HarnessEvent,
+    pub event: RunEvent,
 }
 
 pub struct EventSubscription {
@@ -81,7 +81,7 @@ impl EventReplayLog {
 
     /// Assigns a monotonic stream ID, records the event in the bounded replay ring,
     /// and broadcasts it to all live subscribers atomically under the buffer lock.
-    pub fn publish(&self, event: HarnessEvent) -> SequencedStreamEvent {
+    pub fn publish(&self, event: RunEvent) -> SequencedStreamEvent {
         let mut guard = self.lock_state();
         guard.head_stream_id = guard.head_stream_id.saturating_add(1);
         let item = SequencedStreamEvent {

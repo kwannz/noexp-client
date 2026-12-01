@@ -11,20 +11,20 @@ use tokio::sync::watch;
 use drivers::{MockBrowserDriver, MockSshExecutor};
 use kernel::{
     AppError, AppResult, CompactionLevel, EventSink, GatewayReportedUsage, GlobalConfig,
-    HarnessEvent, MessageRole, ModelClient, ModelSpec, ModelStreamRequest, ScenarioPreset,
+    RunEvent, MessageRole, ModelClient, ModelSpec, ModelStreamRequest, Skill,
     SendMessageRequest, Store, StreamAttemptError, StreamAttemptOutput,
 };
 use net::HttpModelClient;
 use store::SqliteStore;
 
 use crate::context::maybe_compact_context;
-use crate::guard::ApprovalGate;
+use crate::guard::AskGate;
 use crate::prompt::compile_prompt_with_segments;
-use crate::run::HarnessRunner;
+use crate::run::RunEngine;
 use crate::tools::SshManager;
 
 struct RecordingSink {
-    events: Mutex<Vec<HarnessEvent>>,
+    events: Mutex<Vec<RunEvent>>,
 }
 
 impl RecordingSink {
@@ -34,13 +34,13 @@ impl RecordingSink {
         }
     }
 
-    fn events(&self) -> Vec<HarnessEvent> {
+    fn events(&self) -> Vec<RunEvent> {
         self.events.lock().expect("events").clone()
     }
 }
 
 impl EventSink for RecordingSink {
-    fn emit(&self, event: HarnessEvent) {
+    fn emit(&self, event: RunEvent) {
         self.events.lock().expect("events").push(event);
     }
 }
@@ -90,7 +90,7 @@ impl ModelClient for SequenceClient {
         &self,
         _config: &GlobalConfig,
         _raw_prompt: &str,
-        _preset: Option<&ScenarioPreset>,
+        _preset: Option<&Skill>,
     ) -> AppResult<Option<String>> {
         Ok(None)
     }
@@ -108,7 +108,7 @@ fn setup_store_and_runner(
     client: Arc<dyn ModelClient>,
     model_id: &str,
     gateway_url: &str,
-) -> (tempfile::TempDir, Arc<SqliteStore>, HarnessRunner, String) {
+) -> (tempfile::TempDir, Arc<SqliteStore>, RunEngine, String) {
     let dir = tempdir().expect("tempdir");
     let store = Arc::new(SqliteStore::open(dir.path().join("ctx.db")).expect("open db"));
     let cfg = GlobalConfig {
@@ -121,14 +121,14 @@ fn setup_store_and_runner(
     let conv = store
         .create_conversation(Some("Ctx Test".to_string()), Some(model_id.to_string()), None)
         .expect("create conv");
-    let approvals = Arc::new(ApprovalGate::default());
+    let approvals = Arc::new(AskGate::default());
     let browser = Arc::new(MockBrowserDriver::default());
     let store_trait: Arc<dyn Store> = store.clone();
     let ssh = Arc::new(SshManager::new(
         store_trait.clone(),
         Arc::new(MockSshExecutor::default()),
     ));
-    let runner = HarnessRunner::new(client, store_trait, browser, approvals, ssh)
+    let runner = RunEngine::new(client, store_trait, browser, approvals, ssh)
         .with_retry_base_backoff(Duration::from_millis(5));
     (dir, store, runner, conv.id)
 }
@@ -196,7 +196,7 @@ async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
             content: "Short calibration message".to_string(),
             attachments: vec![],
             model: Some("custom-unknown-model".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })
@@ -232,7 +232,7 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
             content: huge,
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })
@@ -295,7 +295,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             content: "Latest user question".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })
@@ -316,7 +316,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         sink_a
             .events()
             .iter()
-            .any(|e| matches!(e, HarnessEvent::Error(err) if !err.terminal && err.message.contains("compaction failed"))),
+            .any(|e| matches!(e, RunEvent::Error(err) if !err.terminal && err.message.contains("compaction failed"))),
         "C-03: expected non-terminal compaction failure warning"
     );
 
@@ -417,7 +417,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             content: "Continue task".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })
@@ -604,7 +604,7 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             content: "Proceed with the final deployment sign-off.".to_string(),
             attachments: vec![],
             model: Some("gemini-2.5-pro".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })

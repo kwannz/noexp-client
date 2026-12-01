@@ -39,10 +39,10 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
 
   // Active vs Recent status classification
   for (const active of ["queued", "running", "awaiting_approval"]) {
-    assert.equal(wfMod.isTaskActive(active), true, `${active} must be active`);
+    assert.equal(wfMod.isBackgroundJobActive(active), true, `${active} must be active`);
   }
   for (const recent of ["completed", "cancelled", "failed"]) {
-    assert.equal(wfMod.isTaskActive(recent), false, `${recent} must be recent`);
+    assert.equal(wfMod.isBackgroundJobActive(recent), false, `${recent} must be recent`);
   }
 
   const base = {
@@ -57,7 +57,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
   };
 
   let tasks = [];
-  tasks = wfMod.upsertBackgroundTask(tasks, {
+  tasks = wfMod.upsertBackgroundJob(tasks, {
     ...base,
     taskId: "t-done",
     kind: "terminal",
@@ -66,7 +66,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
     updatedAt: "2026-12-01T09:05:00Z",
     cancellable: false,
   });
-  tasks = wfMod.upsertBackgroundTask(tasks, {
+  tasks = wfMod.upsertBackgroundJob(tasks, {
     ...base,
     taskId: "t-run",
     kind: "agent_run",
@@ -74,7 +74,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
     status: "running",
     updatedAt: "2026-12-01T09:02:00Z",
   });
-  tasks = wfMod.upsertBackgroundTask(tasks, {
+  tasks = wfMod.upsertBackgroundJob(tasks, {
     ...base,
     taskId: "t-wait",
     kind: "workflow",
@@ -90,7 +90,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
   );
 
   // Upsert replaces existing taskId cleanly when transitioning to completed
-  tasks = wfMod.upsertBackgroundTask(tasks, {
+  tasks = wfMod.upsertBackgroundJob(tasks, {
     ...base,
     taskId: "t-run",
     kind: "agent_run",
@@ -99,7 +99,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
     updatedAt: "2026-12-01T09:06:00Z",
     cancellable: false,
   });
-  const parted = wfMod.partitionBackgroundTasks(tasks);
+  const parted = wfMod.partitionBackgroundJobs(tasks);
   assert.deepEqual(
     parted.active.map((t) => t.taskId),
     ["t-wait"],
@@ -110,7 +110,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
   );
 
   assert.equal(
-    wfMod.formatTaskDuration(
+    wfMod.formatBackgroundJobDuration(
       "2026-12-01T09:00:00Z",
       "2026-12-01T09:00:45Z",
       undefined,
@@ -119,7 +119,7 @@ test("[R3-2A-1] Background task active/recent partitioning, upsert sorting, and 
     "45s",
   );
   assert.equal(
-    wfMod.formatTaskDuration(
+    wfMod.formatBackgroundJobDuration(
       "2026-12-01T09:00:00Z",
       "2026-12-01T09:02:15Z",
       undefined,
@@ -206,7 +206,7 @@ test("[R3-2A-2] Plan-First workflow stages, step creation, and Drawer/Pill/Card 
 
   assert.match(storeSrc, /ipc\.listen\("background:task_updated"/);
   assert.match(storeSrc, /ipc\.listBackgroundTasks\(\)/);
-  assert.match(storeSrc, /ipc\.cancelBackgroundTask\(taskId\)/);
+  assert.match(storeSrc, /ipc\.cancelBackgroundTask\(jobId\)/);
   assert.match(storeSrc, /ipc\.getWorkflowState\(conversationId\)/);
   assert.match(storeSrc, /ipc\.saveWorkflowPlan\(nextState\)/);
   assert.match(storeSrc, /ipc\.approveWorkflowPlan\(conversationId\)/);

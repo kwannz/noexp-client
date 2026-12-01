@@ -1,6 +1,6 @@
 //! Browser HandOff / TakeOver / normal-end `finish_space` lifecycle hooks (Section 6.7 / R-09).
 
-use kernel::{BrowserControlState, BrowserDriver, EventSink, HarnessEvent, HarnessPhase, Store};
+use kernel::{BrowserControlState, BrowserDriver, EventSink, RunEvent, RunPhase, Store};
 
 use crate::run::events::RunTraceRecorder;
 
@@ -37,9 +37,9 @@ pub(crate) async fn resume_handed_off_browser_if_needed(
         match browser.take_over_space(&space.space_id).await {
             Ok(updated) => {
                 took_over_any = true;
-                sink.emit(HarnessEvent::BrowserSpaceUpdated(updated));
+                sink.emit(RunEvent::BrowserSpaceUpdated(updated));
                 trace.record(
-                    HarnessPhase::CompilingPrompt,
+                    RunPhase::CompilingPrompt,
                     0,
                     0,
                     0,
@@ -105,7 +105,7 @@ pub(crate) async fn finish_conversation_browser_spaces_on_normal_end(
             Ok(true) => {
                 finished_any = true;
                 trace.record(
-                    HarnessPhase::Completed,
+                    RunPhase::Completed,
                     0,
                     0,
                     0,

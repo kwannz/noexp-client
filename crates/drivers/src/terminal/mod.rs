@@ -43,7 +43,7 @@ pub const DEFAULT_MAX_CAPTURE_BYTES: usize = 512 * 1024;
 const STREAM_READ_BUF_BYTES: usize = 4096;
 
 /// Returns `true` when combined stdout/stderr exceeds the inline threshold so upper layers
-/// can offload full text into `StoredOutput` (`offloaded_ref_id`).
+/// can offload full text into `StoredOutput` (`stored_output_id`).
 pub fn is_large_terminal_output(result: &TerminalExecResult) -> bool {
     result.stdout.len().saturating_add(result.stderr.len()) > LARGE_OUTPUT_THRESHOLD_BYTES
 }
@@ -312,7 +312,7 @@ impl ManagedTerminal {
             exit_code,
             stdout,
             stderr,
-            offloaded_ref_id: None,
+            stored_output_id: None,
             duration_ms,
         })
     }

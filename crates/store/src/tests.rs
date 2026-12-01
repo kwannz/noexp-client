@@ -11,7 +11,7 @@ fn schema_init_config_balance_and_presets() {
     let db_path = dir.path().join("test.db");
     let store = SqliteStore::open(&db_path).expect("open sqlite store");
 
-    let presets = store.list_presets().expect("list presets");
+    let presets = store.list_skills().expect("list presets");
     assert_eq!(presets.len(), 8);
     assert!(presets.iter().any(|p| p.id == "code-review"));
     assert!(presets.iter().any(|p| p.id == "browser-research"));
@@ -315,7 +315,7 @@ fn mute_from_context_and_layered_token_budget() {
     let before = tree.get_token_budget(&conv.id).expect("budget before mute");
     assert!(before.system_protocol_tokens > 0);
     assert!(before.global_rules_tokens > 0);
-    assert!(before.preset_tokens > 0);
+    assert!(before.skill_tokens > 0);
     assert!(before.summary_tokens > 0);
     assert!(before.history_tokens > 0);
     assert_eq!(before.muted_saved_tokens, 0);
@@ -324,7 +324,7 @@ fn mute_from_context_and_layered_token_budget() {
         before.total_context_tokens,
         before.system_protocol_tokens
             + before.global_rules_tokens
-            + before.preset_tokens
+            + before.skill_tokens
             + before.summary_tokens
             + before.history_tokens
     );
@@ -359,9 +359,9 @@ fn compact_conversation_and_preset_update() {
 
     // Update preset to None (Clear) and verify persisted
     let cleared = store
-        .update_conversation_preset(&conv.id, None)
+        .update_conversation_skill(&conv.id, None)
         .expect("clear preset");
-    assert!(cleared.preset_id.is_none());
+    assert!(cleared.skill_id.is_none());
 
     let mut parent: Option<String> = None;
     for i in 0..6 {
@@ -438,7 +438,7 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
         .create_conversation(Some("Conv B".to_string()), None, None)
         .expect("conv B");
 
-    let ref_a = kernel::OffloadedRef {
+    let ref_a = kernel::StoredOutput {
         ref_id: "ref_tool_conv_a".to_string(),
         source: "tool:ego_browser_run".to_string(),
         preview: "preview A".to_string(),
@@ -446,7 +446,7 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
         total_chars: 13,
         created_at: String::new(),
     };
-    let ref_b = kernel::OffloadedRef {
+    let ref_b = kernel::StoredOutput {
         ref_id: "ref_tool_conv_b".to_string(),
         source: "tool:ssh_exec".to_string(),
         preview: "preview B".to_string(),
@@ -456,21 +456,21 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
     };
 
     store
-        .save_offloaded_ref_for_conversation(Some(&conv_a.id), &ref_a)
+        .save_stored_output_for_conversation(Some(&conv_a.id), &ref_a)
         .expect("save ref A");
     store
-        .save_offloaded_ref_for_conversation(Some(&conv_b.id), &ref_b)
+        .save_stored_output_for_conversation(Some(&conv_b.id), &ref_b)
         .expect("save ref B");
-    assert_eq!(store.count_offloaded_refs().expect("count before"), 2);
+    assert_eq!(store.count_stored_outputs().expect("count before"), 2);
 
     assert!(store.delete_conversation(&conv_a.id).expect("delete conv A"));
-    assert_eq!(store.count_offloaded_refs().expect("count after"), 1);
+    assert_eq!(store.count_stored_outputs().expect("count after"), 1);
     assert!(
-        matches!(store.get_offloaded_ref("ref_tool_conv_a"), Err(kernel::AppError::NotFound(_))),
+        matches!(store.get_stored_output("ref_tool_conv_a"), Err(kernel::AppError::NotFound(_))),
         "ref belonging to deleted conversation must be removed"
     );
     assert_eq!(
-        store.get_offloaded_ref("ref_tool_conv_b").expect("ref B kept").content,
+        store.get_stored_output("ref_tool_conv_b").expect("ref B kept").content,
         "full output B"
     );
 }
@@ -509,14 +509,14 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
     }
 
     let store = SqliteStore::open(&db_path).expect("open & upgrade presets");
-    let latest_code_review = crate::presets::default_presets()
+    let latest_code_review = crate::builtin_skills::default_skills()
         .into_iter()
         .find(|p| p.id == "code-review")
         .expect("builtin code-review");
 
     // 1. Outdated unmodified built-in preset must be refreshed to latest version.
     let upgraded = store
-        .get_preset("code-review")
+        .get_skill("code-review")
         .expect("get code-review")
         .expect("exists");
     assert_eq!(upgraded.title, latest_code_review.title);
@@ -524,7 +524,7 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
 
     // 2. User-customized override (`is_custom = 1`) must NOT be overwritten.
     let customized = store
-        .get_preset("academic-translation")
+        .get_skill("academic-translation")
         .expect("get academic-translation")
         .expect("exists");
     assert_eq!(customized.title, "My Custom Translator");
@@ -532,11 +532,11 @@ fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills()
 
     // 3. User-created custom preset must be preserved, and missing built-ins seeded.
     let custom = store
-        .get_preset("my-custom-skill")
+        .get_skill("my-custom-skill")
         .expect("get custom")
         .expect("exists");
     assert_eq!(custom.title, "Custom Skill");
-    assert!(store.get_preset("browser-research").expect("get").is_some());
+    assert!(store.get_skill("browser-research").expect("get").is_some());
 }
 
 #[test]

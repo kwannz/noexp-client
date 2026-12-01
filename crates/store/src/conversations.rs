@@ -17,7 +17,7 @@ impl SqliteStore {
     ) -> AppResult<Conversation> {
         let config = self.get_config()?;
         let preset = match preset_id.as_deref() {
-            Some(pid) if !pid.trim().is_empty() => self.get_preset(pid)?,
+            Some(pid) if !pid.trim().is_empty() => self.get_skill(pid)?,
             _ => None,
         };
 
@@ -43,7 +43,7 @@ impl SqliteStore {
             id: Uuid::new_v4().to_string(),
             title: resolved_title,
             active_model: resolved_model,
-            preset_id: preset.map(|p| p.id),
+            skill_id: preset.map(|p| p.id),
             root_message_id: None,
             rolling_summary: None,
             browser_profile_id: None,
@@ -69,7 +69,7 @@ impl SqliteStore {
                 conversation.id,
                 conversation.title,
                 conversation.active_model,
-                conversation.preset_id,
+                conversation.skill_id,
                 conversation.root_message_id,
                 conversation.rolling_summary,
                 conversation.browser_profile_id,
@@ -166,7 +166,7 @@ impl SqliteStore {
             }
         }
         if let Some(p) = preset_id {
-            conv.preset_id = p.map(ToString::to_string);
+            conv.skill_id = p.map(ToString::to_string);
         }
         if let Some(s) = rolling_summary {
             conv.rolling_summary = s.map(ToString::to_string);
@@ -185,7 +185,7 @@ impl SqliteStore {
             params![
                 conv.title,
                 conv.active_model,
-                conv.preset_id,
+                conv.skill_id,
                 conv.rolling_summary,
                 conv.updated_at,
                 conv.id,
@@ -222,14 +222,14 @@ impl SqliteStore {
         self.update_conversation_meta(conversation_id, None, Some(clean), None, None)
     }
 
-    pub fn update_conversation_preset(
+    pub fn update_conversation_skill(
         &self,
         conversation_id: &str,
         preset_id: Option<&str>,
     ) -> AppResult<Conversation> {
         let normalized = preset_id.map(str::trim).filter(|s| !s.is_empty());
         if let Some(pid) = normalized {
-            if self.get_preset(pid)?.is_none() {
+            if self.get_skill(pid)?.is_none() {
                 return Err(AppError::NotFound(format!("Preset not found: {pid}")));
             }
         }
@@ -299,7 +299,7 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         id: row.get(0)?,
         title: row.get(1)?,
         active_model: row.get(2)?,
-        preset_id: row.get(3)?,
+        skill_id: row.get(3)?,
         root_message_id: row.get(4)?,
         rolling_summary: row.get(5)?,
         browser_profile_id: row.get(6)?,

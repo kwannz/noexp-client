@@ -240,9 +240,9 @@ export class ShellClient {
 
   static isTerminal(ev) {
     return (
-      ev.event === "harness:done" ||
-      (ev.event === "harness:error" && ev.payload.terminal === true) ||
-      (ev.event === "harness:phase" && TERMINAL_PHASES.has(ev.payload.phase))
+      ev.event === "run:done" ||
+      (ev.event === "run:error" && ev.payload.terminal === true) ||
+      (ev.event === "run:phase" && TERMINAL_PHASES.has(ev.payload.phase))
     );
   }
 
@@ -258,7 +258,7 @@ export class ShellClient {
         parentId,
         content,
         model,
-        presetId: null,
+        skillId: null,
         attachments: [],
         enableThinking: false,
         enableBrowser: false,
@@ -323,25 +323,25 @@ export function summariseRun(client, runId) {
   for (const e of evs) {
     const p = e.payload;
     if (out.tFirstTerminal !== null) out.eventsAfterFirstTerminal += 1;
-    if (e.event === "harness:delta") {
+    if (e.event === "run:delta") {
       out.deltaEvents += 1;
       out.deltaText += p.delta ?? "";
       out.textSinceLastReset += p.delta ?? "";
       if (out.tFirstDelta === null) out.tFirstDelta = e.t;
       out.tLastDelta = e.t;
       push("delta");
-    } else if (e.event === "harness:phase") {
+    } else if (e.event === "run:phase") {
       push(`phase:${p.phase}`);
       if (TERMINAL_PHASES.has(p.phase)) out.terminalPhases.push(p.phase);
-    } else if (e.event === "harness:done") {
+    } else if (e.event === "run:done") {
       out.doneEvents += 1;
       push("done");
-    } else if (e.event === "harness:error") {
+    } else if (e.event === "run:error") {
       const item = { message: p.message, errorCode: p.errorCode ?? null, retryAttempt: p.retryAttempt ?? null };
       if (p.terminal) out.terminalErrors.push(item);
       else out.nonTerminalErrors.push(item);
       push(p.terminal ? "error(terminal)" : "error(retrying)");
-    } else if (e.event === "harness:attempt_reset") {
+    } else if (e.event === "run:attempt_reset") {
       out.attemptResets += 1;
       out.textSinceLastReset = "";
       push("attempt_reset");

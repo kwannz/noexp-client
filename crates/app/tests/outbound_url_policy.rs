@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{AppError, Command, GlobalConfig, HarnessEvent, RunTraceEvent};
+use kernel::{AppError, Command, GlobalConfig, RunEvent, RunTraceEvent};
 
 fn spawn_canary_server(bind_addr: &str) -> Option<(u16, Arc<AtomicUsize>, thread::JoinHandle<()>)> {
     let listener = TcpListener::bind(bind_addr).ok()?;
@@ -84,7 +84,7 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
 
     rt.block_on(async {
         let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
 
         let marker = "SECRET-UPSTREAM-MARKER-D8B-99421";
         let (gw_port, gw_ok_hits, gw_err_hits, _gw_handle) =

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Globe, Maximize2, Minimize2, Sparkles, Terminal, X } from "lucide-react";
 import type {
-  ApprovalDecision,
-  ApprovalRequest,
+  AskDecision,
+  AskRequest,
   BrowserAction,
   BrowserExecResult,
   BrowserSpaceState,
@@ -17,14 +17,14 @@ import {
   buildManualBrowserActions,
   normalizeBrowserUrlInput,
 } from "@/features/browser/BrowserPane";
-import { HitlApprovalBanner } from "@/features/ask/HitlApprovalBanner";
+import { AskBanner } from "@/features/ask/AskBanner";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
 import { TerminalPane } from "@/features/terminal/TerminalPane";
 
 export type SplitWorkspaceTab = "browser" | "preview" | "terminal";
 
 export {
-  HitlApprovalBanner,
+  AskBanner,
   buildManualBrowserActions,
   normalizeBrowserUrlInput,
 };
@@ -60,11 +60,11 @@ interface SplitWorkspaceProps {
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
   // Approvals
-  pendingApprovals: ApprovalRequest[];
+  pendingApprovals: AskRequest[];
   onResolveApproval: (
     requestId: string,
     approved: boolean,
-    decision?: ApprovalDecision,
+    decision?: AskDecision,
   ) => void;
 }
 
@@ -237,7 +237,7 @@ export function SplitWorkspace({
       </div>
 
       {/* Bottom Approval Banner */}
-      <HitlApprovalBanner
+      <AskBanner
         approvals={pendingApprovals}
         onResolve={onResolveApproval}
       />

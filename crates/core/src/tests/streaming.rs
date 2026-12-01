@@ -7,11 +7,11 @@ use tokio::net::TcpListener;
 
 use kernel::AppError;
 use net::sync_gateway_models;
-use kernel::{EventSink, HarnessEvent};
+use kernel::{EventSink, RunEvent};
 use net::resolve_models_url;
 use super::{read_http_request, setup_runner_with_gateway};
 use kernel::{
-    GlobalConfig, HarnessPhase, MessageRole, RetryMessageRequest, SendMessageRequest, Store,
+    GlobalConfig, RunPhase, MessageRole, RetryMessageRequest, SendMessageRequest, Store,
 };
 
 #[tokio::test]
@@ -57,9 +57,9 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
         )
         .expect("create conv");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink_events = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         sink_events.lock().expect("lock events").push(ev);
     });
 
@@ -68,7 +68,7 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
         parent_id: None,
         content: "Say hello to Prism workspace".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: true,
         enable_browser: false,
@@ -103,7 +103,7 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
     let captured = events.lock().expect("lock").clone();
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::Done(d) if d.reasoning_duration_ms.is_some()
+        RunEvent::Done(d) if d.reasoning_duration_ms.is_some()
     )));
 
     server.await.expect("server join");
@@ -155,13 +155,13 @@ async fn claude_sse_thinking_delta_and_text_delta() {
         )
         .expect("create conv");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let req = SendMessageRequest {
         conversation_id: conv.id,
         parent_id: None,
         content: "Explain Rust lifetimes".to_string(),
         model: Some("claude-sonnet-4".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: true,
         enable_browser: false,
@@ -213,11 +213,11 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         )
         .expect("conv");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let runner_for_cancel = runner.clone();
     let events_for_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
-        if let HarnessEvent::Delta(ref d) = ev {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        if let RunEvent::Delta(ref d) = ev {
             let _ = runner_for_cancel.cancel_run(&d.run_id);
         }
         events_for_sink.lock().expect("lock").push(ev);
@@ -228,7 +228,7 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         parent_id: None,
         content: "Stream slowly".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
@@ -246,7 +246,7 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
     let captured = events.lock().expect("lock").clone();
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::Phase(p) if p.phase == HarnessPhase::Cancelled
+        RunEvent::Phase(p) if p.phase == RunPhase::Cancelled
     )));
 
     server.abort();
@@ -299,9 +299,9 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         )
         .expect("conv");
 
-    let events: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events_sink = Arc::clone(&events);
-    let sink: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events_sink.lock().expect("lock").push(ev);
     });
 
@@ -310,7 +310,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         parent_id: None,
         content: "Test transient retry".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
@@ -324,7 +324,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
     let captured = events.lock().expect("lock").clone();
     assert!(captured.iter().any(|e| matches!(
         e,
-        HarnessEvent::Error(err) if err.retry_attempt == Some(1) && !err.terminal
+        RunEvent::Error(err) if err.retry_attempt == Some(1) && !err.terminal
     )));
     server.await.expect("server join");
 
@@ -355,9 +355,9 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         )
         .expect("conv2");
 
-    let events2: Arc<Mutex<Vec<HarnessEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events2: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let events2_sink = Arc::clone(&events2);
-    let sink2: Arc<dyn EventSink> = Arc::new(move |ev: HarnessEvent| {
+    let sink2: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
         events2_sink.lock().expect("lock").push(ev);
     });
 
@@ -366,7 +366,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         parent_id: None,
         content: "Fail permanently".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
@@ -381,11 +381,11 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
     let captured2 = events2.lock().expect("lock").clone();
     assert!(captured2.iter().any(|e| matches!(
         e,
-        HarnessEvent::Error(err) if err.retry_attempt == Some(1) && !err.terminal
+        RunEvent::Error(err) if err.retry_attempt == Some(1) && !err.terminal
     )));
     assert!(captured2.iter().any(|e| matches!(
         e,
-        HarnessEvent::Error(err) if err.retry_attempt == Some(1) && err.terminal
+        RunEvent::Error(err) if err.retry_attempt == Some(1) && err.terminal
     )));
     server2.await.expect("server2 join");
 }
@@ -457,7 +457,7 @@ async fn retry_message_with_model_creates_sibling_branch_and_streams() {
     assert!(started.user_message_id.is_none());
     assert_ne!(started.assistant_message_id, a1.id);
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let outcome = runner.execute_run(prepared, sink).await.expect("execute retry");
     assert_eq!(outcome.reasoning.as_deref(), Some("DeepSeek reasoning"));
     assert_eq!(outcome.content, "DeepSeek sibling answer");
@@ -514,13 +514,13 @@ async fn openai_stream_options_400_falls_back_cleanly() {
         .create_conversation(Some("Stream Options".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let req = SendMessageRequest {
         conversation_id: conv.id,
         parent_id: None,
         content: "Test stream_options fallback".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
@@ -555,13 +555,13 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         .create_conversation(Some("Raw JSON Error".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("conv");
 
-    let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
     let req = SendMessageRequest {
         conversation_id: conv.id,
         parent_id: None,
         content: "Trigger proxy 200 error".to_string(),
         model: Some("gpt-4.1".to_string()),
-        preset_id: None,
+        skill_id: None,
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,

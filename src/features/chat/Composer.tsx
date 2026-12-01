@@ -4,7 +4,7 @@ import {
   Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X,
 } from "lucide-react";
 import type {
-  Attachment, BrowserSpaceState, HarnessPhase, ModelSpec, PermissionMode, ScenarioPreset,
+  Attachment, BrowserSpaceState, RunPhase, ModelSpec, PermissionMode, Skill,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
@@ -33,10 +33,10 @@ interface ComposerProps {
   onRemoveAttachment: (id: string) => void;
   enableBrowser: boolean;
   onToggleBrowser: () => void;
-  presets: ScenarioPreset[];
+  presets: Skill[];
   spaces: BrowserSpaceState[];
-  activePreset: ScenarioPreset | null;
-  onSelectPreset: (preset: ScenarioPreset) => void;
+  activePreset: Skill | null;
+  onSelectPreset: (preset: Skill) => void;
   onClearPreset: () => void;
   onOpenSkillsDrawer?: () => void;
   onSelectSpace?: (spaceId: string) => void;
@@ -44,7 +44,7 @@ interface ComposerProps {
   onChangePermissionMode?: (mode: PermissionMode) => void;
   isStreaming: boolean;
   isEnhancing: boolean;
-  harnessPhase: HarnessPhase;
+  harnessPhase: RunPhase;
   phaseDetail: string | null;
   onEnhancePrompt: () => void;
   onSend: () => void;
@@ -56,7 +56,7 @@ interface MentionItem {
   kind: "preset" | "space" | "tool";
   label: string;
   subtitle: string;
-  preset?: ScenarioPreset;
+  preset?: Skill;
   spaceId?: string;
   tool?: "browser";
 }
@@ -131,7 +131,7 @@ export function Composer({
     null,
   );
 
-  const handleQuickInjectSkill = (skill: ScenarioPreset, inject: boolean) => {
+  const handleQuickInjectSkill = (skill: Skill, inject: boolean) => {
     onSelectPreset(skill);
     if (inject) {
       const merged = mergeSkillIntoDraft(value, skill);

@@ -199,14 +199,14 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401
           return new Response(
             makeStream([
               'data: {"event":"system:lagged","payload":{"skipped":5}}\n\n',
-              'data: {"event":"harness:phase","payload":{"runId":"r1","phase":"calling"}}\n\n',
+              'data: {"event":"run:phase","payload":{"runId":"r1","phase":"calling"}}\n\n',
             ]),
             { status: 200, headers: { "Content-Type": "text/event-stream" } },
           );
         }
         return new Response(
           makeStream([
-            'data: {"event":"harness:phase","payload":{"runId":"r1","phase":"completed"}}\n\n',
+            'data: {"event":"run:phase","payload":{"runId":"r1","phase":"completed"}}\n\n',
           ]),
           { status: 200, headers: { "Content-Type": "text/event-stream" } },
         );
@@ -215,7 +215,7 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401
     },
   });
 
-  const unlisten = await sseClient.listen("harness:phase", (payload) => {
+  const unlisten = await sseClient.listen("run:phase", (payload) => {
     receivedPhases.push(payload.phase);
   });
 

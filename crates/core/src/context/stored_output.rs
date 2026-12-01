@@ -1,5 +1,5 @@
 /// UTF-8 char-safe head/tail offloader for oversized tool or SSH outputs.
-pub fn offload_large_output(ref_id: &str, raw: &str, max_inline_chars: usize) -> (String, bool) {
+pub fn store_large_output(ref_id: &str, raw: &str, max_inline_chars: usize) -> (String, bool) {
     let total_chars = raw.chars().count();
     if max_inline_chars == 0 || total_chars <= max_inline_chars {
         return (raw.to_string(), false);

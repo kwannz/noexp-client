@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Brain, ChevronDown } from "lucide-react";
-import type { HarnessPhase } from "@/core/bindings";
+import type { RunPhase } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { getRunPhaseLabel } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens } from "@/ui/utils";
@@ -10,7 +10,7 @@ export function LiveAgentTrace({
   contentLength,
   reasoningLength,
 }: {
-  phase: HarnessPhase;
+  phase: RunPhase;
   contentLength: number;
   reasoningLength: number;
 }) {

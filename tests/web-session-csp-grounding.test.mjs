@@ -236,11 +236,11 @@ test("[v0.4.1-P2] WebSessionBridge handles secondary #token= hashchange unlock &
   const [bridgeSrc, appSrc, eventsSrc] = await Promise.all([
     readFile(path.resolve("src/app/useWebSessionBridge.ts"), "utf8"),
     readFile(path.resolve("src/App.tsx"), "utf8"),
-    readFile(path.resolve("src/app/useHarnessEvents.ts"), "utf8"),
+    readFile(path.resolve("src/app/useRunEvents.ts"), "utf8"),
   ]);
 
   // SSE reconnect resyncs background tasks, workflow, and workspace + listens to hashchange
-  assert.match(bridgeSrc, /useWorkflowStore\s*\.getState\(\)\s*\.refreshTasks\(\)/);
+  assert.match(bridgeSrc, /useWorkflowStore\s*\.getState\(\)\s*\.refreshBackgroundJobs\(\)/);
   assert.match(bridgeSrc, /useWorkflowStore\s*\.getState\(\)\s*\.refreshWorkflow\(convId\)/);
   assert.match(bridgeSrc, /useWorkspaceStore\s*\.getState\(\)\s*\.refreshStatus\(convId\)/);
   assert.match(bridgeSrc, /addEventListener\("hashchange"/);
@@ -253,7 +253,7 @@ test("[v0.4.1-P2] WebSessionBridge handles secondary #token= hashchange unlock &
   assert.match(appSrc, /if \(searchQuery === prevSearchQueryRef\.current\) return;/);
   assert.match(appSrc, /if \(webAuthNotice\) return;/);
 
-  // useHarnessEvents passes full HarnessErrorPayload to preserve errorCode (GRD-001 vs GRD-040)
+  // useRunEvents passes full RunErrorPayload to preserve errorCode (GRD-001 vs GRD-040)
   assert.match(eventsSrc, /isUserApprovalDecline\(ev\)/);
   assert.match(eventsSrc, /\{ err: ev, runId: ev\.runId \}/);
 

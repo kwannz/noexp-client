@@ -15,11 +15,11 @@ use core::guard::{
     WorkspaceAction,
 };
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent,
-    OffloadedRef, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
+    AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
+    Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, RunEvent,
+    StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
-    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
+    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -319,7 +319,7 @@ impl AppContext {
                 if let Some(ref p) = suggested_prefix {
                     actions_preview.push(format!("session_prefix:{p}"));
                 }
-                let ask_req = ApprovalRequest {
+                let ask_req = AskRequest {
                     request_id: Uuid::new_v4().to_string(),
                     conversation_id: session_key.to_string(),
                     space_id: None,
@@ -377,7 +377,7 @@ impl AppContext {
         let chunk_exec_id = exec_id.clone();
         let chunk_conv_id = conv_id_opt.clone();
         let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
-                chunk_sink.emit(HarnessEvent::TerminalStreamChunk(
+                chunk_sink.emit(RunEvent::TerminalStreamChunk(
                     TerminalStreamChunkPayload {
                         exec_id: chunk_exec_id.clone(),
                         conversation_id: chunk_conv_id.clone(),
@@ -439,13 +439,13 @@ impl AppContext {
         };
 
         let combined_chars = res.stdout.chars().count() + res.stderr.chars().count();
-        if res.offloaded_ref_id.is_none() && combined_chars > DEFAULT_OFFLOAD_INLINE_CHARS {
+        if res.stored_output_id.is_none() && combined_chars > DEFAULT_STORED_OUTPUT_INLINE_CHARS {
             let full = format!("STDOUT:\n{}\n\nSTDERR:\n{}", res.stdout, res.stderr);
-            let preview: String = full.chars().take(DEFAULT_OFFLOAD_INLINE_CHARS).collect();
+            let preview: String = full.chars().take(DEFAULT_STORED_OUTPUT_INLINE_CHARS).collect();
             let ref_id = format!("ref_term_{}", Uuid::new_v4().simple());
-            if let Ok(saved) = self.store.save_offloaded_ref_for_conversation(
+            if let Ok(saved) = self.store.save_stored_output_for_conversation(
                 conv_id_opt.as_deref(),
-                &OffloadedRef {
+                &StoredOutput {
                     ref_id,
                     source: "terminal_exec".to_string(),
                     preview: preview.clone(),
@@ -455,7 +455,7 @@ impl AppContext {
                 },
             ) {
                 res.stdout = preview;
-                res.offloaded_ref_id = Some(saved.ref_id);
+                res.stored_output_id = Some(saved.ref_id);
             }
         }
 

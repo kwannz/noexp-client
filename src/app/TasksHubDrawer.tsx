@@ -6,7 +6,7 @@ import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
 import { TasksDrawer } from "@/features/tasks/TasksDrawer";
 import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
 import {
-  partitionBackgroundTasks,
+  partitionBackgroundJobs,
   useWorkflowStore,
 } from "@/features/workflows/store";
 
@@ -35,8 +35,8 @@ export function TasksHubDrawer({
   const { t } = useI18n();
   const activeTab = useLayoutStore((s) => s.tasksTab);
   const setTasksTab = useLayoutStore((s) => s.setTasksTab);
-  const bgTasks = useWorkflowStore((s) => s.tasks);
-  const activeBgCount = partitionBackgroundTasks(bgTasks).active.length;
+  const backgroundJobs = useWorkflowStore((s) => s.backgroundJobs);
+  const activeBgCount = partitionBackgroundJobs(backgroundJobs).active.length;
 
   return (
     <Drawer

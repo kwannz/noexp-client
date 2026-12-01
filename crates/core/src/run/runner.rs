@@ -12,13 +12,13 @@ use tracing::Instrument;
 
 use kernel::{
     run_span, should_use_native_claude_api, turn_span, AppError, AppResult, BrowserDriver,
-    Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore, ModelClient, PluginHost,
+    Embedder, EventSink, GatewayReportedUsage, RunPhase, MemoryStore, ModelClient, PluginHost,
     Store, TokenUsage, WorkspaceHost, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::context::maybe_compact_context;
 use crate::guard::grounding::RunGroundingLedger;
-use crate::guard::ApprovalGate;
+use crate::guard::AskGate;
 use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
 use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
@@ -60,7 +60,7 @@ pub struct PreparedRun {
     pub conversation_id: String,
     pub assistant_message_id: String,
     pub model_id: String,
-    pub preset_id: Option<String>,
+    pub skill_id: Option<String>,
     pub enable_thinking: bool,
     pub enable_browser: bool,
     pub(crate) cancel_rx: watch::Receiver<bool>,
@@ -101,11 +101,11 @@ impl Drop for ActiveRunGuard {
 }
 
 #[derive(Clone)]
-pub struct HarnessRunner {
+pub struct RunEngine {
     pub(crate) model_client: Arc<dyn ModelClient>,
     pub(crate) store: Arc<dyn Store>,
     pub(crate) browser: Arc<dyn BrowserDriver>,
-    pub(crate) approvals: Arc<ApprovalGate>,
+    pub(crate) approvals: Arc<AskGate>,
     pub(crate) ssh: Arc<SshManager>,
     pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
@@ -120,12 +120,12 @@ pub struct HarnessRunner {
     pub(crate) max_run_duration: Duration,
 }
 
-impl HarnessRunner {
+impl RunEngine {
     pub fn new(
         model_client: Arc<dyn ModelClient>,
         store: Arc<dyn Store>,
         browser: Arc<dyn BrowserDriver>,
-        approvals: Arc<ApprovalGate>,
+        approvals: Arc<AskGate>,
         ssh: Arc<SshManager>,
     ) -> Self {
         Self {
@@ -273,7 +273,7 @@ impl HarnessRunner {
                     &identity.conversation_id,
                 );
                 trace.record(
-                    HarnessPhase::Failed,
+                    RunPhase::Failed,
                     0,
                     0,
                     0,
@@ -316,7 +316,7 @@ impl HarnessRunner {
     /// `CompilingPrompt -> [Streaming -> ExecutingTool -> AwaitingApproval]* -> Completed | Cancelled | Failed`.
     ///
     /// Invariant (R-01 / H1): every error path is guaranteed to emit a terminal `Error` and
-    /// `HarnessPhase::Failed` event if no terminal phase has been emitted yet, so callers never
+    /// `RunPhase::Failed` event if no terminal phase has been emitted yet, so callers never
     /// remain stuck in a generating state.
     pub async fn execute_run(
         &self,
@@ -343,7 +343,7 @@ impl HarnessRunner {
             &prepared.conversation_id,
         );
         trace.record(
-            HarnessPhase::CompilingPrompt,
+            RunPhase::CompilingPrompt,
             0,
             0,
             0,
@@ -354,13 +354,13 @@ impl HarnessRunner {
         emit_phase(
             sink.as_ref(),
             &prepared,
-            HarnessPhase::CompilingPrompt,
+            RunPhase::CompilingPrompt,
             Some("Compiling 4-layer prompt and context budget".to_string()),
         );
 
         let config = self.store.get_config()?;
-        let preset = match prepared.preset_id.as_deref() {
-            Some(pid) => self.store.get_preset(pid)?,
+        let preset = match prepared.skill_id.as_deref() {
+            Some(pid) => self.store.get_skill(pid)?,
             None => None,
         };
 
@@ -377,7 +377,7 @@ impl HarnessRunner {
                     .to_string(),
             );
             trace.record(
-                HarnessPhase::Failed,
+                RunPhase::Failed,
                 0,
                 0,
                 0,
@@ -389,7 +389,7 @@ impl HarnessRunner {
             emit_phase(
                 sink.as_ref(),
                 &prepared,
-                HarnessPhase::Failed,
+                RunPhase::Failed,
                 Some(err.to_string()),
             );
             return Err(err);
@@ -425,7 +425,7 @@ impl HarnessRunner {
             .get_model_calibration(&prepared.model_id)?
             .map(|c| c.factor)
             .unwrap_or(1.0);
-        let offloaded_refs_count = self.store.count_offloaded_refs()?;
+        let stored_outputs_count = self.store.count_stored_outputs()?;
 
         let pre_compiled = compile_prompt_with_segments(
             &config,
@@ -434,7 +434,7 @@ impl HarnessRunner {
             &[],
             &[],
             &[],
-            offloaded_refs_count,
+            stored_outputs_count,
             context_window,
             calibration_factor,
             window_is_estimated,
@@ -451,7 +451,7 @@ impl HarnessRunner {
             Some(&model_spec),
             conversation.rolling_summary.as_deref(),
             &history_nodes,
-            offloaded_refs_count,
+            stored_outputs_count,
             context_window,
             calibration_factor,
             window_is_estimated,
@@ -467,7 +467,7 @@ impl HarnessRunner {
                 .iter()
                 .fold(0_u32, |acc, s| acc.saturating_add(s.saved_tokens));
             trace.record(
-                HarnessPhase::CompilingPrompt,
+                RunPhase::CompilingPrompt,
                 0,
                 0,
                 0,
@@ -493,7 +493,7 @@ impl HarnessRunner {
         }
         if let Some(warning) = compact_report.warning {
             trace.record(
-                HarnessPhase::CompilingPrompt,
+                RunPhase::CompilingPrompt,
                 0,
                 0,
                 0,
@@ -524,7 +524,7 @@ impl HarnessRunner {
             &history_nodes,
             &segments,
             &recalled_memories,
-            offloaded_refs_count,
+            stored_outputs_count,
             context_window,
             calibration_factor,
             window_is_estimated,
@@ -544,7 +544,7 @@ impl HarnessRunner {
             Some(&model_spec),
             &prepared.model_id,
         );
-        let has_offloaded_refs = offloaded_refs_count > 0;
+        let has_offloaded_refs = stored_outputs_count > 0;
         let tool_flags = compute_active_tool_flags(
             self.store.as_ref(),
             self.browser.as_ref(),
@@ -801,7 +801,7 @@ impl HarnessRunner {
                     }
                     Ok(ToolExecOutcome::HandedOff(info)) => {
                         trace.record(
-                            HarnessPhase::Completed,
+                            RunPhase::Completed,
                             turn,
                             0,
                             step,
@@ -834,7 +834,7 @@ impl HarnessRunner {
                         payload,
                     }) => {
                         trace.record(
-                            HarnessPhase::ExecutingTool,
+                            RunPhase::ExecutingTool,
                             turn,
                             0,
                             step,
@@ -848,7 +848,7 @@ impl HarnessRunner {
                     Ok(ToolExecOutcome::Output(raw)) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
                         trace.record(
-                            HarnessPhase::ExecutingTool,
+                            RunPhase::ExecutingTool,
                             turn,
                             0,
                             step,
@@ -867,7 +867,7 @@ impl HarnessRunner {
                             "approval_rejected",
                         );
                         trace.record(
-                            HarnessPhase::Failed,
+                            RunPhase::Failed,
                             turn,
                             0,
                             step,
@@ -879,7 +879,7 @@ impl HarnessRunner {
                         emit_phase(
                             sink.as_ref(),
                             &prepared,
-                            HarnessPhase::Failed,
+                            RunPhase::Failed,
                             Some(err.to_string()),
                         );
                         return Err(err);
@@ -887,7 +887,7 @@ impl HarnessRunner {
                     Err(err) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "failed");
                         trace.record(
-                            HarnessPhase::ExecutingTool,
+                            RunPhase::ExecutingTool,
                             turn,
                             0,
                             step,

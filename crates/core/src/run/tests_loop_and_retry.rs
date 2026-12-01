@@ -9,18 +9,18 @@ use tokio::sync::watch;
 
 use drivers::{MockBrowserDriver, MockSshExecutor};
 use kernel::{
-    AppError, AppResult, EventSink, GatewayReportedUsage, GlobalConfig, HarnessEvent, HarnessPhase,
-    ModelClient, ModelSpec, ModelStreamRequest, ScenarioPreset, SendMessageRequest, Store,
+    AppError, AppResult, EventSink, GatewayReportedUsage, GlobalConfig, RunEvent, RunPhase,
+    ModelClient, ModelSpec, ModelStreamRequest, Skill, SendMessageRequest, Store,
     StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
 };
 use store::SqliteStore;
 
-use crate::guard::ApprovalGate;
-use crate::run::HarnessRunner;
+use crate::guard::AskGate;
+use crate::run::RunEngine;
 use crate::tools::SshManager;
 
 struct RecordingSink {
-    events: Mutex<Vec<HarnessEvent>>,
+    events: Mutex<Vec<RunEvent>>,
 }
 
 impl RecordingSink {
@@ -30,13 +30,13 @@ impl RecordingSink {
         }
     }
 
-    fn events(&self) -> Vec<HarnessEvent> {
+    fn events(&self) -> Vec<RunEvent> {
         self.events.lock().expect("events lock").clone()
     }
 }
 
 impl EventSink for RecordingSink {
-    fn emit(&self, event: HarnessEvent) {
+    fn emit(&self, event: RunEvent) {
         self.events.lock().expect("events lock").push(event);
     }
 }
@@ -117,7 +117,7 @@ impl ModelClient for ScriptedModelClient {
         &self,
         _config: &GlobalConfig,
         _raw_prompt: &str,
-        _preset: Option<&ScenarioPreset>,
+        _preset: Option<&Skill>,
     ) -> AppResult<Option<String>> {
         Ok(None)
     }
@@ -136,8 +136,8 @@ fn setup_runner(
 ) -> (
     tempfile::TempDir,
     Arc<SqliteStore>,
-    Arc<ApprovalGate>,
-    HarnessRunner,
+    Arc<AskGate>,
+    RunEngine,
     String,
 ) {
     let dir = tempdir().expect("tempdir");
@@ -153,14 +153,14 @@ fn setup_runner(
         .create_conversation(Some("Stage4 Test".to_string()), Some("gpt-4.1".to_string()), None)
         .expect("create conv");
 
-    let approvals = Arc::new(ApprovalGate::default());
+    let approvals = Arc::new(AskGate::default());
     let browser = Arc::new(MockBrowserDriver::default());
     let ssh_store: Arc<dyn Store> = store.clone();
     let ssh = Arc::new(SshManager::new(
         ssh_store.clone(),
         Arc::new(MockSshExecutor::default()),
     ));
-    let runner = HarnessRunner::new(client, ssh_store, browser, approvals.clone(), ssh)
+    let runner = RunEngine::new(client, ssh_store, browser, approvals.clone(), ssh)
         .with_retry_base_backoff(Duration::from_millis(10));
     (dir, store, approvals, runner, conv.id)
 }
@@ -180,7 +180,7 @@ async fn h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace() {
             content: "Trigger panic".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })
@@ -197,13 +197,13 @@ async fn h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace() {
     );
 
     let events = sink.events();
-    let terminal_phases: Vec<HarnessPhase> = events
+    let terminal_phases: Vec<RunPhase> = events
         .iter()
         .filter_map(|e| match e {
-            HarnessEvent::Phase(p)
+            RunEvent::Phase(p)
                 if matches!(
                     p.phase,
-                    HarnessPhase::Completed | HarnessPhase::Cancelled | HarnessPhase::Failed
+                    RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed
                 ) =>
             {
                 Some(p.phase)
@@ -211,10 +211,10 @@ async fn h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace() {
             _ => None,
         })
         .collect();
-    assert_eq!(terminal_phases, vec![HarnessPhase::Failed]);
+    assert_eq!(terminal_phases, vec![RunPhase::Failed]);
     assert!(events
         .iter()
-        .any(|e| matches!(e, HarnessEvent::Error(err) if err.terminal)));
+        .any(|e| matches!(e, RunEvent::Error(err) if err.terminal)));
 
     let traces = store
         .list_run_trace(Some(&started.run_id), None, 200)
@@ -254,7 +254,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             content: "Checkout".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: true,
         })
@@ -314,7 +314,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             content: "Snapshot then panic".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: true,
         })
@@ -353,7 +353,7 @@ async fn h3_cancel_interrupts_retry_backoff_promptly() {
             content: "Wait on backoff".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: false,
         })
@@ -380,7 +380,7 @@ async fn h3_cancel_interrupts_retry_backoff_promptly() {
     );
     assert!(sink.events().iter().any(|e| matches!(
         e,
-        HarnessEvent::Phase(p) if p.phase == HarnessPhase::Cancelled
+        RunEvent::Phase(p) if p.phase == RunPhase::Cancelled
     )));
 }
 
@@ -428,7 +428,7 @@ async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
             content: "Multi-turn retry".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: true,
         })
@@ -444,7 +444,7 @@ async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
     let resets: Vec<(u32, u32)> = events
         .iter()
         .filter_map(|e| match e {
-            HarnessEvent::AttemptReset(p) => Some((p.turn, p.attempt)),
+            RunEvent::AttemptReset(p) => Some((p.turn, p.attempt)),
             _ => None,
         })
         .collect();
@@ -527,7 +527,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             content: "Keep checking".to_string(),
             attachments: vec![],
             model: Some("gpt-4.1".to_string()),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: false,
             enable_browser: true,
         })

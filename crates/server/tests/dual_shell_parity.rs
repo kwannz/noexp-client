@@ -21,7 +21,7 @@ use std::time::Duration;
 use app::AppContext;
 use kernel::{
     Command, Conversation, ConversationTreeView, DiagnoseReport, GlobalConfig, GuardRuleException,
-    GuardRulesSnapshot, HarnessEvent, HarnessPhase, MemoryBackendKind, MemoryEntry, MemorySource,
+    GuardRulesSnapshot, RunEvent, RunPhase, MemoryBackendKind, MemoryEntry, MemorySource,
     PalaceConfig, PluginManifest, PluginRecord, PluginStatus, RunStartedResponse,
     SendMessageRequest, UserGuardRule, UserRuleAction,
 };
@@ -333,7 +333,7 @@ impl ShellDriver {
 }
 
 impl EventStreamHandle {
-    async fn collect_until_done(self, run_id: &str) -> Vec<HarnessEvent> {
+    async fn collect_until_done(self, run_id: &str) -> Vec<RunEvent> {
         let mut events = Vec::new();
         match self {
             Self::Desktop(mut rx) => {
@@ -342,7 +342,7 @@ impl EventStreamHandle {
                         match rx.recv().await {
                             Ok(sequenced) => {
                                 let ev = sequenced.event;
-                                let is_done = matches!(&ev, HarnessEvent::Done(p) if p.run_id == run_id);
+                                let is_done = matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
                                 events.push(ev);
                                 if is_done {
                                     break;
@@ -365,10 +365,10 @@ impl EventStreamHandle {
                             break;
                         }
                         if let Some(payload) = line.trim().strip_prefix("data: ") {
-                            let ev: HarnessEvent =
-                                serde_json::from_str(payload).expect("parse SSE HarnessEvent");
+                            let ev: RunEvent =
+                                serde_json::from_str(payload).expect("parse SSE RunEvent");
                             let is_done =
-                                matches!(&ev, HarnessEvent::Done(p) if p.run_id == run_id);
+                                matches!(&ev, RunEvent::Done(p) if p.run_id == run_id);
                             events.push(ev);
                             if is_done {
                                 break;
@@ -453,7 +453,7 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
             .invoke(Command::CreateConversation {
                 title: Some("Dual-Shell Parity".to_string()),
                 active_model: Some("gpt-4.1".to_string()),
-                preset_id: None,
+                skill_id: None,
             })
             .await
             .expect("create_conversation"),
@@ -469,7 +469,7 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
                     parent_id: None,
                     content: "Hello parity".to_string(),
                     model: Some("gpt-4.1".to_string()),
-                    preset_id: None,
+                    skill_id: None,
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
@@ -484,21 +484,21 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
     let streamed_reasoning: String = events
         .iter()
         .filter_map(|e| match e {
-            HarnessEvent::Reasoning(p) if p.run_id == started.run_id => Some(p.delta.as_str()),
+            RunEvent::Reasoning(p) if p.run_id == started.run_id => Some(p.delta.as_str()),
             _ => None,
         })
         .collect();
     let streamed_delta: String = events
         .iter()
         .filter_map(|e| match e {
-            HarnessEvent::Delta(p) if p.run_id == started.run_id => Some(p.delta.as_str()),
+            RunEvent::Delta(p) if p.run_id == started.run_id => Some(p.delta.as_str()),
             _ => None,
         })
         .collect();
     let saw_completed_phase = events.iter().any(|e| {
         matches!(
             e,
-            HarnessEvent::Phase(p) if p.run_id == started.run_id && p.phase == HarnessPhase::Completed
+            RunEvent::Phase(p) if p.run_id == started.run_id && p.phase == RunPhase::Completed
         )
     });
 

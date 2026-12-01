@@ -29,7 +29,7 @@ export interface AttemptRollbackTracker {
 
 /**
  * Tracks committed multi-turn text per streaming assistant message so
- * `harness:attempt_reset` rolls back ONLY the failed retry attempt's partial
+ * `run:attempt_reset` rolls back ONLY the failed retry attempt's partial
  * delta without wiping earlier completed turns in a tool loop (R-04).
  */
 export function createAttemptRollbackTracker(): AttemptRollbackTracker {

@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use kernel::{
     run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
-    CustomRoleConfig, EventSink, HarnessPhase, MessageNode, MessageRole, OffloadedRef,
-    ScenarioPreset, DEFAULT_CONTEXT_WINDOW,
+    CustomRoleConfig, EventSink, RunPhase, MessageNode, MessageRole, StoredOutput,
+    Skill, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::prompt::compiler::is_loopback_gateway_url;
@@ -33,7 +33,7 @@ use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
     build_initial_claude_messages, build_initial_openai_messages,
 };
-use crate::run::runner::{ActiveRunGuard, HarnessRunner, PreparedRun};
+use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
 use crate::run::memory_recall::{
     compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
 };
@@ -71,7 +71,7 @@ pub struct SubRunOutcome {
     pub role: BuiltInRole,
     pub content: String,
     pub cancelled: bool,
-    /// Verifiable `OffloadedRef` / stored output reference IDs produced during this sub-run.
+    /// Verifiable `StoredOutput` / stored output reference IDs produced during this sub-run.
     pub produced_refs: Vec<String>,
     pub tool_calls_executed: u32,
     pub duration_ms: u64,
@@ -89,10 +89,10 @@ fn emit_sub_phase(
     sink: &dyn EventSink,
     run_id: &str,
     conversation_id: &str,
-    phase: HarnessPhase,
+    phase: RunPhase,
     detail: Option<String>,
 ) {
-    sink.emit(kernel::HarnessEvent::Phase(kernel::HarnessPhasePayload {
+    sink.emit(kernel::RunEvent::Phase(kernel::RunPhasePayload {
         run_id: run_id.to_string(),
         conversation_id: conversation_id.to_string(),
         message_id: format!("sub-msg-{run_id}"),
@@ -103,7 +103,7 @@ fn emit_sub_phase(
     }));
 }
 
-impl HarnessRunner {
+impl RunEngine {
     /// Executes an isolated sub-run without parent conversation history and without touching
     /// parent browser lifecycle (`finish_space`) or parent assistant messages.
     pub async fn execute_sub_run(
@@ -164,7 +164,7 @@ impl HarnessRunner {
             sub_sink.as_ref(),
             &run_id,
             &conversation_id,
-            HarnessPhase::CompilingPrompt,
+            RunPhase::CompilingPrompt,
             Some(format!("Sub-agent ({role_display}) started")),
         );
 
@@ -179,14 +179,14 @@ impl HarnessRunner {
                 sub_sink.as_ref(),
                 &run_id,
                 &conversation_id,
-                HarnessPhase::Cancelled,
+                RunPhase::Cancelled,
                 Some(format!("Sub-agent ({role_display}) cancelled")),
             ),
             Ok(out) => emit_sub_phase(
                 sub_sink.as_ref(),
                 &run_id,
                 &conversation_id,
-                HarnessPhase::Completed,
+                RunPhase::Completed,
                 Some(format!(
                     "Sub-agent ({role_display}) completed ({} tool calls)",
                     out.tool_calls_executed
@@ -196,7 +196,7 @@ impl HarnessRunner {
                 sub_sink.as_ref(),
                 &run_id,
                 &conversation_id,
-                HarnessPhase::Failed,
+                RunPhase::Failed,
                 Some(format!("Sub-agent ({role_display}) failed: {err}")),
             ),
         }
@@ -246,7 +246,7 @@ impl HarnessRunner {
             &role_name,
         );
         trace.record(
-            HarnessPhase::CompilingPrompt,
+            RunPhase::CompilingPrompt,
             0,
             0,
             0,
@@ -263,7 +263,7 @@ impl HarnessRunner {
 
         if *spec.cancel_rx.borrow() {
             trace.record(
-                HarnessPhase::Cancelled,
+                RunPhase::Cancelled,
                 0,
                 0,
                 0,
@@ -291,7 +291,7 @@ impl HarnessRunner {
                 "Gateway API key is not configured for sub-run execution.".to_string(),
             );
             trace.record(
-                HarnessPhase::Failed,
+                RunPhase::Failed,
                 0,
                 0,
                 0,
@@ -314,10 +314,10 @@ impl HarnessRunner {
 
         let (mounted_palace_ids, keyword_only_palaces) =
             load_mounted_palace_context(self.store.as_ref(), &spec.conversation_id);
-        let offloaded_refs_count = self.store.count_offloaded_refs()?;
+        let stored_outputs_count = self.store.count_stored_outputs()?;
 
         // Role template sits strictly at L3 (AFTER immutable L1 & L2 user rules, Section 6.4).
-        let role_preset = ScenarioPreset {
+        let role_preset = Skill {
             id: format!("role:{role_name}"),
             title: format!("Role: {role_display}"),
             subtitle: "Delegated sub-agent role".to_string(),
@@ -361,7 +361,7 @@ impl HarnessRunner {
             &[brief_node],
             &[],
             &[],
-            offloaded_refs_count,
+            stored_outputs_count,
             context_window,
             1.0,
             model_spec.is_estimated,
@@ -385,7 +385,7 @@ impl HarnessRunner {
             &spec.conversation_id,
             None,
             spec.enable_browser && allows_tool_name("ego_browser_run"),
-            offloaded_refs_count > 0 || allows_tool_name("fetch_ref"),
+            stored_outputs_count > 0 || allows_tool_name("fetch_ref"),
             &mounted_palace_ids,
             self.memory_store.is_some(),
         )
@@ -443,7 +443,7 @@ impl HarnessRunner {
             conversation_id: spec.conversation_id.clone(),
             assistant_message_id: format!("sub-msg-{}", spec.run_id),
             model_id: spec.model_id.clone(),
-            preset_id: None,
+            skill_id: None,
             enable_thinking: spec.enable_thinking,
             enable_browser: spec.enable_browser,
             cancel_rx: spec.cancel_rx.clone(),
@@ -459,7 +459,7 @@ impl HarnessRunner {
         loop {
             if *spec.cancel_rx.borrow() {
                 trace.record(
-                    HarnessPhase::Cancelled,
+                    RunPhase::Cancelled,
                     turn,
                     0,
                     loop_guard.step,
@@ -479,7 +479,7 @@ impl HarnessRunner {
             }
             if let Err(dur_err) = loop_guard.check_duration() {
                 trace.record(
-                    HarnessPhase::Failed,
+                    RunPhase::Failed,
                     turn,
                     0,
                     loop_guard.step,
@@ -514,7 +514,7 @@ impl HarnessRunner {
                 Ok(out) => out,
                 Err((err, _, _)) => {
                     trace.record(
-                        HarnessPhase::Failed,
+                        RunPhase::Failed,
                         turn,
                         0,
                         loop_guard.step,
@@ -531,7 +531,7 @@ impl HarnessRunner {
             }
             if output.cancelled || *spec.cancel_rx.borrow() {
                 trace.record(
-                    HarnessPhase::Cancelled,
+                    RunPhase::Cancelled,
                     turn,
                     0,
                     loop_guard.step,
@@ -553,7 +553,7 @@ impl HarnessRunner {
             if output.tool_calls.is_empty() {
                 // Section 6.7 L494: Sub-runs NEVER call finish_space on parent browser spaces!
                 trace.record(
-                    HarnessPhase::Completed,
+                    RunPhase::Completed,
                     turn,
                     0,
                     loop_guard.step,
@@ -585,7 +585,7 @@ impl HarnessRunner {
             for tc in &output.tool_calls {
                 if let Err(loop_err) = loop_guard.record_step(&tc.name, &tc.arguments) {
                     trace.record(
-                        HarnessPhase::Failed,
+                        RunPhase::Failed,
                         turn,
                         0,
                         loop_guard.step,
@@ -653,7 +653,7 @@ impl HarnessRunner {
             emit_phase(
                 sub_sink.as_ref(),
                 &prepared,
-                HarnessPhase::ExecutingTool,
+                RunPhase::ExecutingTool,
                 Some(format!(
                     "Sub-agent ({role_display}) executing {} tool(s)",
                     scheduled.len()
@@ -806,7 +806,7 @@ impl HarnessRunner {
                             None => format!("tool={tc_name}"),
                         };
                         trace.record(
-                            HarnessPhase::ExecutingTool,
+                            RunPhase::ExecutingTool,
                             turn,
                             0,
                             step,
@@ -819,7 +819,7 @@ impl HarnessRunner {
                     Err(err) => {
                         log_app_error(&spec.run_id, &spec.conversation_id, "sub_tool_error", &err);
                         trace.record(
-                            HarnessPhase::ExecutingTool,
+                            RunPhase::ExecutingTool,
                             turn,
                             0,
                             step,
@@ -856,7 +856,7 @@ impl HarnessRunner {
     }
 }
 
-/// Persists a sub-run's tool output as a verifiable `OffloadedRef` (`ref_sub_...`) so
+/// Persists a sub-run's tool output as a verifiable `StoredOutput` (`ref_sub_...`) so
 /// evidence verification can prove every claimed finding came from stored tool output.
 fn persist_sub_run_evidence_ref(
     store: &dyn kernel::Store,
@@ -871,7 +871,7 @@ fn persist_sub_run_evidence_ref(
     let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
     let ref_id = format!("ref_sub_{short_id}");
     let preview: String = raw.chars().take(240).collect();
-    let entry = OffloadedRef {
+    let entry = StoredOutput {
         ref_id: ref_id.clone(),
         source: format!("sub_run:{sub_run_id}:{tool_name}"),
         preview,
@@ -879,7 +879,7 @@ fn persist_sub_run_evidence_ref(
         total_chars: raw.chars().count(),
         created_at: Utc::now().to_rfc3339(),
     };
-    match store.save_offloaded_ref_for_conversation(Some(conversation_id), &entry) {
+    match store.save_stored_output_for_conversation(Some(conversation_id), &entry) {
         Ok(_saved) => Some(ref_id),
         Err(err) => {
             tracing::warn!(
@@ -949,15 +949,15 @@ struct SubRunForwardingSink {
 }
 
 impl EventSink for SubRunForwardingSink {
-    fn emit(&self, event: kernel::HarnessEvent) {
+    fn emit(&self, event: kernel::RunEvent) {
         match event {
-            kernel::HarnessEvent::Phase(_)
-            | kernel::HarnessEvent::BackgroundTaskUpdated(_)
-            | kernel::HarnessEvent::ApprovalRequired(_)
-            | kernel::HarnessEvent::ApprovalResolved(_)
-            | kernel::HarnessEvent::BrowserSpaceUpdated(_)
-            | kernel::HarnessEvent::SshStatusUpdated(_)
-            | kernel::HarnessEvent::MemoryRemembered(_) => self.inner.emit(event),
+            kernel::RunEvent::Phase(_)
+            | kernel::RunEvent::BackgroundTaskUpdated(_)
+            | kernel::RunEvent::AskRequired(_)
+            | kernel::RunEvent::AskResolved(_)
+            | kernel::RunEvent::BrowserSpaceUpdated(_)
+            | kernel::RunEvent::SshStatusUpdated(_)
+            | kernel::RunEvent::MemoryRemembered(_) => self.inner.emit(event),
             _ => {}
         }
     }

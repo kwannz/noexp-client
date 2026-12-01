@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    AppResult, ApprovalDecision, Command, Conversation, DiagnoseReport, EventSink, ExternalCliTool,
-    GitCheckpoint, HarnessEvent, HealthCheckStatus, PermissionMode, SandboxAvailability,
+    AppResult, AskDecision, Command, Conversation, DiagnoseReport, EventSink, ExternalCliTool,
+    GitCheckpoint, RunEvent, HealthCheckStatus, PermissionMode, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
-    DEFAULT_OFFLOAD_INLINE_CHARS,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 use tempfile::tempdir;
 
@@ -151,7 +151,7 @@ impl WorkspaceHost for StubAppWorkspaceHost {
                 exit_code: 0,
                 stdout,
                 stderr: String::new(),
-                offloaded_ref_id: None,
+                stored_output_id: None,
                 duration_ms: 9,
             })
         })
@@ -213,7 +213,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
             AppContext::open_in_memory()
                 .expect("in-memory AppContext")
                 .with_workspace_host(Arc::new(StubAppWorkspaceHost {
-                    output_len: DEFAULT_OFFLOAD_INLINE_CHARS + 256,
+                    output_len: DEFAULT_STORED_OUTPUT_INLINE_CHARS + 256,
                 })),
         );
         let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
@@ -223,7 +223,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                 Command::CreateConversation {
                     title: Some("Workspace Dispatch".to_string()),
                     active_model: None,
-                    preset_id: None,
+                    skill_id: None,
                 },
                 Arc::clone(&sink),
             )
@@ -347,11 +347,11 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                 if let Some(req) = pending.first() {
                     ctx_for_resolver
                         .dispatch(
-                            Command::ResolveApproval {
+                            Command::ResolveAsk {
                                 request_id: req.request_id.clone(),
                                 approved: true,
                                 note: None,
-                                decision: Some(ApprovalDecision::AllowSessionPrefix {
+                                decision: Some(AskDecision::AllowSessionPrefix {
                                     prefix: "cargo test:*".to_string(),
                                 }),
                             },
@@ -384,7 +384,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         .expect("parse exec1");
         resolver.await.expect("resolver joined");
         assert_eq!(exec1.exec_id, "term-custom-1");
-        assert!(exec1.offloaded_ref_id.is_some());
+        assert!(exec1.stored_output_id.is_some());
 
         // Second matching command passes immediately without AskGate
         let exec2: TerminalExecResult = serde_json::from_value(
@@ -409,7 +409,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         // Verify TerminalStreamChunk was broadcast
         let mut saw_stream_chunk = false;
         while let Ok(ev) = rx.try_recv() {
-            if matches!(ev.event, HarnessEvent::TerminalStreamChunk(_)) {
+            if matches!(ev.event, RunEvent::TerminalStreamChunk(_)) {
                 saw_stream_chunk = true;
             }
         }

@@ -168,8 +168,8 @@ export function TerminalPane({
               entry={entry}
               expanded={expandedOutputs[entry.execId]}
               onToggleFullOutput={() => {
-                if (entry.offloadedRefId) {
-                  void toggleFullOutput(entry.execId, entry.offloadedRefId);
+                if (entry.storedOutputId) {
+                  void toggleFullOutput(entry.execId, entry.storedOutputId);
                 }
               }}
             />
@@ -308,7 +308,7 @@ function TerminalEntryCard({
         </div>
       )}
 
-      {entry.offloadedRefId && (
+      {entry.storedOutputId && (
         <div className="pt-1 font-sans space-y-1.5">
           <Button
             type="button"
