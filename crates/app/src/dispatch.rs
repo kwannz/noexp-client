@@ -370,6 +370,10 @@ impl AppContext {
         Ok(released)
     }
 
+    pub async fn pick_browser_element(&self, space_id: &str) -> AppResult<serde_json::Value> {
+        self.browser.pick_element(space_id).await
+    }
+
     pub async fn execute_browser_script(
         &self,
         req: BrowserExecRequest,

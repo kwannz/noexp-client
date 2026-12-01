@@ -6,7 +6,7 @@ use kernel::{AppError, BrowserAction, BrowserProfileInfo};
 pub const DEFAULT_MAX_SNAPSHOT_CHARS: usize = 4_000;
 pub(crate) const DEFAULT_SUMMARY_CHARS: usize = 240;
 pub const TAB_URL_STEP_LOG_PREFIX: &str = "tab_url: ";
-const RESULT_SENTINEL: &str = "__NOEXP_EGO_RESULT__:";
+pub const RESULT_SENTINEL: &str = "__NOEXP_EGO_RESULT__:";
 const DEFAULT_WAIT_MS: u64 = 10_000;
 
 #[derive(Debug, Serialize)]

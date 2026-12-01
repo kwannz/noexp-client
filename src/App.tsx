@@ -211,6 +211,7 @@ export function App() {
     handlePreviewArtifact,
     handleReleaseSpace,
     handleRunBrowserActions,
+    handlePickBrowserElement,
     handleListSshConfigAliases,
     handleSaveSshProfile,
     handleDeleteSshProfile,
@@ -722,6 +723,7 @@ export function App() {
           onAllocateSpace={handleAllocateSpace}
           onReleaseSpace={handleReleaseSpace}
           onRunBrowserActions={handleRunBrowserActions}
+          onPickBrowserElement={handlePickBrowserElement}
           lastExecResult={lastExecResult}
           artifact={artifact}
           artifacts={conversationArtifacts}

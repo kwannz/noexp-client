@@ -613,6 +613,11 @@ export const en = {
   "browser.ego.installTitle": "ego lite is not installed or not running",
   "browser.ego.updateNoticeTitle": "ego lite update notice",
   "browser.ego.updateNoticeDismiss": "Dismiss notice",
+  "browser.ego.pickElement": "Pick",
+  "browser.ego.pickingElement": "Picking...",
+  "browser.ego.pickElementTitle": "Pick an element from the page and attach it as an untrusted quote in Composer",
+  "browser.ego.pickElementCancelled": "Element picking cancelled",
+  "browser.ego.pickElementAttached": "Element quoted into Composer",
   "browser.ego.installDescription":
     "noexp uses your local ego lite browser to visit websites safely. Install ego lite and ensure the ego-browser binary is available in PATH or ~/.local/bin.",
   "browser.ego.installCommandHint": "Verify in terminal: ego-browser --version",

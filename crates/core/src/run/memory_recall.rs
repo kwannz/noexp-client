@@ -165,13 +165,29 @@ pub(crate) fn init_run_untrusted_state(
     project_context_block: Option<&str>,
     history_nodes: &[MessageNode],
 ) -> (Vec<String>, bool) {
-    let sources = snapshot_untrusted_sources(
+    let mut sources = snapshot_untrusted_sources(
         corpus,
         conversation_id,
         project_context_block,
         history_nodes,
     );
-    let tainted = has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
+    let mut has_untrusted_element = false;
+    for node in history_nodes {
+        if node.content.contains("<untrusted_element>") {
+            has_untrusted_element = true;
+            let clipped: String = node
+                .content
+                .trim()
+                .chars()
+                .take(MAX_UNTRUSTED_SNIPPET_CHARS)
+                .collect();
+            if !clipped.is_empty() {
+                sources.push(clipped);
+            }
+        }
+    }
+    let tainted = has_untrusted_element
+        || has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
     (sources, tainted)
 }
 
@@ -370,7 +386,9 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
                 message_id: node.id.clone(),
                 role: node.role,
                 content: node.content.clone(),
-                tainted_by_untrusted: segment_has_tool_output || node.role != MessageRole::User,
+                tainted_by_untrusted: segment_has_tool_output
+                    || node.role != MessageRole::User
+                    || node.content.contains("<untrusted_element>"),
             });
         }
     }

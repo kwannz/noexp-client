@@ -610,6 +610,11 @@ export const zhCN: Dictionary = {
   "browser.ego.installTitle": "未检测到 ego lite 或未启动",
   "browser.ego.updateNoticeTitle": "ego lite 更新提示",
   "browser.ego.updateNoticeDismiss": "关闭提示",
+  "browser.ego.pickElement": "选取元素",
+  "browser.ego.pickingElement": "选取中...",
+  "browser.ego.pickElementTitle": "在页面中选取元素并作为不可信引用附加到输入框",
+  "browser.ego.pickElementCancelled": "已取消选取元素",
+  "browser.ego.pickElementAttached": "已将元素引用附加到输入框",
   "browser.ego.installDescription":
     "noexp 通过本地 ego lite 浏览器安全访问网页。请先安装 ego lite，并确保 ego-browser 位于 PATH 或 ~/.local/bin。",
   "browser.ego.installCommandHint": "终端验证命令：ego-browser --version",

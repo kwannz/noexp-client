@@ -199,6 +199,7 @@ pub trait BrowserDriver: Send + Sync {
     async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> { Ok(BrowserHandOffInfo { space_id: space_id.to_string(), reason: reason.to_string(), url: String::new(), instructions: String::new() }) }
     async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> { Err(AppError::NotFound(format!("Browser space not found: {space_id}"))) }
     async fn finish_space(&self, space_id: &str) -> AppResult<bool> { self.release_space(space_id).await }
+    async fn pick_element(&self, _space_id: &str) -> AppResult<Value> { Err(AppError::Browser("Browser element picker unavailable".to_string())) }
     async fn cancel_active(&self, _space_id: &str) -> AppResult<bool> { Ok(false) }
     async fn health_check(&self) -> Result<String, AppError> { Ok("browser driver ready".to_string()) }
 }

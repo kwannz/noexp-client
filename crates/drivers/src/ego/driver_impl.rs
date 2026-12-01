@@ -203,6 +203,68 @@ impl BrowserDriver for EgoLiteDriver {
         self.release_space(space_id).await
     }
 
+    async fn pick_element(&self, space_id: &str) -> AppResult<serde_json::Value> {
+        let (ego_id_opt, page_lock) = {
+            let mut guard = self.spaces.write().await;
+            let space = guard
+                .get_mut(space_id)
+                .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
+            let lock = Arc::clone(
+                space
+                    .page_locks
+                    .entry("p1".to_string())
+                    .or_insert_with(|| Arc::new(Mutex::new(()))),
+            );
+            (space.ego_task_space_id, lock)
+        };
+        let Some(ego_id) = ego_id_opt else {
+            return Err(AppError::Browser(
+                "Browser space has no open page yet; navigate to a URL first before picking an element."
+                    .to_string(),
+            ));
+        };
+
+        let _page_guard = page_lock.lock().await;
+        let shot_path = std::env::temp_dir().join(format!(
+            "noexp-pick-{}.png",
+            uuid::Uuid::new_v4()
+        ));
+        struct TempShotGuard(std::path::PathBuf);
+        impl Drop for TempShotGuard {
+            fn drop(&mut self) {
+                if self.0.exists() {
+                    if let Err(err) = std::fs::remove_file(&self.0) {
+                        tracing::debug!(
+                            module = "BRW",
+                            error = %err,
+                            "Failed cleaning up temporary element picker screenshot"
+                        );
+                    }
+                }
+            }
+        }
+        let _shot_cleanup = TempShotGuard(shot_path.clone());
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        {
+            let mut guard = self.spaces.write().await;
+            if let Some(space) = guard.get_mut(space_id) {
+                space.active_cancel_txs.insert("picker".to_string(), cancel_tx);
+            }
+        }
+        let script = crate::ego::picker::build_pick_element_script(ego_id, &shot_path);
+        let run_res = self.run_node_script(&script, Some(cancel_rx)).await;
+        {
+            let mut guard = self.spaces.write().await;
+            if let Some(space) = guard.get_mut(space_id) {
+                space.active_cancel_txs.remove("picker");
+                space.last_activity = Instant::now();
+            }
+        }
+        let run_out = run_res?;
+        crate::ego::picker::parse_picked_element_output(&run_out.stdout)
+    }
+
     async fn cancel_active(&self, space_id: &str) -> AppResult<bool> {
         let senders: Vec<(String, watch::Sender<bool>)> = {
             let guard = self.spaces.read().await;

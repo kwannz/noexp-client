@@ -203,6 +203,7 @@ pub enum Command {
     ListBrowserSpaces,
     #[serde(rename_all = "camelCase")] AllocateBrowserSpace { conversation_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] profile_id: Option<String> },
     #[serde(rename_all = "camelCase")] ReleaseBrowserSpace { space_id: String },
+    #[serde(rename_all = "camelCase")] PickBrowserElement { space_id: String },
     ExecuteBrowserScript { req: BrowserExecRequest },
     #[serde(rename_all = "camelCase")] ResolveAsk { request_id: String, approved: bool, note: Option<String>, #[serde(default)] #[ts(optional = nullable)] decision: Option<AskDecision> },
     ListPendingAsks, ListSshConfigAliases, ListSshProfiles, SaveSshProfile { profile: SshHostConfig },

@@ -53,6 +53,7 @@ interface SplitWorkspaceProps {
     actions: BrowserAction[],
     taskDoneCleanup: boolean,
   ) => Promise<BrowserExecResult | null>;
+  onPickBrowserElement?: (spaceId: string) => Promise<void>;
   lastExecResult: BrowserExecResult | null;
   // Artifact Live Studio props
   artifact: ArtifactPreview | null;
@@ -86,6 +87,7 @@ export function SplitWorkspace({
   onAllocateSpace,
   onReleaseSpace,
   onRunBrowserActions,
+  onPickBrowserElement,
   lastExecResult,
   artifact,
   artifacts = [],
@@ -202,6 +204,7 @@ export function SplitWorkspace({
           onAllocateSpace={onAllocateSpace}
           onReleaseSpace={onReleaseSpace}
           onRunBrowserActions={onRunBrowserActions}
+          onPickElement={onPickBrowserElement}
           lastExecResult={lastExecResult}
         />
 
