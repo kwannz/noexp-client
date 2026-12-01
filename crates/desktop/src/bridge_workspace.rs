@@ -344,3 +344,68 @@ pub async fn push_workspace_branch(
     )
     .await
 }
+
+#[tauri::command]
+pub async fn start_prompt_fanout(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    prompt: String,
+    targets: Vec<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::StartPromptFanout {
+            conversation_id,
+            prompt,
+            targets,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_fanout_session(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    session_id: Option<String>,
+    conversation_id: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GetFanoutSession {
+            session_id,
+            conversation_id,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn merge_fanout_branch(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    session_id: String,
+    branch_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::MergeFanoutBranch {
+            session_id,
+            branch_id,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn discard_fanout(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    session_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DiscardFanout { session_id }).await
+}

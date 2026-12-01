@@ -13,7 +13,7 @@ use crate::types::{
     HealthCheckItem, InterruptedRunInfo, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
     PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob, ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig,
     SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage, UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus,
-    WorkflowState, WorkspaceStatus,
+    FanoutSessionView, WorkflowState, WorkspaceStatus,
 };
 
 /// Outcome of the most recent real secret/keychain operation (read, write, or delete).
@@ -149,6 +149,9 @@ pub trait Store: Send + Sync {
     fn list_terminal_history(&self, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<TerminalExecResult>> { Ok(Vec::new()) }
     fn get_hook_approval(&self, _workspace_root: &str) -> AppResult<Option<String>> { Ok(None) }
     fn save_hook_approval(&self, _workspace_root: &str, _config_sha256: &str) -> AppResult<()> { Ok(()) }
+    fn save_fanout_session(&self, session: &FanoutSessionView) -> AppResult<FanoutSessionView> { Ok(session.clone()) }
+    fn get_fanout_session(&self, _session_id: Option<&str>, _conversation_id: Option<&str>) -> AppResult<Option<FanoutSessionView>> { Ok(None) }
+    fn recover_interrupted_fanouts(&self) -> AppResult<Vec<FanoutSessionView>> { Ok(Vec::new()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).
@@ -241,7 +244,7 @@ impl TerminalSandboxPolicy {
     pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self { Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false } }
 }
 /// Explicit outcome of merging a sub-run Git worktree branch back into the parent workspace (R2).
-#[derive(Debug, Clone, PartialEq, Eq)] pub enum WorktreeMergeOutcome { Merged, Conflict { files: Vec<String> }, Failed { reason: String } }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(tag = "status", rename_all = "snake_case")] pub enum WorktreeMergeOutcome { Merged, Conflict { files: Vec<String> }, Failed { reason: String } }
 
 /// 10. Local project workspace, Git worktree/diff/checkpoint, managed terminal & external CLI port (`crates/drivers`, v0.4.0).
 #[async_trait]
@@ -253,6 +256,8 @@ pub trait WorkspaceHost: Send + Sync {
     async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     async fn structured_diff(&self, _cwd: &str, _from_ref: Option<&str>, _to_ref: Option<&str>, _scope: &str) -> AppResult<StructuredDiff> { Err(AppError::InvalidInput("Structured diff unsupported".to_string())) }
+    async fn git_diff_range(&self, cwd: &str, _base_ref: &str, _head_ref: Option<&str>) -> AppResult<(String, Vec<String>)> { Ok((self.git_diff(cwd).await?, Vec::new())) }
+    async fn list_worktrees_and_branches(&self, _root_path: &str, _branch_prefix: &str) -> AppResult<(Vec<String>, Vec<String>)> { Ok((Vec::new(), Vec::new())) }
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
     async fn create_turn_checkpoint(&self, conversation_id: &str, cwd: &str, _turn_idx: u32, label: &str) -> AppResult<GitCheckpoint> { self.create_checkpoint(conversation_id, cwd, label).await }
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;

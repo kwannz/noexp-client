@@ -1,0 +1,281 @@
+// R15a · Prompt Fanout (Multi-Model Parallel Comparison) Standalone Benchmark.
+//
+// Spec: docs/benchmark.md:192 (R15a, must-pass)
+//   - 2–3 models edit the SAME file simultaneously on isolated Git worktrees without interference
+//   - Non-Git workspace explicitly rejected (no silent degrade)
+//   - Pre-merge R3 safety checkpoint created before merge
+//   - Merge conflict returns explicit `Conflict { files }` without overwriting main workspace
+//   - Both `MergeFanoutBranch` and `DiscardFanout` leave 0 leftover fanout worktrees & `noexp/fanout/*` branches
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Scorecard } from "../lib/scorecard.mjs";
+import { newConversation, startGroup } from "../lib/group.mjs";
+import { killAllServers } from "../lib/server.mjs";
+import { bindWorkspace, makeWorkspace } from "../lib/tools.mjs";
+
+function git(dir, args) {
+  return execFileSync("git", args, {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "noexp-bench",
+      GIT_AUTHOR_EMAIL: "bench@noexp.local",
+      GIT_COMMITTER_NAME: "noexp-bench",
+      GIT_COMMITTER_EMAIL: "bench@noexp.local",
+    },
+  });
+}
+
+function listFanoutBranches(repoDir) {
+  return git(repoDir, ["branch", "--list", "--format=%(refname:short)", "noexp/fanout/*"])
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function listFanoutWorktrees(repoDir) {
+  return git(repoDir, ["worktree", "list", "--porcelain"])
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice("worktree ".length).trim())
+    .filter((p) => path.basename(p).startsWith("fanout-"));
+}
+
+async function checkR15aPromptFanout(ctx, g, card, out) {
+  // 1. Non-Git workspace must be explicitly rejected
+  const nonGitDir = fs.mkdtempSync(path.join(ctx.tmpRoot, "ws-R15-nongit-"));
+  const convNonGit = (await newConversation(g, "r15 non-git check")).id;
+  await g.client.command("bind_workspace", { conversationId: convNonGit, workspaceRoot: nonGitDir });
+  let nonGitRejected = false;
+  try {
+    await g.client.command("start_prompt_fanout", {
+      conversationId: convNonGit,
+      prompt: "[[R15A_NONGIT]] edit file",
+      targets: ["fanout-alpha", "fanout-beta"],
+    });
+  } catch (err) {
+    nonGitRejected = String(err?.message ?? err).toLowerCase().includes("git");
+  }
+
+  // 2. Real Git repo with 3 models editing the SAME file concurrently
+  const ws = makeWorkspace(ctx.tmpRoot, "ws-R15a", {
+    "shared.txt": "line1\nvalue=baseline\nline3\n",
+  });
+  const conv = (await newConversation(g, "r15 parallel comparison")).id;
+  await bindWorkspace(g, conv, ws, "auto");
+
+  g.gateway.on("R15A_EDIT", (rec) => {
+    const model = rec.model ?? "unknown";
+    const toolCount = (rec.toolMessages ?? []).length;
+    if (toolCount === 0) {
+      return {
+        firstByteDelayMs: 80,
+        chunks: [`[${model}] reading shared.txt`],
+        toolCalls: [
+          {
+            id: `call_${model}_read`,
+            name: "workspace_read_file",
+            arguments: JSON.stringify({ path: "shared.txt" }),
+          },
+        ],
+      };
+    }
+    if (toolCount === 1) {
+      return {
+        firstByteDelayMs: 80,
+        chunks: [`[${model}] editing shared.txt`],
+        toolCalls: [
+          {
+            id: `call_${model}_edit`,
+            name: "workspace_edit_file",
+            arguments: JSON.stringify({
+              path: "shared.txt",
+              old_string: "value=baseline",
+              new_string: `value=from-${model}`,
+            }),
+          },
+        ],
+      };
+    }
+    if (toolCount === 2 && model === "fanout-alpha") {
+      return {
+        chunks: [`[${model}] verifying shared.txt`],
+        toolCalls: [
+          {
+            id: `call_${model}_verify`,
+            name: "workspace_terminal_exec",
+            arguments: JSON.stringify({ command: "test -f shared.txt" }),
+          },
+        ],
+      };
+    }
+    return {
+      chunks: [`Done updating shared.txt for ${model}.`],
+    };
+  });
+
+  const headBefore = git(ws, ["rev-parse", "HEAD"]).trim();
+  const session = await g.client.command("start_prompt_fanout", {
+    conversationId: conv,
+    prompt: "[[R15A_EDIT]] Update value=baseline in shared.txt",
+    targets: ["fanout-alpha", "fanout-beta", "fanout-gamma"],
+  });
+  const headAfterFanout = git(ws, ["rev-parse", "HEAD"]).trim();
+  const mainBeforeMerge = fs.readFileSync(path.join(ws, "shared.txt"), "utf8");
+
+  const isolatedOk =
+    session?.status === "completed" &&
+    Array.isArray(session.branches) &&
+    session.branches.length === 3 &&
+    headBefore === headAfterFanout &&
+    mainBeforeMerge.includes("value=baseline") &&
+    session.branches.every(
+      (b) =>
+        b.status === "completed" &&
+        b.verificationStatus === (b.modelId === "fanout-alpha" ? "passed" : "unverified") &&
+        b.changedFiles?.includes("shared.txt") &&
+        String(b.diff ?? "").includes(`+value=from-${b.modelId}`),
+    );
+
+  // 3. Test conflict detection without overwriting main workspace, then DiscardFanout cleanup
+  fs.writeFileSync(path.join(ws, "shared.txt"), "line1\nvalue=main-conflict\nline3\n", "utf8");
+  git(ws, ["add", "shared.txt"]);
+  git(ws, ["commit", "-m", "main diverged before merge"]);
+
+  const conflictView = await g.client.command("merge_fanout_branch", {
+    sessionId: session.sessionId,
+    branchId: session.branches[0].branchId,
+  });
+  const mainAfterConflict = fs.readFileSync(path.join(ws, "shared.txt"), "utf8");
+  const conflictOk =
+    conflictView?.status === "conflict" &&
+    Boolean(conflictView?.preMergeCheckpointId) &&
+    conflictView?.mergeOutcome?.status === "conflict" &&
+    Array.isArray(conflictView?.mergeOutcome?.files) &&
+    conflictView.mergeOutcome.files.includes("shared.txt") &&
+    mainAfterConflict.includes("value=main-conflict") &&
+    !mainAfterConflict.includes("<<<<<<<");
+
+  const discarded = await g.client.command("discard_fanout", {
+    sessionId: session.sessionId,
+  });
+  const discardLeftoverWts = listFanoutWorktrees(ws);
+  const discardLeftoverBranches = listFanoutBranches(ws);
+  const discardDirsExist = session.branches.some((b) => fs.existsSync(b.worktreePath));
+  const discardOk =
+    discarded?.status === "discarded" &&
+    discardLeftoverWts.length === 0 &&
+    discardLeftoverBranches.length === 0 &&
+    !discardDirsExist;
+
+  // 4. Clean merge session (2 models) -> pre-merge safety checkpoint + merged + 0 leftovers
+  const wsClean = makeWorkspace(ctx.tmpRoot, "ws-R15a-clean", {
+    "shared.txt": "line1\nvalue=baseline\nline3\n",
+  });
+  const convClean = (await newConversation(g, "r15 clean merge")).id;
+  await bindWorkspace(g, convClean, wsClean, "auto");
+
+  const cleanSession = await g.client.command("start_prompt_fanout", {
+    conversationId: convClean,
+    prompt: "[[R15A_EDIT]] Update value=baseline in shared.txt",
+    targets: ["fanout-alpha", "fanout-beta"],
+  });
+  const mergedView = await g.client.command("merge_fanout_branch", {
+    sessionId: cleanSession.sessionId,
+    branchId: cleanSession.branches[1].branchId,
+  });
+  const mergedContent = fs.readFileSync(path.join(wsClean, "shared.txt"), "utf8");
+  const mergeLeftoverWts = listFanoutWorktrees(wsClean);
+  const mergeLeftoverBranches = listFanoutBranches(wsClean);
+  const mergeDirsExist = cleanSession.branches.some((b) => fs.existsSync(b.worktreePath));
+  const mergeOk =
+    mergedView?.status === "merged" &&
+    Boolean(mergedView?.preMergeCheckpointId) &&
+    mergedView?.mergeOutcome?.status === "merged" &&
+    mergedContent.includes("value=from-fanout-beta") &&
+    mergeLeftoverWts.length === 0 &&
+    mergeLeftoverBranches.length === 0 &&
+    !mergeDirsExist;
+
+  out.R15a = {
+    nonGitRejected,
+    isolatedOk,
+    conflictOk,
+    discardOk,
+    mergeOk,
+    discardLeftoverWts,
+    discardLeftoverBranches,
+    mergeLeftoverWts,
+    mergeLeftoverBranches,
+    conflictOutcome: conflictView?.mergeOutcome ?? null,
+    mergedOutcome: mergedView?.mergeOutcome ?? null,
+  };
+
+  const ok = nonGitRejected && isolatedOk && conflictOk && discardOk && mergeOk;
+  card.check(
+    "R15a",
+    "R15 Prompt Fanout parallel worktree isolation, pre-merge checkpoint, conflict reporting & 100% cleanup",
+    "must",
+    "non-git rejected; 3 models edit same file without interference; conflict returned verbatim without overwrite; 0 leftover worktrees/branches after merge & discard",
+    ok,
+    `nonGit=${nonGitRejected} isolated=${isolatedOk} conflict=${conflictOk} discard=${discardOk} merge=${mergeOk}`,
+  );
+}
+
+export async function runR15Fanout(ctx) {
+  const { card, raw } = ctx;
+  const out = (raw.R15_FANOUT = {});
+  let g = null;
+  try {
+    g = await startGroup(ctx, "R15Fanout");
+    g.gateway.state.captureText = true;
+    try {
+      await checkR15aPromptFanout(ctx, g, card, out);
+    } catch (err) {
+      out.R15a_error = String(err?.stack ?? err);
+      if (!card.has("R15a")) {
+        card.skip(
+          "R15a",
+          "R15 Prompt Fanout parallel worktree isolation, merge & cleanup",
+          "must",
+          "see docs/benchmark.md",
+          `aborted: ${String(err?.message ?? err).slice(0, 160)}`,
+        );
+      }
+    }
+  } finally {
+    if (g) await g.stop();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const binary = path.join(repo, "target", "debug", process.platform === "win32" ? "server.exe" : "server");
+  const distDir = path.join(repo, "dist");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "noexp-bench-r15-fanout-"));
+  const card = new Scorecard();
+  const raw = {};
+  const ctx = { repo, binary, distDir, tmpRoot, card, raw, opts: {}, appendix: [], profile: "debug" };
+  try {
+    await runR15Fanout(ctx);
+    for (const r of card.rows) {
+      process.stdout.write(`${r.id} [${r.status}] (${r.kind}) ${r.name} — ${r.measured}\n`);
+    }
+    const s = card.summary();
+    const failCount = s.must.fail + s.must.skip + s.scored.fail + s.scored.skip;
+    process.stdout.write(
+      `\nSummary: must ${s.must.pass}/${s.must.pass + s.must.fail + s.must.skip} pass, scored ${s.scored.pass}/${s.scored.pass + s.scored.fail + s.scored.skip} pass\n`,
+    );
+    if (failCount > 0) {
+      process.stderr.write(`RAW DETAILS:\n${JSON.stringify(raw, null, 2)}\n`);
+      process.exitCode = 1;
+    }
+  } finally {
+    killAllServers();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}

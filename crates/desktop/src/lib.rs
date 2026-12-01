@@ -173,6 +173,10 @@ pub fn run() {
             bridge_workspace::generate_branch_name,
             bridge_workspace::commit_workspace_changes,
             bridge_workspace::push_workspace_branch,
+            bridge_workspace::start_prompt_fanout,
+            bridge_workspace::get_fanout_session,
+            bridge_workspace::merge_fanout_branch,
+            bridge_workspace::discard_fanout,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -270,6 +270,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] ListWorkspaceHooks { conversation_id: String },
     #[serde(rename_all = "camelCase")] ApproveWorkspaceHooks { conversation_id: String, config_sha256: String },
     #[serde(rename_all = "camelCase")] GenerateCommitMessage { conversation_id: String, #[serde(default)] files: Vec<String> }, #[serde(rename_all = "camelCase")] GenerateBranchName { #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, user_message: String, #[serde(default)] #[ts(optional = nullable)] naming_mode: Option<String> },
-    #[serde(rename_all = "camelCase")] CommitWorkspaceChanges { conversation_id: String, subject: String, #[serde(default)] body: String, files: Vec<String> },
-    #[serde(rename_all = "camelCase")] PushWorkspaceBranch { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] remote: Option<String>, #[serde(default)] #[ts(optional = nullable)] branch: Option<String> },
+    #[serde(rename_all = "camelCase")] CommitWorkspaceChanges { conversation_id: String, subject: String, #[serde(default)] body: String, files: Vec<String> }, #[serde(rename_all = "camelCase")] PushWorkspaceBranch { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] remote: Option<String>, #[serde(default)] #[ts(optional = nullable)] branch: Option<String> },
+    #[serde(rename_all = "camelCase")] StartPromptFanout { conversation_id: String, prompt: String, targets: Vec<String> }, #[serde(rename_all = "camelCase")] GetFanoutSession { #[serde(default)] #[ts(optional = nullable)] session_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String> },
+    #[serde(rename_all = "camelCase")] MergeFanoutBranch { session_id: String, branch_id: String }, #[serde(rename_all = "camelCase")] DiscardFanout { session_id: String },
 }

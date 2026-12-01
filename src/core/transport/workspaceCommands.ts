@@ -2,6 +2,7 @@ import type {
   BackgroundTaskInfo,
   CommitMessageDraft,
   Conversation,
+  FanoutSessionView,
   GitCheckpoint,
   PermissionMode,
   StructuredDiff,
@@ -242,6 +243,47 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
           remote: options?.remote ?? null,
           branch: options?.branch ?? null,
         },
+      });
+    },
+
+    async startPromptFanout(
+      conversationId: string,
+      prompt: string,
+      targets: string[],
+    ): Promise<FanoutSessionView> {
+      return callCommand<FanoutSessionView>({
+        cmd: "start_prompt_fanout",
+        args: { conversationId, prompt, targets },
+      });
+    },
+
+    async getFanoutSession(params: {
+      sessionId?: string | null;
+      conversationId?: string | null;
+    }): Promise<FanoutSessionView | null> {
+      return callCommand<FanoutSessionView | null>({
+        cmd: "get_fanout_session",
+        args: {
+          sessionId: params.sessionId ?? null,
+          conversationId: params.conversationId ?? null,
+        },
+      });
+    },
+
+    async mergeFanoutBranch(
+      sessionId: string,
+      branchId: string,
+    ): Promise<FanoutSessionView> {
+      return callCommand<FanoutSessionView>({
+        cmd: "merge_fanout_branch",
+        args: { sessionId, branchId },
+      });
+    },
+
+    async discardFanout(sessionId: string): Promise<FanoutSessionView> {
+      return callCommand<FanoutSessionView>({
+        cmd: "discard_fanout",
+        args: { sessionId },
       });
     },
   };

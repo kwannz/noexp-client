@@ -106,6 +106,23 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::structured_diff(cwd, from_ref, to_ref, scope).await
     }
 
+    async fn git_diff_range(
+        &self,
+        cwd: &str,
+        base_ref: &str,
+        head_ref: Option<&str>,
+    ) -> AppResult<(String, Vec<String>)> {
+        workspace_git::git_diff_range(cwd, base_ref, head_ref).await
+    }
+
+    async fn list_worktrees_and_branches(
+        &self,
+        root_path: &str,
+        branch_prefix: &str,
+    ) -> AppResult<(Vec<String>, Vec<String>)> {
+        workspace_git::list_worktrees_and_branches(root_path, branch_prefix).await
+    }
+
     async fn create_checkpoint(
         &self,
         conversation_id: &str,

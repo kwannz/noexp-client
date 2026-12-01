@@ -36,6 +36,8 @@ import { Composer } from "@/features/chat/Composer";
 import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
+import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
+import { FanoutLauncherModal } from "@/features/fanout/FanoutLauncherModal";
 import {
   AskBanner,
   SplitWorkspace,
@@ -115,6 +117,7 @@ export function App() {
   // Non-disruptive toast state (auto-dismiss & hover pause owned by ErrorToast)
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastSeqRef = useRef(0);
+  const [fanoutLauncherOpen, setFanoutLauncherOpen] = useState(false);
   const [settingsFocusApiKeyNonce, setSettingsFocusApiKeyNonce] = useState(0);
   const hasPendingGatewaySend = useChatStore((s) => s.pendingGatewaySend !== null);
 
@@ -596,7 +599,17 @@ export function App() {
               setSplitTab("terminal");
               setSplitOpen(true);
             }}
+            onOpenFanout={() => setFanoutLauncherOpen(true)}
           />
+          {!splitOpen && (
+            <FanoutComparisonBar
+              conversationId={activeConvId}
+              onWorkspaceMutated={() => {
+                if (activeConvId) void loadConversationTree(activeConvId);
+              }}
+              className="mx-3 mt-2"
+            />
+          )}
           <ChatStream
             conversationId={activeConvId}
             activePath={treeView?.activePath ?? []}
@@ -754,6 +767,14 @@ export function App() {
           onResolveApproval={(reqId, approved, decision) =>
             void handleResolveApproval(reqId, approved, decision)
           }
+          fanoutBar={
+            <FanoutComparisonBar
+              conversationId={activeConvId}
+              onWorkspaceMutated={() => {
+                if (activeConvId) void loadConversationTree(activeConvId);
+              }}
+            />
+          }
         />
       </div>
 
@@ -840,6 +861,18 @@ export function App() {
         onOpenFeedbackInbox={handleOpenFeedbackInbox}
         webAuthNotice={webAuthNotice}
         onWebAuthUnlocked={handleWebAuthUnlocked}
+      />
+      <FanoutLauncherModal
+        open={fanoutLauncherOpen}
+        conversationId={activeConvId}
+        initialPrompt={prompt}
+        models={catalogModels}
+        hasGitWorkspace={Boolean(activeWorkspaceCwd && activeWorkspaceBranch)}
+        onClose={() => setFanoutLauncherOpen(false)}
+        onStarted={() => {
+          setSplitTab("terminal");
+          setSplitOpen(true);
+        }}
       />
     </div>
   );

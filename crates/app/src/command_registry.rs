@@ -148,6 +148,10 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::GenerateBranchName { .. } => "generate_branch_name",
         Command::CommitWorkspaceChanges { .. } => "commit_workspace_changes",
         Command::PushWorkspaceBranch { .. } => "push_workspace_branch",
+        Command::StartPromptFanout { .. } => "start_prompt_fanout",
+        Command::GetFanoutSession { .. } => "get_fanout_session",
+        Command::MergeFanoutBranch { .. } => "merge_fanout_branch",
+        Command::DiscardFanout { .. } => "discard_fanout",
     }
 }
 
@@ -393,6 +397,10 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("generate_branch_name", Command::GenerateBranchName { conversation_id, user_message, naming_mode } => |ctx| ctx.generate_branch_name(conversation_id.as_deref(), &user_message, naming_mode.as_deref()).await?),
     async_cmd!("commit_workspace_changes", Command::CommitWorkspaceChanges { conversation_id, subject, body, files } => |ctx, sink| ctx.commit_workspace_changes(&conversation_id, &subject, &body, &files, sink).await?),
     async_cmd!("push_workspace_branch", Command::PushWorkspaceBranch { conversation_id, remote, branch } => |ctx, sink| ctx.push_workspace_branch(&conversation_id, remote.as_deref(), branch.as_deref(), sink).await?),
+    async_cmd!("start_prompt_fanout", Command::StartPromptFanout { conversation_id, prompt, targets } => |ctx, sink| ctx.start_prompt_fanout(&conversation_id, &prompt, &targets, sink).await?),
+    sync_cmd!("get_fanout_session", Command::GetFanoutSession { session_id, conversation_id } => |ctx| ctx.get_fanout_session(session_id.as_deref(), conversation_id.as_deref())?),
+    async_cmd!("merge_fanout_branch", Command::MergeFanoutBranch { session_id, branch_id } => |ctx, sink| ctx.merge_fanout_branch(&session_id, &branch_id, sink).await?),
+    async_cmd!("discard_fanout", Command::DiscardFanout { session_id } => |ctx, sink| ctx.discard_fanout(&session_id, sink).await?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();
