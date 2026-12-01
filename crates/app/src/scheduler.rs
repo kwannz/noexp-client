@@ -263,7 +263,7 @@ pub async fn execute_schedule_job_with_timeout(
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         };
 
         let started_run = match ctx.runner.spawn_send_message(req, capture_sink) {

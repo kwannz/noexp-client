@@ -477,7 +477,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 enable_thinking: false,
                 enable_browser: false,
                 skill_id: None,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
         },
     )
@@ -516,7 +516,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 enable_thinking: false,
                 enable_browser: false,
                 skill_id: None,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
         },
     )

@@ -73,7 +73,7 @@ async fn run_one_turn(runner: &RunEngine, conv_id: &str, text: &str) {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare send");
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});

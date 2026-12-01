@@ -30,6 +30,7 @@ export type { ConversationPalaceMount } from "./ConversationPalaceMount";
 export type { ConversationTreeView } from "./ConversationTreeView";
 export type { CustomRoleConfig } from "./CustomRoleConfig";
 export type { DiagnoseReport } from "./DiagnoseReport";
+export type { DirectDelegation } from "./DirectDelegation";
 export type { ErrorClass } from "./ErrorClass";
 export type { ErrorHotspot } from "./ErrorHotspot";
 export type { FeedbackReport } from "./FeedbackReport";

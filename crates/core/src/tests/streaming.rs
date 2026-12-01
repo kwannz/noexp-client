@@ -72,7 +72,7 @@ async fn openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration() {
         attachments: vec![],
         enable_thinking: true,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     assert!(started.user_message_id.is_some());
@@ -166,7 +166,7 @@ async fn claude_sse_thinking_delta_and_text_delta() {
         attachments: vec![],
         enable_thinking: true,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("execute");
@@ -234,7 +234,7 @@ async fn cancellation_mid_stream_persists_partial_content_and_emits_cancelled() 
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("cancelled ok");
@@ -317,7 +317,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("recovered");
@@ -374,7 +374,7 @@ async fn bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_t
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started2, prepared2) = runner2.prepare_send_message(&req2).expect("prepare2");
     let err = runner2
@@ -530,7 +530,7 @@ async fn openai_stream_options_400_falls_back_cleanly() {
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("fallback ok");
@@ -572,7 +572,7 @@ async fn openai_http_200_raw_json_error_returns_gateway_error() {
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let err = runner

@@ -17,8 +17,8 @@ use kernel::{
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::prompt::project_context::build_project_context_block;
 use crate::prompt::skill_loader::{
-    execute_load_skill, load_unified_skills, LoadSkillArgs, LoadSkillContext, PreloadedSkill,
-    SkillSummary, LOAD_SKILL_TOOL_NAME,
+    execute_load_skill, load_unified_skills, preload_skills_for_turn, LoadSkillArgs,
+    LoadSkillContext, PreloadedSkill, SkillSummary, LOAD_SKILL_TOOL_NAME,
 };
 use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
@@ -282,6 +282,29 @@ pub(crate) fn is_plan_agent_tool_name(name: &str) -> bool {
 
 pub(crate) fn is_skill_tool_name(name: &str) -> bool {
     name == LOAD_SKILL_TOOL_NAME
+}
+
+pub(crate) async fn preload_run_skills_if_any(
+    engine: &RunEngine,
+    conversation: &Conversation,
+    prepared: &PreparedRun,
+    sink: Arc<dyn EventSink>,
+) -> AppResult<Vec<PreloadedSkill>> {
+    if prepared.preload_skills.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ws_dir = resolve_active_workspace_dir(conversation);
+    let ctx = LoadSkillContext {
+        data_dir: engine.data_dir.as_deref(),
+        workspace_root: ws_dir.as_deref(),
+        conversation_id: &prepared.conversation_id,
+        run_id: &prepared.run_id,
+        store: engine.store.as_ref(),
+        ask_gate: engine.approvals.as_ref(),
+        sink,
+        cancel_rx: prepared.cancel_rx.clone(),
+    };
+    preload_skills_for_turn(&ctx, &prepared.preload_skills).await
 }
 
 /// Builds the base system prompt for a main run including the R9 skill index (name + description ONLY).

@@ -174,7 +174,7 @@ async fn h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -250,7 +250,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -312,7 +312,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare2");
 
@@ -352,7 +352,7 @@ async fn h3_cancel_interrupts_retry_backoff_promptly() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -430,7 +430,7 @@ async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -534,7 +534,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 

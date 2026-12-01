@@ -174,7 +174,7 @@ async fn stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
     let run_id = prepared.run_id.clone();
@@ -297,7 +297,7 @@ async fn stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace(
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
     let run_id = prepared.run_id.clone();
@@ -486,7 +486,7 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
             attachments: vec![],
             enable_thinking: false,
             enable_browser: true,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep1");
     let out1 = runner.execute_run(prep1, sink.clone()).await.expect("run1");
@@ -515,7 +515,7 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
             attachments: vec![],
             enable_thinking: false,
             enable_browser: true,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep2");
     let out2 = runner.execute_run(prep2, sink).await.expect("run2");

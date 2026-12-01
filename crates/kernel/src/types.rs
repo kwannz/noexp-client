@@ -219,6 +219,8 @@ pub struct BrowserExecRequest {
     pub conversation_id: Option<String>, pub space_id: String,
     pub actions: Vec<BrowserAction>, #[serde(default)] pub task_done_cleanup: bool,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct DirectDelegation { pub role_id: String, pub task: String }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
     pub conversation_id: String, pub parent_id: Option<String>, pub content: String,
@@ -226,6 +228,7 @@ pub struct SendMessageRequest {
     #[serde(default)] pub attachments: Vec<Attachment>,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
     #[serde(default)] #[ts(optional = nullable)] pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default)] pub direct_delegations: Vec<DirectDelegation>, #[serde(default)] pub preload_skills: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RetryMessageRequest {

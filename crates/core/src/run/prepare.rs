@@ -205,6 +205,8 @@ impl RunEngine {
             enable_thinking: effective_thinking,
             reasoning_effort: effective_effort,
             enable_browser: req.enable_browser,
+            direct_delegations: req.direct_delegations.clone(),
+            preload_skills: req.preload_skills.clone(),
             cancel_rx,
             enqueued_at: Instant::now(),
         };
@@ -292,6 +294,8 @@ impl RunEngine {
             enable_thinking: effective_thinking,
             reasoning_effort: effective_effort,
             enable_browser: req.enable_browser,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
             cancel_rx,
             enqueued_at: Instant::now(),
         };

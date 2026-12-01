@@ -74,6 +74,8 @@ pub struct PreparedRun {
     pub enable_thinking: bool,
     pub reasoning_effort: ReasoningEffort,
     pub enable_browser: bool,
+    pub direct_delegations: Vec<kernel::DirectDelegation>,
+    pub preload_skills: Vec<String>,
     pub(crate) cancel_rx: watch::Receiver<bool>,
     pub(crate) enqueued_at: Instant,
 }
@@ -478,10 +480,24 @@ impl RunEngine {
         let active_plan = self.store.get_workflow_state(&prepared.conversation_id)?;
         let runtime_info =
             build_runtime_info_for_run(&prepared.model_id, prepared.reasoning_effort, Some(&conversation));
+        if prepared.is_root_run() && !prepared.direct_delegations.is_empty() {
+            let is_claude_dd = should_use_native_claude_api(
+                &config.gateway_base_url, Some(&model_spec), &prepared.model_id,
+            );
+            return self
+                .execute_direct_delegations_run(
+                    &mut prepared, &config, &model_spec, is_claude_dd, context_window,
+                    calibration_factor, window_is_estimated, &trace, Arc::clone(&sink),
+                )
+                .await;
+        }
+        let preloaded_skills = crate::run::workspace_hooks::preload_run_skills_if_any(
+            self, &conversation, &prepared, Arc::clone(&sink),
+        ).await?;
         let t_compile_base = Instant::now();
         let base_system = crate::run::workspace_hooks::build_base_system_prompt_for_run(
             self, &config, preset.as_ref(), &conversation, prepared.enable_thinking,
-            prepared.enable_browser, &runtime_info, active_plan.as_ref(), &[],
+            prepared.enable_browser, &runtime_info, active_plan.as_ref(), &preloaded_skills,
         );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile_base);
 

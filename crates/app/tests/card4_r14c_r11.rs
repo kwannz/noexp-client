@@ -270,7 +270,7 @@ fn r14c_plain_pass_verifier_output_fails_and_records_raw_output_in_run_trace() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep");
     let _outcome = ctx.runner.execute_run(prep, sink).await.expect("run");
@@ -430,7 +430,7 @@ fn r14c_read_only_roles_blocked_from_write_and_edit_at_runtime_and_v2_worker_jso
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep");
         let _outcome = ctx.runner.execute_run(prep, sink).await.expect("run");
@@ -527,7 +527,7 @@ fn r11_background_command_watch_regex_wakes_idle_conversation_within_1s_and_manu
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep");
         let _out1 = ctx.runner.execute_run(prep, sink).await.expect("run1");
@@ -633,7 +633,7 @@ fn r11_inject_queues_into_active_run_between_tool_batches() {
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep");
         let run_id = prep.run_id.clone();
@@ -746,7 +746,7 @@ fn r11_enforces_max_4_concurrent_bg_cmds_and_cleans_up_on_conversation_delete() 
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep");
         let _out = ctx.runner.execute_run(prep, sink).await.expect("run");
@@ -837,7 +837,7 @@ fn r11_injected_background_output_is_wrapped_taints_remember_askgate_and_blocks_
         let mk_req = |cid: &str, text: &str| SendMessageRequest {
             conversation_id: cid.to_string(), parent_id: None, content: text.to_string(),
             model: Some("gpt-4.1".to_string()), skill_id: None, attachments: vec![],
-            enable_thinking: false, enable_browser: false, reasoning_effort: None,
+            enable_thinking: false, enable_browser: false, reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         };
 
         let conv = ctx.create_conversation(Some("R11 Taint Idle".into()), Some("gpt-4.1".into()), None).expect("conv");

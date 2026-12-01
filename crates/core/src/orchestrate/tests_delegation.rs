@@ -236,7 +236,7 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep1");
     let parent_run_id = prep1.run_id.clone();
@@ -254,7 +254,7 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep2");
     let _out2 = runner.execute_run(prep2, sink).await.expect("run2");
@@ -476,7 +476,7 @@ async fn scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_th
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep");
     let run_id = prep.run_id.clone();
@@ -859,7 +859,7 @@ async fn scenario4_simple_greeting_triggers_zero_delegation() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prep");
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});

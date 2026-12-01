@@ -629,6 +629,35 @@ pub async fn execute_load_skill(
     })
 }
 
+/// Preloads explicitly referenced `@skill` names for a single turn, reusing the exact same
+/// workspace SHA-256 trust gate as `load_skill`.
+pub async fn preload_skills_for_turn(
+    ctx: &LoadSkillContext<'_>,
+    skill_names: &[String],
+) -> AppResult<Vec<PreloadedSkill>> {
+    let mut loaded = Vec::new();
+    for raw_name in skill_names {
+        let clean = raw_name.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        let out = execute_load_skill(
+            ctx,
+            LoadSkillArgs {
+                name: clean.to_string(),
+            },
+        )
+        .await?;
+        loaded.push(PreloadedSkill {
+            name: out.name,
+            description: out.description,
+            body: out.body,
+            source: out.source,
+        });
+    }
+    Ok(loaded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
