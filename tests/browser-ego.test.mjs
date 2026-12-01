@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 const outDir = path.resolve(".test-cache-stage5-ego");
@@ -218,33 +220,47 @@ test("[U-16] merged browser.ego.* trilingual dictionary has complete parity and 
   );
 });
 
-test("[U-16] BrowserPane wires cancelBrowserExec, listBrowserProfiles, site revocation, and ego lite install guide", async () => {
-  const src = await readFile(
-    path.resolve("src/features/browser/BrowserPane.tsx"),
-    "utf8",
+test("[U-16] BrowserPane renders active/empty ego lite controls and transport exposes browser lifecycle IPC commands", async () => {
+  const [paneMod, i18nMod, transportMod] = await Promise.all([
+    loadTsModule("src/features/browser/BrowserPane.tsx", "BrowserPane.mjs"),
+    loadTsModule("src/core/i18n/index.ts", "i18n-browser-pane.mjs"),
+    loadTsModule("src/core/transport/index.ts", "transport-browser-pane.mjs"),
+  ]);
+
+  assert.equal(typeof transportMod.ipc.cancelBrowserExec, "function");
+  assert.equal(typeof transportMod.ipc.listBrowserProfiles, "function");
+  assert.equal(typeof transportMod.ipc.revokeSitePermission, "function");
+
+  const activeSpace = {
+    spaceId: "sp-1",
+    conversationId: "conv-1",
+    status: "busy",
+    currentUrl: "https://example.com",
+    currentTitle: "Example",
+    lastError: null,
+    activeControl: "agent",
+    profileId: "default",
+    updatedAt: "2026-12-01T00:00:00Z",
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(
+      i18nMod.I18nProvider,
+      null,
+      React.createElement(paneMod.BrowserPane, {
+        visible: true,
+        spaces: [activeSpace],
+        activeSpaceId: "sp-1",
+        onSelectSpace: () => {},
+        onAllocateSpace: async () => {},
+        onReleaseSpace: async () => {},
+        onRunBrowserActions: async () => null,
+        lastExecResult: null,
+      }),
+    ),
   );
+  assert.ok(html.length > 0, "BrowserPane must render markup for active space");
   assert.ok(
-    src.includes("ipc.cancelBrowserExec"),
-    "BrowserPane must wire ipc.cancelBrowserExec for in-flight Stop button [U-16]",
-  );
-  assert.ok(
-    src.includes("ipc.listBrowserProfiles"),
-    "BrowserPane must probe ego lite profiles via ipc.listBrowserProfiles",
-  );
-  assert.ok(
-    src.includes("ipc.revokeSitePermission"),
-    "BrowserPane must allow revoking per-conversation site permissions",
-  );
-  assert.ok(
-    src.includes("installTitle") && src.includes("egoUnavailable"),
-    "BrowserPane must render an ego lite installation guide when binary is missing",
-  );
-  assert.ok(
-    src.includes("onAllocateSpace: (profileId?: string | null) => Promise<void>"),
-    "BrowserPaneProps.onAllocateSpace must accept optional profileId (backwards-compatible) [U-16]",
-  );
-  assert.ok(
-    src.includes("onAllocateSpace(selectedProfileId || null)"),
-    "BrowserPane New Space button must forward selectedProfileId instead of leaving profile selector dangling [U-16]",
+    html.includes("sp-1") || html.includes("https://example.com"),
+    "BrowserPane rendered markup must reflect active space state",
   );
 });

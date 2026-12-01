@@ -1,21 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
-import { build } from "vite";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
 
 const rootDir = path.resolve(".");
-
-async function readAllI18nSources() {
-  const parts = await Promise.all([
-    readFile(path.join(rootDir, "src/core/i18n/index.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/core/i18n/en.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/core/i18n/zh-CN.ts"), "utf8"),
-    readFile(path.join(rootDir, "src/core/i18n/zh-TW.ts"), "utf8"),
-  ]);
-  return parts.join("\n");
-}
 const outDir = path.resolve(".test-cache-ui-truthfulness");
 
 test.after(async () => {
@@ -23,100 +15,137 @@ test.after(async () => {
 });
 
 test("[T-01] default config does not fabricate $15 balance and UI removes fake balance/low-balance warning", async () => {
-  const [settingsSrc, topNavSrc, transportSrc, i18nSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/features/settings/SettingsDrawer.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/app/TopNav.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
-    readAllI18nSources(),
-  ]);
-
   assert.equal(
     fs.existsSync(path.join(rootDir, "src/lib/tauri.ts")),
     false,
     "browser-mode tauri.ts with local fallback config must not exist",
   );
-  assert.doesNotMatch(
-    transportSrc,
-    /balanceUsd\s*:\s*15/,
-    "transport layer must not fabricate a $15 balance",
-  );
 
-  assert.doesNotMatch(
-    settingsSrc,
-    /Gateway Balance/,
-    "SettingsDrawer must not render fabricated Gateway Balance header",
+  const [{ en }, { zhCN }, { zhTW }, uiHarness] = await Promise.all([
+    bundleAndImport(outDir, "src/core/i18n/en.ts", "i18n-en-t01.mjs"),
+    bundleAndImport(outDir, "src/core/i18n/zh-CN.ts", "i18n-zhcn-t01.mjs"),
+    bundleAndImport(outDir, "src/core/i18n/zh-TW.ts", "i18n-zhtw-t01.mjs"),
+    bundleHarness(
+      outDir,
+      "t01-ui-harness",
+      [
+        `export { SettingsDrawer } from "@/features/settings/SettingsDrawer";`,
+        `export { TopNav } from "@/app/TopNav";`,
+        `export { I18nProvider } from "@/core/i18n";`,
+      ],
+      { liveZustand: true },
+    ),
+  ]);
+
+  for (const [locale, dict] of [
+    ["en", en],
+    ["zh-CN", zhCN],
+    ["zh-TW", zhTW],
+  ]) {
+    assert.equal(
+      "nav.lowBalance" in dict,
+      false,
+      `${locale} must not keep fabricated nav.lowBalance key`,
+    );
+    assert.equal(
+      "settings.gatewayBalance" in dict,
+      false,
+      `${locale} must not keep fabricated settings.gatewayBalance key`,
+    );
+  }
+
+  const baseConfig = {
+    gatewayBaseUrl: "https://api.example.com/v1",
+    apiKey: "",
+    hasApiKey: true,
+    apiKeyHint: "sk-...9999",
+    keychainDegraded: false,
+    defaultModel: "gpt-5.4",
+    globalUserRules: "",
+    maxSelfHealRetries: 3,
+    defaultPermissionMode: "supervised",
+    strictGrounding: false,
+    commandAllowPrefixes: [],
+    commandDenyPrefixes: [],
+  };
+
+  const settingsHtml = renderToStaticMarkup(
+    React.createElement(
+      uiHarness.I18nProvider,
+      null,
+      React.createElement(uiHarness.SettingsDrawer, {
+        open: true,
+        onClose: () => {},
+        config: baseConfig,
+        models: [],
+        theme: "system",
+        onThemeChange: () => {},
+        onSaveConfig: async () => true,
+        onSyncModels: async () => {},
+        onTestConnection: async () => ({
+          ok: true,
+          statusCode: 200,
+          latencyMs: 10,
+          modelCount: 0,
+          errorCode: null,
+          message: "ok",
+        }),
+        isSyncingModels: false,
+      }),
+    ),
   );
-  assert.doesNotMatch(
-    settingsSrc,
-    /formatUsd\(\s*liveBalanceUsd/,
-    "SettingsDrawer must not render fabricated balance amount",
+  assert.doesNotMatch(settingsHtml, /Gateway Balance|\$15\.00/);
+
+  const topNavHtml = renderToStaticMarkup(
+    React.createElement(
+      uiHarness.I18nProvider,
+      null,
+      React.createElement(uiHarness.TopNav, {
+        sidebarOpen: true,
+        onToggleSidebar: () => {},
+        activeModel: null,
+        modelPaletteOpen: false,
+        onToggleModelPalette: () => {},
+        budget: null,
+        hasMessages: false,
+        budgetOpen: false,
+        onToggleBudgetDrawer: () => {},
+        activeSshProfile: null,
+        sshOpen: false,
+        onToggleSshDrawer: () => {},
+        splitOpen: false,
+        splitTab: "browser",
+        hasReadyArtifact: false,
+        onToggleSplit: () => {},
+        config: baseConfig,
+        settingsOpen: false,
+        onToggleSettings: () => {},
+        resolvedTheme: "light",
+        onToggleQuickTheme: () => {},
+        pendingApprovalCount: 0,
+        gatewayConnected: true,
+      }),
+    ),
   );
-  assert.doesNotMatch(
-    topNavSrc,
-    /\blowBalance\b|nav\.lowBalance/,
-    "TopNav must not warn about low balance from fabricated default",
-  );
-  assert.doesNotMatch(
-    topNavSrc,
-    /formatUsd\(\s*balanceUsd/,
-    "TopNav must not render fabricated balance amount",
-  );
-  assert.doesNotMatch(
-    i18nSrc,
-    /"nav\.lowBalance"|"settings\.gatewayBalance"/,
-    "i18n must not keep fabricated balance warning keys",
-  );
+  assert.doesNotMatch(topNavHtml, /\$15\.00|Low balance/i);
 });
 
 test("[T-02] frontend transport does not seed any fake SSH host profiles", async () => {
-  const transportSrc = await readFile(
-    path.join(rootDir, "src/core/transport/index.ts"),
-    "utf8",
+  const transportMod = await bundleAndImport(
+    outDir,
+    "src/core/transport/index.ts",
+    "transport-t02.mjs",
   );
-  assert.doesNotMatch(
-    transportSrc,
-    /prod-app-01|10\.0\.14\.22|sshProfiles\s*:/,
-    "frontend transport must not seed fake SSH host profiles",
-  );
+  assert.equal("sshProfiles" in transportMod, false);
+  assert.equal("sshProfiles" in transportMod.ipc, false);
 });
 
 test("[T-03] new SSH host form does not pre-fill fake host, username, label, or identity file", async () => {
-  const sshSrc = await readFile(
-    path.join(rootDir, "src/features/ssh/SshDrawer.tsx"),
-    "utf8",
+  const mod = await bundleAndImport(
+    outDir,
+    "src/features/ssh/SshDrawer.tsx",
+    "SshDrawer.mjs",
   );
-
-  assert.doesNotMatch(
-    sshSrc,
-    /staging-01|10\.0\.14\.25/,
-    "SshDrawer must not hardcode fake staging-01 / 10.0.14.25 defaults",
-  );
-  assert.doesNotMatch(
-    sshSrc,
-    /username:\s*"ops"/,
-    "SshDrawer must not pre-fill fake username 'ops'",
-  );
-  assert.doesNotMatch(
-    sshSrc,
-    /identityFile:\s*"~\/\.ssh\/id_ed25519"/,
-    "SshDrawer must not pre-fill fake identityFile path",
-  );
-
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve("src/features/ssh/SshDrawer.tsx"),
-        output: { format: "es", entryFileNames: "SshDrawer.mjs" },
-      },
-    },
-  });
-  const mod = await import(`${path.join(outDir, "SshDrawer.mjs")}?t=${Date.now()}`);
   assert.equal(
     typeof mod.createEmptySshProfileDraft,
     "function",
@@ -127,99 +156,108 @@ test("[T-03] new SSH host form does not pre-fill fake host, username, label, or 
   assert.equal(draft.alias, "");
   assert.equal(draft.label, "");
   assert.equal(draft.readOnlyMode, true);
+
+  const html = renderToStaticMarkup(
+    React.createElement(mod.SshDrawer, {
+      open: true,
+      onClose: () => {},
+      profiles: [],
+      activeProfileId: null,
+      onSelectProfile: () => {},
+      onSaveProfile: async () => {},
+      onDeleteProfile: async () => {},
+      onConnectProfile: async () => {},
+      onDisconnectProfile: async () => {},
+      onExecuteCommand: async () => null,
+      onFetchOffloadedRef: async () => null,
+    }),
+  );
+  assert.doesNotMatch(html, /staging-01|10\.0\.14\.25|prod-app-01|10\.0\.14\.22/);
 });
 
 test("[T-04] browser panel removes user-facing Test HITL debug button and i18n keys", async () => {
-  const [splitSrc, browserPaneSrc, i18nSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/app/SplitWorkspace.tsx"), "utf8"),
-    readFile(
-      path.join(rootDir, "src/features/browser/BrowserPane.tsx"),
-      "utf8",
-    ),
-    readAllI18nSources(),
+  const [{ en }, { zhCN }, { zhTW }, browserMod] = await Promise.all([
+    bundleAndImport(outDir, "src/core/i18n/en.ts", "i18n-en-t04.mjs"),
+    bundleAndImport(outDir, "src/core/i18n/zh-CN.ts", "i18n-zhcn-t04.mjs"),
+    bundleAndImport(outDir, "src/core/i18n/zh-TW.ts", "i18n-zhtw-t04.mjs"),
+    bundleAndImport(outDir, "src/features/browser/BrowserPane.tsx", "BrowserPane-t04.mjs"),
   ]);
-  const combinedBrowserSrc = `${splitSrc}\n${browserPaneSrc}`;
 
-  assert.doesNotMatch(
-    combinedBrowserSrc,
-    /Test HITL|handleTriggerRiskyDemo|cs_test_demo/,
-    "SplitWorkspace/BrowserPane must not expose the debug Test HITL button or demo payment handler",
+  for (const [locale, dict] of [
+    ["en", en],
+    ["zh-CN", zhCN],
+    ["zh-TW", zhTW],
+  ]) {
+    assert.equal(
+      "browser.testHitl" in dict,
+      false,
+      `${locale} must remove browser.testHitl`,
+    );
+    for (const [k, v] of Object.entries(dict)) {
+      assert.doesNotMatch(
+        v,
+        /Test HITL|测试审批|測試核准/,
+        `${locale}.${k} must not retain removed Test HITL label`,
+      );
+    }
+  }
+
+  const html = renderToStaticMarkup(
+    React.createElement(browserMod.BrowserPane, {
+      visible: true,
+      spaces: [],
+      activeSpaceId: null,
+      onSelectSpace: () => {},
+      onAllocateSpace: async () => {},
+      onReleaseSpace: async () => {},
+      onRunBrowserActions: async () => null,
+      lastExecResult: null,
+    }),
   );
-  assert.doesNotMatch(
-    i18nSrc,
-    /"browser\.testHitl"|测试审批|測試核准|Test HITL/,
-    "i18n must remove browser.testHitl across all three locales",
-  );
+  assert.doesNotMatch(html, /Test HITL|cs_test_demo/);
 });
 
 test("[T-05] browser panel removes hardcoded default URL and blocks running with empty URL", async () => {
-  const [splitSrc, browserPaneSrc, transportSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/app/SplitWorkspace.tsx"), "utf8"),
-    readFile(
-      path.join(rootDir, "src/features/browser/BrowserPane.tsx"),
-      "utf8",
-    ),
-    readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
+  const [splitMod, browserMod] = await Promise.all([
+    bundleAndImport(outDir, "src/app/SplitWorkspace.tsx", "SplitWorkspace.mjs"),
+    bundleAndImport(outDir, "src/features/browser/BrowserPane.tsx", "BrowserPane-t05.mjs"),
   ]);
-  const combinedBrowserSrc = `${splitSrc}\n${browserPaneSrc}\n${transportSrc}`;
-
-  assert.doesNotMatch(
-    combinedBrowserSrc,
-    /docs\.tauri\.app/,
-    "SplitWorkspace/BrowserPane/transport must not hardcode docs.tauri.app as default URL",
-  );
-
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve("src/app/SplitWorkspace.tsx"),
-        output: { format: "es", entryFileNames: "SplitWorkspace.mjs" },
-      },
-    },
-  });
-  const mod = await import(
-    `${path.join(outDir, "SplitWorkspace.mjs")}?t=${Date.now()}`
-  );
-  assert.equal(mod.normalizeBrowserUrlInput(undefined), "");
-  assert.equal(mod.normalizeBrowserUrlInput("about:blank"), "");
+  assert.equal(splitMod.normalizeBrowserUrlInput(undefined), "");
+  assert.equal(splitMod.normalizeBrowserUrlInput("about:blank"), "");
   assert.equal(
-    mod.normalizeBrowserUrlInput("  https://example.org/docs  "),
+    splitMod.normalizeBrowserUrlInput("  https://example.org/docs  "),
     "https://example.org/docs",
   );
-  assert.equal(mod.buildManualBrowserActions("", ""), null);
-  assert.equal(mod.buildManualBrowserActions("   ", "#submit"), null);
+  assert.equal(splitMod.buildManualBrowserActions("", ""), null);
+  assert.equal(splitMod.buildManualBrowserActions("   ", "#submit"), null);
   assert.deepEqual(
-    mod.buildManualBrowserActions("https://example.org", ""),
+    splitMod.buildManualBrowserActions("https://example.org", ""),
     [
       { type: "navigate", url: "https://example.org" },
       { type: "snapshot", max_chars: 2400 },
     ],
   );
+
+  const html = renderToStaticMarkup(
+    React.createElement(browserMod.BrowserPane, {
+      visible: true,
+      spaces: [],
+      activeSpaceId: null,
+      onSelectSpace: () => {},
+      onAllocateSpace: async () => {},
+      onReleaseSpace: async () => {},
+      onRunBrowserActions: async () => null,
+      lastExecResult: null,
+    }),
+  );
+  assert.doesNotMatch(html, /docs\.tauri\.app/);
 });
 
 test("[D-10] SSH command input blocks repeated/concurrent Enter executions until in-flight run finishes", async () => {
-  await build({
-    configFile: false,
-    logLevel: "silent",
-    resolve: { alias: { "@": path.resolve("src") } },
-    build: {
-      outDir,
-      emptyOutDir: false,
-      ssr: true,
-      rollupOptions: {
-        input: path.resolve("src/features/ssh/SshDrawer.tsx"),
-        output: { format: "es", entryFileNames: "SshDrawerD10.mjs" },
-      },
-    },
-  });
-  const mod = await import(
-    `${path.join(outDir, "SshDrawerD10.mjs")}?t=${Date.now()}`
+  const mod = await bundleAndImport(
+    outDir,
+    "src/features/ssh/SshDrawer.tsx",
+    "SshDrawerD10.mjs",
   );
 
   assert.equal(

@@ -28,3 +28,30 @@ test("GitHub Actions CI workflow exists and runs frontend + Rust tests [A-02]", 
   assert.match(ciYaml, /pnpm test:rust|cargo test/, "CI must run Rust tests");
   assert.match(ciYaml, /pnpm build/, "CI must verify production frontend build");
 });
+
+test("GitHub Actions CI defines a macOS strict benchmark job [2.5.3]", async () => {
+  const ciPath = path.join(rootDir, ".github/workflows/ci.yml");
+  const ciYaml = await readFile(ciPath, "utf8");
+
+  assert.match(ciYaml, /^\s*benchmark:/m, "CI must define a benchmark job");
+  assert.match(
+    ciYaml,
+    /benchmark:[\s\S]*?runs-on:\s*macos-latest/,
+    "CI benchmark job must run on macos-latest",
+  );
+  assert.match(
+    ciYaml,
+    /benchmark:[\s\S]*?NOEXP_TEST_MODE:\s*["']?1["']?/,
+    "CI benchmark job must set NOEXP_TEST_MODE=1",
+  );
+  assert.match(
+    ciYaml,
+    /benchmark:[\s\S]*?NOEXP_SECRET_BACKEND:\s*file/,
+    "CI benchmark job must set NOEXP_SECRET_BACKEND=file",
+  );
+  assert.match(
+    ciYaml,
+    /benchmark:[\s\S]*?node bench\/run\.mjs --strict/,
+    "CI benchmark job must execute node bench/run.mjs --strict",
+  );
+});

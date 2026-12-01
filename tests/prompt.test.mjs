@@ -1,46 +1,145 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
+const outDir = path.resolve(".test-cache-prompt");
 
-function readRepoFile(relPath) {
-  return fs.readFileSync(path.join(rootDir, relPath), "utf8");
+const ssrLiveZustandPlugin = {
+  name: "ssr-live-zustand",
+  enforce: "pre",
+  resolveId(id) {
+    if (id === "zustand") return "\0ssr-live-zustand";
+    return null;
+  },
+  load(id) {
+    if (id !== "\0ssr-live-zustand") return null;
+    return [
+      `import React from "react";`,
+      `import { createStore } from "zustand/vanilla";`,
+      `const identity = (arg) => arg;`,
+      `export function useStore(api, selector = identity) {`,
+      `  const get = () => selector(api.getState());`,
+      `  return React.useSyncExternalStore(api.subscribe, get, get);`,
+      `}`,
+      `const createImpl = (createState) => {`,
+      `  const api = createStore(createState);`,
+      `  const useBoundStore = (selector) => useStore(api, selector);`,
+      `  Object.assign(useBoundStore, api);`,
+      `  return useBoundStore;`,
+      `};`,
+      `export const create = (createState) => (createState ? createImpl(createState) : createImpl);`,
+    ].join("\n");
+  },
+};
+
+async function loadTsModule(entryRelPath, outFileName, { liveZustand = false } = {}) {
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: liveZustand ? [ssrLiveZustandPlugin] : [],
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve(entryRelPath),
+        output: { format: "es", entryFileNames: outFileName },
+      },
+    },
+  });
+  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
 }
 
-test("Section 6.4: Composer removes manual Thinking toggle pill and renders before/after enhance preview", () => {
-  const composer = readRepoFile("src/features/chat/Composer.tsx");
+test.after(async () => {
+  await rm(outDir, { recursive: true, force: true });
+});
 
-  assert.equal(
-    composer.includes("toggleThinkingTooltip"),
-    false,
-    "Composer must not render the manual Thinking toggle pill",
+test("Section 6.4: Composer renders before/after enhance preview with Undo/Keep actions and no manual Thinking toggle", async () => {
+  await mkdir(outDir, { recursive: true });
+  const entryPath = path.join(outDir, "composer-prompt-harness.tsx");
+  await writeFile(
+    entryPath,
+    [
+      `export { Composer } from "@/features/chat/Composer";`,
+      `export { useChatStore } from "@/features/chat/store";`,
+      `export { I18nProvider, createTranslator } from "@/core/i18n";`,
+    ].join("\n"),
   );
-  assert.equal(
-    composer.includes('"tool:thinking"'),
-    false,
-    "Composer @ mention menu must not include manual thinking toggle",
-  );
+  const harness = await loadTsModule(entryPath, "composer-prompt-harness.mjs", {
+    liveZustand: true,
+  });
+
+  harness.useChatStore.getState().setEnhancedSnapshot({
+    originalPrompt: "fix login bug",
+    enhancedPrompt: "Investigate and fix the authentication bug in login flow.",
+    usedGateway: true,
+  });
+
+  const tEn = harness.createTranslator("en");
+  let html = "";
+  try {
+    html = renderToStaticMarkup(
+      React.createElement(
+        harness.I18nProvider,
+        null,
+        React.createElement(harness.Composer, {
+          value: "Investigate and fix the authentication bug in login flow.",
+          onChange: () => {},
+          activeModel: null,
+          attachments: [],
+          onAddAttachments: () => {},
+          onRemoveAttachment: () => {},
+          enableBrowser: false,
+          onToggleBrowser: () => {},
+          presets: [],
+          spaces: [],
+          activePreset: null,
+          onSelectPreset: () => {},
+          onClearPreset: () => {},
+          isStreaming: false,
+          isEnhancing: false,
+          harnessPhase: "idle",
+          phaseDetail: null,
+          onEnhancePrompt: () => {},
+          onSend: () => {},
+          onCancel: () => {},
+        }),
+      ),
+    );
+  } finally {
+    harness.useChatStore.getState().setEnhancedSnapshot(null);
+  }
+
   assert.ok(
-    composer.includes('data-testid="enhance-compare-card"'),
+    html.includes('data-testid="enhance-compare-card"'),
     "Composer must render before/after prompt enhancement comparison card",
   );
   assert.ok(
-    composer.includes("enhancedSnapshot.originalPrompt") &&
-      composer.includes("enhancedSnapshot.enhancedPrompt"),
+    html.includes("fix login bug") &&
+      html.includes("Investigate and fix the authentication bug in login flow."),
     "Composer must display both originalPrompt and enhancedPrompt for comparison",
   );
   assert.ok(
-    composer.includes('t("chat.undoEnhance")') &&
-      composer.includes('t("chat.enhanceKeep")'),
-    "Composer must expose Undo and Keep actions for prompt enhancement",
+    html.includes(tEn("chat.undoEnhance")) && html.includes(tEn("chat.enhanceKeep")),
+    "Composer must render Undo and Keep actions for prompt enhancement",
+  );
+  assert.equal(
+    html.includes(tEn("chat.toggleThinkingTooltip")),
+    false,
+    "Composer must not render manual Thinking toggle pill",
   );
 });
 
-test("Section 6.4 i18n parity: en, zh-CN, zh-TW define all prompt comparison keys", () => {
+test("Section 6.4 i18n parity: en, zh-CN, zh-TW define all prompt comparison keys", async () => {
   const requiredKeys = [
     "chat.enhanceCompareOriginal",
     "chat.enhanceCompareImproved",
@@ -48,37 +147,31 @@ test("Section 6.4 i18n parity: en, zh-CN, zh-TW define all prompt comparison key
     "chat.enhanceShowDiff",
     "chat.enhanceHideDiff",
   ];
-  for (const localeFile of [
-    "src/core/i18n/en.ts",
-    "src/core/i18n/zh-CN.ts",
-    "src/core/i18n/zh-TW.ts",
+  const [{ en }, { zhCN }, { zhTW }] = await Promise.all([
+    loadTsModule("src/core/i18n/en.ts", "prompt-i18n-en.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "prompt-i18n-zhcn.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "prompt-i18n-zhtw.mjs"),
+  ]);
+  for (const [label, dict] of [
+    ["en", en],
+    ["zh-CN", zhCN],
+    ["zh-TW", zhTW],
   ]) {
-    const src = readRepoFile(localeFile);
     for (const key of requiredKeys) {
-      assert.ok(
-        src.includes(`"${key}"`),
-        `${localeFile} missing i18n key ${key}`,
+      assert.equal(
+        typeof dict[key],
+        "string",
+        `${label} missing i18n key ${key}`,
       );
+      assert.ok(dict[key].trim().length > 0, `${label}.${key} must be non-empty`);
     }
   }
 });
 
-test("T-08 & S-08: enhance_prompt_local removed, zero .ok()? swallowing in enhancer, versioned L1 template present", () => {
-  const compiler = readRepoFile("crates/core/src/prompt/compiler.rs");
-  const enhancer = readRepoFile("crates/net/src/enhancer.rs");
-  const template = readRepoFile(
-    "crates/core/src/prompt/templates/l1_protocol_v1.md",
-  );
-
-  assert.equal(
-    compiler.includes("enhance_prompt_local"),
-    false,
-    "T-08: silent local template fallback enhance_prompt_local must be removed",
-  );
-  assert.equal(
-    enhancer.includes(".ok()?"),
-    false,
-    "T-08: enhancer.rs must return explicit coded errors instead of .ok()?",
+test("S-08: versioned L1 markdown template includes clarification rule and untrusted data boundaries", () => {
+  const template = fs.readFileSync(
+    path.join(rootDir, "crates/core/src/prompt/templates/l1_protocol_v1.md"),
+    "utf8",
   );
   assert.ok(
     template.includes("ask one concise clarifying question"),

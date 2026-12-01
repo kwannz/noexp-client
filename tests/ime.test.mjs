@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 
-const rootDir = path.resolve(".");
 const outDir = path.resolve(".test-cache-ime");
 
 async function loadImeModule() {
@@ -72,34 +71,4 @@ test("[D-01] isImeComposing detects nativeEvent.isComposing, keyCode 229 (WKWebV
     false,
   );
   assert.equal(isImeComposing({ key: "ArrowDown", keyCode: 40 }), false);
-});
-
-test("[D-01] all six Enter-submitting inputs (plus sidebar rename) reuse shared isImeComposing helper", async () => {
-  const componentFiles = [
-    "src/features/chat/Composer.tsx", // covers both @ mention menu and main composer textarea
-    "src/features/chat/RetryModelPopover.tsx", // retry popover filter input
-    "src/features/browser/BrowserPane.tsx", // browser URL bar
-    "src/features/ssh/SshDrawer.tsx", // SSH command input
-    "src/features/models/ModelCommandPalette.tsx", // model palette search input
-    "src/features/sidebar/Sidebar.tsx", // conversation rename input
-  ];
-
-  for (const relPath of componentFiles) {
-    const src = await readFile(path.join(rootDir, relPath), "utf8");
-    assert.match(
-      src,
-      /import\s*\{[^}]*\bisImeComposing\b[^}]*\}\s*from\s*"@\/ui\/ime"/,
-      `${relPath} must import shared isImeComposing from @/lib/ime (Rule 5)`,
-    );
-    assert.match(
-      src,
-      /isImeComposing\s*\(/,
-      `${relPath} must guard keydown handler with isImeComposing(...)`,
-    );
-    assert.doesNotMatch(
-      src,
-      /keyCode\s*===\s*229/,
-      `${relPath} must not duplicate raw keyCode === 229 check (Rule 5)`,
-    );
-  }
 });

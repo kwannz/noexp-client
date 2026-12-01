@@ -2,75 +2,95 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build, loadConfigFromFile } from "vite";
 
 const ROOT = process.cwd();
+const outDir = path.resolve(".test-cache-security-hardening");
 
-test("S-01: preview panel never opens model HTML in a same-origin tab and keeps iframe sandbox isolated", () => {
-  const previewFiles = [
-    path.join(ROOT, "src/app/SplitWorkspace.tsx"),
-    path.join(ROOT, "src/features/preview/LiveStudioPane.tsx"),
-  ];
-  const source = previewFiles
-    .map((filePath) => fs.readFileSync(filePath, "utf8"))
-    .join("\n");
+async function loadTsModule(entryRelPath, outFileName) {
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve(entryRelPath),
+        output: { format: "es", entryFileNames: outFileName },
+      },
+    },
+  });
+  return import(`${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`);
+}
+
+test.after(async () => {
+  await rm(outDir, { recursive: true, force: true });
+});
+
+test("S-01: LiveStudioPane renders isolated iframe sandbox (allow-scripts only, no srcDoc, no Open in new tab)", async () => {
+  const paneMod = await loadTsModule(
+    "src/features/preview/LiveStudioPane.tsx",
+    "LiveStudioPane-sec.mjs",
+  );
+  const artifact = {
+    id: "art-1",
+    title: "Demo Preview",
+    language: "html",
+    code: "<h1>Safe</h1>",
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(paneMod.LiveStudioPane, {
+      open: true,
+      visible: true,
+      widthPx: 640,
+      isDragging: false,
+      isMaximized: false,
+      resolvedTheme: "light",
+      artifact,
+      artifacts: [artifact],
+      onErrorCountChange: () => {},
+    }),
+  );
 
   assert.doesNotMatch(
-    source,
-    /\bwindow\.open\s*\(/,
-    "SplitWorkspace must not open blob/artifact HTML via window.open (same-origin escape)",
-  );
-  assert.doesNotMatch(
-    source,
-    /\bhandleOpenInNewTab\b/,
-    "handleOpenInNewTab handler must be removed",
-  );
-  assert.doesNotMatch(
-    source,
+    html,
     /Open in new tab/i,
-    "Open in new tab button/tooltip must be removed from preview toolbar",
+    "Preview toolbar must not render Open in new tab button",
   );
-
-  const sandboxMatch = source.match(/<iframe[\s\S]*?sandbox="([^"]+)"/);
-  assert.ok(sandboxMatch, "Preview iframe must declare an explicit sandbox attribute");
+  const sandboxMatch = html.match(/<iframe[^>]*\bsandbox="([^"]+)"/);
+  assert.ok(sandboxMatch, "Rendered preview iframe must declare an explicit sandbox attribute");
   const sandboxTokens = sandboxMatch[1].split(/\s+/).filter(Boolean);
-  assert.ok(
-    !sandboxTokens.includes("allow-same-origin"),
-    "Preview iframe sandbox must never include allow-same-origin",
-  );
-  assert.ok(
-    !sandboxTokens.includes("allow-top-navigation"),
-    "Preview iframe sandbox must never include allow-top-navigation",
-  );
-  assert.ok(
-    !sandboxTokens.includes("allow-popups"),
-    "Preview iframe sandbox must never include allow-popups",
-  );
   assert.deepEqual(
     sandboxTokens,
     ["allow-scripts"],
     "Preview iframe sandbox must be restricted to allow-scripts only",
   );
   assert.doesNotMatch(
-    source,
-    /\bsrcDoc=/,
-    "Preview iframe must load the isolated sandbox host URL instead of about:srcdoc",
+    html,
+    /<iframe[^>]*\bsrcdoc=/i,
+    "Preview iframe must load isolated sandbox host URL instead of about:srcdoc",
   );
   assert.match(
-    source,
-    /getPreviewSandboxUrl/,
-    "Preview iframe must resolve its isolated sandbox host via getPreviewSandboxUrl()",
+    html,
+    /<iframe[^>]*\bsrc="\/__preview_sandbox"/,
+    "Preview iframe must target isolated preview sandbox endpoint",
   );
-  assert.match(
-    source,
-    /noexp-preview-render/,
-    "Preview pane must deliver compiled HTML via noexp-preview-render postMessage",
-  );
+  assert.deepEqual(paneMod.createPreviewRenderMessage("<h1>Hi</h1>"), {
+    type: "noexp-preview-render",
+    html: "<h1>Hi</h1>",
+  });
 });
 
 test("S-02: Tauri config defines a strict non-null CSP without unsafe script execution", () => {
-  const confPath = path.join(ROOT, "crates/desktop/tauri.conf.json");
-  const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+  const conf = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "crates/desktop/tauri.conf.json"), "utf8"),
+  );
   const csp = conf?.app?.security?.csp;
 
   assert.equal(typeof csp, "string", "app.security.csp must be a non-null CSP string");
@@ -133,17 +153,32 @@ test("S-02: Tauri config defines a strict non-null CSP without unsafe script exe
   );
 });
 
-test("S-05: vite.config.ts does not expose an open /api/gateway-proxy forwarding middleware", () => {
-  const viteConfig = fs.readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
-  assert.doesNotMatch(
-    viteConfig,
-    /\/api\/gateway-proxy|prismGatewayProxyPlugin|createGatewayProxyMiddleware/,
-    "vite.config.ts must not include the removed /api/gateway-proxy forwarding middleware",
+test("S-05: loaded Vite config binds loopback only and registers no /api/gateway-proxy middleware", async () => {
+  const loaded = await loadConfigFromFile(
+    { command: "serve", mode: "development" },
+    path.join(ROOT, "vite.config.ts"),
+    ROOT,
   );
-  assert.doesNotMatch(
-    viteConfig,
-    /host:\s*["']0\.0\.0\.0["']/,
-    "vite dev/preview server must bind to loopback (127.0.0.1), not 0.0.0.0",
+  assert.ok(loaded?.config, "vite.config.ts must load cleanly");
+  const cfg = loaded.config;
+  assert.notEqual(
+    cfg.server?.host,
+    "0.0.0.0",
+    "vite dev server must bind loopback, never 0.0.0.0",
   );
+  assert.notEqual(
+    cfg.preview?.host,
+    "0.0.0.0",
+    "vite preview server must bind loopback, never 0.0.0.0",
+  );
+  const pluginNames = (cfg.plugins ?? [])
+    .flat()
+    .map((p) => (p && typeof p === "object" && "name" in p ? String(p.name) : ""));
+  for (const name of pluginNames) {
+    assert.doesNotMatch(
+      name,
+      /gateway-proxy|prism/i,
+      `vite.config.ts must not register removed gateway-proxy plugin (${name})`,
+    );
+  }
 });
-

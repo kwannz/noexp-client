@@ -294,17 +294,23 @@ test("[A-01] thin HTTP shell transport handles token exchange, refresh session, 
 });
 
 test("[A-08] frontend removes duplicate model catalog and heuristic spec synthesis", async () => {
-  const modelsSrc = fs.readFileSync(
-    path.join(rootDir, "src/core/models.ts"),
-    "utf8",
+  const modelsMod = await buildAndImport("src/core/models.ts", "models.mjs");
+  assert.equal(
+    "CURATED_MODELS" in modelsMod,
+    false,
+    "src/core/models.ts must not export duplicate CURATED_MODELS catalog",
   );
-  assert.doesNotMatch(
-    modelsSrc,
-    /\bCURATED_MODELS\b|\bsynthesizeModelSpec\b|\bRawGatewayModelItem\b/,
-    "src/core/models.ts must not duplicate the backend model catalog or synthesizeModelSpec heuristics",
+  assert.equal(
+    "synthesizeModelSpec" in modelsMod,
+    false,
+    "src/core/models.ts must not export heuristic synthesizeModelSpec",
+  );
+  assert.equal(
+    "RawGatewayModelItem" in modelsMod,
+    false,
+    "src/core/models.ts must not export RawGatewayModelItem",
   );
 
-  const modelsMod = await buildAndImport("src/core/models.ts", "models.mjs");
   const custom = modelsMod.createCustomModelSpec("my-custom-id", "My Model", "claude");
   assert.equal(custom.id, "my-custom-id");
   assert.equal(custom.name, "My Model");
