@@ -235,7 +235,7 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401
   assert.ok(receivedPhases.includes("completed"));
 });
 
-test("[Goal-1B] useGlobalShortcuts Escape stack covers all 10 new drawers and preserves top-most priority", async () => {
+test("[Goal-1B] useGlobalShortcuts Escape stack covers all drawers via unified activeDrawer and preserves top-most priority", async () => {
   const { resolveTopEscapeSurface } = await loadTsModule(
     "src/app/useGlobalShortcuts.ts",
     "useGlobalShortcuts.mjs",
@@ -243,52 +243,59 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all 10 new drawers and pr
 
   const base = {
     modelPaletteOpen: false,
-    feedbackDrawerOpen: false,
-    monitorDrawerOpen: false,
-    diagnosticsDrawerOpen: false,
-    memoryDrawerOpen: false,
-    pluginsDrawerOpen: false,
-    rulesDrawerOpen: false,
-    rolesDrawerOpen: false,
-    skillsDrawerOpen: false,
-    schedulesDrawerOpen: false,
-    tasksDrawerOpen: false,
-    settingsDrawerOpen: false,
-    sshDrawerOpen: false,
-    budgetDrawerOpen: false,
+    activeDrawer: null,
     isCompactViewport: false,
     splitOpen: false,
     sidebarOpen: false,
   };
 
   assert.equal(resolveTopEscapeSurface(base), null);
-  assert.equal(
-    resolveTopEscapeSurface({ ...base, feedbackDrawerOpen: true, monitorDrawerOpen: true }),
+  for (const drawerId of [
     "feedback",
-  );
-  assert.equal(
-    resolveTopEscapeSurface({ ...base, monitorDrawerOpen: true, diagnosticsDrawerOpen: true }),
     "monitor",
-  );
-  for (const [prop, expected] of [
-    ["diagnosticsDrawerOpen", "diagnostics"],
-    ["memoryDrawerOpen", "memory"],
-    ["pluginsDrawerOpen", "plugins"],
-    ["rulesDrawerOpen", "rules"],
-    ["rolesDrawerOpen", "roles"],
-    ["skillsDrawerOpen", "skills"],
-    ["schedulesDrawerOpen", "schedules"],
-    ["tasksDrawerOpen", "tasks"],
+    "diagnostics",
+    "memory",
+    "plugins",
+    "rules",
+    "roles",
+    "skills",
+    "schedules",
+    "tasks",
+    "workspace",
+    "workflows",
+    "settings",
+    "ssh",
+    "budget",
   ]) {
-    assert.equal(resolveTopEscapeSurface({ ...base, [prop]: true }), expected);
+    assert.equal(
+      resolveTopEscapeSurface({ ...base, activeDrawer: drawerId }),
+      drawerId,
+    );
   }
   assert.equal(
     resolveTopEscapeSurface({
       ...base,
       modelPaletteOpen: true,
-      feedbackDrawerOpen: true,
+      activeDrawer: "diagnostics",
     }),
     "modelPalette",
+  );
+  assert.equal(
+    resolveTopEscapeSurface({
+      ...base,
+      isCompactViewport: true,
+      splitOpen: true,
+      sidebarOpen: true,
+    }),
+    "compactSplit",
+  );
+  assert.equal(
+    resolveTopEscapeSurface({
+      ...base,
+      isCompactViewport: true,
+      sidebarOpen: true,
+    }),
+    "compactSidebar",
   );
 });
 

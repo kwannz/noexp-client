@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -26,6 +26,8 @@ import {
 } from "@/features/monitor/store";
 
 export interface MonitorDrawerProps {
+  open: boolean;
+  onClose: () => void;
   onInspectRun?: (runId: string) => void;
   onInspectHotspot?: (hotspot: ErrorHotspot) => void;
   onReportHotspot?: (hotspot: ErrorHotspot) => void;
@@ -47,6 +49,8 @@ function formatLatency(ms: number): string {
 }
 
 export function MonitorDrawer({
+  open,
+  onClose,
   onInspectRun,
   onInspectHotspot,
   onReportHotspot,
@@ -58,16 +62,18 @@ export function MonitorDrawer({
     "overview",
   );
   const {
-    open,
     windowHours,
     loading,
     error,
     snapshot,
     recentTrace,
-    close,
     setWindowHours,
     refresh,
   } = useMonitorStore();
+
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open, refresh]);
 
   const kpis = useMemo(() => computeMonitorKpis(snapshot), [snapshot]);
   const buckets = snapshot?.buckets ?? [];
@@ -78,7 +84,7 @@ export function MonitorDrawer({
   return (
     <Drawer
       open={open}
-      onClose={close}
+      onClose={onClose}
       title={tg("monitor.title")}
       subtitle={tg("monitor.subtitle")}
       widthClass="w-full sm:w-[620px]"

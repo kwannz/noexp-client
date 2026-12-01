@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of live background task statuses (`tasks`) and per-conversation
+ * Plan-First workflow state (`workflowByConversation`). Drawer visibility is
+ * owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type {
   BackgroundTaskInfo,

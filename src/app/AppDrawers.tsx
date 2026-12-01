@@ -12,9 +12,11 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import type { ThreePartErrorView } from "@/core/errors";
+import { useLayoutStore } from "@/core/layoutStore";
 import type { ThemePreference } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
 import type { AuthRequiredNotice } from "@/core/transport/httpShell";
+import { DrawerBackdrop } from "@/ui/primitives";
 import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
 import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
 import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
@@ -35,8 +37,11 @@ import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
 import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
-  modelPaletteOpen: boolean;
-  onCloseModelPalette: () => void;
+  onCloseDrawer: () => void;
+  onOpenRulesDrawer: () => void;
+  onOpenRolesDrawer: () => void;
+  onOpenPluginsDrawer: () => void;
+
   catalogModels: ModelSpec[];
   selectedModelId: string;
   pinnedModelIds: string[];
@@ -50,8 +55,6 @@ export interface AppDrawersProps {
   onSyncModels: () => Promise<void>;
   isSyncingModels: boolean;
 
-  budgetDrawerOpen: boolean;
-  onCloseBudgetDrawer: () => void;
   activeConvId: string | null;
   treeView: ConversationTreeView | null;
   onToggleMute: (msgId: string, muted: boolean) => void;
@@ -59,8 +62,6 @@ export interface AppDrawersProps {
   onListCompactionSegments: (conversationId: string) => Promise<CompactionSegment[]>;
   onRestoreCompactedSegment: (segmentId: string) => Promise<boolean>;
 
-  sshDrawerOpen: boolean;
-  onCloseSshDrawer: () => void;
   sshProfiles: SshHostSummary[];
   activeSshProfileId: string | null;
   onSelectSshProfile: (id: string) => void;
@@ -79,8 +80,6 @@ export interface AppDrawersProps {
   onCancelActiveRun?: () => Promise<void>;
   onFetchOffloadedRef: (refId: string) => Promise<OffloadedRef | null>;
 
-  settingsDrawerOpen: boolean;
-  onCloseSettingsDrawer: () => void;
   settingsFocusApiKeyNonce?: number;
   showGatewaySendGuide?: boolean;
   config: GlobalConfig | null;
@@ -89,26 +88,6 @@ export interface AppDrawersProps {
   onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
 
-  memoryDrawerOpen: boolean;
-  onCloseMemoryDrawer: () => void;
-
-  rulesDrawerOpen: boolean;
-  onOpenRulesDrawer: () => void;
-  onCloseRulesDrawer: () => void;
-
-  rolesDrawerOpen: boolean;
-  onOpenRolesDrawer: () => void;
-  onCloseRolesDrawer: () => void;
-
-  pluginsDrawerOpen: boolean;
-  onOpenPluginsDrawer: () => void;
-  onClosePluginsDrawer: () => void;
-
-  workspaceDrawerOpen: boolean;
-  onCloseWorkspaceDrawer: () => void;
-
-  workflowsDrawerOpen: boolean;
-  onCloseWorkflowsDrawer: () => void;
   onSelectConversation?: (conversationId: string) => void;
   onWorkflowChanged?: () => void;
 
@@ -134,11 +113,15 @@ export interface AppDrawersProps {
 }
 
 export function AppDrawers(props: AppDrawersProps) {
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
+  const setModelPaletteOpen = useLayoutStore((s) => s.setModelPaletteOpen);
+
   return (
     <>
       <ModelCommandPalette
-        open={props.modelPaletteOpen}
-        onClose={props.onCloseModelPalette}
+        open={modelPaletteOpen}
+        onClose={() => setModelPaletteOpen(false)}
         models={props.catalogModels}
         activeModelId={props.selectedModelId}
         pinnedModelIds={props.pinnedModelIds}
@@ -153,9 +136,15 @@ export function AppDrawers(props: AppDrawersProps) {
         isSyncingModels={props.isSyncingModels}
       />
 
+      {/* Single shared backdrop for all slide-over drawers (M12 #6) */}
+      <DrawerBackdrop
+        open={activeDrawer !== null}
+        onClose={props.onCloseDrawer}
+      />
+
       <TokenBudgetDrawer
-        open={props.budgetDrawerOpen}
-        onClose={props.onCloseBudgetDrawer}
+        open={activeDrawer === "budget"}
+        onClose={props.onCloseDrawer}
         conversationId={props.activeConvId}
         budget={props.treeView?.budget ?? null}
         rollingSummary={props.treeView?.conversation.rollingSummary ?? null}
@@ -167,8 +156,8 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <SshDrawer
-        open={props.sshDrawerOpen}
-        onClose={props.onCloseSshDrawer}
+        open={activeDrawer === "ssh"}
+        onClose={props.onCloseDrawer}
         profiles={props.sshProfiles}
         activeProfileId={props.activeSshProfileId}
         onSelectProfile={props.onSelectSshProfile}
@@ -183,8 +172,8 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <SettingsDrawer
-        open={props.settingsDrawerOpen}
-        onClose={props.onCloseSettingsDrawer}
+        open={activeDrawer === "settings"}
+        onClose={props.onCloseDrawer}
         focusApiKeyNonce={props.settingsFocusApiKeyNonce}
         showGatewaySendGuide={props.showGatewaySendGuide}
         config={props.config}
@@ -201,63 +190,80 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <MemoryPalaceDrawer
-        open={props.memoryDrawerOpen}
-        onClose={props.onCloseMemoryDrawer}
+        open={activeDrawer === "memory"}
+        onClose={props.onCloseDrawer}
         conversationId={props.activeConvId}
         onNotice={props.showToast}
       />
 
       <RulesDrawer
-        open={props.rulesDrawerOpen}
-        onClose={props.onCloseRulesDrawer}
+        open={activeDrawer === "rules"}
+        onClose={props.onCloseDrawer}
         onNotice={props.showToast}
       />
 
       <RolesDrawer
-        open={props.rolesDrawerOpen}
-        onClose={props.onCloseRolesDrawer}
+        open={activeDrawer === "roles"}
+        onClose={props.onCloseDrawer}
         onNotice={props.showToast}
       />
 
       <PluginsDrawer
-        open={props.pluginsDrawerOpen}
-        onClose={props.onClosePluginsDrawer}
+        open={activeDrawer === "plugins"}
+        onClose={props.onCloseDrawer}
         onNotice={props.showToast}
       />
 
-      <DiagnosticsDrawer onReportIssue={props.onReportFromDiagnostics} />
+      <DiagnosticsDrawer
+        open={activeDrawer === "diagnostics"}
+        onClose={props.onCloseDrawer}
+        onReportIssue={props.onReportFromDiagnostics}
+      />
 
       <MonitorDrawer
+        open={activeDrawer === "monitor"}
+        onClose={props.onCloseDrawer}
         onInspectRun={props.onInspectRun}
         onInspectHotspot={props.onInspectHotspot}
         onReportHotspot={props.onReportHotspot}
         onOpenFeedbackInbox={props.onOpenFeedbackInbox}
       />
 
-      <FeedbackDrawer />
+      <FeedbackDrawer
+        open={activeDrawer === "feedback"}
+        onClose={props.onCloseDrawer}
+      />
 
       <SkillsDrawer
+        open={activeDrawer === "skills"}
+        onClose={props.onCloseDrawer}
         activeSkillId={props.selectedPresetId}
         onApplySkill={props.onApplySkill}
         onSkillsChanged={props.onSkillsChanged}
       />
 
       <SchedulesDrawer
+        open={activeDrawer === "schedules"}
+        onClose={props.onCloseDrawer}
         activeConversationId={props.activeConvId}
         onInspectRun={props.onInspectRun}
       />
 
-      <TasksDrawer onInspectRun={props.onInspectRun} />
+      <TasksDrawer
+        open={activeDrawer === "tasks"}
+        onClose={props.onCloseDrawer}
+        onInspectRun={props.onInspectRun}
+      />
 
       <DiffCheckpointDrawer
-        open={props.workspaceDrawerOpen}
-        onClose={props.onCloseWorkspaceDrawer}
+        open={activeDrawer === "workspace"}
+        onClose={props.onCloseDrawer}
         conversationId={props.activeConvId}
       />
 
       <WorkflowDrawer
-        open={props.workflowsDrawerOpen}
-        onClose={props.onCloseWorkflowsDrawer}
+        open={activeDrawer === "workflows"}
+        onClose={props.onCloseDrawer}
         conversationId={props.activeConvId}
         onOpenTrace={(runId) => {
           if (runId) props.onInspectRun(runId);

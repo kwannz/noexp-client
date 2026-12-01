@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of local monitor dashboard snapshot, time-window selection, and
+ * recent trace list (`snapshot`, `windowHours`, `recentTrace`). Drawer
+ * visibility is owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type {
   ErrorHotspot,
@@ -80,33 +86,22 @@ export function computeBucketScale(buckets: ReadonlyArray<MetricBucket>): {
 }
 
 interface MonitorStoreState {
-  open: boolean;
   windowHours: MonitorWindowHours;
   loading: boolean;
   error: string | null;
   snapshot: MonitorDashboardSnapshot | null;
   recentTrace: RunTraceEvent[];
 
-  openDrawer: () => Promise<void>;
-  close: () => void;
   setWindowHours: (hours: MonitorWindowHours) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
 export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
-  open: false,
   windowHours: 24,
   loading: false,
   error: null,
   snapshot: null,
   recentTrace: [],
-
-  openDrawer: async () => {
-    set({ open: true });
-    await get().refresh();
-  },
-
-  close: () => set({ open: false }),
 
   setWindowHours: async (hours) => {
     set({ windowHours: hours });

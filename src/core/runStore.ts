@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M4 / M12 #6):
+ * Sole owner of live run lifecycle state (`runs`, `latestRunIdByConversation`,
+ * active run ID, streaming message ID, phase, and terminal flags) driven
+ * exclusively by sequenced backend run events.
+ */
 import { create } from "zustand";
 import type {
   HarnessDeltaPayload,
@@ -358,4 +364,14 @@ export function selectConversationRunView(
     phaseDetail: latestRun ? latestRun.detail : null,
     isStreaming: false,
   };
+}
+
+/**
+ * Reads the current non-terminal runId for a conversation directly from `useRunStore`,
+ * avoiding duplicate React `activeRunIdRef` copies across hooks (M12 #6).
+ */
+export function getActiveRunIdForConversation(
+  conversationId: string | null,
+): string | null {
+  return useRunStore.getState().activeRunForConversation(conversationId)?.runId ?? null;
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -36,19 +36,22 @@ import {
 import { useSkillsStore } from "@/features/skills/store";
 
 export interface SkillsDrawerProps {
+  open: boolean;
+  onClose: () => void;
   activeSkillId?: string | null;
   onApplySkill?: (skill: ScenarioPreset) => void;
   onSkillsChanged?: () => void;
 }
 
 export function SkillsDrawer({
+  open,
+  onClose,
   activeSkillId = null,
   onApplySkill,
   onSkillsChanged,
 }: SkillsDrawerProps) {
   const { t: tp } = useI18n();
   const {
-    open,
     skills,
     loading,
     saving,
@@ -57,7 +60,7 @@ export function SkillsDrawer({
     categoryFilter,
     tagFilter,
     searchQuery,
-    close,
+    clearFeedback,
     setCategoryFilter,
     setTagFilter,
     setSearchQuery,
@@ -158,10 +161,17 @@ export function SkillsDrawer({
           : null
     : null;
 
+  useEffect(() => {
+    if (open) {
+      clearFeedback();
+      void refresh();
+    }
+  }, [open, clearFeedback, refresh]);
+
   return (
     <Drawer
       open={open}
-      onClose={close}
+      onClose={onClose}
       title={tp("skills.title")}
       subtitle={tp("skills.subtitle")}
       widthClass="w-full sm:w-[600px]"

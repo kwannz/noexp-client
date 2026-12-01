@@ -84,6 +84,21 @@ export function isLocalGatewayUrl(baseUrl: string): boolean {
   }
 }
 
+/**
+ * Single shared gateway-configuration check (M12 #6 / U-01).
+ * Loopback gateways (Ollama, LM Studio, etc.) do not require an API key;
+ * remote gateways require either a saved keychain key (`hasApiKey`) or inline `apiKey`.
+ */
+export function isGatewayConfigured(
+  config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
+): boolean {
+  if (!config) return false;
+  const baseUrl = config.gatewayBaseUrl.trim();
+  if (!baseUrl) return false;
+  if (isLocalGatewayUrl(baseUrl)) return true;
+  return Boolean(config.hasApiKey || config.apiKey.trim());
+}
+
 export function getPreviewSandboxUrl(env?: {
   isTauri?: boolean;
   platform?: string;

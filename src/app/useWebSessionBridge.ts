@@ -13,6 +13,8 @@ import type {
   ErrorHotspot,
 } from "@/core/bindings";
 import { parseAppError, type ThreePartErrorView } from "@/core/errors";
+import { useLayoutStore } from "@/core/layoutStore";
+import { getActiveRunIdForConversation } from "@/core/runStore";
 import { ipc, isTauriRuntime } from "@/core/transport";
 import {
   exchangeWebAccessCode,
@@ -21,6 +23,8 @@ import {
   subscribeWebAuthRequired,
   type AuthRequiredNotice,
 } from "@/core/transport/httpShell";
+import { useDiagnosticsStore } from "@/features/diagnostics/store";
+import { useFeedbackStore } from "@/features/feedback/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 import { useWorkspaceStore } from "@/features/workspace/store";
 
@@ -76,26 +80,16 @@ export interface FeedbackPrefill {
 
 export interface UseWebSessionBridgeOptions {
   activeConvIdRef: RefObject<string | null>;
-  activeRunIdRef: RefObject<string | null>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
-  closeAllOverlays: () => void;
-  openDiagnosticsForRun: (runId?: string | null) => Promise<void>;
-  openFeedbackFromError: (prefill: FeedbackPrefill) => Promise<void>;
-  openFeedbackInbox: () => Promise<void>;
 }
 
 export function useWebSessionBridge({
   activeConvIdRef,
-  activeRunIdRef,
   setTreeView,
   setPendingApprovals,
   setSpaces,
-  closeAllOverlays,
-  openDiagnosticsForRun,
-  openFeedbackFromError,
-  openFeedbackInbox,
 }: UseWebSessionBridgeOptions) {
   const [webAuthNotice, setWebAuthNotice] = useState<AuthRequiredNotice | null>(
     null,
@@ -203,8 +197,8 @@ export function useWebSessionBridge({
 
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {
-      closeAllOverlays();
-      void openFeedbackFromError({
+      useLayoutStore.getState().openDrawer("feedback");
+      void useFeedbackStore.getState().prepareFromError({
         title: `[${view.code}]${view.sourceLocation ? ` (${view.sourceLocation})` : ""}`,
         errorCode: view.code,
         sourceFile: view.sourceFile,
@@ -214,29 +208,30 @@ export function useWebSessionBridge({
         conversationId: activeConvIdRef.current,
       });
     },
-    [activeConvIdRef, closeAllOverlays, openFeedbackFromError],
+    [activeConvIdRef],
   );
 
   const handleReportFromDiagnostics = useCallback(
     (prefill: { runId?: string | null; errorCode?: string | null }) => {
-      closeAllOverlays();
-      void openFeedbackFromError({
+      useLayoutStore.getState().openDrawer("feedback");
+      void useFeedbackStore.getState().prepareFromError({
         title: prefill.errorCode ? `[${prefill.errorCode}]` : "",
         errorCode: prefill.errorCode ?? null,
-        runId: prefill.runId ?? activeRunIdRef.current,
+        runId:
+          prefill.runId ?? getActiveRunIdForConversation(activeConvIdRef.current),
         conversationId: activeConvIdRef.current,
       });
     },
-    [activeConvIdRef, activeRunIdRef, closeAllOverlays, openFeedbackFromError],
+    [activeConvIdRef],
   );
 
   const handleReportHotspot = useCallback(
     (hotspot: ErrorHotspot) => {
-      closeAllOverlays();
+      useLayoutStore.getState().openDrawer("feedback");
       const loc = hotspot.sourceFile
         ? `${hotspot.sourceFile}${hotspot.sourceLine ? `:${hotspot.sourceLine}` : ""}`
         : (hotspot.modulePath ?? "");
-      void openFeedbackFromError({
+      void useFeedbackStore.getState().prepareFromError({
         title: `[${hotspot.errorCode}]${loc ? ` (${loc})` : ""}`,
         errorCode: hotspot.errorCode,
         sourceFile: hotspot.sourceFile ?? null,
@@ -246,21 +241,18 @@ export function useWebSessionBridge({
         tags: ["hotspot"],
       });
     },
-    [activeConvIdRef, closeAllOverlays, openFeedbackFromError],
+    [activeConvIdRef],
   );
 
-  const handleInspectHotspot = useCallback(
-    (_hotspot: ErrorHotspot) => {
-      closeAllOverlays();
-      void openDiagnosticsForRun(null);
-    },
-    [closeAllOverlays, openDiagnosticsForRun],
-  );
+  const handleInspectHotspot = useCallback((_hotspot: ErrorHotspot) => {
+    useLayoutStore.getState().openDrawer("diagnostics");
+    void useDiagnosticsStore.getState().loadForRun(null);
+  }, []);
 
   const handleOpenFeedbackInbox = useCallback(() => {
-    closeAllOverlays();
-    void openFeedbackInbox();
-  }, [closeAllOverlays, openFeedbackInbox]);
+    useLayoutStore.getState().openDrawer("feedback");
+    void useFeedbackStore.getState().prepareInbox();
+  }, []);
 
   return {
     webAuthNotice,

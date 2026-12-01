@@ -234,16 +234,19 @@ function RunTraceBranch({
 }
 
 export function DiagnosticsDrawer({
+  open,
+  onClose,
   onReportIssue,
 }: {
+  open: boolean;
+  onClose: () => void;
   onReportIssue?: (prefill: {
     runId?: string | null;
     errorCode?: string | null;
   }) => void;
-} = {}) {
+}) {
   const { t } = useI18n();
   const {
-    open,
     loading,
     error,
     selectedRunId,
@@ -251,9 +254,8 @@ export function DiagnosticsDrawer({
     diagnoseReport,
     diagnoseLoading,
     diagnoseError,
-    close,
     refresh,
-    openForRun,
+    loadForRun,
     runDiagnose,
   } = useDiagnosticsStore();
   const [copied, setCopied] = useState(false);
@@ -322,7 +324,7 @@ export function DiagnosticsDrawer({
   return (
     <Drawer
       open={open}
-      onClose={close}
+      onClose={onClose}
       title={t("diag.title")}
       subtitle={
         selectedRunId
@@ -354,7 +356,7 @@ export function DiagnosticsDrawer({
               <Button
                 size="xs"
                 variant="ghost"
-                onClick={() => void openForRun(null)}
+                onClick={() => void loadForRun(null)}
               >
                 {t("diag.clearFilter")}
               </Button>

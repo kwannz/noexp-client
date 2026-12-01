@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of bound Git workspace status, working-tree diff, checkpoints,
+ * and detected external CLI tools (`status`, `diffText`, `externalClis`).
+ * Drawer visibility is owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type {
   ExternalCliTool,
@@ -95,9 +101,7 @@ interface WorkspaceStoreState {
   mutating: boolean;
   error: string | null;
   notice: string | null;
-  drawerOpen: boolean;
 
-  setDrawerOpen: (open: boolean) => void;
   clearFeedback: () => void;
   refreshStatus: (conversationId: string) => Promise<WorkspaceStatus | null>;
   refreshDiff: (conversationId: string) => Promise<string | null>;
@@ -129,11 +133,6 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   mutating: false,
   error: null,
   notice: null,
-  drawerOpen: false,
-
-  setDrawerOpen(open) {
-    set({ drawerOpen: open });
-  },
 
   clearFeedback() {
     set({ error: null, notice: null });

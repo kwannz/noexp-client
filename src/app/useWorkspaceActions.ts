@@ -40,8 +40,8 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
-import { useRunStore } from "@/core/runStore";
-import { ipc } from "@/core/transport";
+import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
+import { ipc, isGatewayConfigured } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
@@ -50,7 +50,6 @@ import {
   useSidebarStore,
 } from "@/features/sidebar/store";
 import {
-  isGatewayConfigured,
   resolvePostGatewaySaveSend,
   shouldReuseEmptyConversation,
   useChatStore,
@@ -84,7 +83,6 @@ interface UseWorkspaceActionsParams {
   isEnhancing: boolean;
   setIsEnhancing: Dispatch<SetStateAction<boolean>>;
   setScrollSignal: Dispatch<SetStateAction<number>>;
-  activeRunId: string | null;
   spaces: BrowserSpaceState[];
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
   activeSpaceId: string | null;
@@ -135,7 +133,6 @@ export function useWorkspaceActions({
   isEnhancing,
   setIsEnhancing,
   setScrollSignal,
-  activeRunId,
   spaces,
   setSpaces,
   activeSpaceId,
@@ -652,8 +649,8 @@ export function useWorkspaceActions({
   };
 
   const handleCancel = async () => {
-    if (!activeRunId) return;
-    const targetRunId = activeRunId;
+    const targetRunId = getActiveRunIdForConversation(activeConvIdRef.current);
+    if (!targetRunId) return;
     try {
       const ok = await ipc.cancelRun(targetRunId);
       if (!ok) {

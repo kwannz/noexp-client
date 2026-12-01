@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -38,6 +38,8 @@ import {
 import { useTasksStore } from "@/features/tasks/store";
 
 export interface TasksDrawerProps {
+  open: boolean;
+  onClose: () => void;
   onInspectRun?: (runId: string) => void;
 }
 
@@ -270,10 +272,9 @@ function TaskTreeBranch({
   );
 }
 
-export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
+export function TasksDrawer({ open, onClose, onInspectRun }: TasksDrawerProps) {
   const { t: t3 } = useI18n();
   const {
-    open,
     activeTab,
     todos,
     tasks,
@@ -287,7 +288,7 @@ export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
     taskStatusFilter,
     taskRoleFilter,
     taskTagFilter,
-    close,
+    clearFeedback,
     setActiveTab,
     setIncludeDone,
     setTodoTagFilter,
@@ -303,6 +304,13 @@ export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
     deleteTask,
     createSubtasksFromSkill,
   } = useTasksStore();
+
+  useEffect(() => {
+    if (open) {
+      clearFeedback();
+      void refresh();
+    }
+  }, [open, clearFeedback, refresh]);
 
   // Todo quick-add form state
   const [todoTitle, setTodoTitle] = useState("");
@@ -417,7 +425,7 @@ export function TasksDrawer({ onInspectRun }: TasksDrawerProps) {
   return (
     <Drawer
       open={open}
-      onClose={close}
+      onClose={onClose}
       title={t3("tasks.title")}
       subtitle={t3("tasks.subtitle")}
       widthClass="w-full sm:w-[620px]"

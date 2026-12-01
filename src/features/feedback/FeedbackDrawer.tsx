@@ -41,10 +41,15 @@ function statusBadgeVariant(
   }
 }
 
-export function FeedbackDrawer() {
+export function FeedbackDrawer({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
   const { t: tg } = useI18n();
   const {
-    open,
     activeTab,
     draft,
     submitting,
@@ -56,7 +61,6 @@ export function FeedbackDrawer() {
     statusFilter,
     tagFilter,
     updatingId,
-    close,
     setActiveTab,
     updateDraft,
     addDraftTag,
@@ -120,7 +124,7 @@ export function FeedbackDrawer() {
   return (
     <Drawer
       open={open}
-      onClose={close}
+      onClose={onClose}
       title={tg("feedback.title")}
       subtitle={tg("feedback.subtitle")}
       widthClass="w-full sm:w-[560px]"

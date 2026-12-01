@@ -1,3 +1,7 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of built-in and custom agent role definitions (`roles`).
+ */
 import { create } from "zustand";
 import type { AgentRoleInfo, CustomRoleConfig } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
