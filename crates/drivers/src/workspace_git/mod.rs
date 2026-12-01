@@ -10,7 +10,7 @@ pub mod host;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -573,9 +573,30 @@ async fn capture_worktree_snapshot_commit(
     Ok(commit_out.trim().to_string())
 }
 
+fn is_safe_repo_relative_path(rel: &str) -> bool {
+    if rel.is_empty()
+        || rel == ".git"
+        || rel.starts_with(".git/")
+        || rel == ".worktrees"
+        || rel.starts_with(".worktrees/")
+    {
+        return false;
+    }
+    let path = Path::new(rel);
+    if path.is_absolute() {
+        return false;
+    }
+    !path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    })
+}
+
 /// Safely rolls back the working tree in `cwd` to match `snapshot_ref` (restoring snapshot
-/// files and removing files created after the checkpoint, while keeping `HEAD` on the user's
-/// branch and leaving `.git` / `.worktrees` untouched).
+/// files and removing untracked, staged, or post-checkpoint committed files not in the
+/// snapshot, while keeping `.git` / `.worktrees` untouched and never following symlinks).
 pub async fn rollback_checkpoint(cwd: &str, snapshot_ref: &str) -> AppResult<String> {
     let dir = require_existing_dir(cwd, "Rollback cwd")?;
     let clean_ref = validate_snapshot_ref(snapshot_ref)?;
@@ -591,9 +612,10 @@ pub async fn rollback_checkpoint(cwd: &str, snapshot_ref: &str) -> AppResult<Str
     }
     let commit_sha = resolved_out.trim().to_string();
 
-    // Collect the exact set of files present in the checkpoint tree.
+    // Collect the exact set of files present in the checkpoint tree using NUL-delimited `-z`
+    // so paths containing spaces, quotes, or non-ASCII characters are handled losslessly.
     let (ls_code, ls_out, ls_err) =
-        run_git(&dir, &["ls-tree", "-r", "--name-only", &commit_sha]).await?;
+        run_git(&dir, &["ls-tree", "-r", "-z", "--name-only", &commit_sha]).await?;
     if ls_code != 0 {
         return Err(AppError::coded(
             "GIT-010",
@@ -602,15 +624,30 @@ pub async fn rollback_checkpoint(cwd: &str, snapshot_ref: &str) -> AppResult<Str
         ));
     }
     let snapshot_files: HashSet<String> = ls_out
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .split('\0')
+        .filter(|entry| !entry.is_empty())
         .map(ToString::to_string)
         .collect();
 
-    // Identify files currently tracked or untracked that did NOT exist in the snapshot.
-    let (_, st_out, _) = run_git(&dir, &["status", "--porcelain=v1", "-uall"]).await?;
-    let current_dirty = parse_porcelain_paths(&st_out);
+    // Collect ALL current tracked (including post-checkpoint commits) and untracked files
+    // via NUL-delimited `-z` so nothing created after the checkpoint can linger.
+    let (cur_code, cur_out, cur_err) = run_git(
+        &dir,
+        &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    )
+    .await?;
+    if cur_code != 0 {
+        return Err(AppError::coded(
+            "GIT-010",
+            ErrorClass::Transient,
+            format!("git ls-files failed: {}", cur_err.trim()),
+        ));
+    }
+    let current_files: Vec<String> = cur_out
+        .split('\0')
+        .filter(|entry| !entry.is_empty())
+        .map(ToString::to_string)
+        .collect();
 
     // Restore all files from snapshot into the working tree.
     if !snapshot_files.is_empty() {
@@ -624,19 +661,19 @@ pub async fn rollback_checkpoint(cwd: &str, snapshot_ref: &str) -> AppResult<Str
         }
     }
 
-    // Remove extra files created after the checkpoint (never touching .git or .worktrees).
+    // Remove extra files created after the checkpoint (untracked, staged, or committed),
+    // enforcing Rule 6 path traversal guards and symlink_metadata (never following symlinks).
     let mut removed_extra: u32 = 0;
-    for rel in current_dirty {
-        if snapshot_files.contains(&rel)
-            || rel.starts_with(".git")
-            || rel.starts_with(".worktrees")
-        {
+    for rel in current_files {
+        if snapshot_files.contains(&rel) || !is_safe_repo_relative_path(&rel) {
             continue;
         }
         let target = dir.join(&rel);
-        if target.is_file() || target.is_symlink() {
-            if fs::remove_file(&target).is_ok() {
-                removed_extra = removed_extra.saturating_add(1);
+        if let Ok(meta) = fs::symlink_metadata(&target) {
+            if meta.is_file() || meta.file_type().is_symlink() {
+                if fs::remove_file(&target).is_ok() {
+                    removed_extra = removed_extra.saturating_add(1);
+                }
             }
         }
     }
@@ -692,5 +729,26 @@ mod tests {
             sanitize_worktree_dir_name("wt/t3c-p1-sec"),
             "wt-t3c-p1-sec"
         );
+    }
+
+    #[test]
+    fn safe_repo_relative_path_blocks_traversal_and_reserved_dirs() {
+        assert!(is_safe_repo_relative_path("src/main.rs"));
+        assert!(is_safe_repo_relative_path("中文 目录/file with space.txt"));
+        for bad in [
+            "",
+            "/etc/passwd",
+            "../outside.txt",
+            "src/../../escape.txt",
+            ".git",
+            ".git/HEAD",
+            ".worktrees",
+            ".worktrees/wt1/foo.rs",
+        ] {
+            assert!(
+                !is_safe_repo_relative_path(bad),
+                "expected '{bad}' to be rejected"
+            );
+        }
     }
 }

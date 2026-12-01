@@ -311,10 +311,15 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
         "v2-feature-edit\n"
     );
 
-    // 6. Corrupt working tree (overwrite tracked, delete draft, create extra junk) -> rollback!
+    // 6. Corrupt working tree (overwrite tracked, delete draft, create untracked junk AND
+    //    commit a new post-checkpoint file) -> rollback must clean everything!
     fs::write(wt_dir.join("app.txt"), "v3-broken-refactor\n").expect("break app.txt");
     fs::remove_file(wt_dir.join("notes.txt")).expect("delete notes.txt");
     fs::write(wt_dir.join("junk.txt"), "should-be-removed\n").expect("create junk.txt");
+    fs::write(wt_dir.join("committed_after.txt"), "post-checkpoint commit\n")
+        .expect("create committed_after.txt");
+    run_git_sync(wt_dir, &["add", "committed_after.txt"]);
+    run_git_sync(wt_dir, &["commit", "-m", "post-checkpoint commit"]);
 
     let rb_msg = host
         .rollback_checkpoint(&wt_path, &cp.snapshot_ref)
@@ -331,7 +336,11 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
     );
     assert!(
         !wt_dir.join("junk.txt").exists(),
-        "extra file created after checkpoint must be removed on rollback"
+        "extra untracked file created after checkpoint must be removed on rollback"
+    );
+    assert!(
+        !wt_dir.join("committed_after.txt").exists(),
+        "file committed after checkpoint must also be removed on rollback"
     );
 
     // 7. Reject unsafe/missing snapshot refs
