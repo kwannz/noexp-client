@@ -119,6 +119,54 @@ export function getWorkflowStageIndex(stage: WorkflowStage): number {
   return WORKFLOW_PROGRESS_STAGES.indexOf(stage);
 }
 
+/**
+ * Builds the `WorkflowState` payload to persist from the local drawer draft.
+ * Resets terminal stages (`completed` / `cancelled`) back to `plan` so users can start a fresh round.
+ */
+export function buildWorkflowPlanPayload(
+  activeWorkflow: WorkflowState | null,
+  conversationId: string,
+  summaryDraft: string,
+  stepsDraft: readonly WorkflowPlanStep[],
+): WorkflowState {
+  const base = activeWorkflow ?? createEmptyWorkflowState(conversationId);
+  const nextStage: WorkflowStage =
+    base.stage === "completed" || base.stage === "cancelled"
+      ? "plan"
+      : base.stage;
+  return {
+    ...base,
+    conversationId,
+    stage: nextStage,
+    summary: summaryDraft.trim(),
+    steps: [...stepsDraft],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function isWorkflowDraftDirty(
+  activeWorkflow: WorkflowState | null,
+  summaryDraft: string,
+  stepsDraft: readonly WorkflowPlanStep[],
+): boolean {
+  const trimmedSummary = summaryDraft.trim();
+  if (!activeWorkflow) {
+    return trimmedSummary.length > 0 || stepsDraft.length > 0;
+  }
+  if (activeWorkflow.summary.trim() !== trimmedSummary) return true;
+  if (activeWorkflow.steps.length !== stepsDraft.length) return true;
+  return activeWorkflow.steps.some((existing, idx) => {
+    const next = stepsDraft[idx];
+    return (
+      !next ||
+      existing.id !== next.id ||
+      existing.title !== next.title ||
+      existing.done !== next.done ||
+      (existing.verifyCmd ?? null) !== (next.verifyCmd ?? null)
+    );
+  });
+}
+
 interface WorkflowStoreState {
   tasks: BackgroundTaskInfo[];
   workflowByConversation: Record<string, WorkflowState>;

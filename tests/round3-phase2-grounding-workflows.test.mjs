@@ -158,6 +158,45 @@ test("[R3-2A-2] Plan-First workflow stages, step creation, and Drawer/Pill/Card 
   assert.equal(empty.stage, "plan");
   assert.deepEqual(empty.groundingWarnings, []);
 
+  // Reopening a completed/cancelled workflow resets stage to `plan`
+  const reopenedFromDone = wfMod.buildWorkflowPlanPayload(
+    { ...empty, stage: "completed" },
+    "conv-42",
+    "Next iteration",
+    [step],
+  );
+  assert.equal(reopenedFromDone.stage, "plan");
+  assert.equal(reopenedFromDone.summary, "Next iteration");
+  assert.equal(reopenedFromDone.steps.length, 1);
+
+  const reopenedFromCancelled = wfMod.buildWorkflowPlanPayload(
+    { ...empty, stage: "cancelled" },
+    "conv-42",
+    "Retry plan",
+    [],
+  );
+  assert.equal(reopenedFromCancelled.stage, "plan");
+
+  // Unsaved draft detection prevents losing edits on advance
+  assert.equal(wfMod.isWorkflowDraftDirty(null, "", []), false);
+  assert.equal(wfMod.isWorkflowDraftDirty(null, "Draft plan", []), true);
+  assert.equal(
+    wfMod.isWorkflowDraftDirty(
+      { ...empty, summary: "Old", steps: [step] },
+      "Old",
+      [{ ...step, verifyCmd: "cargo test -p app" }],
+    ),
+    true,
+  );
+  assert.equal(
+    wfMod.isWorkflowDraftDirty(
+      { ...empty, summary: "Old", steps: [step] },
+      "Old",
+      [step],
+    ),
+    false,
+  );
+
   const [storeSrc, pillSrc, cardSrc, drawerSrc] = await Promise.all([
     readFile(path.resolve("src/features/workflows/store.ts"), "utf8"),
     readFile(path.resolve("src/features/workflows/BackgroundTasksPill.tsx"), "utf8"),
@@ -181,6 +220,9 @@ test("[R3-2A-2] Plan-First workflow stages, step creation, and Drawer/Pill/Card 
   assert.match(drawerSrc, /active && task\.cancellable/);
   assert.match(drawerSrc, /onOpenTrace/);
   assert.match(drawerSrc, /onSelectConversation/);
+  assert.match(drawerSrc, /onWorkflowChanged/);
+  assert.match(drawerSrc, /isWorkflowDraftDirty\(/);
+  assert.match(drawerSrc, /buildWorkflowPlanPayload\(/);
   assert.match(drawerSrc, /data-testid="workflow-evidence-ledger"/);
 });
 

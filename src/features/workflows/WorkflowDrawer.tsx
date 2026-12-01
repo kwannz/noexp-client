@@ -27,6 +27,7 @@ import type {
   BackgroundTaskInfo,
   BackgroundTaskKind,
   WorkflowPlanStep,
+  WorkflowState,
 } from "@/core/bindings";
 import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
 import { isImeComposing } from "@/ui/ime";
@@ -35,11 +36,12 @@ import { cn } from "@/ui/utils";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import {
   WORKFLOW_PROGRESS_STAGES,
-  createEmptyWorkflowState,
+  buildWorkflowPlanPayload,
   createWorkflowStep,
   formatTaskDuration,
   getWorkflowStageIndex,
   isTaskActive,
+  isWorkflowDraftDirty,
   partitionBackgroundTasks,
   useWorkflowStore,
 } from "@/features/workflows/store";
@@ -50,6 +52,7 @@ export interface WorkflowDrawerProps {
   conversationId: string | null;
   onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
   onSelectConversation?: (conversationId: string) => void;
+  onWorkflowChanged?: (workflow: WorkflowState) => void;
 }
 
 const TASK_KIND_ICON: Record<BackgroundTaskKind, typeof Activity> = {
@@ -68,6 +71,7 @@ export function WorkflowDrawer({
   conversationId,
   onOpenTrace,
   onSelectConversation,
+  onWorkflowChanged,
 }: WorkflowDrawerProps) {
   const { tr } = useRound3P2I18n();
   const tasks = useWorkflowStore((s) => s.tasks);
@@ -148,16 +152,16 @@ export function WorkflowDrawer({
   const handleSavePlan = async () => {
     if (!conversationId || mutating) return;
     setNotice(null);
-    const base = activeWorkflow ?? createEmptyWorkflowState(conversationId);
-    const saved = await saveWorkflowPlan({
-      ...base,
+    const payload = buildWorkflowPlanPayload(
+      activeWorkflow,
       conversationId,
-      summary: summaryDraft.trim(),
-      steps: stepsDraft,
-      updatedAt: new Date().toISOString(),
-    });
+      summaryDraft,
+      stepsDraft,
+    );
+    const saved = await saveWorkflowPlan(payload);
     if (saved) {
       setNotice(tr("wf.planSaved"));
+      onWorkflowChanged?.(saved);
     }
   };
 
@@ -167,6 +171,7 @@ export function WorkflowDrawer({
     const updated = await approveWorkflowPlan(conversationId);
     if (updated) {
       setNotice(tr("wf.planApprovedNotice"));
+      onWorkflowChanged?.(updated);
     }
   };
 
@@ -175,7 +180,29 @@ export function WorkflowDrawer({
   ) => {
     if (!conversationId || mutating) return;
     setNotice(null);
-    await advanceWorkflowStage(conversationId, nextStage);
+
+    if (
+      nextStage !== "cancelled" &&
+      isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft)
+    ) {
+      const payload = buildWorkflowPlanPayload(
+        activeWorkflow,
+        conversationId,
+        summaryDraft,
+        stepsDraft,
+      );
+      const saved = await saveWorkflowPlan(payload);
+      if (!saved) return;
+      if (saved.stage === nextStage) {
+        onWorkflowChanged?.(saved);
+        return;
+      }
+    }
+
+    const updated = await advanceWorkflowStage(conversationId, nextStage);
+    if (updated) {
+      onWorkflowChanged?.(updated);
+    }
   };
 
   return (
@@ -511,7 +538,11 @@ export function WorkflowDrawer({
                     type="button"
                     variant="accent"
                     size="sm"
-                    disabled={mutating}
+                    data-testid="workflow-submit-review-button"
+                    disabled={
+                      mutating ||
+                      (!summaryDraft.trim() && stepsDraft.length === 0)
+                    }
                     onClick={() => {
                       void handleAdvance("awaiting_approval");
                     }}
