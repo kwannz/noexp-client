@@ -513,18 +513,26 @@ pub async fn execute_plugin_tool(
         format!("Calling plugin tool '{}'", snap_tool.qualified_name),
     );
 
-    let call_fut = plugin_host.call_tool(&snap_tool.plugin_id, &snap_tool.tool_name, args);
-    let mut local_cancel = cancel_rx.clone();
-    let call_outcome = if *local_cancel.borrow() {
-        None
-    } else {
-        tokio::select! {
-            res = call_fut => Some(res),
-            changed = local_cancel.changed() => {
-                if changed.is_ok() && *local_cancel.borrow() {
-                    None
-                } else {
-                    Some(Err(AppError::Cancelled("Plugin tool call cancelled".to_string())))
+    let call_outcome = {
+        let call_fut = plugin_host.call_tool_with_options(
+            &live_record.manifest,
+            &snap_tool.tool_name,
+            args,
+            None,
+            Some(cancel_rx.clone()),
+        );
+        let mut local_cancel = cancel_rx.clone();
+        if *local_cancel.borrow() {
+            None
+        } else {
+            tokio::select! {
+                res = call_fut => Some(res),
+                changed = local_cancel.changed() => {
+                    if changed.is_ok() && *local_cancel.borrow() {
+                        None
+                    } else {
+                        Some(Err(AppError::Cancelled("Plugin tool call cancelled".to_string())))
+                    }
                 }
             }
         }

@@ -1,7 +1,9 @@
-//! Out-of-process MCP stdio plugin host (Section 6.9).
+//! Out-of-process MCP stdio plugin host (Section 6.9 / M15).
 //!
-//! Speaks newline-delimited JSON-RPC 2.0 over stdin/stdout (`initialize`,
-//! `notifications/initialized`, `tools/list`, `tools/call`). Enforces:
+//! Enforces:
+//! - Lazy start on first tool call & resident reuse (no startup spawn)
+//! - 10-minute idle process reclamation (configurable for tests)
+//! - 1 automatic crash restart on the next call; explicit error if restart fails
 //! - Strict `env_clear()` + baseline `PATH`/`HOME` + `manifest.env_allowlist`
 //! - Manifest & entry-file SHA-256 tamper detection (`PLG-010`)
 //! - Crash isolation (`PLG-004`, dead-process cleanup, `kill_on_drop(true)`)
@@ -9,14 +11,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex, RwLock};
+use tokio::io::BufReader;
+use tokio::process::Command;
+use tokio::sync::{watch, Mutex, RwLock};
 
 use kernel::{
     AppError, AppResult, ErrorClass, HealthCheckItem, HealthCheckStatus, HealthProbe, PluginHost,
@@ -27,244 +30,28 @@ use super::hash::{
     sanitize_plugin_tool_description, stamp_manifest_hashes, verify_manifest_integrity,
     IntegrityCheck,
 };
+pub use super::process::{baseline_env_keys_for_platform, build_plugin_env};
+use super::process::{lock_instant, touch_instant, RunningPlugin};
 
 pub const DEFAULT_PLUGIN_RPC_TIMEOUT_MS: u64 = 10_000;
+pub const DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS: u64 = 600;
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
-struct RunningPlugin {
-    manifest: PluginManifest,
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    next_rpc_id: u64,
-    #[cfg_attr(not(test), allow(dead_code))]
-    pid: Option<u32>,
-}
-
-impl RunningPlugin {
-    fn has_exited(&mut self) -> Option<String> {
-        match self.child.try_wait() {
-            Ok(Some(status)) => Some(format!("exited with {status}")),
-            Ok(None) => None,
-            Err(err) => Some(format!("process wait failed: {err}")),
-        }
-    }
-
-    async fn kill_best_effort(&mut self) {
-        if let Err(err) = self.child.kill().await {
-            tracing::debug!(
-                module = "PLG",
-                plugin_id = %self.manifest.id,
-                error = %err,
-                "Best-effort plugin child kill returned error (may already have exited)"
-            );
-        }
-    }
-
-    async fn send_json_line(&mut self, payload: &Value) -> AppResult<()> {
-        let mut serialized = serde_json::to_string(payload).map_err(|err| {
-            AppError::coded(
-                "PLG-005",
-                ErrorClass::Bug,
-                format!("Failed to serialize MCP JSON-RPC payload: {err}"),
-            )
-        })?;
-        serialized.push('\n');
-        self.stdin
-            .write_all(serialized.as_bytes())
-            .await
-            .map_err(|err| {
-                AppError::coded(
-                    "PLG-004",
-                    ErrorClass::Transient,
-                    format!(
-                        "Plugin '{}' stdin write failed (process crashed or closed pipe): {err}",
-                        self.manifest.id
-                    ),
-                )
-            })?;
-        self.stdin.flush().await.map_err(|err| {
-            AppError::coded(
-                "PLG-004",
-                ErrorClass::Transient,
-                format!(
-                    "Plugin '{}' stdin flush failed (process crashed or closed pipe): {err}",
-                    self.manifest.id
-                ),
-            )
-        })
-    }
-
-    async fn send_notification(&mut self, method: &str, params: Value) -> AppResult<()> {
-        let msg = json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        });
-        self.send_json_line(&msg).await
-    }
-
-    async fn send_request(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> AppResult<Value> {
-        if let Some(exit_reason) = self.has_exited() {
-            return Err(AppError::coded(
-                "PLG-004",
-                ErrorClass::Transient,
-                format!(
-                    "Plugin '{}' process is no longer running ({exit_reason})",
-                    self.manifest.id
-                ),
-            ));
-        }
-
-        let rpc_id = self.next_rpc_id;
-        self.next_rpc_id = self.next_rpc_id.saturating_add(1);
-        let req = json!({
-            "jsonrpc": "2.0",
-            "id": rpc_id,
-            "method": method,
-            "params": params,
-        });
-        self.send_json_line(&req).await?;
-
-        let read_fut = async {
-            let mut line = String::new();
-            loop {
-                line.clear();
-                let bytes = self.stdout.read_line(&mut line).await.map_err(|err| {
-                    AppError::coded(
-                        "PLG-004",
-                        ErrorClass::Transient,
-                        format!("Plugin '{}' stdout read failed: {err}", self.manifest.id),
-                    )
-                })?;
-                if bytes == 0 {
-                    let exit_detail = self
-                        .has_exited()
-                        .unwrap_or_else(|| "closed stdout unexpectedly".to_string());
-                    return Err(AppError::coded(
-                        "PLG-004",
-                        ErrorClass::Transient,
-                        format!("Plugin '{}' terminated ({exit_detail})", self.manifest.id),
-                    ));
-                }
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let parsed: Value = serde_json::from_str(trimmed).map_err(|err| {
-                    AppError::coded(
-                        "PLG-005",
-                        ErrorClass::UserFixable,
-                        format!(
-                            "Plugin '{}' emitted invalid JSON-RPC frame: {err}",
-                            self.manifest.id
-                        ),
-                    )
-                })?;
-
-                // Ignore asynchronous server notifications without matching `id`.
-                if parsed.get("id").and_then(Value::as_u64) != Some(rpc_id) {
-                    continue;
-                }
-                if let Some(err_obj) = parsed.get("error") {
-                    let message = err_obj
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown MCP error");
-                    return Err(AppError::coded(
-                        "PLG-006",
-                        ErrorClass::UserFixable,
-                        format!("Plugin '{}' RPC '{method}' error: {message}", self.manifest.id),
-                    ));
-                }
-                return Ok(parsed.get("result").cloned().unwrap_or(Value::Null));
-            }
-        };
-
-        tokio::time::timeout(timeout, read_fut)
-            .await
-            .map_err(|_| {
-                AppError::coded(
-                    "PLG-007",
-                    ErrorClass::Transient,
-                    format!(
-                        "Plugin '{}' timed out after {}ms on MCP '{method}'",
-                        self.manifest.id,
-                        timeout.as_millis()
-                    ),
-                )
-            })?
-    }
-}
-
-/// Returns baseline environment variable names preserved after `env_clear()` per platform.
-/// Windows requires `PATHEXT`, `TEMP`, `TMP`, `APPDATA`, and `LOCALAPPDATA` alongside
-/// `PATH`, `HOME`, `USERPROFILE`, `SYSTEMROOT`, and `COMSPEC` so Node/Python/CLI plugins start cleanly.
-pub const fn baseline_env_keys_for_platform(is_windows: bool) -> &'static [&'static str] {
-    if is_windows {
-        &[
-            "PATH",
-            "HOME",
-            "USERPROFILE",
-            "SYSTEMROOT",
-            "COMSPEC",
-            "PATHEXT",
-            "TEMP",
-            "TMP",
-            "APPDATA",
-            "LOCALAPPDATA",
-        ]
-    } else {
-        &["PATH", "HOME"]
-    }
-}
-
-/// Builds the strictly allowlisted environment map for a plugin child process (Section 6.9 #3).
-/// Always starts from `env_clear()`, forwarding only baseline OS vars and the exact variable
-/// names declared in `manifest.env_allowlist`.
-pub fn build_plugin_env(
-    manifest: &PluginManifest,
-    env_overrides: &HashMap<String, String>,
-) -> Vec<(String, String)> {
-    let mut allowed_keys: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-
-    let baseline = baseline_env_keys_for_platform(cfg!(windows));
-
-    for key in baseline {
-        let owned = (*key).to_string();
-        if seen.insert(owned.clone()) {
-            allowed_keys.push(owned);
-        }
-    }
-    for key in &manifest.env_allowlist {
-        let trimmed = key.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
-            allowed_keys.push(trimmed.to_string());
-        }
-    }
-
-    let mut pairs = Vec::new();
-    for key in allowed_keys {
-        if let Some(val) = env_overrides.get(&key) {
-            pairs.push((key, val.clone()));
-        } else if let Ok(val) = std::env::var(&key) {
-            pairs.push((key, val));
-        }
-    }
-    pairs
+#[derive(Debug, Default)]
+struct CrashLifecycleState {
+    crashed_plugins: HashSet<String>,
+    restart_exhausted: HashSet<String>,
 }
 
 /// Production out-of-process MCP stdio plugin host implementing `kernel::PluginHost` & `HealthProbe`.
 #[derive(Clone)]
 pub struct McpStdioPluginHost {
     processes: Arc<RwLock<HashMap<String, Arc<Mutex<RunningPlugin>>>>>,
+    start_locks: Arc<RwLock<HashMap<String, Arc<Mutex<()>>>>>,
+    crash_state: Arc<StdMutex<CrashLifecycleState>>,
+    next_instance_id: Arc<AtomicU64>,
     rpc_timeout: Duration,
+    idle_timeout: Duration,
     env_overrides: Arc<HashMap<String, String>>,
 }
 
@@ -278,9 +65,19 @@ impl McpStdioPluginHost {
     pub fn new() -> Self {
         Self {
             processes: Arc::new(RwLock::new(HashMap::new())),
+            start_locks: Arc::new(RwLock::new(HashMap::new())),
+            crash_state: Arc::new(StdMutex::new(CrashLifecycleState::default())),
+            next_instance_id: Arc::new(AtomicU64::new(1)),
             rpc_timeout: Duration::from_millis(DEFAULT_PLUGIN_RPC_TIMEOUT_MS),
+            idle_timeout: Duration::from_secs(DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS),
             env_overrides: Arc::new(HashMap::new()),
         }
+    }
+
+    // integration-test-hook: configures idle reclamation window in real-process M15 integration tests
+    pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.idle_timeout = timeout.max(Duration::from_millis(50));
+        self
     }
 
     #[cfg(test)]
@@ -289,14 +86,12 @@ impl McpStdioPluginHost {
         self
     }
 
-    /// Provides deterministic environment values for allowlist testing without mutating global env.
     #[cfg(test)]
     pub(crate) fn with_env_overrides(mut self, overrides: HashMap<String, String>) -> Self {
         self.env_overrides = Arc::new(overrides);
         self
     }
 
-    /// Returns the OS PID of a currently tracked running plugin subprocess, if available.
     #[cfg(test)]
     pub(crate) async fn process_pid(&self, plugin_id: &str) -> Option<u32> {
         let handle = {
@@ -307,14 +102,241 @@ impl McpStdioPluginHost {
         proc.pid
     }
 
-    /// Checks a persisted `PluginRecord` against current manifest & entry file hashes.
-    /// When tampering is detected (Section 6.9 #2/#4):
-    /// 1. Immediately stops any running subprocess for that plugin;
-    /// 2. Transitions `record.status` to `PluginStatus::Tampered`;
-    /// 3. Clears EVERY tool's `auto_approve = false`;
-    /// 4. Records the exact tamper reason in `record.last_error`.
-    ///
-    /// Returns `Ok(true)` if tampering was detected and enforced, `Ok(false)` if valid.
+    fn lock_crash_state(&self) -> std::sync::MutexGuard<'_, CrashLifecycleState> {
+        match self.crash_state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn mark_crashed(&self, plugin_id: &str) {
+        let mut state = self.lock_crash_state();
+        state.crashed_plugins.insert(plugin_id.to_string());
+    }
+
+    fn clear_crash_flags(&self, plugin_id: &str) {
+        let mut state = self.lock_crash_state();
+        state.crashed_plugins.remove(plugin_id);
+        state.restart_exhausted.remove(plugin_id);
+    }
+
+    fn is_crashed(&self, plugin_id: &str) -> bool {
+        let state = self.lock_crash_state();
+        state.crashed_plugins.contains(plugin_id)
+    }
+
+    async fn get_start_lock(&self, plugin_id: &str) -> Arc<Mutex<()>> {
+        {
+            let guard = self.start_locks.read().await;
+            if let Some(lock) = guard.get(plugin_id) {
+                return Arc::clone(lock);
+            }
+        }
+        let mut guard = self.start_locks.write().await;
+        Arc::clone(
+            guard
+                .entry(plugin_id.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        )
+    }
+
+    fn spawn_idle_watchdog(
+        &self,
+        plugin_id: String,
+        instance_id: u64,
+        last_activity: Arc<StdMutex<Instant>>,
+        in_flight: Arc<AtomicUsize>,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) {
+        let idle_timeout = self.idle_timeout;
+        let processes = Arc::clone(&self.processes);
+        tokio::spawn(async move {
+            loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                let remaining = {
+                    let last = *lock_instant(&last_activity);
+                    match (last + idle_timeout).checked_duration_since(Instant::now()) {
+                        Some(dur) => dur,
+                        None => Duration::ZERO,
+                    }
+                };
+                if remaining.is_zero() {
+                    if in_flight.load(Ordering::Acquire) == 0 {
+                        let candidate = {
+                            let guard = processes.read().await;
+                            guard.get(&plugin_id).cloned()
+                        };
+                        let Some(handle) = candidate else {
+                            break;
+                        };
+                        let mut proc = handle.lock().await;
+                        if proc.instance_id != instance_id {
+                            break;
+                        }
+                        if in_flight.load(Ordering::Acquire) > 0 {
+                            drop(proc);
+                            continue;
+                        }
+                        if lock_instant(&last_activity).elapsed() < idle_timeout {
+                            drop(proc);
+                            continue;
+                        }
+                        tracing::info!(
+                            module = "PLG",
+                            plugin_id = %plugin_id,
+                            idle_secs = idle_timeout.as_secs(),
+                            "Reclaiming idle MCP stdio plugin process"
+                        );
+                        proc.kill_best_effort().await;
+                        drop(proc);
+                        let mut write_guard = processes.write().await;
+                        let matches_instance = match write_guard.get(&plugin_id) {
+                            Some(cur) => Arc::ptr_eq(cur, &handle),
+                            None => false,
+                        };
+                        if matches_instance {
+                            write_guard.remove(&plugin_id);
+                        }
+                        break;
+                    }
+                    let poll_delay = idle_timeout.min(Duration::from_millis(50));
+                    tokio::select! {
+                        changed = shutdown_rx.changed() => {
+                            if changed.is_err() || *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        () = tokio::time::sleep(poll_delay) => {}
+                    }
+                    continue;
+                }
+
+                tokio::select! {
+                    changed = shutdown_rx.changed() => {
+                        if changed.is_err() || *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    () = tokio::time::sleep(remaining) => {}
+                }
+            }
+        });
+    }
+
+    async fn install_running_plugin(&self, proc: RunningPlugin) -> Arc<Mutex<RunningPlugin>> {
+        let plugin_id = proc.manifest.id.clone();
+        let instance_id = proc.instance_id;
+        let last_activity = Arc::clone(&proc.last_activity);
+        let in_flight = Arc::clone(&proc.in_flight);
+        let shutdown_rx = proc.shutdown_tx.subscribe();
+        let handle = Arc::new(Mutex::new(proc));
+
+        {
+            let mut guard = self.processes.write().await;
+            guard.insert(plugin_id.clone(), Arc::clone(&handle));
+        }
+        self.spawn_idle_watchdog(plugin_id, instance_id, last_activity, in_flight, shutdown_rx);
+        handle
+    }
+
+    async fn ensure_running_for_call(
+        &self,
+        manifest: &PluginManifest,
+    ) -> AppResult<(Arc<Mutex<RunningPlugin>>, bool)> {
+        let plugin_id = manifest.id.trim();
+        if let Some(existing) = {
+            let guard = self.processes.read().await;
+            guard.get(plugin_id).cloned()
+        } {
+            let mut proc = existing.lock().await;
+            if proc.has_exited().is_none() {
+                drop(proc);
+                return Ok((existing, false));
+            }
+            proc.kill_best_effort().await;
+            drop(proc);
+            self.remove_if_same(plugin_id, &existing).await;
+            self.mark_crashed(plugin_id);
+        }
+
+        let start_lock = self.get_start_lock(plugin_id).await;
+        let _start_guard = start_lock.lock().await;
+
+        if let Some(existing) = {
+            let guard = self.processes.read().await;
+            guard.get(plugin_id).cloned()
+        } {
+            let mut proc = existing.lock().await;
+            if proc.has_exited().is_none() {
+                drop(proc);
+                return Ok((existing, false));
+            }
+            proc.kill_best_effort().await;
+            drop(proc);
+            self.remove_if_same(plugin_id, &existing).await;
+            self.mark_crashed(plugin_id);
+        }
+
+        let (was_crashed, exhausted) = {
+            let state = self.lock_crash_state();
+            (
+                state.crashed_plugins.contains(plugin_id),
+                state.restart_exhausted.contains(plugin_id),
+            )
+        };
+
+        if exhausted {
+            return Err(AppError::coded(
+                "PLG-004",
+                ErrorClass::Transient,
+                format!(
+                    "Plugin '{plugin_id}' already failed its automatic restart after crashing; re-enable or inspect the plugin"
+                ),
+            ));
+        }
+
+        if was_crashed {
+            tracing::warn!(
+                module = "PLG",
+                plugin_id = %plugin_id,
+                "Attempting single automatic restart for crashed MCP plugin"
+            );
+        } else {
+            tracing::info!(
+                module = "PLG",
+                plugin_id = %plugin_id,
+                "Lazily starting enabled MCP stdio plugin on first tool call"
+            );
+        }
+
+        match self.spawn_and_handshake(manifest).await {
+            Ok((proc, _tools)) => {
+                let handle = self.install_running_plugin(proc).await;
+                Ok((handle, was_crashed))
+            }
+            Err(err) => {
+                if was_crashed {
+                    let mut state = self.lock_crash_state();
+                    state.restart_exhausted.insert(plugin_id.to_string());
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn remove_if_same(&self, plugin_id: &str, expected: &Arc<Mutex<RunningPlugin>>) {
+        let mut guard = self.processes.write().await;
+        let is_same = match guard.get(plugin_id) {
+            Some(cur) => Arc::ptr_eq(cur, expected),
+            None => false,
+        };
+        if is_same {
+            guard.remove(plugin_id);
+        }
+    }
+
     pub async fn verify_and_enforce_record(&self, record: &mut PluginRecord) -> AppResult<bool> {
         match verify_manifest_integrity(&record.manifest)? {
             IntegrityCheck::Valid => Ok(false),
@@ -344,7 +366,6 @@ impl McpStdioPluginHost {
             ));
         }
 
-        // Verify or stamp hashes before launching the subprocess.
         let mut effective_manifest = manifest.clone();
         if effective_manifest.manifest_hash.trim().is_empty()
             || effective_manifest.entry_hash.trim().is_empty()
@@ -395,16 +416,21 @@ impl McpStdioPluginHost {
             )
         })?;
 
+        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+        let instance_id = self.next_instance_id.fetch_add(1, Ordering::Relaxed);
         let mut proc = RunningPlugin {
+            instance_id,
             manifest: effective_manifest,
             child,
             stdin,
             stdout: BufReader::new(stdout),
             next_rpc_id: 1,
+            last_activity: Arc::new(StdMutex::new(Instant::now())),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            shutdown_tx,
             pid,
         };
 
-        // 1. MCP `initialize`
         let init_params = json!({
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": {},
@@ -418,7 +444,6 @@ impl McpStdioPluginHost {
             return Err(err);
         }
 
-        // 2. MCP `notifications/initialized`
         if let Err(err) = proc
             .send_notification("notifications/initialized", json!({}))
             .await
@@ -427,7 +452,6 @@ impl McpStdioPluginHost {
             return Err(err);
         }
 
-        // 3. MCP `tools/list`
         let list_result = match proc
             .send_request("tools/list", json!({}), self.rpc_timeout)
             .await
@@ -439,11 +463,10 @@ impl McpStdioPluginHost {
             }
         };
 
-        let raw_tools = list_result
-            .get("tools")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_else(Vec::new);
+        let raw_tools = match list_result.get("tools").and_then(Value::as_array) {
+            Some(arr) => arr.clone(),
+            None => Vec::new(),
+        };
 
         let mut tools = Vec::with_capacity(raw_tools.len());
         for raw in raw_tools {
@@ -455,17 +478,20 @@ impl McpStdioPluginHost {
             else {
                 continue;
             };
-            let raw_desc = raw
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or("Plugin-provided MCP tool");
+            let raw_desc = match raw.get("description").and_then(Value::as_str) {
+                Some(desc) => desc,
+                None => "Plugin-provided MCP tool",
+            };
             let safe_desc = sanitize_plugin_tool_description(raw_desc);
-            let input_schema = raw
+            let input_schema = match raw
                 .get("inputSchema")
                 .or_else(|| raw.get("input_schema"))
                 .cloned()
                 .filter(|v| v.is_object())
-                .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+            {
+                Some(schema) => schema,
+                None => json!({ "type": "object", "properties": {} }),
+            };
 
             tools.push(PluginToolInfo {
                 plugin_id: plugin_id.to_string(),
@@ -476,6 +502,7 @@ impl McpStdioPluginHost {
             });
         }
 
+        touch_instant(&proc.last_activity);
         Ok((proc, tools))
     }
 
@@ -483,13 +510,71 @@ impl McpStdioPluginHost {
         let mut guard = self.processes.write().await;
         guard.remove(plugin_id);
     }
+
+    async fn execute_on_handle(
+        &self,
+        plugin_id: &str,
+        handle: &Arc<Mutex<RunningPlugin>>,
+        tool_name: &str,
+        args: Value,
+        timeout: Duration,
+        was_crash_restart: bool,
+    ) -> AppResult<Value> {
+        let mut proc = handle.lock().await;
+        proc.in_flight.fetch_add(1, Ordering::AcqRel);
+        touch_instant(&proc.last_activity);
+
+        match verify_manifest_integrity(&proc.manifest) {
+            Ok(IntegrityCheck::Tampered { reason }) => {
+                proc.in_flight.fetch_sub(1, Ordering::AcqRel);
+                proc.kill_best_effort().await;
+                drop(proc);
+                self.remove_if_same(plugin_id, handle).await;
+                return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
+            }
+            Err(err) => {
+                proc.in_flight.fetch_sub(1, Ordering::AcqRel);
+                return Err(err);
+            }
+            Ok(IntegrityCheck::Valid) => {}
+        }
+
+        let params = json!({
+            "name": tool_name,
+            "arguments": args,
+        });
+        let result = proc.send_request("tools/call", params, timeout).await;
+        proc.in_flight.fetch_sub(1, Ordering::AcqRel);
+        touch_instant(&proc.last_activity);
+
+        match result {
+            Ok(val) => {
+                self.clear_crash_flags(plugin_id);
+                Ok(val)
+            }
+            Err(err) => {
+                let crashed = err.code() == "PLG-004" || proc.has_exited().is_some();
+                if crashed {
+                    proc.kill_best_effort().await;
+                    drop(proc);
+                    self.remove_if_same(plugin_id, handle).await;
+                    self.mark_crashed(plugin_id);
+                    if was_crash_restart {
+                        let mut state = self.lock_crash_state();
+                        state.restart_exhausted.insert(plugin_id.to_string());
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
 }
 
 #[async_trait]
 impl PluginHost for McpStdioPluginHost {
     async fn start_and_discover(&self, manifest: &PluginManifest) -> AppResult<Vec<PluginToolInfo>> {
-        // Stop any stale process for this plugin before spawning a fresh one.
         self.stop_plugin(&manifest.id).await?;
+        self.clear_crash_flags(&manifest.id);
 
         let (proc, tools) = self.spawn_and_handshake(manifest).await?;
         let plugin_id = proc.manifest.id.clone();
@@ -502,12 +587,12 @@ impl PluginHost for McpStdioPluginHost {
             "Started MCP stdio plugin and discovered tools"
         );
 
-        let mut guard = self.processes.write().await;
-        guard.insert(plugin_id, Arc::new(Mutex::new(proc)));
+        let _handle = self.install_running_plugin(proc).await;
         Ok(tools)
     }
 
     async fn stop_plugin(&self, plugin_id: &str) -> AppResult<()> {
+        self.clear_crash_flags(plugin_id);
         let removed = {
             let mut guard = self.processes.write().await;
             guard.remove(plugin_id)
@@ -532,35 +617,32 @@ impl PluginHost for McpStdioPluginHost {
             )
         })?;
 
-        let mut proc = handle.lock().await;
-
-        // Pre-call integrity check: detect on-disk entry file replacement immediately (Section 6.9 #2).
-        if let IntegrityCheck::Tampered { reason } = verify_manifest_integrity(&proc.manifest)? {
-            proc.kill_best_effort().await;
-            drop(proc);
-            self.remove_dead_entry(plugin_id).await;
-            return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
-        }
-
-        let params = json!({
-            "name": tool_name,
-            "arguments": args,
-        });
-        match proc
-            .send_request("tools/call", params, self.rpc_timeout)
+        self.execute_on_handle(plugin_id, &handle, tool_name, args, self.rpc_timeout, false)
             .await
-        {
-            Ok(result) => Ok(result),
-            Err(err) => {
-                let crashed = err.code() == "PLG-004" || proc.has_exited().is_some();
-                if crashed {
-                    proc.kill_best_effort().await;
-                    drop(proc);
-                    self.remove_dead_entry(plugin_id).await;
-                }
-                Err(err)
-            }
-        }
+    }
+
+    async fn call_tool_with_options(
+        &self,
+        manifest: &PluginManifest,
+        tool_name: &str,
+        args: Value,
+        timeout: Option<Duration>,
+        _cancel_rx: Option<watch::Receiver<bool>>,
+    ) -> AppResult<Value> {
+        let effective_timeout = match timeout {
+            Some(dur) => dur,
+            None => self.rpc_timeout,
+        };
+        let (handle, was_crash_restart) = self.ensure_running_for_call(manifest).await?;
+        self.execute_on_handle(
+            manifest.id.trim(),
+            &handle,
+            tool_name,
+            args,
+            effective_timeout,
+            was_crash_restart,
+        )
+        .await
     }
 
     async fn is_running(&self, plugin_id: &str) -> bool {
@@ -576,6 +658,7 @@ impl PluginHost for McpStdioPluginHost {
         if proc.has_exited().is_some() {
             drop(proc);
             self.remove_dead_entry(plugin_id).await;
+            self.mark_crashed(plugin_id);
             return false;
         }
         true
@@ -589,12 +672,21 @@ impl PluginHost for McpStdioPluginHost {
                 guard.get(plugin_id).cloned()
             };
             let Some(handle) = handle else {
-                items.push(HealthCheckItem {
-                    subsystem: format!("plugin:{plugin_id}"),
-                    status: HealthCheckStatus::Error,
-                    error_code: Some("PLG-004".to_string()),
-                    message: format!("Enabled plugin '{plugin_id}' process is not running"),
-                });
+                if self.is_crashed(plugin_id) {
+                    items.push(HealthCheckItem {
+                        subsystem: format!("plugin:{plugin_id}"),
+                        status: HealthCheckStatus::Error,
+                        error_code: Some("PLG-004".to_string()),
+                        message: format!("Plugin '{plugin_id}' process crashed and is not running"),
+                    });
+                } else {
+                    items.push(HealthCheckItem {
+                        subsystem: format!("plugin:{plugin_id}"),
+                        status: HealthCheckStatus::Ok,
+                        error_code: None,
+                        message: format!("Plugin '{plugin_id}' enabled (lazy start on first call)"),
+                    });
+                }
                 continue;
             };
 
@@ -602,6 +694,7 @@ impl PluginHost for McpStdioPluginHost {
             if let Some(exit_reason) = proc.has_exited() {
                 drop(proc);
                 self.remove_dead_entry(plugin_id).await;
+                self.mark_crashed(plugin_id);
                 items.push(HealthCheckItem {
                     subsystem: format!("plugin:{plugin_id}"),
                     status: HealthCheckStatus::Error,
@@ -654,8 +747,12 @@ impl HealthProbe for McpStdioPluginHost {
             .iter()
             .find(|item| item.status == HealthCheckStatus::Error)
         {
+            let code = match failed.error_code.as_deref() {
+                Some(c) => c,
+                None => "PLG-004",
+            };
             return Err(AppError::coded(
-                failed.error_code.as_deref().unwrap_or("PLG-004"),
+                code,
                 ErrorClass::Transient,
                 failed.message.clone(),
             ));
