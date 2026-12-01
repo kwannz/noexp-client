@@ -282,3 +282,7 @@
 ### RUN-RECOVERY-01（GATE-01）：订阅者异常后保留终态错误
 
 缓冲增量发送时订阅者 panic，原 TerminalTrackingSink 提前记为已发送终态，导致恢复只通知失败阶段而遗漏 RUN-900。先 flush 再登记终态；真实 Responses 回归保留正文、单次错误与取消。循环/重试联合回归 5/5；诊断编号修复另由 RUN-TRACE-01 跟踪。最终应用四态与全量门禁待验。
+
+### RUN-TRACE-01（GATE-01）：诊断序号由存储唯一分配
+
+旧生产者分别用局部计数、时间戳、0 或查询末条后加一，导致同一运行重复/倒序。append_run_trace 在 SQLite 单次写入中分配序号，恢复和普通写入共用实现，删除调用方计数。v026 仅按原插入顺序校正旧 seq 并加唯一索引，保留所有记录及其余字段。真实 v025 红灯→迁移/并发/重开通过；v019 用户数据迁移及应用恢复亦通过。证据：[旧库红灯](../bench/results/integration-2026-12-02/noexp-trace-order-root-red.log)、[迁移与并发](../bench/results/integration-2026-12-02/noexp-trace-order-root-green2.log)、[生命周期](../bench/results/integration-2026-12-02/noexp-trace-lifecycle-root.log)、[独立字段核对](../bench/results/integration-2026-12-02/v026-independent.json)。首次联合编译缺测试 import 的失败记录也保留。最终应用与全量门禁待验。

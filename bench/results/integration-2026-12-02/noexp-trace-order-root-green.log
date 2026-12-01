@@ -1,0 +1,11 @@
+   Compiling kernel v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/kernel)
+   Compiling store v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/store)
+error[E0433]: cannot find type `Connection` in this scope
+  --> crates/store/tests/terra_migration.rs:94:15
+   |
+94 |     let raw = Connection::open(db).expect("raw sqlite");
+   |               ^^^^^^^^^^ use of undeclared type `Connection`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `store` (test "terra_migration") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

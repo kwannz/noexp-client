@@ -1,0 +1,67 @@
+   Compiling kernel v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/kernel)
+   Compiling drivers v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/drivers)
+   Compiling core v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/core)
+   Compiling net v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/net)
+   Compiling store v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/store)
+   Compiling app v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/app)
+warning: function `reply` is never used
+  --> crates/app/tests/../../../tests/support/responses.rs:57:14
+   |
+57 | pub async fn reply(mut socket: TcpStream, status: &str, mime: &str, body: &str) {
+   |              ^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `serve` is never used
+  --> crates/app/tests/../../../tests/support/responses.rs:63:14
+   |
+63 | pub async fn serve(listener: &TcpListener, status: &str, mime: &str, body: &str) -> Request {
+   |              ^^^^^
+
+warning: function `completed` is never used
+  --> crates/app/tests/../../../tests/support/responses.rs:69:8
+   |
+69 | pub fn completed(id: &str, output: Value) -> String {
+   |        ^^^^^^^^^
+
+warning: function `message_item` is never used
+  --> crates/app/tests/../../../tests/support/responses.rs:77:4
+   |
+77 | fn message_item(text: &str) -> Value {
+   |    ^^^^^^^^^^^^
+
+warning: function `message` is never used
+  --> crates/app/tests/../../../tests/support/responses.rs:82:8
+   |
+82 | pub fn message(text: &str) -> Value {
+   |        ^^^^^^^
+
+warning: function `streamed` is never used
+  --> crates/app/tests/../../../tests/support/responses.rs:87:8
+   |
+87 | pub fn streamed(id: &str, reasoning: &str, chunks: &[&str], usage: Option<Value>) -> String {
+   |        ^^^^^^^^
+
+warning: function `tool_call` is never used
+   --> crates/app/tests/../../../tests/support/responses.rs:107:8
+    |
+107 | pub fn tool_call(call_id: &str, name: &str, arguments: &str) -> String {
+    |        ^^^^^^^^^
+
+warning: function `scripted` is never used
+   --> crates/app/tests/../../../tests/support/responses.rs:113:8
+    |
+113 | pub fn scripted(
+    |        ^^^^^^^^
+
+warning: `app` (test "run_lifecycle") generated 8 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.68s
+     Running tests/run_lifecycle.rs (target/debug/build/app/3f4325bd05c1bea0/out/run_lifecycle-3f4325bd05c1bea0)
+
+running 3 tests
+test startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partial_text ... ok
+test mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assistant ... ok
+test failed_or_cancelled_empty_reply_is_removed_from_the_message_tree ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+

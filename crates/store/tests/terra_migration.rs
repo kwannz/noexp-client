@@ -1,26 +1,15 @@
+#[path = "support/historical_db.rs"]
+mod historical_db;
+
 use kernel::{GatewayTransport, ReasoningEffort, DEFAULT_GATEWAY_URL, DEFAULT_MODEL_ID};
 use rusqlite::Connection;
-use store::{migrations::MIGRATIONS, SecretBackendMode, SqliteStore};
+use store::{SecretBackendMode, SqliteStore};
 
 #[test]
 fn real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_secrets() {
     let dir = tempfile::tempdir().expect("temporary app");
     let db = dir.path().join("state.sqlite3");
-    let mut conn = Connection::open(&db).expect("old SQLite");
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT,applied_at TEXT);",
-    )
-    .expect("migration table");
-    for step in MIGRATIONS.iter().take_while(|step| step.version <= 19) {
-        let tx = conn.transaction().expect("transaction");
-        (step.apply)(&tx).expect("apply real historical migration");
-        tx.execute(
-            "INSERT INTO schema_migrations VALUES(?1,?2,'2026-01-01T00:00:00Z')",
-            rusqlite::params![step.version, step.name],
-        )
-        .expect("record migration");
-        tx.commit().expect("commit");
-    }
+    let conn = historical_db::open_at(&db, 19);
     conn.execute_batch("INSERT INTO global_config(id,gateway_base_url,api_key,global_user_rules,balance_usd,default_model,max_self_heal_retries,auxiliary_model,commit_model)
         VALUES(1,'https://old-provider.invalid/v1','old-fixture-secret','retain my rules',14.5,'old-model',2,'old-aux','old-commit');
         INSERT INTO conversations(id,title,active_model,created_at,updated_at) VALUES('c','previous thread','old-model','2026-01-01','2026-01-01');

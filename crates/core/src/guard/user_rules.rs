@@ -88,12 +88,11 @@ pub fn load_guard_policy_for_target(store: &dyn Store, target: &str) -> GuardPol
 /// Records every guardrail rule change or reset into `run_trace` (Section 7.4 L675).
 pub fn record_guard_rule_change_trace(store: &dyn Store, event: &str, summary: impl Into<String>) {
     let summary_text = summary.into();
-    let seq = Utc::now().timestamp_micros().max(1) as u64;
     let trace_event = RunTraceEvent {
         run_id: format!("{GUARD_RULES_TRACE_RUN_ID}-{}", Uuid::new_v4().simple()),
         parent_run_id: None,
         conversation_id: GUARD_RULES_TRACE_CONV_ID.to_string(),
-        seq,
+        seq: 0,
         ts: Utc::now().to_rfc3339(),
         phase: "idle".to_string(),
         turn: 0,

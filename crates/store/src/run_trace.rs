@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use chrono::{Duration, Utc};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -28,36 +28,8 @@ fn phase_to_db(phase: RunPhase) -> &'static str {
 impl SqliteStore {
     pub fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()> {
         let conn = self.lock_conn()?;
-        let ts = if event.ts.trim().is_empty() {
-            Utc::now().to_rfc3339()
-        } else {
-            event.ts.clone()
-        };
-
-        conn.execute(
-            "INSERT INTO run_trace (
-                run_id, parent_run_id, conversation_id, seq, ts, phase,
-                turn, attempt, step, role, event, error_code, summary
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                event.run_id,
-                event.parent_run_id,
-                event.conversation_id,
-                event.seq as i64,
-                ts,
-                event.phase,
-                event.turn as i64,
-                event.attempt as i64,
-                event.step as i64,
-                event.role,
-                event.event,
-                event.error_code,
-                event.summary,
-            ],
-        )
-        .db()?;
-
-        if event.seq <= 1 {
+        let seq = insert_run_trace(&conn, event)?;
+        if seq == 1 {
             let cutoff = (Utc::now() - Duration::days(RUN_TRACE_RETENTION_DAYS)).to_rfc3339();
             let pruned = conn
                 .execute("DELETE FROM run_trace WHERE ts < ?1", params![cutoff])
@@ -395,55 +367,34 @@ impl SqliteStore {
                 }
             }
 
-            let max_seq: i64 = tx
-                .query_row(
-                    "SELECT COALESCE(MAX(seq), 0) FROM run_trace WHERE run_id = ?1",
-                    params![candidate.run_id],
-                    |row| row.get(0),
-                )
-                .db()?;
-            let mut next_seq = max_seq.saturating_add(1);
-
+            let interruption = RunTraceEvent {
+                run_id: candidate.run_id.clone(),
+                parent_run_id: candidate.parent_run_id.clone(),
+                conversation_id: candidate.conversation_id.clone(),
+                seq: 0,
+                ts: now.clone(),
+                phase: "interrupted".into(),
+                turn: 0,
+                attempt: 0,
+                step: 0,
+                role: Some("assistant".into()),
+                event: "run_interrupted".into(),
+                error_code: Some("RUN-056".into()),
+                summary: "Run interrupted by process restart before completion; partial output preserved".into(),
+            };
             if candidate.had_in_progress_tool {
                 let tool_label = match candidate.last_tool_name.as_deref() {
                     Some(name) => name,
                     None => "unknown_tool",
                 };
-                tx.execute(
-                    "INSERT INTO run_trace (
-                        run_id, parent_run_id, conversation_id, seq, ts, phase,
-                        turn, attempt, step, role, event, error_code, summary
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted', 0, 0, 0, 'assistant', 'tool_interrupted', 'RUN-057', ?6)",
-                    params![
-                        candidate.run_id,
-                        candidate.parent_run_id,
-                        candidate.conversation_id,
-                        next_seq,
-                        now,
-                        format!(
-                            "tool={tool_label} outcome=unknown (process terminated before tool completion)"
-                        ),
-                    ],
-                )
-                .db()?;
-                next_seq = next_seq.saturating_add(1);
+                insert_run_trace(&tx, &RunTraceEvent {
+                    event: "tool_interrupted".into(),
+                    error_code: Some("RUN-057".into()),
+                    summary: format!("tool={tool_label} outcome=unknown (process terminated before tool completion)"),
+                    ..interruption.clone()
+                })?;
             }
-
-            tx.execute(
-                "INSERT INTO run_trace (
-                    run_id, parent_run_id, conversation_id, seq, ts, phase,
-                    turn, attempt, step, role, event, error_code, summary
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted', 0, 0, 0, 'assistant', 'run_interrupted', 'RUN-056', ?6)",
-                params![
-                    candidate.run_id,
-                    candidate.parent_run_id,
-                    candidate.conversation_id,
-                    next_seq,
-                    now,
-                    "Run interrupted by process restart before completion; partial output preserved",
-                ],
-            )
-            .db()?;
+            insert_run_trace(&tx, &interruption)?;
 
             let updated_tool_status: Option<&str> = if candidate.had_in_progress_tool {
                 Some("interrupted_unknown")
@@ -554,6 +505,28 @@ impl SqliteStore {
         }
         Ok(out)
     }
+}
+
+fn insert_run_trace(conn: &Connection, event: &RunTraceEvent) -> AppResult<i64> {
+    let ts = if event.ts.trim().is_empty() {
+        Utc::now().to_rfc3339()
+    } else {
+        event.ts.clone()
+    };
+    conn.query_row(
+        "INSERT INTO run_trace (
+             run_id, parent_run_id, conversation_id, seq, ts, phase,
+             turn, attempt, step, role, event, error_code, summary
+         ) VALUES (
+             ?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM run_trace WHERE run_id = ?1),
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+         ) RETURNING seq",
+        params![
+            event.run_id, event.parent_run_id, event.conversation_id, ts, event.phase,
+            event.turn, event.attempt, event.step, event.role, event.event, event.error_code, event.summary,
+        ],
+        |row| row.get(0),
+    ).db()
 }
 
 fn row_to_trace(row: &Row<'_>) -> rusqlite::Result<RunTraceEvent> {

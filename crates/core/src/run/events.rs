@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -783,7 +782,6 @@ pub(crate) struct RunTraceRecorder<'a> {
     parent_run_id: Option<String>,
     conversation_id: String,
     role: String,
-    seq: AtomicU64,
 }
 
 impl<'a> RunTraceRecorder<'a> {
@@ -804,7 +802,6 @@ impl<'a> RunTraceRecorder<'a> {
             parent_run_id: parent_run_id.map(ToString::to_string),
             conversation_id: conversation_id.to_string(),
             role: role.to_string(),
-            seq: AtomicU64::new(0),
         }
     }
 
@@ -819,12 +816,11 @@ impl<'a> RunTraceRecorder<'a> {
         error_code: Option<&str>,
         summary: impl Into<String>,
     ) {
-        let next_seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let record = RunTraceEvent {
             run_id: self.run_id.clone(),
             parent_run_id: self.parent_run_id.clone(),
             conversation_id: self.conversation_id.clone(),
-            seq: next_seq,
+            seq: 0,
             ts: Utc::now().to_rfc3339(),
             phase: phase_label(phase).to_string(),
             turn,
@@ -839,7 +835,6 @@ impl<'a> RunTraceRecorder<'a> {
             tracing::warn!(
                 code = "RUN-015",
                 run_id = %self.run_id,
-                seq = next_seq,
                 error = %err,
                 "Failed to persist run_trace record"
             );

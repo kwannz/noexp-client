@@ -459,19 +459,11 @@ pub async fn execute_schedule_job_with_timeout(
     let trace_run_id = last_run_id
         .clone()
         .unwrap_or_else(|| format!("schedule-{}", saved_run.id));
-    let existing_traces = ctx
-        .store
-        .list_run_trace(Some(&trace_run_id), None, 200)
-        .unwrap_or_else(|_| Vec::new());
-    let next_seq = existing_traces
-        .last()
-        .map(|e| e.seq.saturating_add(1))
-        .unwrap_or(1);
     if let Err(err) = ctx.store.append_run_trace(&RunTraceEvent {
         run_id: trace_run_id,
         parent_run_id: None,
         conversation_id,
-        seq: next_seq,
+        seq: 0,
         ts: finished_at.to_rfc3339(),
         phase: final_status_str.clone(),
         turn: 0,

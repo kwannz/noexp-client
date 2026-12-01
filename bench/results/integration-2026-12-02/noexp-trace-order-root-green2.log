@@ -1,0 +1,16 @@
+   Compiling store v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running tests/terra_migration.rs (target/debug/build/store/23317651f841da1e/out/terra_migration-23317651f841da1e)
+
+running 1 test
+test real_v19_database_migrates_and_preserves_historical_model_usage_and_shared_secrets ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/trace_order.rs (target/debug/build/store/2d3691bec10210e0/out/trace_order-2d3691bec10210e0)
+
+running 1 test
+test old_trace_rows_and_independent_writers_have_stable_per_run_order ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

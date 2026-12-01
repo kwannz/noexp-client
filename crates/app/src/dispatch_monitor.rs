@@ -150,10 +150,6 @@ impl AppContext {
             (Some(f), None) => format!(" [{f}]"),
             _ => String::new(),
         };
-        let next_seq = trace_events
-            .last()
-            .map(|e| e.seq.saturating_add(1))
-            .unwrap_or(1);
         if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
             run_id: saved
                 .run_id
@@ -164,7 +160,7 @@ impl AppContext {
                 .conversation_id
                 .clone()
                 .unwrap_or_else(|| "system".to_string()),
-            seq: next_seq,
+            seq: 0,
             ts: now,
             phase: "idle".to_string(),
             turn: 0,

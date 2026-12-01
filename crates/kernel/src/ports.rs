@@ -98,6 +98,7 @@ pub trait Store: Send + Sync {
     fn set_compaction_segment_restored(&self, conversation_id: &str, segment_id: &str, restored: bool) -> AppResult<CompactionSegment>;
     fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>>;
     fn upsert_model_calibration(&self, calibration: &ModelCalibration) -> AppResult<ModelCalibration>;
+    /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
     fn append_run_trace(&self, event: &RunTraceEvent) -> AppResult<()>;
     fn list_run_trace(&self, run_id: Option<&str>, conversation_id: Option<&str>, limit: usize) -> AppResult<Vec<RunTraceEvent>>;
     #[allow(clippy::too_many_arguments)]
