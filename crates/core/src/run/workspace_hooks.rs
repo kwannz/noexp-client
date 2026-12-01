@@ -1,27 +1,104 @@
 //! Workspace tool mounting, execution, and Grounding Trio hooks for `HarnessRunner`
 //! and delegated sub-runs. Keeps `runner.rs` well under the 1,000-line ceiling (Rule 10).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use serde_json::Value;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, Conversation, EventSink, PermissionMode, Store, ToolCallRequest,
-    WorkflowStage, WorkflowState, WorkspaceHost,
+    AppError, AppResult, Conversation, EventSink, HarnessPhase, PermissionMode, Store,
+    ToolCallRequest, WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::ApprovalGate;
 use crate::prompt::project_context::build_project_context_block;
+use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
+use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
+use crate::run::runner::PreparedRun;
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::delegate::BuiltInRole;
-use crate::tools::spec::{workspace_tool_specs, ToolSpec};
+use crate::tools::plugin_tool::PluginToolSnapshot;
+use crate::tools::spec::{
+    active_tool_specs_for_run, to_claude_tools, to_openai_tools, workspace_tool_specs,
+    ActiveToolFlags, ToolSpec,
+};
 use crate::tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
     WorkspaceReadArgs, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
 };
+
+pub(crate) type RunLedgerRegistry = Arc<Mutex<HashMap<String, Arc<Mutex<RunGroundingLedger>>>>>;
+
+/// RAII guard that removes a run's shared `RunGroundingLedger` entry when the run exits.
+pub(crate) struct RunLedgerGuard {
+    ledgers: RunLedgerRegistry,
+    run_id: String,
+}
+
+impl Drop for RunLedgerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.ledgers.lock() {
+            guard.remove(&self.run_id);
+        }
+    }
+}
+
+/// Registers a root run's `RunGroundingLedger` so delegated sub-runs can share receipts
+/// and enforce Read-Before-Edit against the exact same ledger.
+pub(crate) fn register_run_ledger(
+    ledgers: &RunLedgerRegistry,
+    run_id: &str,
+    ledger: &Arc<Mutex<RunGroundingLedger>>,
+) -> RunLedgerGuard {
+    let mut guard = ledgers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.insert(run_id.to_string(), Arc::clone(ledger));
+    RunLedgerGuard {
+        ledgers: Arc::clone(ledgers),
+        run_id: run_id.to_string(),
+    }
+}
+
+/// Looks up the parent run's shared `RunGroundingLedger` (or creates a standalone one
+/// when `execute_sub_run` is invoked directly without an active parent run).
+pub(crate) fn lookup_or_create_run_ledger(
+    ledgers: &RunLedgerRegistry,
+    parent_run_id: &str,
+) -> Arc<Mutex<RunGroundingLedger>> {
+    let guard = ledgers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .get(parent_run_id)
+        .cloned()
+        .unwrap_or_else(|| Arc::new(Mutex::new(RunGroundingLedger::new())))
+}
+
+/// Builds provider-formatted OpenAI & Claude tool arrays combining active harness tools,
+/// conversation-bound `workspace_*` tools, and enabled MCP plugin tools.
+pub(crate) fn build_provider_tool_lists(
+    tool_flags: ActiveToolFlags,
+    allow_delegate: bool,
+    conversation: &Conversation,
+    has_plugin_host: bool,
+    plugin_snapshot: &PluginToolSnapshot,
+) -> (Vec<Value>, Vec<Value>) {
+    let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
+    specs.extend(workspace_specs_for_conversation(conversation, None));
+    let mut openai_tools = to_openai_tools(&specs);
+    let mut claude_tools = to_claude_tools(&specs);
+    if has_plugin_host && !plugin_snapshot.is_empty() {
+        openai_tools.extend(plugin_snapshot.to_openai_tools());
+        claude_tools.extend(plugin_snapshot.to_claude_tools());
+    }
+    (openai_tools, claude_tools)
+}
 
 pub(crate) fn is_workspace_tool_name(name: &str) -> bool {
     matches!(
@@ -74,21 +151,19 @@ pub(crate) async fn load_project_context_for_conversation(
 /// Read-only inspection/verification roles (`Verifier`, `Researcher`, `ResearchScientist`)
 /// may only read files; write & terminal execution remain restricted to engineering/build roles.
 pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &str) -> bool {
-    match (role, tool_name) {
+    matches!(
+        (role, tool_name),
         (
             BuiltInRole::Builder | BuiltInRole::SoftwareEngineer | BuiltInRole::General,
             "workspace_read_file" | "workspace_write_file" | "workspace_terminal_exec",
-        ) => true,
-        (
+        ) | (
             BuiltInRole::Operator | BuiltInRole::OperationsSpecialist,
             "workspace_read_file" | "workspace_terminal_exec",
-        ) => true,
-        (
+        ) | (
             BuiltInRole::Verifier | BuiltInRole::Researcher | BuiltInRole::ResearchScientist,
             "workspace_read_file",
-        ) => true,
-        _ => false,
-    }
+        )
+    )
 }
 
 /// Returns workspace tool declarations for the active conversation.
@@ -267,17 +342,17 @@ pub(crate) async fn attach_project_context(
     has_ws
 }
 
-/// Evaluates the reply against `RunGroundingLedger`. If `strict_grounding` requests a
-/// single verification follow-up pass, appends the follow-up turn, records trace, and
-/// returns `None` (caller should `continue`). Otherwise syncs ledger into `WorkflowState`
-/// and returns `Some(grounding_warnings)`.
+/// Evaluates the full accumulated reply (`total_content`) against `RunGroundingLedger`.
+/// If `strict_grounding` requests a single verification follow-up pass, emits
+/// `AttemptReset` + `SelfHealing` phase, clears `total_content` & `partial_buf`, appends
+/// the follow-up turn, records trace, and returns `None` (caller should `continue`).
+/// Otherwise syncs ledger into `WorkflowState` and returns `Some(grounding_warnings)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_or_retry_grounding(
     store: &dyn Store,
-    conversation_id: &str,
+    prepared: &PreparedRun,
     has_workspace: bool,
     turn: u32,
-    reply_text: &str,
     ledger: &Arc<Mutex<RunGroundingLedger>>,
     strict_grounding: bool,
     already_retried: &mut bool,
@@ -285,14 +360,18 @@ pub(crate) fn finish_or_retry_grounding(
     openai_messages: &mut Vec<serde_json::Value>,
     claude_messages: &mut Vec<serde_json::Value>,
     total_content: &mut String,
-    trace: &crate::run::events::RunTraceRecorder<'_>,
+    total_reasoning: &str,
+    partial_buf: &PartialOutputBuffer,
+    trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
 ) -> Option<Vec<String>> {
+    let audited_reply = total_content.clone();
     let (warnings, follow_up) =
-        evaluate_run_grounding(reply_text, ledger, strict_grounding, *already_retried);
+        evaluate_run_grounding(&audited_reply, ledger, strict_grounding, *already_retried);
     if let Some(prompt) = follow_up {
         *already_retried = true;
         trace.record(
-            kernel::HarnessPhase::SelfHealing,
+            HarnessPhase::SelfHealing,
             turn,
             0,
             0,
@@ -300,17 +379,33 @@ pub(crate) fn finish_or_retry_grounding(
             None,
             format!("warnings={}", warnings.len()),
         );
+        emit_phase(
+            sink,
+            prepared,
+            HarnessPhase::SelfHealing,
+            Some("Strict grounding verification retry".to_string()),
+        );
+        emit_attempt_reset(sink, prepared, turn, 2);
         if is_claude {
-            claude_messages.push(serde_json::json!({ "role": "assistant", "content": reply_text }));
+            claude_messages
+                .push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
             claude_messages.push(serde_json::json!({ "role": "user", "content": prompt }));
         } else {
-            openai_messages.push(serde_json::json!({ "role": "assistant", "content": reply_text }));
+            openai_messages
+                .push(serde_json::json!({ "role": "assistant", "content": audited_reply }));
             openai_messages.push(serde_json::json!({ "role": "user", "content": prompt }));
         }
         total_content.clear();
+        partial_buf.set(total_content, total_reasoning);
         return None;
     }
-    sync_ledger_to_workflow_state(store, conversation_id, has_workspace, ledger, &warnings);
+    sync_ledger_to_workflow_state(
+        store,
+        &prepared.conversation_id,
+        has_workspace,
+        ledger,
+        &warnings,
+    );
     Some(warnings)
 }
 

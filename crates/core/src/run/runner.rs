@@ -39,11 +39,11 @@ use crate::run::stage5_hooks::{
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
-    attach_project_context, finish_or_retry_grounding, workspace_specs_for_conversation,
+    attach_project_context, build_provider_tool_lists, finish_or_retry_grounding,
+    register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
-use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
 use crate::tools::SshManager;
 
 #[derive(Debug, Clone)]
@@ -82,8 +82,8 @@ pub struct RunOutcome {
 }
 
 pub(crate) struct ActiveRunGuard {
-    active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
-    run_id: String,
+    pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    pub(crate) run_id: String,
 }
 
 impl Drop for ActiveRunGuard {
@@ -109,6 +109,7 @@ pub struct HarnessRunner {
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    pub(crate) run_ledgers: RunLedgerRegistry,
     pub(crate) retry_base_backoff: Duration,
     pub(crate) max_run_duration: Duration,
 }
@@ -135,6 +136,7 @@ impl HarnessRunner {
             resource_locks: Arc::new(KeyedResourceLocks::new()),
             delegate_executor: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
+            run_ledgers: Arc::new(Mutex::new(HashMap::new())),
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
             max_run_duration: DEFAULT_RUN_MAX_DURATION,
         }
@@ -549,14 +551,13 @@ impl HarnessRunner {
         .await;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
         let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
-        let mut initial_specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
-        initial_specs.extend(workspace_specs_for_conversation(&conversation, None));
-        let mut openai_tools = to_openai_tools(&initial_specs);
-        let mut claude_tools = to_claude_tools(&initial_specs);
-        if self.plugin_host.is_some() && !plugin_snapshot.is_empty() {
-            openai_tools.extend(plugin_snapshot.to_openai_tools());
-            claude_tools.extend(plugin_snapshot.to_claude_tools());
-        }
+        let (mut openai_tools, mut claude_tools) = build_provider_tool_lists(
+            tool_flags,
+            allow_delegate,
+            &conversation,
+            self.plugin_host.is_some(),
+            plugin_snapshot.as_ref(),
+        );
 
         let mut openai_messages = build_initial_openai_messages(&compiled);
         let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
@@ -573,6 +574,7 @@ impl HarnessRunner {
         let mut turn: u32 = 0;
         let mut tainted_by_untrusted = false;
         let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
+        let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
 
         loop {
@@ -642,10 +644,10 @@ impl HarnessRunner {
 
             if output.tool_calls.is_empty() {
                 let Some(grounding_warnings) = finish_or_retry_grounding(
-                    self.store.as_ref(), &prepared.conversation_id, has_bound_workspace, turn,
-                    &output.content, &grounding_ledger, config.strict_grounding,
-                    &mut strict_grounding_retried, is_claude, &mut openai_messages,
-                    &mut claude_messages, &mut total_content, &trace,
+                    self.store.as_ref(), &prepared, has_bound_workspace, turn,
+                    &grounding_ledger, config.strict_grounding, &mut strict_grounding_retried,
+                    is_claude, &mut openai_messages, &mut claude_messages, &mut total_content,
+                    &total_reasoning, &partial_buf, &trace, sink.as_ref(),
                 ) else { continue; };
                 if prepared.is_root_run() {
                     finish_conversation_browser_spaces_on_normal_end(
@@ -928,6 +930,8 @@ impl HarnessRunner {
                         &mut prepared,
                         &mut reasoning_timer,
                         &partial_buf,
+                        has_bound_workspace,
+                        &grounding_ledger,
                         &trace,
                         sink.as_ref(),
                     )
@@ -947,13 +951,17 @@ impl HarnessRunner {
                     self.memory_store.is_some(),
                 )
                 .await;
-                let specs = active_tool_specs_for_run(refreshed, allow_delegate, None);
-                openai_tools = to_openai_tools(&specs);
-                claude_tools = to_claude_tools(&specs);
-                if self.plugin_host.is_some() && !plugin_snapshot.is_empty() {
-                    openai_tools.extend(plugin_snapshot.to_openai_tools());
-                    claude_tools.extend(plugin_snapshot.to_claude_tools());
-                }
+                let fresh_conv = self
+                    .store
+                    .get_conversation(&prepared.conversation_id)
+                    .unwrap_or_else(|_| conversation.clone());
+                (openai_tools, claude_tools) = build_provider_tool_lists(
+                    refreshed,
+                    allow_delegate,
+                    &fresh_conv,
+                    self.plugin_host.is_some(),
+                    plugin_snapshot.as_ref(),
+                );
             }
 
             if is_claude {

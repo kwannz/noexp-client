@@ -287,8 +287,7 @@ fn find_unnegated_claim(
         if in_code_fence || line.is_empty() {
             continue;
         }
-        for clause in line.split(['.', ';', '。', '；', '\n']) {
-            let clean = clause.trim();
+        for clean in split_sentence_clauses(line) {
             if clean.is_empty() {
                 continue;
             }
@@ -311,7 +310,7 @@ fn find_unnegated_claim(
 
 fn split_sentence_clauses(line: &str) -> Vec<&str> {
     let mut clauses = Vec::new();
-    for part in line.split([';', '。', '；']) {
+    for part in line.split([';', '。', '；', '！', '？']) {
         let mut rest = part.trim();
         while !rest.is_empty() {
             let next_sep = [". ", "! ", "? "]

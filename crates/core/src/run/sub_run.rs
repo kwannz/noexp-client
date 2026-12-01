@@ -27,19 +27,19 @@ use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
-use crate::run::events::{log_app_error, ReasoningTimer, RunTraceRecorder};
+use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
     build_initial_claude_messages, build_initial_openai_messages,
 };
-use crate::run::runner::{HarnessRunner, PreparedRun};
+use crate::run::runner::{ActiveRunGuard, HarnessRunner, PreparedRun};
 use crate::run::stage5_hooks::{
     compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
 };
 use crate::run::workspace_hooks::{
-    execute_workspace_agent_tool, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
-    workspace_specs_for_conversation,
+    attach_project_context, execute_workspace_agent_tool, is_workspace_tool_allowed_for_role,
+    is_workspace_tool_name, lookup_or_create_run_ledger, workspace_specs_for_conversation,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
@@ -77,29 +77,134 @@ pub struct SubRunOutcome {
     pub duration_ms: u64,
 }
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn emit_sub_phase(
+    sink: &dyn EventSink,
+    run_id: &str,
+    conversation_id: &str,
+    phase: HarnessPhase,
+    detail: Option<String>,
+) {
+    sink.emit(kernel::HarnessEvent::Phase(kernel::HarnessPhasePayload {
+        run_id: run_id.to_string(),
+        conversation_id: conversation_id.to_string(),
+        message_id: format!("sub-msg-{run_id}"),
+        phase,
+        detail,
+    }));
+}
+
 impl HarnessRunner {
     /// Executes an isolated sub-run without parent conversation history and without touching
     /// parent browser lifecycle (`finish_space`) or parent assistant messages.
     pub async fn execute_sub_run(
         &self,
-        spec: SubRunSpec,
+        mut spec: SubRunSpec,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<SubRunOutcome> {
         let started = Instant::now();
-        let span = run_span(
-            &spec.run_id,
-            Some(&spec.parent_run_id),
-            &spec.conversation_id,
+        let role_display: String = spec
+            .custom_role
+            .as_ref()
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| spec.role.display_name().to_string());
+        let run_id = spec.run_id.clone();
+        let conversation_id = spec.conversation_id.clone();
+
+        // Register sub-run in `active_runs` so `runner.cancel_run(&sub_run_id)` cancels it in <1s.
+        let own_cancel_rx = self.register_run(&run_id)?;
+        let _active_guard = ActiveRunGuard {
+            active_runs: Arc::clone(&self.active_runs),
+            run_id: run_id.clone(),
+        };
+        let parent_cancel_rx = spec.cancel_rx.clone();
+        let initially_cancelled = *parent_cancel_rx.borrow() || *own_cancel_rx.borrow();
+        let (merged_tx, merged_rx) = watch::channel(initially_cancelled);
+        let _cancel_bridge = AbortOnDrop(tokio::spawn(async move {
+            let mut p_rx = parent_cancel_rx;
+            let mut o_rx = own_cancel_rx;
+            loop {
+                if *p_rx.borrow() || *o_rx.borrow() {
+                    let _sent = merged_tx.send(true);
+                    break;
+                }
+                tokio::select! {
+                    res = p_rx.changed() => {
+                        if res.is_err() || *p_rx.borrow() {
+                            let _sent = merged_tx.send(true);
+                            break;
+                        }
+                    }
+                    res = o_rx.changed() => {
+                        if res.is_err() || *o_rx.borrow() {
+                            let _sent = merged_tx.send(true);
+                            break;
+                        }
+                    }
+                }
+            }
+        }));
+        spec.cancel_rx = merged_rx;
+
+        // Sub-runs use a forwarding sink that suppresses streaming deltas while forwarding
+        // approvals, phase lifecycle (for BackgroundTaskKind::SubAgent), and space updates.
+        let sub_sink: Arc<dyn EventSink> = Arc::new(SubRunForwardingSink {
+            inner: Arc::clone(&sink),
+        });
+        emit_sub_phase(
+            sub_sink.as_ref(),
+            &run_id,
+            &conversation_id,
+            HarnessPhase::CompilingPrompt,
+            Some(format!("Sub-agent ({role_display}) started")),
         );
-        self.execute_sub_run_inner(spec, sink, started)
+
+        let span = run_span(&run_id, Some(&spec.parent_run_id), &conversation_id);
+        let res = self
+            .execute_sub_run_inner(spec, Arc::clone(&sub_sink), started)
             .instrument(span)
-            .await
+            .await;
+
+        match &res {
+            Ok(out) if out.cancelled => emit_sub_phase(
+                sub_sink.as_ref(),
+                &run_id,
+                &conversation_id,
+                HarnessPhase::Cancelled,
+                Some(format!("Sub-agent ({role_display}) cancelled")),
+            ),
+            Ok(out) => emit_sub_phase(
+                sub_sink.as_ref(),
+                &run_id,
+                &conversation_id,
+                HarnessPhase::Completed,
+                Some(format!(
+                    "Sub-agent ({role_display}) completed ({} tool calls)",
+                    out.tool_calls_executed
+                )),
+            ),
+            Err(err) => emit_sub_phase(
+                sub_sink.as_ref(),
+                &run_id,
+                &conversation_id,
+                HarnessPhase::Failed,
+                Some(format!("Sub-agent ({role_display}) failed: {err}")),
+            ),
+        }
+        res
     }
 
     async fn execute_sub_run_inner(
         &self,
         spec: SubRunSpec,
-        sink: Arc<dyn EventSink>,
+        sub_sink: Arc<dyn EventSink>,
         started: Instant,
     ) -> AppResult<SubRunOutcome> {
         let role_name: String = spec
@@ -247,7 +352,7 @@ impl HarnessRunner {
             created_at: Utc::now().to_rfc3339(),
         };
 
-        let compiled = compile_prompt_with_segments(
+        let mut compiled = compile_prompt_with_segments(
             &config,
             Some(&role_preset),
             None,
@@ -261,6 +366,15 @@ impl HarnessRunner {
             spec.enable_thinking,
             spec.enable_browser && allows_tool_name("ego_browser_run"),
         );
+        let bound_conv = self.store.get_conversation(&spec.conversation_id).ok();
+        if let Some(ref conv) = bound_conv {
+            let _has_ws = attach_project_context(
+                conv,
+                self.workspace_host.as_deref(),
+                &mut compiled.system_prompt,
+            )
+            .await;
+        }
 
         let base_flags = compute_active_tool_flags(
             self.store.as_ref(),
@@ -282,14 +396,14 @@ impl HarnessRunner {
         } else {
             active_tool_specs_for_run(base_flags, false, Some(spec.role))
         };
-        if let Ok(conv) = self.store.get_conversation(&spec.conversation_id) {
+        if let Some(ref conv) = bound_conv {
             let ws_specs = if custom_allowlist.is_some() {
-                workspace_specs_for_conversation(&conv, None)
+                workspace_specs_for_conversation(conv, None)
                     .into_iter()
                     .filter(|s| allows_tool_name(s.name))
                     .collect::<Vec<_>>()
             } else {
-                workspace_specs_for_conversation(&conv, Some(spec.role))
+                workspace_specs_for_conversation(conv, Some(spec.role))
             };
             filtered_specs.extend(ws_specs);
         }
@@ -338,11 +452,7 @@ impl HarnessRunner {
         let mut tool_calls_executed: u32 = 0;
         let mut tainted_by_untrusted = false;
         let mut turn: u32 = 0;
-        // Sub-runs use a silent sink for streaming deltas so sub-agent chatter never
-        // corrupts the parent's streaming message bubble; approvals & space updates still forward.
-        let sub_sink = Arc::new(SubRunForwardingSink {
-            inner: Arc::clone(&sink),
-        });
+        let grounding_ledger = lookup_or_create_run_ledger(&self.run_ledgers, &spec.parent_run_id);
 
         loop {
             if *spec.cancel_rx.borrow() {
@@ -538,10 +648,21 @@ impl HarnessRunner {
                 tainted_by_untrusted = true;
             }
 
+            emit_phase(
+                sub_sink.as_ref(),
+                &prepared,
+                HarnessPhase::ExecutingTool,
+                Some(format!(
+                    "Sub-agent ({role_display}) executing {} tool(s)",
+                    scheduled.len()
+                )),
+            );
+
             let runner_c = self.clone();
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
             let kw_arc = Arc::new(keyword_only_palaces.clone());
             let plugin_snap_arc = Arc::clone(&plugin_snapshot);
+            let ledger_arc = Arc::clone(&grounding_ledger);
             let role = spec.role;
             let custom_allow_arc = Arc::new(custom_allowlist.clone());
             let role_name_arc = Arc::new(role_name.clone());
@@ -560,6 +681,7 @@ impl HarnessRunner {
                     let mounted = Arc::clone(&mounted_arc);
                     let kw = Arc::clone(&kw_arc);
                     let plugin_snap = Arc::clone(&plugin_snap_arc);
+                    let ledger_ref = Arc::clone(&ledger_arc);
                     let custom_allow = Arc::clone(&custom_allow_arc);
                     let role_label = Arc::clone(&role_name_arc);
                     let run_id = Arc::clone(&sub_run_id_arc);
@@ -597,10 +719,10 @@ impl HarnessRunner {
                                 runner.store.as_ref(),
                                 runner.approvals.as_ref(),
                                 runner.workspace_host.as_deref(),
-                                None,
+                                Some(&ledger_ref),
                                 &conv_id,
                                 &run_id,
-                                Arc::clone(&sink_ref) as Arc<dyn EventSink>,
+                                Arc::clone(&sink_ref),
                                 cancel_rx.clone(),
                             )
                             .instrument(tl_span)
@@ -815,9 +937,10 @@ fn append_assistant_tool_calls(
     }
 }
 
-/// Forwards user-actionable events (approvals, browser space updates, remembered memories)
-/// from sub-runs to the parent sink while suppressing sub-run streaming deltas/done/phase
-/// so the parent conversation bubble remains clean.
+/// Forwards user-actionable events (approvals, sub-run phase lifecycle for
+/// `BackgroundTaskKind::SubAgent`, background task updates, browser/SSH updates,
+/// remembered memories) from sub-runs to the parent sink while suppressing sub-run
+/// streaming deltas/done/error so the parent conversation bubble remains clean.
 struct SubRunForwardingSink {
     inner: Arc<dyn EventSink>,
 }
@@ -825,7 +948,9 @@ struct SubRunForwardingSink {
 impl EventSink for SubRunForwardingSink {
     fn emit(&self, event: kernel::HarnessEvent) {
         match event {
-            kernel::HarnessEvent::ApprovalRequired(_)
+            kernel::HarnessEvent::Phase(_)
+            | kernel::HarnessEvent::BackgroundTaskUpdated(_)
+            | kernel::HarnessEvent::ApprovalRequired(_)
             | kernel::HarnessEvent::ApprovalResolved(_)
             | kernel::HarnessEvent::BrowserSpaceUpdated(_)
             | kernel::HarnessEvent::SshStatusUpdated(_)

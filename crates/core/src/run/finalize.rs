@@ -15,6 +15,7 @@ use kernel::{
 };
 
 use crate::context::compact_conversation_with_model as run_model_compaction;
+use crate::guard::grounding::RunGroundingLedger;
 
 use crate::prompt::CompiledPrompt;
 use crate::run::events::{
@@ -22,6 +23,7 @@ use crate::run::events::{
 };
 use crate::run::protocol_helpers::compute_token_usage;
 use crate::run::runner::{HarnessRunner, PreparedRun, RunOutcome};
+use crate::run::workspace_hooks::{evaluate_run_grounding, sync_ledger_to_workflow_state};
 
 /// Shared partial output buffer allowing the outer panic recovery handler (H1/H2)
 /// to persist any already-generated text/reasoning even if an unexpected panic unwinds.
@@ -383,6 +385,8 @@ impl HarnessRunner {
         prepared: &mut PreparedRun,
         reasoning_timer: &mut ReasoningTimer,
         partial_buf: &PartialOutputBuffer,
+        has_bound_workspace: bool,
+        grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
         trace: &RunTraceRecorder<'_>,
         sink: &dyn EventSink,
     ) -> AppResult<RunOutcome> {
@@ -490,7 +494,16 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                 }
 
                 let dur = reasoning_timer.finish();
-                self.finalize_completed(
+                let (grounding_warnings, _) =
+                    evaluate_run_grounding(&total_content, grounding_ledger, false, true);
+                sync_ledger_to_workflow_state(
+                    self.store.as_ref(),
+                    &prepared.conversation_id,
+                    has_bound_workspace,
+                    grounding_ledger,
+                    &grounding_warnings,
+                );
+                self.finalize_completed_with_grounding(
                     prepared,
                     compiled,
                     Some(model_spec),
@@ -498,6 +511,7 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                     total_reasoning,
                     dur,
                     total_reported_usage,
+                    grounding_warnings,
                     trace,
                     sink,
                 )

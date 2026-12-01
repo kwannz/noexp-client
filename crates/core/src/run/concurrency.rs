@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use serde_json::Value;
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
+use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
 
 use kernel::ToolCallRequest;
 
@@ -121,7 +121,7 @@ pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) ->
             Some(format!("ssh:host:{profile_id}"))
         }
         "remember" => Some(format!("memory:write:{conversation_id}")),
-        "workspace_write_file" | "workspace_terminal_exec" => {
+        "workspace_read_file" | "workspace_write_file" | "workspace_terminal_exec" => {
             Some(format!("workspace:conv:{conversation_id}"))
         }
         _ => None,
@@ -163,12 +163,26 @@ where
     let sem = Arc::new(Semaphore::new(effective_cap));
     let worker = Arc::new(worker);
     let mut handles = Vec::with_capacity(total);
+    let mut key_tails: HashMap<String, oneshot::Receiver<()>> = HashMap::new();
 
     for (idx, (key, item)) in items.into_iter().enumerate() {
         let sem_c = Arc::clone(&sem);
         let locks_c = Arc::clone(&locks);
         let worker_c = Arc::clone(&worker);
+        let prev_rx = key.as_ref().and_then(|k| key_tails.remove(k));
+        let next_tx = if let Some(ref k) = key {
+            let (tx, rx) = oneshot::channel();
+            key_tails.insert(k.clone(), rx);
+            Some(tx)
+        } else {
+            None
+        };
         handles.push(tokio::spawn(async move {
+            // Preserve strict FIFO ordering among same-key items in the same batch (e.g.
+            // `[workspace_read_file, workspace_write_file]`) even on multi-threaded runtimes.
+            if let Some(rx) = prev_rx {
+                let _prev_done = rx.await;
+            }
             // Acquire keyed resource lock BEFORE semaphore slot so blocked same-resource
             // items never starve unrelated concurrent items of semaphore permits.
             let _resource_guard = match key {
@@ -179,7 +193,11 @@ where
                 .acquire_owned()
                 .await
                 .expect("batch semaphore never closed");
-            (idx, worker_c(idx, item).await)
+            let out = worker_c(idx, item).await;
+            if let Some(tx) = next_tx {
+                let _notified = tx.send(());
+            }
+            (idx, out)
         }));
     }
 

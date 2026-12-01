@@ -10,15 +10,29 @@
 //! - Upload uses plain `reqwest` HTTP POST (no external telemetry SDK); upload failures are
 //!   logged and NEVER block or fail main application flows.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use kernel::{AppResult, RunTraceEvent, TelemetryConfig, TelemetryMode, TelemetryPreview};
 
 pub const TELEMETRY_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Per-process authentication header for local telemetry/feedback ingest endpoints.
+pub const REPORTER_TOKEN_HEADER: &str = "x-noexp-reporter-token";
 const TELEMETRY_UPLOAD_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PREVIEW_LOG_LINES: usize = 100;
+
+static PROCESS_REPORTER_TOKEN: OnceLock<String> = OnceLock::new();
+
+/// Returns the per-process random 64-hex-char token attached to telemetry and feedback
+/// ingest requests (`X-Noexp-Reporter-Token`), replacing static header exemptions.
+pub fn process_reporter_token() -> &'static str {
+    PROCESS_REPORTER_TOKEN
+        .get_or_init(|| format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
+        .as_str()
+}
 
 pub const FULL_LOGS_WARNING: &str =
     "Full logs mode includes sanitized diagnostic logs that may contain URLs, hostnames, and tool parameters. Chat message bodies and API keys are never included.";
@@ -282,14 +296,13 @@ fn extract_source_location(summary: &str) -> (Option<String>, Option<u32>, Optio
     (source_file, source_line, module_path)
 }
 
+type HotspotKey = (String, Option<String>, Option<u32>, Option<String>);
+
 /// Aggregates error code + source location hotspots from Tier 1 `StatsTelemetryRecord`s.
 pub fn aggregate_stats_error_hotspots(
     records: &[StatsTelemetryRecord],
 ) -> Vec<StatsErrorHotspotSummary> {
-    let mut counts: std::collections::HashMap<
-        (String, Option<String>, Option<u32>, Option<String>),
-        u32,
-    > = std::collections::HashMap::new();
+    let mut counts: std::collections::HashMap<HotspotKey, u32> = std::collections::HashMap::new();
     for rec in records {
         let Some(code) = rec.error_code.as_ref() else {
             continue;
@@ -558,7 +571,7 @@ pub async fn flush_telemetry(
     let mut req = client
         .post(post_url)
         .header("Content-Type", "application/json")
-        .header("X-Noexp-Reporter", "rust-v1");
+        .header(REPORTER_TOKEN_HEADER, process_reporter_token());
     if let Some(token) = bearer_token {
         req = req.header("Authorization", format!("Bearer {token}"));
     }
@@ -645,7 +658,7 @@ pub async fn forward_feedback_report(
     let mut req = client
         .post(&post_url)
         .header("Content-Type", "application/json")
-        .header("X-Noexp-Reporter", "rust-v1");
+        .header(REPORTER_TOKEN_HEADER, process_reporter_token());
     if let Some(token) = bearer_token {
         req = req.header("Authorization", format!("Bearer {token}"));
     }
@@ -766,6 +779,18 @@ mod tests {
         server.await.expect("server join");
 
         let body = received.lock().expect("lock").clone();
+        let lower_req = body.to_ascii_lowercase();
+        let expected_tok = process_reporter_token();
+        assert_eq!(expected_tok.len(), 64);
+        assert!(expected_tok.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(
+            lower_req.contains(&format!("{REPORTER_TOKEN_HEADER}: {expected_tok}")),
+            "telemetry upload must attach per-process random {REPORTER_TOKEN_HEADER}"
+        );
+        assert!(
+            !lower_req.contains("x-noexp-reporter: rust-v1"),
+            "static x-noexp-reporter header must be removed"
+        );
         assert!(body.contains("\"schema\":\"noexp.telemetry.stats.v1\"") || body.contains("noexp.telemetry.stats.v1"));
         assert!(body.contains("tool_done"));
         assert!(body.contains("run_failed"));
