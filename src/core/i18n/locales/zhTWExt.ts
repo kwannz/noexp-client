@@ -435,6 +435,10 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "wf.cardTitle": "結構化執行計畫待確認",
   "wf.cardStageBadge": "階段：{stage}",
   "wf.verifyCmdBadge": "驗證命令：{cmd}",
+  "wf.verificationTitle": "驗收檢查清單",
+  "wf.openQuestionsTitle": "待確認事項",
+  "wf.stepEvidenceBadge": "核驗證據：{evidence}",
+  "wf.stepRiskBadge": "風險：{risk}",
 
   "grounding.evidenceTitle": "本輪真實證據台帳",
   "grounding.readFilesLabel": "已讀檔案（{count}）",

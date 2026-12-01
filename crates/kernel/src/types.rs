@@ -494,15 +494,19 @@ pub struct TerminalExecResult {
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum WorkflowStage { #[default] Plan, AwaitingApproval, Execute, Verify, Completed, Cancelled }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct WorkflowPlanStep {
     pub id: String, pub title: String, #[serde(default)] pub done: bool,
     #[serde(default)] #[ts(optional = nullable)] pub verify_cmd: Option<String>,
+    #[serde(default)] pub detail: String, #[serde(default)] pub files: Vec<String>,
+    #[serde(default)] pub commands: Vec<String>, #[serde(default)] pub risk: String,
+    #[serde(default)] #[ts(optional = nullable)] pub evidence: Option<String>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct WorkflowState {
     pub conversation_id: String, #[serde(default)] pub stage: WorkflowStage,
     #[serde(default)] pub summary: String, #[serde(default)] pub steps: Vec<WorkflowPlanStep>,
+    #[serde(default)] pub verification: Vec<String>, #[serde(default)] pub open_questions: Vec<String>,
     #[serde(default)] pub grounding_warnings: Vec<String>, #[serde(default)] pub read_files: Vec<String>,
     #[serde(default)] pub verified_commands: Vec<String>, #[serde(default)] pub updated_at: String,
 }

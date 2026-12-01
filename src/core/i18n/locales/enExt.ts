@@ -463,6 +463,10 @@ export const enExt = {
   "wf.cardTitle": "Structured Plan Awaiting Approval",
   "wf.cardStageBadge": "Stage: {stage}",
   "wf.verifyCmdBadge": "Verify: {cmd}",
+  "wf.verificationTitle": "Verification Checks",
+  "wf.openQuestionsTitle": "Open Questions",
+  "wf.stepEvidenceBadge": "Evidence: {evidence}",
+  "wf.stepRiskBadge": "Risk: {risk}",
 
   // Grounding Evidence & Warnings (grounding.*)
   "grounding.evidenceTitle": "Turn Evidence Ledger",

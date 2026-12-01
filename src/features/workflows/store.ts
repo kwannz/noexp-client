@@ -105,6 +105,11 @@ export function createWorkflowStep(
     title: trimmed,
     done: false,
     verifyCmd: cmd,
+    detail: "",
+    files: [],
+    commands: cmd ? [cmd] : [],
+    risk: "low",
+    evidence: null,
   };
 }
 
@@ -114,6 +119,8 @@ export function createEmptyWorkflowState(conversationId: string): WorkflowState 
     stage: "plan",
     summary: "",
     steps: [],
+    verification: [],
+    openQuestions: [],
     groundingWarnings: [],
     readFiles: [],
     verifiedCommands: [],

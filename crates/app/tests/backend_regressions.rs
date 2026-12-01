@@ -161,11 +161,9 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
                     title: "Run check".to_string(),
                     done: false,
                     verify_cmd: Some("echo ask-gate-verified".to_string()),
+                    ..Default::default()
                 }],
-                grounding_warnings: Vec::new(),
-                read_files: Vec::new(),
-                verified_commands: Vec::new(),
-                updated_at: String::new(),
+                ..Default::default()
             })
             .expect("save plan");
         assert_eq!(saved.stage, WorkflowStage::AwaitingApproval);

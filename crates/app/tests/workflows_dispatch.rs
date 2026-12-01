@@ -353,11 +353,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                         conversation_id: conv.id.clone(),
                         stage: WorkflowStage::Plan,
                         summary: "Drafting plan".to_string(),
-                        steps: Vec::new(),
-                        grounding_warnings: Vec::new(),
-                        read_files: Vec::new(),
-                        verified_commands: Vec::new(),
-                        updated_at: String::new(),
+                        ..Default::default()
                     },
                 },
                 Arc::clone(&sink),
@@ -389,18 +385,18 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                                 title: "Verify allowlisted command".to_string(),
                                 done: false,
                                 verify_cmd: Some("echo verified-ok".to_string()),
+                                ..Default::default()
                             },
                             WorkflowPlanStep {
                                 id: "s2".to_string(),
                                 title: "Blocked destructive verify cmd".to_string(),
                                 done: false,
                                 verify_cmd: Some("rm -rf /tmp/forbidden".to_string()),
+                                ..Default::default()
                             },
                         ],
-                        grounding_warnings: Vec::new(),
                         read_files: vec!["README.md".to_string()],
-                        verified_commands: Vec::new(),
-                        updated_at: String::new(),
+                        ..Default::default()
                     },
                 },
                 Arc::clone(&sink),
@@ -533,13 +529,9 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                     steps: vec![WorkflowPlanStep {
                         id: "c1".to_string(),
                         title: "Step 1".to_string(),
-                        done: false,
-                        verify_cmd: None,
+                        ..Default::default()
                     }],
-                    grounding_warnings: Vec::new(),
-                    read_files: Vec::new(),
-                    verified_commands: Vec::new(),
-                    updated_at: String::new(),
+                    ..Default::default()
                 },
             },
             Arc::clone(&sink),
@@ -620,13 +612,9 @@ fn workflow_cancel_marks_non_cancellable_ssh_and_plugin_steps_may_still_be_runni
                     steps: vec![WorkflowPlanStep {
                         id: "s1".to_string(),
                         title: "Remote deploy + plugin check".to_string(),
-                        done: false,
-                        verify_cmd: None,
+                        ..Default::default()
                     }],
-                    grounding_warnings: Vec::new(),
-                    read_files: Vec::new(),
-                    verified_commands: Vec::new(),
-                    updated_at: String::new(),
+                    ..Default::default()
                 },
             },
             Arc::clone(&sink),

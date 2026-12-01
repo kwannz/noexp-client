@@ -21,7 +21,10 @@ use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{RunEngine, PreparedRun};
 use crate::run::memory_recall::is_untrusted_tool;
-use crate::run::workspace_hooks::{execute_workspace_agent_tool, is_workspace_tool_name};
+use crate::run::workspace_hooks::{
+    execute_plan_agent_tool, execute_workspace_agent_tool, is_plan_agent_tool_name,
+    is_workspace_tool_name,
+};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
@@ -59,6 +62,7 @@ impl RunEngine {
         plugin_snapshot: Arc<PluginToolSnapshot>,
         grounding_ledger: Arc<Mutex<RunGroundingLedger>>,
         tainted_by_untrusted: bool,
+        untrusted_sources: Arc<Vec<String>>,
         trace: &RunTraceRecorder<'_>,
         sink: Arc<dyn EventSink>,
     ) -> TurnBatchSchedule {
@@ -163,6 +167,7 @@ impl RunEngine {
                 let kw = Arc::clone(&kw_arc);
                 let plugin_snap = Arc::clone(&plugin_snapshot);
                 let ledger_ref = Arc::clone(&grounding_ledger);
+                let untrusted_ref = Arc::clone(&untrusted_sources);
                 let run_id = Arc::clone(&run_id_arc);
                 let conv_id = Arc::clone(&conv_id_arc);
                 let msg_id = Arc::clone(&msg_id_arc);
@@ -200,6 +205,17 @@ impl RunEngine {
                                 "delegate executor is not configured for this runner".to_string(),
                             ))
                         }
+                    } else if is_plan_agent_tool_name(&tc.name) {
+                        if *cancel_rx.borrow() {
+                            Ok(ToolExecOutcome::Cancelled(None))
+                        } else {
+                            execute_plan_agent_tool(
+                                &tc,
+                                runner.store.as_ref(),
+                                &conv_id,
+                                sink_ref.as_ref(),
+                            )
+                        }
                     } else if is_workspace_tool_name(&tc.name) {
                         execute_workspace_agent_tool(
                             &tc,
@@ -227,6 +243,7 @@ impl RunEngine {
                             mounted_palace_ids: mounted.as_slice(),
                             keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,
+                            untrusted_sources: untrusted_ref.as_slice(),
                             run_id: &run_id,
                             conversation_id: &conv_id,
                             message_id: &msg_id,

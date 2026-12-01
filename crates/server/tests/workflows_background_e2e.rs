@@ -448,15 +448,39 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         "edit after workspace_read_file must succeed"
     );
 
-    // Verify gateway request #0 contained `<untrusted_project_context>` + CLAUDE.md content
+    // Verify gateway request #0 isolated `<untrusted_project_context>` + CLAUDE.md in `role: user` (NEVER `system`, S-08)
     {
         let reqs = captured_requests
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let raw_body = reqs[0]
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .unwrap_or(reqs[0].as_str());
+        let parsed: serde_json::Value = serde_json::from_str(raw_body).expect("valid request JSON");
+        let messages = parsed["messages"].as_array().expect("messages array");
         assert!(
-            reqs[0].contains("untrusted_project_context")
-                && reqs[0].contains("ALWAYS verify via node --test smoke.test.mjs"),
-            "system prompt must anchor CLAUDE.md inside <untrusted_project_context>"
+            !messages.iter().any(|m| {
+                let text = m["content"].as_str().unwrap_or("");
+                m["role"] == "system"
+                    && (text.contains(r#"<untrusted_project_context layer="L4">"#)
+                        || text.contains("ALWAYS verify via node --test smoke.test.mjs"))
+            }),
+            "S-08: project context / CLAUDE.md MUST NOT appear in system role"
+        );
+        assert!(
+            messages.iter().any(|m| {
+                m["role"] == "user"
+                    && m["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("untrusted_project_context")
+                    && m["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("ALWAYS verify via node --test smoke.test.mjs")
+            }),
+            "user role message must anchor CLAUDE.md inside <untrusted_project_context>"
         );
     }
 
@@ -575,11 +599,10 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                         title: "Run smoke test".to_string(),
                         done: false,
                         verify_cmd: Some("node --test smoke.test.mjs".to_string()),
+                        ..Default::default()
                     }],
-                    grounding_warnings: Vec::new(),
                     read_files: vec!["src/app.txt".to_string()],
-                    verified_commands: Vec::new(),
-                    updated_at: String::new(),
+                    ..Default::default()
                 },
             },
         )

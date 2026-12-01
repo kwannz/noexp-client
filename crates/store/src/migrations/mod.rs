@@ -16,6 +16,8 @@ mod v009_workspace_permissions_workflows;
 mod v010_run_lifecycle;
 mod v011_drop_legacy_ssh_profiles;
 mod v012_schedule_timeout;
+// NOTE: v013 is reserved by the parallel `r13-r16` branch for `hook_approvals` to avoid merge collision.
+mod v014_model_routing_plan;
 
 pub struct Migration {
     pub version: u32,
@@ -84,9 +86,15 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "schedule_timeout",
         apply: v012_schedule_timeout::apply,
     },
+    // Version 13 reserved for `hook_approvals` on `r13-r16`.
+    Migration {
+        version: 14,
+        name: "model_routing_plan",
+        apply: v014_model_routing_plan::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 12;
+pub const LATEST_SCHEMA_VERSION: u32 = 14;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -562,11 +570,10 @@ mod tests {
                     title: "Update lexer".to_string(),
                     done: false,
                     verify_cmd: Some("cargo test".to_string()),
+                    ..Default::default()
                 }],
-                grounding_warnings: vec![],
                 read_files: vec!["src/lib.rs".to_string()],
-                verified_commands: vec![],
-                updated_at: String::new(),
+                ..Default::default()
             })
             .expect("save workflow");
         assert_eq!(wf.stage, kernel::WorkflowStage::AwaitingApproval);

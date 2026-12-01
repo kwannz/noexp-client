@@ -23,7 +23,9 @@ use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::plugin_tool::{
     execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
 };
-use crate::tools::remember::{execute_remember_tool, RememberToolContext, RememberToolInput};
+use crate::tools::remember::{
+    execute_remember_tool, overlaps_untrusted_source, RememberToolContext, RememberToolInput,
+};
 use crate::tools::request_capability::{
     execute_request_capability_json, REQUEST_CAPABILITY_TOOL_NAME,
 };
@@ -42,6 +44,7 @@ pub(crate) struct ToolExecContext<'a> {
     pub mounted_palace_ids: &'a [String],
     pub keyword_only_palaces: &'a HashSet<String>,
     pub tainted_by_untrusted: bool,
+    pub untrusted_sources: &'a [String],
     pub run_id: &'a str,
     pub conversation_id: &'a str,
     pub message_id: &'a str,
@@ -462,11 +465,11 @@ impl<'a> ToolExecContext<'a> {
             .mounted_palace_ids
             .first()
             .is_some_and(|pid| self.keyword_only_palaces.contains(pid));
-        if self.tainted_by_untrusted {
+        if self.tainted_by_untrusted || overlaps_untrusted_source(&input.content, self.untrusted_sources) {
             self.emit_phase(
                 sink,
                 RunPhase::AwaitingApproval,
-                Some("Confirm saving memory from a turn with external tool output".to_string()),
+                Some("Confirm saving memory from a turn with untrusted context or tool output".to_string()),
             );
         }
         let ctx = RememberToolContext {
@@ -475,6 +478,7 @@ impl<'a> ToolExecContext<'a> {
             run_id: Some(self.run_id),
             mounted_palace_ids: self.mounted_palace_ids,
             tainted_by_untrusted: self.tainted_by_untrusted,
+            untrusted_sources: self.untrusted_sources,
             keyword_only: writable_keyword_only,
             store: mem_store,
             embedder: self.embedder,
@@ -529,6 +533,7 @@ pub(crate) enum ToolExecOutcome {
     Output(String),
     Cancelled(Option<String>),
     HandedOff(BrowserHandOffInfo),
+    PlanSubmitted(String),
     CapabilityGranted {
         capability: CapabilityKind,
         reason: String,
@@ -661,6 +666,7 @@ mod tests {
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
+            untrusted_sources: &[],
             run_id: "run-cancel-tool",
             conversation_id: &conv.id,
             message_id: "msg-1",
@@ -709,6 +715,7 @@ mod tests {
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
+            untrusted_sources: &[],
             run_id: "run-ssh-guard",
             conversation_id: "conv-1",
             message_id: "msg-1",

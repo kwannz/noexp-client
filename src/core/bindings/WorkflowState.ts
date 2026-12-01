@@ -2,4 +2,4 @@
 import type { WorkflowPlanStep } from "./WorkflowPlanStep";
 import type { WorkflowStage } from "./WorkflowStage";
 
-export type WorkflowState = { conversationId: string, stage: WorkflowStage, summary: string, steps: Array<WorkflowPlanStep>, groundingWarnings: Array<string>, readFiles: Array<string>, verifiedCommands: Array<string>, updatedAt: string, };
+export type WorkflowState = { conversationId: string, stage: WorkflowStage, summary: string, steps: Array<WorkflowPlanStep>, verification: Array<string>, openQuestions: Array<string>, groundingWarnings: Array<string>, readFiles: Array<string>, verifiedCommands: Array<string>, updatedAt: string, };

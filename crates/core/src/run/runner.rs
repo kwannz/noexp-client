@@ -45,12 +45,13 @@ use crate::run::browser_lifecycle::{
     finish_conversation_browser_spaces_on_normal_end, resume_handed_off_browser_if_needed,
 };
 use crate::run::memory_recall::{
-    compute_active_tool_flags, load_mounted_palace_context,
+    is_untrusted_tool, load_mounted_palace_context,
     maybe_auto_distill_level4_after_compaction,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
-    build_provider_tool_lists, finish_or_retry_grounding, register_run_ledger, RunLedgerRegistry,
+    append_plan_markdown, build_provider_tool_lists, build_runtime_info_for_run,
+    finish_or_retry_grounding, refresh_provider_tool_lists, register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -446,9 +447,12 @@ impl RunEngine {
         let stored_outputs_count = self.store.count_stored_outputs()?;
         timings.read_history_ms = PreRequestTimings::elapsed_ms(t_hist);
 
+        let active_plan = self.store.get_workflow_state(&prepared.conversation_id)?;
+        let runtime_info = build_runtime_info_for_run(&prepared.model_id, "default", Some(&conversation));
         let t_compile_base = Instant::now();
         let base_system = build_base_system_prompt(
             &config, preset.as_ref(), prepared.enable_thinking, prepared.enable_browser,
+            conversation.permission_mode, &runtime_info, active_plan.as_ref(),
         );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile_base);
 
@@ -517,15 +521,12 @@ impl RunEngine {
         }
 
         let t_compile = Instant::now();
-        let mut compiled = compile_prompt_with_base_system(
+        let project_context_block = gathered.project_context_block;
+        let compiled = compile_prompt_with_base_system(
             &base_system, conversation.rolling_summary.as_deref(), &history_nodes,
-            &gathered.segments, &recalled_memories, stored_outputs_count, context_window,
-            calibration_factor, window_is_estimated,
+            &gathered.segments, &recalled_memories, project_context_block.as_deref(),
+            stored_outputs_count, context_window, calibration_factor, window_is_estimated,
         );
-        if let Some(block) = gathered.project_context_block {
-            compiled.system_prompt.push_str("\n\n");
-            compiled.system_prompt.push_str(&block);
-        }
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile);
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
@@ -536,7 +537,8 @@ impl RunEngine {
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
         let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
         let (mut openai_tools, mut claude_tools) = build_provider_tool_lists(
-            tool_flags, allow_delegate, &conversation, self.plugin_host.is_some(), plugin_snapshot.as_ref(),
+            tool_flags, allow_delegate, &conversation, active_plan.as_ref(),
+            self.plugin_host.is_some(), plugin_snapshot.as_ref(),
         );
 
         let mut openai_messages = build_initial_openai_messages(&compiled);
@@ -555,6 +557,7 @@ impl RunEngine {
         let mut reasoning_timer = ReasoningTimer::default();
         let mut turn: u32 = 0;
         let mut tainted_by_untrusted = false;
+        let mut untrusted_sources: Vec<String> = project_context_block.into_iter().collect();
         let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
         let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
@@ -737,6 +740,7 @@ impl RunEngine {
                     Arc::clone(&plugin_snapshot),
                     Arc::clone(&grounding_ledger),
                     tainted_by_untrusted,
+                    Arc::new(untrusted_sources.clone()),
                     &trace,
                     Arc::clone(&sink),
                 )
@@ -807,6 +811,13 @@ impl RunEngine {
                             sink.as_ref(),
                         );
                     }
+                    Ok(ToolExecOutcome::PlanSubmitted(plan_md)) => {
+                        record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
+                        trace.record(RunPhase::Completed, turn, 0, step, "plan_submitted", None, format!("tool={}", tc.name));
+                        append_plan_markdown(&mut total_content, plan_md);
+                        let dur = reasoning_timer.finish();
+                        return self.finalize_completed(&prepared, &compiled, Some(&model_spec), total_content, total_reasoning, dur, total_reported_usage, &trace, sink.as_ref());
+                    }
                     Ok(ToolExecOutcome::CapabilityGranted {
                         capability,
                         reason,
@@ -825,6 +836,9 @@ impl RunEngine {
                         payload
                     }
                     Ok(ToolExecOutcome::Output(raw)) => {
+                        if tc.name == "workspace_read_file" || is_untrusted_tool(&tc.name) {
+                            untrusted_sources.push(raw.clone());
+                        }
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
                         trace.record(
                             RunPhase::ExecutingTool,
@@ -929,29 +943,13 @@ impl RunEngine {
             }
 
             if need_tool_refresh {
-                let refreshed = compute_active_tool_flags(
-                    self.store.as_ref(),
-                    self.browser.as_ref(),
-                    self.ssh.as_ref(),
-                    &prepared.conversation_id,
-                    preset.as_ref(),
-                    prepared.enable_browser,
-                    has_offloaded_refs,
-                    &mounted_palace_ids,
-                    self.memory_store.is_some(),
+                (openai_tools, claude_tools) = refresh_provider_tool_lists(
+                    self.store.as_ref(), self.browser.as_ref(), self.ssh.as_ref(), &prepared,
+                    &conversation, preset.as_ref(), has_offloaded_refs, &mounted_palace_ids,
+                    self.memory_store.is_some(), allow_delegate, self.plugin_host.is_some(),
+                    plugin_snapshot.as_ref(),
                 )
                 .await;
-                let fresh_conv = self
-                    .store
-                    .get_conversation(&prepared.conversation_id)
-                    .unwrap_or_else(|_| conversation.clone());
-                (openai_tools, claude_tools) = build_provider_tool_lists(
-                    refreshed,
-                    allow_delegate,
-                    &fresh_conv,
-                    self.plugin_host.is_some(),
-                    plugin_snapshot.as_ref(),
-                );
             }
 
             if is_claude {

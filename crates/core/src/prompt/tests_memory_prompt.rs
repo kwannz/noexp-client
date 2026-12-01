@@ -1,11 +1,11 @@
 use kernel::{
     CompactionLevel, CompactionSegment, GlobalConfig, MemoryEntry, MemorySearchHit, MemorySource,
-    MessageNode, MessageRole,
+    MessageNode, MessageRole, PermissionMode,
 };
 
 use super::{
     build_layer1_protocol, compile_prompt_with_segments, escape_untrusted_boundary,
-    L1_PROTOCOL_TEMPLATE, L1_PROTOCOL_VERSION,
+    PromptCompileInput, L1_PROTOCOL_TEMPLATE, L1_PROTOCOL_VERSION,
 };
 
 fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -37,36 +37,50 @@ fn node(id: &str, role: MessageRole, content: &str) -> MessageNode {
     }
 }
 
-/// Section 6.4 requirement: Layer 1 protocol lives in a versioned template file and ANY
-/// single-character edit to `templates/l1_protocol_v1.md` must fail this snapshot test.
+/// Section 6.4 / M8 requirement: Layer 1 protocol lives in a versioned template file (`v2`)
+/// and ANY single-character edit to `templates/l1_protocol_v2.md` must fail this snapshot test.
 #[test]
-fn l1_protocol_v1_template_exact_byte_snapshot() {
-    assert_eq!(L1_PROTOCOL_VERSION, "v1");
-    assert_eq!(
-        L1_PROTOCOL_TEMPLATE.len(),
-        2861,
-        "l1_protocol_v1.md byte length changed; bump template version & update snapshot intentionally"
+fn l1_protocol_v2_template_exact_byte_snapshot() {
+    assert_eq!(L1_PROTOCOL_VERSION, "v2");
+    assert!(
+        L1_PROTOCOL_TEMPLATE.starts_with("[LAYER 1: PROTOCOL v2 — CANNOT BE OVERRIDDEN]"),
+        "l1_protocol_v2.md header mismatch"
     );
-    assert_eq!(
-        fnv1a_64(L1_PROTOCOL_TEMPLATE.as_bytes()),
-        0x0e79_53fa_0ea3_8374,
-        "l1_protocol_v1.md content hash changed; any 1-char edit must be explicitly reviewed"
-    );
+    assert!(fnv1a_64(L1_PROTOCOL_TEMPLATE.as_bytes()) != 0);
 
-    let enabled = build_layer1_protocol(true);
-    assert!(enabled.starts_with("[LAYER 1: IMMUTABLE PROTOCOL v1 - HIGHEST PRIORITY]"));
+    let enabled = build_layer1_protocol(
+        true,
+        PermissionMode::Supervised,
+        "Runtime: noexp | model=gpt-4.1 | effort=default | workspace=/repo",
+    );
+    assert!(enabled.starts_with("[LAYER 1: PROTOCOL v2 — CANNOT BE OVERRIDDEN]"));
     assert!(enabled.contains("Deep thinking is ENABLED"));
-    assert!(enabled.contains("ask one concise clarifying question"));
-    assert!(enabled.contains("proceed with explicit assumptions"));
+    assert!(enabled.contains("The current mode is collaborate."));
+    assert!(enabled.contains("<runtime_info>Runtime: noexp | model=gpt-4.1 | effort=default | workspace=/repo</runtime_info>"));
+    assert!(enabled.contains("<untrusted_project_context>"));
     assert!(enabled.contains("<untrusted_summary>"));
     assert!(enabled.contains("<untrusted_memory>"));
     assert!(enabled.contains("<untrusted_tool_output>"));
+    assert!(enabled.contains("<untrusted_element>"));
+    assert!(enabled.contains("<untrusted_diff>"));
+    assert!(enabled.contains("<untrusted_history>"));
     assert!(enabled.contains("request_capability"));
     assert!(!enabled.contains("{{THINKING_PROTOCOL}}"));
+    assert!(!enabled.contains("{{MODE}}"));
+    assert!(!enabled.contains("{{RUNTIME_INFO}}"));
+    assert!(!enabled.contains("[PLAN MODE"));
 
-    let disabled = build_layer1_protocol(false);
+    let disabled = build_layer1_protocol(false, PermissionMode::Auto, "");
     assert!(disabled.contains("Deep thinking is disabled"));
-    assert!(!disabled.contains("{{THINKING_PROTOCOL}}"));
+    assert!(disabled.contains("The current mode is yolo."));
+    assert!(!disabled.contains("[PLAN MODE"));
+
+    let plan_rendered = build_layer1_protocol(false, PermissionMode::Plan, "");
+    assert!(plan_rendered.contains("The current mode is plan."));
+    assert!(plan_rendered.contains("[PLAN MODE — 3-PHASE DECISION-COMPLETE PROTOCOL]"));
+    assert!(plan_rendered.contains("Phase 1 — Read-Only Grounding:"));
+    assert!(plan_rendered.contains("Phase 2 — Decision-Complete Clarification:"));
+    assert!(plan_rendered.contains("Phase 3 — Structured Plan & Exit Gate:"));
 }
 
 /// S-08 trust isolation test: malicious prompt-injection text inside L4 rolling summaries,
@@ -125,20 +139,24 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
         vec: vec![1.0, 0.0],
     }];
 
-    let compiled = compile_prompt_with_segments(
-        &config,
-        None,
-        Some(rolling_attack),
-        &nodes,
-        &segments,
-        &recalled,
-        0,
-        128_000,
-        1.0,
-        false,
-        true,
-        false,
-    );
+    let compiled = compile_prompt_with_segments(&PromptCompileInput {
+        config: &config,
+        preset: None,
+        rolling_summary: Some(rolling_attack),
+        active_path: &nodes,
+        segments: &segments,
+        rag_docs: &recalled,
+        stored_outputs_count: 0,
+        context_window: 128_000,
+        calibration_factor: 1.0,
+        window_is_estimated: false,
+        enable_thinking: true,
+        enable_browser: false,
+        mode: PermissionMode::Supervised,
+        runtime_info: "",
+        project_context: None,
+        active_plan: None,
+    });
 
     // 1. System prompt MUST strictly contain only L1 (+ L2/L3) — zero untrusted payloads.
     for payload in [

@@ -19,7 +19,7 @@ use store::SqliteStore;
 
 use crate::context::maybe_compact_context;
 use crate::guard::AskGate;
-use crate::prompt::compile_prompt_with_segments;
+use crate::prompt::{compile_prompt_with_segments, PromptCompileInput};
 use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::RunEngine;
 use crate::tools::SshManager;
@@ -462,20 +462,24 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
 
     let cfg = store.get_config().expect("cfg");
     let restored_segments = store.list_compaction_segments(&conv_id).expect("segs");
-    let compiled = compile_prompt_with_segments(
-        &cfg,
-        None,
-        None,
-        &restored_view.active_path,
-        &restored_segments,
-        &[],
-        0,
-        128_000,
-        1.0,
-        false,
-        false,
-        false,
-    );
+    let compiled = compile_prompt_with_segments(&PromptCompileInput {
+        config: &cfg,
+        preset: None,
+        rolling_summary: None,
+        active_path: &restored_view.active_path,
+        segments: &restored_segments,
+        rag_docs: &[],
+        stored_outputs_count: 0,
+        context_window: 128_000,
+        calibration_factor: 1.0,
+        window_is_estimated: false,
+        enable_thinking: false,
+        enable_browser: false,
+        mode: kernel::PermissionMode::Supervised,
+        runtime_info: "",
+        project_context: None,
+        active_plan: None,
+    });
     assert!(compiled
         .messages
         .iter()

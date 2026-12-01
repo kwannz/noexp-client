@@ -9,19 +9,24 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, Conversation, EventSink, RunPhase, PermissionMode, Store,
-    ToolCallRequest, WorkflowStage, WorkflowState, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, Conversation, EventSink, GlobalConfig, MessageNode,
+    ModelSpec, PermissionMode, RunPhase, Skill, Store, ToolCallRequest, WorkflowStage,
+    WorkflowState, WorkspaceHost,
 };
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::AskGate;
 use crate::prompt::project_context::build_project_context_block;
+use crate::prompt::templates::format_runtime_info;
+use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
 use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
+use crate::run::memory_recall::compute_active_tool_flags;
 use crate::run::runner::PreparedRun;
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::delegate::BuiltInRole;
+use crate::tools::plan_tools::{execute_plan_tool, is_plan_tool_name, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{
     active_tool_specs_for_run, to_claude_tools, to_openai_tools, workspace_tool_specs,
@@ -29,7 +34,7 @@ use crate::tools::spec::{
 };
 use crate::tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
-    WorkspaceReadArgs, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
+    SshManager, WorkspaceReadArgs, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
 };
 
 pub(crate) type RunLedgerRegistry = Arc<Mutex<HashMap<String, Arc<Mutex<RunGroundingLedger>>>>>;
@@ -80,17 +85,168 @@ pub(crate) fn lookup_or_create_run_ledger(
         .unwrap_or_else(|| Arc::new(Mutex::new(RunGroundingLedger::new())))
 }
 
+/// Builds single-line sanitized `<runtime_info>` string for L1 v2 protocol (M8).
+pub(crate) fn build_runtime_info_for_run(
+    model_id: &str,
+    effort: &str,
+    conv: Option<&Conversation>,
+) -> String {
+    let ws = conv
+        .and_then(resolve_active_workspace_dir)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "none".to_string());
+    format_runtime_info(model_id, effort, &ws)
+}
+
+/// Appends a formatted plan summary to the assistant's turn content without losing prior prose.
+pub(crate) fn append_plan_markdown(total_content: &mut String, plan_md: String) {
+    if total_content.trim().is_empty() {
+        *total_content = plan_md;
+    } else {
+        total_content.push_str("\n\n");
+        total_content.push_str(&plan_md);
+    }
+}
+
+/// Reloads conversation capabilities, workspace binding, and workflow state to rebuild provider
+/// tool lists after `request_capability` or workflow state transitions without swallowing errors.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn refresh_provider_tool_lists(
+    store: &dyn Store,
+    browser: &dyn BrowserDriver,
+    ssh: &SshManager,
+    prepared: &PreparedRun,
+    fallback_conversation: &Conversation,
+    preset: Option<&Skill>,
+    has_offloaded_refs: bool,
+    mounted_palace_ids: &[String],
+    has_memory_store: bool,
+    allow_delegate: bool,
+    has_plugin_host: bool,
+    plugin_snapshot: &PluginToolSnapshot,
+) -> (Vec<Value>, Vec<Value>) {
+    let refreshed = compute_active_tool_flags(
+        store,
+        browser,
+        ssh,
+        &prepared.conversation_id,
+        preset,
+        prepared.enable_browser,
+        has_offloaded_refs,
+        mounted_palace_ids,
+        has_memory_store,
+    )
+    .await;
+    let fresh_conv = match store.get_conversation(&prepared.conversation_id) {
+        Ok(conv) => conv,
+        Err(err) => {
+            tracing::warn!(
+                code = "RUN-027",
+                conversation_id = %prepared.conversation_id,
+                error = %err,
+                "Failed to reload conversation during tool refresh; retaining prior snapshot"
+            );
+            fallback_conversation.clone()
+        }
+    };
+    let fresh_wf = match store.get_workflow_state(&prepared.conversation_id) {
+        Ok(wf) => wf,
+        Err(err) => {
+            tracing::warn!(
+                code = "WFL-011",
+                conversation_id = %prepared.conversation_id,
+                error = %err,
+                "Failed to reload workflow state during tool refresh"
+            );
+            None
+        }
+    };
+    build_provider_tool_lists(
+        refreshed,
+        allow_delegate,
+        &fresh_conv,
+        fresh_wf.as_ref(),
+        has_plugin_host,
+        plugin_snapshot,
+    )
+}
+
+/// Loads conversation workspace context and compiles an isolated sub-run prompt + untrusted
+/// source list. Fails closed to `PermissionMode::Plan` with an explicit warning if the
+/// conversation row cannot be read (never escalates to `config.default_permission_mode`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn prepare_sub_run_prompt_and_sources(
+    store: &dyn Store,
+    workspace_host: Option<&dyn WorkspaceHost>,
+    config: &GlobalConfig,
+    conversation_id: &str,
+    model_id: &str,
+    model_spec: &ModelSpec,
+    role_preset: &Skill,
+    brief_node: MessageNode,
+    stored_outputs_count: usize,
+    context_window: u32,
+    enable_thinking: bool,
+    enable_browser: bool,
+    effort_label: &str,
+) -> (Option<Conversation>, CompiledPrompt, Arc<Vec<String>>) {
+    let (bound_conv, sub_mode) = match store.get_conversation(conversation_id) {
+        Ok(conv) => {
+            let mode = conv.permission_mode;
+            (Some(conv), mode)
+        }
+        Err(err) => {
+            tracing::warn!(
+                code = "RUN-026",
+                conversation_id,
+                error = %err,
+                "Failed to load conversation for delegated sub-run; failing closed to PermissionMode::Plan"
+            );
+            (None, PermissionMode::Plan)
+        }
+    };
+    let project_context_block = match bound_conv.as_ref() {
+        Some(conv) => load_project_context_for_conversation(conv, workspace_host).await,
+        None => None,
+    };
+    let runtime_info = build_runtime_info_for_run(model_id, effort_label, bound_conv.as_ref());
+    let brief_nodes = [brief_node];
+    let compiled = compile_prompt_with_segments(&PromptCompileInput {
+        config,
+        preset: Some(role_preset),
+        rolling_summary: None,
+        active_path: &brief_nodes,
+        segments: &[],
+        rag_docs: &[],
+        stored_outputs_count,
+        context_window,
+        calibration_factor: 1.0,
+        window_is_estimated: model_spec.is_estimated,
+        enable_thinking,
+        enable_browser,
+        mode: sub_mode,
+        runtime_info: &runtime_info,
+        project_context: project_context_block.as_deref(),
+        active_plan: None,
+    });
+    let untrusted = Arc::new(project_context_block.into_iter().collect::<Vec<_>>());
+    (bound_conv, compiled, untrusted)
+}
+
 /// Builds provider-formatted OpenAI & Claude tool arrays combining active harness tools,
-/// conversation-bound `workspace_*` tools, and enabled MCP plugin tools.
+/// conversation-bound `workspace_*` tools, plan lifecycle tools (`submit_plan`/`update_plan_step`),
+/// and enabled MCP plugin tools.
 pub(crate) fn build_provider_tool_lists(
     tool_flags: ActiveToolFlags,
     allow_delegate: bool,
     conversation: &Conversation,
+    workflow: Option<&WorkflowState>,
     has_plugin_host: bool,
     plugin_snapshot: &PluginToolSnapshot,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
     specs.extend(workspace_specs_for_conversation(conversation, None));
+    specs.extend(plan_tool_specs(conversation.permission_mode, workflow));
     let mut openai_tools = to_openai_tools(&specs);
     let mut claude_tools = to_claude_tools(&specs);
     if has_plugin_host && !plugin_snapshot.is_empty() {
@@ -98,6 +254,19 @@ pub(crate) fn build_provider_tool_lists(
         claude_tools.extend(plugin_snapshot.to_claude_tools());
     }
     (openai_tools, claude_tools)
+}
+
+pub(crate) fn is_plan_agent_tool_name(name: &str) -> bool {
+    is_plan_tool_name(name)
+}
+
+pub(crate) fn execute_plan_agent_tool(
+    tc: &ToolCallRequest,
+    store: &dyn Store,
+    conversation_id: &str,
+    sink: &dyn EventSink,
+) -> AppResult<ToolExecOutcome> {
+    execute_plan_tool(&tc.name, &tc.arguments, store, conversation_id, sink)
 }
 
 pub(crate) fn is_workspace_tool_name(name: &str) -> bool {
@@ -179,8 +348,8 @@ pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &
 }
 
 /// Returns workspace tool declarations for the active conversation.
-/// Unbound conversations receive zero workspace tools so existing non-workspace
-/// runs and delegation specs remain completely unchanged.
+/// Unbound conversations receive zero workspace tools; `PermissionMode::Plan` strictly excludes
+/// file-mutating tools (`workspace_write_file` and `workspace_edit_file`, M5 / M20 §2).
 pub(crate) fn workspace_specs_for_conversation(
     conv: &Conversation,
     child_role: Option<BuiltInRole>,
@@ -188,10 +357,15 @@ pub(crate) fn workspace_specs_for_conversation(
     if resolve_active_workspace_dir(conv).is_none() {
         return Vec::new();
     }
-    let all = workspace_tool_specs();
+    let mut specs = workspace_tool_specs();
+    if conv.permission_mode == PermissionMode::Plan {
+        specs.retain(|spec| {
+            spec.name != "workspace_write_file" && spec.name != "workspace_edit_file"
+        });
+    }
     match child_role {
-        None => all,
-        Some(role) => all
+        None => specs,
+        Some(role) => specs
             .into_iter()
             .filter(|spec| is_workspace_tool_allowed_for_role(role, spec.name))
             .collect(),
@@ -341,21 +515,6 @@ pub(crate) fn evaluate_run_grounding(
     (audit.grounding_warnings, audit.strict_follow_up_prompt)
 }
 
-/// Loads `<untrusted_project_context>` into `system_prompt` when bound to a workspace.
-/// Returns `true` if a local workspace directory is active for this conversation.
-pub(crate) async fn attach_project_context(
-    conv: &Conversation,
-    workspace_host: Option<&dyn WorkspaceHost>,
-    system_prompt: &mut String,
-) -> bool {
-    let has_ws = resolve_active_workspace_dir(conv).is_some();
-    if let Some(block) = load_project_context_for_conversation(conv, workspace_host).await {
-        system_prompt.push_str("\n\n");
-        system_prompt.push_str(&block);
-    }
-    has_ws
-}
-
 /// Evaluates the full accumulated reply (`total_content`) against `RunGroundingLedger`.
 /// If `strict_grounding` requests a single verification follow-up pass, emits
 /// `AttemptReset` + `SelfHealing` phase, clears `total_content` & `partial_buf`, appends
@@ -461,12 +620,7 @@ pub(crate) fn sync_ledger_to_workflow_state(
         None if has_workspace => WorkflowState {
             conversation_id: conversation_id.to_string(),
             stage: WorkflowStage::Plan,
-            summary: String::new(),
-            steps: Vec::new(),
-            grounding_warnings: Vec::new(),
-            read_files: Vec::new(),
-            verified_commands: Vec::new(),
-            updated_at: String::new(),
+            ..Default::default()
         },
         None => return,
     };

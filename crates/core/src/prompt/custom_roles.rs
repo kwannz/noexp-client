@@ -114,7 +114,7 @@ mod tests {
     use kernel::{GlobalConfig, MessageNode, MessageRole};
 
     use super::*;
-    use crate::prompt::{compile_prompt_with_segments, L1_PROTOCOL_TEMPLATE};
+    use crate::prompt::{compile_prompt_with_segments, PromptCompileInput, L1_PROTOCOL_TEMPLATE};
 
     #[test]
     fn stage7_custom_role_rejects_unknown_tools_and_places_template_strictly_after_l1() {
@@ -217,20 +217,25 @@ mod tests {
             token_usage: None,
             created_at: "2026-12-01T00:00:00Z".to_string(),
         };
-        let compiled = compile_prompt_with_segments(
-            &cfg,
-            Some(&preset),
-            None,
-            &[msg],
-            &[],
-            &[],
-            0,
-            128_000,
-            1.0,
-            false,
-            false,
-            false,
-        );
+        let msgs = [msg];
+        let compiled = compile_prompt_with_segments(&PromptCompileInput {
+            config: &cfg,
+            preset: Some(&preset),
+            rolling_summary: None,
+            active_path: &msgs,
+            segments: &[],
+            rag_docs: &[],
+            stored_outputs_count: 0,
+            context_window: 128_000,
+            calibration_factor: 1.0,
+            window_is_estimated: false,
+            enable_thinking: false,
+            enable_browser: false,
+            mode: kernel::PermissionMode::Supervised,
+            runtime_info: "",
+            project_context: None,
+            active_plan: None,
+        });
         let l1_pos = compiled
             .system_prompt
             .find(L1_PROTOCOL_TEMPLATE.lines().next().expect("l1 line 1"))

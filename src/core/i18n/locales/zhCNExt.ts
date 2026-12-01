@@ -435,6 +435,10 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "wf.cardTitle": "结构化执行计划待确认",
   "wf.cardStageBadge": "阶段：{stage}",
   "wf.verifyCmdBadge": "验证命令：{cmd}",
+  "wf.verificationTitle": "验收检查清单",
+  "wf.openQuestionsTitle": "待确认事项",
+  "wf.stepEvidenceBadge": "核验证据：{evidence}",
+  "wf.stepRiskBadge": "风险：{risk}",
 
   "grounding.evidenceTitle": "本轮真实证据台账",
   "grounding.readFilesLabel": "已读文件（{count}）",

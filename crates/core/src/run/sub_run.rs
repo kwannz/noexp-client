@@ -24,7 +24,6 @@ use kernel::{
 };
 
 use crate::prompt::compiler::is_loopback_gateway_url;
-use crate::prompt::compile_prompt_with_segments;
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
@@ -38,8 +37,9 @@ use crate::run::memory_recall::{
     compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
 };
 use crate::run::workspace_hooks::{
-    attach_project_context, execute_workspace_agent_tool, is_workspace_tool_allowed_for_role,
-    is_workspace_tool_name, lookup_or_create_run_ledger, workspace_specs_for_conversation,
+    execute_workspace_agent_tool, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
+    lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
+    workspace_specs_for_conversation,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
@@ -354,29 +354,13 @@ impl RunEngine {
             created_at: Utc::now().to_rfc3339(),
         };
 
-        let mut compiled = compile_prompt_with_segments(
-            &config,
-            Some(&role_preset),
-            None,
-            &[brief_node],
-            &[],
-            &[],
-            stored_outputs_count,
-            context_window,
-            1.0,
-            model_spec.is_estimated,
-            spec.enable_thinking,
-            spec.enable_browser && allows_tool_name("ego_browser_run"),
-        );
-        let bound_conv = self.store.get_conversation(&spec.conversation_id).ok();
-        if let Some(ref conv) = bound_conv {
-            let _has_ws = attach_project_context(
-                conv,
-                self.workspace_host.as_deref(),
-                &mut compiled.system_prompt,
-            )
-            .await;
-        }
+        let (bound_conv, compiled, sub_untrusted_sources) = prepare_sub_run_prompt_and_sources(
+            self.store.as_ref(), self.workspace_host.as_deref(), &config, &spec.conversation_id,
+            &spec.model_id, &model_spec, &role_preset, brief_node, stored_outputs_count,
+            context_window, spec.enable_thinking,
+            spec.enable_browser && allows_tool_name("ego_browser_run"), "default",
+        )
+        .await;
 
         let base_flags = compute_active_tool_flags(
             self.store.as_ref(),
@@ -666,6 +650,7 @@ impl RunEngine {
             let kw_arc = Arc::new(keyword_only_palaces.clone());
             let plugin_snap_arc = Arc::clone(&plugin_snapshot);
             let ledger_arc = Arc::clone(&grounding_ledger);
+            let untrusted_arc = Arc::clone(&sub_untrusted_sources);
             let role = spec.role;
             let custom_allow_arc = Arc::new(custom_allowlist.clone());
             let role_name_arc = Arc::new(role_name.clone());
@@ -686,6 +671,7 @@ impl RunEngine {
                     let kw = Arc::clone(&kw_arc);
                     let plugin_snap = Arc::clone(&plugin_snap_arc);
                     let ledger_ref = Arc::clone(&ledger_arc);
+                    let untrusted_ref = Arc::clone(&untrusted_arc);
                     let custom_allow = Arc::clone(&custom_allow_arc);
                     let role_label = Arc::clone(&role_name_arc);
                     let run_id = Arc::clone(&sub_run_id_arc);
@@ -744,6 +730,7 @@ impl RunEngine {
                                 mounted_palace_ids: mounted.as_slice(),
                                 keyword_only_palaces: kw.as_ref(),
                                 tainted_by_untrusted: effective_tainted,
+                                untrusted_sources: untrusted_ref.as_slice(),
                                 run_id: &run_id,
                                 conversation_id: &conv_id,
                                 message_id: &msg_id,
@@ -800,6 +787,7 @@ impl RunEngine {
                             info.reason, info.instructions
                         )
                     }
+                    Ok(ToolExecOutcome::PlanSubmitted(summary)) => summary,
                     Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
                     Ok(ToolExecOutcome::Output(raw)) => {
                         let summary = match ref_tag {

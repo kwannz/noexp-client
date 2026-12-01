@@ -2,7 +2,7 @@
 //!
 //! Safely reads `CLAUDE.md` / `AGENTS.md` from the bound workspace root (via Layer 0
 //! `resolve_sandboxed_path` so symlinks cannot escape the repository), applies UTF-8 safe
-//! char truncation, attaches real Git branch/dirty/changed-file metadata, and wraps the
+//! char truncation, sanitizes Git branch/path metadata (M20 §1), and wraps the
 //! entire block in `<untrusted_project_context>` with forged boundary tags neutralized.
 
 use std::fs;
@@ -11,7 +11,7 @@ use std::path::Path;
 use kernel::WorkspaceStatus;
 
 use crate::guard::resolve_sandboxed_path;
-use crate::prompt::templates::wrap_untrusted_block;
+use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
 /// Untrusted isolation tag name for anchored project instructions and Git context.
 pub const PROJECT_CONTEXT_TAG: &str = "untrusted_project_context";
@@ -65,26 +65,33 @@ pub fn build_project_context_block_with_limit(
 
     if let Some(status) = workspace_status {
         let mut meta_lines = Vec::new();
-        let active_dir = status
+        let active_dir_raw = status
             .worktree_path
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(status.root_path.as_str());
-        if !active_dir.trim().is_empty() {
+        let active_dir = sanitize_single_line_metadata(active_dir_raw);
+        if !active_dir.is_empty() {
             meta_lines.push(format!("Workspace Path: {active_dir}"));
         }
         if status.is_git_repo {
-            let branch = status.branch.as_deref().unwrap_or("(detached/unborn)");
+            let branch_clean = status
+                .branch
+                .as_deref()
+                .map(sanitize_single_line_metadata)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "(detached/unborn)".to_string());
             meta_lines.push(format!(
-                "Git Status: branch={branch}, dirty_files={}",
+                "Git Status: branch={branch_clean}, dirty_files={}",
                 status.dirty_count
             ));
             if !status.changed_files.is_empty() {
-                let shown: Vec<&str> = status
+                let shown: Vec<String> = status
                     .changed_files
                     .iter()
                     .take(DEFAULT_MAX_CONTEXT_CHANGED_FILES)
-                    .map(String::as_str)
+                    .map(|p| sanitize_single_line_metadata(p))
+                    .filter(|s| !s.is_empty())
                     .collect();
                 let suffix = if status.changed_files.len() > DEFAULT_MAX_CONTEXT_CHANGED_FILES {
                     format!(
@@ -94,7 +101,9 @@ pub fn build_project_context_block_with_limit(
                 } else {
                     String::new()
                 };
-                meta_lines.push(format!("Changed Files: {}{suffix}", shown.join(", ")));
+                if !shown.is_empty() {
+                    meta_lines.push(format!("Changed Files: {}{suffix}", shown.join(", ")));
+                }
             }
         } else {
             meta_lines.push("Git Status: not a git repository".to_string());

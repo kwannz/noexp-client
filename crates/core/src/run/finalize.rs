@@ -312,7 +312,44 @@ impl RunEngine {
             compiled.budget.calibration_factor,
             reported_usage.prompt_tokens,
         );
-        let budget = self.store.get_token_budget(&prepared.conversation_id)?;
+        let mut budget = self.store.get_token_budget(&prepared.conversation_id)?;
+        // Preserve compiled-turn L1/L3/project_context/RAG token counts that SQLite alone cannot see (M20 §1).
+        if compiled.budget.system_protocol_tokens > budget.system_protocol_tokens
+            || compiled.budget.skill_tokens > budget.skill_tokens
+            || compiled.budget.summary_tokens > budget.summary_tokens
+            || compiled.budget.rag_tokens > budget.rag_tokens
+        {
+            budget.system_protocol_tokens =
+                budget.system_protocol_tokens.max(compiled.budget.system_protocol_tokens);
+            budget.skill_tokens = budget.skill_tokens.max(compiled.budget.skill_tokens);
+            budget.summary_tokens = budget.summary_tokens.max(compiled.budget.summary_tokens);
+            budget.rag_tokens = budget.rag_tokens.max(compiled.budget.rag_tokens);
+            let rag_u32 = match u32::try_from(budget.rag_tokens) {
+                Ok(v) => v,
+                Err(_) => u32::MAX,
+            };
+            let raw_total = budget
+                .system_protocol_tokens
+                .saturating_add(budget.global_rules_tokens)
+                .saturating_add(budget.skill_tokens)
+                .saturating_add(budget.summary_tokens)
+                .saturating_add(budget.history_tokens)
+                .saturating_add(rag_u32);
+            let calibrated = if (budget.calibration_factor - 1.0).abs() > 0.005 {
+                ((raw_total as f64) * budget.calibration_factor)
+                    .round()
+                    .max(0.0) as u32
+            } else {
+                raw_total
+            };
+            budget.total_context_tokens = calibrated;
+            budget.utilization_pct = if budget.context_window > 0 {
+                let pct = (calibrated as f64 / budget.context_window as f64) * 100.0;
+                (pct * 100.0).round() / 100.0
+            } else {
+                0.0
+            };
+        }
 
         trace.record(
             RunPhase::Completed,
