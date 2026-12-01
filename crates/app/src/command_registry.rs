@@ -142,6 +142,10 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::CancelBackgroundTask { .. } => "cancel_background_task",
         Command::ListWorkspaceHooks { .. } => "list_workspace_hooks",
         Command::ApproveWorkspaceHooks { .. } => "approve_workspace_hooks",
+        Command::StartPromptFanout { .. } => "start_prompt_fanout",
+        Command::GetFanoutSession { .. } => "get_fanout_session",
+        Command::MergeFanoutBranch { .. } => "merge_fanout_branch",
+        Command::DiscardFanout { .. } => "discard_fanout",
     }
 }
 
@@ -381,6 +385,10 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
     sync_cmd!("list_workspace_hooks", Command::ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?),
     sync_cmd!("approve_workspace_hooks", Command::ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?),
+    async_cmd!("start_prompt_fanout", Command::StartPromptFanout { conversation_id, prompt, targets } => |ctx, sink| ctx.start_prompt_fanout(&conversation_id, &prompt, &targets, sink).await?),
+    sync_cmd!("get_fanout_session", Command::GetFanoutSession { session_id, conversation_id } => |ctx| ctx.get_fanout_session(session_id.as_deref(), conversation_id.as_deref())?),
+    async_cmd!("merge_fanout_branch", Command::MergeFanoutBranch { session_id, branch_id } => |ctx, sink| ctx.merge_fanout_branch(&session_id, &branch_id, sink).await?),
+    async_cmd!("discard_fanout", Command::DiscardFanout { session_id } => |ctx, sink| ctx.discard_fanout(&session_id, sink).await?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();

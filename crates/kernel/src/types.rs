@@ -526,3 +526,9 @@ pub struct WorkspaceHookSummary {
     pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
     #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct FanoutBranchSummary {
+    pub branch_id: String, pub model_id: String, pub branch_name: String, pub worktree_path: String, pub status: String, pub reply: String, #[serde(default)] #[ts(optional = nullable)] pub error: Option<String>, #[serde(default)] pub verification_status: String, #[serde(default)] pub diff: String, #[serde(default)] pub changed_files: Vec<String>, #[serde(default)] pub prompt_tokens: u32, #[serde(default)] pub completion_tokens: u32, #[serde(default)] #[ts(type = "number")] pub duration_ms: u64, }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct FanoutSessionView {
+    pub session_id: String, pub conversation_id: String, pub workspace_root: String, pub prompt: String, pub base_checkpoint_id: String, pub base_sha: String, pub status: String, #[serde(default)] #[ts(optional = nullable)] pub merged_branch_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub pre_merge_checkpoint_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub merge_outcome: Option<crate::ports::WorktreeMergeOutcome>, #[serde(default)] pub branches: Vec<FanoutBranchSummary>, pub created_at: String, pub updated_at: String, }

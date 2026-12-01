@@ -1,5 +1,6 @@
 mod compaction;
 mod conversations;
+mod fanout;
 mod feedback_monitor;
 pub mod instance_lock;
 pub mod memory;

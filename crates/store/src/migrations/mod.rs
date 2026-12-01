@@ -19,6 +19,7 @@ mod v012_schedule_timeout;
 mod v013_hook_approvals;
 mod v014_model_routing_plan;
 mod v015_conversation_browser_space;
+mod v016_prompt_fanout;
 
 pub struct Migration {
     pub version: u32,
@@ -102,9 +103,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "conversation_browser_space",
         apply: v015_conversation_browser_space::apply,
     },
+    Migration {
+        version: 16,
+        name: "prompt_fanout",
+        apply: v016_prompt_fanout::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 15;
+pub const LATEST_SCHEMA_VERSION: u32 = 16;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -703,5 +709,77 @@ mod tests {
             )
             .expect("clear v015 browser_space_id");
         assert_eq!(cleared.browser_space_id, None);
+
+        // v016: verify prompt fanout sessions/branches roundtrip and R5 crash recovery.
+        let seeded_fanout = reopened
+            .save_fanout_session(&kernel::FanoutSessionView {
+                session_id: "fanout-v16-1".to_string(),
+                conversation_id: inherited.id.clone(),
+                workspace_root: "/tmp/demo-repo".to_string(),
+                prompt: "Compare implementations".to_string(),
+                base_checkpoint_id: "cp-base-1".to_string(),
+                base_sha: "deadbeef".to_string(),
+                status: "running".to_string(),
+                merged_branch_id: None,
+                pre_merge_checkpoint_id: None,
+                merge_outcome: None,
+                branches: vec![
+                    kernel::FanoutBranchSummary {
+                        branch_id: "br-v16-0".to_string(),
+                        model_id: "model-a".to_string(),
+                        branch_name: "noexp/fanout/fanout-v16-1/0-model-a".to_string(),
+                        worktree_path: "/tmp/wt/fanout-v16-1-0".to_string(),
+                        status: "running".to_string(),
+                        reply: String::new(),
+                        error: None,
+                        verification_status: "running".to_string(),
+                        diff: String::new(),
+                        changed_files: Vec::new(),
+                        prompt_tokens: 120,
+                        completion_tokens: 45,
+                        duration_ms: 820,
+                    },
+                    kernel::FanoutBranchSummary {
+                        branch_id: "br-v16-1".to_string(),
+                        model_id: "model-b".to_string(),
+                        branch_name: "noexp/fanout/fanout-v16-1/1-model-b".to_string(),
+                        worktree_path: "/tmp/wt/fanout-v16-1-1".to_string(),
+                        status: "completed".to_string(),
+                        reply: "Done B".to_string(),
+                        error: None,
+                        verification_status: "passed".to_string(),
+                        diff: "diff --git a/a.txt b/a.txt\n".to_string(),
+                        changed_files: vec!["a.txt".to_string()],
+                        prompt_tokens: 110,
+                        completion_tokens: 60,
+                        duration_ms: 640,
+                    },
+                ],
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .expect("save v016 fanout session");
+        assert_eq!(seeded_fanout.branches.len(), 2);
+        let fetched_by_conv = reopened
+            .get_fanout_session(None, Some(&inherited.id))
+            .expect("get latest fanout by conv")
+            .expect("fanout exists");
+        assert_eq!(fetched_by_conv.session_id, "fanout-v16-1");
+        assert_eq!(fetched_by_conv.branches[1].changed_files, vec!["a.txt"]);
+
+        let recovered_fanouts = reopened
+            .recover_interrupted_fanouts()
+            .expect("recover interrupted fanouts");
+        assert_eq!(recovered_fanouts.len(), 1);
+        assert_eq!(recovered_fanouts[0].status, "interrupted");
+        assert_eq!(recovered_fanouts[0].branches[0].status, "interrupted");
+        assert_eq!(recovered_fanouts[0].branches[1].status, "completed");
+        assert!(
+            reopened
+                .recover_interrupted_fanouts()
+                .expect("idempotent recovery")
+                .is_empty(),
+            "second fanout recovery must find zero remaining in-progress sessions"
+        );
     }
 }

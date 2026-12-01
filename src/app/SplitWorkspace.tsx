@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Globe, Maximize2, Minimize2, Sparkles, Terminal, X } from "lucide-react";
 import type {
   AskDecision,
@@ -69,6 +69,8 @@ interface SplitWorkspaceProps {
     approved: boolean,
     decision?: AskDecision,
   ) => void;
+  // R15 Prompt Fanout candidate comparison switcher bar mounted at top of workspace/review pane
+  fanoutBar?: ReactNode;
 }
 
 export function SplitWorkspace({
@@ -99,6 +101,7 @@ export function SplitWorkspace({
   onCloseLocalPreview,
   pendingApprovals,
   onResolveApproval,
+  fanoutBar,
 }: SplitWorkspaceProps) {
   const { t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
@@ -192,6 +195,12 @@ export function SplitWorkspace({
           </Button>
         </div>
       </div>
+
+      {fanoutBar && (
+        <div className="shrink-0 max-h-[55%] overflow-y-auto border-b border-hairline p-2">
+          {fanoutBar}
+        </div>
+      )}
 
       {/*
        * CRITICAL: Keep BOTH Browser and Live Studio panes mounted in a relative stack

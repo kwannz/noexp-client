@@ -3,6 +3,7 @@ pub mod code_metrics;
 pub mod command_registry;
 pub mod diagnose;
 pub mod dispatch;
+pub mod dispatch_fanout;
 pub mod dispatch_memory;
 pub mod dispatch_monitor;
 pub mod dispatch_plugins;

@@ -267,4 +267,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] CancelBackgroundTask { task_id: String },
     #[serde(rename_all = "camelCase")] ListWorkspaceHooks { conversation_id: String },
     #[serde(rename_all = "camelCase")] ApproveWorkspaceHooks { conversation_id: String, config_sha256: String },
+    #[serde(rename_all = "camelCase")] StartPromptFanout { conversation_id: String, prompt: String, targets: Vec<String> },
+    #[serde(rename_all = "camelCase")] GetFanoutSession { #[serde(default)] #[ts(optional = nullable)] session_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String> },
+    #[serde(rename_all = "camelCase")] MergeFanoutBranch { session_id: String, branch_id: String }, #[serde(rename_all = "camelCase")] DiscardFanout { session_id: String },
 }

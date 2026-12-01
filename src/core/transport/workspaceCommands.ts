@@ -1,6 +1,7 @@
 import type {
   BackgroundTaskInfo,
   Conversation,
+  FanoutSessionView,
   GitCheckpoint,
   PermissionMode,
   TerminalExecRequest,
@@ -154,6 +155,47 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       return callCommand<WorkspaceHookSummary[]>({
         cmd: "approve_workspace_hooks",
         args: { conversationId, configSha256 },
+      });
+    },
+
+    async startPromptFanout(
+      conversationId: string,
+      prompt: string,
+      targets: string[],
+    ): Promise<FanoutSessionView> {
+      return callCommand<FanoutSessionView>({
+        cmd: "start_prompt_fanout",
+        args: { conversationId, prompt, targets },
+      });
+    },
+
+    async getFanoutSession(params: {
+      sessionId?: string | null;
+      conversationId?: string | null;
+    }): Promise<FanoutSessionView | null> {
+      return callCommand<FanoutSessionView | null>({
+        cmd: "get_fanout_session",
+        args: {
+          sessionId: params.sessionId ?? null,
+          conversationId: params.conversationId ?? null,
+        },
+      });
+    },
+
+    async mergeFanoutBranch(
+      sessionId: string,
+      branchId: string,
+    ): Promise<FanoutSessionView> {
+      return callCommand<FanoutSessionView>({
+        cmd: "merge_fanout_branch",
+        args: { sessionId, branchId },
+      });
+    },
+
+    async discardFanout(sessionId: string): Promise<FanoutSessionView> {
+      return callCommand<FanoutSessionView>({
+        cmd: "discard_fanout",
+        args: { sessionId },
       });
     },
   };

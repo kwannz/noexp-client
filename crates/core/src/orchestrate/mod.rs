@@ -5,6 +5,7 @@
 
 pub mod cron;
 pub mod delegate_runner;
+pub mod fanout;
 pub mod scheduler;
 
 #[cfg(test)]
@@ -20,6 +21,7 @@ pub use delegate_runner::{
     collect_verified_evidence, compute_remaining_child_budget, wire_orchestrator,
     DefaultDelegateExecutor, MAX_REWORK_ATTEMPTS,
 };
+pub use fanout::FanoutController;
 pub use scheduler::{
     extract_resource_lock_key, is_rate_limit_error, run_indexed_batch, AdaptiveConcurrency,
     KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,

@@ -678,4 +678,20 @@ impl Store for SqliteStore {
     fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()> {
         SqliteStore::save_hook_approval(self, workspace_root, config_sha256)
     }
+    fn save_fanout_session(
+        &self,
+        session: &kernel::FanoutSessionView,
+    ) -> AppResult<kernel::FanoutSessionView> {
+        SqliteStore::save_fanout_session(self, session)
+    }
+    fn get_fanout_session(
+        &self,
+        session_id: Option<&str>,
+        conversation_id: Option<&str>,
+    ) -> AppResult<Option<kernel::FanoutSessionView>> {
+        SqliteStore::get_fanout_session(self, session_id, conversation_id)
+    }
+    fn recover_interrupted_fanouts(&self) -> AppResult<Vec<kernel::FanoutSessionView>> {
+        SqliteStore::recover_interrupted_fanouts(self)
+    }
 }

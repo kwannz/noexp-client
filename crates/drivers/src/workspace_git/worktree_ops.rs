@@ -254,6 +254,12 @@ pub async fn merge_worktree_branch(
                 files: conflict_files,
             });
         }
+        let cp_overwrite = parse_would_overwrite_files(&cp_err);
+        if !cp_overwrite.is_empty() {
+            return Ok(WorktreeMergeOutcome::Conflict {
+                files: cp_overwrite,
+            });
+        }
         let detail = if !cp_err.trim().is_empty() {
             cp_err.trim().to_string()
         } else if !cp_out.trim().is_empty() {
@@ -310,6 +316,13 @@ pub async fn merge_worktree_branch(
         });
     }
 
+    let overwrite_conflicts = parse_would_overwrite_files(&m_err);
+    if !overwrite_conflicts.is_empty() {
+        return Ok(WorktreeMergeOutcome::Conflict {
+            files: overwrite_conflicts,
+        });
+    }
+
     let detail = if !m_err.trim().is_empty() {
         m_err.trim().to_string()
     } else if !m_out.trim().is_empty() {
@@ -318,6 +331,207 @@ pub async fn merge_worktree_branch(
         format!("git merge failed with exit code {m_code}")
     };
     Ok(WorktreeMergeOutcome::Failed { reason: detail })
+}
+
+fn parse_would_overwrite_files(stderr: &str) -> Vec<String> {
+    let mut collecting = false;
+    let mut files = Vec::new();
+    for line in stderr.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("would be overwritten by merge")
+            || lower.contains("would be overwritten by cherry-pick")
+            || lower.contains("untracked working tree files would be overwritten")
+        {
+            collecting = true;
+            continue;
+        }
+        if collecting {
+            if line.starts_with('\t') || line.starts_with("        ") {
+                let path = line.trim();
+                if !path.is_empty() {
+                    files.push(path.to_string());
+                }
+            } else if !line.trim().is_empty() {
+                collecting = false;
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Computes `git diff base_ref..head_ref` (committing any uncommitted edits inside an active
+/// branch worktree first so newly created untracked files are captured accurately) along with
+/// the sorted list of changed file paths (R15).
+pub async fn git_diff_range(
+    cwd: &str,
+    base_ref: &str,
+    head_ref: Option<&str>,
+) -> AppResult<(String, Vec<String>)> {
+    let dir = require_existing_dir(cwd, "Git diff range cwd")?;
+    let base = validate_snapshot_ref(base_ref)?;
+    let (head_spec, head_branch_opt) = match head_ref.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let validated = validate_snapshot_ref(raw)?;
+            (validated.clone(), Some(validated))
+        }
+        None => ("HEAD".to_string(), None),
+    };
+
+    if let Some(ref branch) = head_branch_opt {
+        if dir.is_dir() {
+            commit_dirty_worktree_changes(&dir, branch).await?;
+        }
+    }
+
+    let range = format!("{base}..{head_spec}");
+    let (diff_code, mut diff_out, diff_err) =
+        run_git(&dir, &["diff", &range, "--", ".", ":(exclude).worktrees"]).await?;
+    if diff_code != 0 {
+        return Err(AppError::coded(
+            "GIT-007",
+            ErrorClass::Transient,
+            format!("git diff {range} failed: {}", diff_err.trim()),
+        ));
+    }
+
+    let (names_code, names_out, names_err) = run_git(
+        &dir,
+        &[
+            "diff",
+            "--name-only",
+            &range,
+            "--",
+            ".",
+            ":(exclude).worktrees",
+        ],
+    )
+    .await?;
+    if names_code != 0 {
+        return Err(AppError::coded(
+            "GIT-007",
+            ErrorClass::Transient,
+            format!("git diff --name-only {range} failed: {}", names_err.trim()),
+        ));
+    }
+
+    let mut changed_files: Vec<String> = names_out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    changed_files.sort();
+    changed_files.dedup();
+
+    const MAX_RANGE_DIFF_BYTES: usize = 512 * 1024;
+    if diff_out.len() > MAX_RANGE_DIFF_BYTES {
+        let mut cut = MAX_RANGE_DIFF_BYTES;
+        while cut > 0 && !diff_out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        diff_out.truncate(cut);
+        diff_out.push_str("\n...[diff truncated at 512 KiB]");
+    }
+    Ok((diff_out, changed_files))
+}
+
+/// Lists all active Git worktrees and local branches under `root_path` whose branch name starts
+/// with `branch_prefix` (e.g. `noexp/fanout/<sid>/`), used to assert zero leftover fanout
+/// worktrees and branches after merge or discard (R15).
+pub async fn list_worktrees_and_branches(
+    root_path: &str,
+    branch_prefix: &str,
+) -> AppResult<(Vec<String>, Vec<String>)> {
+    let root_dir = require_existing_dir(root_path, "Workspace root")?;
+    let prefix = branch_prefix.trim();
+    if prefix.is_empty() || prefix.starts_with('-') || prefix.contains("..") {
+        return Err(AppError::InvalidInput(format!(
+            "Invalid branch prefix: '{prefix}'"
+        )));
+    }
+
+    let sanitized_dir_prefix = {
+        let stripped = match prefix.strip_prefix("noexp/") {
+            Some(rest) if !rest.is_empty() => rest,
+            Some(_) | None => prefix,
+        };
+        sanitize_worktree_dir_name(stripped)
+    };
+
+    let (wt_code, wt_out, wt_err) =
+        run_git(&root_dir, &["worktree", "list", "--porcelain"]).await?;
+    if wt_code != 0 {
+        return Err(AppError::coded(
+            "GIT-017",
+            ErrorClass::Transient,
+            format!("git worktree list failed: {}", wt_err.trim()),
+        ));
+    }
+
+    let mut matching_worktrees = Vec::new();
+    let mut current_path: Option<String> = None;
+    let mut current_branch: Option<String> = None;
+    let ref_prefix = format!("refs/heads/{prefix}");
+
+    let flush_entry = |path_opt: &mut Option<String>,
+                       branch_opt: &mut Option<String>,
+                       out: &mut Vec<String>| {
+        if let Some(p) = path_opt.take() {
+            let branch_matches = match branch_opt.take() {
+                Some(b) => b.starts_with(&ref_prefix),
+                None => false,
+            };
+            let leaf_matches = Path::new(&p)
+                .file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|leaf| leaf.starts_with(&sanitized_dir_prefix));
+            if branch_matches || leaf_matches {
+                out.push(p);
+            }
+        } else {
+            let _unused = branch_opt.take();
+        }
+    };
+
+    for line in wt_out.lines() {
+        let trimmed = line.trim();
+        if let Some(p) = trimmed.strip_prefix("worktree ") {
+            flush_entry(&mut current_path, &mut current_branch, &mut matching_worktrees);
+            current_path = Some(strip_verbatim_prefix(p.trim()));
+        } else if let Some(b) = trimmed.strip_prefix("branch ") {
+            current_branch = Some(b.trim().to_string());
+        } else if trimmed.is_empty() {
+            flush_entry(&mut current_path, &mut current_branch, &mut matching_worktrees);
+        }
+    }
+    flush_entry(&mut current_path, &mut current_branch, &mut matching_worktrees);
+
+    let pattern = format!("{prefix}*");
+    let (br_code, br_out, br_err) = run_git(
+        &root_dir,
+        &["branch", "--list", "--format=%(refname:short)", "--", &pattern],
+    )
+    .await?;
+    if br_code != 0 {
+        return Err(AppError::coded(
+            "GIT-017",
+            ErrorClass::Transient,
+            format!("git branch --list failed: {}", br_err.trim()),
+        ));
+    }
+    let mut matching_branches: Vec<String> = br_out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.starts_with(prefix))
+        .map(ToString::to_string)
+        .collect();
+    matching_worktrees.sort();
+    matching_worktrees.dedup();
+    matching_branches.sort();
+    matching_branches.dedup();
+    Ok((matching_worktrees, matching_branches))
 }
 
 /// Removes a Git worktree and optionally deletes its associated branch (R2).
@@ -371,28 +585,45 @@ pub async fn remove_worktree(
     Ok(())
 }
 
-fn parse_parent_repo_from_worktree_dot_git(wt_dir: &Path) -> Option<PathBuf> {
+fn parse_parent_repo_and_branch_from_worktree(wt_dir: &Path) -> (Option<PathBuf>, Option<String>) {
     let dot_git = wt_dir.join(".git");
     let content = match fs::read_to_string(&dot_git) {
         Ok(c) => c,
-        Err(_) => return None,
+        Err(_) => return (None, None),
     };
-    let gitdir_raw = content
+    let Some(gitdir_raw) = content
         .lines()
-        .find_map(|line| line.trim().strip_prefix("gitdir:"))?
-        .trim();
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+    else {
+        return (None, None);
+    };
     let gitdir = PathBuf::from(strip_verbatim_prefix(gitdir_raw));
+    let real_branch = match fs::read_to_string(gitdir.join("HEAD")) {
+        Ok(head) => head
+            .trim()
+            .strip_prefix("ref: refs/heads/")
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(ToString::to_string),
+        Err(_) => None,
+    };
     // Expected layout: `<repo>/.git/worktrees/<name>`
-    let worktrees_parent = gitdir.parent()?;
+    let Some(worktrees_parent) = gitdir.parent() else {
+        return (None, real_branch);
+    };
     if worktrees_parent.file_name().and_then(OsStr::to_str) != Some("worktrees") {
-        return None;
+        return (None, real_branch);
     }
-    let dot_git_dir = worktrees_parent.parent()?;
-    dot_git_dir.parent().map(Path::to_path_buf)
+    let parent_repo = worktrees_parent
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    (parent_repo, real_branch)
 }
 
 /// Synchronous startup orphan worktree cleaner used at `AppContext` boot (R2 + R5).
-/// Removes any lingering `<data_dir>/worktrees/*` left behind by crashed sub-runs.
+/// Removes any lingering `<data_dir>/worktrees/*` left behind by crashed sub-runs or fanouts.
 pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> usize {
     let worktrees_dir = data_dir.join("worktrees");
     if !worktrees_dir.is_dir() {
@@ -424,8 +655,11 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> usize {
             continue;
         }
         let dir_name = entry.file_name().to_string_lossy().into_owned();
-        let candidate_branch = format!("noexp/{dir_name}");
-        let parent_repo = parse_parent_repo_from_worktree_dot_git(&path);
+        let (parent_repo, real_branch) = parse_parent_repo_and_branch_from_worktree(&path);
+        let candidate_branch = match real_branch {
+            Some(b) => b,
+            None => format!("noexp/{dir_name}"),
+        };
         let wt_str = strip_verbatim_prefix(&path.to_string_lossy());
 
         if let Some(ref repo) = parent_repo {

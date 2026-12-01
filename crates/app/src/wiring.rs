@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
+use core::orchestrate::FanoutController;
 use core::{AskGate, RunEngine, SshManager};
 use drivers::{
     EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor,
@@ -29,6 +30,7 @@ pub struct AppContext {
     pub ssh: Arc<SshManager>,
     pub memory: Arc<RoutedMemoryStore>,
     pub runner: RunEngine,
+    pub fanout: FanoutController,
     pub data_dir: PathBuf,
     pub mcp_plugin_host: Arc<McpStdioPluginHost>,
     pub plugin_host: Option<Arc<dyn PluginHost>>,
@@ -137,6 +139,20 @@ impl AppContext {
                 file!(),
                 line!(),
             ));
+        }
+
+        let recovered_fanouts = store.recover_interrupted_fanouts()?;
+        if !recovered_fanouts.is_empty() {
+            let session_ids: Vec<&str> = recovered_fanouts
+                .iter()
+                .map(|s| s.session_id.as_str())
+                .collect();
+            tracing::warn!(
+                code = "RUN-057",
+                recovered_count = recovered_fanouts.len(),
+                session_ids = ?session_ids,
+                "Recovered interrupted in-progress prompt fanout sessions on startup (R5/R15)"
+            );
         }
 
         let approval_gate = Arc::new(AskGate::new());
@@ -248,6 +264,7 @@ impl AppContext {
             ssh,
             memory,
             runner,
+            fanout: FanoutController::new(),
             data_dir,
             mcp_plugin_host,
             plugin_host: Some(plugin_host_dyn),

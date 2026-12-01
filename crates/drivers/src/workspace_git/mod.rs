@@ -25,7 +25,8 @@ use crate::terminal::strip_verbatim_prefix;
 
 pub use host::LocalWorkspaceHost;
 pub use worktree_ops::{
-    cleanup_orphaned_worktrees_sync, create_worktree_in, merge_worktree_branch, remove_worktree,
+    cleanup_orphaned_worktrees_sync, create_worktree_in, git_diff_range,
+    list_worktrees_and_branches, merge_worktree_branch, remove_worktree,
 };
 
 const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);

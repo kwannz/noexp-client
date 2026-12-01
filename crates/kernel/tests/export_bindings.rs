@@ -22,6 +22,7 @@ use kernel::{
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
     TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceStatus,
+    WorktreeMergeOutcome, FanoutBranchSummary, FanoutSessionView,
 };
 use ts_rs::TS;
 
@@ -123,6 +124,9 @@ fn export_all_to_dir(dir: &Path) {
     BackgroundTaskStatus::export_all_to(dir).expect("export BackgroundTaskStatus");
     BackgroundTaskInfo::export_all_to(dir).expect("export BackgroundTaskInfo");
     WorkspaceHookSummary::export_all_to(dir).expect("export WorkspaceHookSummary");
+    WorktreeMergeOutcome::export_all_to(dir).expect("export WorktreeMergeOutcome");
+    FanoutBranchSummary::export_all_to(dir).expect("export FanoutBranchSummary");
+    FanoutSessionView::export_all_to(dir).expect("export FanoutSessionView");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");

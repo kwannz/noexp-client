@@ -167,6 +167,10 @@ pub fn run() {
             bridge_workspace::cancel_background_task,
             bridge_workspace::list_workspace_hooks,
             bridge_workspace::approve_workspace_hooks,
+            bridge_workspace::start_prompt_fanout,
+            bridge_workspace::get_fanout_session,
+            bridge_workspace::merge_fanout_branch,
+            bridge_workspace::discard_fanout,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

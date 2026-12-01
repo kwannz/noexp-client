@@ -7,6 +7,7 @@ import {
   FolderGit2,
   GitBranch,
   GitFork,
+  Layers,
   Link2Off,
   Loader2,
   RefreshCw,
@@ -29,6 +30,7 @@ export interface WorkspaceBarProps {
   onWorkspaceChanged?: () => void;
   onOpenDiffDrawer?: () => void;
   onOpenTerminal?: () => void;
+  onOpenFanout?: () => void;
   className?: string;
 }
 
@@ -37,6 +39,7 @@ export function WorkspaceBar({
   onWorkspaceChanged,
   onOpenDiffDrawer,
   onOpenTerminal,
+  onOpenFanout,
   className,
 }: WorkspaceBarProps) {
   const { t: tr } = useI18n();
@@ -220,6 +223,19 @@ export function WorkspaceBar({
                 <FileDiff className="h-3 w-3" />
                 <span>{tr("workspace.diffButton")}</span>
               </Button>
+
+              {onOpenFanout && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  data-testid="workspace-fanout-button"
+                  onClick={onOpenFanout}
+                >
+                  <Layers className="h-3 w-3" />
+                  <span>{tr("fanout.button")}</span>
+                </Button>
+              )}
             </>
           )}
 

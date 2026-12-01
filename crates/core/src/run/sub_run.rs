@@ -88,12 +88,19 @@ pub struct SubRunOutcome {
     pub merge_conflict_files: Vec<String>,
     pub owned_worktree: Option<OwnedWorktreeHandle>,
     pub tool_calls_executed: u32,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
     pub duration_ms: u64,
 }
 
 impl SubRunOutcome {
     fn finished(run_id: String, role: BuiltInRole, content: String, cancelled: bool, produced_refs: Vec<String>, tool_calls_executed: u32, started: Instant) -> Self {
-        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, duration_ms: started.elapsed().as_millis() as u64 }
+        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, prompt_tokens: 0, completion_tokens: 0, duration_ms: started.elapsed().as_millis() as u64 }
+    }
+    fn with_usage(mut self, usage: kernel::GatewayReportedUsage) -> Self {
+        if let Some(p) = usage.prompt_tokens { self.prompt_tokens = p; }
+        if let Some(c) = usage.completion_tokens { self.completion_tokens = c; }
+        self
     }
 }
 
@@ -564,6 +571,7 @@ impl RunEngine {
         };
         let mut reasoning_timer = ReasoningTimer::default();
         let mut total_content = String::new();
+        let mut reported_usage = kernel::GatewayReportedUsage::default();
         let mut produced_refs: Vec<String> = Vec::new();
         let mut tool_calls_executed: u32 = 0;
         let mut tainted_by_untrusted = spec.parent_tainted_by_untrusted
@@ -637,6 +645,7 @@ impl RunEngine {
                 }
             };
 
+            reported_usage.accumulate(output.reported_usage);
             if !output.content.is_empty() {
                 total_content.push_str(&output.content);
             }
@@ -650,7 +659,7 @@ impl RunEngine {
                     None,
                     "Cancelled mid-stream",
                 );
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
             }
 
             if output.tool_calls.is_empty() {
@@ -669,7 +678,7 @@ impl RunEngine {
                         produced_refs.len()
                     ),
                 );
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started));
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
             }
 
             // Record assistant tool_calls turn
