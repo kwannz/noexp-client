@@ -27,7 +27,58 @@ pub trait KeyringProvider: Send + Sync {
     fn delete_password(&self, service: &str, account: &str) -> Result<(), String>;
 }
 
-struct OsKeyringProvider;
+struct OsKeyringProvider {
+    test_mode: bool,
+}
+
+impl OsKeyringProvider {
+    fn entry(&self, service: &str, account: &str) -> Result<keyring::Entry, String> {
+        assert!(
+            !self.test_mode,
+            "STO-016 run=none conversation=none: test configuration reached the OS keychain"
+        );
+        #[cfg(target_os = "linux")]
+        check_linux_secret_service_available()?;
+        keyring::Entry::new(service, account).map_err(|e| e.to_string())
+    }
+}
+
+enum SecretBackendConfig {
+    Os { test_mode: bool },
+    File,
+}
+
+impl SecretBackendConfig {
+    fn from_env() -> AppResult<Self> {
+        let test_mode = match std::env::var("NOEXP_TEST_MODE") {
+            Ok(value) if value == "1" => true,
+            Ok(value) if value == "0" => cfg!(test),
+            Err(std::env::VarError::NotPresent) => cfg!(test),
+            Ok(_) | Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(AppError::coded(
+                    "STO-016",
+                    ErrorClass::UserFixable,
+                    "NOEXP_TEST_MODE must be 0 or 1",
+                ));
+            }
+        };
+        match std::env::var("NOEXP_SECRET_BACKEND") {
+            Ok(value) if value == "file" => Ok(Self::File),
+            Ok(value) if value == "os" => Ok(Self::Os { test_mode }),
+            Err(std::env::VarError::NotPresent) => Ok(Self::Os { test_mode }),
+            Ok(_) | Err(std::env::VarError::NotUnicode(_)) => Err(AppError::coded(
+                "STO-016",
+                ErrorClass::UserFixable,
+                "NOEXP_SECRET_BACKEND must be os or file",
+            )),
+        }
+    }
+}
+
+enum SecretProvider {
+    Keyring(Arc<dyn KeyringProvider>),
+    File,
+}
 
 /// On Linux, D-Bus Secret Service (`gnome-keyring` / `kwallet`) blocks indefinitely
 /// waiting for a GUI unlock prompt when the session keyring is locked and no graphical
@@ -49,9 +100,7 @@ fn check_linux_secret_service_available() -> Result<(), String> {
 
 impl KeyringProvider for OsKeyringProvider {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-        #[cfg(target_os = "linux")]
-        check_linux_secret_service_available()?;
-        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        let entry = self.entry(service, account)?;
         match entry.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -60,16 +109,12 @@ impl KeyringProvider for OsKeyringProvider {
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        check_linux_secret_service_available()?;
-        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        let entry = self.entry(service, account)?;
         entry.set_password(secret).map_err(|e| e.to_string())
     }
 
     fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        check_linux_secret_service_available()?;
-        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        let entry = self.entry(service, account)?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(err.to_string()),
@@ -128,22 +173,37 @@ pub struct KeyringSecretStore {
     account: String,
     fallback_path: PathBuf,
     degraded: AtomicBool,
-    provider: Arc<dyn KeyringProvider>,
+    provider: SecretProvider,
 }
 
 impl KeyringSecretStore {
-    pub fn for_db_path(db_path: &Path) -> Self {
+    pub fn for_db_path(db_path: &Path) -> AppResult<Self> {
+        let config = SecretBackendConfig::from_env()?;
         let data_dir = db_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let account = derive_account_name(data_dir);
-        Self::with_provider(
-            KEYRING_SERVICE,
-            account,
-            data_dir.join(FALLBACK_SECRET_FILE_NAME),
-            Arc::new(OsKeyringProvider),
-        )
+        match config {
+            SecretBackendConfig::Os { test_mode } => Ok(Self::with_provider(
+                KEYRING_SERVICE,
+                derive_account_name(data_dir),
+                data_dir.join(FALLBACK_SECRET_FILE_NAME),
+                Arc::new(OsKeyringProvider { test_mode }),
+            )),
+            SecretBackendConfig::File => {
+                tracing::warn!(
+                    code = "STO-010",
+                    "Configured local 0600 secret file backend; keychain_degraded=true"
+                );
+                Ok(Self {
+                    service: KEYRING_SERVICE.into(),
+                    account: DEFAULT_KEYRING_ACCOUNT.into(),
+                    fallback_path: data_dir.join(FALLBACK_SECRET_FILE_NAME),
+                    degraded: AtomicBool::new(true),
+                    provider: SecretProvider::File,
+                })
+            }
+        }
     }
 
     pub fn with_provider(
@@ -157,7 +217,7 @@ impl KeyringSecretStore {
             account: account.into(),
             fallback_path,
             degraded: AtomicBool::new(false),
-            provider,
+            provider: SecretProvider::Keyring(provider),
         }
     }
 
@@ -266,7 +326,11 @@ impl KeyringSecretStore {
 
 impl SecretBackend for KeyringSecretStore {
     fn get_api_key(&self) -> AppResult<Option<String>> {
-        match self.provider.get_password(&self.service, &self.account) {
+        let provider = match &self.provider {
+            SecretProvider::File => return self.read_fallback_file(),
+            SecretProvider::Keyring(provider) => provider,
+        };
+        match provider.get_password(&self.service, &self.account) {
             Ok(Some(secret)) => {
                 let trimmed = secret.trim().to_string();
                 self.degraded.store(false, Ordering::Relaxed);
@@ -280,10 +344,7 @@ impl SecretBackend for KeyringSecretStore {
                 // Keyring is healthy; if a fallback file exists from a previous degraded run,
                 // promote it into the OS keychain and remove the local fallback file.
                 if let Some(fallback_secret) = self.read_fallback_file()? {
-                    match self
-                        .provider
-                        .set_password(&self.service, &self.account, &fallback_secret)
-                    {
+                    match provider.set_password(&self.service, &self.account, &fallback_secret) {
                         Ok(()) => {
                             self.degraded.store(false, Ordering::Relaxed);
                             if let Err(err) = self.remove_fallback_file() {
@@ -329,10 +390,11 @@ impl SecretBackend for KeyringSecretStore {
         if trimmed.is_empty() {
             return self.delete_api_key();
         }
-        match self
-            .provider
-            .set_password(&self.service, &self.account, trimmed)
-        {
+        let provider = match &self.provider {
+            SecretProvider::File => return self.write_fallback_file(trimmed),
+            SecretProvider::Keyring(provider) => provider,
+        };
+        match provider.set_password(&self.service, &self.account, trimmed) {
             Ok(()) => {
                 self.degraded.store(false, Ordering::Relaxed);
                 if let Err(err) = self.remove_fallback_file() {
@@ -358,7 +420,11 @@ impl SecretBackend for KeyringSecretStore {
     }
 
     fn delete_api_key(&self) -> AppResult<()> {
-        if let Err(err) = self.provider.delete_password(&self.service, &self.account) {
+        let provider = match &self.provider {
+            SecretProvider::File => return self.remove_fallback_file(),
+            SecretProvider::Keyring(provider) => provider,
+        };
+        if let Err(err) = provider.delete_password(&self.service, &self.account) {
             self.degraded.store(true, Ordering::Relaxed);
             tracing::warn!(
                 code = "STO-010",

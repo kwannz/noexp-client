@@ -1,0 +1,28 @@
+   Compiling net v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-c/crates/net)
+warning: unused import: `MAX_FIRST_BYTE_TIMEOUT`
+  --> crates/net/tests/stage4_retry_timeout.rs:13:50
+   |
+13 |     HttpModelClient, DEFAULT_FIRST_BYTE_TIMEOUT, MAX_FIRST_BYTE_TIMEOUT,
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `net` (test "stage4_retry_timeout") generated 1 warning (run `cargo fix --test "stage4_retry_timeout" -p net` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
+     Running tests/stage4_retry_timeout.rs (target/debug/build/net/83d381abd5020cb5/out/stage4_retry_timeout-83d381abd5020cb5)
+
+running 1 test
+
+thread 'b9_stream_options_fallback_shares_the_first_byte_deadline' (4233107) panicked at crates/net/tests/stage4_retry_timeout.rs:340:5:
+B9: compatibility fallback restarted the first-byte budget: 355.641541ms
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test b9_stream_options_fallback_shares_the_first_byte_deadline ... FAILED
+
+failures:
+
+failures:
+    b9_stream_options_fallback_shares_the_first_byte_deadline
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.36s
+
+error: test failed, to rerun pass `-p net --test stage4_retry_timeout`

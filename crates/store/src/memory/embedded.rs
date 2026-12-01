@@ -804,7 +804,7 @@ impl PalaceSecretStore {
                 Arc::clone(provider),
             ))
         } else {
-            Ok(KeyringSecretStore::for_db_path(&fallback_path))
+            KeyringSecretStore::for_db_path(&fallback_path)
         }
     }
 

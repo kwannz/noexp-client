@@ -23,7 +23,7 @@ use crate::think_tags::{ParsedChunk, ThinkStreamParser};
 
 const MAX_NON_SSE_BODY_BYTES: usize = 65_536;
 pub const DEFAULT_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
-pub const MAX_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(180);
+pub const MAX_FIRST_BYTE_TIMEOUT: Duration = DEFAULT_FIRST_BYTE_TIMEOUT;
 pub const DEFAULT_CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_RETRY_AFTER_SECS: u64 = 120;
 
@@ -128,16 +128,10 @@ fn civil_to_unix_secs(year: i64, month: i64, day: i64, hour: i64, min: i64, sec:
     Some(days * 86_400 + hour * 3_600 + min * 60 + sec)
 }
 
-/// Scales the first-byte timeout smoothly for large prompts (e.g. 200k-1M tokens),
-/// while keeping small test timeout overrides untouched.
-pub fn effective_first_byte_timeout(base: Duration, payload_bytes: usize) -> Duration {
-    if base < Duration::from_secs(10) {
-        return base;
-    }
-    // ~32 KB (~8k tokens) adds +1s, capped at MAX_FIRST_BYTE_TIMEOUT (180s).
-    let extra_secs = (payload_bytes / 32_768) as u64;
-    base.saturating_add(Duration::from_secs(extra_secs))
-        .min(MAX_FIRST_BYTE_TIMEOUT)
+/// Bounds a turn's first-byte wait, including compatibility retries, independently
+/// of prompt size. Shorter caller-supplied deadlines remain intact (M4 / B9).
+pub fn effective_first_byte_timeout(base: Duration) -> Duration {
+    base.min(MAX_FIRST_BYTE_TIMEOUT)
 }
 
 fn format_retry_after_tag(retry_after: Duration) -> String {
@@ -425,7 +419,7 @@ impl HttpModelClient {
                             break Ok(None);
                         }
                         if changed.is_err() {
-                            match tokio::time::timeout(wait_limit, byte_stream.next()).await {
+                            match tokio::time::timeout_at(sleep_fut.deadline(), byte_stream.next()).await {
                                 Ok(item) => break Ok(item),
                                 Err(_) => break Err(timeout_kind),
                             }
@@ -447,7 +441,9 @@ impl HttpModelClient {
                             protocol.label(),
                             wait_limit.as_millis()
                         )),
-                        retryable: true,
+                        // The stream wait budget is exhausted. Restarting the attempt would
+                        // multiply the idle deadline and discard the partial reply (B8).
+                        retryable: false,
                         partial_content: content_buf,
                         partial_reasoning: reasoning_buf,
                     });
@@ -592,9 +588,7 @@ impl HttpModelClient {
                 obj.insert("tools".to_string(), Value::Array(req.openai_tools.to_vec()));
             }
         }
-        let payload_bytes = serde_json::to_vec(&body).map(|v| v.len()).unwrap_or(0);
-        let first_byte_timeout =
-            effective_first_byte_timeout(self.first_byte_timeout, payload_bytes);
+        let first_byte_timeout = effective_first_byte_timeout(self.first_byte_timeout);
         let first_byte_deadline = Instant::now() + first_byte_timeout;
 
         let response = match self
@@ -620,7 +614,7 @@ impl HttpModelClient {
                         .bearer_auth(req.config.api_key.trim())
                         .header("Accept", "text/event-stream")
                         .json(&body),
-                    first_byte_timeout,
+                    first_byte_deadline.saturating_duration_since(Instant::now()),
                     cancel_rx,
                 )
                 .await?
@@ -675,9 +669,7 @@ impl HttpModelClient {
                 obj.insert("tools".to_string(), Value::Array(req.claude_tools.to_vec()));
             }
         }
-        let payload_bytes = serde_json::to_vec(&body).map(|v| v.len()).unwrap_or(0);
-        let first_byte_timeout =
-            effective_first_byte_timeout(self.first_byte_timeout, payload_bytes);
+        let first_byte_timeout = effective_first_byte_timeout(self.first_byte_timeout);
         let first_byte_deadline = Instant::now() + first_byte_timeout;
 
         let response = self
@@ -735,7 +727,7 @@ impl HttpModelClient {
                         return Ok(None);
                     }
                     if changed.is_err() {
-                        match tokio::time::timeout(first_byte_timeout, &mut send_fut).await {
+                        match tokio::time::timeout_at(sleep_fut.deadline(), &mut send_fut).await {
                             Ok(res) => break Ok(res),
                             Err(_) => break Err(()),
                         }
@@ -754,7 +746,9 @@ impl HttpModelClient {
                         "Gateway first-byte timeout after {}ms",
                         first_byte_timeout.as_millis()
                     )),
-                    retryable: true,
+                    // The turn has used its first-byte budget; a new attempt must not
+                    // restart that budget and exceed the 70-second B9 bound.
+                    retryable: false,
                     partial_content: String::new(),
                     partial_reasoning: String::new(),
                 });
