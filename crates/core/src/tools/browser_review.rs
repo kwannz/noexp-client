@@ -1,6 +1,4 @@
 use std::collections::HashSet;
-
-use serde_json::json;
 use tokio::sync::watch;
 
 use kernel::{
@@ -575,20 +573,6 @@ pub async fn run_guarded_browser_actions(
     })?;
     out.step_logs = combined_logs;
     Ok(BrowserGuardOutcome::Completed(out))
-}
-
-/// Formats a `BrowserHandOffInfo` into a structured tool payload instructing the model
-/// to end this turn cleanly and guide the user to complete login / CAPTCHA in ego lite.
-pub fn format_handoff_tool_payload(info: &BrowserHandOffInfo) -> AppResult<String> {
-    let payload = json!({
-        "handOff": true,
-        "spaceId": info.space_id,
-        "url": info.url,
-        "reason": info.reason,
-        "instructions": info.instructions,
-        "nextStep": "End this turn now and ask the user to complete login/verification in ego lite. Do not retry browser actions until the user confirms they are done."
-    });
-    Ok(serde_json::to_string(&payload)?)
 }
 
 #[cfg(test)]

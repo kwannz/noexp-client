@@ -97,14 +97,6 @@ impl MasterCleanupGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.remove(alias);
     }
-
-    fn tracked_count(&self) -> usize {
-        let guard = self
-            .active_aliases
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.len()
-    }
 }
 
 impl Drop for MasterCleanupGuard {
@@ -195,10 +187,6 @@ impl SystemSshExecutor {
 
     pub fn socket_dir(&self) -> &Path {
         &self.socket_dir
-    }
-
-    pub fn tracked_master_count(&self) -> usize {
-        self.cleanup.tracked_count()
     }
 
     fn ensure_socket_dir(&self) -> AppResult<()> {

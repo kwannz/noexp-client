@@ -177,7 +177,8 @@ impl GuardPolicy {
     }
 
     /// Resets all exceptions and user rules back to factory defaults (Section 6.10).
-    pub fn reset_to_defaults(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn reset_to_defaults(&mut self) {
         self.default_exceptions.clear();
         self.user_rules.clear();
         tracing::info!(

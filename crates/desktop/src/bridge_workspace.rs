@@ -1,76 +1,119 @@
-//! Round 3 v0.4.0 Tauri IPC bridge commands (`crates/desktop/src/bridge_workspace.rs`).
-//!
-//! 1:1 parity with the 16 Round 3 `Command` variants in `crates/kernel`.
+//! Tauri IPC bridge commands for Workspace, Git, Permissions, Terminal, Workflows & Background Tasks.
 
+use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{
-    AppResult, BackgroundTaskInfo, Conversation, ExternalCliTool, GitCheckpoint, PermissionMode,
-    TerminalExecRequest, TerminalExecResult, WorkflowStage, WorkflowState, WorkspaceStatus,
-};
+use kernel::{AppResult, Command, PermissionMode, TerminalExecRequest, WorkflowStage, WorkflowState};
+
+use crate::bridge::dispatch_tauri;
 
 #[tauri::command]
-pub fn bind_workspace(
+pub async fn bind_workspace(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     workspace_root: Option<String>,
-) -> AppResult<Conversation> {
-    state.bind_workspace(&conversation_id, workspace_root.as_deref())
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::BindWorkspace {
+            conversation_id,
+            workspace_root,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn get_workspace_status(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<WorkspaceStatus> {
-    state.get_workspace_status(&conversation_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetWorkspaceStatus { conversation_id }).await
 }
 
 #[tauri::command]
 pub async fn create_git_worktree(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     branch_name: String,
-) -> AppResult<Conversation> {
-    state.create_git_worktree(&conversation_id, &branch_name).await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::CreateGitWorktree {
+            conversation_id,
+            branch_name,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn get_git_diff(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<String> {
-    state.get_git_diff(&conversation_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetGitDiff { conversation_id }).await
 }
 
 #[tauri::command]
 pub async fn create_checkpoint(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     label: String,
-) -> AppResult<GitCheckpoint> {
-    state.create_checkpoint(&conversation_id, &label).await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::CreateCheckpoint {
+            conversation_id,
+            label,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn rollback_checkpoint(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     checkpoint_id: String,
-) -> AppResult<String> {
-    state
-        .rollback_checkpoint(&conversation_id, &checkpoint_id)
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RollbackCheckpoint {
+            conversation_id,
+            checkpoint_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn set_conversation_permission(
+pub async fn set_conversation_permission(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     mode: PermissionMode,
-) -> AppResult<Conversation> {
-    state.set_conversation_permission(&conversation_id, mode)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::SetConversationPermission {
+            conversation_id,
+            mode,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -78,48 +121,52 @@ pub async fn execute_terminal_command(
     app: AppHandle,
     state: State<'_, AppContext>,
     req: TerminalExecRequest,
-) -> AppResult<TerminalExecResult> {
-    let sink = crate::bridge::make_tauri_event_sink(app);
-    state.execute_terminal_command(req, sink).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ExecuteTerminalCommand { req }).await
 }
 
 #[tauri::command]
 pub async fn cancel_terminal_command(
+    app: AppHandle,
     state: State<'_, AppContext>,
     exec_id: String,
-) -> AppResult<bool> {
-    state.cancel_terminal_command(&exec_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CancelTerminalCommand { exec_id }).await
 }
 
 #[tauri::command]
 pub async fn probe_external_clis(
+    app: AppHandle,
     state: State<'_, AppContext>,
-) -> AppResult<Vec<ExternalCliTool>> {
-    state.probe_external_clis().await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ProbeExternalClis).await
 }
 
 #[tauri::command]
-pub fn get_workflow_state(
+pub async fn get_workflow_state(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<WorkflowState> {
-    state.get_workflow_state(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetWorkflowState { conversation_id }).await
 }
 
 #[tauri::command]
-pub fn save_workflow_plan(
+pub async fn save_workflow_plan(
+    app: AppHandle,
     ctx: State<'_, AppContext>,
     state: WorkflowState,
-) -> AppResult<WorkflowState> {
-    ctx.save_workflow_plan(state)
+) -> AppResult<Value> {
+    dispatch_tauri(app, ctx, Command::SaveWorkflowPlan { state }).await
 }
 
 #[tauri::command]
 pub async fn approve_workflow_plan(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<WorkflowState> {
-    state.approve_workflow_plan(&conversation_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ApproveWorkflowPlan { conversation_id }).await
 }
 
 #[tauri::command]
@@ -128,22 +175,31 @@ pub async fn advance_workflow_stage(
     state: State<'_, AppContext>,
     conversation_id: String,
     stage: WorkflowStage,
-) -> AppResult<WorkflowState> {
-    let sink = crate::bridge::make_tauri_event_sink(app);
-    state
-        .advance_workflow_stage_async(&conversation_id, stage, sink)
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::AdvanceWorkflowStage {
+            conversation_id,
+            stage,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn list_background_tasks(state: State<'_, AppContext>) -> AppResult<Vec<BackgroundTaskInfo>> {
-    state.list_background_tasks()
+pub async fn list_background_tasks(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListBackgroundTasks).await
 }
 
 #[tauri::command]
 pub async fn cancel_background_task(
+    app: AppHandle,
     state: State<'_, AppContext>,
     task_id: String,
-) -> AppResult<bool> {
-    state.cancel_background_task(&task_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CancelBackgroundTask { task_id }).await
 }

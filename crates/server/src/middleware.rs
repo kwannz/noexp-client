@@ -16,10 +16,6 @@ pub struct HostOriginPolicy {
 }
 
 impl HostOriginPolicy {
-    pub fn for_loopback_port(port: u16) -> Self {
-        Self::for_port_with_hosts(port, &[], false)
-    }
-
     /// Builds a strict `Host` & `Origin` allowlist that ALWAYS permits local loopback
     /// (`127.0.0.1`, `localhost`, `[::1]`) and, when LAN hosts are configured, also permits
     /// those explicit LAN IPv4 / hostname entries while rejecting all other hosts/origins (403).

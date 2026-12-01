@@ -19,8 +19,8 @@ use kernel::{
     RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunStartedResponse, RunTraceEvent,
     ScenarioPreset, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
     SitePermission, SkillCategory, SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig,
-    SshHostState, SshHostSummary, TelemetryConfig, TelemetryMode, TelemetryPreview,
-    TerminalExecRequest, TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority,
+    SshHostState, SshHostSummary, TerminalExecRequest, TerminalExecResult,
+    TerminalStreamChunkPayload, TodoItem, TodoPriority,
     TokenBudget, TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem,
     WorkTaskStatus, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
@@ -89,9 +89,6 @@ fn export_all_to_dir(dir: &Path) {
     GuardRulesSnapshot::export_all_to(dir).expect("export GuardRulesSnapshot");
     CustomRoleConfig::export_all_to(dir).expect("export CustomRoleConfig");
     AgentRoleInfo::export_all_to(dir).expect("export AgentRoleInfo");
-    TelemetryMode::export_all_to(dir).expect("export TelemetryMode");
-    TelemetryConfig::export_all_to(dir).expect("export TelemetryConfig");
-    TelemetryPreview::export_all_to(dir).expect("export TelemetryPreview");
     HealthCheckStatus::export_all_to(dir).expect("export HealthCheckStatus");
     HealthCheckItem::export_all_to(dir).expect("export HealthCheckItem");
     DiagnoseReport::export_all_to(dir).expect("export DiagnoseReport");

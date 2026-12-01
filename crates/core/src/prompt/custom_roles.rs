@@ -1,10 +1,10 @@
 //! Section 6.10 custom role validation and Layer 3 prompt formatting (`prompt`, Layer 1).
 //!
 //! Strictly obeys Rule 3 (`CORE_LAYER_ORDER`): lives in `prompt` (Layer 1) and NEVER imports
-//! `crate::tools`, `crate::run`, or `crate::orchestrate`. Layer 2 (`run::stage7_hooks`) passes
+//! `crate::tools`, `crate::run`, or `crate::orchestrate`. Layer 2 (`run::role_resolution`) passes
 //! the canonical valid tool list into `validate_custom_role`.
 
-use kernel::{AppError, AppResult, CustomRoleConfig, ErrorClass, ScenarioPreset};
+use kernel::{AppError, AppResult, CustomRoleConfig, ErrorClass};
 
 pub const BUILTIN_ROLE_IDS: &[&str] = &["researcher", "operator", "builder", "verifier", "general"];
 pub const MAX_CUSTOM_ROLE_PROMPT_CHARS: usize = 8_000;
@@ -19,27 +19,6 @@ pub fn format_custom_role_l3_prompt(role: &CustomRoleConfig) -> String {
         role.name.trim(),
         role.system_prompt.trim()
     )
-}
-
-/// Converts a validated `CustomRoleConfig` into an L3 `ScenarioPreset` for prompt compilation.
-pub fn custom_role_to_preset(role: &CustomRoleConfig, default_model: &str) -> ScenarioPreset {
-    ScenarioPreset {
-        id: format!("custom-role:{}", role.id),
-        title: role.name.clone(),
-        subtitle: role.description.clone(),
-        icon: "bot".to_string(),
-        system_prompt: format_custom_role_l3_prompt(role),
-        enabled_tools: role.allowed_tools.clone(),
-        default_model: default_model.to_string(),
-        category: kernel::SkillCategory::Custom,
-        tags: Vec::new(),
-        version: "1.0.0".to_string(),
-        recommended_role: Some(role.id.clone()),
-        allowed_tools: role.allowed_tools.clone(),
-        checklist: Vec::new(),
-        usage_count: 0,
-        updated_at: role.updated_at.clone(),
-    }
 }
 
 /// Validates a custom role against read-only built-in IDs, known allowed tools, and global limits.
@@ -200,7 +179,23 @@ mod tests {
         };
         validate_custom_role(&ok_role, &valid_tools, 1, 32, 5, 600).expect("valid role");
 
-        let preset = custom_role_to_preset(&ok_role, "gpt-4.1");
+        let preset = kernel::ScenarioPreset {
+            id: format!("custom-role:{}", ok_role.id),
+            title: ok_role.name.clone(),
+            subtitle: ok_role.description.clone(),
+            icon: "bot".to_string(),
+            system_prompt: format_custom_role_l3_prompt(&ok_role),
+            enabled_tools: ok_role.allowed_tools.clone(),
+            default_model: "gpt-4.1".to_string(),
+            category: kernel::SkillCategory::Custom,
+            tags: Vec::new(),
+            version: "1.0.0".to_string(),
+            recommended_role: Some(ok_role.id.clone()),
+            allowed_tools: ok_role.allowed_tools.clone(),
+            checklist: Vec::new(),
+            usage_count: 0,
+            updated_at: ok_role.updated_at.clone(),
+        };
         let cfg = GlobalConfig {
             global_user_rules: "Always respond in concise bullet points.".to_string(),
             ..Default::default()

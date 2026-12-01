@@ -1,3 +1,4 @@
+pub mod browser_lifecycle;
 pub mod concurrency;
 pub mod delegate_port;
 pub mod events;
@@ -5,11 +6,11 @@ pub mod finalize;
 pub mod grounding_gate;
 pub mod limits;
 pub mod loop_guard;
+pub mod memory_recall;
 pub mod prepare;
 pub mod protocol_helpers;
+pub mod role_resolution;
 pub mod runner;
-pub mod stage5_hooks;
-pub mod stage7_hooks;
 pub mod streaming;
 pub mod sub_run;
 pub mod tool_batch;
@@ -37,6 +38,6 @@ pub use sub_run::{SubRunOutcome, SubRunSpec};
 #[cfg(test)]
 mod tests_compactor;
 #[cfg(test)]
-mod tests_stage4;
+mod tests_loop_and_retry;
 #[cfg(test)]
-mod tests_stage5;
+mod tests_browser_and_memory;

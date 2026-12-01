@@ -15,6 +15,7 @@ pub use crate::ego::script::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot,
     DEFAULT_MAX_SNAPSHOT_CHARS,
 };
+#[cfg(test)]
 use crate::ego::BrowserDriver;
 use kernel::{
     AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus, ErrorClass,
@@ -334,18 +335,14 @@ impl EgoLiteDriver {
         resolve_binary_for_config(&self.config)
     }
 
-    /// Returns `true` if the `ego-browser` binary is currently available on this host.
-    pub fn is_installed(&self) -> bool {
-        self.resolve_binary_path().is_ok()
-    }
-
     /// Returns the cached `ego-browser --version` string if probed.
     pub async fn cached_version(&self) -> Option<String> {
         self.cached_version.read().await.clone()
     }
 
     /// Returns the tracked TaskSpace ownership state for `space_id`.
-    pub async fn space_control_state(&self, space_id: &str) -> Option<BrowserControlState> {
+    #[cfg(test)]
+    pub(crate) async fn space_control_state(&self, space_id: &str) -> Option<BrowserControlState> {
         self.spaces
             .read()
             .await
@@ -441,7 +438,8 @@ impl EgoLiteDriver {
     }
 
     /// Closes and cleans up all noexp-created spaces associated with a deleted conversation (Section 6.7).
-    pub async fn release_spaces_for_conversation(&self, conversation_id: &str) -> usize {
+    #[cfg(test)]
+    pub(crate) async fn release_spaces_for_conversation(&self, conversation_id: &str) -> usize {
         let space_ids: Vec<String> = {
             let guard = self.spaces.read().await;
             guard

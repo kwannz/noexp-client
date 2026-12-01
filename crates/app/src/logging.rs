@@ -1,7 +1,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use kernel::{AppError, AppResult, ErrorClass, LogSink};
@@ -286,7 +286,7 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
 }
 
 /// Reads up to `max_lines` most recent log lines from `<data_dir>/logs/noexp-*.log`
-/// for sanitized Full-Logs telemetry preview & upload (Section 7.3).
+/// for local diagnostic snapshots.
 pub fn read_recent_log_lines(data_dir: &Path, max_lines: usize) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
@@ -326,6 +326,103 @@ pub fn read_recent_log_lines(data_dir: &Path, max_lines: usize) -> Vec<String> {
     }
     collected.reverse();
     collected
+}
+
+/// Per-process authentication header for local monitor ingest endpoints.
+pub const REPORTER_TOKEN_HEADER: &str = "x-noexp-reporter-token";
+
+static PROCESS_REPORTER_TOKEN: OnceLock<String> = OnceLock::new();
+
+/// Returns the per-process random 64-hex-char token attached to local ingest requests.
+pub fn process_reporter_token() -> &'static str {
+    PROCESS_REPORTER_TOKEN
+        .get_or_init(|| {
+            format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            )
+        })
+        .as_str()
+}
+
+fn redact_prefixed_token(input: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find(prefix) {
+        out.push_str(&rest[..pos]);
+        out.push_str("[REDACTED]");
+        let after = &rest[pos + prefix.len()..];
+        let token_len = after
+            .bytes()
+            .take_while(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
+            })
+            .count();
+        rest = &after[token_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_kv_secret(input: &str, key_marker: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let lower = input.to_ascii_lowercase();
+    let marker_lower = key_marker.to_ascii_lowercase();
+    let mut cursor = 0;
+    while let Some(rel_pos) = lower[cursor..].find(&marker_lower) {
+        let abs_pos = cursor + rel_pos;
+        let val_start = abs_pos + key_marker.len();
+        out.push_str(&input[cursor..val_start]);
+        let after = &input[val_start..];
+        let trimmed_ws_len = after
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'"' || *b == b'\'')
+            .count();
+        out.push_str(&after[..trimmed_ws_len]);
+        let val_body = &after[trimmed_ws_len..];
+        let secret_len = val_body
+            .bytes()
+            .take_while(|b| {
+                !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b'}' | b';')
+            })
+            .count();
+        out.push_str("[REDACTED]");
+        cursor = val_start + trimmed_ws_len + secret_len;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// Redacts API keys, Bearer tokens, and secret key-value assignments from a diagnostic log line.
+pub fn sanitize_log_line(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for prefix in ["sk-ant-", "sk-proj-", "sk-", "Bearer ", "bearer "] {
+        s = redact_prefixed_token(&s, prefix);
+    }
+    for marker in [
+        "api_key=",
+        "apiKey=",
+        "api_key:",
+        "apiKey:",
+        "\"api_key\":",
+        "\"apiKey\":",
+        "x-api-key:",
+        "x-api-key=",
+        "authorization:",
+        "password=",
+        "\"password\":",
+        "password:",
+        "token=",
+        "\"token\":",
+        "token:",
+        "secret=",
+        "\"secret\":",
+        "secret:",
+    ] {
+        s = redact_kv_secret(&s, marker);
+    }
+    s
 }
 
 #[cfg(test)]

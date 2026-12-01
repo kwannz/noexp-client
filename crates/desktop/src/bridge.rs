@@ -1,18 +1,16 @@
+//! Primary Tauri IPC bridge commands routed through the unified static `AppContext::dispatch` table.
+
 use std::sync::Arc;
 
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
 use app::AppContext;
 use kernel::{
-    AgentRoleInfo, AppResult, ApprovalDecision, ApprovalRequest, BrowserExecRequest,
-    BrowserExecResult, BrowserProfileInfo, BrowserSpaceState, CapabilityKind, ClientLogEntry,
-    CompactionSegment, Conversation, ConversationCapability, ConversationPalaceMount,
-    ConversationTreeView, CustomRoleConfig, DiagnoseReport, EventSink, GlobalConfig,
-    GuardRuleException, GuardRulesSnapshot, HarnessEvent, MemoryEntry, MemorySource, ModelSpec,
-    OffloadedRef, PalaceConfig, PluginManifest, PluginRecord, PromptEnhanceResult,
-    RetryMessageRequest, RunStartedResponse, RunTraceEvent, ScenarioPreset, SendMessageRequest,
-    SitePermission, SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig, SshHostSummary,
-    TelemetryConfig, TelemetryMode, TelemetryPreview, TokenBudget, UserGuardRule,
+    AppResult, ApprovalDecision, BrowserExecRequest, CapabilityKind, ClientLogEntry, Command,
+    CustomRoleConfig, EventSink, GlobalConfig, GuardRuleException, HarnessEvent, MemoryEntry,
+    MemorySource, PalaceConfig, PluginManifest, RetryMessageRequest, SendMessageRequest,
+    SshExecRequest, SshHostConfig, UserGuardRule,
 };
 
 pub(crate) fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
@@ -41,160 +39,259 @@ pub(crate) fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
     })
 }
 
-#[tauri::command]
-pub fn get_config(state: State<'_, AppContext>) -> AppResult<GlobalConfig> {
-    state.get_config()
+pub(crate) async fn dispatch_tauri(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    cmd: Command,
+) -> AppResult<Value> {
+    state.dispatch(cmd, make_tauri_event_sink(app)).await
 }
 
 #[tauri::command]
-pub fn save_config(state: State<'_, AppContext>, config: GlobalConfig) -> AppResult<GlobalConfig> {
-    state.save_config(&config)
+pub async fn get_config(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetConfig).await
 }
 
 #[tauri::command]
-pub fn list_models(state: State<'_, AppContext>) -> AppResult<Vec<ModelSpec>> {
-    state.list_models()
+pub async fn save_config(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    config: GlobalConfig,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveConfig { config }).await
 }
 
 #[tauri::command]
-pub async fn sync_gateway_models(state: State<'_, AppContext>) -> AppResult<Vec<ModelSpec>> {
-    state.sync_gateway_models().await
+pub async fn list_models(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListModels).await
+}
+
+#[tauri::command]
+pub async fn sync_gateway_models(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SyncGatewayModels).await
 }
 
 #[tauri::command]
 pub async fn test_gateway_connection(
+    app: AppHandle,
     state: State<'_, AppContext>,
     config: GlobalConfig,
-) -> AppResult<Vec<ModelSpec>> {
-    state.test_gateway_connection(&config).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::TestGatewayConnection { config }).await
 }
 
 #[tauri::command]
-pub fn list_presets(state: State<'_, AppContext>) -> AppResult<Vec<ScenarioPreset>> {
-    state.list_presets()
+pub async fn list_presets(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListPresets).await
 }
 
 #[tauri::command]
-pub fn list_conversations(
+pub async fn list_conversations(
+    app: AppHandle,
     state: State<'_, AppContext>,
     query: Option<String>,
-) -> AppResult<Vec<Conversation>> {
-    state.list_conversations(query.as_deref())
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListConversations { query }).await
 }
 
 #[tauri::command]
-pub fn create_conversation(
+pub async fn create_conversation(
+    app: AppHandle,
     state: State<'_, AppContext>,
     title: Option<String>,
     model: Option<String>,
     preset_id: Option<String>,
-) -> AppResult<Conversation> {
-    state.create_conversation(title, model, preset_id)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::CreateConversation {
+            title,
+            active_model: model,
+            preset_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn rename_conversation(
+pub async fn rename_conversation(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     title: String,
-) -> AppResult<Conversation> {
-    state.rename_conversation(&conversation_id, &title)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RenameConversation {
+            conversation_id,
+            title,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn update_conversation_model(
+pub async fn update_conversation_model(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     model: String,
-) -> AppResult<Conversation> {
-    state.update_conversation_model(&conversation_id, &model)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::UpdateConversationModel {
+            conversation_id,
+            model,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn update_conversation_preset(
+pub async fn update_conversation_preset(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     preset_id: Option<String>,
-) -> AppResult<Conversation> {
-    state.update_conversation_preset(&conversation_id, preset_id.as_deref())
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::UpdateConversationPreset {
+            conversation_id,
+            preset_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn compact_conversation(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<ConversationTreeView> {
-    state.compact_conversation(&conversation_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CompactConversation { conversation_id }).await
 }
 
 #[tauri::command]
 pub async fn delete_conversation(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<bool> {
-    state.delete_conversation(&conversation_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteConversation { conversation_id }).await
 }
 
 #[tauri::command]
-pub fn get_conversation_tree(
+pub async fn get_conversation_tree(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<ConversationTreeView> {
-    state.get_conversation_tree(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetConversationTree { conversation_id }).await
 }
 
 #[tauri::command]
-pub fn switch_branch(
+pub async fn switch_branch(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     parent_id: String,
     child_id: String,
-) -> AppResult<ConversationTreeView> {
-    state.switch_branch(&conversation_id, &parent_id, &child_id)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::SwitchBranch {
+            conversation_id,
+            parent_id,
+            child_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn fork_conversation(
+pub async fn fork_conversation(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     from_message_id: String,
-) -> AppResult<Conversation> {
-    state.fork_conversation(&conversation_id, &from_message_id)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ForkConversation {
+            conversation_id,
+            from_message_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn set_message_muted(
+pub async fn set_message_muted(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     message_id: String,
     muted: bool,
-) -> AppResult<TokenBudget> {
-    state.set_message_muted(&conversation_id, &message_id, muted)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::SetMessageMuted {
+            conversation_id,
+            message_id,
+            muted,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn get_token_budget(
+pub async fn get_token_budget(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<TokenBudget> {
-    state.get_token_budget(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetTokenBudget { conversation_id }).await
 }
 
 #[tauri::command]
-pub fn fetch_offloaded_ref(state: State<'_, AppContext>, ref_id: String) -> AppResult<OffloadedRef> {
-    state.fetch_offloaded_ref(&ref_id)
+pub async fn fetch_offloaded_ref(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    ref_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::FetchOffloadedRef { ref_id }).await
 }
 
 #[tauri::command]
 pub async fn enhance_prompt(
+    app: AppHandle,
     state: State<'_, AppContext>,
     raw_prompt: String,
     preset_id: Option<String>,
     model_id: Option<String>,
-) -> AppResult<PromptEnhanceResult> {
-    state
-        .enhance_prompt(&raw_prompt, preset_id.as_deref(), model_id.as_deref())
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::EnhancePrompt {
+            raw_prompt,
+            preset_id,
+            model_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -202,8 +299,8 @@ pub async fn send_message(
     app: AppHandle,
     state: State<'_, AppContext>,
     req: SendMessageRequest,
-) -> AppResult<RunStartedResponse> {
-    state.send_message(req, make_tauri_event_sink(app))
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SendMessage { req }).await
 }
 
 #[tauri::command]
@@ -211,18 +308,25 @@ pub async fn retry_message_with_model(
     app: AppHandle,
     state: State<'_, AppContext>,
     req: RetryMessageRequest,
-) -> AppResult<RunStartedResponse> {
-    state.retry_message_with_model(req, make_tauri_event_sink(app))
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::RetryMessageWithModel { req }).await
 }
 
 #[tauri::command]
-pub async fn cancel_run(state: State<'_, AppContext>, run_id: String) -> AppResult<bool> {
-    Ok(state.cancel_run(&run_id))
+pub async fn cancel_run(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    run_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CancelRun { run_id }).await
 }
 
 #[tauri::command]
-pub async fn list_browser_spaces(state: State<'_, AppContext>) -> AppResult<Vec<BrowserSpaceState>> {
-    state.list_browser_spaces().await
+pub async fn list_browser_spaces(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListBrowserSpaces).await
 }
 
 #[tauri::command]
@@ -231,19 +335,25 @@ pub async fn allocate_browser_space(
     state: State<'_, AppContext>,
     conversation_id: Option<String>,
     profile_id: Option<String>,
-) -> AppResult<BrowserSpaceState> {
-    let sink = make_tauri_event_sink(app);
-    state
-        .allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref())
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::AllocateBrowserSpace {
+            conversation_id,
+            profile_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn release_browser_space(
+    app: AppHandle,
     state: State<'_, AppContext>,
     space_id: String,
-) -> AppResult<bool> {
-    state.release_browser_space(&space_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ReleaseBrowserSpace { space_id }).await
 }
 
 #[tauri::command]
@@ -251,26 +361,35 @@ pub async fn execute_browser_script(
     app: AppHandle,
     state: State<'_, AppContext>,
     req: BrowserExecRequest,
-) -> AppResult<BrowserExecResult> {
-    let sink = make_tauri_event_sink(app);
-    state.execute_browser_script(req, sink.as_ref()).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ExecuteBrowserScript { req }).await
 }
 
 #[tauri::command]
-pub fn list_compaction_segments(
+pub async fn list_compaction_segments(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<Vec<CompactionSegment>> {
-    state.list_compaction_segments(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListCompactionSegments { conversation_id }).await
 }
 
 #[tauri::command]
-pub fn restore_compacted_segment(
+pub async fn restore_compacted_segment(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     segment_id: String,
-) -> AppResult<ConversationTreeView> {
-    state.restore_compacted_segment(&conversation_id, &segment_id)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RestoreCompactedSegment {
+            conversation_id,
+            segment_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -281,26 +400,39 @@ pub async fn resolve_approval(
     approved: bool,
     note: Option<String>,
     decision: Option<ApprovalDecision>,
-) -> AppResult<bool> {
-    let sink = make_tauri_event_sink(app);
-    state.resolve_approval_with_decision(&request_id, approved, note, decision, sink.as_ref())
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ResolveApproval {
+            request_id,
+            approved,
+            note,
+            decision,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn list_pending_approvals(
+    app: AppHandle,
     state: State<'_, AppContext>,
-) -> AppResult<Vec<ApprovalRequest>> {
-    Ok(state.list_pending_approvals())
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListPendingApprovals).await
 }
 
 #[tauri::command]
-pub fn list_ssh_config_aliases(state: State<'_, AppContext>) -> AppResult<Vec<SshConfigAlias>> {
-    state.list_ssh_config_aliases()
+pub async fn list_ssh_config_aliases(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListSshConfigAliases).await
 }
 
 #[tauri::command]
-pub async fn list_ssh_profiles(state: State<'_, AppContext>) -> AppResult<Vec<SshHostSummary>> {
-    state.list_ssh_profiles().await
+pub async fn list_ssh_profiles(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListSshProfiles).await
 }
 
 #[tauri::command]
@@ -308,14 +440,17 @@ pub async fn save_ssh_profile(
     app: AppHandle,
     state: State<'_, AppContext>,
     profile: SshHostConfig,
-) -> AppResult<SshHostSummary> {
-    let sink = make_tauri_event_sink(app);
-    state.save_ssh_profile(&profile, sink.as_ref()).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveSshProfile { profile }).await
 }
 
 #[tauri::command]
-pub fn delete_ssh_profile(state: State<'_, AppContext>, profile_id: String) -> AppResult<bool> {
-    state.delete_ssh_profile(&profile_id)
+pub async fn delete_ssh_profile(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    profile_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteSshProfile { profile_id }).await
 }
 
 #[tauri::command]
@@ -324,11 +459,16 @@ pub async fn connect_ssh_profile(
     state: State<'_, AppContext>,
     profile_id: String,
     read_only_mode: bool,
-) -> AppResult<SshHostSummary> {
-    let sink = make_tauri_event_sink(app);
-    state
-        .connect_ssh_profile(&profile_id, read_only_mode, sink.as_ref())
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ConnectSshProfile {
+            profile_id,
+            read_only_mode: Some(read_only_mode),
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -336,11 +476,8 @@ pub async fn disconnect_ssh_profile(
     app: AppHandle,
     state: State<'_, AppContext>,
     profile_id: String,
-) -> AppResult<SshHostSummary> {
-    let sink = make_tauri_event_sink(app);
-    state
-        .disconnect_ssh_profile(&profile_id, sink.as_ref())
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DisconnectSshProfile { profile_id }).await
 }
 
 #[tauri::command]
@@ -348,72 +485,109 @@ pub async fn execute_ssh_command(
     app: AppHandle,
     state: State<'_, AppContext>,
     req: SshExecRequest,
-) -> AppResult<SshExecResult> {
-    let sink = make_tauri_event_sink(app);
-    state.execute_ssh_command(req, sink.as_ref()).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ExecuteSshCommand { req }).await
 }
 
 #[tauri::command]
-pub fn get_run_trace(
+pub async fn get_run_trace(
+    app: AppHandle,
     state: State<'_, AppContext>,
     run_id: Option<String>,
     conversation_id: Option<String>,
     limit: Option<u32>,
-) -> AppResult<Vec<RunTraceEvent>> {
-    state.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GetRunTrace {
+            run_id,
+            conversation_id,
+            limit,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn report_client_log(
+pub async fn report_client_log(
+    app: AppHandle,
     state: State<'_, AppContext>,
     entry: ClientLogEntry,
-) -> AppResult<bool> {
-    state.report_client_log(&entry)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ReportClientLog { entry }).await
 }
 
 #[tauri::command]
-pub fn list_palaces(state: State<'_, AppContext>) -> AppResult<Vec<PalaceConfig>> {
-    state.list_palaces()
+pub async fn list_palaces(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListPalaces).await
 }
 
 #[tauri::command]
-pub fn save_palace(state: State<'_, AppContext>, palace: PalaceConfig) -> AppResult<PalaceConfig> {
-    state.save_palace(&palace)
+pub async fn save_palace(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    palace: PalaceConfig,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SavePalace { palace }).await
 }
 
 #[tauri::command]
-pub fn delete_palace(state: State<'_, AppContext>, palace_id: String) -> AppResult<bool> {
-    state.delete_palace(&palace_id)
+pub async fn delete_palace(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    palace_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeletePalace { palace_id }).await
 }
 
 #[tauri::command]
-pub fn mount_palaces(
+pub async fn mount_palaces(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     palace_ids: Vec<String>,
-) -> AppResult<Vec<ConversationPalaceMount>> {
-    state.mount_palaces(&conversation_id, &palace_ids)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::MountPalaces {
+            conversation_id,
+            palace_ids,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn list_mounted_palaces(
+pub async fn list_mounted_palaces(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<Vec<ConversationPalaceMount>> {
-    state.list_mounted_palaces(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListMountedPalaces { conversation_id }).await
 }
 
 #[tauri::command]
 pub async fn list_memories(
+    app: AppHandle,
     state: State<'_, AppContext>,
     palace_id: String,
     room: Option<String>,
     query: Option<String>,
     limit: Option<u32>,
-) -> AppResult<Vec<MemoryEntry>> {
-    state
-        .list_memories(&palace_id, room.as_deref(), query.as_deref(), limit)
-        .await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ListMemories {
+            palace_id,
+            room,
+            query,
+            limit,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -427,242 +601,288 @@ pub async fn remember_entry(
     conversation_id: Option<String>,
     message_id: Option<String>,
     source: Option<MemorySource>,
-) -> AppResult<MemoryEntry> {
-    let sink = make_tauri_event_sink(app);
-    state
-        .remember_entry(
-            &palace_id,
-            &room,
-            &content,
+) -> AppResult<Value> {
+    let resolved_source = match source {
+        Some(s) => s,
+        None => MemorySource::ExplicitUser,
+    };
+    dispatch_tauri(
+        app,
+        state,
+        Command::RememberEntry {
+            palace_id,
+            room,
+            content,
             conversation_id,
             message_id,
-            source.unwrap_or(MemorySource::ExplicitUser),
-            sink.as_ref(),
-        )
-        .await
+            source: resolved_source,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn delete_memory(
+    app: AppHandle,
     state: State<'_, AppContext>,
     palace_id: String,
     entry_id: String,
-) -> AppResult<bool> {
-    state.delete_memory(&palace_id, &entry_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::DeleteMemory {
+            palace_id,
+            entry_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn export_palace(
+    app: AppHandle,
     state: State<'_, AppContext>,
     palace_id: String,
-) -> AppResult<Vec<MemoryEntry>> {
-    state.export_palace(&palace_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ExportPalace { palace_id }).await
 }
 
 #[tauri::command]
 pub async fn import_palace(
+    app: AppHandle,
     state: State<'_, AppContext>,
     palace_id: String,
     entries: Vec<MemoryEntry>,
-) -> AppResult<usize> {
-    state.import_palace(&palace_id, &entries).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ImportPalace { palace_id, entries }).await
 }
 
 #[tauri::command]
 pub async fn rebuild_palace_index(
+    app: AppHandle,
     state: State<'_, AppContext>,
     palace_id: String,
-) -> AppResult<usize> {
-    state.rebuild_palace_index(&palace_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::RebuildPalaceIndex { palace_id }).await
 }
 
 #[tauri::command]
 pub async fn list_browser_profiles(
+    app: AppHandle,
     state: State<'_, AppContext>,
-) -> AppResult<Vec<BrowserProfileInfo>> {
-    state.list_browser_profiles().await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListBrowserProfiles).await
 }
 
 #[tauri::command]
 pub async fn cancel_browser_exec(
+    app: AppHandle,
     state: State<'_, AppContext>,
     space_id: String,
-) -> AppResult<bool> {
-    state.cancel_browser_exec(&space_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CancelBrowserExec { space_id }).await
 }
 
 #[tauri::command]
-pub fn list_site_permissions(
+pub async fn list_site_permissions(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<Vec<SitePermission>> {
-    state.list_site_permissions(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListSitePermissions { conversation_id }).await
 }
 
 #[tauri::command]
-pub fn revoke_site_permission(
+pub async fn revoke_site_permission(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     origin: String,
-) -> AppResult<bool> {
-    state.revoke_site_permission(&conversation_id, &origin)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RevokeSitePermission {
+            conversation_id,
+            origin,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn list_conversation_capabilities(
+pub async fn list_conversation_capabilities(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
-) -> AppResult<Vec<ConversationCapability>> {
-    state.list_conversation_capabilities(&conversation_id)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ListConversationCapabilities { conversation_id },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn revoke_conversation_capability(
+pub async fn revoke_conversation_capability(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     capability: CapabilityKind,
-) -> AppResult<bool> {
-    state.revoke_conversation_capability(&conversation_id, capability)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RevokeConversationCapability {
+            conversation_id,
+            capability,
+        },
+    )
+    .await
 }
 
-// --- Stage 7 Tauri commands ---
-
 #[tauri::command]
-pub fn list_plugins(state: State<'_, AppContext>) -> AppResult<Vec<PluginRecord>> {
-    state.list_plugins()
+pub async fn list_plugins(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListPlugins).await
 }
 
 #[tauri::command]
-pub fn register_plugin_manifest(
+pub async fn register_plugin_manifest(
+    app: AppHandle,
     state: State<'_, AppContext>,
     manifest: PluginManifest,
-) -> AppResult<PluginRecord> {
-    state.register_plugin_manifest(manifest)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::RegisterPluginManifest { manifest }).await
 }
 
 #[tauri::command]
 pub async fn approve_plugin_start(
+    app: AppHandle,
     state: State<'_, AppContext>,
     plugin_id: String,
-) -> AppResult<PluginRecord> {
-    state.approve_plugin_start(&plugin_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ApprovePluginStart { plugin_id }).await
 }
 
 #[tauri::command]
-pub fn enable_plugin_tools(
+pub async fn enable_plugin_tools(
+    app: AppHandle,
     state: State<'_, AppContext>,
     plugin_id: String,
-) -> AppResult<PluginRecord> {
-    state.enable_plugin_tools(&plugin_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::EnablePluginTools { plugin_id }).await
 }
 
 #[tauri::command]
 pub async fn disable_plugin(
+    app: AppHandle,
     state: State<'_, AppContext>,
     plugin_id: String,
-) -> AppResult<PluginRecord> {
-    state.disable_plugin(&plugin_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DisablePlugin { plugin_id }).await
 }
 
 #[tauri::command]
-pub async fn delete_plugin(state: State<'_, AppContext>, plugin_id: String) -> AppResult<bool> {
-    state.delete_plugin(&plugin_id).await
+pub async fn delete_plugin(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    plugin_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeletePlugin { plugin_id }).await
 }
 
 #[tauri::command]
-pub fn set_plugin_tool_auto_approve(
+pub async fn set_plugin_tool_auto_approve(
+    app: AppHandle,
     state: State<'_, AppContext>,
     plugin_id: String,
     tool_name: String,
     auto_approve: bool,
-) -> AppResult<PluginRecord> {
-    state.set_plugin_tool_auto_approve(&plugin_id, &tool_name, auto_approve)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::SetPluginToolAutoApprove {
+            plugin_id,
+            tool_name,
+            auto_approve,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn list_guard_rules(state: State<'_, AppContext>) -> AppResult<GuardRulesSnapshot> {
-    state.list_guard_rules()
+pub async fn list_guard_rules(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListGuardRules).await
 }
 
 #[tauri::command]
-pub fn save_user_guard_rule(
+pub async fn save_user_guard_rule(
+    app: AppHandle,
     state: State<'_, AppContext>,
     rule: UserGuardRule,
-) -> AppResult<UserGuardRule> {
-    state.save_user_guard_rule(rule)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveUserGuardRule { rule }).await
 }
 
 #[tauri::command]
-pub fn delete_user_guard_rule(state: State<'_, AppContext>, rule_id: String) -> AppResult<bool> {
-    state.delete_user_guard_rule(&rule_id)
+pub async fn delete_user_guard_rule(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    rule_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteUserGuardRule { rule_id }).await
 }
 
 #[tauri::command]
-pub fn save_rule_exception(
+pub async fn save_rule_exception(
+    app: AppHandle,
     state: State<'_, AppContext>,
     exception: GuardRuleException,
-) -> AppResult<GuardRuleException> {
-    state.save_rule_exception(exception)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveRuleException { exception }).await
 }
 
 #[tauri::command]
-pub fn delete_rule_exception(
+pub async fn delete_rule_exception(
+    app: AppHandle,
     state: State<'_, AppContext>,
     exception_id: String,
-) -> AppResult<bool> {
-    state.delete_rule_exception(&exception_id)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteRuleException { exception_id }).await
 }
 
 #[tauri::command]
-pub fn reset_guard_rules(state: State<'_, AppContext>) -> AppResult<GuardRulesSnapshot> {
-    state.reset_guard_rules()
+pub async fn reset_guard_rules(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ResetGuardRules).await
 }
 
 #[tauri::command]
-pub fn list_agent_roles(state: State<'_, AppContext>) -> AppResult<Vec<AgentRoleInfo>> {
-    state.list_agent_roles()
+pub async fn list_agent_roles(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListAgentRoles).await
 }
 
 #[tauri::command]
-pub fn save_custom_role(
+pub async fn save_custom_role(
+    app: AppHandle,
     state: State<'_, AppContext>,
     role: CustomRoleConfig,
-) -> AppResult<CustomRoleConfig> {
-    state.save_custom_role(role)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveCustomRole { role }).await
 }
 
 #[tauri::command]
-pub fn delete_custom_role(state: State<'_, AppContext>, role_id: String) -> AppResult<bool> {
-    state.delete_custom_role(&role_id)
-}
-
-#[tauri::command]
-pub fn get_telemetry_config(state: State<'_, AppContext>) -> AppResult<TelemetryConfig> {
-    state.get_telemetry_config()
-}
-
-#[tauri::command]
-pub fn save_telemetry_config(
+pub async fn delete_custom_role(
+    app: AppHandle,
     state: State<'_, AppContext>,
-    config: TelemetryConfig,
-) -> AppResult<TelemetryConfig> {
-    state.save_telemetry_config(config)
+    role_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteCustomRole { role_id }).await
 }
 
 #[tauri::command]
-pub fn preview_telemetry_payload(
-    state: State<'_, AppContext>,
-    mode: Option<TelemetryMode>,
-) -> AppResult<TelemetryPreview> {
-    state.preview_telemetry_payload(mode)
-}
-
-#[tauri::command]
-pub async fn flush_telemetry_now(state: State<'_, AppContext>) -> AppResult<bool> {
-    state.flush_telemetry_now().await
-}
-
-#[tauri::command]
-pub async fn run_diagnose(state: State<'_, AppContext>) -> AppResult<DiagnoseReport> {
-    state.run_diagnose().await
+pub async fn run_diagnose(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::RunDiagnose).await
 }

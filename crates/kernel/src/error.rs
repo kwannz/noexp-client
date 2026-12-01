@@ -115,16 +115,6 @@ impl AppError {
         s
     }
 
-    pub fn with_location(self, file: &str, line: u32, module: Option<&str>) -> Self {
-        let mut s = self.promote_to_coded();
-        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s {
-            meta.source_file = Some(normalize_source_file(file));
-            meta.source_line = Some(line);
-            if let Some(m) = module { meta.module_path = Some(m.to_string()); }
-        }
-        s
-    }
-
     pub fn with_module(self, module: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
         if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.module_path = Some(module.into()); }

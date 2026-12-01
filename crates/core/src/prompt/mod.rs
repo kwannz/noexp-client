@@ -5,7 +5,7 @@ pub mod skill_and_role;
 pub mod templates;
 
 #[cfg(test)]
-mod tests_stage5;
+mod tests_memory_prompt;
 
 pub use compiler::{
     build_layer1_protocol, compile_prompt, compile_prompt_with_rag, compile_prompt_with_segments,

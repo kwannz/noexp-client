@@ -3,9 +3,9 @@ use rusqlite::{params, OptionalExtension, Row};
 use uuid::Uuid;
 
 use kernel::{AppError, AppResult, BrowserControlState, Conversation};
+use crate::palaces_permissions::parse_control_state;
 use crate::sqlite::SqliteStore;
-use crate::stage5_state::parse_control_state;
-use crate::stage9_workspace::{parse_permission_mode, permission_mode_str};
+use crate::workspace::{parse_permission_mode, permission_mode_str};
 use crate::DbResultExt;
 
 impl SqliteStore {

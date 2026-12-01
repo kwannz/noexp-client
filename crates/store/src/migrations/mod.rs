@@ -8,12 +8,13 @@ mod v001_initial;
 mod v002_run_trace;
 mod v003_offloaded_refs_conversation;
 mod v004_preset_versioning;
-mod v005_stage4_loop_context_ssh;
-mod v006_stage5_palaces_browser_caps;
-mod v007_stage7_plugins_rules_roles_telemetry;
-mod v008_goal_feedback_skills_schedules_tasks;
+mod v005_loop_context_ssh;
+mod v006_palaces_browser_caps;
+mod v007_plugins_rules_roles;
+mod v008_feedback_skills_schedules_tasks;
 mod v009_workspace_permissions_workflows;
 mod v010_run_lifecycle;
+mod v011_drop_legacy_ssh_profiles;
 
 pub struct Migration {
     pub version: u32,
@@ -44,23 +45,23 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 5,
-        name: "stage4_loop_context_ssh",
-        apply: v005_stage4_loop_context_ssh::apply,
+        name: "loop_context_ssh",
+        apply: v005_loop_context_ssh::apply,
     },
     Migration {
         version: 6,
-        name: "stage5_palaces_browser_caps",
-        apply: v006_stage5_palaces_browser_caps::apply,
+        name: "palaces_browser_caps",
+        apply: v006_palaces_browser_caps::apply,
     },
     Migration {
         version: 7,
-        name: "stage7_plugins_rules_roles_telemetry",
-        apply: v007_stage7_plugins_rules_roles_telemetry::apply,
+        name: "plugins_rules_roles",
+        apply: v007_plugins_rules_roles::apply,
     },
     Migration {
         version: 8,
-        name: "goal_feedback_skills_schedules_tasks",
-        apply: v008_goal_feedback_skills_schedules_tasks::apply,
+        name: "feedback_skills_schedules_tasks",
+        apply: v008_feedback_skills_schedules_tasks::apply,
     },
     Migration {
         version: 9,
@@ -72,9 +73,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_lifecycle",
         apply: v010_run_lifecycle::apply,
     },
+    Migration {
+        version: 11,
+        name: "drop_legacy_ssh_profiles",
+        apply: v011_drop_legacy_ssh_profiles::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 10;
+pub const LATEST_SCHEMA_VERSION: u32 = 11;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -379,18 +385,6 @@ mod tests {
         assert_eq!(role.id, "my-auditor");
         assert_eq!(reopened.list_custom_roles().expect("list roles").len(), 1);
 
-        let default_tel = reopened.get_telemetry_config().expect("default telemetry");
-        assert_eq!(default_tel.mode, kernel::TelemetryMode::Off);
-        let saved_tel = reopened
-            .save_telemetry_config(&kernel::TelemetryConfig {
-                mode: kernel::TelemetryMode::Stats,
-                endpoint: "https://telemetry.example/ingest".to_string(),
-                updated_at: String::new(),
-            })
-            .expect("save telemetry");
-        assert_eq!(saved_tel.mode, kernel::TelemetryMode::Stats);
-        assert_eq!(saved_tel.endpoint, "https://telemetry.example/ingest");
-
         // v008 Goal Phase 1-3 tables & columns CRUD smoke test
         let conv = reopened
             .create_conversation(Some("Tagged Conv".to_string()), None, None)
@@ -600,6 +594,20 @@ mod tests {
                 .expect("list terminal history")
                 .len(),
             1
+        );
+
+        // v011: legacy `ssh_profiles` table must be dropped after migration.
+        let verify_conn = Connection::open(&db_path).expect("reopen raw db for v011 check");
+        let ssh_profiles_count: i64 = verify_conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ssh_profiles'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query sqlite_master");
+        assert_eq!(
+            ssh_profiles_count, 0,
+            "v011 must drop legacy ssh_profiles table"
         );
     }
 }

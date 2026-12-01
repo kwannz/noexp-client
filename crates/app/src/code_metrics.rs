@@ -172,7 +172,7 @@ fn split_rust_prod_and_test_lines(rel_path: &str, content: &str) -> (u32, u32) {
     let is_dedicated_test_file = rel_path.contains("/tests/")
         || rel_path.ends_with("/tests.rs")
         || rel_path.ends_with("_tests.rs")
-        || rel_path.contains("tests_stage");
+        || rel_path.contains("/tests_");
     if is_dedicated_test_file {
         return (0, total);
     }

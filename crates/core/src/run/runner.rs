@@ -1,3 +1,7 @@
+//! Main run path (M12 #3): `dispatch.rs` -> `prepare.rs` -> `runner.rs` turn loop
+//! (`browser_lifecycle.rs`, `memory_recall.rs`, `workspace_hooks.rs`, `context::compactor`,
+//! `prompt::compiler`, `streaming.rs`, `tool_batch.rs`, `finalize.rs`, `events.rs`).
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,10 +36,12 @@ use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
     build_initial_claude_messages, build_initial_openai_messages, slice_history_before_assistant,
 };
-use crate::run::stage5_hooks::{
-    compute_active_tool_flags, finish_conversation_browser_spaces_on_normal_end,
-    load_mounted_palace_context, maybe_auto_distill_level4_after_compaction,
-    recall_l5_memories_for_turn, resume_handed_off_browser_if_needed,
+use crate::run::browser_lifecycle::{
+    finish_conversation_browser_spaces_on_normal_end, resume_handed_off_browser_if_needed,
+};
+use crate::run::memory_recall::{
+    compute_active_tool_flags, load_mounted_palace_context,
+    maybe_auto_distill_level4_after_compaction, recall_l5_memories_for_turn,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
@@ -162,11 +168,6 @@ impl HarnessRunner {
         self
     }
 
-    pub fn with_tool_concurrency(mut self, initial_cap: usize) -> Self {
-        self.concurrency = Arc::new(AdaptiveConcurrency::new(initial_cap));
-        self
-    }
-
     pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self {
         self.delegate_executor = Some(executor);
         self
@@ -178,11 +179,6 @@ impl HarnessRunner {
 
     pub fn with_retry_base_backoff(mut self, base: Duration) -> Self {
         self.retry_base_backoff = base;
-        self
-    }
-
-    pub fn with_max_run_duration(mut self, max_duration: Duration) -> Self {
-        self.max_run_duration = max_duration;
         self
     }
 

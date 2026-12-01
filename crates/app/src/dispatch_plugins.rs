@@ -1,105 +1,16 @@
-//! Stage 7 command dispatch submodule (`crates/app/src/dispatch_stage7.rs`).
-//!
-//! Keeps `crates/app/src/dispatch.rs` under the 1,000-line Rule 10 ceiling while unifying:
-//! - Section 6.9 MCP Plugins (full stdio `PluginHost` injected in 7C)
-//! - Section 6.10 User Guard Rules & Custom Roles (via `core::guard::user_rules` & `core::run::stage7_hooks`)
-//! - Section 7.3 Two-Tier Remote Telemetry (via `net::report`)
-//! - Section 7.6 Unified `diagnose` Self-Check (via `crate::diagnose`)
+//! MCP Plugins and `diagnose` self-check command handlers (`crates/app/src/dispatch_plugins.rs`).
 
-use serde_json::Value;
-
-use core::guard::user_rules::{
-    build_guard_rules_snapshot, delete_rule_exception_with_audit, delete_user_rule_with_audit,
-    reset_guard_rules_with_audit, validate_and_save_rule_exception, validate_and_save_user_rule,
-};
-use core::run::stage7_hooks::{list_all_agent_roles, validate_and_save_custom_role};
-use core::tools::delegate::BuiltInRole;
 use drivers::plugin_host::{
     stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
 };
 use kernel::{
-    AgentRoleInfo, AppError, AppResult, Command, CustomRoleConfig, DiagnoseReport, ErrorClass,
-    GuardRuleException, GuardRulesSnapshot, PluginManifest, PluginRecord, PluginStatus,
-    TelemetryConfig, TelemetryMode, TelemetryPreview, UserGuardRule,
+    AppError, AppResult, DiagnoseReport, ErrorClass, PluginManifest, PluginRecord, PluginStatus,
 };
-use net::report::{build_telemetry_preview, flush_telemetry};
 
 use crate::diagnose::run_all_health_probes;
-use crate::logging::read_recent_log_lines;
 use crate::wiring::AppContext;
 
-const MAX_TELEMETRY_TRACE_EVENTS: usize = 200;
-const MAX_TELEMETRY_LOG_LINES: usize = 100;
-
 impl AppContext {
-    pub async fn dispatch_stage7(&self, cmd: Command) -> AppResult<Value> {
-        let val = match cmd {
-            Command::ListPlugins => serde_json::to_value(self.list_plugins()?)?,
-            Command::RegisterPluginManifest { manifest } => {
-                serde_json::to_value(self.register_plugin_manifest(manifest)?)?
-            }
-            Command::ApprovePluginStart { plugin_id } => {
-                serde_json::to_value(self.approve_plugin_start(&plugin_id).await?)?
-            }
-            Command::EnablePluginTools { plugin_id } => {
-                serde_json::to_value(self.enable_plugin_tools(&plugin_id)?)?
-            }
-            Command::DisablePlugin { plugin_id } => {
-                serde_json::to_value(self.disable_plugin(&plugin_id).await?)?
-            }
-            Command::DeletePlugin { plugin_id } => {
-                serde_json::to_value(self.delete_plugin(&plugin_id).await?)?
-            }
-            Command::SetPluginToolAutoApprove {
-                plugin_id,
-                tool_name,
-                auto_approve,
-            } => serde_json::to_value(self.set_plugin_tool_auto_approve(
-                &plugin_id,
-                &tool_name,
-                auto_approve,
-            )?)?,
-            Command::ListGuardRules => serde_json::to_value(self.list_guard_rules()?)?,
-            Command::SaveUserGuardRule { rule } => {
-                serde_json::to_value(self.save_user_guard_rule(rule)?)?
-            }
-            Command::DeleteUserGuardRule { rule_id } => {
-                serde_json::to_value(self.delete_user_guard_rule(&rule_id)?)?
-            }
-            Command::SaveRuleException { exception } => {
-                serde_json::to_value(self.save_rule_exception(exception)?)?
-            }
-            Command::DeleteRuleException { exception_id } => {
-                serde_json::to_value(self.delete_rule_exception(&exception_id)?)?
-            }
-            Command::ResetGuardRules => serde_json::to_value(self.reset_guard_rules()?)?,
-            Command::ListAgentRoles => serde_json::to_value(self.list_agent_roles()?)?,
-            Command::SaveCustomRole { role } => {
-                serde_json::to_value(self.save_custom_role(role)?)?
-            }
-            Command::DeleteCustomRole { role_id } => {
-                serde_json::to_value(self.delete_custom_role(&role_id)?)?
-            }
-            Command::GetTelemetryConfig => serde_json::to_value(self.get_telemetry_config()?)?,
-            Command::SaveTelemetryConfig { config } => {
-                serde_json::to_value(self.save_telemetry_config(config)?)?
-            }
-            Command::PreviewTelemetryPayload { mode } => {
-                serde_json::to_value(self.preview_telemetry_payload(mode)?)?
-            }
-            Command::FlushTelemetryNow => {
-                serde_json::to_value(self.flush_telemetry_now().await?)?
-            }
-            Command::RunDiagnose => serde_json::to_value(self.run_diagnose().await?)?,
-            other => {
-                return Err(AppError::InvalidInput(format!(
-                    "Non-Stage7 command routed to dispatch_stage7: {other:?}"
-                )));
-            }
-        };
-        Ok(val)
-    }
-
     // --- Section 6.9 MCP Plugin lifecycle (wired to `McpStdioPluginHost`) ---
 
     pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
@@ -295,89 +206,6 @@ impl AppContext {
     ) -> AppResult<PluginRecord> {
         self.store
             .set_plugin_tool_auto_approve(plugin_id, tool_name, auto_approve)
-    }
-
-    // --- Section 6.10 User Guard Rules & Custom Roles ---
-
-    pub fn list_guard_rules(&self) -> AppResult<GuardRulesSnapshot> {
-        build_guard_rules_snapshot(self.store.as_ref())
-    }
-
-    pub fn save_user_guard_rule(&self, rule: UserGuardRule) -> AppResult<UserGuardRule> {
-        validate_and_save_user_rule(self.store.as_ref(), &rule)
-    }
-
-    pub fn delete_user_guard_rule(&self, rule_id: &str) -> AppResult<bool> {
-        delete_user_rule_with_audit(self.store.as_ref(), rule_id)
-    }
-
-    pub fn save_rule_exception(&self, ex: GuardRuleException) -> AppResult<GuardRuleException> {
-        validate_and_save_rule_exception(self.store.as_ref(), &ex)
-    }
-
-    pub fn delete_rule_exception(&self, exception_id: &str) -> AppResult<bool> {
-        delete_rule_exception_with_audit(self.store.as_ref(), exception_id)
-    }
-
-    pub fn reset_guard_rules(&self) -> AppResult<GuardRulesSnapshot> {
-        reset_guard_rules_with_audit(self.store.as_ref())
-    }
-
-    pub fn list_agent_roles(&self) -> AppResult<Vec<AgentRoleInfo>> {
-        list_all_agent_roles(self.store.as_ref())
-    }
-
-    pub fn save_custom_role(&self, role: CustomRoleConfig) -> AppResult<CustomRoleConfig> {
-        validate_and_save_custom_role(self.store.as_ref(), &role)
-    }
-
-    pub fn delete_custom_role(&self, role_id: &str) -> AppResult<bool> {
-        if BuiltInRole::from_str_name(role_id).is_some() {
-            return Err(AppError::InvalidInput(format!(
-                "Built-in role '{role_id}' cannot be deleted"
-            )));
-        }
-        self.store.delete_custom_role(role_id)
-    }
-
-    // --- Section 7.3 Two-Tier Remote Telemetry ---
-
-    pub fn get_telemetry_config(&self) -> AppResult<TelemetryConfig> {
-        self.store.get_telemetry_config()
-    }
-
-    pub fn save_telemetry_config(&self, config: TelemetryConfig) -> AppResult<TelemetryConfig> {
-        self.store.save_telemetry_config(&config)
-    }
-
-    pub fn preview_telemetry_payload(
-        &self,
-        override_mode: Option<TelemetryMode>,
-    ) -> AppResult<TelemetryPreview> {
-        let cfg = self.store.get_telemetry_config()?;
-        let traces = self
-            .store
-            .list_run_trace(None, None, MAX_TELEMETRY_TRACE_EVENTS)?;
-        let log_lines = read_recent_log_lines(&self.data_dir, MAX_TELEMETRY_LOG_LINES);
-        build_telemetry_preview(&cfg, &traces, &log_lines, override_mode)
-    }
-
-    pub async fn flush_telemetry_now(&self) -> AppResult<bool> {
-        let cfg = self.store.get_telemetry_config()?;
-        if cfg.mode != TelemetryMode::Off && !cfg.endpoint.trim().is_empty() {
-            let stored = self.store.get_config()?;
-            core::guard::site_policy::validate_outbound_url(
-                &cfg.endpoint,
-                Some(&stored.gateway_base_url),
-                "NET-040",
-                "NET-041",
-            )?;
-        }
-        let traces = self
-            .store
-            .list_run_trace(None, None, MAX_TELEMETRY_TRACE_EVENTS)?;
-        let log_lines = read_recent_log_lines(&self.data_dir, MAX_TELEMETRY_LOG_LINES);
-        Ok(flush_telemetry(&cfg, &traces, &log_lines).await)
     }
 
     // --- Section 7.6 Unified `diagnose` Self-Check ---

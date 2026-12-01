@@ -838,26 +838,22 @@ fn stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose() {
         assert_eq!(roles.len(), 9);
         assert_eq!(roles.iter().filter(|r| r.is_builtin).count(), 8);
 
-        // 4. Telemetry defaults to Off & configurable endpoint + preview
-        let tel_val = ctx
-            .dispatch(Command::GetTelemetryConfig, Arc::clone(&sink))
-            .await
-            .expect("get telemetry");
-        let tel: kernel::TelemetryConfig = serde_json::from_value(tel_val).expect("parse tel");
-        assert_eq!(tel.mode, kernel::TelemetryMode::Off);
-
-        let prev_val = ctx
-            .dispatch(
-                Command::PreviewTelemetryPayload {
-                    mode: Some(kernel::TelemetryMode::FullLogs),
-                },
-                Arc::clone(&sink),
-            )
-            .await
-            .expect("preview telemetry");
-        let prev: kernel::TelemetryPreview =
-            serde_json::from_value(prev_val).expect("parse preview");
-        assert!(prev.warning.is_some());
+        // 4. Remote telemetry commands are removed (Card 2.6) and return NotFound
+        for removed in [
+            "get_telemetry_config",
+            "save_telemetry_config",
+            "preview_telemetry_payload",
+            "flush_telemetry_now",
+        ] {
+            let err = ctx
+                .dispatch_raw(serde_json::json!({ "cmd": removed }), Arc::clone(&sink))
+                .await
+                .expect_err("removed telemetry command must fail");
+            assert!(
+                matches!(err, kernel::AppError::NotFound(_)),
+                "removed telemetry command '{removed}' must return NotFound, got {err:?}"
+            );
+        }
 
         // 5. Diagnose report runs all 7 HealthProbes cleanly & guard rule changes are in run_trace
         let diag_val = ctx

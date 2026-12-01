@@ -74,14 +74,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub fn prune_run_trace_before(&self, cutoff_rfc3339: &str) -> AppResult<usize> {
-        let conn = self.lock_conn()?;
-        let deleted = conn
-            .execute("DELETE FROM run_trace WHERE ts < ?1", params![cutoff_rfc3339])
-            .db()?;
-        Ok(deleted)
-    }
-
     pub fn list_run_trace(
         &self,
         run_id: Option<&str>,

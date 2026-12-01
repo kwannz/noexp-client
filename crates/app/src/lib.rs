@@ -1,10 +1,14 @@
 pub mod background_tracker;
 pub mod code_metrics;
+pub mod command_registry;
 pub mod diagnose;
 pub mod dispatch;
+pub mod dispatch_memory;
 pub mod dispatch_monitor;
-pub mod dispatch_schedule;
-pub mod dispatch_stage7;
+pub mod dispatch_plugins;
+pub mod dispatch_rules;
+pub mod dispatch_schedules;
+pub mod dispatch_skills;
 pub mod dispatch_tasks;
 pub mod dispatch_workspace;
 pub mod event_log;
@@ -12,7 +16,6 @@ pub mod logging;
 pub mod memory_router;
 pub mod preview;
 pub mod scheduler;
-pub mod stage5_commands;
 pub mod wiring;
 
 #[cfg(test)]
@@ -20,8 +23,10 @@ mod tests_dispatch;
 
 pub use background_tracker::BackgroundTaskTracker;
 pub use event_log::{EventReplayBatch, EventReplayLog, EventSubscription, SequencedStreamEvent};
-pub use logging::{enforce_log_retention, init_logging, TracingLogSink};
-pub use net::report::{process_reporter_token, sanitize_log_line, REPORTER_TOKEN_HEADER};
+pub use logging::{
+    enforce_log_retention, init_logging, process_reporter_token, sanitize_log_line, TracingLogSink,
+    REPORTER_TOKEN_HEADER,
+};
 pub use preview::{PREVIEW_SANDBOX_CSP, PREVIEW_SANDBOX_HTML};
 pub use scheduler::{spawn_scheduler_loop, SchedulerHandle, DEFAULT_SCHEDULER_POLL_SECS};
 pub use store::{InstanceLock, SecretBackendMode, DEFAULT_DB_FILE_NAME};

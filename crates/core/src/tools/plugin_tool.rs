@@ -72,13 +72,16 @@ pub fn format_plugin_tool_name(plugin_id: &str, tool_name: &str) -> String {
     let clean_tool = sanitize_tool_segment(tool_name);
     let full = format!("{PLUGIN_TOOL_PREFIX}{clean_id}__{clean_tool}");
     if full.len() <= MAX_PLUGIN_TOOL_NAME_LEN {
+        debug_assert!(is_valid_model_tool_name(&full));
         return full;
     }
     let suffix = fnv1a_32_hex(&format!("{}:{}", plugin_id.trim(), tool_name.trim()));
     // Keep room for `_` + 8-char hex hash (9 bytes total)
     let keep = MAX_PLUGIN_TOOL_NAME_LEN.saturating_sub(9);
     let truncated = full[..keep].trim_end_matches('_');
-    format!("{truncated}_{suffix}")
+    let out = format!("{truncated}_{suffix}");
+    debug_assert!(is_valid_model_tool_name(&out));
+    out
 }
 
 /// Parses a qualified plugin tool name (`plugin__<id>__<tool>` or legacy `plugin.<id>.<tool>`).

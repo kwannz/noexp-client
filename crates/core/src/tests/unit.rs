@@ -715,7 +715,7 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
     });
 
     let exec = mgr
-        .execute_command("prod-app-01", "journalctl -n 200", 300)
+        .execute_command_for_conversation(None, "prod-app-01", "journalctl -n 200", 300, None)
         .await
         .expect("exec ssh");
     let ref_id = exec

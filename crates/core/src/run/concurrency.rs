@@ -101,7 +101,8 @@ impl AdaptiveConcurrency {
 
     /// Decrements concurrency cap by 1 down to `MIN_TOOL_CONCURRENCY` (1) on HTTP 429 / rate limit.
     /// Returns `(previous_cap, new_cap)`.
-    pub fn on_rate_limit(&self) -> (usize, usize) {
+    #[cfg(test)]
+    pub(crate) fn on_rate_limit(&self) -> (usize, usize) {
         let key = self.active_key();
         self.on_rate_limit_for_gateway(&key)
     }

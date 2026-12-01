@@ -472,16 +472,6 @@ impl Store for SqliteStore {
         SqliteStore::delete_custom_role(self, role_id)
     }
 
-    fn get_telemetry_config(&self) -> AppResult<kernel::TelemetryConfig> {
-        SqliteStore::get_telemetry_config(self)
-    }
-    fn save_telemetry_config(
-        &self,
-        config: &kernel::TelemetryConfig,
-    ) -> AppResult<kernel::TelemetryConfig> {
-        SqliteStore::save_telemetry_config(self, config)
-    }
-
     fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> {
         SqliteStore::save_preset(self, preset)
     }

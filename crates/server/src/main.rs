@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -32,8 +32,7 @@ fn parse_config_from_args() -> Result<ServerConfig, String> {
                 config.dist_dir = PathBuf::from(raw);
             }
             "--lan" => {
-                config.allow_lan = true;
-                config.bind_addr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+                config = config.enable_lan();
             }
             "--bind" => {
                 let raw = args

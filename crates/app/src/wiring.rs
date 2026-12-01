@@ -82,13 +82,6 @@ impl AppContext {
         Ok(Self::with_ports(store, model_client, browser, ssh_driver))
     }
 
-    pub fn from_store(store: Arc<dyn Store>) -> Self {
-        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
-        let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
-        let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        Self::with_ports(store, model_client, browser, ssh_driver)
-    }
-
     pub fn with_ports(
         store: Arc<dyn Store>,
         model_client: Arc<dyn ModelClient>,
@@ -115,6 +108,9 @@ impl AppContext {
         palaces_dir: impl AsRef<Path>,
         secrets_dir: impl AsRef<Path>,
     ) -> AppResult<Self> {
+        // Card 2.3 / M12 #4 startup assertion: single static command table has zero duplicates.
+        crate::command_registry::assert_command_table_unique()?;
+
         // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
         // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
         let recovered_runs = store.recover_interrupted_runs()?;

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{Command, GlobalConfig, HarnessEvent, RunTraceEvent, TelemetryConfig, TelemetryMode};
+use kernel::{AppError, Command, GlobalConfig, HarnessEvent, RunTraceEvent};
 
 fn spawn_canary_server(bind_addr: &str) -> Option<(u16, Arc<AtomicUsize>, thread::JoinHandle<()>)> {
     let listener = TcpListener::bind(bind_addr).ok()?;
@@ -168,32 +168,36 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
             );
         }
 
-        // D8a: flush_telemetry_now must also enforce address policy against loopback/private/link-local
+        // D8a: remote telemetry commands are deleted (Card 2.6) and return NotFound (HTTP 404)
         for target in [
             format!("http://127.0.0.1:{canary_v4_port}/telemetry"),
             "http://10.0.0.1/telemetry".to_string(),
             "http://169.254.169.254/telemetry".to_string(),
         ] {
-            ctx.dispatch(
-                Command::SaveTelemetryConfig {
-                    config: TelemetryConfig {
-                        mode: TelemetryMode::Stats,
-                        endpoint: target.clone(),
-                        updated_at: String::new(),
-                    },
-                },
-                Arc::clone(&sink),
-            )
-            .await
-            .expect("save telemetry config");
-            let err = ctx
-                .dispatch(Command::FlushTelemetryNow, Arc::clone(&sink))
+            let save_err = ctx
+                .dispatch_raw(
+                    serde_json::json!({
+                        "cmd": "save_telemetry_config",
+                        "args": { "config": { "mode": "stats", "endpoint": target, "updatedAt": "" } }
+                    }),
+                    Arc::clone(&sink),
+                )
                 .await
-                .expect_err(&format!("D8a flush_telemetry_now must block {target}"));
-            assert_eq!(
-                err.code(),
-                "NET-041",
-                "D8a flush_telemetry_now for {target} must return NET-041, got: {err}"
+                .expect_err("deleted save_telemetry_config must return NotFound");
+            assert!(
+                matches!(save_err, AppError::NotFound(_)),
+                "D8a save_telemetry_config must return NotFound, got: {save_err:?}"
+            );
+            let flush_err = ctx
+                .dispatch_raw(
+                    serde_json::json!({ "cmd": "flush_telemetry_now" }),
+                    Arc::clone(&sink),
+                )
+                .await
+                .expect_err("deleted flush_telemetry_now must return NotFound");
+            assert!(
+                matches!(flush_err, AppError::NotFound(_)),
+                "D8a flush_telemetry_now must return NotFound, got: {flush_err:?}"
             );
         }
 

@@ -34,7 +34,7 @@ use crate::run::protocol_helpers::{
     build_initial_claude_messages, build_initial_openai_messages,
 };
 use crate::run::runner::{ActiveRunGuard, HarnessRunner, PreparedRun};
-use crate::run::stage5_hooks::{
+use crate::run::memory_recall::{
     compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
 };
 use crate::run::workspace_hooks::{

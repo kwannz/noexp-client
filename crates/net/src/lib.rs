@@ -3,7 +3,6 @@ pub mod embeddings;
 pub mod enhancer;
 pub mod protocol;
 pub mod qdrant;
-pub mod report;
 pub mod sse;
 pub mod think_tags;
 
@@ -18,10 +17,6 @@ pub use protocol::{
     normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,
     resolve_claude_messages_url, resolve_models_url, resolve_openai_chat_url,
     should_use_native_claude_api, ANTHROPIC_VERSION,
-};
-pub use report::{
-    build_stats_records, build_telemetry_preview, flush_telemetry, sanitize_log_line,
-    StatsTelemetryRecord, FULL_LOGS_WARNING, STATS_EVENT_ALLOWLIST,
 };
 pub use sse::{
     effective_first_byte_timeout, is_protocol_error_retryable, parse_retry_after_header,

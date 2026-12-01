@@ -2,62 +2,18 @@
 //! progress rollup & cycle guard), and Version Milestones.
 
 use chrono::Utc;
-use serde_json::Value;
 
 use kernel::{
-    AppError, AppResult, Command, TodoItem, TodoPriority, VersionMilestone, WorkTaskItem,
-    WorkTaskStatus,
+    AppError, AppResult, TodoItem, VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 
 use crate::wiring::AppContext;
 
 impl AppContext {
-    #[allow(clippy::result_large_err)]
-    pub async fn try_dispatch_tasks(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
-        match cmd {
-            Command::ListTodos { include_done, tag } => Ok(self
-                .list_todos(include_done.unwrap_or(true), tag.as_deref())
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SaveTodo { todo } => Ok(self
-                .save_todo(todo)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::DeleteTodo { todo_id } => Ok(self
-                .delete_todo(&todo_id)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ListWorkTasks {
-                status,
-                assigned_role,
-                tag,
-            } => Ok(self
-                .list_work_tasks(status, assigned_role.as_deref(), tag.as_deref())
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SaveWorkTask { task } => Ok(self
-                .save_work_task(task)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::DeleteWorkTask { task_id } => Ok(self
-                .delete_work_task(&task_id)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            other => Err(other),
-        }
-    }
-
     // --- TodoList ---
 
     pub fn list_todos(&self, include_done: bool, tag: Option<&str>) -> AppResult<Vec<TodoItem>> {
         self.store.list_todos(include_done, tag)
-    }
-
-    pub fn list_todos_filtered(
-        &self,
-        include_done: bool,
-        tag: Option<&str>,
-        priority: Option<TodoPriority>,
-    ) -> AppResult<Vec<TodoItem>> {
-        let mut items = self.store.list_todos(include_done, tag)?;
-        if let Some(p) = priority {
-            items.retain(|t| t.priority == p);
-        }
-        Ok(items)
     }
 
     pub fn save_todo(&self, todo: TodoItem) -> AppResult<TodoItem> {
@@ -73,29 +29,6 @@ impl AppContext {
             "Saved todo item"
         );
         Ok(saved)
-    }
-
-    pub fn toggle_todo(&self, todo_id: &str, done: bool) -> AppResult<TodoItem> {
-        let trimmed = todo_id.trim();
-        if trimmed.is_empty() {
-            return Err(AppError::InvalidInput("Todo ID cannot be empty".to_string()));
-        }
-        let mut item = self
-            .store
-            .list_todos(true, None)?
-            .into_iter()
-            .find(|t| t.id == trimmed)
-            .ok_or_else(|| AppError::NotFound(format!("Todo item not found: {trimmed}")))?;
-        item.done = done;
-        let updated = self.store.save_todo(&item)?;
-        tracing::info!(
-            module = "TSK",
-            code = "TSK-002",
-            todo_id = %updated.id,
-            done = updated.done,
-            "Toggled todo item status"
-        );
-        Ok(updated)
     }
 
     pub fn delete_todo(&self, todo_id: &str) -> AppResult<bool> {
@@ -139,42 +72,6 @@ impl AppContext {
             "Saved work task with hierarchical progress rollup"
         );
         Ok(saved)
-    }
-
-    pub fn update_work_task_status(
-        &self,
-        task_id: &str,
-        status: WorkTaskStatus,
-        additional_evidence_refs: Option<Vec<String>>,
-        explicit_verified: bool,
-    ) -> AppResult<WorkTaskItem> {
-        let mut existing = self.store.get_work_task(task_id)?;
-        existing.status = status;
-        if let Some(extra) = additional_evidence_refs {
-            for r in extra {
-                let cleaned = r.trim().to_string();
-                if !cleaned.is_empty() && !existing.evidence_refs.contains(&cleaned) {
-                    existing.evidence_refs.push(cleaned);
-                }
-            }
-        }
-        if status == WorkTaskStatus::Done
-            && !existing.acceptance_criteria.is_empty()
-            && existing.evidence_refs.is_empty()
-            && explicit_verified
-        {
-            existing.evidence_refs.push("verified:explicit".to_string());
-        }
-        let updated = self.store.save_work_task(&existing)?;
-        tracing::info!(
-            module = "TSK",
-            code = "TSK-011",
-            task_id = %updated.id,
-            status = ?updated.status,
-            progress_pct = updated.progress_pct,
-            "Updated work task status and rolled up ancestor progress"
-        );
-        Ok(updated)
     }
 
     pub fn delete_work_task(&self, task_id: &str) -> AppResult<bool> {

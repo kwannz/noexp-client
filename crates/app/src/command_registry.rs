@@ -1,0 +1,495 @@
+//! Unified static command dispatch table shared by both `desktop` and `server` shells (M12 #4).
+//!
+//! Every command is registered in exactly ONE place (`COMMAND_TABLE`), validated for zero
+//! duplicate command names at startup (`assert_command_table_unique`), and dispatched through
+//! `dispatch_command` / `dispatch_json_command`.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+
+use serde_json::Value;
+
+use kernel::{AppError, AppResult, Command, EventSink};
+
+use crate::wiring::AppContext;
+
+pub type CommandFuture<'a> = Pin<Box<dyn Future<Output = AppResult<Value>> + Send + 'a>>;
+pub type CommandHandler = fn(&AppContext, Command, Arc<dyn EventSink>) -> CommandFuture<'_>;
+
+pub struct CommandEntry {
+    pub name: &'static str,
+    pub handler: CommandHandler,
+}
+
+fn command_name(cmd: &Command) -> &'static str {
+    match cmd {
+        Command::GetConfig => "get_config",
+        Command::SaveConfig { .. } => "save_config",
+        Command::ListModels => "list_models",
+        Command::SyncGatewayModels => "sync_gateway_models",
+        Command::TestGatewayConnection { .. } => "test_gateway_connection",
+        Command::ListPresets => "list_presets",
+        Command::ListConversations { .. } => "list_conversations",
+        Command::CreateConversation { .. } => "create_conversation",
+        Command::RenameConversation { .. } => "rename_conversation",
+        Command::UpdateConversationModel { .. } => "update_conversation_model",
+        Command::UpdateConversationPreset { .. } => "update_conversation_preset",
+        Command::CompactConversation { .. } => "compact_conversation",
+        Command::DeleteConversation { .. } => "delete_conversation",
+        Command::GetConversationTree { .. } => "get_conversation_tree",
+        Command::SwitchBranch { .. } => "switch_branch",
+        Command::ForkConversation { .. } => "fork_conversation",
+        Command::SetMessageMuted { .. } => "set_message_muted",
+        Command::GetTokenBudget { .. } => "get_token_budget",
+        Command::ListCompactionSegments { .. } => "list_compaction_segments",
+        Command::RestoreCompactedSegment { .. } => "restore_compacted_segment",
+        Command::FetchOffloadedRef { .. } => "fetch_offloaded_ref",
+        Command::EnhancePrompt { .. } => "enhance_prompt",
+        Command::SendMessage { .. } => "send_message",
+        Command::RetryMessageWithModel { .. } => "retry_message_with_model",
+        Command::CancelRun { .. } => "cancel_run",
+        Command::ListBrowserSpaces => "list_browser_spaces",
+        Command::AllocateBrowserSpace { .. } => "allocate_browser_space",
+        Command::ReleaseBrowserSpace { .. } => "release_browser_space",
+        Command::ExecuteBrowserScript { .. } => "execute_browser_script",
+        Command::ResolveApproval { .. } => "resolve_approval",
+        Command::ListPendingApprovals => "list_pending_approvals",
+        Command::ListSshConfigAliases => "list_ssh_config_aliases",
+        Command::ListSshProfiles => "list_ssh_profiles",
+        Command::SaveSshProfile { .. } => "save_ssh_profile",
+        Command::DeleteSshProfile { .. } => "delete_ssh_profile",
+        Command::ConnectSshProfile { .. } => "connect_ssh_profile",
+        Command::DisconnectSshProfile { .. } => "disconnect_ssh_profile",
+        Command::ExecuteSshCommand { .. } => "execute_ssh_command",
+        Command::GetRunTrace { .. } => "get_run_trace",
+        Command::ReportClientLog { .. } => "report_client_log",
+        Command::ListPalaces => "list_palaces",
+        Command::SavePalace { .. } => "save_palace",
+        Command::DeletePalace { .. } => "delete_palace",
+        Command::MountPalaces { .. } => "mount_palaces",
+        Command::ListMountedPalaces { .. } => "list_mounted_palaces",
+        Command::ListMemories { .. } => "list_memories",
+        Command::RememberEntry { .. } => "remember_entry",
+        Command::DeleteMemory { .. } => "delete_memory",
+        Command::ExportPalace { .. } => "export_palace",
+        Command::ImportPalace { .. } => "import_palace",
+        Command::RebuildPalaceIndex { .. } => "rebuild_palace_index",
+        Command::ListBrowserProfiles => "list_browser_profiles",
+        Command::CancelBrowserExec { .. } => "cancel_browser_exec",
+        Command::ListSitePermissions { .. } => "list_site_permissions",
+        Command::RevokeSitePermission { .. } => "revoke_site_permission",
+        Command::ListConversationCapabilities { .. } => "list_conversation_capabilities",
+        Command::RevokeConversationCapability { .. } => "revoke_conversation_capability",
+        Command::ListPlugins => "list_plugins",
+        Command::RegisterPluginManifest { .. } => "register_plugin_manifest",
+        Command::ApprovePluginStart { .. } => "approve_plugin_start",
+        Command::EnablePluginTools { .. } => "enable_plugin_tools",
+        Command::DisablePlugin { .. } => "disable_plugin",
+        Command::DeletePlugin { .. } => "delete_plugin",
+        Command::SetPluginToolAutoApprove { .. } => "set_plugin_tool_auto_approve",
+        Command::ListGuardRules => "list_guard_rules",
+        Command::SaveUserGuardRule { .. } => "save_user_guard_rule",
+        Command::DeleteUserGuardRule { .. } => "delete_user_guard_rule",
+        Command::SaveRuleException { .. } => "save_rule_exception",
+        Command::DeleteRuleException { .. } => "delete_rule_exception",
+        Command::ResetGuardRules => "reset_guard_rules",
+        Command::ListAgentRoles => "list_agent_roles",
+        Command::SaveCustomRole { .. } => "save_custom_role",
+        Command::DeleteCustomRole { .. } => "delete_custom_role",
+        Command::RunDiagnose => "run_diagnose",
+        Command::SubmitFeedback { .. } => "submit_feedback",
+        Command::ListFeedback { .. } => "list_feedback",
+        Command::UpdateFeedbackStatus { .. } => "update_feedback_status",
+        Command::GetMonitorDashboard { .. } => "get_monitor_dashboard",
+        Command::GetCodeMetrics => "get_code_metrics",
+        Command::ListVersionMilestones => "list_version_milestones",
+        Command::SaveSkillPreset { .. } => "save_skill_preset",
+        Command::DeleteSkillPreset { .. } => "delete_skill_preset",
+        Command::ExportSkillPresets => "export_skill_presets",
+        Command::ImportSkillPresets { .. } => "import_skill_presets",
+        Command::UpdateConversationTags { .. } => "update_conversation_tags",
+        Command::ListScheduleJobs => "list_schedule_jobs",
+        Command::SaveScheduleJob { .. } => "save_schedule_job",
+        Command::DeleteScheduleJob { .. } => "delete_schedule_job",
+        Command::ToggleScheduleJob { .. } => "toggle_schedule_job",
+        Command::RunScheduleJobNow { .. } => "run_schedule_job_now",
+        Command::ListScheduleRuns { .. } => "list_schedule_runs",
+        Command::ListTodos { .. } => "list_todos",
+        Command::SaveTodo { .. } => "save_todo",
+        Command::DeleteTodo { .. } => "delete_todo",
+        Command::ListWorkTasks { .. } => "list_work_tasks",
+        Command::SaveWorkTask { .. } => "save_work_task",
+        Command::DeleteWorkTask { .. } => "delete_work_task",
+        Command::BindWorkspace { .. } => "bind_workspace",
+        Command::GetWorkspaceStatus { .. } => "get_workspace_status",
+        Command::CreateGitWorktree { .. } => "create_git_worktree",
+        Command::GetGitDiff { .. } => "get_git_diff",
+        Command::CreateCheckpoint { .. } => "create_checkpoint",
+        Command::RollbackCheckpoint { .. } => "rollback_checkpoint",
+        Command::SetConversationPermission { .. } => "set_conversation_permission",
+        Command::ExecuteTerminalCommand { .. } => "execute_terminal_command",
+        Command::CancelTerminalCommand { .. } => "cancel_terminal_command",
+        Command::ProbeExternalClis => "probe_external_clis",
+        Command::GetWorkflowState { .. } => "get_workflow_state",
+        Command::SaveWorkflowPlan { .. } => "save_workflow_plan",
+        Command::ApproveWorkflowPlan { .. } => "approve_workflow_plan",
+        Command::AdvanceWorkflowStage { .. } => "advance_workflow_stage",
+        Command::ListBackgroundTasks => "list_background_tasks",
+        Command::CancelBackgroundTask { .. } => "cancel_background_task",
+    }
+}
+
+fn command_variant_mismatch(expected: &str, actual: &str) -> AppError {
+    AppError::bug(
+        "APP-011",
+        format!(
+            "Command dispatch table mismatch: expected '{expected}', received '{actual}'"
+        ),
+        file!(),
+        line!(),
+    )
+}
+
+macro_rules! sync_cmd {
+    ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
+        CommandEntry {
+            name: $name,
+            handler: |$ctx, cmd, _sink| {
+                Box::pin(async move {
+                    match cmd {
+                        $pat => Ok(serde_json::to_value($body)?),
+                        other => Err(command_variant_mismatch($name, command_name(&other))),
+                    }
+                })
+            },
+        }
+    };
+    ($name:literal, $pat:pat => |$ctx:ident, $sink:ident| $body:expr) => {
+        CommandEntry {
+            name: $name,
+            handler: |$ctx, cmd, $sink| {
+                Box::pin(async move {
+                    match cmd {
+                        $pat => Ok(serde_json::to_value($body)?),
+                        other => Err(command_variant_mismatch($name, command_name(&other))),
+                    }
+                })
+            },
+        }
+    };
+}
+
+macro_rules! async_cmd {
+    ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
+        CommandEntry {
+            name: $name,
+            handler: |$ctx, cmd, _sink| {
+                Box::pin(async move {
+                    match cmd {
+                        $pat => Ok(serde_json::to_value($body)?),
+                        other => Err(command_variant_mismatch($name, command_name(&other))),
+                    }
+                })
+            },
+        }
+    };
+    ($name:literal, $pat:pat => |$ctx:ident, $sink:ident| $body:expr) => {
+        CommandEntry {
+            name: $name,
+            handler: |$ctx, cmd, $sink| {
+                Box::pin(async move {
+                    match cmd {
+                        $pat => Ok(serde_json::to_value($body)?),
+                        other => Err(command_variant_mismatch($name, command_name(&other))),
+                    }
+                })
+            },
+        }
+    };
+}
+
+/// Single authoritative static registry of all commands supported by noexp (`desktop` + `server`).
+pub static COMMAND_TABLE: &[CommandEntry] = &[
+    // --- Core Config, Models, Conversations & Runs ---
+    sync_cmd!("get_config", Command::GetConfig => |ctx| ctx.get_config()?),
+    sync_cmd!("save_config", Command::SaveConfig { config } => |ctx| ctx.save_config(&config)?),
+    sync_cmd!("list_models", Command::ListModels => |ctx| ctx.list_models()?),
+    async_cmd!("sync_gateway_models", Command::SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?),
+    async_cmd!("test_gateway_connection", Command::TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?),
+    sync_cmd!("list_presets", Command::ListPresets => |ctx| ctx.list_presets()?),
+    sync_cmd!("list_conversations", Command::ListConversations { query } => |ctx| ctx.list_conversations(query.as_deref())?),
+    sync_cmd!("create_conversation", Command::CreateConversation { title, active_model, preset_id } => |ctx| ctx.create_conversation(title, active_model, preset_id)?),
+    sync_cmd!("rename_conversation", Command::RenameConversation { conversation_id, title } => |ctx| ctx.rename_conversation(&conversation_id, &title)?),
+    sync_cmd!("update_conversation_model", Command::UpdateConversationModel { conversation_id, model } => |ctx| ctx.update_conversation_model(&conversation_id, &model)?),
+    sync_cmd!("update_conversation_preset", Command::UpdateConversationPreset { conversation_id, preset_id } => |ctx| ctx.update_conversation_preset(&conversation_id, preset_id.as_deref())?),
+    async_cmd!("compact_conversation", Command::CompactConversation { conversation_id } => |ctx| ctx.compact_conversation(&conversation_id).await?),
+    async_cmd!("delete_conversation", Command::DeleteConversation { conversation_id } => |ctx| ctx.delete_conversation(&conversation_id).await?),
+    sync_cmd!("get_conversation_tree", Command::GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?),
+    sync_cmd!("switch_branch", Command::SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?),
+    sync_cmd!("fork_conversation", Command::ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, &from_message_id)?),
+    sync_cmd!("set_message_muted", Command::SetMessageMuted { conversation_id, message_id, muted } => |ctx| ctx.set_message_muted(&conversation_id, &message_id, muted)?),
+    sync_cmd!("get_token_budget", Command::GetTokenBudget { conversation_id } => |ctx| ctx.get_token_budget(&conversation_id)?),
+    sync_cmd!("list_compaction_segments", Command::ListCompactionSegments { conversation_id } => |ctx| ctx.list_compaction_segments(&conversation_id)?),
+    sync_cmd!("restore_compacted_segment", Command::RestoreCompactedSegment { conversation_id, segment_id } => |ctx| ctx.restore_compacted_segment(&conversation_id, &segment_id)?),
+    sync_cmd!("fetch_offloaded_ref", Command::FetchOffloadedRef { ref_id } => |ctx| ctx.fetch_offloaded_ref(&ref_id)?),
+    async_cmd!("enhance_prompt", Command::EnhancePrompt { raw_prompt, preset_id, model_id } => |ctx| ctx.enhance_prompt(&raw_prompt, preset_id.as_deref(), model_id.as_deref()).await?),
+    sync_cmd!("send_message", Command::SendMessage { req } => |ctx, sink| ctx.send_message(req, Arc::clone(&sink))?),
+    sync_cmd!("retry_message_with_model", Command::RetryMessageWithModel { req } => |ctx, sink| ctx.retry_message_with_model(req, Arc::clone(&sink))?),
+    sync_cmd!("cancel_run", Command::CancelRun { run_id } => |ctx| ctx.cancel_run(&run_id)),
+    // --- Browser, Approvals, SSH & Diagnostics ---
+    async_cmd!("list_browser_spaces", Command::ListBrowserSpaces => |ctx| ctx.list_browser_spaces().await?),
+    async_cmd!("allocate_browser_space", Command::AllocateBrowserSpace { conversation_id, profile_id } => |ctx, sink| ctx.allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref()).await?),
+    async_cmd!("release_browser_space", Command::ReleaseBrowserSpace { space_id } => |ctx| ctx.release_browser_space(&space_id).await?),
+    async_cmd!("execute_browser_script", Command::ExecuteBrowserScript { req } => |ctx, sink| ctx.execute_browser_script(req, sink.as_ref()).await?),
+    sync_cmd!("resolve_approval", Command::ResolveApproval { request_id, approved, note, decision } => |ctx, sink| ctx.resolve_approval_with_decision(&request_id, approved, note, decision, sink.as_ref())?),
+    sync_cmd!("list_pending_approvals", Command::ListPendingApprovals => |ctx| ctx.list_pending_approvals()),
+    sync_cmd!("list_ssh_config_aliases", Command::ListSshConfigAliases => |ctx| ctx.list_ssh_config_aliases()?),
+    async_cmd!("list_ssh_profiles", Command::ListSshProfiles => |ctx| ctx.list_ssh_profiles().await?),
+    async_cmd!("save_ssh_profile", Command::SaveSshProfile { profile } => |ctx, sink| ctx.save_ssh_profile(&profile, sink.as_ref()).await?),
+    sync_cmd!("delete_ssh_profile", Command::DeleteSshProfile { profile_id } => |ctx| ctx.delete_ssh_profile(&profile_id)?),
+    async_cmd!("connect_ssh_profile", Command::ConnectSshProfile { profile_id, read_only_mode } => |ctx, sink| {
+        let ro = match read_only_mode {
+            Some(v) => v,
+            None => true,
+        };
+        ctx.connect_ssh_profile(&profile_id, ro, sink.as_ref()).await?
+    }),
+    async_cmd!("disconnect_ssh_profile", Command::DisconnectSshProfile { profile_id } => |ctx, sink| ctx.disconnect_ssh_profile(&profile_id, sink.as_ref()).await?),
+    async_cmd!("execute_ssh_command", Command::ExecuteSshCommand { req } => |ctx, sink| ctx.execute_ssh_command(req, sink.as_ref()).await?),
+    sync_cmd!("get_run_trace", Command::GetRunTrace { run_id, conversation_id, limit } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?),
+    sync_cmd!("report_client_log", Command::ReportClientLog { entry } => |ctx| ctx.report_client_log(&entry)?),
+    // --- Memory Palaces, Browser Profiles/Site Permissions & Capabilities ---
+    sync_cmd!("list_palaces", Command::ListPalaces => |ctx| ctx.list_palaces()?),
+    sync_cmd!("save_palace", Command::SavePalace { palace } => |ctx| ctx.save_palace(&palace)?),
+    sync_cmd!("delete_palace", Command::DeletePalace { palace_id } => |ctx| ctx.delete_palace(&palace_id)?),
+    sync_cmd!("mount_palaces", Command::MountPalaces { conversation_id, palace_ids } => |ctx| ctx.mount_palaces(&conversation_id, &palace_ids)?),
+    sync_cmd!("list_mounted_palaces", Command::ListMountedPalaces { conversation_id } => |ctx| ctx.list_mounted_palaces(&conversation_id)?),
+    async_cmd!("list_memories", Command::ListMemories { palace_id, room, query, limit } => |ctx| ctx.list_memories(&palace_id, room.as_deref(), query.as_deref(), limit).await?),
+    async_cmd!("remember_entry", Command::RememberEntry { palace_id, room, content, conversation_id, message_id, source } => |ctx, sink| ctx.remember_entry(&palace_id, &room, &content, conversation_id, message_id, source, sink.as_ref()).await?),
+    async_cmd!("delete_memory", Command::DeleteMemory { palace_id, entry_id } => |ctx| ctx.delete_memory(&palace_id, &entry_id).await?),
+    async_cmd!("export_palace", Command::ExportPalace { palace_id } => |ctx| ctx.export_palace(&palace_id).await?),
+    async_cmd!("import_palace", Command::ImportPalace { palace_id, entries } => |ctx| ctx.import_palace(&palace_id, &entries).await?),
+    async_cmd!("rebuild_palace_index", Command::RebuildPalaceIndex { palace_id } => |ctx| ctx.rebuild_palace_index(&palace_id).await?),
+    async_cmd!("list_browser_profiles", Command::ListBrowserProfiles => |ctx| ctx.list_browser_profiles().await?),
+    async_cmd!("cancel_browser_exec", Command::CancelBrowserExec { space_id } => |ctx| ctx.cancel_browser_exec(&space_id).await?),
+    sync_cmd!("list_site_permissions", Command::ListSitePermissions { conversation_id } => |ctx| ctx.list_site_permissions(&conversation_id)?),
+    sync_cmd!("revoke_site_permission", Command::RevokeSitePermission { conversation_id, origin } => |ctx| ctx.revoke_site_permission(&conversation_id, &origin)?),
+    sync_cmd!("list_conversation_capabilities", Command::ListConversationCapabilities { conversation_id } => |ctx| ctx.list_conversation_capabilities(&conversation_id)?),
+    sync_cmd!("revoke_conversation_capability", Command::RevokeConversationCapability { conversation_id, capability } => |ctx| ctx.revoke_conversation_capability(&conversation_id, capability)?),
+    // --- MCP Plugins, Guard Rules, Roles, Telemetry & Diagnose ---
+    sync_cmd!("list_plugins", Command::ListPlugins => |ctx| ctx.list_plugins()?),
+    sync_cmd!("register_plugin_manifest", Command::RegisterPluginManifest { manifest } => |ctx| ctx.register_plugin_manifest(manifest)?),
+    async_cmd!("approve_plugin_start", Command::ApprovePluginStart { plugin_id } => |ctx| ctx.approve_plugin_start(&plugin_id).await?),
+    sync_cmd!("enable_plugin_tools", Command::EnablePluginTools { plugin_id } => |ctx| ctx.enable_plugin_tools(&plugin_id)?),
+    async_cmd!("disable_plugin", Command::DisablePlugin { plugin_id } => |ctx| ctx.disable_plugin(&plugin_id).await?),
+    async_cmd!("delete_plugin", Command::DeletePlugin { plugin_id } => |ctx| ctx.delete_plugin(&plugin_id).await?),
+    sync_cmd!("set_plugin_tool_auto_approve", Command::SetPluginToolAutoApprove { plugin_id, tool_name, auto_approve } => |ctx| ctx.set_plugin_tool_auto_approve(&plugin_id, &tool_name, auto_approve)?),
+    sync_cmd!("list_guard_rules", Command::ListGuardRules => |ctx| ctx.list_guard_rules()?),
+    sync_cmd!("save_user_guard_rule", Command::SaveUserGuardRule { rule } => |ctx| ctx.save_user_guard_rule(rule)?),
+    sync_cmd!("delete_user_guard_rule", Command::DeleteUserGuardRule { rule_id } => |ctx| ctx.delete_user_guard_rule(&rule_id)?),
+    sync_cmd!("save_rule_exception", Command::SaveRuleException { exception } => |ctx| ctx.save_rule_exception(exception)?),
+    sync_cmd!("delete_rule_exception", Command::DeleteRuleException { exception_id } => |ctx| ctx.delete_rule_exception(&exception_id)?),
+    sync_cmd!("reset_guard_rules", Command::ResetGuardRules => |ctx| ctx.reset_guard_rules()?),
+    sync_cmd!("list_agent_roles", Command::ListAgentRoles => |ctx| ctx.list_agent_roles()?),
+    sync_cmd!("save_custom_role", Command::SaveCustomRole { role } => |ctx| ctx.save_custom_role(role)?),
+    sync_cmd!("delete_custom_role", Command::DeleteCustomRole { role_id } => |ctx| ctx.delete_custom_role(&role_id)?),
+    async_cmd!("run_diagnose", Command::RunDiagnose => |ctx| ctx.run_diagnose().await?),
+    // --- Feedback, Monitor, Metrics & Milestones ---
+    sync_cmd!("submit_feedback", Command::SubmitFeedback { title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags } => |ctx| ctx.submit_feedback(title, description, error_code, source_file, source_line, module_path, run_id, conversation_id, tags)?),
+    sync_cmd!("list_feedback", Command::ListFeedback { status, tag, limit } => |ctx| ctx.list_feedback(status, tag.as_deref(), limit)?),
+    sync_cmd!("update_feedback_status", Command::UpdateFeedbackStatus { feedback_id, status } => |ctx| ctx.update_feedback_status(&feedback_id, status)?),
+    sync_cmd!("get_monitor_dashboard", Command::GetMonitorDashboard { window_hours } => |ctx| ctx.get_monitor_dashboard(window_hours)?),
+    sync_cmd!("get_code_metrics", Command::GetCodeMetrics => |ctx| ctx.get_code_metrics()?),
+    sync_cmd!("list_version_milestones", Command::ListVersionMilestones => |ctx| ctx.list_version_milestones()?),
+    // --- Skills, Conversation Tags & Schedules ---
+    sync_cmd!("save_skill_preset", Command::SaveSkillPreset { preset } => |ctx| ctx.save_skill_preset(preset)?),
+    sync_cmd!("delete_skill_preset", Command::DeleteSkillPreset { preset_id } => |ctx| ctx.delete_skill_preset(&preset_id)?),
+    sync_cmd!("export_skill_presets", Command::ExportSkillPresets => |ctx| ctx.export_skill_presets()?),
+    sync_cmd!("import_skill_presets", Command::ImportSkillPresets { presets } => |ctx| ctx.import_skill_presets(presets)?),
+    sync_cmd!("update_conversation_tags", Command::UpdateConversationTags { conversation_id, tags } => |ctx| ctx.update_conversation_tags(&conversation_id, &tags)?),
+    sync_cmd!("list_schedule_jobs", Command::ListScheduleJobs => |ctx| ctx.list_schedule_jobs()?),
+    sync_cmd!("save_schedule_job", Command::SaveScheduleJob { job } => |ctx| ctx.save_schedule_job(job)?),
+    sync_cmd!("delete_schedule_job", Command::DeleteScheduleJob { job_id } => |ctx| ctx.delete_schedule_job(&job_id)?),
+    sync_cmd!("toggle_schedule_job", Command::ToggleScheduleJob { job_id, enabled } => |ctx| ctx.toggle_schedule_job(&job_id, enabled)?),
+    async_cmd!("run_schedule_job_now", Command::RunScheduleJobNow { job_id } => |ctx| ctx.run_schedule_job_now(&job_id).await?),
+    sync_cmd!("list_schedule_runs", Command::ListScheduleRuns { job_id, limit } => |ctx| ctx.list_schedule_runs(job_id.as_deref(), limit)?),
+    // --- Todos & Hierarchical Work Tasks ---
+    sync_cmd!("list_todos", Command::ListTodos { include_done, tag } => |ctx| {
+        let inc = match include_done {
+            Some(v) => v,
+            None => true,
+        };
+        ctx.list_todos(inc, tag.as_deref())?
+    }),
+    sync_cmd!("save_todo", Command::SaveTodo { todo } => |ctx| ctx.save_todo(todo)?),
+    sync_cmd!("delete_todo", Command::DeleteTodo { todo_id } => |ctx| ctx.delete_todo(&todo_id)?),
+    sync_cmd!("list_work_tasks", Command::ListWorkTasks { status, assigned_role, tag } => |ctx| ctx.list_work_tasks(status, assigned_role.as_deref(), tag.as_deref())?),
+    sync_cmd!("save_work_task", Command::SaveWorkTask { task } => |ctx| ctx.save_work_task(task)?),
+    sync_cmd!("delete_work_task", Command::DeleteWorkTask { task_id } => |ctx| ctx.delete_work_task(&task_id)?),
+    // --- Workspace, Git, Permissions, Managed Terminal, Workflows & Background Tasks ---
+    sync_cmd!("bind_workspace", Command::BindWorkspace { conversation_id, workspace_root } => |ctx| ctx.bind_workspace(&conversation_id, workspace_root.as_deref())?),
+    async_cmd!("get_workspace_status", Command::GetWorkspaceStatus { conversation_id } => |ctx| ctx.get_workspace_status(&conversation_id).await?),
+    async_cmd!("create_git_worktree", Command::CreateGitWorktree { conversation_id, branch_name } => |ctx| ctx.create_git_worktree(&conversation_id, &branch_name).await?),
+    async_cmd!("get_git_diff", Command::GetGitDiff { conversation_id } => |ctx| ctx.get_git_diff(&conversation_id).await?),
+    async_cmd!("create_checkpoint", Command::CreateCheckpoint { conversation_id, label } => |ctx| ctx.create_checkpoint(&conversation_id, &label).await?),
+    async_cmd!("rollback_checkpoint", Command::RollbackCheckpoint { conversation_id, checkpoint_id } => |ctx| ctx.rollback_checkpoint(&conversation_id, &checkpoint_id).await?),
+    sync_cmd!("set_conversation_permission", Command::SetConversationPermission { conversation_id, mode } => |ctx| ctx.set_conversation_permission(&conversation_id, mode)?),
+    async_cmd!("execute_terminal_command", Command::ExecuteTerminalCommand { req } => |ctx, sink| ctx.execute_terminal_command(req, sink).await?),
+    async_cmd!("cancel_terminal_command", Command::CancelTerminalCommand { exec_id } => |ctx| ctx.cancel_terminal_command(&exec_id).await?),
+    async_cmd!("probe_external_clis", Command::ProbeExternalClis => |ctx| ctx.probe_external_clis().await?),
+    sync_cmd!("get_workflow_state", Command::GetWorkflowState { conversation_id } => |ctx| ctx.get_workflow_state(&conversation_id)?),
+    sync_cmd!("save_workflow_plan", Command::SaveWorkflowPlan { state } => |ctx| ctx.save_workflow_plan(state)?),
+    async_cmd!("approve_workflow_plan", Command::ApproveWorkflowPlan { conversation_id } => |ctx| ctx.approve_workflow_plan(&conversation_id).await?),
+    async_cmd!("advance_workflow_stage", Command::AdvanceWorkflowStage { conversation_id, stage } => |ctx, sink| ctx.advance_workflow_stage_async(&conversation_id, stage, sink).await?),
+    sync_cmd!("list_background_tasks", Command::ListBackgroundTasks => |ctx| ctx.list_background_tasks()?),
+    async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
+];
+
+static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();
+
+/// Validates that a command table slice has non-empty, strictly unique command names.
+pub fn validate_command_table(entries: &[CommandEntry]) -> AppResult<()> {
+    let mut seen: HashSet<&str> = HashSet::with_capacity(entries.len());
+    for entry in entries {
+        if entry.name.trim().is_empty() {
+            return Err(AppError::bug(
+                "APP-010",
+                "Command dispatch table invariant violated: empty command name entry",
+                file!(),
+                line!(),
+            ));
+        }
+        if !seen.insert(entry.name) {
+            return Err(AppError::bug(
+                "APP-010",
+                format!(
+                    "Command dispatch table invariant violated: duplicate command name '{}'",
+                    entry.name
+                ),
+                file!(),
+                line!(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Startup assertion verifying `COMMAND_TABLE` contains zero duplicate command names (Card 2.3 / M12 #4).
+pub fn assert_command_table_unique() -> AppResult<()> {
+    let validation = validate_command_table(COMMAND_TABLE);
+    debug_assert!(
+        validation.is_ok(),
+        "APP-010: command table duplicate-name invariant violated: {:?}",
+        validation.as_ref().err()
+    );
+    validation?;
+    COMMAND_INDEX.get_or_init(|| {
+        let mut map = HashMap::with_capacity(COMMAND_TABLE.len());
+        for entry in COMMAND_TABLE {
+            map.insert(entry.name, entry.handler);
+        }
+        map
+    });
+    Ok(())
+}
+
+fn command_index() -> AppResult<&'static HashMap<&'static str, CommandHandler>> {
+    if let Some(map) = COMMAND_INDEX.get() {
+        return Ok(map);
+    }
+    assert_command_table_unique()?;
+    COMMAND_INDEX.get().ok_or_else(|| {
+        AppError::bug(
+            "APP-010",
+            "Command dispatch index failed to initialize",
+            file!(),
+            line!(),
+        )
+    })
+}
+
+pub fn lookup_command(name: &str) -> AppResult<Option<CommandHandler>> {
+    Ok(command_index()?.get(name).copied())
+}
+
+pub async fn dispatch_command(
+    ctx: &AppContext,
+    cmd: Command,
+    sink: Arc<dyn EventSink>,
+) -> AppResult<Value> {
+    let name = command_name(&cmd);
+    let handler = lookup_command(name)?.ok_or_else(|| {
+        AppError::NotFound(format!("Unknown command: {name}"))
+    })?;
+    handler(ctx, cmd, sink).await
+}
+
+pub async fn dispatch_raw_command(
+    ctx: &AppContext,
+    payload: Value,
+    sink: Arc<dyn EventSink>,
+) -> AppResult<Value> {
+    let cmd_name = payload
+        .get("cmd")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::InvalidInput("Missing string field 'cmd'".to_string()))?;
+    let handler = lookup_command(cmd_name)?
+        .ok_or_else(|| AppError::NotFound(format!("Unknown command: {cmd_name}")))?;
+    let cmd_name_owned = cmd_name.to_string();
+    let parsed: Command = serde_json::from_value(payload).map_err(|err| {
+        AppError::InvalidInput(format!(
+            "Invalid arguments for command '{cmd_name_owned}': {err}"
+        ))
+    })?;
+    handler(ctx, parsed, sink).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn dummy_handler(_ctx: &AppContext, _cmd: Command, _sink: Arc<dyn EventSink>) -> CommandFuture<'_> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    #[test]
+    fn command_table_has_zero_duplicates_and_non_empty_names() {
+        assert_command_table_unique().expect("COMMAND_TABLE must have unique names");
+        let index = command_index().expect("command index initialized");
+        assert_eq!(index.len(), COMMAND_TABLE.len());
+    }
+
+    #[test]
+    fn duplicate_command_name_fails_validation_with_app_010() {
+        let dup_table = [
+            CommandEntry { name: "get_config", handler: dummy_handler },
+            CommandEntry { name: "get_config", handler: dummy_handler },
+        ];
+        let err = validate_command_table(&dup_table).expect_err("duplicate must fail");
+        assert_eq!(err.code(), "APP-010");
+        assert!(err.to_string().contains("duplicate command name 'get_config'"));
+    }
+
+    #[test]
+    fn unknown_command_name_returns_not_found() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(async {
+            let ctx = AppContext::open_in_memory().expect("in-memory app context");
+            let sink = ctx.broadcast_sink();
+            let err =
+                dispatch_raw_command(&ctx, json!({ "cmd": "nonexistent_command_xyz" }), sink)
+                    .await
+                    .expect_err("unknown command must return NotFound");
+            assert!(
+                matches!(err, AppError::NotFound(_)),
+                "expected AppError::NotFound, got {err:?}"
+            );
+        });
+    }
+}
