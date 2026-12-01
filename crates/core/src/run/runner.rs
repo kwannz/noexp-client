@@ -19,7 +19,7 @@ use kernel::{
 
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::AskGate;
-use crate::prompt::compiler::{build_base_system_prompt, compile_prompt_with_base_system};
+use crate::prompt::compiler::compile_prompt_with_base_system;
 use crate::run::concurrency::{
     AdaptiveConcurrency, KeyedResourceLocks, DEFAULT_SUB_RUN_CONCURRENCY,
 };
@@ -479,9 +479,9 @@ impl RunEngine {
         let runtime_info =
             build_runtime_info_for_run(&prepared.model_id, prepared.reasoning_effort, Some(&conversation));
         let t_compile_base = Instant::now();
-        let base_system = build_base_system_prompt(
-            &config, preset.as_ref(), prepared.enable_thinking, prepared.enable_browser,
-            conversation.permission_mode, &runtime_info, active_plan.as_ref(),
+        let base_system = crate::run::workspace_hooks::build_base_system_prompt_for_run(
+            self, &config, preset.as_ref(), &conversation, prepared.enable_thinking,
+            prepared.enable_browser, &runtime_info, active_plan.as_ref(), &[],
         );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile_base);
 

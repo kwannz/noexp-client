@@ -247,6 +247,25 @@ pub fn active_tool_specs_with_workspace(
     specs
 }
 
+/// Canonical `ToolSpec` for R9 on-demand `load_skill(name)` tool (Card 6.2).
+pub fn load_skill_tool_spec() -> ToolSpec {
+    ToolSpec {
+        name: "load_skill",
+        description: "Load the full instructions body of a skill or role card on demand by name. Workspace-level .noexp/skills require one-time user confirmation before first load.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Exact skill or role name from the available skills list."
+                }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        }),
+    }
+}
+
 /// Canonical `ToolSpec` for `delegate` (Section 6.3).
 pub fn delegate_tool_spec() -> ToolSpec {
     ToolSpec {

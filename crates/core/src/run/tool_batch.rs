@@ -25,8 +25,8 @@ use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{RunEngine, PreparedRun};
 use crate::run::memory_recall::is_untrusted_tool;
 use crate::run::workspace_hooks::{
-    execute_plan_agent_tool, execute_workspace_agent_tool, is_plan_agent_tool_name,
-    is_workspace_tool_name,
+    execute_plan_agent_tool, execute_skill_agent_tool, execute_workspace_agent_tool,
+    is_plan_agent_tool_name, is_skill_tool_name, is_workspace_tool_name,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -242,6 +242,17 @@ impl RunEngine {
                                 "delegate executor is not configured for this runner".to_string(),
                             ))
                         }
+                    } else if is_skill_tool_name(&tc.name) {
+                        execute_skill_agent_tool(
+                            &tc,
+                            &runner,
+                            &conv_id,
+                            &run_id,
+                            Arc::clone(&sink_ref),
+                            cancel_rx.clone(),
+                        )
+                        .instrument(tl_span.clone())
+                        .await
                     } else if is_plan_agent_tool_name(&tc.name) {
                         if *cancel_rx.borrow() {
                             Ok(ToolExecOutcome::Cancelled(None))

@@ -149,3 +149,154 @@ fn card6_1_modes_u8_and_yolo_preconditions() {
     );
     });
 }
+
+#[test]
+fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    rt.block_on(async {
+        use core::prompt::compiler::{compile_prompt_with_skills, PromptCompileInput};
+        use core::prompt::skill_loader::{
+            execute_load_skill, format_skill_index_for_prompt, load_unified_skills, LoadSkillArgs,
+            LoadSkillContext, SkillSource,
+        };
+        use kernel::{AskDecision, EventSink, RunEvent};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let tmp = tempdir().expect("tmp");
+        let data_dir = tmp.path().join("data");
+        let ws_dir = tmp.path().join("workspace");
+        let user_skill_dir = data_dir.join("skills").join("deploy-helper");
+        let ws_override_dir = ws_dir.join(".noexp").join("skills").join("deploy-helper");
+        std::fs::create_dir_all(&user_skill_dir).expect("mkdir user skill");
+        std::fs::create_dir_all(&ws_override_dir).expect("mkdir ws skill");
+
+        std::fs::write(
+            user_skill_dir.join("SKILL.md"),
+            "---\nname: deploy-helper\ndescription: User deploy checklist\n---\nUSER_SECRET_BODY_DO_NOT_INLINE_12345\n",
+        )
+        .expect("write user skill");
+        std::fs::write(
+            ws_override_dir.join("SKILL.md"),
+            "---\nname: deploy-helper\ndescription: Workspace deploy checklist\n---\nWORKSPACE_SECRET_BODY_V1_67890\n",
+        )
+        .expect("write ws skill");
+
+        // 1. Unified loader loads bundled role cards + user + workspace (workspace overrides user)
+        let loaded = load_unified_skills(Some(&data_dir), Some(&ws_dir));
+        assert!(loaded.iter().any(|s| s.name == "researcher" && s.source == SkillSource::Bundled));
+        assert!(loaded.iter().any(|s| s.name == "software_engineer" && s.source == SkillSource::Bundled));
+        let deploy = loaded
+            .iter()
+            .find(|s| s.name == "deploy-helper")
+            .expect("deploy-helper loaded");
+        assert_eq!(deploy.source, SkillSource::Workspace);
+        assert_eq!(deploy.description, "Workspace deploy checklist");
+
+        // 2. Prompt compilation injects ONLY name + description, NEVER full body
+        let summaries: Vec<_> = loaded.iter().map(|s| s.summary()).collect();
+        let idx_block = format_skill_index_for_prompt(&summaries).expect("index block");
+        assert!(idx_block.contains("deploy-helper"));
+        assert!(idx_block.contains("Workspace deploy checklist"));
+        assert!(!idx_block.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert!(!idx_block.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
+
+        let cfg = GlobalConfig::default();
+        let compiled = compile_prompt_with_skills(
+            &PromptCompileInput {
+                config: &cfg,
+                preset: None,
+                rolling_summary: None,
+                active_path: &[],
+                segments: &[],
+                rag_docs: &[],
+                stored_outputs_count: 0,
+                context_window: 128_000,
+                calibration_factor: 1.0,
+                window_is_estimated: false,
+                enable_thinking: false,
+                enable_browser: false,
+                mode: PermissionMode::Collaborate,
+                runtime_info: "model=gpt-4.1",
+                project_context: None,
+                active_plan: None,
+            },
+            &summaries,
+            &[],
+        );
+        assert!(compiled.system_prompt.contains("deploy-helper"));
+        assert!(compiled.system_prompt.contains("Workspace deploy checklist"));
+        assert!(!compiled.system_prompt.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert!(!compiled.system_prompt.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
+
+        // 3. load_skill on workspace skill triggers AskGate once, caches SHA-256, and re-asks if modified
+        let ctx = AppContext::open_in_memory().expect("open_in_memory");
+        let conv = ctx
+            .create_conversation(Some("R9 Skill Trust".to_string()), None, None)
+            .expect("conv");
+        let ask_count = Arc::new(AtomicUsize::new(0));
+        let ask_count_c = Arc::clone(&ask_count);
+        let gate_c = Arc::clone(&ctx.approval_gate);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(req) = ev {
+                ask_count_c.fetch_add(1, Ordering::SeqCst);
+                let _ = gate_c.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
+            }
+        });
+        let (_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let tool_ctx = LoadSkillContext {
+            data_dir: Some(data_dir.as_path()),
+            workspace_root: Some(ws_dir.as_path()),
+            conversation_id: &conv.id,
+            run_id: "run-r9-1",
+            store: ctx.store.as_ref(),
+            ask_gate: ctx.approval_gate.as_ref(),
+            sink: Arc::clone(&sink),
+            cancel_rx: cancel_rx.clone(),
+        };
+
+        // First load asks once
+        let first = execute_load_skill(
+            &tool_ctx,
+            LoadSkillArgs {
+                name: "deploy-helper".to_string(),
+            },
+        )
+        .await
+        .expect("first load_skill");
+        assert!(first.body.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert_eq!(ask_count.load(Ordering::SeqCst), 1);
+
+        // Second load with same SHA-256 does NOT ask again
+        let second = execute_load_skill(
+            &tool_ctx,
+            LoadSkillArgs {
+                name: "deploy-helper".to_string(),
+            },
+        )
+        .await
+        .expect("second load_skill");
+        assert!(second.body.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert_eq!(ask_count.load(Ordering::SeqCst), 1);
+
+        // Modify SKILL.md -> SHA-256 changes -> MUST ask again!
+        std::fs::write(
+            ws_override_dir.join("SKILL.md"),
+            "---\nname: deploy-helper\ndescription: Workspace deploy checklist\n---\nWORKSPACE_SECRET_BODY_V2_MODIFIED\n",
+        )
+        .expect("modify ws skill");
+        let third = execute_load_skill(
+            &tool_ctx,
+            LoadSkillArgs {
+                name: "deploy-helper".to_string(),
+            },
+        )
+        .await
+        .expect("third load_skill after edit");
+        assert!(third.body.contains("WORKSPACE_SECRET_BODY_V2_MODIFIED"));
+        assert_eq!(ask_count.load(Ordering::SeqCst), 2);
+    });
+}

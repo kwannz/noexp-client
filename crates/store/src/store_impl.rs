@@ -684,4 +684,19 @@ impl Store for SqliteStore {
     fn grant_conversation_file_edit(&self, conversation_id: &str) -> AppResult<()> {
         SqliteStore::grant_conversation_file_edit(self, conversation_id)
     }
+    fn get_skill_approval(
+        &self,
+        workspace_root: &str,
+        skill_name: &str,
+    ) -> AppResult<Option<String>> {
+        SqliteStore::get_skill_approval(self, workspace_root, skill_name)
+    }
+    fn save_skill_approval(
+        &self,
+        workspace_root: &str,
+        skill_name: &str,
+        skill_sha256: &str,
+    ) -> AppResult<()> {
+        SqliteStore::save_skill_approval(self, workspace_root, skill_name, skill_sha256)
+    }
 }

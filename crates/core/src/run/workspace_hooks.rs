@@ -16,6 +16,11 @@ use kernel::{
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::prompt::project_context::build_project_context_block;
+use crate::prompt::skill_loader::{
+    execute_load_skill, load_unified_skills, LoadSkillArgs, LoadSkillContext, PreloadedSkill,
+    SkillSummary, LOAD_SKILL_TOOL_NAME,
+};
+use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
 use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
 use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
@@ -31,8 +36,8 @@ use crate::tools::delegate::BuiltInRole;
 use crate::tools::plan_tools::{execute_plan_tool, is_plan_tool_name, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{
-    active_tool_specs_for_run, to_claude_tools, to_openai_tools, workspace_tool_specs,
-    ActiveToolFlags, ToolSpec,
+    active_tool_specs_for_run, load_skill_tool_spec, to_claude_tools, to_openai_tools,
+    workspace_tool_specs, ActiveToolFlags, ToolSpec,
 };
 use crate::tools::{
     execute_workspace_edit_file, execute_workspace_glob, execute_workspace_grep,
@@ -259,6 +264,7 @@ pub(crate) fn build_provider_tool_lists(
     plugin_snapshot: &PluginToolSnapshot,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
+    specs.push(load_skill_tool_spec());
     specs.extend(workspace_specs_for_conversation(conversation, None));
     specs.extend(plan_tool_specs(conversation.permission_mode, workflow));
     let mut openai_tools = to_openai_tools(&specs);
@@ -272,6 +278,75 @@ pub(crate) fn build_provider_tool_lists(
 
 pub(crate) fn is_plan_agent_tool_name(name: &str) -> bool {
     is_plan_tool_name(name)
+}
+
+pub(crate) fn is_skill_tool_name(name: &str) -> bool {
+    name == LOAD_SKILL_TOOL_NAME
+}
+
+/// Builds the base system prompt for a main run including the R9 skill index (name + description ONLY).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_base_system_prompt_for_run(
+    engine: &RunEngine,
+    config: &GlobalConfig,
+    preset: Option<&Skill>,
+    conversation: &Conversation,
+    enable_thinking: bool,
+    enable_browser: bool,
+    runtime_info: &str,
+    active_plan: Option<&WorkflowState>,
+    preloaded_skills: &[PreloadedSkill],
+) -> BaseSystemPrompt {
+    let ws_dir = resolve_active_workspace_dir(conversation);
+    let summaries: Vec<SkillSummary> =
+        load_unified_skills(engine.data_dir.as_deref(), ws_dir.as_deref())
+            .into_iter()
+            .map(|doc| doc.summary())
+            .collect();
+    build_base_system_prompt_with_skills(
+        config,
+        preset,
+        enable_thinking,
+        enable_browser,
+        conversation.permission_mode,
+        runtime_info,
+        active_plan,
+        &summaries,
+        preloaded_skills,
+    )
+}
+
+pub(crate) async fn execute_skill_agent_tool(
+    tc: &ToolCallRequest,
+    engine: &RunEngine,
+    conversation_id: &str,
+    run_id: &str,
+    sink: Arc<dyn EventSink>,
+    cancel_rx: watch::Receiver<bool>,
+) -> AppResult<ToolExecOutcome> {
+    if *cancel_rx.borrow() {
+        return Ok(ToolExecOutcome::Cancelled(None));
+    }
+    let args: LoadSkillArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
+        AppError::InvalidInput(format!("Invalid load_skill arguments: {err}"))
+    })?;
+    let conv = engine.store.get_conversation(conversation_id)?;
+    let ws_dir = resolve_active_workspace_dir(&conv);
+    let ctx = LoadSkillContext {
+        data_dir: engine.data_dir.as_deref(),
+        workspace_root: ws_dir.as_deref(),
+        conversation_id,
+        run_id,
+        store: engine.store.as_ref(),
+        ask_gate: engine.approvals.as_ref(),
+        sink,
+        cancel_rx,
+    };
+    match execute_load_skill(&ctx, args).await {
+        Ok(out) => Ok(ToolExecOutcome::Output(serde_json::to_string(&out)?)),
+        Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
+        Err(err) => Err(err),
+    }
 }
 
 pub(crate) fn execute_plan_agent_tool(
