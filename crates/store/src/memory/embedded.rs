@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::secrets::{KeyringProvider, KeyringSecretStore, SecretBackend, KEYRING_SERVICE};
 use crate::DbResultExt;
+use super::palace_files::PalaceFiles;
 use kernel::{
     estimate_tokens, AppError, AppResult, MemoryEntry, MemorySearchHit, MemorySource, MemoryStore,
     Secret,
@@ -121,7 +122,7 @@ fn build_fts5_match_query(raw: &str) -> Option<String> {
     }
 }
 
-fn init_palace_schema(conn: &Connection) -> AppResult<()> {
+pub(super) fn init_palace_schema(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
@@ -153,7 +154,7 @@ fn init_palace_schema(conn: &Connection) -> AppResult<()> {
 /// Each palace resides in its own physical `.db` file inside `palaces_dir`
 /// to guarantee strict physical isolation across palaces.
 pub struct EmbeddedSqliteMemoryStore {
-    palaces_dir: PathBuf,
+    files: PalaceFiles,
     conns: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
 }
 
@@ -167,14 +168,13 @@ impl EmbeddedSqliteMemoryStore {
             ))
         })?;
         Ok(Self {
-            palaces_dir: dir,
+            files: PalaceFiles::open(&dir)?,
             conns: Mutex::new(HashMap::new()),
         })
     }
 
     pub fn palace_db_path(&self, palace_id: &str) -> AppResult<PathBuf> {
-        let stem = sanitize_palace_file_stem(palace_id)?;
-        Ok(self.palaces_dir.join(format!("{stem}.db")))
+        self.files.path_for(palace_id)
     }
 
     pub fn remove_palace_db(&self, palace_id: &str) -> AppResult<bool> {
@@ -223,26 +223,6 @@ impl EmbeddedSqliteMemoryStore {
         Ok(shared)
     }
 
-    fn discover_all_palace_db_paths(&self) -> AppResult<Vec<PathBuf>> {
-        let mut paths = Vec::new();
-        if !self.palaces_dir.exists() {
-            return Ok(paths);
-        }
-        let entries = fs::read_dir(&self.palaces_dir).map_err(|e| {
-            AppError::Storage(format!(
-                "Failed to read palaces directory '{}': {e}",
-                self.palaces_dir.display()
-            ))
-        })?;
-        for entry in entries {
-            let entry = entry.map_err(|e| AppError::Storage(e.to_string()))?;
-            let path = entry.path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("db") {
-                paths.push(path);
-            }
-        }
-        Ok(paths)
-    }
 
     fn keyword_search_sync(
         conn: &Connection,
@@ -712,12 +692,8 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
             return Ok(0);
         }
         let mut total_deleted = 0usize;
-        let db_paths = self.discover_all_palace_db_paths()?;
-        for path in db_paths {
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let conn_arc = self.open_palace_conn(stem)?;
+        for palace_id in self.files.existing_palace_ids()? {
+            let conn_arc = self.open_palace_conn(&palace_id)?;
             let mut conn = conn_arc
                 .lock()
                 .map_err(|e| AppError::Storage(format!("Palace DB lock poisoned: {e}")))?;

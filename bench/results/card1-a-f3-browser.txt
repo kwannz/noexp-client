@@ -1,0 +1,262 @@
+Empty state:
+[p1 "noexp" | space "card1-a safety acceptance"(27): 1 managed, 0 untracked — p1* "noexp"]
+dialog "记忆宫殿" [ref=465, loc=role:dialog[name="记忆宫殿"]]
+  container
+    container
+      heading
+        text "记忆宫殿"
+      paragraph
+        text "物理隔离的长期记忆库，支持当前对话多读单写挂载"
+    button "关闭" [ref=466, loc=css:button[aria-label="关闭"]]
+      svg_root
+  container
+    svg_root
+    container
+      text "还没有记忆宫殿"
+      paragraph
+        text "创建独立的记忆宫殿，在多个对话间安全保存你的偏好与项目事实。"
+    button [ref=467, loc=unstable]
+      svg_root
+      text "创建记忆宫殿"
+
+Failure state:
+[p1 "noexp" | space "card1-a safety acceptance"(27): 1 managed, 0 untracked — p1* "noexp"]
+dialog "记忆宫殿" [ref=465, loc=role:dialog[name="记忆宫殿"]]
+  container
+    container
+      heading
+        text "记忆宫殿"
+      paragraph
+        text "物理隔离的长期记忆库，支持当前对话多读单写挂载"
+    button "关闭" [ref=466, loc=css:button[aria-label="关闭"]]
+      svg_root
+  container
+    text "新建宫殿"
+    alert
+      text "Palace name is required."
+    container
+      text "宫殿名称"
+      textbox [ref=515, loc=css:input[placeholder="例如：工作项目库"]]
+        text "例如：工作项目库"
+        container
+    container
+      text "存储后端"
+      combobox [ref=516, loc=unstable]
+        text "内嵌 SQLite（本地独立文件）"
+    container
+      container
+        text "仅关键词检索"
+        text "开启后不向网关发起向量请求，仅用本地全文检索。"
+      switch "仅关键词检索" [ref=517, loc=css:button[aria-label="仅关键词检索"]]
+    container
+      container
+        text "向量模型"
+        textbox [ref=518, loc=unstable]
+          text "text-embedding-3-small"
+      container
+        text "向量维度"
+        spinbutton [ref=519, loc=unstable]
+          text "1536"
+          container
+    container
+      button [ref=520, loc=unstable]
+        text "取消"
+      button [ref=521, loc=unstable]
+        svg_root
+        text "保存宫殿"
+
+Cancelled form returned to empty state:
+[p1 "noexp" | space "card1-a safety acceptance"(27): 1 managed, 0 untracked — p1* "noexp"]
+dialog "记忆宫殿" [ref=465, loc=role:dialog[name="记忆宫殿"]]
+  container
+    container
+      heading
+        text "记忆宫殿"
+      paragraph
+        text "物理隔离的长期记忆库，支持当前对话多读单写挂载"
+    button "关闭" [ref=466, loc=css:button[aria-label="关闭"]]
+      svg_root
+  container
+    svg_root
+    container
+      text "还没有记忆宫殿"
+      paragraph
+        text "创建独立的记忆宫殿，在多个对话间安全保存你的偏好与项目事实。"
+    button [ref=522, loc=unstable]
+      svg_root
+      text "创建记忆宫殿"
+
+Second palace shows only its own fact:
+              button "关闭提示" [ref=541]
+                svg_root
+      container
+        textbox [ref=457]
+          text "让 noexp 帮你构建、分析或实时预览…（输入 @ 调用技能，拖入文件或粘贴图片）"
+        container
+          container
+            button "添加附件" [ref=458, loc=css:button[aria-label="添加附件"]]
+              svg_root
+            button "插入 @ 提及" [ref=459, loc=css:button[aria-label="插入 @ 提及"]]
+              svg_root
+            button [ref=460]
+              svg_root
+              text "ego lite"
+            button [ref=461]
+              svg_root
+              text "逐步确认"
+            button [ref=514]
+              svg_root
+              text "技能"
+          container
+            button "语音输入" [ref=462, loc=css:button[aria-label="语音输入"]]
+              svg_root
+            button [ref=463]
+              svg_root
+              text "优化"
+            button "发送消息" [ref=464, loc=css:button[aria-label="发送消息"]]
+              svg_root
+  dialog "记忆宫殿" [ref=465, loc=role:dialog[name="记忆宫殿"]]
+    container
+      container
+        heading
+          text "记忆宫殿"
+        paragraph
+          text "物理隔离的长期记忆库，支持当前对话多读单写挂载"
+      button "关闭" [ref=466, loc=css:button[aria-label="关闭"]]
+        svg_root
+    container
+      container
+        container
+          button [ref=542]
+            text "card1-a x_y"
+          button [ref=523]
+            text "card1-a x y"
+        button [ref=524]
+          svg_root
+          text "新建宫殿"
+      container
+        container
+          container
+            svg_root
+            text "card1-a x_y"
+            text "SQLite"
+            text "仅关键词检索"
+          container
+            button "编辑宫殿" [ref=543, loc=css:button[aria-label="编辑宫殿"]]
+              svg_root
+            button "删除宫殿" [ref=544, loc=css:button[aria-label="删除宫殿"]]
+              svg_root
+        container
+          container
+            text "当前对话挂载配置"
+            container
+              button [ref=545]
+                text "挂载"
+              button [ref=546]
+                text "设为写入宫殿"
+          paragraph
+            text "支持同时挂载多个宫殿只读检索，仅默认写入宫殿接收新记忆。"
+        container
+          button [ref=547]
+            svg_root
+            text "导出"
+          button [ref=548]
+            svg_root
+            text "导入"
+          button [ref=549]
+            svg_root
+            text "重建索引"
+      container
+        textbox [ref=550, loc=css:input[placeholder="房间"]]
+          text "general"
+        textbox [ref=551, loc=css:input[placeholder="手动添加一条长期记忆到此宫殿…"]]
+          text "手动添加一条长期记忆到此宫殿…"
+        button [ref=552]
+          text "记住"
+      container
+        text "已存记忆（1）"
+        container
+          container
+            svg_root
+            textbox [ref=553, loc=css:input[placeholder="搜索记忆内容或房间…"]]
+              text "搜索记忆内容或房间…"
+          textbox [ref=554, loc=css:input[placeholder="按房间筛选（可选）"]]
+            text "按房间筛选（可选）"
+        container
+          container
+            container
+              text "general"
+              text "用户写入"
+            button "删除该条记忆" [ref=555, loc=css:button[aria-label="删除该条记忆"]]
+              svg_root
+          paragraph
+            text "card1-a violet harbour"
+
+Real SQLite file readback (own acceptance palaces only):
+[('card1-a x y', 'd9165e6b-3e3b-4b42-80dd-054e9609d2cd', 'f1b0d852-3d5d-4382-ab2e-14177a8b85e4', [('card1-a amber orchard',)]), ('card1-a x_y', '764f0f0c-8080-4fb7-8774-8d907a1e344f', 'a358e0cd-c3a0-4228-8c50-0e969f5e19ea', [('card1-a violet harbour',)])]
+
+First palace survives deletion of second:
+    container
+      container
+        button [ref=523]
+          text "card1-a x y"
+        button [ref=524]
+          svg_root
+          text "新建宫殿"
+      container
+        container
+          container
+            svg_root
+            text "card1-a x y"
+            text "SQLite"
+            text "仅关键词检索"
+          container
+            button "编辑宫殿" [ref=543, loc=css:button[aria-label="编辑宫殿"]]
+              svg_root
+            button "删除宫殿" [ref=558, loc=css:button[aria-label="删除宫殿"]]
+              svg_root
+        container
+          container
+            text "当前对话挂载配置"
+            container
+              button [ref=545]
+                text "挂载"
+              button [ref=546]
+                text "设为写入宫殿"
+          paragraph
+            text "支持同时挂载多个宫殿只读检索，仅默认写入宫殿接收新记忆。"
+        container
+          button [ref=547]
+            svg_root
+            text "导出"
+          button [ref=548]
+            svg_root
+            text "导入"
+          button [ref=549]
+            svg_root
+            text "重建索引"
+      container
+        textbox [ref=550, loc=css:input[placeholder="房间"]]
+          text "general"
+        textbox [ref=551, loc=css:input[placeholder="手动添加一条长期记忆到此宫殿…"]]
+          text "手动添加一条长期记忆到此宫殿…"
+        button [ref=552]
+          text "记住"
+      container
+        text "已存记忆（1）"
+        container
+          container
+            svg_root
+            textbox [ref=553, loc=css:input[placeholder="搜索记忆内容或房间…"]]
+              text "搜索记忆内容或房间…"
+          textbox [ref=554, loc=css:input[placeholder="按房间筛选（可选）"]]
+            text "按房间筛选（可选）"
+        container
+          container
+            container
+              text "general"
+              text "用户写入"
+            button "删除该条记忆" [ref=559, loc=css:button[aria-label="删除该条记忆"]]
+              svg_root
+          paragraph
+            text "card1-a amber orchard"
