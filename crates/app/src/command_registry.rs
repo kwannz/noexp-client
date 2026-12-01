@@ -215,7 +215,7 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     // --- Core Config, Models, Conversations & Runs ---
     sync_cmd!("get_config", Command::GetConfig => |ctx| ctx.get_config()?),
     sync_cmd!("save_config", Command::SaveConfig { config } => |ctx| ctx.save_config(&config)?),
-    sync_cmd!("list_models", Command::ListModels => |ctx| ctx.list_models()?),
+    async_cmd!("list_models", Command::ListModels => |ctx| ctx.list_models().await?),
     async_cmd!("sync_gateway_models", Command::SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?),
     async_cmd!("test_gateway_connection", Command::TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?),
     sync_cmd!("list_skills", Command::ListSkills => |ctx| ctx.list_skills()?),
@@ -278,7 +278,7 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     sync_cmd!("revoke_site_permission", Command::RevokeSitePermission { conversation_id, origin } => |ctx| ctx.revoke_site_permission(&conversation_id, &origin)?),
     sync_cmd!("list_conversation_capabilities", Command::ListConversationCapabilities { conversation_id } => |ctx| ctx.list_conversation_capabilities(&conversation_id)?),
     sync_cmd!("revoke_conversation_capability", Command::RevokeConversationCapability { conversation_id, capability } => |ctx| ctx.revoke_conversation_capability(&conversation_id, capability)?),
-    // --- MCP Plugins, Guard Rules, Roles, Telemetry & Diagnose ---
+    // --- MCP Plugins, Guard Rules, Roles & Diagnose ---
     sync_cmd!("list_plugins", Command::ListPlugins => |ctx| ctx.list_plugins()?),
     sync_cmd!("register_plugin_manifest", Command::RegisterPluginManifest { manifest } => |ctx| ctx.register_plugin_manifest(manifest)?),
     async_cmd!("approve_plugin_start", Command::ApprovePluginStart { plugin_id } => |ctx| ctx.approve_plugin_start(&plugin_id).await?),

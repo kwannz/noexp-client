@@ -4,10 +4,36 @@ const MODEL_PREFS_KEY = "noexp-model-prefs-v1";
 const LEGACY_MODEL_PREFS_KEY = "prism-model-prefs-v1";
 const MAX_RECENT_MODELS = 6;
 
+export type ModelCatalogStatus =
+  | "idle"
+  | "loading"
+  | "synced"
+  | "unconfigured"
+  | "error";
+
 export interface ModelPreferences {
   pinnedIds: string[];
   recentIds: string[];
   customModels: ModelSpec[];
+}
+
+/**
+ * Resolves the active model strictly from live gateway models or user-saved custom models.
+ * Returns `null` when no models are available instead of fabricating a static fallback spec.
+ */
+export function resolveActiveModel(
+  catalogModels: ReadonlyArray<ModelSpec>,
+  selectedModelId: string,
+  customModels: ReadonlyArray<ModelSpec>,
+): ModelSpec | null {
+  const clean = selectedModelId.trim();
+  if (clean) {
+    const inCatalog = catalogModels.find((m) => m.id === clean);
+    if (inCatalog) return inCatalog;
+    const inCustom = customModels.find((m) => m.id === clean);
+    if (inCustom) return inCustom;
+  }
+  return catalogModels[0] ?? null;
 }
 
 export function extractGatewayHost(baseUrl: string): string {

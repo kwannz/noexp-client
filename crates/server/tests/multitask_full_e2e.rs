@@ -595,12 +595,11 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     let desktop_milestones = desktop_ctx
         .list_version_milestones()
         .expect("desktop list_version_milestones");
-    assert_eq!(http_milestones.len(), 1);
-    assert_eq!(http_milestones, desktop_milestones);
     assert!(
-        http_milestones.iter().any(|m| m.tag == "v0.1.0"),
-        "missing seeded milestone v0.1.0"
+        http_milestones.is_empty(),
+        "fresh DB must not seed hardcoded version milestones"
     );
+    assert_eq!(http_milestones, desktop_milestones);
 
     srv.shutdown().await.expect("shutdown server");
 }

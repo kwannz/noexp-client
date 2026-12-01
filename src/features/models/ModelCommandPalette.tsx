@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Copy,
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   Sparkles,
   Star,
   Trash2,
@@ -13,7 +15,11 @@ import {
 import type { ModelSpec } from "@/core/bindings";
 import { translateModelTag, useI18n, type TranslationKey } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
-import { createCustomModelSpec, extractGatewayHost } from "@/core/models";
+import {
+  createCustomModelSpec,
+  extractGatewayHost,
+  type ModelCatalogStatus,
+} from "@/core/models";
 import {
   cn,
   copyToClipboard,
@@ -54,6 +60,9 @@ interface ModelCommandPaletteProps {
   customModelIds: string[];
   gatewayBaseUrl?: string;
   isLiveSynced?: boolean;
+  catalogStatus?: ModelCatalogStatus;
+  catalogError?: string | null;
+  onOpenSettings?: () => void;
   onSelectModel: (modelId: string) => void;
   onTogglePinModel: (modelId: string) => void;
   onAddCustomModel: (spec: ModelSpec) => void;
@@ -71,6 +80,9 @@ export function ModelCommandPalette({
   customModelIds,
   gatewayBaseUrl,
   isLiveSynced = false,
+  catalogStatus = "idle",
+  catalogError = null,
+  onOpenSettings,
   onSelectModel,
   onTogglePinModel,
   onAddCustomModel,
@@ -365,9 +377,86 @@ export function ModelCommandPalette({
       {/* Model List */}
       <div className="max-h-[360px] overflow-y-auto p-2 space-y-1">
         {filtered.length === 0 && !showQuickCustomOption && (
-          <div className="py-10 text-center text-[12.5px] text-ink-muted">
-            {t("models.noMatch")}
-          </div>
+          models.length === 0 && catalogStatus === "unconfigured" ? (
+            <div className="py-8 px-4 text-center space-y-2.5">
+              <div className="inline-flex items-center justify-center h-9 w-9 rounded-full bg-[var(--accent-warm-soft)] text-accent-warm">
+                <Settings2 className="h-4 w-4" />
+              </div>
+              <div className="text-[13px] font-medium text-ink-primary">
+                {t("models.unconfiguredTitle")}
+              </div>
+              <p className="text-[12px] text-ink-muted max-w-[360px] mx-auto">
+                {t("models.unconfiguredDesc")}
+              </p>
+              {onOpenSettings && (
+                <div className="pt-1">
+                  <Button
+                    variant="accent"
+                    size="xs"
+                    onClick={() => {
+                      onClose();
+                      onOpenSettings();
+                    }}
+                  >
+                    <Settings2 className="h-3 w-3" />
+                    {t("toast.openSettings")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : models.length === 0 && catalogStatus === "error" ? (
+            <div
+              role="alert"
+              className="py-7 px-4 text-center space-y-2.5"
+            >
+              <div className="inline-flex items-center justify-center h-9 w-9 rounded-full bg-[var(--accent-rose-soft)] text-accent-rose">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+              <div className="text-[13px] font-medium text-ink-primary">
+                {t("models.unavailableTitle")}
+              </div>
+              <p className="text-[12px] text-ink-muted max-w-[400px] mx-auto break-words">
+                {catalogError ?? t("models.unavailableDesc")}
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={isSyncingModels}
+                  onClick={() => void onSyncModels()}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "h-3 w-3 text-accent-warm",
+                      isSyncingModels && "animate-spin",
+                    )}
+                  />
+                  {t("models.sync")}
+                </Button>
+                {onOpenSettings && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      onClose();
+                      onOpenSettings();
+                    }}
+                  >
+                    <Settings2 className="h-3 w-3" />
+                    {t("toast.openSettings")}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : models.length === 0 && (catalogStatus === "loading" || isSyncingModels) ? (
+            <div className="py-10 text-center text-[12.5px] text-ink-muted">
+              {t("models.syncing")}
+            </div>
+          ) : (
+            <div className="py-10 text-center text-[12.5px] text-ink-muted">
+              {t("models.noMatch")}
+            </div>
+          )
         )}
 
         {filtered.map((model, idx) => {
@@ -564,9 +653,19 @@ export function ModelCommandPalette({
               count: models.length,
             })}
           </span>
-          {gatewayHost && (
+          {gatewayHost ? (
             <span className="font-mono text-[10.5px] text-ink-secondary truncate">
-              · {isLiveSynced ? t("common.live") : t("models.catalog")} ({gatewayHost})
+              ·{" "}
+              {isLiveSynced
+                ? t("common.live")
+                : catalogStatus === "error"
+                  ? t("models.unavailableShort")
+                  : t("models.catalog")}{" "}
+              ({gatewayHost})
+            </span>
+          ) : (
+            <span className="font-mono text-[10.5px] text-ink-secondary truncate">
+              · {t("models.unconfiguredShort")}
             </span>
           )}
         </span>

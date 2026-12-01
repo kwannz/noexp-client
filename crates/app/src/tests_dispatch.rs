@@ -26,6 +26,16 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         });
 
         // 1. Config & Models & Presets
+        let models_val = ctx
+            .dispatch(Command::ListModels, Arc::clone(&sink))
+            .await
+            .expect("list_models");
+        let models: Vec<ModelSpec> = serde_json::from_value(models_val).expect("parse models");
+        assert!(
+            models.is_empty(),
+            "unconfigured gateway must return empty model list rather than static defaults"
+        );
+
         let cfg_val = ctx
             .dispatch(Command::GetConfig, Arc::clone(&sink))
             .await
@@ -59,13 +69,6 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         );
         assert!(fetched.has_api_key);
         assert_eq!(fetched.api_key_hint.as_deref(), Some("sk-...9911"));
-
-        let models_val = ctx
-            .dispatch(Command::ListModels, Arc::clone(&sink))
-            .await
-            .expect("list_models");
-        let models: Vec<ModelSpec> = serde_json::from_value(models_val).expect("parse models");
-        assert!(!models.is_empty());
 
         let presets_val = ctx
             .dispatch(Command::ListSkills, Arc::clone(&sink))

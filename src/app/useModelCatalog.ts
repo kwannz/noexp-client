@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,16 +14,18 @@ import type {
   GlobalConfig,
   ModelSpec,
 } from "@/core/bindings";
-import { ipc, type GatewayTestResult } from "@/core/transport";
+import { ipc, isGatewayConfigured, type GatewayTestResult } from "@/core/transport";
 import {
-  createCustomModelSpec,
   loadModelPreferences,
   mergeModelCatalog,
   recordRecentModel,
+  resolveActiveModel,
   saveModelPreferences,
   sortModelsForPicker,
+  type ModelCatalogStatus,
   type ModelPreferences,
 } from "@/core/models";
+import { parseAppError } from "@/core/errors";
 import { extractErrorMessage } from "@/ui/utils";
 
 interface UseModelCatalogParams {
@@ -49,9 +52,11 @@ export function useModelCatalog({
   showToast,
 }: UseModelCatalogParams) {
   const [models, setModels] = useState<ModelSpec[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState("claude-sonnet-4");
+  const [selectedModelId, setSelectedModelId] = useState("");
   const [isSyncingModels, setIsSyncingModels] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
+  const [catalogStatus, setCatalogStatus] = useState<ModelCatalogStatus>("idle");
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [modelPrefs, setModelPrefs] = useState<ModelPreferences>(() =>
     loadModelPreferences(),
   );
@@ -60,15 +65,30 @@ export function useModelCatalog({
   selectedModelIdRef.current = selectedModelId;
   const customModelsRef = useRef(modelPrefs.customModels);
   customModelsRef.current = modelPrefs.customModels;
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  useEffect(() => {
+    if (config !== null && !isGatewayConfigured(config)) {
+      setModels([]);
+      setIsLiveSynced(false);
+      setCatalogStatus("unconfigured");
+      setCatalogError(null);
+    }
+  }, [config]);
 
   const handleSyncModels = useCallback(
     async (silent = false) => {
       setIsSyncingModels(true);
+      setCatalogStatus("loading");
+      setCatalogError(null);
       try {
         const synced = await ipc.syncGatewayModels();
         if (synced.length > 0) {
           setModels(synced);
           setIsLiveSynced(true);
+          setCatalogStatus("synced");
+          setCatalogError(null);
           const currentId = selectedModelIdRef.current;
           const inSynced = synced.some((m) => m.id === currentId);
           const inCustom = customModelsRef.current.some(
@@ -101,8 +121,26 @@ export function useModelCatalog({
           } else if (!silent) {
             showToast(`Synced ${synced.length} models`);
           }
+        } else {
+          setModels([]);
+          setIsLiveSynced(false);
+          setCatalogStatus("error");
+          setCatalogError(null);
         }
       } catch (err) {
+        setModels([]);
+        setIsLiveSynced(false);
+        const parsed = parseAppError(err);
+        if (
+          parsed.code === "NET-010" ||
+          (configRef.current !== null && !isGatewayConfigured(configRef.current))
+        ) {
+          setCatalogStatus("unconfigured");
+          setCatalogError(null);
+        } else {
+          setCatalogStatus("error");
+          setCatalogError(extractErrorMessage(err));
+        }
         if (!silent) {
           showToast(extractErrorMessage(err), "error", { err });
         }
@@ -229,6 +267,8 @@ export function useModelCatalog({
       if (res.ok && res.models.length > 0) {
         setModels(res.models);
         setIsLiveSynced(true);
+        setCatalogStatus("synced");
+        setCatalogError(null);
         const currentId = selectedModelIdRef.current;
         const inSynced = res.models.some((m) => m.id === currentId);
         const inCustom = customModelsRef.current.some((m) => m.id === currentId);
@@ -260,14 +300,10 @@ export function useModelCatalog({
     ],
   );
 
-  const activeModel = useMemo<ModelSpec | null>(() => {
-    const found = catalogModels.find((m) => m.id === selectedModelId);
-    if (found) return found;
-    if (selectedModelId.trim()) {
-      return createCustomModelSpec(selectedModelId);
-    }
-    return catalogModels[0] ?? null;
-  }, [catalogModels, selectedModelId]);
+  const activeModel = useMemo<ModelSpec | null>(
+    () => resolveActiveModel(catalogModels, selectedModelId, modelPrefs.customModels),
+    [catalogModels, selectedModelId, modelPrefs.customModels],
+  );
 
   return {
     models,
@@ -276,6 +312,8 @@ export function useModelCatalog({
     setSelectedModelId,
     isSyncingModels,
     isLiveSynced,
+    catalogStatus,
+    catalogError,
     modelPrefs,
     customModelsRef,
     catalogModels,

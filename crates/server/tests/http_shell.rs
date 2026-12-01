@@ -347,7 +347,11 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
     .await;
     assert_eq!(ok_cmd.status, 200, "list_models failed: {}", ok_cmd.body);
     let models: Value = serde_json::from_str(&ok_cmd.body).expect("models array");
-    assert!(models.as_array().is_some_and(|arr| !arr.is_empty()));
+    assert_eq!(
+        models,
+        json!([]),
+        "unconfigured gateway must return empty model list rather than static defaults"
+    );
 
     srv.shutdown().await.expect("shutdown");
 }

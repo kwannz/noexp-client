@@ -337,7 +337,13 @@ export const en = {
   "models.quickCustomDesc": "Persists in your catalog and routes directly to your gateway",
   "models.countOne": "{count} model",
   "models.countOther": "{count} models",
-  "models.catalog": "Catalog",
+  "models.catalog": "Gateway",
+  "models.unconfiguredShort": "Gateway unconfigured",
+  "models.unconfiguredTitle": "Gateway not configured",
+  "models.unconfiguredDesc": "Configure your gateway URL and credentials in Settings to load available models.",
+  "models.unavailableShort": "Models unavailable",
+  "models.unavailableTitle": "Unable to fetch model list",
+  "models.unavailableDesc": "Could not load models from the configured gateway. Check the gateway status and try again.",
   "models.keyboardHint": "↑↓ move · ↵ select",
 
   // Token Budget Drawer

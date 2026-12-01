@@ -258,20 +258,23 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
 }
 
 #[test]
-fn phase3a_version_milestones_idempotent_seeding_and_semver_validation() {
+fn phase3a_version_milestones_no_hardcoded_seeding_and_semver_validation() {
     let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
 
+    // Item 2.5.4g: Fresh DB must return empty milestones — zero hardcoded milestone copy seeded.
     let first = ctx
-        .list_seeded_version_milestones()
-        .expect("seed default milestones");
-    assert_eq!(first.len(), 1);
-    assert!(first.iter().any(|m| m.tag == "v0.1.0"));
+        .list_version_milestones()
+        .expect("list version milestones on empty DB");
+    assert!(
+        first.is_empty(),
+        "fresh DB must not fabricate hardcoded version milestones, got: {first:?}"
+    );
 
-    // Calling again is strictly idempotent
+    // Calling again remains empty
     let second = ctx
-        .list_seeded_version_milestones()
-        .expect("idempotent second read");
-    assert_eq!(second.len(), 1);
+        .list_version_milestones()
+        .expect("second read on empty DB");
+    assert!(second.is_empty());
 
     // Malformed tags rejected
     for bad_tag in ["0.4.0", "latest", "v1.2", "v1.a.0", "v1.2.3.4", "v1.0.0-"] {
@@ -289,23 +292,24 @@ fn phase3a_version_milestones_idempotent_seeding_and_semver_validation() {
     }
 
     // Valid SemVer tags accepted (including prerelease)
-    let v05 = ctx
+    let v01 = ctx
         .save_version_milestone(VersionMilestone {
-            version: "0.5.0".to_string(),
-            tag: "v0.5.0-rc.1".to_string(),
-            title: "Next Iteration Candidate".to_string(),
-            summary: "Extended analytics and mobile responsive polish".to_string(),
+            version: "0.1.0".to_string(),
+            tag: "v0.1.0-rc.1".to_string(),
+            title: "Recorded Release Note".to_string(),
+            summary: "Real persisted release entry".to_string(),
             released_at: String::new(),
             changes: vec![
                 "Add mobile compact layout".to_string(),
                 "Add mobile compact layout".to_string(), // deduped
             ],
         })
-        .expect("save v0.5.0-rc.1");
-    assert_eq!(v05.tag, "v0.5.0-rc.1");
-    assert_eq!(v05.changes.len(), 1);
-    assert!(!v05.released_at.is_empty());
+        .expect("save v0.1.0-rc.1");
+    assert_eq!(v01.tag, "v0.1.0-rc.1");
+    assert_eq!(v01.changes.len(), 1);
+    assert!(!v01.released_at.is_empty());
 
-    let after = ctx.list_seeded_version_milestones().expect("list after save");
-    assert_eq!(after.len(), 2);
+    let after = ctx.list_version_milestones().expect("list after save");
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].tag, "v0.1.0-rc.1");
 }

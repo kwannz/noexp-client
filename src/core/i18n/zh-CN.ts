@@ -338,7 +338,13 @@ export const zhCN: Dictionary = {
   "models.quickCustomDesc": "持久化保存到你的模型目录，并直接路由至网关",
   "models.countOne": "{count} 个模型",
   "models.countOther": "{count} 个模型",
-  "models.catalog": "内置目录",
+  "models.catalog": "网关目录",
+  "models.unconfiguredShort": "未配置网关",
+  "models.unconfiguredTitle": "未配置网关",
+  "models.unconfiguredDesc": "请在设置中配置网关地址与凭据，以加载可用模型列表。",
+  "models.unavailableShort": "无法获取模型列表",
+  "models.unavailableTitle": "无法获取模型列表",
+  "models.unavailableDesc": "无法从已配置的网关获取模型列表，请检查网关状态后重试。",
   "models.keyboardHint": "↑↓ 移动 · ↵ 选择",
 
   // Token Budget Drawer

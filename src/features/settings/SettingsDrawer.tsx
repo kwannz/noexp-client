@@ -23,7 +23,7 @@ import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import type { ThemePreference } from "@/core/theme";
 import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
-import { extractGatewayHost } from "@/core/models";
+import { extractGatewayHost, type ModelCatalogStatus } from "@/core/models";
 import { cn, copyToClipboard } from "@/ui/utils";
 import {
   Badge,
@@ -38,6 +38,8 @@ interface SettingsDrawerProps {
   onClose: () => void;
   config: GlobalConfig | null;
   models: ModelSpec[];
+  modelCatalogStatus?: ModelCatalogStatus;
+  modelCatalogError?: string | null;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
   onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
@@ -84,6 +86,8 @@ export function SettingsDrawer({
   onClose,
   config,
   models,
+  modelCatalogStatus = "idle",
+  modelCatalogError = null,
   theme,
   onThemeChange,
   onSaveConfig,
@@ -529,6 +533,13 @@ export function SettingsDrawer({
             }
             className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline text-[13px] text-ink-primary focus:outline-none focus:border-accent-warm/60 transition-colors"
           >
+            {models.length === 0 && !draft.defaultModel.trim() && (
+              <option value="" disabled className="bg-surface">
+                {modelCatalogStatus === "error"
+                  ? t("models.unavailableTitle")
+                  : t("models.unconfiguredTitle")}
+              </option>
+            )}
             {!hasDraftDefaultInList && draft.defaultModel.trim() && (
               <option value={draft.defaultModel} className="bg-surface">
                 {t("settings.customModelOption", { model: draft.defaultModel })}
@@ -541,6 +552,24 @@ export function SettingsDrawer({
               </option>
             ))}
           </select>
+          {models.length === 0 &&
+            (modelCatalogStatus === "error" ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-2.5 py-1.5 text-[11px] text-accent-rose flex items-start gap-1.5"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span className="break-words">
+                  {t("models.unavailableTitle")}
+                  {modelCatalogError ? ` · ${modelCatalogError}` : ""}
+                </span>
+              </div>
+            ) : !draft.gatewayBaseUrl.trim() ||
+              modelCatalogStatus === "unconfigured" ? (
+              <p className="text-[11px] text-accent-warm">
+                {t("models.unconfiguredTitle")} · {t("models.unconfiguredDesc")}
+              </p>
+            ) : null)}
           <p className="text-[11px] text-ink-muted">
             {t("settings.priceUnitNote")}
           </p>
@@ -595,7 +624,7 @@ export function SettingsDrawer({
           </div>
         )}
 
-        {/* Permissions Mode & Command Sandbox (Round 3 v0.4.0) */}
+        {/* Permissions Mode & Command Sandbox */}
         <PermissionsSection
           draft={draft}
           onChange={(patch) =>

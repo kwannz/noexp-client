@@ -139,6 +139,8 @@ export function App() {
     setSelectedModelId,
     isSyncingModels,
     isLiveSynced,
+    catalogStatus,
+    catalogError,
     modelPrefs,
     customModelsRef,
     catalogModels,
@@ -311,10 +313,9 @@ export function App() {
     let mounted = true;
     (async () => {
       try {
-        const [cfg, mdls, prsts, convs, spcs, approvals, sshList] =
+        const [cfg, prsts, convs, spcs, approvals, sshList] =
           await Promise.all([
             ipc.getConfig(),
-            ipc.listModels(),
             ipc.listSkills(),
             ipc.listConversations(null),
             ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
@@ -323,12 +324,10 @@ export function App() {
           ]);
         if (!mounted) return;
         setConfig(cfg);
-        setModels(mdls);
+        setModels([]);
         setPresets(prsts);
         setConversations(convs);
-        setSelectedModelId(
-          cfg.defaultModel || mdls[0]?.id || "claude-sonnet-4",
-        );
+        setSelectedModelId(cfg.defaultModel || "");
         setSpaces(spcs);
         if (spcs[0]) setActiveSpaceId(spcs[0].spaceId);
         setPendingApprovals(approvals);
@@ -493,6 +492,7 @@ export function App() {
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
         activeModel={activeModel}
+        modelCatalogStatus={catalogStatus}
         modelPaletteOpen={modelPaletteOpen}
         onToggleModelPalette={toggleModelPalette}
         budget={treeView?.budget ?? null}
@@ -728,6 +728,9 @@ export function App() {
         customModelIds={modelPrefs.customModels.map((m) => m.id)}
         gatewayBaseUrl={config?.gatewayBaseUrl}
         isLiveSynced={isLiveSynced}
+        modelCatalogStatus={catalogStatus}
+        modelCatalogError={catalogError}
+        onOpenSettings={() => openDrawerExclusive("settings")}
         onSelectModel={(modelId) => handleSelectModel(modelId)}
         onTogglePinModel={handleTogglePinModel}
         onAddCustomModel={handleAddCustomModel}

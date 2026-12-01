@@ -2,7 +2,7 @@
 
 **noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
 
-See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the consolidated **`v0.1.0`** changelog and engineering milestones.
+See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the consolidated **`v0.1.0`** changelog.
 
 ---
 
@@ -75,7 +75,7 @@ All workspace scripts are defined in [`package.json`](package.json):
 | `pnpm test:ts` | Run all Node/TypeScript unit & contract tests (`node --test tests`) |
 | `pnpm test:rust` | Run all Rust workspace tests (`cargo test --workspace`) |
 | `pnpm test` | Run full verification: `typecheck` + `test:ts` + `test:rust` |
-| `pnpm check` | Run all 8 enforced architecture, isolation, and code-hygiene gates (`scripts/check.mjs`) |
+| `pnpm check` | Run all 10 enforced architecture, isolation, terminology, export, and code-hygiene gates (`scripts/check.mjs`) |
 | `pnpm metrics` | Print live workspace LOC, `kernel` budget, Rule 10 max file size, shared-module reuse heat, and completeness report (`node scripts/metrics.mjs`) |
 | `pnpm gen:bindings` | Regenerate TypeScript bindings in `src/core/bindings/` from `crates/kernel` via `ts-rs` |
 | `pnpm tauri` | Invoke Tauri CLI inside `crates/desktop` (e.g. `pnpm tauri info`) |
@@ -116,7 +116,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 |---|---|---|
 | `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
 | `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets | Database & OS keychain |
-| `net` | Model streaming (OpenAI & Anthropic), embeddings, Qdrant REST v1, model catalog, opt-in remote telemetry | Network |
+| `net` | Model streaming (OpenAI & Anthropic), embeddings, Qdrant REST v1, live gateway model catalog | Network |
 | `drivers` | `ego lite` browser driver, OpenSSH executor, MCP stdio plugin host | Spawning processes |
 | `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
 | `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
@@ -135,6 +135,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - A stalled model stream terminates when its idle budget expires, preserving the partial reply instead of restarting the timeout through automatic retries (card 1.1, B8).
 - First-byte waiting is capped at 60 seconds regardless of prompt size. Compatibility requests share this deadline, and a first-byte timeout ends the turn (card 1.1, B9).
 - Local loopback gateways (`http://localhost:*` / `http://127.0.0.1:*`) work without requiring an API key.
+- Available models are discovered dynamically from the configured gateway's `/v1/models` endpoint. When the gateway is unconfigured or unreachable, noexp reports the unavailable state rather than displaying a hardcoded static model list.
 
 ### Memory Palace
 
@@ -161,13 +162,13 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - Register local MCP stdio plugins with a `manifest.json` (see `examples/mcp-demo-plugin/` for a runnable reference).
 - Enabling a plugin means trusting its author. noexp verifies manifest and entry-file SHA-256 hashes on load/start (tampered plugins are automatically marked tampered, stopped, and stripped of auto-approval), runs plugins with `env_clear()` + explicit `env_allowlist`, freezes the tool snapshot at run start, and applies built-in guardrails and confirmation cards to every plugin tool call.
 
-### Diagnostics, Feedback, Activity Monitor & Telemetry
+### Diagnostics, Feedback & Activity Monitor
 
 - **Web Unlock & SSE Resync**: When using the local HTTP shell without an active cookie (`401`), the Web Unlock screen accepts the terminal access code printed at startup; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
 - **Diagnostics & Self-Check (`diagnose`)**: Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured `file:line` diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
-- **One-Click Feedback & Issue Inbox**: Submit structured bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, preview the redacted diagnostics package (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
-- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and **Version Milestones** (`v0.1.0`).
-- **Remote reporting** is **disabled by default**. If enabled in Settings or Monitor, you choose between **Stats** (strict numeric/enum whitelist only) and **Full Logs** (redacted logs with explicit pre-enable confirmation and live payload preview); neither tier ever sends message bodies or secrets.
+- **One-Click Feedback & Issue Inbox**: Submit structured local bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, inspect redacted diagnostics (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
+- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and locally recorded version changelog entries.
+- **Local-only diagnostics**: noexp does not include remote telemetry or remote reporting; diagnostics and feedback remain strictly in your local SQLite database.
 
 ### Skills Library, Specialist Agents, Scheduled Loops & Work Tasks
 

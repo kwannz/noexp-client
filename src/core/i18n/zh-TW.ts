@@ -338,7 +338,13 @@ export const zhTW: Dictionary = {
   "models.quickCustomDesc": "永久儲存至模型目錄，並直接路由至你的閘道",
   "models.countOne": "{count} 個模型",
   "models.countOther": "{count} 個模型",
-  "models.catalog": "內建目錄",
+  "models.catalog": "閘道目錄",
+  "models.unconfiguredShort": "尚未設定閘道",
+  "models.unconfiguredTitle": "尚未設定閘道",
+  "models.unconfiguredDesc": "請在設定中設定閘道網址與憑證，以載入可用模型清單。",
+  "models.unavailableShort": "無法取得模型清單",
+  "models.unavailableTitle": "無法取得模型清單",
+  "models.unavailableDesc": "無法從已設定的閘道取得模型清單，請檢查閘道狀態後重試。",
   "models.keyboardHint": "↑↓ 移動 · ↵ 選取",
 
   // Token Budget Drawer
