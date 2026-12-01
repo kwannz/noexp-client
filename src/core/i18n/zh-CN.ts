@@ -433,7 +433,7 @@ export const zhCN: Dictionary = {
   "toast.openSettings": "打开设置",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
-  "nav.diagnosticsTooltip": "诊断面板与运行轨迹",
+  "nav.diagnosticsTooltip": "诊断（轨迹 · 监控 · 反馈）",
   "nav.toggleDiagnosticsAria": "打开诊断面板",
   "nav.multiplierTooltip": "计费倍率（基础网关费率的 {mult} 倍）",
   "nav.estimatedModel": "估算规格",

@@ -3,7 +3,6 @@ import { useLayoutStore, type DrawerId } from "@/core/layoutStore";
 import { getActiveRunIdForConversation } from "@/core/runStore";
 import { useChatStore } from "@/features/chat/store";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
-import { useFeedbackStore } from "@/features/feedback/store";
 
 const SPLIT_WIDTH_KEY = "noexp-split-width";
 const LEGACY_SPLIT_WIDTH_KEY = "prism-split-width";
@@ -106,10 +105,10 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
   const openDiagnosticsForRun = useCallback(
     (runId?: string | null) => {
       collapseCompactChrome();
-      openDrawer("diagnostics");
+      useLayoutStore.getState().openDiagnosticsTab("trace");
       void useDiagnosticsStore.getState().loadForRun(runId ?? null);
     },
-    [collapseCompactChrome, openDrawer],
+    [collapseCompactChrome],
   );
 
   const toggleDiagnosticsDrawer = useCallback(() => {
@@ -120,16 +119,6 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
     const activeRunId = getActiveRunIdForConversation(activeConvIdRef.current);
     openDiagnosticsForRun(activeRunId);
   }, [activeConvIdRef, handleCloseDrawer, openDiagnosticsForRun]);
-
-  const toggleFeedbackDrawer = useCallback(() => {
-    if (useLayoutStore.getState().activeDrawer === "feedback") {
-      handleCloseDrawer();
-      return;
-    }
-    collapseCompactChrome();
-    openDrawer("feedback");
-    void useFeedbackStore.getState().prepareBlank(activeConvIdRef.current);
-  }, [activeConvIdRef, collapseCompactChrome, handleCloseDrawer, openDrawer]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
@@ -226,7 +215,6 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
     toggleDrawerExclusive,
     openDiagnosticsForRun,
     toggleDiagnosticsDrawer,
-    toggleFeedbackDrawer,
     toggleModelPalette,
     toggleSidebar,
   };

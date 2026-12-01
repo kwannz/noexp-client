@@ -432,7 +432,7 @@ export const en = {
   "toast.openSettings": "Open Settings",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
-  "nav.diagnosticsTooltip": "Diagnostics & Run Timeline",
+  "nav.diagnosticsTooltip": "Diagnostics (Trace · Monitor · Feedback)",
   "nav.toggleDiagnosticsAria": "Open diagnostics drawer",
   "nav.multiplierTooltip": "Billing multiplier ({mult}× base gateway rate)",
   "nav.estimatedModel": "Estimated specs",

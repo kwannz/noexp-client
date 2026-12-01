@@ -122,3 +122,30 @@ test("[2.4] getActiveRunIdForConversation reads directly from useRunStore withou
   });
   assert.equal(getActiveRunIdForConversation("conv-1"), null);
 });
+
+test("[2.7] consolidated Diagnostics & Tasks hub tabs switch inside single activeDrawer without separate drawers", async () => {
+  const { useLayoutStore } = await loadTsModule(
+    "src/core/layoutStore.ts",
+    "layoutStore27.mjs",
+  );
+
+  useLayoutStore.getState().closeAllOverlays();
+  useLayoutStore.getState().openDiagnosticsTab("monitor");
+  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+  assert.equal(useLayoutStore.getState().diagnosticsTab, "monitor");
+
+  useLayoutStore.getState().openDiagnosticsTab("feedback");
+  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+  assert.equal(useLayoutStore.getState().diagnosticsTab, "feedback");
+
+  useLayoutStore.getState().openTasksTab("workflows");
+  assert.equal(useLayoutStore.getState().activeDrawer, "tasks");
+  assert.equal(useLayoutStore.getState().tasksTab, "workflows");
+
+  useLayoutStore.getState().openTasksTab("schedules");
+  assert.equal(useLayoutStore.getState().activeDrawer, "tasks");
+  assert.equal(useLayoutStore.getState().tasksTab, "schedules");
+
+  useLayoutStore.getState().closeAllOverlays();
+  assert.equal(useLayoutStore.getState().activeDrawer, null);
+});

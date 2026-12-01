@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
-  BarChart3,
   BookOpen,
   Brain,
-  Bug,
-  CalendarClock,
   Check,
   ChevronDown,
   Gauge,
   Globe,
   Languages,
-  ListTodo,
   Moon,
   PanelLeft,
   Plug,
@@ -63,20 +59,12 @@ interface TopNavProps {
   onToggleMemoryDrawer?: () => void;
   skillsOpen?: boolean;
   onToggleSkills?: () => void;
-  schedulesOpen?: boolean;
-  onToggleSchedules?: () => void;
   tasksOpen?: boolean;
   onToggleTasks?: () => void;
   pluginsOpen?: boolean;
   onTogglePluginsDrawer?: () => void;
   diagnosticsOpen?: boolean;
   onToggleDiagnostics?: () => void;
-  monitorOpen?: boolean;
-  onToggleMonitor?: () => void;
-  feedbackOpen?: boolean;
-  onToggleFeedback?: () => void;
-  workflowsOpen?: boolean;
-  onToggleWorkflows?: () => void;
   activeSshProfile: SshHostSummary | null;
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
@@ -107,20 +95,12 @@ export function TopNav({
   onToggleMemoryDrawer,
   skillsOpen = false,
   onToggleSkills,
-  schedulesOpen = false,
-  onToggleSchedules,
   tasksOpen = false,
   onToggleTasks,
   pluginsOpen = false,
   onTogglePluginsDrawer,
   diagnosticsOpen = false,
   onToggleDiagnostics,
-  monitorOpen = false,
-  onToggleMonitor,
-  feedbackOpen = false,
-  onToggleFeedback,
-  workflowsOpen = false,
-  onToggleWorkflows,
   activeSshProfile,
   sshOpen,
   onToggleSshDrawer,
@@ -282,7 +262,7 @@ export function TopNav({
 
       {/* Right: SSH + Context Budget + Sliding Split Control + Balance + Language + Theme + Settings */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-        {/* SSH: Icon-only when idle/disconnected; expands to pill when connected/readonly/error */}
+        {/* SSH: hidden on <640px mobile to keep TopNav uncluttered; expands to pill when active */}
         <Tooltip
           label={
             sshActive && activeSshProfile
@@ -298,7 +278,7 @@ export function TopNav({
             onClick={onToggleSshDrawer}
             aria-label={t("nav.toggleSshAria")}
             className={cn(
-              "flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+              "hidden sm:flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
               sshActive ? "px-2 sm:px-2.5" : "w-8",
               sshOpen
                 ? "bg-elevated border-strong text-ink-primary"
@@ -354,14 +334,17 @@ export function TopNav({
           </Tooltip>
         )}
 
-        {/* Skills Library Drawer Toggle (Goal Phase 2) */}
+        {/* Skills Library Drawer Toggle (hidden on <640px mobile; also accessible from Sidebar/Composer) */}
         {onToggleSkills && (
           <Tooltip label={t("nav.skillsTooltip")} align="end">
             <Button
               variant="ghost"
               size="icon"
               onClick={onToggleSkills}
-              className={cn(skillsOpen && "text-ink-primary bg-subtle")}
+              className={cn(
+                "hidden sm:inline-flex",
+                skillsOpen && "text-ink-primary bg-subtle",
+              )}
               aria-label={t("nav.toggleSkillsAria")}
             >
               <BookOpen className="h-4 w-4 text-accent-warm" />
@@ -369,44 +352,22 @@ export function TopNav({
           </Tooltip>
         )}
 
-        {/* Scheduled Jobs Drawer Toggle (Goal Phase 2) */}
-        {onToggleSchedules && (
-          <Tooltip label={t("nav.schedulesTooltip")} align="end">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleSchedules}
-              className={cn(schedulesOpen && "text-ink-primary bg-subtle")}
-              aria-label={t("nav.toggleSchedulesAria")}
-            >
-              <CalendarClock className="h-4 w-4 text-accent-cool" />
-            </Button>
-          </Tooltip>
-        )}
-
-        {/* Todos & Work Tasks Drawer Toggle (Goal Phase 3) */}
+        {/* Unified Tasks Entry: Tasks + Workflows/Background Jobs + Schedules (M12 #7) */}
         {onToggleTasks && (
-          <Tooltip label={t("nav.tasksTooltip")} align="end">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleTasks}
-              className={cn(tasksOpen && "text-ink-primary bg-subtle")}
-              aria-label={t("nav.toggleTasksAria")}
-            >
-              <ListTodo className="h-4 w-4 text-accent-emerald" />
-            </Button>
-          </Tooltip>
+          <BackgroundTasksPill onClick={onToggleTasks} active={tasksOpen} />
         )}
 
-        {/* Memory Palaces Drawer Toggle (Section 6.6) */}
+        {/* Memory Palaces Drawer Toggle */}
         {onToggleMemoryDrawer && (
           <Tooltip label={t("nav.memoryTooltip")} align="end">
             <Button
               variant="ghost"
               size="icon"
               onClick={onToggleMemoryDrawer}
-              className={cn(memoryOpen && "text-ink-primary bg-subtle")}
+              className={cn(
+                "hidden sm:inline-flex",
+                memoryOpen && "text-ink-primary bg-subtle",
+              )}
               aria-label={t("nav.toggleMemoryAria")}
             >
               <Brain className="h-4 w-4 text-accent-warm" />
@@ -414,14 +375,17 @@ export function TopNav({
           </Tooltip>
         )}
 
-        {/* MCP Plugins Drawer Toggle (Section 6.9) */}
+        {/* MCP Plugins Drawer Toggle (hidden on <768px; also accessible from Settings) */}
         {onTogglePluginsDrawer && (
           <Tooltip label={t("nav.pluginsTooltip")} align="end">
             <Button
               variant="ghost"
               size="icon"
               onClick={onTogglePluginsDrawer}
-              className={cn(pluginsOpen && "text-ink-primary bg-subtle")}
+              className={cn(
+                "hidden md:inline-flex",
+                pluginsOpen && "text-ink-primary bg-subtle",
+              )}
               aria-label={t("nav.togglePluginsAria")}
             >
               <Plug className="h-4 w-4 text-accent-emerald" />
@@ -429,7 +393,7 @@ export function TopNav({
           </Tooltip>
         )}
 
-        {/* Diagnostics Drawer Toggle (Section 7.4 / Rule 18) */}
+        {/* Unified Diagnostics Entry: Trace + Monitor + Feedback (M12 #7) */}
         {onToggleDiagnostics && (
           <Tooltip label={t("nav.diagnosticsTooltip")} align="end">
             <Button
@@ -442,44 +406,6 @@ export function TopNav({
               <Activity className="h-4 w-4 text-ink-secondary" />
             </Button>
           </Tooltip>
-        )}
-
-        {/* Backend Monitor Drawer Toggle (Goal Phase 1) */}
-        {onToggleMonitor && (
-          <Tooltip label={t("nav.monitorTooltip")} align="end">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleMonitor}
-              className={cn(monitorOpen && "text-ink-primary bg-subtle")}
-              aria-label={t("nav.toggleMonitorAria")}
-            >
-              <BarChart3 className="h-4 w-4 text-accent-cool" />
-            </Button>
-          </Tooltip>
-        )}
-
-        {/* Feedback & Issue Reports Drawer Toggle (Goal Phase 1) */}
-        {onToggleFeedback && (
-          <Tooltip label={t("nav.feedbackTooltip")} align="end">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleFeedback}
-              className={cn(feedbackOpen && "text-ink-primary bg-subtle")}
-              aria-label={t("nav.toggleFeedbackAria")}
-            >
-              <Bug className="h-4 w-4 text-accent-rose" />
-            </Button>
-          </Tooltip>
-        )}
-
-        {/* Real-Time Background Tasks & Plan-First Workflow Pill (v0.4.0) */}
-        {onToggleWorkflows && (
-          <BackgroundTasksPill
-            onClick={onToggleWorkflows}
-            active={workflowsOpen}
-          />
         )}
 
         {/* Split Workspace: Mobile compact toggle (<640px) + Sliding SegmentedControl (>=640px) */}
@@ -658,7 +584,7 @@ export function TopNav({
           )}
         </div>
 
-        {/* Quick Theme Cycle (Dark <-> Light) */}
+        {/* Quick Theme Cycle (Dark <-> Light) — always accessible across mobile/tablet/desktop */}
         <Tooltip
           label={
             resolvedTheme === "dark"
@@ -671,7 +597,6 @@ export function TopNav({
             variant="ghost"
             size="icon"
             onClick={onToggleQuickTheme}
-            className="hidden sm:inline-flex"
             aria-label={t("nav.toggleThemeAria")}
           >
             {resolvedTheme === "dark" ? (

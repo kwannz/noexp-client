@@ -433,7 +433,7 @@ export const zhTW: Dictionary = {
   "toast.openSettings": "打開設定",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
-  "nav.diagnosticsTooltip": "診斷面板與執行軌跡",
+  "nav.diagnosticsTooltip": "診斷（軌跡 · 監控 · 回饋）",
   "nav.toggleDiagnosticsAria": "開啟診斷面板",
   "nav.multiplierTooltip": "計費倍率（基礎閘道費率的 {mult} 倍）",
   "nav.estimatedModel": "估算規格",

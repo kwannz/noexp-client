@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Activity, Loader2 } from "lucide-react";
+import { ListTodo, Loader2 } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -14,12 +14,18 @@ export interface BackgroundTasksPillProps {
   className?: string;
 }
 
+/**
+ * Unified Tasks TopNav entry (M12 #7):
+ * Renders as a compact icon button when idle so TopNav stays uncluttered across
+ * mobile (<640px), tablet (768px), and desktop (1280px+), and expands with a
+ * live running count indicator whenever background jobs are active.
+ */
 export function BackgroundTasksPill({
   onClick,
   active = false,
   className,
 }: BackgroundTasksPillProps) {
-  const { t: tr } = useI18n();
+  const { t } = useI18n();
   const tasks = useWorkflowStore((s) => s.tasks);
   const refreshTasks = useWorkflowStore((s) => s.refreshTasks);
   const subscribeBackgroundTasks = useWorkflowStore(
@@ -45,46 +51,41 @@ export function BackgroundTasksPill({
 
   const { active: activeTasks } = partitionBackgroundTasks(tasks);
   const count = activeTasks.length;
-  const primaryTitle = activeTasks[0]?.title ?? null;
 
   return (
-    <Tooltip label={tr("bg.pillTooltip")} side="bottom" align="end">
+    <Tooltip
+      label={count > 0 ? t("bg.pillTooltip") : t("nav.tasksTooltip")}
+      side="bottom"
+      align="end"
+    >
       <button
         type="button"
         data-testid="background-tasks-pill"
+        aria-label={t("nav.toggleTasksAria")}
         aria-pressed={active}
         onClick={onClick}
         className={cn(
-          "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-all duration-[150ms] active:scale-[0.97] max-w-[210px]",
+          "inline-flex items-center justify-center gap-1 rounded-lg transition-all duration-[150ms] ease-spring active:scale-[0.97]",
           count > 0
-            ? "border-accent-cool/40 bg-[var(--accent-cool-soft)] text-accent-cool hover:border-accent-cool/70"
-            : active
-              ? "border-strong bg-elevated text-ink-primary"
-              : "border-hairline bg-surface/80 text-ink-secondary hover:text-ink-primary hover:border-strong",
+            ? "h-7 px-2 border border-accent-cool/40 bg-[var(--accent-cool-soft)] text-accent-cool hover:border-accent-cool/70 text-[11px] font-medium"
+            : cn(
+                "h-7 w-7 text-ink-secondary hover:bg-subtle hover:text-ink-primary",
+                active && "text-ink-primary bg-subtle",
+              ),
           className,
         )}
       >
         {count > 0 ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+          <>
+            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            <span className="font-mono tabular-nums shrink-0">{count}</span>
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-accent-cool animate-pulse shrink-0"
+            />
+          </>
         ) : (
-          <Activity className="h-3.5 w-3.5 shrink-0" />
-        )}
-
-        <span className="shrink-0">
-          {count > 0 ? tr("bg.pillRunning", { count }) : tr("bg.pillIdle")}
-        </span>
-
-        {primaryTitle && (
-          <span className="hidden lg:inline truncate text-[10.5px] opacity-80">
-            · {primaryTitle}
-          </span>
-        )}
-
-        {count > 0 && (
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-1.5 rounded-full bg-accent-cool animate-pulse shrink-0"
-          />
+          <ListTodo className="h-4 w-4 text-accent-emerald shrink-0" />
         )}
       </button>
     </Tooltip>

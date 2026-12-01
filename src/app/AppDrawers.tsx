@@ -17,23 +17,19 @@ import type { ThemePreference } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
 import type { AuthRequiredNotice } from "@/core/transport/httpShell";
 import { DrawerBackdrop } from "@/ui/primitives";
+import { DiagnosticsHubDrawer } from "@/app/DiagnosticsHubDrawer";
 import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
+import { TasksHubDrawer } from "@/app/TasksHubDrawer";
 import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
 import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
 import { SshDrawer } from "@/features/ssh/SshDrawer";
 import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
 import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
-import { DiagnosticsDrawer } from "@/features/diagnostics/DiagnosticsDrawer";
 import { RulesDrawer } from "@/features/rules/RulesDrawer";
 import { RolesDrawer } from "@/features/roles/RolesDrawer";
 import { PluginsDrawer } from "@/features/plugins/PluginsDrawer";
-import { FeedbackDrawer } from "@/features/feedback/FeedbackDrawer";
-import { MonitorDrawer } from "@/features/monitor/MonitorDrawer";
 import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
-import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
-import { TasksDrawer } from "@/features/tasks/TasksDrawer";
 import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";
-import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
 import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
@@ -214,24 +210,14 @@ export function AppDrawers(props: AppDrawersProps) {
         onNotice={props.showToast}
       />
 
-      <DiagnosticsDrawer
+      <DiagnosticsHubDrawer
         open={activeDrawer === "diagnostics"}
         onClose={props.onCloseDrawer}
-        onReportIssue={props.onReportFromDiagnostics}
-      />
-
-      <MonitorDrawer
-        open={activeDrawer === "monitor"}
-        onClose={props.onCloseDrawer}
         onInspectRun={props.onInspectRun}
+        onReportFromDiagnostics={props.onReportFromDiagnostics}
         onInspectHotspot={props.onInspectHotspot}
         onReportHotspot={props.onReportHotspot}
         onOpenFeedbackInbox={props.onOpenFeedbackInbox}
-      />
-
-      <FeedbackDrawer
-        open={activeDrawer === "feedback"}
-        onClose={props.onCloseDrawer}
       />
 
       <SkillsDrawer
@@ -242,34 +228,19 @@ export function AppDrawers(props: AppDrawersProps) {
         onSkillsChanged={props.onSkillsChanged}
       />
 
-      <SchedulesDrawer
-        open={activeDrawer === "schedules"}
-        onClose={props.onCloseDrawer}
-        activeConversationId={props.activeConvId}
-        onInspectRun={props.onInspectRun}
-      />
-
-      <TasksDrawer
+      <TasksHubDrawer
         open={activeDrawer === "tasks"}
         onClose={props.onCloseDrawer}
+        activeConvId={props.activeConvId}
         onInspectRun={props.onInspectRun}
+        onSelectConversation={props.onSelectConversation}
+        onWorkflowChanged={props.onWorkflowChanged}
       />
 
       <DiffCheckpointDrawer
         open={activeDrawer === "workspace"}
         onClose={props.onCloseDrawer}
         conversationId={props.activeConvId}
-      />
-
-      <WorkflowDrawer
-        open={activeDrawer === "workflows"}
-        onClose={props.onCloseDrawer}
-        conversationId={props.activeConvId}
-        onOpenTrace={(runId) => {
-          if (runId) props.onInspectRun(runId);
-        }}
-        onSelectConversation={props.onSelectConversation}
-        onWorkflowChanged={() => props.onWorkflowChanged?.()}
       />
 
       <WebUnlockScreen

@@ -28,6 +28,7 @@ import {
 export interface MonitorDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   onInspectRun?: (runId: string) => void;
   onInspectHotspot?: (hotspot: ErrorHotspot) => void;
   onReportHotspot?: (hotspot: ErrorHotspot) => void;
@@ -51,6 +52,7 @@ function formatLatency(ms: number): string {
 export function MonitorDrawer({
   open,
   onClose,
+  embedded = false,
   onInspectRun,
   onInspectHotspot,
   onReportHotspot,
@@ -81,15 +83,8 @@ export function MonitorDrawer({
   const recentFeedback = snapshot?.recentFeedback ?? [];
   const bucketScale = useMemo(() => computeBucketScale(buckets), [buckets]);
 
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={tg("monitor.title")}
-      subtitle={tg("monitor.subtitle")}
-      widthClass="w-full sm:w-[620px]"
-    >
-      <div className="flex flex-col gap-4">
+  const body = (
+    <div className="flex flex-col gap-4">
         {/* Monitor Section Tabs: Overview | Code & Reuse | Versions */}
         <div className="flex items-center gap-1.5 border-b border-hairline pb-2.5">
           {(["overview", "code", "versions"] as const).map((tab) => (
@@ -452,7 +447,20 @@ export function MonitorDrawer({
         )}
           </>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tg("monitor.title")}
+      subtitle={tg("monitor.subtitle")}
+      widthClass="w-full sm:w-[620px]"
+    >
+      {body}
     </Drawer>
   );
 }

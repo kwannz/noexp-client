@@ -236,10 +236,12 @@ function RunTraceBranch({
 export function DiagnosticsDrawer({
   open,
   onClose,
+  embedded = false,
   onReportIssue,
 }: {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   onReportIssue?: (prefill: {
     runId?: string | null;
     errorCode?: string | null;
@@ -321,19 +323,8 @@ export function DiagnosticsDrawer({
     }
   };
 
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={t("diag.title")}
-      subtitle={
-        selectedRunId
-          ? t("diag.subtitleRun", { runId: selectedRunId })
-          : t("diag.subtitle")
-      }
-      widthClass="w-full sm:w-[560px]"
-    >
-      <div className="flex flex-col gap-3">
+  const body = (
+    <div className="flex flex-col gap-3">
         {/* Top stats + global actions */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -582,7 +573,24 @@ export function DiagnosticsDrawer({
             ))}
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={t("diag.title")}
+      subtitle={
+        selectedRunId
+          ? t("diag.subtitleRun", { runId: selectedRunId })
+          : t("diag.subtitle")
+      }
+      widthClass="w-full sm:w-[560px]"
+    >
+      {body}
     </Drawer>
   );
 }

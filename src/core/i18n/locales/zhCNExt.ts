@@ -217,7 +217,17 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "composerSkill.appendedNotice": "已应用「{title}」，检查清单已附加到草稿末尾（保留原草稿）。",
   "composerSkill.populatedNotice": "已将「{title}」模板填入输入框。",
 
-  "nav.tasksTooltip": "待办与层级任务",
+  "diag.hubSubtitle": "运行轨迹、系统自检、运行监控与问题反馈",
+  "diag.tab.trace": "运行轨迹",
+  "diag.tab.monitor": "监控",
+  "diag.tab.feedback": "反馈",
+  "tasks.hubTitle": "任务",
+  "tasks.hubSubtitle": "待办、层级任务、工作流与定时任务",
+  "tasks.tab.tasks": "任务",
+  "tasks.tab.workflows": "工作流",
+  "tasks.tab.schedules": "定时",
+
+  "nav.tasksTooltip": "任务（待办 · 工作流 · 定时）",
   "nav.toggleTasksAria": "打开或关闭待办与层级任务",
 
   "tasks.title": "待办与层级任务",

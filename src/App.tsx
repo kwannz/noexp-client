@@ -94,7 +94,6 @@ export function App() {
     toggleDrawerExclusive,
     openDiagnosticsForRun,
     toggleDiagnosticsDrawer,
-    toggleFeedbackDrawer,
     toggleModelPalette,
     toggleSidebar,
   } = useLayoutOverlays({ activeConvIdRef });
@@ -504,20 +503,12 @@ export function App() {
         onToggleMemoryDrawer={() => toggleDrawerExclusive("memory")}
         skillsOpen={activeDrawer === "skills"}
         onToggleSkills={() => toggleDrawerExclusive("skills")}
-        schedulesOpen={activeDrawer === "schedules"}
-        onToggleSchedules={() => toggleDrawerExclusive("schedules")}
         tasksOpen={activeDrawer === "tasks"}
         onToggleTasks={() => toggleDrawerExclusive("tasks")}
         pluginsOpen={activeDrawer === "plugins"}
         onTogglePluginsDrawer={() => toggleDrawerExclusive("plugins")}
         diagnosticsOpen={activeDrawer === "diagnostics"}
         onToggleDiagnostics={toggleDiagnosticsDrawer}
-        monitorOpen={activeDrawer === "monitor"}
-        onToggleMonitor={() => toggleDrawerExclusive("monitor")}
-        feedbackOpen={activeDrawer === "feedback"}
-        onToggleFeedback={toggleFeedbackDrawer}
-        workflowsOpen={activeDrawer === "workflows"}
-        onToggleWorkflows={() => toggleDrawerExclusive("workflows")}
         activeSshProfile={activeSshProfile}
         sshOpen={activeDrawer === "ssh"}
         onToggleSshDrawer={() => toggleDrawerExclusive("ssh")}

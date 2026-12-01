@@ -217,7 +217,17 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "composerSkill.appendedNotice": "已套用「{title}」，檢查清單已附加至草稿尾端（保留原草稿）。",
   "composerSkill.populatedNotice": "已將「{title}」模板填入輸入框。",
 
-  "nav.tasksTooltip": "待辦與層級任務",
+  "diag.hubSubtitle": "執行軌跡、系統自檢、執行監控與問題回饋",
+  "diag.tab.trace": "執行軌跡",
+  "diag.tab.monitor": "監控",
+  "diag.tab.feedback": "回饋",
+  "tasks.hubTitle": "任務",
+  "tasks.hubSubtitle": "待辦、層級任務、工作流與排程任務",
+  "tasks.tab.tasks": "任務",
+  "tasks.tab.workflows": "工作流",
+  "tasks.tab.schedules": "排程",
+
+  "nav.tasksTooltip": "任務（待辦 · 工作流 · 排程）",
   "nav.toggleTasksAria": "開啟或關閉待辦與層級任務",
 
   "tasks.title": "待辦與層級任務",

@@ -231,8 +231,19 @@ export const enExt = {
     "Applied {title} and appended checklist below your draft.",
   "composerSkill.populatedNotice": "Applied {title} template to composer.",
 
+  // Diagnostics & Tasks Consolidated Hubs (M12 #7)
+  "diag.hubSubtitle": "Run trace, self-check, monitor, and issue reports",
+  "diag.tab.trace": "Trace",
+  "diag.tab.monitor": "Monitor",
+  "diag.tab.feedback": "Feedback",
+  "tasks.hubTitle": "Tasks",
+  "tasks.hubSubtitle": "Todos, work tasks, workflows, and scheduled jobs",
+  "tasks.tab.tasks": "Tasks",
+  "tasks.tab.workflows": "Workflows",
+  "tasks.tab.schedules": "Schedules",
+
   // TopNav Tasks Toggle (Goal Phase 3)
-  "nav.tasksTooltip": "Todos & Work Tasks",
+  "nav.tasksTooltip": "Tasks (Todos · Workflows · Schedules)",
   "nav.toggleTasksAria": "Toggle Todos and Work Tasks",
 
   // Tasks & Todos Workbench (tasks.*)

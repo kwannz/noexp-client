@@ -40,6 +40,7 @@ import { useTasksStore } from "@/features/tasks/store";
 export interface TasksDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   onInspectRun?: (runId: string) => void;
 }
 
@@ -272,7 +273,12 @@ function TaskTreeBranch({
   );
 }
 
-export function TasksDrawer({ open, onClose, onInspectRun }: TasksDrawerProps) {
+export function TasksDrawer({
+  open,
+  onClose,
+  embedded = false,
+  onInspectRun,
+}: TasksDrawerProps) {
   const { t: t3 } = useI18n();
   const {
     activeTab,
@@ -422,15 +428,8 @@ export function TasksDrawer({ open, onClose, onInspectRun }: TasksDrawerProps) {
         : null
     : null;
 
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={t3("tasks.title")}
-      subtitle={t3("tasks.subtitle")}
-      widthClass="w-full sm:w-[620px]"
-    >
-      <div className="flex flex-col gap-3.5">
+  const body = (
+    <div className="flex flex-col gap-3.5">
         {/* Top Tabs */}
         <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2.5">
           <div className="flex items-center gap-1.5">
@@ -924,7 +923,20 @@ export function TasksDrawer({ open, onClose, onInspectRun }: TasksDrawerProps) {
             )}
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={t3("tasks.title")}
+      subtitle={t3("tasks.subtitle")}
+      widthClass="w-full sm:w-[620px]"
+    >
+      {body}
     </Drawer>
   );
 }

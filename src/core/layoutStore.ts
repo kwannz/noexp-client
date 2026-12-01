@@ -1,9 +1,10 @@
 /**
- * Single Source of Truth (M12 #6):
+ * Single Source of Truth (M12 #6 & #7):
  * Sole owner of global mutually-exclusive overlay visibility (`activeDrawer`,
- * `modelPaletteOpen`). Individual feature stores MUST NOT hold `open` or
- * `drawerOpen` booleans; all slide-over drawers read `activeDrawer === id`
- * and share one unified `DrawerBackdrop` mounted in `AppDrawers.tsx`.
+ * `modelPaletteOpen`) and internal tab selection for consolidated hubs
+ * (`diagnosticsTab`, `tasksTab`). Individual feature stores MUST NOT hold
+ * `open` or `drawerOpen` booleans; all slide-over drawers read
+ * `activeDrawer === id` and share one unified `DrawerBackdrop` in `AppDrawers.tsx`.
  */
 import { create } from "zustand";
 
@@ -16,20 +17,25 @@ export type DrawerId =
   | "roles"
   | "plugins"
   | "diagnostics"
-  | "monitor"
-  | "feedback"
   | "skills"
-  | "schedules"
   | "tasks"
-  | "workspace"
-  | "workflows";
+  | "workspace";
+
+export type DiagnosticsHubTab = "trace" | "monitor" | "feedback";
+export type TasksHubTab = "tasks" | "workflows" | "schedules";
 
 interface LayoutStoreState {
   activeDrawer: DrawerId | null;
   modelPaletteOpen: boolean;
+  diagnosticsTab: DiagnosticsHubTab;
+  tasksTab: TasksHubTab;
   openDrawer: (id: DrawerId) => void;
   toggleDrawer: (id: DrawerId) => void;
   closeDrawer: () => void;
+  setDiagnosticsTab: (tab: DiagnosticsHubTab) => void;
+  openDiagnosticsTab: (tab: DiagnosticsHubTab) => void;
+  setTasksTab: (tab: TasksHubTab) => void;
+  openTasksTab: (tab: TasksHubTab) => void;
   setModelPaletteOpen: (open: boolean) => void;
   toggleModelPalette: () => void;
   closeAllOverlays: () => void;
@@ -38,6 +44,8 @@ interface LayoutStoreState {
 export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   activeDrawer: null,
   modelPaletteOpen: false,
+  diagnosticsTab: "trace",
+  tasksTab: "tasks",
 
   openDrawer: (id) => set({ activeDrawer: id, modelPaletteOpen: false }),
 
@@ -51,8 +59,30 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
 
   closeDrawer: () => set({ activeDrawer: null }),
 
+  setDiagnosticsTab: (diagnosticsTab) => set({ diagnosticsTab }),
+
+  openDiagnosticsTab: (diagnosticsTab) =>
+    set({
+      activeDrawer: "diagnostics",
+      diagnosticsTab,
+      modelPaletteOpen: false,
+    }),
+
+  setTasksTab: (tasksTab) => set({ tasksTab }),
+
+  openTasksTab: (tasksTab) =>
+    set({
+      activeDrawer: "tasks",
+      tasksTab,
+      modelPaletteOpen: false,
+    }),
+
   setModelPaletteOpen: (open) =>
-    set(open ? { modelPaletteOpen: true, activeDrawer: null } : { modelPaletteOpen: false }),
+    set(
+      open
+        ? { modelPaletteOpen: true, activeDrawer: null }
+        : { modelPaletteOpen: false },
+    ),
 
   toggleModelPalette: () => {
     if (get().modelPaletteOpen) {

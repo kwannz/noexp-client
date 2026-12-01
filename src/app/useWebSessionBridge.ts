@@ -197,7 +197,7 @@ export function useWebSessionBridge({
 
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {
-      useLayoutStore.getState().openDrawer("feedback");
+      useLayoutStore.getState().openDiagnosticsTab("feedback");
       void useFeedbackStore.getState().prepareFromError({
         title: `[${view.code}]${view.sourceLocation ? ` (${view.sourceLocation})` : ""}`,
         errorCode: view.code,
@@ -213,7 +213,7 @@ export function useWebSessionBridge({
 
   const handleReportFromDiagnostics = useCallback(
     (prefill: { runId?: string | null; errorCode?: string | null }) => {
-      useLayoutStore.getState().openDrawer("feedback");
+      useLayoutStore.getState().openDiagnosticsTab("feedback");
       void useFeedbackStore.getState().prepareFromError({
         title: prefill.errorCode ? `[${prefill.errorCode}]` : "",
         errorCode: prefill.errorCode ?? null,
@@ -227,7 +227,7 @@ export function useWebSessionBridge({
 
   const handleReportHotspot = useCallback(
     (hotspot: ErrorHotspot) => {
-      useLayoutStore.getState().openDrawer("feedback");
+      useLayoutStore.getState().openDiagnosticsTab("feedback");
       const loc = hotspot.sourceFile
         ? `${hotspot.sourceFile}${hotspot.sourceLine ? `:${hotspot.sourceLine}` : ""}`
         : (hotspot.modulePath ?? "");
@@ -245,12 +245,12 @@ export function useWebSessionBridge({
   );
 
   const handleInspectHotspot = useCallback((_hotspot: ErrorHotspot) => {
-    useLayoutStore.getState().openDrawer("diagnostics");
+    useLayoutStore.getState().openDiagnosticsTab("trace");
     void useDiagnosticsStore.getState().loadForRun(null);
   }, []);
 
   const handleOpenFeedbackInbox = useCallback(() => {
-    useLayoutStore.getState().openDrawer("feedback");
+    useLayoutStore.getState().openDiagnosticsTab("feedback");
     void useFeedbackStore.getState().prepareInbox();
   }, []);
 
