@@ -11,12 +11,12 @@ use kernel::{
     DiagnoseReport, DiffFile, DiffHunk, DiffLine, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
-    MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket,
-    ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig, PermissionMode,
-    PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
-    ReasoningEffort, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
+    MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
+    MessageRole, MetricBucket, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
+    PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
+    QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
-    RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    RunStartedResponse, RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
     SshExecResult, SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
@@ -132,6 +132,9 @@ fn export_all_to_dir(dir: &Path) {
     WorktreeMergeOutcome::export_all_to(dir).expect("export WorktreeMergeOutcome");
     FanoutBranchSummary::export_all_to(dir).expect("export FanoutBranchSummary");
     FanoutSessionView::export_all_to(dir).expect("export FanoutSessionView");
+    QueuedMessageStatus::export_all_to(dir).expect("export QueuedMessageStatus");
+    QueuedMessage::export_all_to(dir).expect("export QueuedMessage");
+    MessageQueueSnapshot::export_all_to(dir).expect("export MessageQueueSnapshot");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");
@@ -139,6 +142,7 @@ fn export_all_to_dir(dir: &Path) {
     RunAttemptResetPayload::export_all_to(dir).expect("export RunAttemptResetPayload");
     RunDonePayload::export_all_to(dir).expect("export RunDonePayload");
     RunErrorPayload::export_all_to(dir).expect("export RunErrorPayload");
+    RunUsagePayload::export_all_to(dir).expect("export RunUsagePayload");
     AskResolvedPayload::export_all_to(dir).expect("export AskResolvedPayload");
     MemoryRememberedPayload::export_all_to(dir).expect("export MemoryRememberedPayload");
     RunEvent::export_all_to(dir).expect("export RunEvent");

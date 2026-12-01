@@ -1,5 +1,21 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { FileDiff, Globe, Maximize2, Minimize2, Sparkles, Terminal, X } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeftRight,
+  FileDiff,
+  Globe,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
 import type {
   AskDecision,
   AskRequest,
@@ -8,9 +24,10 @@ import type {
   BrowserSpaceState,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import type { RegionId } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
 import type { ResolvedTheme } from "@/core/theme";
-import { cn } from "@/ui/utils";
+import { cn, formatShortcut } from "@/ui/utils";
 import { Button, SegmentedControl, Tooltip } from "@/ui/primitives";
 import {
   BrowserPane,
@@ -33,8 +50,12 @@ export {
 interface SplitWorkspaceProps {
   open: boolean;
   isOverlay: boolean;
-  widthPx: number;
+  region?: RegionId;
+  canSwap?: boolean;
   isDragging: boolean;
+  onSwapPanels?: () => void;
+  onResetLayout?: () => void;
+  onHeaderPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   resolvedTheme: ResolvedTheme;
   tab: SplitWorkspaceTab;
   onTabChange: (tab: SplitWorkspaceTab) => void;
@@ -79,8 +100,12 @@ interface SplitWorkspaceProps {
 export function SplitWorkspace({
   open,
   isOverlay,
-  widthPx,
+  region = "b",
+  canSwap = false,
   isDragging,
+  onSwapPanels,
+  onResetLayout,
+  onHeaderPointerDown,
   resolvedTheme,
   tab,
   onTabChange,
@@ -111,27 +136,49 @@ export function SplitWorkspace({
   const { t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
   const [errorCount, setErrorCount] = useState(0);
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== "undefined" ? window.innerWidth : 1280,
-  );
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(520);
 
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (typeof w === "number" && w > 0) {
+        setMeasuredWidth(Math.round(w));
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
-  // Release maximize when user manually drags the split resizer
   useEffect(() => {
     if (isDragging && isMaximized) {
       setIsMaximized(false);
     }
   }, [isDragging, isMaximized]);
 
+  const swapHint = t("layout.swapSidesTooltip", {
+    shortcut: formatShortcut("⌘⇧\\", "Ctrl+Shift+\\"),
+  });
+
   const panelBody = (
-    <div className="w-full h-full flex flex-col bg-surface border-l border-hairline">
-      {/* Unified Header Tabs */}
-      <div className="h-[46px] shrink-0 px-3 flex items-center justify-between border-b border-hairline gap-2">
+    <div
+      ref={containerRef}
+      className={cn(
+        "w-full h-full flex flex-col bg-surface border-hairline",
+        !isOverlay && (region === "a" ? "border-r" : "border-l"),
+      )}
+    >
+      {/* Unified Draggable Panel Header */}
+      <div
+        onPointerDown={canSwap ? onHeaderPointerDown : undefined}
+        title={canSwap ? t("layout.dragHeaderHint") : undefined}
+        className={cn(
+          "h-[46px] shrink-0 px-3 flex items-center justify-between border-b border-hairline gap-2 select-none",
+          canSwap && "cursor-grab active:cursor-grabbing",
+        )}
+      >
         <SegmentedControl
           size="xs"
           value={tab}
@@ -167,6 +214,31 @@ export function SplitWorkspace({
         />
 
         <div className="flex items-center gap-1">
+          {canSwap && onSwapPanels && (
+            <Tooltip label={swapHint} align="end">
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="workspace-swap-btn"
+                onClick={onSwapPanels}
+                aria-label={t("layout.swapSides")}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+          )}
+          {canSwap && onResetLayout && (
+            <Tooltip label={t("layout.resetLayout")} align="end">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onResetLayout}
+                aria-label={t("layout.resetLayout")}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            </Tooltip>
+          )}
           {!isOverlay && (
             <Tooltip
               label={
@@ -214,9 +286,7 @@ export function SplitWorkspace({
 
       {/*
        * CRITICAL: Keep BOTH Browser and Live Studio panes mounted in a relative stack
-       * (using visibility/opacity rather than conditional unmounting or `display:none`)
-       * so switching tabs, toggling theme, or switching Spaces NEVER destroys WebGL contexts
-       * or resets canvas dimensions to 0x0.
+       * so switching tabs, swapping sides, or toggling theme NEVER destroys WebGL contexts.
        */}
       <div className="relative flex-1 min-h-0 overflow-hidden">
         <BrowserPane
@@ -234,7 +304,7 @@ export function SplitWorkspace({
         <LiveStudioPane
           open={open}
           visible={tab === "preview"}
-          widthPx={widthPx}
+          widthPx={measuredWidth}
           isDragging={isDragging}
           isMaximized={isMaximized}
           resolvedTheme={resolvedTheme}
@@ -282,7 +352,6 @@ export function SplitWorkspace({
         </div>
       </div>
 
-      {/* Bottom Approval Banner */}
       <AskBanner
         approvals={pendingApprovals}
         onResolve={onResolveApproval}
@@ -290,64 +359,39 @@ export function SplitWorkspace({
     </div>
   );
 
-  // Narrow / Mobile (<1024px) OR Maximized Desktop Studio overlay
   if (isOverlay) {
     return (
-      <div
-        className={cn(
-          "fixed inset-x-0 top-[52px] bottom-0 z-40 flex justify-end transition-opacity duration-[var(--dur-base)] ease-apple-out",
-          open
-            ? "opacity-100 pointer-events-auto"
-            : "opacity-0 pointer-events-none",
-        )}
-        aria-hidden={!open}
+      <section
+        aria-label={t("layout.workspacePaneTitle")}
+        style={{ contain: "layout style" }}
+        className="w-full h-full flex flex-col min-w-0"
       >
-        <div
-          className="absolute inset-0 bg-[var(--bg-backdrop)] backdrop-blur-[2px]"
-          onMouseDown={onClose}
-        />
-        <aside
-          style={{ contain: "layout style" }}
-          className={cn(
-            "relative z-10 h-full w-full sm:w-[460px] sm:max-w-[88vw] shadow-popover transition-transform duration-[var(--dur-panel)] ease-spring",
-            open ? "translate-x-0" : "translate-x-full",
-          )}
-        >
-          {panelBody}
-        </aside>
-      </div>
+        {panelBody}
+      </section>
     );
   }
 
-  const effectiveWidth = isMaximized
-    ? Math.max(widthPx, Math.round(viewportWidth * 0.66))
-    : widthPx;
-
-  // Wide Desktop (>=1024px): Reserve slot width discretely (NO per-frame width transition
-  // that would reflow <main> across 50+ chat turns) and glide the panel purely on the
-  // compositor via transform + opacity with CSS layout/style containment.
   return (
     <aside
       aria-hidden={!open}
-      style={{
-        width: open ? `${effectiveWidth}px` : "0px",
-        contain: "layout style",
-      }}
-      className="relative shrink-0 h-full overflow-visible"
+      style={{ contain: "layout style" }}
+      className={cn(
+        "relative w-full h-full min-w-0 overflow-hidden",
+        isMaximized && "fixed inset-x-0 top-[52px] bottom-0 z-40 shadow-popover",
+      )}
     >
       <div
-        style={{
-          width: `${effectiveWidth}px`,
-          contain: "layout style",
-        }}
+        style={{ contain: "layout style" }}
         className={cn(
-          "absolute top-0 right-0 bottom-0 h-full will-change-transform",
+          "w-full h-full will-change-transform",
           isDragging
             ? "transition-none"
             : "transition-[transform,opacity] duration-[var(--dur-panel)] ease-spring",
           open
             ? "translate-x-0 opacity-100 pointer-events-auto"
-            : "translate-x-full opacity-0 pointer-events-none",
+            : region === "a"
+              ? "-translate-x-full opacity-0 pointer-events-none"
+              : "translate-x-full opacity-0 pointer-events-none",
         )}
       >
         {panelBody}

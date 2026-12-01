@@ -16,6 +16,7 @@ pub mod loop_guard;
 pub mod memory_recall;
 pub mod prepare;
 pub mod protocol_helpers;
+pub mod queue_dispatcher;
 pub mod role_resolution;
 pub mod runner;
 pub mod streaming;
@@ -23,6 +24,7 @@ pub mod sub_run;
 pub mod sub_run_resources;
 pub mod sub_run_worktree;
 pub mod tool_batch;
+pub mod usage_tracker;
 pub mod workspace_hooks;
 
 pub use concurrency::{

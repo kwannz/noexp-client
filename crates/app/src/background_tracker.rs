@@ -8,6 +8,7 @@
 //! listing (active first, then recent finished) and real per-kind cancellation hooks.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -595,7 +596,9 @@ impl AppContext {
                         | RunEvent::AskRequired(_)
                         | RunEvent::AskResolved(_)
                         | RunEvent::Done(_)
-                        | RunEvent::Error(_)) => sink.emit(ev),
+                        | RunEvent::Error(_)
+                        | RunEvent::QueueUpdated(_)
+                        | RunEvent::UsageUpdate(_)) => sink.emit(ev),
                         RunEvent::Phase(_)
                         | RunEvent::Reasoning(_)
                         | RunEvent::Delta(_)
@@ -624,6 +627,7 @@ impl AppContext {
             tracker: Arc::clone(&self.background_tracker),
             inner,
             root_run_id: Arc::clone(&root_run_id),
+            root_terminated: AtomicBool::new(false),
             title,
         });
         (wrapped, root_run_id)
@@ -776,6 +780,7 @@ struct AgentRunTrackingSink {
     tracker: Arc<BackgroundTaskTracker>,
     inner: Arc<dyn EventSink>,
     root_run_id: Arc<Mutex<Option<String>>>,
+    root_terminated: AtomicBool,
     title: String,
 }
 
@@ -788,11 +793,14 @@ impl EventSink for AgentRunTrackingSink {
                         .root_run_id
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if guard.is_none() {
+                    if guard.is_none() || self.root_terminated.swap(false, Ordering::AcqRel) {
                         *guard = Some(p.run_id.clone());
                     }
                     guard.as_deref() == Some(p.run_id.as_str())
                 };
+                if is_root && p.phase.is_terminal() {
+                    self.root_terminated.store(true, Ordering::Release);
+                }
                 let (kind, task_id, title) = if is_root {
                     (
                         BackgroundTaskKind::AgentRun,

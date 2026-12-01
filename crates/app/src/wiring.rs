@@ -155,6 +155,19 @@ impl AppContext {
             );
         }
 
+        // R5 + R6 Startup Queue Invariant Check: detect and recover any `dispatched` queued
+        // messages that lack a valid recorded run in `runs`, pausing their queues safely.
+        let recovered_queue_items = store.recover_orphaned_dispatched_messages()?;
+        if !recovered_queue_items.is_empty() {
+            let ids: Vec<&str> = recovered_queue_items.iter().map(|q| q.id.as_str()).collect();
+            tracing::error!(
+                code = "RUN-062",
+                recovered_count = recovered_queue_items.len(),
+                queued_message_ids = ?ids,
+                "Startup invariant defect: found dispatched queued message(s) without a recorded run; recovered back to pending and paused queue"
+            );
+        }
+
         let approval_gate = Arc::new(AskGate::new());
         let background_tracker = Arc::new(BackgroundTaskTracker::new());
         let event_log = Arc::new(EventReplayLog::new());

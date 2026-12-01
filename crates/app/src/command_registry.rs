@@ -152,6 +152,12 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::GetFanoutSession { .. } => "get_fanout_session",
         Command::MergeFanoutBranch { .. } => "merge_fanout_branch",
         Command::DiscardFanout { .. } => "discard_fanout",
+        Command::ListQueuedMessages { .. } => "list_queued_messages",
+        Command::EnqueueMessage { .. } => "enqueue_message",
+        Command::UpdateQueuedMessage { .. } => "update_queued_message",
+        Command::DeleteQueuedMessage { .. } => "delete_queued_message",
+        Command::ResumeMessageQueue { .. } => "resume_message_queue",
+        Command::InjectRunMessage { .. } => "inject_run_message",
     }
 }
 
@@ -401,6 +407,13 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     sync_cmd!("get_fanout_session", Command::GetFanoutSession { session_id, conversation_id } => |ctx| ctx.get_fanout_session(session_id.as_deref(), conversation_id.as_deref())?),
     async_cmd!("merge_fanout_branch", Command::MergeFanoutBranch { session_id, branch_id } => |ctx, sink| ctx.merge_fanout_branch(&session_id, &branch_id, sink).await?),
     async_cmd!("discard_fanout", Command::DiscardFanout { session_id } => |ctx, sink| ctx.discard_fanout(&session_id, sink).await?),
+    // --- Card 6.4 (R6): Backend-Persisted Message Queue & Immediate Interrupt (`inject`) ---
+    sync_cmd!("list_queued_messages", Command::ListQueuedMessages { conversation_id } => |ctx| ctx.list_queued_messages(&conversation_id)?),
+    sync_cmd!("enqueue_message", Command::EnqueueMessage { conversation_id, content, attachments } => |ctx, sink| ctx.enqueue_message(&conversation_id, &content, &attachments, sink)?),
+    sync_cmd!("update_queued_message", Command::UpdateQueuedMessage { message_id, content } => |ctx, sink| ctx.update_queued_message(&message_id, &content, sink)?),
+    sync_cmd!("delete_queued_message", Command::DeleteQueuedMessage { message_id } => |ctx, sink| ctx.delete_queued_message(&message_id, sink)?),
+    sync_cmd!("resume_message_queue", Command::ResumeMessageQueue { conversation_id } => |ctx, sink| ctx.resume_message_queue(&conversation_id, sink)?),
+    sync_cmd!("inject_run_message", Command::InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink)?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();

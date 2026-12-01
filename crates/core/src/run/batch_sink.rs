@@ -52,13 +52,15 @@ impl EventSink for SequencingSink {
             RunEvent::Reasoning(p) => p.seq = Some(self.next_seq(&p.run_id)),
             RunEvent::Delta(p) => p.seq = Some(self.next_seq(&p.run_id)),
             RunEvent::AttemptReset(p) => p.seq = Some(self.next_seq(&p.run_id)),
+            RunEvent::UsageUpdate(p) => p.seq = Some(self.next_seq(&p.run_id)),
             RunEvent::AskRequired(_)
             | RunEvent::AskResolved(_)
             | RunEvent::BrowserSpaceUpdated(_)
             | RunEvent::SshStatusUpdated(_)
             | RunEvent::MemoryRemembered(_)
             | RunEvent::BackgroundTaskUpdated(_)
-            | RunEvent::TerminalStreamChunk(_) => {}
+            | RunEvent::TerminalStreamChunk(_)
+            | RunEvent::QueueUpdated(_) => {}
         }
         self.inner.emit(event);
     }
@@ -113,7 +115,9 @@ impl PendingStreamEvent {
                 | RunEvent::BrowserSpaceUpdated(_)
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
-                | RunEvent::BackgroundTaskUpdated(_) => false,
+                | RunEvent::BackgroundTaskUpdated(_)
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::UsageUpdate(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
                 RunEvent::Reasoning(inc)
@@ -136,7 +140,9 @@ impl PendingStreamEvent {
                 | RunEvent::BrowserSpaceUpdated(_)
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
-                | RunEvent::BackgroundTaskUpdated(_) => false,
+                | RunEvent::BackgroundTaskUpdated(_)
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::UsageUpdate(_) => false,
             },
             Self::Terminal(buf) => match incoming {
                 RunEvent::TerminalStreamChunk(inc)
@@ -159,7 +165,9 @@ impl PendingStreamEvent {
                 | RunEvent::BrowserSpaceUpdated(_)
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
-                | RunEvent::BackgroundTaskUpdated(_) => false,
+                | RunEvent::BackgroundTaskUpdated(_)
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::UsageUpdate(_) => false,
             },
         }
     }
@@ -320,7 +328,9 @@ impl CoalescingEventSink {
             | RunEvent::BrowserSpaceUpdated(_)
             | RunEvent::SshStatusUpdated(_)
             | RunEvent::MemoryRemembered(_)
-            | RunEvent::BackgroundTaskUpdated(_)) => Err(other),
+            | RunEvent::BackgroundTaskUpdated(_)
+            | RunEvent::QueueUpdated(_)
+            | RunEvent::UsageUpdate(_)) => Err(other),
         }
     }
 }

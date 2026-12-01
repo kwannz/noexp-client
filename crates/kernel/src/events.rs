@@ -4,11 +4,11 @@ use ts_rs::TS;
 use crate::error::{AppError, AppResult};
 use crate::trace::ClientLogEntry;
 use crate::types::{
-    AskDecision, AskRequest, BackgroundTaskInfo, BrowserExecRequest, BrowserSpaceState,
+    AskDecision, AskRequest, Attachment, BackgroundTaskInfo, BrowserExecRequest, BrowserSpaceState,
     CapabilityKind, CustomRoleConfig, FeedbackStatus, GlobalConfig, GuardRuleException,
-    MemoryEntry, MemorySource, PalaceConfig, PermissionMode, PluginManifest, ReasoningEffort,
-    RetryMessageRequest, RunPhase, ScheduleJob, SendMessageRequest, Skill, SshExecRequest,
-    SshHostConfig, SshHostSummary, TerminalExecRequest, TodoItem,
+    MemoryEntry, MemorySource, MessageQueueSnapshot, PalaceConfig, PermissionMode, PluginManifest,
+    ReasoningEffort, RetryMessageRequest, RunPhase, ScheduleJob, SendMessageRequest, Skill,
+    SshExecRequest, SshHostConfig, SshHostSummary, TerminalExecRequest, TodoItem,
     TokenBudget, TokenUsage, UserGuardRule, WorkTaskItem, WorkTaskStatus, WorkflowStage,
     WorkflowState,
 };
@@ -26,6 +26,8 @@ pub const EVENT_SSH_STATUS_UPDATED: &str = "ssh:status_updated";
 pub const EVENT_MEMORY_REMEMBERED: &str = "memory:remembered";
 pub const EVENT_BACKGROUND_TASK_UPDATED: &str = "background:task_updated";
 pub const EVENT_TERMINAL_STREAM_CHUNK: &str = "terminal:stream_chunk";
+pub const EVENT_QUEUE_UPDATED: &str = "queue:updated";
+pub const EVENT_RUN_USAGE: &str = "run:usage";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RunPhasePayload {
@@ -72,6 +74,7 @@ pub struct TerminalStreamChunkPayload {
     pub exec_id: String, #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
     pub stream: String, pub chunk: String,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct RunUsagePayload { pub run_id: String, pub conversation_id: String, pub message_id: String, pub turn: u32, #[ts(optional = nullable, type = "number | null")] pub input_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub output_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub context_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub context_window: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub conversation_input_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub conversation_output_tokens: Option<u64>, #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64> }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(tag = "event", content = "payload")]
 pub enum RunEvent {
@@ -88,6 +91,8 @@ pub enum RunEvent {
     #[serde(rename = "memory:remembered")] MemoryRemembered(MemoryRememberedPayload),
     #[serde(rename = "background:task_updated")] BackgroundTaskUpdated(BackgroundTaskInfo),
     #[serde(rename = "terminal:stream_chunk")] TerminalStreamChunk(TerminalStreamChunkPayload),
+    #[serde(rename = "queue:updated")] QueueUpdated(MessageQueueSnapshot),
+    #[serde(rename = "run:usage")] UsageUpdate(RunUsagePayload),
 }
 
 impl RunEvent {
@@ -100,7 +105,7 @@ impl RunEvent {
             Self::BrowserSpaceUpdated(_) => EVENT_BROWSER_SPACE_UPDATED, Self::SshStatusUpdated(_) => EVENT_SSH_STATUS_UPDATED,
             Self::MemoryRemembered(_) => EVENT_MEMORY_REMEMBERED,
             Self::BackgroundTaskUpdated(_) => EVENT_BACKGROUND_TASK_UPDATED,
-            Self::TerminalStreamChunk(_) => EVENT_TERMINAL_STREAM_CHUNK,
+            Self::TerminalStreamChunk(_) => EVENT_TERMINAL_STREAM_CHUNK, Self::QueueUpdated(_) => EVENT_QUEUE_UPDATED, Self::UsageUpdate(_) => EVENT_RUN_USAGE,
         }
     }
     pub fn payload_json(&self) -> AppResult<Value> {
@@ -110,23 +115,23 @@ impl RunEvent {
             Self::Error(p) => serde_json::to_value(p)?, Self::AskRequired(p) => serde_json::to_value(p)?,
             Self::AskResolved(p) => serde_json::to_value(p)?, Self::BrowserSpaceUpdated(p) => serde_json::to_value(p)?,
             Self::SshStatusUpdated(p) => serde_json::to_value(p)?, Self::MemoryRemembered(p) => serde_json::to_value(p)?,
-            Self::BackgroundTaskUpdated(p) => serde_json::to_value(p)?, Self::TerminalStreamChunk(p) => serde_json::to_value(p)?,
+            Self::BackgroundTaskUpdated(p) => serde_json::to_value(p)?, Self::TerminalStreamChunk(p) => serde_json::to_value(p)?, Self::QueueUpdated(p) => serde_json::to_value(p)?, Self::UsageUpdate(p) => serde_json::to_value(p)?,
         })
     }
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::Phase(p) => Some(p.run_id.as_str()), Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),
-            Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()),
+            Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()), Self::UsageUpdate(p) => Some(p.run_id.as_str()),
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) => None,
+            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
         match self {
             Self::Phase(p) => p.seq, Self::Reasoning(p) | Self::Delta(p) => p.seq,
-            Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq,
+            Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq, Self::UsageUpdate(p) => p.seq,
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) => None,
+            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) => None,
         }
     }
 }
@@ -273,4 +278,6 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] CommitWorkspaceChanges { conversation_id: String, subject: String, #[serde(default)] body: String, files: Vec<String> }, #[serde(rename_all = "camelCase")] PushWorkspaceBranch { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] remote: Option<String>, #[serde(default)] #[ts(optional = nullable)] branch: Option<String> },
     #[serde(rename_all = "camelCase")] StartPromptFanout { conversation_id: String, prompt: String, targets: Vec<String> }, #[serde(rename_all = "camelCase")] GetFanoutSession { #[serde(default)] #[ts(optional = nullable)] session_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String> },
     #[serde(rename_all = "camelCase")] MergeFanoutBranch { session_id: String, branch_id: String }, #[serde(rename_all = "camelCase")] DiscardFanout { session_id: String },
+    #[serde(rename_all = "camelCase")] ListQueuedMessages { conversation_id: String }, #[serde(rename_all = "camelCase")] EnqueueMessage { conversation_id: String, content: String, #[serde(default)] attachments: Vec<Attachment> }, #[serde(rename_all = "camelCase")] UpdateQueuedMessage { message_id: String, content: String },
+    #[serde(rename_all = "camelCase")] DeleteQueuedMessage { message_id: String }, #[serde(rename_all = "camelCase")] ResumeMessageQueue { conversation_id: String }, #[serde(rename_all = "camelCase")] InjectRunMessage { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>, content: String, #[serde(default)] #[ts(optional = nullable)] queued_message_id: Option<String> },
 }

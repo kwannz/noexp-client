@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod bridge_monitor;
+pub mod bridge_queue;
 pub mod bridge_schedules;
 pub mod bridge_tasks;
 pub mod bridge_workspace;
@@ -177,6 +178,12 @@ pub fn run() {
             bridge_workspace::get_fanout_session,
             bridge_workspace::merge_fanout_branch,
             bridge_workspace::discard_fanout,
+            bridge_queue::list_queued_messages,
+            bridge_queue::enqueue_message,
+            bridge_queue::update_queued_message,
+            bridge_queue::delete_queued_message,
+            bridge_queue::resume_message_queue,
+            bridge_queue::inject_run_message,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

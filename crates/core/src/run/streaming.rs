@@ -6,7 +6,7 @@ use tracing::Instrument;
 
 use kernel::{
     attempt_span, AppError, ErrorClass, EventSink, GatewayReportedUsage, GlobalConfig,
-    RunPhase, ModelStreamRequest, StreamAttemptOutput,
+    RunEvent, RunPhase, ModelStreamRequest, StreamAttemptOutput,
 };
 
 use crate::run::concurrency::{is_rate_limit_error, CONCURRENCY_RECOVERY_SUCCESS_STREAK};
@@ -201,6 +201,20 @@ impl RunEngine {
                         u32::try_from(elapsed_ms).unwrap_or(u32::MAX),
                         total_tokens,
                     );
+                    if !output.cancelled {
+                        let context_window = self
+                            .model_client
+                            .find_model(&prepared.model_id)
+                            .filter(|spec| !spec.is_estimated && spec.context_window > 0)
+                            .map(|spec| u64::from(spec.context_window));
+                        let usage_payload = self.usage_tracker.record_turn_usage(
+                            prepared,
+                            turn,
+                            output.reported_usage,
+                            context_window,
+                        );
+                        sink.emit(RunEvent::UsageUpdate(usage_payload));
+                    }
                     return Ok(output);
                 }
                 Err(attempt_err) => {

@@ -53,6 +53,7 @@ use crate::run::memory_recall::{
     UntrustedCorpusRegistry,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
+use crate::run::usage_tracker::ConversationUsageTracker;
 use crate::run::workspace_hooks::{
     append_plan_markdown, build_provider_tool_lists, build_runtime_info_for_run,
     finish_or_retry_grounding, maybe_create_turn_checkpoint, maybe_run_post_turn_hooks,
@@ -135,6 +136,7 @@ pub struct RunEngine {
     pub(crate) untrusted_corpus: UntrustedCorpusRegistry,
     pub(crate) compacting_conversations: CompactionInFlightRegistry,
     pub(crate) injections: Arc<InjectRegistry>,
+    pub(crate) usage_tracker: Arc<ConversationUsageTracker>,
     pub(crate) background_cmds: Arc<BackgroundCommandManager>,
     pub(crate) wakeup_sink: Option<Arc<dyn EventSink>>,
     pub(crate) retry_base_backoff: Duration,
@@ -174,6 +176,7 @@ impl RunEngine {
             untrusted_corpus: Arc::new(Mutex::new(HashMap::new())),
             compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
             injections: Arc::new(InjectRegistry::new()),
+            usage_tracker: Arc::new(ConversationUsageTracker::new()),
             background_cmds: Arc::new(BackgroundCommandManager::new()),
             wakeup_sink: None,
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
@@ -220,9 +223,10 @@ impl RunEngine {
     }
 
     pub fn model_client(&self) -> &Arc<dyn ModelClient> { &self.model_client }
+    pub fn is_conversation_active(&self, conversation_id: &str) -> bool { self.injections.active_run_for_conversation(conversation_id).is_some() }
     pub fn resources(&self) -> &RunResourceRegistry { &self.resources }
     pub fn resource_locks(&self) -> &Arc<KeyedResourceLocks> { &self.resource_locks }
-    pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); }
+    pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); self.usage_tracker.clear_conversation(conversation_id); }
 
     /// Signals immediate cancellation for an in-flight run.
     pub fn cancel_run(&self, run_id: &str) -> bool {
@@ -368,10 +372,15 @@ impl RunEngine {
         prepared: PreparedRun,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
-        let (result, tracked_sink, identity, _guard) =
-            self.run_guarded_inner(prepared, sink).await;
+        let is_root = prepared.is_root_run();
+        let (result, tracked_sink, identity, guard) =
+            self.run_guarded_inner(prepared, Arc::clone(&sink)).await;
         if let Err(ref err) = result {
             emit_terminal_failure_if_missing(&tracked_sink, &identity, err);
+        }
+        drop(guard);
+        if is_root {
+            self.on_root_run_terminal(&identity, &result, &sink);
         }
         result
     }

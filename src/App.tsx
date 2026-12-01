@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftRight } from "lucide-react";
 import type {
   AskRequest,
   Attachment,
@@ -18,14 +19,19 @@ import { useI18n } from "@/core/i18n";
 import { selectConversationRunView, useRunStore } from "@/core/runStore";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
+import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
-import { cn, extractErrorMessage } from "@/ui/utils";
+import { Button, Tooltip } from "@/ui/primitives";
+import { extractErrorMessage, formatShortcut } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
 import { AppDrawers } from "@/app/AppDrawers";
+import { DualRegionContainer } from "@/app/DualRegionContainer";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useRunEvents } from "@/app/useRunEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
+import { useQueueState } from "@/app/useQueueState";
+import { useUsageState } from "@/app/useUsageState";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
@@ -33,6 +39,8 @@ import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
+import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
+import { UsageMeter } from "@/features/chat/UsageMeter";
 import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -79,16 +87,26 @@ export function App() {
   );
 
   const {
+    viewportTier,
+    layout,
+    narrowActivePane,
+    setNarrowActivePane,
+    regionsContainerRef,
     isCompactViewport,
     sidebarOpen,
+    sidebarSide,
     setSidebarOpen,
+    flipSidebarSide,
+    swapPanels,
+    resetLayout,
     splitOpen,
     setSplitOpen,
     splitTab,
     setSplitTab,
-    splitWidth,
     isDraggingSplit,
+    dragSwapTargetRegion,
     startSplitDrag,
+    startPanelHeaderDrag,
     resetSplitWidth,
     activeDrawer,
     modelPaletteOpen,
@@ -446,6 +464,7 @@ export function App() {
     toggleSidebar,
     toggleSettingsDrawer,
     onNewChat: handleShortcutNewChat,
+    onSwapPanels: swapPanels,
   });
 
   const {
@@ -502,6 +521,23 @@ export function App() {
     onRunFinishedForConv: handleRunFinishedForConv,
   });
 
+  const {
+    queue,
+    handleEnqueue,
+    handleUpdateQueued,
+    handleDeleteQueued,
+    handleResumeQueue,
+    handleClearQueue,
+    handleInjectQueuedItem,
+    handleInjectDraft,
+  } = useQueueState({
+    activeConvId,
+    activeRunId,
+    showToast,
+  });
+
+  const activeUsage = useUsageState(activeConvId);
+
   // Derived objects
   const activePreset = useMemo(
     () => presets.find((p) => p.id === selectedPresetId) ?? null,
@@ -520,6 +556,7 @@ export function App() {
       {/* 52px Frosted-Glass Top Navbar */}
       <TopNav
         sidebarOpen={sidebarOpen}
+        sidebarSide={sidebarSide}
         onToggleSidebar={toggleSidebar}
         activeModel={activeModel}
         modelCatalogStatus={catalogStatus}
@@ -555,227 +592,297 @@ export function App() {
         pendingApprovalCount={pendingApprovals.length}
       />
 
-      {/* Main Dual-Pane Responsive Workspace */}
+      {/* Main Dual-Region Responsive Workspace (M17: zero fixed-left chat assumptions) */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
-        {/* Left Collapsible Sidebar (inline >=1024px, slide-over <1024px) */}
-        <Sidebar
-          open={sidebarOpen}
-          isOverlay={isCompactViewport}
-          onCloseOverlay={() => setSidebarOpen(false)}
-          conversations={conversations}
-          activeConversationId={activeConvId}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          onSelectConversation={(id) => void loadConversationTree(id)}
-          onNewChat={(skillId) => void handleNewChat(skillId)}
-          onDeleteConversation={(id) => void handleDeleteConversation(id)}
-          onRenameConversation={(id, title) =>
-            void handleRenameConversation(id, title)
-          }
-          onExportConversation={(id) => void handleExportConversation(id)}
-          onUpdateConversationTags={handleUpdateConversationTags}
-          onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
-          presets={presets}
-          activePresetId={selectedPresetId}
-          onSelectPreset={(preset) => void handleSelectPreset(preset)}
-          onClearPreset={() => void handleClearPreset()}
-        />
-
-        {/* Center Chat Canvas */}
-        <main
-          style={{ contain: "layout style" }}
-          className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
-        >
-          <WorkspaceBar
-            conversationId={activeConvId}
-            onWorkspaceChanged={() => {
-              if (activeConvId) void loadConversationTree(activeConvId);
-            }}
-            onOpenDiffDrawer={() => {
-              setSplitTab("review");
-              setSplitOpen(true);
-            }}
-            onOpenTerminal={() => {
-              setSplitTab("terminal");
-              setSplitOpen(true);
-            }}
-            onOpenFanout={() => setFanoutLauncherOpen(true)}
-          />
-          {!splitOpen && (
-            <FanoutComparisonBar
-              conversationId={activeConvId}
-              onWorkspaceMutated={() => {
-                if (activeConvId) void loadConversationTree(activeConvId);
-              }}
-              className="mx-3 mt-2"
-            />
-          )}
-          <ChatStream
-            conversationId={activeConvId}
-            activePath={treeView?.activePath ?? []}
-            nodes={treeView?.nodes ?? {}}
-            models={catalogModels}
-            activePreset={activePreset}
-            streamingMessageId={streamingMessageId}
-            harnessPhase={harnessPhase}
-            hasApiKey={gatewayConnected}
-            gatewayLabel={gatewayHostLabel}
-            scrollSignal={scrollSignal}
-            interruptedRuns={treeView?.interruptedRuns}
-            onContinueInterruptedRun={(text) => { void handleSend(text); focusComposer(); }}
-            groundingWarningsByMessage={groundingWarningsByMessage}
-            workflowPlanSlot={
-              activeWorkflow?.stage === "awaiting_approval" ? (
-                <PlanApprovalCard
-                  workflow={activeWorkflow}
-                  busy={workflowMutating}
-                  onApprove={() => void handleApproveInlinePlan()}
-                  onCancel={() => void handleCancelInlinePlan()}
-                />
-              ) : undefined
-            }
-            onOpenSettings={() => openDrawerExclusive("settings")}
-            onSwitchBranch={(parentId, childId) =>
-              void handleSwitchBranch(parentId, childId)
-            }
-            onRetryWithModel={(assistantId, modelId) =>
-              void handleRetryWithModel(assistantId, modelId)
-            }
-            onForkFromMessage={(msgId) => void handleForkFromMessage(msgId)}
-            onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
-            onPreviewArtifact={handlePreviewArtifact}
-            onQuickPrompt={(text) => {
-              if (!gatewayConnected) {
-                setPrompt(text);
-                void handleSend(text, { clearDraftOnSuccess: true });
-                return;
+        {(() => {
+          const sidebarNode = (
+            <Sidebar
+              open={sidebarOpen}
+              side={sidebarSide}
+              isOverlay={isCompactViewport}
+              onCloseOverlay={() => setSidebarOpen(false)}
+              onFlipSide={flipSidebarSide}
+              onResetLayout={resetLayout}
+              conversations={conversations}
+              activeConversationId={activeConvId}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              onSelectConversation={(id) => void loadConversationTree(id)}
+              onNewChat={(skillId) => void handleNewChat(skillId)}
+              onDeleteConversation={(id) => void handleDeleteConversation(id)}
+              onRenameConversation={(id, title) =>
+                void handleRenameConversation(id, title)
               }
-              void handleSend(text);
-              focusComposer();
-            }}
-          />
-
-          <Composer
-            value={prompt}
-            onChange={setPrompt}
-            inputRef={composerInputRef}
-            activeModel={activeModel}
-            attachments={attachments}
-            onAddAttachments={(files) =>
-              setAttachments((prev) => [...prev, ...files])
-            }
-            onRemoveAttachment={(id) =>
-              setAttachments((prev) => prev.filter((a) => a.id !== id))
-            }
-            enableBrowser={enableBrowser}
-            onToggleBrowser={() => setEnableBrowser((v) => !v)}
-            activePreset={activePreset}
-            presets={presets}
-            spaces={spaces}
-            onSelectPreset={(preset) => void handleSelectPreset(preset)}
-            onClearPreset={() => void handleClearPreset()}
-            onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
-            onSelectSpace={(spaceId) => {
-              setActiveSpaceId(spaceId);
-              setSplitTab("browser");
-              setSplitOpen(true);
-            }}
-            isStreaming={isStreaming}
-            isEnhancing={isEnhancing}
-            harnessPhase={harnessPhase}
-            phaseDetail={phaseDetail}
-            onEnhancePrompt={() => void handleEnhancePrompt()}
-            onSend={() => void handleSend()}
-            onCancel={() => void handleCancel()}
-            permissionMode={activePermissionMode}
-            onChangePermissionMode={(mode) =>
-              void handleChangePermissionMode(mode)
-            }
-            reasoningEffort={effectiveReasoningEffort}
-            onChangeReasoningEffort={setReasoningEffort}
-          />
-        </main>
-
-        {/* 1:1 Pointer-Following Draggable Split Resizer (Desktop >=1024px) */}
-        {!isCompactViewport && splitOpen && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize split workspace"
-            title="Drag to resize · Double-click to reset"
-            onPointerDown={startSplitDrag}
-            onDoubleClick={resetSplitWidth}
-            className="group relative w-[6px] -mx-[3px] z-20 cursor-col-resize flex items-center justify-center shrink-0 select-none"
-          >
-            <span
-              className={cn(
-                "h-full w-px transition-colors duration-[150ms]",
-                isDraggingSplit
-                  ? "bg-accent-warm w-[2px]"
-                  : "bg-transparent group-hover:bg-accent-warm/70",
+              onExportConversation={(id) => void handleExportConversation(id)}
+              onUpdateConversationTags={handleUpdateConversationTags}
+              onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
+              presets={presets}
+              activePresetId={selectedPresetId}
+              onSelectPreset={(preset) => void handleSelectPreset(preset)}
+              onClearPreset={() => void handleClearPreset()}
+            />
+          );
+          const allowSwap = canSwapPanels(viewportTier) && splitOpen;
+          const chatPane = (
+            <main
+              key="panel-chat"
+              style={{ contain: "layout style" }}
+              className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
+            >
+              {allowSwap && (
+                <div
+                  onPointerDown={(e) => startPanelHeaderDrag(layout.placement.chat, e)}
+                  title={t("layout.dragHeaderHint")}
+                  className="h-[34px] shrink-0 px-3 flex items-center justify-between border-b border-hairline bg-surface/60 select-none cursor-grab active:cursor-grabbing"
+                >
+                  <span className="text-[11.5px] font-medium text-ink-secondary truncate">
+                    {treeView?.conversation.title || t("layout.chatPaneTitle")}
+                  </span>
+                  <Tooltip
+                    label={t("layout.swapSidesTooltip", {
+                      shortcut: formatShortcut("⌘⇧\\", "Ctrl+Shift+\\"),
+                    })}
+                    align="end"
+                  >
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6"
+                      data-testid="chat-swap-btn"
+                      onClick={swapPanels}
+                      aria-label={t("layout.swapSides")}
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tooltip>
+                </div>
               )}
-            />
-          </div>
-        )}
+              <WorkspaceBar
+                conversationId={activeConvId}
+                onWorkspaceChanged={() => {
+                  if (activeConvId) void loadConversationTree(activeConvId);
+                }}
+                onOpenDiffDrawer={() => {
+                  setSplitTab("review");
+                  setSplitOpen(true);
+                }}
+                onOpenTerminal={() => {
+                  setSplitTab("terminal");
+                  setSplitOpen(true);
+                }}
+                onOpenFanout={() => setFanoutLauncherOpen(true)}
+              />
+              {!splitOpen && (
+                <FanoutComparisonBar
+                  conversationId={activeConvId}
+                  onWorkspaceMutated={() => {
+                    if (activeConvId) void loadConversationTree(activeConvId);
+                  }}
+                  className="mx-3 mt-2"
+                />
+              )}
+              <ChatStream
+                conversationId={activeConvId}
+                activePath={treeView?.activePath ?? []}
+                nodes={treeView?.nodes ?? {}}
+                models={catalogModels}
+                activePreset={activePreset}
+                streamingMessageId={streamingMessageId}
+                harnessPhase={harnessPhase}
+                hasApiKey={gatewayConnected}
+                gatewayLabel={gatewayHostLabel}
+                scrollSignal={scrollSignal}
+                interruptedRuns={treeView?.interruptedRuns}
+                onContinueInterruptedRun={(text) => { void handleSend(text); focusComposer(); }}
+                groundingWarningsByMessage={groundingWarningsByMessage}
+                workflowPlanSlot={
+                  activeWorkflow?.stage === "awaiting_approval" ? (
+                    <PlanApprovalCard
+                      workflow={activeWorkflow}
+                      busy={workflowMutating}
+                      onApprove={() => void handleApproveInlinePlan()}
+                      onCancel={() => void handleCancelInlinePlan()}
+                    />
+                  ) : undefined
+                }
+                onOpenSettings={() => openDrawerExclusive("settings")}
+                onSwitchBranch={(parentId, childId) =>
+                  void handleSwitchBranch(parentId, childId)
+                }
+                onRetryWithModel={(assistantId, modelId) =>
+                  void handleRetryWithModel(assistantId, modelId)
+                }
+                onForkFromMessage={(msgId) => void handleForkFromMessage(msgId)}
+                onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
+                onPreviewArtifact={handlePreviewArtifact}
+                onQuickPrompt={(text) => {
+                  if (!gatewayConnected) {
+                    setPrompt(text);
+                    void handleSend(text, { clearDraftOnSuccess: true });
+                    return;
+                  }
+                  void handleSend(text);
+                  focusComposer();
+                }}
+              />
 
-        {/* Right Split Workspace: ego lite & Offline Live Preview */}
-        <SplitWorkspace
-          open={splitOpen}
-          isOverlay={isCompactViewport}
-          widthPx={splitWidth}
-          isDragging={isDraggingSplit}
-          resolvedTheme={resolvedTheme}
-          tab={splitTab}
-          onTabChange={(next) => {
-            setSplitTab(next);
-            if (next === "browser" && spaces.length === 0) {
-              void handleAllocateSpace();
-            }
-          }}
-          onClose={() => setSplitOpen(false)}
-          activeConvId={activeConvId}
-          workspaceCwd={activeWorkspaceCwd}
-          workspaceBranch={activeWorkspaceBranch}
-          onSendReviewAnnotations={(formatted) => {
-            void handleSend(formatted);
-            focusComposer();
-          }}
-          onReviewWorkspaceMutated={() => {
-            if (activeConvId) {
-              void loadConversationTree(activeConvId);
-              handleWorkflowChanged();
-            }
-          }}
-          spaces={spaces}
-          activeSpaceId={activeSpaceId}
-          onSelectSpace={setActiveSpaceId}
-          onAllocateSpace={handleAllocateSpace}
-          onReleaseSpace={handleReleaseSpace}
-          onRunBrowserActions={handleRunBrowserActions}
-          onPickBrowserElement={handlePickBrowserElement}
-          lastExecResult={lastExecResult}
-          artifact={artifact}
-          artifacts={conversationArtifacts}
-          onSelectArtifact={(next) => {
-            setLocalPreviewUrl(null);
-            setArtifact(next);
-          }}
-          onAskFixError={handleAskFixError}
-          localPreviewUrl={localPreviewUrl}
-          onCloseLocalPreview={() => setLocalPreviewUrl(null)}
-          pendingApprovals={anyDrawerOpen ? [] : pendingApprovals}
-          onResolveApproval={(reqId, approved, decision) =>
-            void handleResolveApproval(reqId, approved, decision)
-          }
-          fanoutBar={
-            <FanoutComparisonBar
-              conversationId={activeConvId}
-              onWorkspaceMutated={() => {
-                if (activeConvId) void loadConversationTree(activeConvId);
+              <Composer
+                value={prompt}
+                onChange={setPrompt}
+                inputRef={composerInputRef}
+                activeModel={activeModel}
+                attachments={attachments}
+                onAddAttachments={(files) =>
+                  setAttachments((prev) => [...prev, ...files])
+                }
+                onRemoveAttachment={(id) =>
+                  setAttachments((prev) => prev.filter((a) => a.id !== id))
+                }
+                enableBrowser={enableBrowser}
+                onToggleBrowser={() => setEnableBrowser((v) => !v)}
+                activePreset={activePreset}
+                presets={presets}
+                spaces={spaces}
+                onSelectPreset={(preset) => void handleSelectPreset(preset)}
+                onClearPreset={() => void handleClearPreset()}
+                onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
+                onSelectSpace={(spaceId) => {
+                  setActiveSpaceId(spaceId);
+                  setSplitTab("browser");
+                  setSplitOpen(true);
+                }}
+                isStreaming={isStreaming}
+                isEnhancing={isEnhancing}
+                harnessPhase={harnessPhase}
+                phaseDetail={phaseDetail}
+                onEnhancePrompt={() => void handleEnhancePrompt()}
+                onSend={() => void handleSend()}
+                onQueueSend={() => {
+                  void handleEnqueue(prompt, attachments).then((ok) => {
+                    if (ok) {
+                      setPrompt("");
+                      setAttachments([]);
+                    }
+                  });
+                }}
+                onInjectNow={() => {
+                  void handleInjectDraft(prompt).then((ok) => {
+                    if (ok) {
+                      setPrompt("");
+                    }
+                  });
+                }}
+                queueSlot={
+                  <MessageQueueBar
+                    queue={queue}
+                    isStreaming={isStreaming}
+                    onUpdate={handleUpdateQueued}
+                    onDelete={handleDeleteQueued}
+                    onInjectNow={handleInjectQueuedItem}
+                    onResume={handleResumeQueue}
+                    onClear={handleClearQueue}
+                  />
+                }
+                usageSlot={<UsageMeter usage={activeUsage} />}
+                onCancel={() => void handleCancel()}
+                permissionMode={activePermissionMode}
+                onChangePermissionMode={(mode) =>
+                  void handleChangePermissionMode(mode)
+                }
+                reasoningEffort={effectiveReasoningEffort}
+                onChangeReasoningEffort={setReasoningEffort}
+              />
+            </main>
+          );
+
+          const workspacePane = (
+            <SplitWorkspace
+              key="panel-workspace"
+              open={splitOpen}
+              isOverlay={isCompactViewport}
+              region={layout.placement.workspace}
+              canSwap={allowSwap}
+              isDragging={isDraggingSplit}
+              onSwapPanels={swapPanels}
+              onResetLayout={resetLayout}
+              onHeaderPointerDown={(e) =>
+                startPanelHeaderDrag(layout.placement.workspace, e)
+              }
+              resolvedTheme={resolvedTheme}
+              tab={splitTab}
+              onTabChange={(next) => {
+                setSplitTab(next);
+                if (next === "browser" && spaces.length === 0) {
+                  void handleAllocateSpace();
+                }
               }}
+              onClose={() => setSplitOpen(false)}
+              activeConvId={activeConvId}
+              workspaceCwd={activeWorkspaceCwd}
+              workspaceBranch={activeWorkspaceBranch}
+              onSendReviewAnnotations={(formatted) => {
+                void handleSend(formatted);
+                focusComposer();
+              }}
+              onReviewWorkspaceMutated={() => {
+                if (activeConvId) {
+                  void loadConversationTree(activeConvId);
+                  handleWorkflowChanged();
+                }
+              }}
+              spaces={spaces}
+              activeSpaceId={activeSpaceId}
+              onSelectSpace={setActiveSpaceId}
+              onAllocateSpace={handleAllocateSpace}
+              onReleaseSpace={handleReleaseSpace}
+              onRunBrowserActions={handleRunBrowserActions}
+              onPickBrowserElement={handlePickBrowserElement}
+              lastExecResult={lastExecResult}
+              artifact={artifact}
+              artifacts={conversationArtifacts}
+              onSelectArtifact={(next) => {
+                setLocalPreviewUrl(null);
+                setArtifact(next);
+              }}
+              onAskFixError={handleAskFixError}
+              localPreviewUrl={localPreviewUrl}
+              onCloseLocalPreview={() => setLocalPreviewUrl(null)}
+              pendingApprovals={anyDrawerOpen ? [] : pendingApprovals}
+              onResolveApproval={(reqId, approved, decision) =>
+                void handleResolveApproval(reqId, approved, decision)
+              }
+              fanoutBar={
+                <FanoutComparisonBar
+                  conversationId={activeConvId}
+                  onWorkspaceMutated={() => {
+                    if (activeConvId) void loadConversationTree(activeConvId);
+                  }}
+                />
+              }
             />
-          }
-        />
+          );
+
+          return (
+            <>
+              {sidebarSide === "left" && sidebarNode}
+              <DualRegionContainer
+                layout={layout}
+                splitOpen={splitOpen}
+                isCompactViewport={isCompactViewport}
+                narrowActivePane={narrowActivePane}
+                onNarrowPaneChange={setNarrowActivePane}
+                regionsContainerRef={regionsContainerRef}
+                isDraggingSplit={isDraggingSplit}
+                dragSwapTargetRegion={dragSwapTargetRegion}
+                onStartSplitDrag={startSplitDrag}
+                onResetSplitWidth={resetSplitWidth}
+                chatPane={chatPane}
+                workspacePane={workspacePane}
+              />
+              {sidebarSide === "right" && sidebarNode}
+            </>
+          );
+        })()}
       </div>
 
       {/* Floating Approval Banner (z-[60]) when right split pane is collapsed OR any z-50 drawer is open */}

@@ -7,6 +7,8 @@ import {
   Languages,
   Layers,
   MessageSquare,
+  PanelLeft,
+  PanelRight,
   Pencil,
   Plus,
   RotateCcw,
@@ -33,8 +35,11 @@ import { useSidebarStore } from "@/features/sidebar/store";
 
 interface SidebarProps {
   open: boolean;
+  side?: "left" | "right";
   isOverlay: boolean;
   onCloseOverlay: () => void;
+  onFlipSide?: () => void;
+  onResetLayout?: () => void;
   conversations: Conversation[];
   activeConversationId: string | null;
   searchQuery: string;
@@ -71,8 +76,11 @@ function renderPresetIcon(icon: string) {
 
 export function Sidebar({
   open,
+  side = "left",
   isOverlay,
   onCloseOverlay,
+  onFlipSide,
+  onResetLayout,
   conversations,
   activeConversationId,
   searchQuery,
@@ -182,28 +190,61 @@ export function Sidebar({
   };
 
   const innerContent = (
-    <div className="w-[264px] max-sm:w-full h-full flex flex-col bg-surface border-r border-hairline select-none">
+    <div
+      className={cn(
+        "w-[264px] max-sm:w-full h-full flex flex-col bg-surface border-hairline select-none",
+        side === "right" ? "border-l" : "border-r",
+      )}
+    >
       {/* Top Action: Brand + New Chat + Global Shortcut */}
       <div className="p-3 space-y-2.5 border-b border-hairline">
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
             <span className="h-5 w-5 rounded-md bg-accent-warm text-accent-warm-ink flex items-center justify-center font-bold text-[11px] tracking-tight">
-              P
+              N
             </span>
             <span className="text-[13px] font-semibold tracking-tight text-ink-primary">
               {t("sidebar.brand")}
             </span>
           </div>
-          {isOverlay && (
-            <button
-              type="button"
-              onClick={onCloseOverlay}
-              aria-label={t("sidebar.closeAria")}
-              className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-colors"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-0.5">
+            {!isOverlay && onFlipSide && (
+              <button
+                type="button"
+                onClick={onFlipSide}
+                title={t("layout.flipSidebar")}
+                aria-label={t("layout.flipSidebar")}
+                className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+              >
+                {side === "right" ? (
+                  <PanelLeft className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+            {!isOverlay && onResetLayout && (
+              <button
+                type="button"
+                onClick={onResetLayout}
+                title={t("layout.resetLayout")}
+                aria-label={t("layout.resetLayout")}
+                className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {isOverlay && (
+              <button
+                type="button"
+                onClick={onCloseOverlay}
+                aria-label={t("sidebar.closeAria")}
+                className="h-7 w-7 flex items-center justify-center rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <button
@@ -604,6 +645,7 @@ export function Sidebar({
       <div
         className={cn(
           "fixed inset-x-0 top-[52px] bottom-0 z-40 flex transition-opacity duration-[200ms] ease-apple-out",
+          side === "right" ? "justify-end" : "justify-start",
           open
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none",
@@ -617,7 +659,11 @@ export function Sidebar({
         <aside
           className={cn(
             "relative z-10 h-full w-[264px] max-sm:w-full shadow-popover transition-transform duration-[240ms] ease-spring",
-            open ? "translate-x-0" : "-translate-x-full",
+            open
+              ? "translate-x-0"
+              : side === "right"
+                ? "translate-x-full"
+                : "-translate-x-full",
           )}
         >
           {innerContent}
@@ -637,7 +683,11 @@ export function Sidebar({
       <div
         className={cn(
           "w-[264px] h-full transition-transform duration-[240ms] ease-spring",
-          open ? "translate-x-0" : "-translate-x-3",
+          open
+            ? "translate-x-0"
+            : side === "right"
+              ? "translate-x-3"
+              : "-translate-x-3",
         )}
       >
         {innerContent}

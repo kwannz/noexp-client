@@ -20,6 +20,7 @@ mod v013_hook_approvals;
 mod v014_model_routing_plan;
 mod v015_conversation_browser_space;
 mod v016_prompt_fanout;
+mod v017_message_queue;
 
 pub struct Migration {
     pub version: u32,
@@ -108,9 +109,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "prompt_fanout",
         apply: v016_prompt_fanout::apply,
     },
+    Migration {
+        version: 17,
+        name: "message_queue",
+        apply: v017_message_queue::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 16;
+pub const LATEST_SCHEMA_VERSION: u32 = 17;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -781,5 +787,17 @@ mod tests {
                 .is_empty(),
             "second fanout recovery must find zero remaining in-progress sessions"
         );
+
+        // v017: verify message_queue CRUD + pause state roundtrips on an upgraded database.
+        let queued = reopened
+            .enqueue_message(&inherited.id, "v017 queued prompt", &[])
+            .expect("enqueue v017 message");
+        assert_eq!(queued.status, kernel::QueuedMessageStatus::Pending);
+        let q_snap = reopened
+            .list_message_queue(&inherited.id)
+            .expect("list v017 queue");
+        assert!(!q_snap.paused);
+        assert_eq!(q_snap.items.len(), 1);
+        assert_eq!(q_snap.items[0].id, queued.id);
     }
 }

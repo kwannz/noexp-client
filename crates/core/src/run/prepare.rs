@@ -80,6 +80,14 @@ impl RunEngine {
         &self,
         req: &SendMessageRequest,
     ) -> AppResult<(RunStartedResponse, PreparedRun)> {
+        self.prepare_send_message_with_run_id(req, None)
+    }
+
+    pub(crate) fn prepare_send_message_with_run_id(
+        &self,
+        req: &SendMessageRequest,
+        explicit_run_id: Option<String>,
+    ) -> AppResult<(RunStartedResponse, PreparedRun)> {
         if req.content.trim().is_empty() && req.attachments.is_empty() {
             return Err(AppError::InvalidInput(
                 "Message content or attachments must be provided".to_string(),
@@ -186,7 +194,10 @@ impl RunEngine {
             }
         }
 
-        let run_id = Uuid::new_v4().to_string();
+        let run_id = match explicit_run_id {
+            Some(id) if !id.trim().is_empty() => id,
+            Some(_) | None => Uuid::new_v4().to_string(),
+        };
         let cancel_rx = self.register_run(&run_id)?;
 
         let response = RunStartedResponse {
@@ -305,13 +316,25 @@ impl RunEngine {
         req: SendMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<(RunStartedResponse, SpawnStartGate)> {
+        self.spawn_send_message_with_run_id_gated(req, None, sink)
+    }
+
+    pub(crate) fn spawn_send_message_with_run_id_gated(
+        &self,
+        req: SendMessageRequest,
+        explicit_run_id: Option<String>,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<(RunStartedResponse, SpawnStartGate)> {
         let handle = tokio::runtime::Handle::try_current().map_err(|_| {
             AppError::Internal(
                 "Tokio runtime is unavailable; spawn_send_message must be called inside an active Tokio runtime"
                     .to_string(),
             )
         })?;
-        let (response, prepared) = self.prepare_send_message(&req)?;
+        let (response, prepared) = match explicit_run_id {
+            Some(rid) => self.prepare_send_message_with_run_id(&req, Some(rid))?,
+            None => self.prepare_send_message(&req)?,
+        };
         let (gate_tx, gate_rx) = oneshot::channel();
         let runner = self.clone();
         handle.spawn(runner.run_spawned(prepared, sink, gate_rx));

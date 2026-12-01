@@ -49,6 +49,7 @@ import {
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
 import { createDiagnosticsTransport } from "@/core/transport/diagnosticsCommands";
+import { createQueueTransport } from "@/core/transport/queueCommands";
 import { createSkillsTransport } from "@/core/transport/skillsCommands";
 import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
@@ -802,6 +803,7 @@ export const ipc = {
   },
 
   ...createDiagnosticsTransport(callCommand),
+  ...createQueueTransport(callCommand),
   ...createSkillsTransport(callCommand),
   ...createTasksTransport(callCommand),
   ...createWorkspaceTransport(callCommand),

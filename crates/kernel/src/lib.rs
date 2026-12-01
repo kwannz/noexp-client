@@ -10,11 +10,11 @@ pub use error::{normalize_source_file, AppError, AppErrorPayload, AppResult, Err
 pub use events::{
     AskResolvedPayload, Command, EventSink, GatewayReportedUsage, MemoryRememberedPayload,
     ModelStreamRequest, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload,
-    RunEvent, RunPhasePayload, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
+    RunEvent, RunPhasePayload, RunUsagePayload, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
     TerminalStreamChunkPayload, ToolCallRequest, EVENT_ASK_REQUIRED, EVENT_ASK_RESOLVED,
-    EVENT_BACKGROUND_TASK_UPDATED, EVENT_BROWSER_SPACE_UPDATED, EVENT_MEMORY_REMEMBERED,
+    EVENT_BACKGROUND_TASK_UPDATED, EVENT_BROWSER_SPACE_UPDATED, EVENT_MEMORY_REMEMBERED, EVENT_QUEUE_UPDATED,
     EVENT_RUN_ATTEMPT_RESET, EVENT_RUN_DELTA, EVENT_RUN_DONE, EVENT_RUN_ERROR, EVENT_RUN_PHASE,
-    EVENT_RUN_REASONING, EVENT_SSH_STATUS_UPDATED, EVENT_TERMINAL_STREAM_CHUNK,
+    EVENT_RUN_REASONING, EVENT_RUN_USAGE, EVENT_SSH_STATUS_UPDATED, EVENT_TERMINAL_STREAM_CHUNK,
 };
 pub use ports::{
     BrowserDriver, Embedder, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost,
