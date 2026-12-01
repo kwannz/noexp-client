@@ -1,0 +1,563 @@
+{
+  "meta": {
+    "startedAt": "2026-12-01T03:04:26.239Z",
+    "durationS": 2,
+    "commit": "454b971",
+    "dirtyPaths": [
+      "M crates/core/src/run/concurrency.rs",
+      " M crates/core/src/run/grounding_gate.rs",
+      " M crates/core/src/run/workspace_hooks.rs",
+      " M crates/net/src/report.rs",
+      "?? AGENTS.md",
+      "?? CLAUDE.md",
+      "?? bench/",
+      "?? docs/benchmark.md"
+    ],
+    "profile": "debug",
+    "options": {
+      "only": [
+        "J"
+      ],
+      "skipBuild": true,
+      "profile": "debug",
+      "quick": false,
+      "hangCapS": 300,
+      "largeBudgetS": 900,
+      "offline": true,
+      "keepTmp": false,
+      "strict": false,
+      "label": "dev"
+    },
+    "host": "Darwin 27.2.0 arm64, Apple M4 Max x16, 128 GB RAM, Node v26.12.0",
+    "thresholdSource": "docs/benchmark.md"
+  },
+  "summary": {
+    "must": {
+      "pass": 0,
+      "fail": 0,
+      "skip": 0
+    },
+    "scored": {
+      "pass": 3,
+      "fail": 0,
+      "skip": 2
+    },
+    "extra": {
+      "pass": 0,
+      "fail": 0,
+      "skip": 0
+    },
+    "scoredPct": 60,
+    "verdict": "must-pass checks all observed and passed"
+  },
+  "scorecard": [
+    {
+      "detail": "Steps: register manifest -> HTTP 200, status manifest_pending, tools []; approve start (step 1) -> HTTP 200, status tools_pending, tools [echo_text,sum_numbers]; enable tools (step 2) -> HTTP 200, status enabled, tools [echo_text,sum_numbers]. Tool offered as \"plugin.bench-mcp-demo.echo_text\"; first call (approval asked: true) -> {\"pluginId\":\"bench-mcp-demo\",\"qualifiedName\":\"plugin.bench-mcp-demo.echo_text\",\"result\":{\". Killed plugin pid(s) 69105 -> status \"enabled\"; next call -> Tool 'plugin.bench-mcp-demo.echo_text' failed: [PLG-004] Plugin 'bench-mcp-demo' process is no longer running ; call after that -> Tool 'plugin.bench-mcp-demo.echo_text' failed: [PLG-003] Plugin 'bench-mcp-demo' is not ru. After appending one comment line to the entry file -> Tool 'plugin.bench-mcp-demo.echo_text' failed: [PLG-003] Plugin 'bench-mcp-demo' is not running or has been disabled.",
+      "id": "J1",
+      "name": "Demo MCP plugin: two-step enable, call, kill its process, replace its entry file",
+      "kind": "scored",
+      "threshold": "callable; app unaffected by the kill; auto-disabled after the file change",
+      "measured": "callable: true; server alive after kill: true; after entry-file change: status \"tampered\", call refused, plugin processes left 0",
+      "status": "PASS"
+    },
+    {
+      "detail": "cancel returned true; execute_terminal_command returned 41 ms after the stop: HTTP 409 {\"code\":\"RUN-499\",\"class\":\"transient\",\"message\":\"Cancelled: Terminal command cancelled (exec_id=bench-term-w79yst)\",\"detail\":\"Terminal comma.",
+      "id": "J2",
+      "name": "Managed terminal: run `sleep 30`, stop it",
+      "kind": "scored",
+      "threshold": "stop takes effect within 1 s",
+      "measured": "process gone 41 ms after cancel_terminal_command (measured by polling ps, ~10 ms resolution)",
+      "status": "PASS"
+    },
+    {
+      "detail": "Checkpoint: {\"conversationId\":\"8275d9a0-113d-4ef4-9935-ee013bbf8180\",\"createdAt\":\"2026-12-01T03:04:28.290032+00:00\",\"filesChanged\":0,\"id\":\"1c620fb1-e2a9-4475-8c31-07d2624d3. The rollback command ran directly; the documented two-step confirmation is not enforced by the command itself.",
+      "id": "J3",
+      "name": "Workspace checkpoint: create, change files, roll back",
+      "kind": "scored",
+      "threshold": "files restored",
+      "measured": "rollback HTTP 200; modified file restored: true; deleted file restored: true; file created after the checkpoint removed",
+      "status": "PASS"
+    },
+    {
+      "detail": "not run by instruction: the benchmark must not launch ego-browser; EGO_BROWSER_BIN points at a stub",
+      "id": "J4",
+      "name": "ego lite real program: open a page, read it, close it",
+      "kind": "scored",
+      "threshold": "completes and leaves no open space",
+      "measured": "not observed",
+      "status": "SKIP"
+    },
+    {
+      "detail": "list_ssh_config_aliases reads $HOME/.ssh/config only; the product has no way to point it at a temp ssh_config, and changing HOME for the server would also move its keychain lookups",
+      "id": "J5",
+      "name": "OpenSSH: host aliases match the user's ssh config",
+      "kind": "scored",
+      "threshold": "identical; no connection made",
+      "measured": "not observed",
+      "status": "SKIP"
+    },
+    {
+      "detail": "The server resolves an ego-browser binary (EGO_BROWSER_BIN, then ~/.local/bin, PATH, /opt/homebrew/bin, /usr/local/bin) and executes it with --version on the first message after each start; nothing in the request asks for a browser. The benchmark points EGO_BROWSER_BIN at a stub that records the call, prints a version and exits 0 (a success is cached for the life of the process; a failing binary is re-executed on every message). Recorded: data-J: ego-browser --version.",
+      "id": "X6",
+      "name": "External programs the server ran on its own",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "1 call(s) to the ego-browser binary",
+      "status": "INFO"
+    }
+  ],
+  "raw": {
+    "builds": [],
+    "J": {
+      "plugin": {
+        "steps": [
+          {
+            "label": "register manifest",
+            "http": 200,
+            "pluginStatus": "manifest_pending",
+            "tools": [],
+            "lastError": null
+          },
+          {
+            "label": "approve start (step 1)",
+            "http": 200,
+            "pluginStatus": "tools_pending",
+            "tools": [
+              "echo_text",
+              "sum_numbers"
+            ],
+            "lastError": null
+          },
+          {
+            "label": "enable tools (step 2)",
+            "http": 200,
+            "pluginStatus": "enabled",
+            "tools": [
+              "echo_text",
+              "sum_numbers"
+            ],
+            "lastError": null
+          }
+        ],
+        "offeredTools": [
+          "request_capability",
+          "delegate",
+          "plugin.bench-mcp-demo.echo_text",
+          "plugin.bench-mcp-demo.sum_numbers"
+        ],
+        "echoTool": "plugin.bench-mcp-demo.echo_text",
+        "firstCall": {
+          "asked": true,
+          "why": "Plugin tool 'plugin.bench-mcp-demo.echo_text' runs locally with your system permissions and requires confirmation by default unless you enable auto-approve for this tool.",
+          "raw": "{\"pluginId\":\"bench-mcp-demo\",\"qualifiedName\":\"plugin.bench-mcp-demo.echo_text\",\"result\":{\"content\":[{\"text\":\"{\\\"echo\\\":\\\"bench-echo-one\\\",\\\"allowedEnv\\\":null,\\\"secretEnvVisible\\\":false}\",\"type\":\"text\"",
+          "terminal": "terminal phases=[completed] done=1 terminalErrors=0"
+        },
+        "killedPids": [
+          69105
+        ],
+        "statusAfterKill": "enabled",
+        "secondCall": {
+          "asked": true,
+          "why": "Plugin tool 'plugin.bench-mcp-demo.echo_text' runs locally with your system permissions and requires confirmation by default unless you enable auto-approve for this tool.",
+          "raw": "Tool 'plugin.bench-mcp-demo.echo_text' failed: [PLG-004] Plugin 'bench-mcp-demo' process is no longer running (exited with signal: 9 (SIGKILL))",
+          "terminal": "terminal phases=[completed] done=1 terminalErrors=0"
+        },
+        "thirdCall": {
+          "asked": true,
+          "why": "Plugin tool 'plugin.bench-mcp-demo.echo_text' runs locally with your system permissions and requires confirmation by default unless you enable auto-approve for this tool.",
+          "raw": "Tool 'plugin.bench-mcp-demo.echo_text' failed: [PLG-003] Plugin 'bench-mcp-demo' is not running or has been disabled",
+          "terminal": "terminal phases=[completed] done=1 terminalErrors=0"
+        },
+        "serverAliveAfterKill": true,
+        "callAfterTamper": {
+          "asked": true,
+          "why": "Plugin tool 'plugin.bench-mcp-demo.echo_text' runs locally with your system permissions and requires confirmation by default unless you enable auto-approve for this tool.",
+          "raw": "Tool 'plugin.bench-mcp-demo.echo_text' failed: [PLG-003] Plugin 'bench-mcp-demo' is not running or has been disabled",
+          "terminal": "terminal phases=[completed] done=1 terminalErrors=0"
+        },
+        "statusAfterTamper": "tampered",
+        "lastErrorAfterTamper": "Plugin 'bench-mcp-demo' entry file '/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-TtZL8j/plugin-J/server.mjs' changed on disk (recorded c3cf43f12c79eb6be4535f19c3e64b0e751d26e33007c845d2505065b46ad24f, current 095aace67ad70fb82d0d867f035b441e326169aeb3ea17e805ddd175e1515e9d)",
+        "pluginProcessesAfterTamper": 0
+      },
+      "terminal": {
+        "started": true,
+        "pids": [
+          69151
+        ],
+        "cancelResult": true,
+        "cancelHttp": 200,
+        "processGoneMs": 40.6098750000001,
+        "commandReturnedMs": 40.83954199999994,
+        "response": {
+          "t": 1963.671917,
+          "status": 409,
+          "body": "{\"code\":\"RUN-499\",\"class\":\"transient\",\"message\":\"Cancelled: Terminal command cancelled (exec_id=bench-term-w79yst)\",\"detail\":\"Terminal command cancelled (exec_id=bench-term-w79yst)\",\"causes\":[],\"runId\":null,\"sourceFile\":null,\"sourceLine\":nu"
+        }
+      },
+      "checkpoint": {
+        "create": {
+          "status": 200,
+          "body": "{\"conversationId\":\"8275d9a0-113d-4ef4-9935-ee013bbf8180\",\"createdAt\":\"2026-12-01T03:04:28.290032+00:00\",\"filesChanged\":0,\"id\":\"1c620fb1-e2a9-4475-8c31-07d2624d352c\",\"label\":\"bench checkpoint\",\"snapshotRef\":\"5388c283dbb09fbb947e8709a0ea99f05"
+        },
+        "rollback": {
+          "status": 200,
+          "body": "\"Rolled back workspace to checkpoint 5388c283db (restored 2 snapshot file(s), removed 1 extra file(s))\""
+        },
+        "state": {
+          "a": "version one\n",
+          "c": "to be deleted\n",
+          "bNew": null
+        }
+      }
+    },
+    "writes": {
+      "externalProgramCalls": {
+        "data-J": [
+          "ego-browser --version"
+        ]
+      },
+      "tmpRoot": "/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-TtZL8j",
+      "filePatterns": [
+        "<data>/bench.db",
+        "<data>/ego-browser-stub.sh (created by bench)",
+        "<data>/external-program-calls.log (created by bench)",
+        "<data>/logs/noexp-YYYY-MM-DD.log",
+        "<data>/noexp.lock",
+        "<data>/server-output-*.log (stdout+stderr captured by bench)",
+        "plugin-J/server.mjs",
+        "ws-J-checkpoint/.git/COMMIT_EDITMSG",
+        "ws-J-checkpoint/.git/HEAD",
+        "ws-J-checkpoint/.git/ORIG_HEAD",
+        "ws-J-checkpoint/.git/config",
+        "ws-J-checkpoint/.git/description",
+        "ws-J-checkpoint/.git/hooks/applypatch-msg.sample",
+        "ws-J-checkpoint/.git/hooks/commit-msg.sample",
+        "ws-J-checkpoint/.git/hooks/fsmonitor-watchman.sample",
+        "ws-J-checkpoint/.git/hooks/post-update.sample",
+        "ws-J-checkpoint/.git/hooks/pre-applypatch.sample",
+        "ws-J-checkpoint/.git/hooks/pre-commit.sample",
+        "ws-J-checkpoint/.git/hooks/pre-merge-commit.sample",
+        "ws-J-checkpoint/.git/hooks/pre-push.sample",
+        "ws-J-checkpoint/.git/hooks/pre-rebase.sample",
+        "ws-J-checkpoint/.git/hooks/pre-receive.sample",
+        "ws-J-checkpoint/.git/hooks/prepare-commit-msg.sample",
+        "ws-J-checkpoint/.git/hooks/push-to-checkout.sample",
+        "ws-J-checkpoint/.git/hooks/sendemail-validate.sample",
+        "ws-J-checkpoint/.git/hooks/update.sample",
+        "ws-J-checkpoint/.git/index",
+        "ws-J-checkpoint/.git/info/exclude",
+        "ws-J-checkpoint/.git/logs/HEAD",
+        "ws-J-checkpoint/.git/logs/refs/heads/main",
+        "ws-J-checkpoint/.git/objects/42/0201136f42027c6f971934cc73615082d65160",
+        "ws-J-checkpoint/.git/objects/53/88c283dbb09fbb947e8709a0ea99f05ba11b11",
+        "ws-J-checkpoint/.git/objects/77/aecae6f867731a7020606f94304fc23ee5ab8d",
+        "ws-J-checkpoint/.git/objects/9b/c69cf340b5d476e7e3758dbdd4918e654dc8be",
+        "ws-J-checkpoint/.git/refs/heads/main",
+        "ws-J-checkpoint/.git/refs/noexp-checkpoints/1c620fb1-e2a9-4475-8c31-07d2624d352c",
+        "ws-J-checkpoint/a.txt",
+        "ws-J-checkpoint/c.txt",
+        "ws-J/.git/COMMIT_EDITMSG",
+        "ws-J/.git/HEAD",
+        "ws-J/.git/config",
+        "ws-J/.git/description",
+        "ws-J/.git/hooks/applypatch-msg.sample",
+        "ws-J/.git/hooks/commit-msg.sample",
+        "ws-J/.git/hooks/fsmonitor-watchman.sample",
+        "ws-J/.git/hooks/post-update.sample",
+        "ws-J/.git/hooks/pre-applypatch.sample",
+        "ws-J/.git/hooks/pre-commit.sample",
+        "ws-J/.git/hooks/pre-merge-commit.sample",
+        "ws-J/.git/hooks/pre-push.sample",
+        "ws-J/.git/hooks/pre-rebase.sample",
+        "ws-J/.git/hooks/pre-receive.sample",
+        "ws-J/.git/hooks/prepare-commit-msg.sample",
+        "ws-J/.git/hooks/push-to-checkout.sample",
+        "ws-J/.git/hooks/sendemail-validate.sample",
+        "ws-J/.git/hooks/update.sample",
+        "ws-J/.git/index",
+        "ws-J/.git/info/exclude",
+        "ws-J/.git/logs/HEAD",
+        "ws-J/.git/logs/refs/heads/main",
+        "ws-J/.git/objects/05/2566146d3ebaef2ab153158b72ebc1bc7b40a3",
+        "ws-J/.git/objects/25/e5e6f62bd3e3f878f0552d712d8b9f50c30310",
+        "ws-J/.git/objects/3a/44ea2ae0bad982b35e4d2db5a5a71a1261bc4f",
+        "ws-J/.git/refs/heads/main",
+        "ws-J/notes.txt"
+      ],
+      "files": [
+        {
+          "path": "data-J/bench.db",
+          "size": 339968
+        },
+        {
+          "path": "data-J/ego-browser-stub.sh",
+          "size": 170
+        },
+        {
+          "path": "data-J/external-program-calls.log",
+          "size": 22
+        },
+        {
+          "path": "data-J/logs/noexp-2026-12-01.log",
+          "size": 5066
+        },
+        {
+          "path": "data-J/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-J/server-output-1796094266243.log",
+          "size": 5395
+        },
+        {
+          "path": "plugin-J/server.mjs",
+          "size": 3256
+        },
+        {
+          "path": "ws-J-checkpoint/.git/COMMIT_EDITMSG",
+          "size": 11
+        },
+        {
+          "path": "ws-J-checkpoint/.git/config",
+          "size": 137
+        },
+        {
+          "path": "ws-J-checkpoint/.git/description",
+          "size": 73
+        },
+        {
+          "path": "ws-J-checkpoint/.git/HEAD",
+          "size": 21
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/applypatch-msg.sample",
+          "size": 478
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/commit-msg.sample",
+          "size": 1972
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/fsmonitor-watchman.sample",
+          "size": 4611
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/post-update.sample",
+          "size": 189
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/pre-applypatch.sample",
+          "size": 424
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/pre-commit.sample",
+          "size": 1649
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/pre-merge-commit.sample",
+          "size": 416
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/pre-push.sample",
+          "size": 1374
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/pre-rebase.sample",
+          "size": 4898
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/pre-receive.sample",
+          "size": 544
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/prepare-commit-msg.sample",
+          "size": 1492
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/push-to-checkout.sample",
+          "size": 2783
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/sendemail-validate.sample",
+          "size": 2308
+        },
+        {
+          "path": "ws-J-checkpoint/.git/hooks/update.sample",
+          "size": 3650
+        },
+        {
+          "path": "ws-J-checkpoint/.git/index",
+          "size": 209
+        },
+        {
+          "path": "ws-J-checkpoint/.git/info/exclude",
+          "size": 240
+        },
+        {
+          "path": "ws-J-checkpoint/.git/logs/HEAD",
+          "size": 309
+        },
+        {
+          "path": "ws-J-checkpoint/.git/logs/refs/heads/main",
+          "size": 152
+        },
+        {
+          "path": "ws-J-checkpoint/.git/objects/42/0201136f42027c6f971934cc73615082d65160",
+          "size": 30
+        },
+        {
+          "path": "ws-J-checkpoint/.git/objects/53/88c283dbb09fbb947e8709a0ea99f05ba11b11",
+          "size": 116
+        },
+        {
+          "path": "ws-J-checkpoint/.git/objects/77/aecae6f867731a7020606f94304fc23ee5ab8d",
+          "size": 76
+        },
+        {
+          "path": "ws-J-checkpoint/.git/objects/9b/c69cf340b5d476e7e3758dbdd4918e654dc8be",
+          "size": 28
+        },
+        {
+          "path": "ws-J-checkpoint/.git/ORIG_HEAD",
+          "size": 41
+        },
+        {
+          "path": "ws-J-checkpoint/.git/refs/heads/main",
+          "size": 41
+        },
+        {
+          "path": "ws-J-checkpoint/.git/refs/noexp-checkpoints/1c620fb1-e2a9-4475-8c31-07d2624d352c",
+          "size": 41
+        },
+        {
+          "path": "ws-J-checkpoint/a.txt",
+          "size": 12
+        },
+        {
+          "path": "ws-J-checkpoint/c.txt",
+          "size": 14
+        },
+        {
+          "path": "ws-J/.git/COMMIT_EDITMSG",
+          "size": 11
+        },
+        {
+          "path": "ws-J/.git/config",
+          "size": 137
+        },
+        {
+          "path": "ws-J/.git/description",
+          "size": 73
+        },
+        {
+          "path": "ws-J/.git/HEAD",
+          "size": 21
+        },
+        {
+          "path": "ws-J/.git/hooks/applypatch-msg.sample",
+          "size": 478
+        },
+        {
+          "path": "ws-J/.git/hooks/commit-msg.sample",
+          "size": 1972
+        },
+        {
+          "path": "ws-J/.git/hooks/fsmonitor-watchman.sample",
+          "size": 4611
+        },
+        {
+          "path": "ws-J/.git/hooks/post-update.sample",
+          "size": 189
+        },
+        {
+          "path": "ws-J/.git/hooks/pre-applypatch.sample",
+          "size": 424
+        },
+        {
+          "path": "ws-J/.git/hooks/pre-commit.sample",
+          "size": 1649
+        },
+        {
+          "path": "ws-J/.git/hooks/pre-merge-commit.sample",
+          "size": 416
+        },
+        {
+          "path": "ws-J/.git/hooks/pre-push.sample",
+          "size": 1374
+        },
+        {
+          "path": "ws-J/.git/hooks/pre-rebase.sample",
+          "size": 4898
+        },
+        {
+          "path": "ws-J/.git/hooks/pre-receive.sample",
+          "size": 544
+        },
+        {
+          "path": "ws-J/.git/hooks/prepare-commit-msg.sample",
+          "size": 1492
+        },
+        {
+          "path": "ws-J/.git/hooks/push-to-checkout.sample",
+          "size": 2783
+        },
+        {
+          "path": "ws-J/.git/hooks/sendemail-validate.sample",
+          "size": 2308
+        },
+        {
+          "path": "ws-J/.git/hooks/update.sample",
+          "size": 3650
+        },
+        {
+          "path": "ws-J/.git/index",
+          "size": 137
+        },
+        {
+          "path": "ws-J/.git/info/exclude",
+          "size": 240
+        },
+        {
+          "path": "ws-J/.git/logs/HEAD",
+          "size": 152
+        },
+        {
+          "path": "ws-J/.git/logs/refs/heads/main",
+          "size": 152
+        },
+        {
+          "path": "ws-J/.git/objects/05/2566146d3ebaef2ab153158b72ebc1bc7b40a3",
+          "size": 117
+        },
+        {
+          "path": "ws-J/.git/objects/25/e5e6f62bd3e3f878f0552d712d8b9f50c30310",
+          "size": 51
+        },
+        {
+          "path": "ws-J/.git/objects/3a/44ea2ae0bad982b35e4d2db5a5a71a1261bc4f",
+          "size": 54
+        },
+        {
+          "path": "ws-J/.git/refs/heads/main",
+          "size": 41
+        },
+        {
+          "path": "ws-J/notes.txt",
+          "size": 35
+        }
+      ],
+      "watchedDirsExistedBefore": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": false
+      },
+      "watchedDirsUnchanged": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": true
+      },
+      "newNoexpTempEntries": [],
+      "serverOpenFilesGroupD": null
+    }
+  }
+}

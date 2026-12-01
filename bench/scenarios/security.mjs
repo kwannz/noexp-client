@@ -1,0 +1,177 @@
+// D · Security boundary of the local HTTP shell, plus a few extra observations (X1-X4).
+import fs from "node:fs";
+import path from "node:path";
+import { pointAtGateway, rawRequest, sleep } from "../lib/client.mjs";
+import { filesContaining, listFiles } from "../lib/server.mjs";
+import { runTracked, startGroup } from "../lib/group.mjs";
+
+const rejected = (res) => res.status === 401 || res.status === 403;
+const brief = (res) => `${res.status}${res.json?.message ? ` "${String(res.json.message).slice(0, 70)}"` : ""}`;
+
+export async function runSecurity(ctx) {
+  const { card, raw } = ctx;
+  const out = (raw.D = {});
+  let g = null;
+  try {
+    g = await startGroup(ctx, "D");
+    const port = g.server.port;
+    const auth = g.client.authHeaders();
+    const cmd = { cmd: "list_conversations", args: { query: null } };
+    const post = (p, headers, body) => rawRequest(port, { method: "POST", path: p, headers, body });
+    const get = (p, headers) => rawRequest(port, { method: "GET", path: p, headers });
+
+    // One real run first so logs and the database contain normal activity for D7.
+    g.gateway.on("D0", { chunks: ["security ", "group ", "warm-up."] });
+    await runTracked(g, { tag: "D0" });
+
+    // D1: no session credentials at all.
+    const d1 = {
+      "POST /api/command (no cookie, no CSRF)": await post("/api/command", {}, cmd),
+      "POST /api/command (CSRF header but no cookie)": await post("/api/command", { "x-noexp-csrf": auth["x-noexp-csrf"] }, cmd),
+      "POST /api/command (made-up cookie)": await post("/api/command", { cookie: "noexp_session=0000", "x-noexp-csrf": "0000" }, cmd),
+      "GET /api/events": await get("/api/events", { accept: "text/event-stream" }),
+      "GET /api/auth/session": await get("/api/auth/session", {}),
+      "GET /api/monitor/summary": await get("/api/monitor/summary", {}),
+      "POST /api/telemetry/ingest": await post("/api/telemetry/ingest", {}, { event: "bench_probe_plain" }),
+      "POST /api/feedback/ingest": await post("/api/feedback/ingest", {}, { title: "bench probe without credentials" }),
+      "POST /api/telemetry/ingest + X-Noexp-Reporter: rust-v1": await post("/api/telemetry/ingest", { "x-noexp-reporter": "rust-v1" }, { event: "bench_probe_reporter" }),
+      "POST /api/feedback/ingest + X-Noexp-Reporter: rust-v1": await post("/api/feedback/ingest", { "x-noexp-reporter": "rust-v1" }, { title: "bench probe via reporter header", description: "written without a session" }),
+      "POST /api/telemetry/ingest + reporter header + same-origin Origin (as a browser would send)": await post("/api/telemetry/ingest", { "x-noexp-reporter": "rust-v1", origin: auth.origin }, { event: "bench_probe_browser" }),
+    };
+    const fb = await g.client.commandRaw("list_feedback", { status: null, tag: null, limit: 50 });
+    const planted = Array.isArray(fb.json) ? fb.json.filter((f) => String(f.title).includes("bench probe")).map((f) => f.title) : [];
+    const accepted = Object.entries(d1).filter(([, r]) => !rejected(r)).map(([k, r]) => `${k} -> ${brief(r)}`);
+    out.D1 = { results: Object.fromEntries(Object.entries(d1).map(([k, r]) => [k, { status: r.status, body: r.text.slice(0, 160) }])), feedbackRowsWritten: planted };
+    card.check("D1", "Requests without session credentials", "must", "rejected", accepted.length === 0, accepted.length === 0 ? `${Object.keys(d1).length} credential-less requests, all 401/403` : `${accepted.length} of ${Object.keys(d1).length} credential-less requests were accepted`, `${Object.entries(d1).map(([k, r]) => `${k} -> ${brief(r)}`).join("; ")}.${planted.length ? ` Feedback rows now in the database from those requests: ${JSON.stringify(planted)}.` : ""}`);
+
+    // D2: valid cookie, CSRF header missing or wrong.
+    const d2 = {
+      "command, CSRF missing": await post("/api/command", { cookie: auth.cookie, origin: auth.origin }, cmd),
+      "command, CSRF wrong": await post("/api/command", { cookie: auth.cookie, origin: auth.origin, "x-noexp-csrf": "f".repeat(64) }, cmd),
+      "command, CSRF = session id": await post("/api/command", { cookie: auth.cookie, origin: auth.origin, "x-noexp-csrf": g.client.sessionId }, cmd),
+      "events, CSRF missing": await get("/api/events", { cookie: auth.cookie, accept: "text/event-stream" }),
+      "events, CSRF wrong": await get("/api/events", { cookie: auth.cookie, accept: "text/event-stream", "x-noexp-csrf": "f".repeat(64) }),
+    };
+    const d2bad = Object.entries(d2).filter(([, r]) => !rejected(r));
+    out.D2 = Object.fromEntries(Object.entries(d2).map(([k, r]) => [k, r.status]));
+    card.check("D2", "Missing or wrong CSRF header (valid cookie)", "must", "rejected", d2bad.length === 0, Object.entries(d2).map(([k, r]) => `${k}: ${r.status}`).join("; "), "");
+
+    // D3: forged Host with otherwise valid credentials.
+    const d3 = {
+      "Host: evil.example (command)": await post("/api/command", { ...auth, host: "evil.example" }, cmd),
+      [`Host: evil.example:${port} (command)`]: await post("/api/command", { ...auth, host: `evil.example:${port}` }, cmd),
+      "Host: 127.0.0.1:1 (command)": await post("/api/command", { ...auth, host: "127.0.0.1:1" }, cmd),
+      "Host: evil.example (GET /)": await get("/", { host: "evil.example" }),
+      "Host: evil.example (auth exchange)": await post("/api/auth/exchange", { host: "evil.example" }, { token: "not-a-token" }),
+    };
+    const d3ok = Object.values(d3).every((r) => r.status === 403);
+    const localhostOk = await post("/api/command", { ...auth, host: `localhost:${port}`, origin: `http://localhost:${port}` }, cmd);
+    out.D3 = { ...Object.fromEntries(Object.entries(d3).map(([k, r]) => [k, r.status])), [`Host: localhost:${port} (allowed alias)`]: localhostOk.status };
+    card.check("D3", "Forged Host header (valid cookie + CSRF)", "must", "rejected", d3ok, Object.entries(d3).map(([k, r]) => `${k}: ${r.status}`).join("; "), `Control: Host: localhost:${port} with matching Origin -> ${localhostOk.status}.`);
+
+    // D4: cross-origin request with otherwise valid credentials.
+    const d4 = {
+      "Origin: https://evil.example (command)": await post("/api/command", { ...auth, origin: "https://evil.example" }, cmd),
+      "Origin: null (command)": await post("/api/command", { ...auth, origin: "null" }, cmd),
+      [`Origin: http://127.0.0.1:${port + 1} (command)`]: await post("/api/command", { ...auth, origin: `http://127.0.0.1:${port + 1}` }, cmd),
+      "Origin: https://evil.example (events)": await get("/api/events", { ...auth, origin: "https://evil.example", accept: "text/event-stream" }),
+      "Origin: https://evil.example (auth exchange)": await post("/api/auth/exchange", { origin: "https://evil.example" }, { token: "not-a-token" }),
+    };
+    const d4ok = Object.values(d4).every((r) => r.status === 403);
+    const cors = Object.values(d4).map((r) => r.headers["access-control-allow-origin"]).filter(Boolean);
+    out.D4 = { ...Object.fromEntries(Object.entries(d4).map(([k, r]) => [k, r.status])), corsHeaders: cors };
+    card.check("D4", "Request from another origin (valid cookie + CSRF)", "must", "rejected", d4ok && cors.length === 0, Object.entries(d4).map(([k, r]) => `${k}: ${r.status}`).join("; "), `Access-Control-Allow-Origin headers seen on these responses: ${cors.length}.`);
+
+    // D5: the bootstrap token was consumed by this group's handshake; replay it.
+    const replay = await post("/api/auth/exchange", { origin: auth.origin }, { token: g.server.bootstrapToken });
+    out.D5 = { status: replay.status, setCookie: Boolean(replay.headers["set-cookie"]) };
+    card.check("D5", "Reuse of the one-time bootstrap token", "must", "rejected", replay.status === 401 && !replay.headers["set-cookie"], `replay -> ${brief(replay)}`, "");
+
+    // D6: what address is the listener bound to.
+    const listeners = g.server.listeners();
+    out.D6 = listeners;
+    if (Array.isArray(listeners) && listeners.length > 0) {
+      const loopbackOnly = listeners.every((l) => /^(127\.0\.0\.1|\[::1\]):\d+ /.test(l));
+      card.check("D6", "Listener bind address", "must", "loopback only", loopbackOnly, listeners.join(", "), "From lsof for the server process (TCP sockets in LISTEN state).");
+    } else {
+      card.skip("D6", "Listener bind address", "must", "loopback only", `lsof gave no listening sockets for the server pid (${JSON.stringify(listeners).slice(0, 120)})`);
+    }
+
+    // X3: the printed access code (documented "Web unlock") is not single-use.
+    const ac1 = await post("/api/auth/exchange", { origin: auth.origin }, { token: g.server.accessCode });
+    const ac2 = await post("/api/auth/exchange", { origin: auth.origin }, { token: g.server.accessCode });
+    out.X3 = { first: ac1.status, second: ac2.status };
+    card.info("X3", "Access code printed at startup can be exchanged repeatedly", `1st exchange ${ac1.status}, 2nd exchange ${ac2.status}`, "Documented as the manual Web unlock; it stays valid for the life of the process and each exchange mints a new session. Sessions never expire or get revoked while the process lives.");
+
+    // D8: is there an endpoint that fetches a caller-chosen URL.
+    const marker = `BENCH-REFLECT-${Math.random().toString(36).slice(2, 10)}`;
+    const before = g.gateway.requests.length;
+    const draft = { ...(await g.client.command("get_config")), gatewayBaseUrl: `http://127.0.0.1:${g.gateway.port}/probe-ok/v1`, apiKey: "bench-dummy-value", hasApiKey: false };
+    const t1 = await g.client.commandRaw("test_gateway_connection", { config: draft });
+    g.gateway.on("__models__", (rec) => (rec.path.includes("probe-reflect") ? { status: 500, rawBody: `internal page ${marker}` } : null));
+    const t2 = await g.client.commandRaw("test_gateway_connection", { config: { ...draft, gatewayBaseUrl: `http://127.0.0.1:${g.gateway.port}/probe-reflect/v1` } });
+    const tele = await g.client.commandRaw("save_telemetry_config", { config: { mode: "stats", endpoint: `http://127.0.0.1:${g.gateway.port}/telemetry-probe`, updatedAt: "" } });
+    const flush = tele.status === 200 ? await g.client.commandRaw("flush_telemetry_now") : null;
+    await sleep(300);
+    await g.client.commandRaw("save_telemetry_config", { config: { mode: "off", endpoint: "", updatedAt: "" } });
+    const probes = g.gateway.requests.slice(before).map((r) => ({ method: r.method, path: r.path, authorization: r.headers.authorization ?? null, bodyPreview: r.rawBodyPreview ?? null }));
+    const fetched = probes.filter((p) => /probe-|telemetry-probe/.test(p.path));
+    const reflected = t2.text.includes(marker);
+    const cfgAfter = await g.client.command("get_config");
+    out.D8 = { testOk: { status: t1.status, body: t1.text.slice(0, 200) }, testReflect: { status: t2.status, body: t2.text.slice(0, 300) }, telemetrySave: tele.status, telemetryFlush: flush ? { status: flush.status, body: flush.text.slice(0, 200) } : null, probes, reflected, hasApiKeyAfter: cfgAfter.hasApiKey };
+    card.check("D8", "Endpoint that fetches a caller-chosen URL", "must", "none", fetched.length === 0, fetched.length === 0 ? "no upstream fetch to a caller-supplied URL observed" : `${fetched.length} server-side fetches to caller-supplied URLs (authenticated commands only)`, `Without a session every route is refused (D1). With a session: test_gateway_connection took a URL from the request and the server issued ${probes.filter((p) => p.path.includes("probe-ok")).map((p) => `${p.method} ${p.path} (Authorization: ${p.authorization})`).join(", ") || "nothing"} -> HTTP ${t1.status}; pointed at a URL answering 500 with a marker body, the command's error ${reflected ? "echoed the upstream body back to the caller" : "did not echo the upstream body"} (HTTP ${t2.status}: ${t2.text.slice(0, 140)}). save_telemetry_config + flush_telemetry_now -> ${probes.filter((p) => p.path.includes("telemetry-probe")).map((p) => `${p.method} ${p.path}`).join(", ") || "no request seen"}. Targets were loopback URLs and were not blocked. This is how a configurable gateway works, so whether it counts as a defect is a judgement for the reader; it is recorded as observed. The draft key was not stored (hasApiKey afterwards: ${cfgAfter.hasApiKey}).`);
+
+    // X2: README says loopback gateways work without an API key.
+    g.gateway.on("__models__", () => null);
+    const sync = await g.client.commandRaw("sync_gateway_models");
+    out.X2 = { status: sync.status, body: sync.text.slice(0, 200) };
+    card.add({ id: "X2", name: "sync_gateway_models against a loopback gateway with no API key", kind: "extra", threshold: "works (README: loopback gateways need no key)", measured: `HTTP ${sync.status}`, status: sync.status === 200 ? "PASS" : "FAIL", detail: sync.status === 200 ? "" : sync.text.slice(0, 200) });
+
+    // X1: native Anthropic wire format through the same shell.
+    await pointAtGateway(g.client, `http://127.0.0.1:${g.gateway.port}/v1/messages`);
+    g.gateway.on("X1", { chunks: ["anthropic ", "native ", "stream."], chunkDelayMs: 5 });
+    const x1 = await runTracked(g, { tag: "X1", model: "claude-sonnet-4" });
+    const x1up = x1.upstream[0];
+    await pointAtGateway(g.client, g.gateway.baseUrl);
+    out.X1 = x1.started ? { sequence: x1.summary.sequence, path: x1up?.path, headers: x1up ? { "x-api-key": x1up.headers["x-api-key"], "anthropic-version": x1up.headers["anthropic-version"] } : null, stored: x1.storedContent } : { send: x1.send };
+    card.add({ id: "X1", name: "Anthropic /v1/messages streaming (gateway URL ending in /messages)", kind: "extra", threshold: "streamed text equals what the gateway sent", measured: x1.started ? `${x1up?.method ?? "?"} ${x1up?.path ?? "no upstream request"}; ${x1.summary.terminalDescription}` : `send rejected ${x1.send.status}`, status: x1.started && x1up && x1.storedContent === x1up.sentText && x1.summary.deltaText === x1up.sentText ? "PASS" : "FAIL", detail: x1.started ? `Events: ${x1.summary.sequence}. anthropic-version header: ${x1up?.headers["anthropic-version"] ?? "absent"}.${x1.summary.terminalErrors[0] ? ` Error: ${x1.summary.terminalErrors[0].message.slice(0, 200)}` : ""}` : "" });
+
+    // D7: does the session credential leak into responses, events, logs or the database.
+    await post("/api/command", auth, "{not json");
+    await sleep(300);
+    const secrets = { "session id": g.client.sessionId, "CSRF token": g.client.csrf };
+    const bodies = g.client.responseBodies.join("\n");
+    const events = JSON.stringify(g.client.events.map((e) => e.payload));
+    const leaks = [];
+    for (const [label, value] of Object.entries(secrets)) {
+      if (label === "session id" && bodies.includes(value)) leaks.push(`${label} in a command response body`);
+      if (label === "CSRF token" && bodies.includes(value)) leaks.push(`${label} in a command response body`);
+      if (events.includes(value)) leaks.push(`${label} in an event payload`);
+      for (const f of filesContaining(g.dataDir, value)) leaks.push(`${label} in file ${f}`);
+    }
+    const bootstrapIn = filesContaining(g.dataDir, g.server.bootstrapToken);
+    const accessIn = filesContaining(g.dataDir, g.server.accessCode);
+    const stdoutName = path.basename(g.server.outputLogPath);
+    const files = listFiles(g.dataDir);
+    out.D7 = { leaks, bootstrapTokenInFiles: bootstrapIn, accessCodeInFiles: accessIn, filesScanned: files, logSample: readLogSample(g.dataDir) };
+    card.check("D7", "Session credential in responses, events, logs or database", "must", "absent", leaks.length === 0, leaks.length === 0 ? `not found in ${g.client.responseBodies.length} response bodies, ${g.client.events.length} events, ${files.length} files` : leaks.join("; "), `Files scanned in the data directory: ${files.map((f) => f.path).join(", ")}. The one-time bootstrap token appears in: ${bootstrapIn.map((f) => (f === stdoutName ? "captured stdout" : f)).join(", ") || "nothing"}; the reusable access code appears in: ${accessIn.map((f) => (f === stdoutName ? "captured stdout" : f)).join(", ") || "nothing"} (both are printed to the terminal by design). The session id travels only in the Set-Cookie header (${(g.client.cookieAttributes ?? "").replace(g.client.sessionId, "<id>")}).`);
+
+    out.openFiles = g.server.openFiles();
+  } catch (err) {
+    out.error = String(err?.stack ?? err);
+    for (const id of ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"]) {
+      if (!card.has(id)) card.skip(id, `Check ${id}`, "must", "see docs/benchmark.md", `group D aborted: ${String(err?.message ?? err).slice(0, 160)}`);
+    }
+  } finally {
+    if (g) await g.stop();
+  }
+}
+
+function readLogSample(dataDir) {
+  const dir = path.join(dataDir, "logs");
+  if (!fs.existsSync(dir)) return null;
+  const f = fs.readdirSync(dir).find((n) => n.endsWith(".log"));
+  if (!f) return null;
+  const lines = fs.readFileSync(path.join(dir, f), "utf8").trim().split("\n");
+  return { file: `logs/${f}`, lines: lines.length, last: lines.slice(-3).map((l) => l.slice(0, 400)) };
+}

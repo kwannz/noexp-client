@@ -1,0 +1,444 @@
+{
+  "meta": {
+    "startedAt": "2026-12-01T03:00:53.462Z",
+    "durationS": 7,
+    "commit": "454b971",
+    "dirtyPaths": [
+      "?? bench/",
+      "?? docs/benchmark.md"
+    ],
+    "profile": "debug",
+    "options": {
+      "only": [
+        "H"
+      ],
+      "skipBuild": true,
+      "profile": "debug",
+      "quick": false,
+      "hangCapS": 300,
+      "largeBudgetS": 900,
+      "offline": true,
+      "keepTmp": false,
+      "strict": false,
+      "label": "dev"
+    },
+    "host": "Darwin 27.2.0 arm64, Apple M4 Max x16, 128 GB RAM, Node v26.12.0",
+    "thresholdSource": "docs/benchmark.md"
+  },
+  "summary": {
+    "must": {
+      "pass": 1,
+      "fail": 0,
+      "skip": 0
+    },
+    "scored": {
+      "pass": 2,
+      "fail": 0,
+      "skip": 0
+    },
+    "extra": {
+      "pass": 1,
+      "fail": 1,
+      "skip": 0
+    },
+    "scoredPct": 100,
+    "verdict": "must-pass checks all observed and passed"
+  },
+  "scorecard": [
+    {
+      "detail": "Second verifier verdict was {\"passed\": true}, yet the parent was told status \"incomplete\" / verified false: a pass also needs stored evidence refs, and this text-only worker had none (evidence []). Feedback handed to the parent: \"criteria met\".",
+      "id": "H1",
+      "name": "Delegation with acceptance criteria, first result rejected by the verifier",
+      "kind": "scored",
+      "threshold": "exactly one rework, then pass or an honest failure report",
+      "measured": "child requests: worker -> verifier -> worker(rework) -> verifier; result status \"incomplete\", verified false, rework_attempts 1",
+      "status": "PASS"
+    },
+    {
+      "detail": "Tool messages returned to the model: call_H3_0, call_H3_1 with conclusions [\"RESULT-A\",\"RESULT-B\"] (A was scripted to finish after B).",
+      "id": "H3",
+      "name": "Two independent delegates in one turn",
+      "kind": "scored",
+      "threshold": "children run concurrently; results handed back in call order",
+      "measured": "child requests arrived at +0 / +0 ms and ended at +152 / +702 ms (overlap: true); results in call order: true",
+      "status": "PASS"
+    },
+    {
+      "detail": "Child runs emit no events of their own on the stream; evidence is the gateway seeing the server close both child connections, the run trace (last child trace events: sub_run_cancelled/cancelled, sub_run_cancelled/cancelled) and list_background_tasks.",
+      "id": "H2",
+      "name": "Cancel the parent while two children are streaming",
+      "kind": "must",
+      "threshold": "all children terminate",
+      "measured": "parent terminal 5.6 ms after cancel (cancelled); child upstream sockets dropped after 4 / 3.9 ms; 0 later upstream requests; running background tasks: 0",
+      "status": "PASS"
+    },
+    {
+      "detail": "Root tool result: Tool 'workspace_write_file' failed: [GRD-040] Read-Before-Edit blocked: existing file 'existing_root.txt' has not been read in this run. Call `workspace_read_file` on 'existing_root.txt' before editing it.. Child tool result: {\"path\":\"existing_child.txt\",\"bytesWritten\":16}. Neither run read the file first; workspace in auto mode; approval asked: root false, child turn false.",
+      "id": "H4",
+      "name": "Read-before-edit on an existing file: root run versus delegated child",
+      "kind": "extra",
+      "threshold": "child held to the same rule as the root",
+      "measured": "root: refused, file unchanged; child (software_engineer): file OVERWRITTEN",
+      "status": "FAIL"
+    },
+    {
+      "detail": "Second child request arrived this long after the first — a: +0 ms, b: +1005 ms, c: +0 ms, d: +0 ms, e: +0 ms (each child takes ~400 ms). Same server process throughout; turns after the 429 are in fresh conversations.",
+      "id": "P2",
+      "name": "Rate-limit recovery: one 429 during a two-delegate turn, then more two-delegate turns",
+      "kind": "extra",
+      "threshold": "children run concurrently again once the limit has cleared",
+      "measured": "children overlapped — before: true; turn with the 429: false; next three turns: true, true, true",
+      "status": "PASS"
+    },
+    {
+      "detail": "The server resolves an ego-browser binary (EGO_BROWSER_BIN, then ~/.local/bin, PATH, /opt/homebrew/bin, /usr/local/bin) and executes it with --version on the first message after each start; nothing in the request asks for a browser. The benchmark points EGO_BROWSER_BIN at a stub that records the call, prints a version and exits 0 (a success is cached for the life of the process; a failing binary is re-executed on every message). Recorded: data-H: ego-browser --version.",
+      "id": "X6",
+      "name": "External programs the server ran on its own",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "1 call(s) to the ego-browser binary",
+      "status": "INFO"
+    }
+  ],
+  "raw": {
+    "builds": [],
+    "H": {
+      "rework": {
+        "childRequests": [
+          "worker",
+          "verifier",
+          "worker(rework)",
+          "verifier"
+        ],
+        "result": {
+          "status": "incomplete",
+          "conclusion": "The sky is BLUE.",
+          "evidence": [],
+          "role": "general",
+          "child_run_id": "fe29a8ba-dede-439b-ab74-79398fdfedd2",
+          "rework_attempts": 1,
+          "verified": false,
+          "verification_feedback": "criteria met"
+        },
+        "rootSequence": "background:task_updated phase:compiling_prompt background:task_updated phase:streaming delta background:task_updated phase:executing_tool background:task_updated phase:streaming delta background:task_updated phase:completed background:task_updated done"
+      },
+      "parallel": {
+        "arrivalsMs": [
+          0,
+          0
+        ],
+        "endsMs": [
+          152,
+          702
+        ],
+        "overlap": true,
+        "conclusionsInCallOrder": [
+          "RESULT-A",
+          "RESULT-B"
+        ],
+        "toolMessageOrder": [
+          "call_H3_0",
+          "call_H3_1"
+        ]
+      },
+      "cancel": {
+        "childrenStreaming": 2,
+        "cancelResult": true,
+        "rootTerminalMs": 5.553125000000136,
+        "rootTerminal": "terminal phases=[cancelled] done=0 terminalErrors=0",
+        "childSocketsClosedMs": [
+          4,
+          3.9
+        ],
+        "lateRequests": 0,
+        "runningTasksAfter": [],
+        "childTraceLastEvents": [
+          "sub_run_cancelled/cancelled",
+          "sub_run_cancelled/cancelled"
+        ]
+      },
+      "grounding": {
+        "root": {
+          "asked": false,
+          "toolResult": "Tool 'workspace_write_file' failed: [GRD-040] Read-Before-Edit blocked: existing file 'existing_root.txt' has not been read in this run. Call `workspace_read_file` on 'existing_root.txt' before editing it.",
+          "file": "ORIGINAL ROOT\n"
+        },
+        "child": {
+          "role": "software_engineer",
+          "childTools": [
+            "fetch_ref",
+            "workspace_read_file",
+            "workspace_write_file",
+            "workspace_terminal_exec"
+          ],
+          "attempted": true,
+          "childToolResult": "{\"path\":\"existing_child.txt\",\"bytesWritten\":16}",
+          "asked": false,
+          "file": "CHILD-OVERWRITE\n"
+        }
+      },
+      "rateLimit": [
+        {
+          "label": "a",
+          "requests": [
+            200,
+            200
+          ],
+          "overlap": true,
+          "arrivalsMs": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "b",
+          "requests": [
+            429,
+            200,
+            200
+          ],
+          "overlap": false,
+          "arrivalsMs": [
+            0,
+            1005
+          ]
+        },
+        {
+          "label": "c",
+          "requests": [
+            200,
+            200
+          ],
+          "overlap": true,
+          "arrivalsMs": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "d",
+          "requests": [
+            200,
+            200
+          ],
+          "overlap": true,
+          "arrivalsMs": [
+            0,
+            0
+          ]
+        },
+        {
+          "label": "e",
+          "requests": [
+            200,
+            200
+          ],
+          "overlap": true,
+          "arrivalsMs": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "writes": {
+      "externalProgramCalls": {
+        "data-H": [
+          "ego-browser --version"
+        ]
+      },
+      "tmpRoot": "/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-s9MnoM",
+      "filePatterns": [
+        "<data>/bench.db",
+        "<data>/ego-browser-stub.sh (created by bench)",
+        "<data>/external-program-calls.log (created by bench)",
+        "<data>/logs/noexp-YYYY-MM-DD.log",
+        "<data>/noexp.lock",
+        "<data>/server-output-*.log (stdout+stderr captured by bench)",
+        "ws-H/.git/COMMIT_EDITMSG",
+        "ws-H/.git/HEAD",
+        "ws-H/.git/config",
+        "ws-H/.git/description",
+        "ws-H/.git/hooks/applypatch-msg.sample",
+        "ws-H/.git/hooks/commit-msg.sample",
+        "ws-H/.git/hooks/fsmonitor-watchman.sample",
+        "ws-H/.git/hooks/post-update.sample",
+        "ws-H/.git/hooks/pre-applypatch.sample",
+        "ws-H/.git/hooks/pre-commit.sample",
+        "ws-H/.git/hooks/pre-merge-commit.sample",
+        "ws-H/.git/hooks/pre-push.sample",
+        "ws-H/.git/hooks/pre-rebase.sample",
+        "ws-H/.git/hooks/pre-receive.sample",
+        "ws-H/.git/hooks/prepare-commit-msg.sample",
+        "ws-H/.git/hooks/push-to-checkout.sample",
+        "ws-H/.git/hooks/sendemail-validate.sample",
+        "ws-H/.git/hooks/update.sample",
+        "ws-H/.git/index",
+        "ws-H/.git/info/exclude",
+        "ws-H/.git/logs/HEAD",
+        "ws-H/.git/logs/refs/heads/main",
+        "ws-H/.git/objects/48/41bfb7e0c89f2ba9f9d106c875757ba7212182",
+        "ws-H/.git/objects/4a/84a205b07642128ed80d02590ca1e8ffc3332c",
+        "ws-H/.git/objects/5b/3dd44a3d7ced47473d2ad8751a8f6fbf30ad56",
+        "ws-H/.git/objects/d8/2078d7930333fa6a26e3b26d00565719ee9c14",
+        "ws-H/.git/refs/heads/main",
+        "ws-H/existing_child.txt",
+        "ws-H/existing_root.txt"
+      ],
+      "files": [
+        {
+          "path": "data-H/bench.db",
+          "size": 430080
+        },
+        {
+          "path": "data-H/ego-browser-stub.sh",
+          "size": 170
+        },
+        {
+          "path": "data-H/external-program-calls.log",
+          "size": 22
+        },
+        {
+          "path": "data-H/logs/noexp-2026-12-01.log",
+          "size": 3510
+        },
+        {
+          "path": "data-H/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-H/server-output-1796094053467.log",
+          "size": 3853
+        },
+        {
+          "path": "ws-H/.git/COMMIT_EDITMSG",
+          "size": 11
+        },
+        {
+          "path": "ws-H/.git/config",
+          "size": 137
+        },
+        {
+          "path": "ws-H/.git/description",
+          "size": 73
+        },
+        {
+          "path": "ws-H/.git/HEAD",
+          "size": 21
+        },
+        {
+          "path": "ws-H/.git/hooks/applypatch-msg.sample",
+          "size": 478
+        },
+        {
+          "path": "ws-H/.git/hooks/commit-msg.sample",
+          "size": 1972
+        },
+        {
+          "path": "ws-H/.git/hooks/fsmonitor-watchman.sample",
+          "size": 4611
+        },
+        {
+          "path": "ws-H/.git/hooks/post-update.sample",
+          "size": 189
+        },
+        {
+          "path": "ws-H/.git/hooks/pre-applypatch.sample",
+          "size": 424
+        },
+        {
+          "path": "ws-H/.git/hooks/pre-commit.sample",
+          "size": 1649
+        },
+        {
+          "path": "ws-H/.git/hooks/pre-merge-commit.sample",
+          "size": 416
+        },
+        {
+          "path": "ws-H/.git/hooks/pre-push.sample",
+          "size": 1374
+        },
+        {
+          "path": "ws-H/.git/hooks/pre-rebase.sample",
+          "size": 4898
+        },
+        {
+          "path": "ws-H/.git/hooks/pre-receive.sample",
+          "size": 544
+        },
+        {
+          "path": "ws-H/.git/hooks/prepare-commit-msg.sample",
+          "size": 1492
+        },
+        {
+          "path": "ws-H/.git/hooks/push-to-checkout.sample",
+          "size": 2783
+        },
+        {
+          "path": "ws-H/.git/hooks/sendemail-validate.sample",
+          "size": 2308
+        },
+        {
+          "path": "ws-H/.git/hooks/update.sample",
+          "size": 3650
+        },
+        {
+          "path": "ws-H/.git/index",
+          "size": 233
+        },
+        {
+          "path": "ws-H/.git/info/exclude",
+          "size": 240
+        },
+        {
+          "path": "ws-H/.git/logs/HEAD",
+          "size": 152
+        },
+        {
+          "path": "ws-H/.git/logs/refs/heads/main",
+          "size": 152
+        },
+        {
+          "path": "ws-H/.git/objects/48/41bfb7e0c89f2ba9f9d106c875757ba7212182",
+          "size": 92
+        },
+        {
+          "path": "ws-H/.git/objects/4a/84a205b07642128ed80d02590ca1e8ffc3332c",
+          "size": 30
+        },
+        {
+          "path": "ws-H/.git/objects/5b/3dd44a3d7ced47473d2ad8751a8f6fbf30ad56",
+          "size": 117
+        },
+        {
+          "path": "ws-H/.git/objects/d8/2078d7930333fa6a26e3b26d00565719ee9c14",
+          "size": 31
+        },
+        {
+          "path": "ws-H/.git/refs/heads/main",
+          "size": 41
+        },
+        {
+          "path": "ws-H/existing_child.txt",
+          "size": 16
+        },
+        {
+          "path": "ws-H/existing_root.txt",
+          "size": 14
+        }
+      ],
+      "watchedDirsExistedBefore": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": false
+      },
+      "watchedDirsUnchanged": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": true
+      },
+      "newNoexpTempEntries": [],
+      "serverOpenFilesGroupD": null
+    }
+  }
+}

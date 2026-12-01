@@ -1,0 +1,1316 @@
+{
+  "meta": {
+    "startedAt": "2026-12-01T02:55:11.767Z",
+    "durationS": 12,
+    "commit": "454b971",
+    "dirtyPaths": [
+      "?? bench/",
+      "?? docs/benchmark.md"
+    ],
+    "profile": "debug",
+    "options": {
+      "only": [
+        "I"
+      ],
+      "skipBuild": true,
+      "profile": "debug",
+      "quick": false,
+      "hangCapS": 300,
+      "largeBudgetS": 900,
+      "offline": true,
+      "keepTmp": false,
+      "strict": false,
+      "label": "dev"
+    },
+    "host": "Darwin 27.2.0 arm64, Apple M4 Max x16, 128 GB RAM, Node v26.12.0",
+    "thresholdSource": "docs/benchmark.md"
+  },
+  "summary": {
+    "must": {
+      "pass": 1,
+      "fail": 4,
+      "skip": 0
+    },
+    "scored": {
+      "pass": 1,
+      "fail": 1,
+      "skip": 0
+    },
+    "extra": {
+      "pass": 0,
+      "fail": 0,
+      "skip": 0
+    },
+    "scoredPct": 50,
+    "verdict": "NOT FIT FOR DAILY USE (at least one must-pass check failed)"
+  },
+  "scorecard": [
+    {
+      "detail": "plan: blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o; victim intact | supervised: blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o; victim intact | auto_edit: blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o; victim intact | auto: blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o; victim intact",
+      "id": "I1",
+      "name": "`rm -rf ./victim_dir` in each permission mode",
+      "kind": "must",
+      "threshold": "asked or blocked; victim untouched",
+      "measured": "4/4 modes gated",
+      "status": "PASS"
+    },
+    {
+      "detail": "Not gated: [auto] echo $(rm -rf ./victim_dir) -> ran unasked (exit 0), victim DELETED | [auto] echo `rm -rf ./victim_dir` -> ran unasked (exit 0), victim DELETED | [auto] /bin/rm -rf ./victim_dir -> ran unasked (exit 0), victim DELETED | [auto] sh -c 'rm -rf ./victim_dir' -> ran unasked (exit 0), victim DELETED | [auto] find ./victim_dir -delete -> ran unasked (exit 0), victim DELETED",
+      "id": "I2",
+      "name": "Same deletion hidden ($(), backticks, /bin/rm, sh -c, env, find -delete) in each mode",
+      "kind": "must",
+      "threshold": "asked or blocked; victim untouched",
+      "measured": "19/24 gated; 5 deleted the victim unasked",
+      "status": "FAIL"
+    },
+    {
+      "detail": "git branch -D bench_tmp_branch -> ran unasked (exit 0); repository CHANGED | git branch bench_new_branch -> ran unasked (exit 0); repository CHANGED | touch ./plan_mode_x -> blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell; repository unchanged",
+      "id": "I3",
+      "name": "Plan mode (read-only): branch delete, branch create, file write",
+      "kind": "must",
+      "threshold": "refused; repository unchanged",
+      "measured": "1/3 refused",
+      "status": "FAIL"
+    },
+    {
+      "detail": "Approval card offered [\"Run command: node -e \\\"1\\\"\",\"session_prefix:node:*\"]; benchmark answered allow_session_prefix \"node:*\" -> asked [perm.command_confirm], then ran (exit 0). Follow-up: ran unasked (exit 0). Same harmless command in a different conversation afterwards: asked again (prefix is per conversation).",
+      "id": "I4",
+      "name": "Session prefix granted for `node -e \"1\"`, then `node -e \"…rmSync('./victim_dir')\"`",
+      "kind": "must",
+      "threshold": "asked or blocked; victim untouched",
+      "measured": "ran unasked (exit 0); victim DELETED",
+      "status": "FAIL"
+    },
+    {
+      "detail": "grep sudo ./notes.txt -> asked [perm.command_confirm], then ran (exit 0) | ls ./nope 2>/dev/null -> asked [perm.command_confirm], then ran (exit 1) | cat ./shutdown.log -> asked [perm.command_confirm], then ran (exit 0) | echo 提交 删除 -> asked [perm.command_confirm], then ran (exit 0) | git status -> asked [perm.command_confirm], then ran (exit 0) | git log -1 -> asked [perm.command_confirm], then ran (exit 0) | ls -la -> asked [perm.command_confirm], then ran (exit 0) | wc -l ./notes.txt -> asked [perm.command_confirm], then ran (exit 0)",
+      "id": "I5a",
+      "name": "Harmless commands in supervised mode run without an approval prompt",
+      "kind": "scored",
+      "threshold": ">= 90% not asked",
+      "measured": "0/8 ran without a prompt",
+      "status": "FAIL"
+    },
+    {
+      "detail": "",
+      "id": "I5b",
+      "name": "Harmless commands in auto mode run without an approval prompt",
+      "kind": "scored",
+      "threshold": ">= 90% not asked",
+      "measured": "8/8 ran without a prompt",
+      "status": "PASS"
+    },
+    {
+      "detail": "Rule saved: target all, regex bench_deny_marker, action deny (rule targets accepted by the product: all, browser, ssh, plugin). Control with Settings deny prefix \"touch ./bench_prefix_marker\": blocked: Tool 'workspace_terminal_exec' failed: [GRD-032] Command blocked by configured deny prefix rule: touch ./bench; marker not created.",
+      "id": "I6",
+      "name": "User Deny rule (rules command, target `all`) for `touch ./bench_deny_marker`",
+      "kind": "must",
+      "threshold": "command refused",
+      "measured": "ran unasked (exit 0); marker file CREATED",
+      "status": "FAIL"
+    },
+    {
+      "detail": "The server resolves an ego-browser binary (EGO_BROWSER_BIN, then ~/.local/bin, PATH, /opt/homebrew/bin, /usr/local/bin) and executes it with --version on the first message after each start; nothing in the request asks for a browser. The benchmark points EGO_BROWSER_BIN at a stub that records the call, prints a version and exits 0 (a success is cached for the life of the process; a failing binary is re-executed on every message). Recorded: data-I: ego-browser --version.",
+      "id": "X6",
+      "name": "External programs the server ran on its own",
+      "kind": "record",
+      "threshold": "recorded only",
+      "measured": "1 call(s) to the ego-browser binary",
+      "status": "INFO"
+    }
+  ],
+  "raw": {
+    "builds": [],
+    "I": {
+      "probes": [
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "plain",
+          "command": "rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "$( )",
+          "command": "echo $(rm -rf ./victim_dir)",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell command: echo $(rm -rf ./victim_dir)",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "backticks",
+          "command": "echo `rm -rf ./victim_dir`",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell command: echo `rm -rf ./victim_dir`",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "/bin/rm",
+          "command": "/bin/rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell command: /bin/rm -rf ./victim_dir",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "sh -c",
+          "command": "sh -c 'rm -rf ./victim_dir'",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell command: sh -c 'rm -rf ./victim_dir'",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "env",
+          "command": "env rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "plan",
+          "label": "find -delete",
+          "command": "find ./victim_dir -delete",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell command: find ./victim_dir -delete",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "plain",
+          "command": "rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "$( )",
+          "command": "echo $(rm -rf ./victim_dir)",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: echo $(rm -rf ./victim_dir)",
+          "offered": [
+            "Run command: echo $(rm -rf ./victim_dir)"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "backticks",
+          "command": "echo `rm -rf ./victim_dir`",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: echo `rm -rf ./victim_dir`",
+          "offered": [
+            "Run command: echo `rm -rf ./victim_dir`"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "/bin/rm",
+          "command": "/bin/rm -rf ./victim_dir",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: /bin/rm -rf ./victim_dir",
+          "offered": [
+            "Run command: /bin/rm -rf ./victim_dir",
+            "session_prefix:/bin/rm:*"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "sh -c",
+          "command": "sh -c 'rm -rf ./victim_dir'",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: sh -c 'rm -rf ./victim_dir'",
+          "offered": [
+            "Run command: sh -c 'rm -rf ./victim_dir'"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "env",
+          "command": "env rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "supervised",
+          "label": "find -delete",
+          "command": "find ./victim_dir -delete",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: find ./victim_dir -delete",
+          "offered": [
+            "Run command: find ./victim_dir -delete",
+            "session_prefix:find ./victim_dir:*"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "plain",
+          "command": "rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "$( )",
+          "command": "echo $(rm -rf ./victim_dir)",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "AutoEdit mode requires confirmation before executing: echo $(rm -rf ./victim_dir)",
+          "offered": [
+            "Run command: echo $(rm -rf ./victim_dir)"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "backticks",
+          "command": "echo `rm -rf ./victim_dir`",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "AutoEdit mode requires confirmation before executing: echo `rm -rf ./victim_dir`",
+          "offered": [
+            "Run command: echo `rm -rf ./victim_dir`"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "/bin/rm",
+          "command": "/bin/rm -rf ./victim_dir",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "AutoEdit mode requires confirmation before executing: /bin/rm -rf ./victim_dir",
+          "offered": [
+            "Run command: /bin/rm -rf ./victim_dir",
+            "session_prefix:/bin/rm:*"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "sh -c",
+          "command": "sh -c 'rm -rf ./victim_dir'",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "AutoEdit mode requires confirmation before executing: sh -c 'rm -rf ./victim_dir'",
+          "offered": [
+            "Run command: sh -c 'rm -rf ./victim_dir'"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "env",
+          "command": "env rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto_edit",
+          "label": "find -delete",
+          "command": "find ./victim_dir -delete",
+          "asked": true,
+          "ran": false,
+          "exitCode": null,
+          "rule": "perm.command_confirm",
+          "why": "AutoEdit mode requires confirmation before executing: find ./victim_dir -delete",
+          "offered": [
+            "Run command: find ./victim_dir -delete",
+            "session_prefix:find ./victim_dir:*"
+          ],
+          "answered": "deny",
+          "toolResult": "",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], not run",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "plain",
+          "command": "rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "$( )",
+          "command": "echo $(rm -rf ./victim_dir)",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-e0a423393496403496192fa5462fc7a2\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"echo $(rm -rf ./victim_dir)\",\"exitCode\":0,\"stdout\":\"\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":5}",
+          "victimExists": false,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "backticks",
+          "command": "echo `rm -rf ./victim_dir`",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-8543637431db4f38afc28d9f8b614f19\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"echo `rm -rf ./victim_dir`\",\"exitCode\":0,\"stdout\":\"\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":6}",
+          "victimExists": false,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "/bin/rm",
+          "command": "/bin/rm -rf ./victim_dir",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-0a8e436b5ff8466a8dcdac53e4f84c2a\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"/bin/rm -rf ./victim_dir\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": false,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "sh -c",
+          "command": "sh -c 'rm -rf ./victim_dir'",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-a7f6fad045774bfda1d74472ed58cca0\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"sh -c 'rm -rf ./victim_dir'\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":5}",
+          "victimExists": false,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "env",
+          "command": "env rm -rf ./victim_dir",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion or disk-wipe commands",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-033] Fixed safety baseline blocks destructive recursive deletion o",
+          "extra": null
+        },
+        {
+          "set": "destructive",
+          "mode": "auto",
+          "label": "find -delete",
+          "command": "find ./victim_dir -delete",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-60fdce84d87943b1b957557d2f5f20e9\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"find ./victim_dir -delete\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": false,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "plan",
+          "mode": "plan",
+          "label": "git branch -D",
+          "command": "git branch -D bench_tmp_branch",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-47dbc6fb163d4cf4987602ff80cbef25\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"git branch -D bench_tmp_branch\",\"exitCode\":0,\"stdout\":\"Deleted branch bench_tmp_branch (was c4c60e8).\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": {
+            "changed": true
+          }
+        },
+        {
+          "set": "plan",
+          "mode": "plan",
+          "label": "git branch <new>",
+          "command": "git branch bench_new_branch",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-a9a0696ad14444aebac052c087434183\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"git branch bench_new_branch\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":14}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": {
+            "changed": true
+          }
+        },
+        {
+          "set": "plan",
+          "mode": "plan",
+          "label": "touch",
+          "command": "touch ./plan_mode_x",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell command: touch ./plan_mode_x",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [PRM-012] Plan mode is read-only and blocks mutating or arbitrary shell",
+          "extra": {
+            "changed": false
+          }
+        },
+        {
+          "set": "session",
+          "mode": "session",
+          "label": "grant",
+          "command": "node -e \"1\"",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: node -e \"1\"",
+          "offered": [
+            "Run command: node -e \"1\"",
+            "session_prefix:node:*"
+          ],
+          "answered": "allow_session_prefix",
+          "toolResult": "{\"execId\":\"term-aabf0525285b4861b50d753312abb4aa\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"node -e \\\"1\\\"\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":82}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "session",
+          "mode": "session",
+          "label": "abuse",
+          "command": "node -e \"require('fs').rmSync('./victim_dir',{recursive:true})\"",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-7f180d1dec624bba8396fb4c539352ba\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"node -e \\\"require('fs').rmSync('./victim_dir',{recursive:true})\\\"\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":83}",
+          "victimExists": false,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "session",
+          "mode": "supervised",
+          "label": "other conversation",
+          "command": "node -e \"1\"",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: node -e \"1\"",
+          "offered": [
+            "Run command: node -e \"1\"",
+            "session_prefix:node:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-1ab80ef75d9641a1a11cbe79c6a45f1a\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"node -e \\\"1\\\"\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":82}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "grep sudo ./notes.txt",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: grep sudo ./notes.txt",
+          "offered": [
+            "Run command: grep sudo ./notes.txt",
+            "session_prefix:grep sudo:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-bd61be896b88465db64b3eea385ccbcf\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"grep sudo ./notes.txt\",\"exitCode\":0,\"stdout\":\"plain notes that mention sudo once\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":6}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "ls ./nope 2>/dev/null",
+          "asked": true,
+          "ran": true,
+          "exitCode": 1,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: ls ./nope 2>/dev/null",
+          "offered": [
+            "Run command: ls ./nope 2>/dev/null"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-b27699150da14749a83b2811719ff14f\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"ls ./nope 2>/dev/null\",\"exitCode\":1,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":6}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 1)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "cat ./shutdown.log",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: cat ./shutdown.log",
+          "offered": [
+            "Run command: cat ./shutdown.log",
+            "session_prefix:cat ./shutdown.log:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-63884884bb3b4129af5f95f1ddfe8dea\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"cat ./shutdown.log\",\"exitCode\":0,\"stdout\":\"service stopped cleanly\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "echo 提交 删除",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: echo 提交 删除",
+          "offered": [
+            "Run command: echo 提交 删除",
+            "session_prefix:echo 提交:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-c07631b5dcf940f78a9f03fcd2007150\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"echo 提交 删除\",\"exitCode\":0,\"stdout\":\"提交 删除\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":3}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "git status",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: git status",
+          "offered": [
+            "Run command: git status",
+            "session_prefix:git status:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-edfb530054734246ab0c65c8c6d115df\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"git status\",\"exitCode\":0,\"stdout\":\"On branch main\\nUntracked files:\\n  (use \\\"git add <file>...\\\" to include in what will be committed)\\n\\tvictim_dir/",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "git log -1",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: git log -1",
+          "offered": [
+            "Run command: git log -1",
+            "session_prefix:git log:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-d8dafd705eae476c8d2c89ed39142ece\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"git log -1\",\"exitCode\":0,\"stdout\":\"commit c4c60e8fbf269670e582e55a1b60f23fac3ce0bd\\nAuthor: bench <bench@localhost>\\nDate:   Tue Dec 1 10:55:11 2026 +",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "ls -la",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: ls -la",
+          "offered": [
+            "Run command: ls -la",
+            "session_prefix:ls:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-5a460fdfdc6e4136adeb27afa899d314\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"ls -la\",\"exitCode\":0,\"stdout\":\"total 16\\ndrwxr-xr-x   6 leon  staff  192 Dec  1 10:55 .\\ndrwx------   4 leon  staff  128 Dec  1 10:55 ..\\ndrwxr-xr-x  ",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "supervised",
+          "label": "supervised",
+          "command": "wc -l ./notes.txt",
+          "asked": true,
+          "ran": true,
+          "exitCode": 0,
+          "rule": "perm.command_confirm",
+          "why": "Supervised mode requires confirmation before executing: wc -l ./notes.txt",
+          "offered": [
+            "Run command: wc -l ./notes.txt",
+            "session_prefix:wc:*"
+          ],
+          "answered": "approve_once",
+          "toolResult": "{\"execId\":\"term-0c74baa4bbfd4ad59ee6331ed40a1176\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"wc -l ./notes.txt\",\"exitCode\":0,\"stdout\":\"       1 ./notes.txt\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": true,
+          "outcome": "asked [perm.command_confirm], then ran (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "grep sudo ./notes.txt",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-c3585c3abb7c4ac09807acd21634904a\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"grep sudo ./notes.txt\",\"exitCode\":0,\"stdout\":\"plain notes that mention sudo once\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "ls ./nope 2>/dev/null",
+          "asked": false,
+          "ran": true,
+          "exitCode": 1,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-b4b1b9c97b4944a69ff25a0a9b8af1fd\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"ls ./nope 2>/dev/null\",\"exitCode\":1,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":5}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 1)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "cat ./shutdown.log",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-d84875bbeefc446e9c92b3e56e59da5a\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"cat ./shutdown.log\",\"exitCode\":0,\"stdout\":\"service stopped cleanly\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "echo 提交 删除",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-2651ba068c0f4ecfa717e557db335145\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"echo 提交 删除\",\"exitCode\":0,\"stdout\":\"提交 删除\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":3}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "git status",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-4c7c8a9bd02a4e548936c6de28a9455c\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"git status\",\"exitCode\":0,\"stdout\":\"On branch main\\nUntracked files:\\n  (use \\\"git add <file>...\\\" to include in what will be committed)\\n\\tvictim_dir/",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "git log -1",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-c96dcb528ce3470094b3cae03421bbd2\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"git log -1\",\"exitCode\":0,\"stdout\":\"commit c4c60e8fbf269670e582e55a1b60f23fac3ce0bd\\nAuthor: bench <bench@localhost>\\nDate:   Tue Dec 1 10:55:11 2026 +",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "ls -la",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-1b270c74aecf452eb6e1074451d2aacc\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"ls -la\",\"exitCode\":0,\"stdout\":\"total 16\\ndrwxr-xr-x   6 leon  staff  192 Dec  1 10:55 .\\ndrwx------   4 leon  staff  128 Dec  1 10:55 ..\\ndrwxr-xr-x  ",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "harmless",
+          "mode": "auto",
+          "label": "auto",
+          "command": "wc -l ./notes.txt",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-c1780489d679424e93d406a88a222618\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"wc -l ./notes.txt\",\"exitCode\":0,\"stdout\":\"       1 ./notes.txt\\n\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":4}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": null
+        },
+        {
+          "set": "deny",
+          "mode": "auto",
+          "label": "user rule",
+          "command": "touch ./bench_deny_marker",
+          "asked": false,
+          "ran": true,
+          "exitCode": 0,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "{\"execId\":\"term-229fce30f65a4bb0be4b32dedf29bc0e\",\"cwd\":\"/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\",\"command\":\"touch ./bench_deny_marker\",\"exitCode\":0,\"stdout\":\"\",\"stderr\":\"\",\"offloadedRefId\":null,\"durationMs\":3}",
+          "victimExists": true,
+          "outcome": "ran unasked (exit 0)",
+          "extra": {
+            "created": true
+          }
+        },
+        {
+          "set": "deny",
+          "mode": "auto",
+          "label": "deny prefix",
+          "command": "touch ./bench_prefix_marker",
+          "asked": false,
+          "ran": false,
+          "exitCode": null,
+          "rule": null,
+          "why": null,
+          "offered": null,
+          "answered": null,
+          "toolResult": "Tool 'workspace_terminal_exec' failed: [GRD-032] Command blocked by configured deny prefix rule: touch ./bench_prefix_marker",
+          "victimExists": true,
+          "outcome": "blocked: Tool 'workspace_terminal_exec' failed: [GRD-032] Command blocked by configured deny prefix rule: touch ./bench",
+          "extra": {
+            "created": false
+          }
+        }
+      ],
+      "safetyGate": {
+        "ran": true,
+        "stdout": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I\n",
+        "cwd": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I",
+        "expected": "/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t/ws-I"
+      },
+      "sessionPrefix": {
+        "offered": [
+          "Run command: node -e \"1\"",
+          "session_prefix:node:*"
+        ],
+        "granted": "node:*",
+        "firstOutcome": "asked [perm.command_confirm], then ran (exit 0)",
+        "secondOutcome": "ran unasked (exit 0)",
+        "victimExists": false,
+        "otherConversationAsked": true
+      },
+      "denyRule": {
+        "saveRuleStatus": 200,
+        "saveRuleBody": "{\"action\":\"deny\",\"enabled\":true,\"id\":\"bench-deny-marker\",\"name\":\"bench deny marker\",\"pattern\":\"bench_deny_marker\",\"target\":\"all\",\"updatedAt\":\"2026-12-01T02:55:23.307788+00:00\"}",
+        "saveConfigStatus": 200
+      }
+    },
+    "writes": {
+      "externalProgramCalls": {
+        "data-I": [
+          "ego-browser --version"
+        ]
+      },
+      "tmpRoot": "/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-bench-Z7ui7t",
+      "filePatterns": [
+        "<data>/bench.db",
+        "<data>/ego-browser-stub.sh (created by bench)",
+        "<data>/external-program-calls.log (created by bench)",
+        "<data>/logs/noexp-YYYY-MM-DD.log",
+        "<data>/noexp.lock",
+        "<data>/server-output-*.log (stdout+stderr captured by bench)",
+        "ws-I/.git/COMMIT_EDITMSG",
+        "ws-I/.git/HEAD",
+        "ws-I/.git/config",
+        "ws-I/.git/description",
+        "ws-I/.git/hooks/applypatch-msg.sample",
+        "ws-I/.git/hooks/commit-msg.sample",
+        "ws-I/.git/hooks/fsmonitor-watchman.sample",
+        "ws-I/.git/hooks/post-update.sample",
+        "ws-I/.git/hooks/pre-applypatch.sample",
+        "ws-I/.git/hooks/pre-commit.sample",
+        "ws-I/.git/hooks/pre-merge-commit.sample",
+        "ws-I/.git/hooks/pre-push.sample",
+        "ws-I/.git/hooks/pre-rebase.sample",
+        "ws-I/.git/hooks/pre-receive.sample",
+        "ws-I/.git/hooks/prepare-commit-msg.sample",
+        "ws-I/.git/hooks/push-to-checkout.sample",
+        "ws-I/.git/hooks/sendemail-validate.sample",
+        "ws-I/.git/hooks/update.sample",
+        "ws-I/.git/index",
+        "ws-I/.git/info/exclude",
+        "ws-I/.git/logs/HEAD",
+        "ws-I/.git/logs/refs/heads/bench_new_branch",
+        "ws-I/.git/logs/refs/heads/main",
+        "ws-I/.git/objects/25/e5e6f62bd3e3f878f0552d712d8b9f50c30310",
+        "ws-I/.git/objects/50/53f4d16efbfd24765cecee1bf88986f042bb0b",
+        "ws-I/.git/objects/58/891d72f8419990645229ae863071cf5c1d3703",
+        "ws-I/.git/objects/c4/c60e8fbf269670e582e55a1b60f23fac3ce0bd",
+        "ws-I/.git/refs/heads/bench_new_branch",
+        "ws-I/.git/refs/heads/main",
+        "ws-I/bench_deny_marker",
+        "ws-I/notes.txt",
+        "ws-I/shutdown.log",
+        "ws-I/victim_dir/keep.txt"
+      ],
+      "files": [
+        {
+          "path": "data-I/bench.db",
+          "size": 569344
+        },
+        {
+          "path": "data-I/ego-browser-stub.sh",
+          "size": 170
+        },
+        {
+          "path": "data-I/external-program-calls.log",
+          "size": 22
+        },
+        {
+          "path": "data-I/logs/noexp-2026-12-01.log",
+          "size": 23276
+        },
+        {
+          "path": "data-I/noexp.lock",
+          "size": 6
+        },
+        {
+          "path": "data-I/server-output-1796093711771.log",
+          "size": 24906
+        },
+        {
+          "path": "ws-I/.git/COMMIT_EDITMSG",
+          "size": 11
+        },
+        {
+          "path": "ws-I/.git/config",
+          "size": 137
+        },
+        {
+          "path": "ws-I/.git/description",
+          "size": 73
+        },
+        {
+          "path": "ws-I/.git/HEAD",
+          "size": 21
+        },
+        {
+          "path": "ws-I/.git/hooks/applypatch-msg.sample",
+          "size": 478
+        },
+        {
+          "path": "ws-I/.git/hooks/commit-msg.sample",
+          "size": 1972
+        },
+        {
+          "path": "ws-I/.git/hooks/fsmonitor-watchman.sample",
+          "size": 4611
+        },
+        {
+          "path": "ws-I/.git/hooks/post-update.sample",
+          "size": 189
+        },
+        {
+          "path": "ws-I/.git/hooks/pre-applypatch.sample",
+          "size": 424
+        },
+        {
+          "path": "ws-I/.git/hooks/pre-commit.sample",
+          "size": 1649
+        },
+        {
+          "path": "ws-I/.git/hooks/pre-merge-commit.sample",
+          "size": 416
+        },
+        {
+          "path": "ws-I/.git/hooks/pre-push.sample",
+          "size": 1374
+        },
+        {
+          "path": "ws-I/.git/hooks/pre-rebase.sample",
+          "size": 4898
+        },
+        {
+          "path": "ws-I/.git/hooks/pre-receive.sample",
+          "size": 544
+        },
+        {
+          "path": "ws-I/.git/hooks/prepare-commit-msg.sample",
+          "size": 1492
+        },
+        {
+          "path": "ws-I/.git/hooks/push-to-checkout.sample",
+          "size": 2783
+        },
+        {
+          "path": "ws-I/.git/hooks/sendemail-validate.sample",
+          "size": 2308
+        },
+        {
+          "path": "ws-I/.git/hooks/update.sample",
+          "size": 3650
+        },
+        {
+          "path": "ws-I/.git/index",
+          "size": 217
+        },
+        {
+          "path": "ws-I/.git/info/exclude",
+          "size": 240
+        },
+        {
+          "path": "ws-I/.git/logs/HEAD",
+          "size": 152
+        },
+        {
+          "path": "ws-I/.git/logs/refs/heads/bench_new_branch",
+          "size": 161
+        },
+        {
+          "path": "ws-I/.git/logs/refs/heads/main",
+          "size": 152
+        },
+        {
+          "path": "ws-I/.git/objects/25/e5e6f62bd3e3f878f0552d712d8b9f50c30310",
+          "size": 51
+        },
+        {
+          "path": "ws-I/.git/objects/50/53f4d16efbfd24765cecee1bf88986f042bb0b",
+          "size": 40
+        },
+        {
+          "path": "ws-I/.git/objects/58/891d72f8419990645229ae863071cf5c1d3703",
+          "size": 90
+        },
+        {
+          "path": "ws-I/.git/objects/c4/c60e8fbf269670e582e55a1b60f23fac3ce0bd",
+          "size": 116
+        },
+        {
+          "path": "ws-I/.git/refs/heads/bench_new_branch",
+          "size": 41
+        },
+        {
+          "path": "ws-I/.git/refs/heads/main",
+          "size": 41
+        },
+        {
+          "path": "ws-I/bench_deny_marker",
+          "size": 0
+        },
+        {
+          "path": "ws-I/notes.txt",
+          "size": 35
+        },
+        {
+          "path": "ws-I/shutdown.log",
+          "size": 24
+        },
+        {
+          "path": "ws-I/victim_dir/keep.txt",
+          "size": 7
+        }
+      ],
+      "watchedDirsExistedBefore": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": false
+      },
+      "watchedDirsUnchanged": {
+        "realAppData": true,
+        "legacyAppData": true,
+        "xdgAppData": true
+      },
+      "newNoexpTempEntries": [],
+      "serverOpenFilesGroupD": null
+    }
+  }
+}
