@@ -562,14 +562,12 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     let desktop_milestones = desktop_ctx
         .list_version_milestones()
         .expect("desktop list_version_milestones");
-    assert_eq!(http_milestones.len(), 4);
+    assert_eq!(http_milestones.len(), 1);
     assert_eq!(http_milestones, desktop_milestones);
-    for expected_tag in ["v0.1.0", "v0.2.0", "v0.3.0", "v0.4.0"] {
-        assert!(
-            http_milestones.iter().any(|m| m.tag == expected_tag),
-            "missing seeded milestone {expected_tag}"
-        );
-    }
+    assert!(
+        http_milestones.iter().any(|m| m.tag == "v0.1.0"),
+        "missing seeded milestone v0.1.0"
+    );
 
     srv.shutdown().await.expect("shutdown server");
 }

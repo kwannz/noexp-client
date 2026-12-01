@@ -273,17 +273,14 @@ fn phase3a_version_milestones_idempotent_seeding_and_semver_validation() {
     let first = ctx
         .list_seeded_version_milestones()
         .expect("seed default milestones");
-    assert_eq!(first.len(), 4);
+    assert_eq!(first.len(), 1);
     assert!(first.iter().any(|m| m.tag == "v0.1.0"));
-    assert!(first.iter().any(|m| m.tag == "v0.2.0"));
-    assert!(first.iter().any(|m| m.tag == "v0.3.0"));
-    assert!(first.iter().any(|m| m.tag == "v0.4.0"));
 
     // Calling again is strictly idempotent
     let second = ctx
         .list_seeded_version_milestones()
         .expect("idempotent second read");
-    assert_eq!(second.len(), 4);
+    assert_eq!(second.len(), 1);
 
     // Malformed tags rejected
     for bad_tag in ["0.4.0", "latest", "v1.2", "v1.a.0", "v1.2.3.4", "v1.0.0-"] {
@@ -319,5 +316,5 @@ fn phase3a_version_milestones_idempotent_seeding_and_semver_validation() {
     assert!(!v05.released_at.is_empty());
 
     let after = ctx.list_seeded_version_milestones().expect("list after save");
-    assert_eq!(after.len(), 5);
+    assert_eq!(after.len(), 2);
 }

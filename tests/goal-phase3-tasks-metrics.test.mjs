@@ -189,10 +189,10 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
       ),
     ]);
 
-  // CHANGELOG covers v0.1.0, v0.2.0, v0.3.0
+  // CHANGELOG consolidates all milestones into v0.1.0
   assert.match(changelog, /## \[v0\.1\.0\]/);
-  assert.match(changelog, /## \[v0\.2\.0\]/);
-  assert.match(changelog, /## \[v0\.3\.0\]/);
+  assert.match(changelog, /Cross-Platform & Web Shell Hardening/);
+  assert.match(changelog, /TodoList, Hierarchical TaskList/);
 
   // README covers new v0.3.0 capabilities & links CHANGELOG
   for (const term of [

@@ -2,7 +2,7 @@
 
 **noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
 
-See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for version milestones (`v0.1.0` → `v0.4.0`).
+See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the consolidated **`v0.1.0`** changelog and engineering milestones.
 
 ---
 
@@ -42,7 +42,7 @@ pnpm tauri:dev
 
 This starts the Vite frontend dev server on `http://localhost:1420` and launches the native `noexp` desktop window backed by `crates/desktop`.
 
-### 3. Run the Local HTTP Shell (`crates/server`)
+### 3. Run the Local / LAN HTTP Shell (`crates/server`)
 
 ```bash
 pnpm build
@@ -51,11 +51,13 @@ cargo run -p server -- --port 3210 --dist ./dist
 
 Optional flags:
 
-- `--port <PORT>` — listen port on `127.0.0.1` (`0` picks an ephemeral port)
+- `--port <PORT>` — listen port (`0` picks an ephemeral port)
+- `--lan` — enable **Local + LAN dual-mode** (binds `0.0.0.0:<PORT>` so both `http://127.0.0.1:<PORT>` and `http://<LAN-IP>:<PORT>` are accessible while still enforcing Host/Origin checks and session auth)
+- `--bind <IP>` / `--allowed-host <HOST>` — explicit bind address or additional allowed Host header (also configurable via `NOEXP_ALLOW_LAN=1`, `NOEXP_BIND_ADDR`, `NOEXP_ALLOWED_HOSTS`)
 - `--db <PATH>` — custom SQLite database path
 - `--dist <DIR>` — built frontend directory (defaults to `./dist`)
 
-On startup, `server` prints a one-time bootstrap URL containing a single-use token (exchanged for an `HttpOnly` session cookie with CSRF protection).
+On startup, `server` prints the local URL, any LAN URLs (in `--lan` mode), the session `access_code`, and a one-time bootstrap URL containing a single-use token (exchanged for an `HttpOnly` session cookie with CSRF protection).
 
 ---
 
@@ -160,7 +162,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - **Web Unlock & SSE Resync**: When using the local HTTP shell without an active cookie (`401`), the Web Unlock screen accepts the terminal access code printed at startup; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
 - **Diagnostics & Self-Check (`diagnose`)**: Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured `file:line` diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
 - **One-Click Feedback & Issue Inbox**: Submit structured bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, preview the redacted diagnostics package (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
-- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and **Version Milestones** (`v0.1.0` / `v0.2.0` / `v0.3.0` / `v0.4.0`).
+- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and **Version Milestones** (`v0.1.0`).
 - **Remote reporting** is **disabled by default**. If enabled in Settings or Monitor, you choose between **Stats** (strict numeric/enum whitelist only) and **Full Logs** (redacted logs with explicit pre-enable confirmation and live payload preview); neither tier ever sends message bodies or secrets.
 
 ### Skills Library, Specialist Agents, Scheduled Loops & Work Tasks
@@ -170,7 +172,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - **Persistent Scheduled Tasks Loop**: Create interval, standard 5-field Cron, or one-shot jobs bound to a Skill and specialist role; jobs execute automatically in the background across both Desktop and HTTP shells with persistent run history.
 - **TodoList & Hierarchical TaskList**: Track quick priority/tag-filtered todos alongside parent-child work task trees with automatic bottom-up progress aggregation, acceptance criteria, evidence references, and 1-click splitting from Skill checklists.
 
-### Local Workspace, Managed Terminal, Permissions, Grounding & Workflows (`v0.4.0`)
+### Local Workspace, Managed Terminal, Permissions, Grounding & Workflows (`v0.1.0`)
 
 - **T3 Workspace Bar, Git Worktree, Diff & Checkpoints**: Bind a local project directory to any conversation, inspect branch/dirty status and detected `CLAUDE.md`/`AGENTS.md` context files, spin up isolated Git Worktrees, review colorized unified Git Diffs, and save or roll back non-destructive turn Git Checkpoints with mandatory two-step confirmation.
 - **Managed Local Terminal**: Execute local commands inside the bound workspace with live `stdout`/`stderr` streaming, `<1s` process-group **Stop** cancellation, and inline full-output inspection for large outputs.

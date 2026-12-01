@@ -283,59 +283,21 @@ pub fn validate_semver_tag(tag: &str) -> AppResult<()> {
 }
 
 fn default_version_milestones() -> Vec<VersionMilestone> {
-    vec![
-        VersionMilestone {
-            version: "0.1.0".to_string(),
-            tag: "v0.1.0".to_string(),
-            title: "Core Architecture & Release Baseline (Stages 0–4)".to_string(),
-            summary: "8-crate clean workspace, ts-rs single-source bindings, unified Ask gate, layered context compaction, OpenSSH driver, and 78/86 repair ledger closed.".to_string(),
-            released_at: "2026-11-30T18:00:00Z".to_string(),
-            changes: vec![
-                "8-crate workspace with strict Rule 1-4 boundaries and 8/8 ENFORCED pnpm check".to_string(),
-                "ts-rs single-source IPC bindings (0 bigint) and thin HTTP/Tauri dual shells".to_string(),
-                "Unified Ask approval gate, layered context compaction, and OpenSSH direct driver".to_string(),
-            ],
-        },
-        VersionMilestone {
-            version: "0.2.0".to_string(),
-            tag: "v0.2.0".to_string(),
-            title: "Complete Agent Platform (Stages 5–7, 86/86 Ledger Closed)".to_string(),
-            summary: "ego lite browser, Memory Palaces hybrid recall, 5 built-in roles with verifier, MCP stdio plugin host, user guard rules, telemetry/diagnose, and real macOS app bundle.".to_string(),
-            released_at: "2026-11-30T21:00:00Z".to_string(),
-            changes: vec![
-                "ego lite browser automation and physically isolated Memory Palaces with 1-click Undo".to_string(),
-                "Multi-agent delegation with independent verifier, MCP stdio plugin host, and user guard rules".to_string(),
-                "86/86 fix-ledger issues closed with verified macOS noexp.app bundle and dual-shell parity".to_string(),
-            ],
-        },
-        VersionMilestone {
-            version: "0.3.0".to_string(),
-            tag: "v0.3.0".to_string(),
-            title: "Cross-Platform Hardening, Skills, Scheduler Loop & Task Metrics".to_string(),
-            summary: "3-OS CI & Web shell unlock/resync, #[track_caller] error localization & monitor dashboard, 8 domain Skills + multi-tags, 5-field Cron scheduler loop, 3 specialist roles, and Todo/TaskList + LOC/reuse metrics.".to_string(),
-            released_at: "2026-12-01T08:00:00Z".to_string(),
-            changes: vec![
-                "3-OS CI, Web access_code unlock + system:lagged SSE resync, and isolated /__preview_sandbox".to_string(),
-                "#[track_caller] file:line error diagnostics, sanitized feedback forwarding, and live monitor dashboard".to_string(),
-                "8 curated domain Skills, zero-dep 5-field Cron + Tokio scheduler loop, and 3 specialist roles".to_string(),
-                "TodoList, hierarchical TaskList with bottom-up progress rollup, and real-time LOC/reuse/completeness scanner".to_string(),
-            ],
-        },
-        VersionMilestone {
-            version: "0.4.0".to_string(),
-            tag: "v0.4.0".to_string(),
-            title: "Local Code Workspace, 4-Tier Permissions, Anti-Hallucination Grounding & Plan-First Workflows".to_string(),
-            summary: "T3 Code-inspired Git Worktree/Diff/non-destructive Checkpoint workspace, managed streaming local terminal (<1s cancel), 4-tier permission sandbox + Shift+Tab + AllowSessionPrefix, code-level Read-Before-Edit & Completion Gate Grounding, Plan-First workflow state machine, and unified 7-kind real-time background task center.".to_string(),
-            released_at: "2026-12-01T09:30:00Z".to_string(),
-            changes: vec![
-                "Local project workspace with isolated Git Worktree, unified Diff, non-destructive Git Checkpoint/Rollback, and claude/codex CLI probing".to_string(),
-                "Managed local terminal with real-time dual-shell streaming, <1s process-group cancel, and oversized output offloading".to_string(),
-                "4-tier permission sandbox (Plan/Supervised/AutoEdit/Auto), token-level Fixed redlines, Shift+Tab toggle, and AllowSessionPrefix memory".to_string(),
-                "Code-level Grounding Trio (RunGroundingLedger, Read-Before-Edit GRD-040, Grounded Completion Gate + CLAUDE.md/AGENTS.md anchoring)".to_string(),
-                "Plan-First staged workflow with auto Turn Checkpoint, governed Verify step execution, and unified 7-kind real-time Background Tasks center".to_string(),
-            ],
-        },
-    ]
+    vec![VersionMilestone {
+        version: "0.1.0".to_string(),
+        tag: "v0.1.0".to_string(),
+        title: "noexp Unified Release Baseline (Stages 0–7, Multi-Task Workbench, Local Code Workspace & Security Hardening)".to_string(),
+        summary: "8-crate clean workspace (86/86 ledger closed), ts-rs single-source bindings, unified AskGate, Memory Palaces, ego lite browser, OpenSSH, MCP stdio plugins, Skills/Cron scheduler, Todo/TaskList & LOC metrics, T3 Git Worktree/Diff/Checkpoint workspace, managed terminal (<1s cancel), 4-tier permissions, code-level Grounding Trio, Plan-First workflows, Local+LAN dual-mode HTTP shell, and deep security/audit hardening.".to_string(),
+        released_at: "2026-12-01T12:00:00Z".to_string(),
+        changes: vec![
+            "8-crate workspace with strict Rule 1–4 boundaries, 8/8 ENFORCED pnpm check, 0 Clippy warnings, and ts-rs single-source bindings (0 bigint)".to_string(),
+            "Reliable Run Engine (H1–H5), L1–L7 prompt isolation, 4-level context compaction, unified AskGate, and 86/86 repair-ledger closure".to_string(),
+            "ego lite browser automation (SSRF + HandOff), isolated Memory Palaces (SQLite FTS5/vector + Qdrant), OpenSSH aliases, and SHA-256 verified MCP stdio plugins (`plugin__` schema-safe names)".to_string(),
+            "Curated Skills Library, 5-field Cron background scheduler loop, specialist agent roles, TodoList & hierarchical TaskList, Monitor/Feedback/LOC metrics".to_string(),
+            "T3 Local Code Workspace (Worktree/Diff/non-destructive Checkpoint + claude/codex probes), managed local terminal (<1s cancel), 4-tier permission sandbox + Shift+Tab + AllowSessionPrefix".to_string(),
+            "Code-level Grounding Trio (Read-Before-Edit GRD-040, post-edit verified Completion Gate, CLAUDE.md/AGENTS.md anchoring), Plan-First workflows, 7-kind real-time Background Tasks center, and Local+LAN dual-mode HTTP server".to_string(),
+        ],
+    }]
 }
 
 fn normalize_task_role_alias(raw: &str) -> String {
