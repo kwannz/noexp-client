@@ -504,6 +504,10 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     ),
   );
   assert.ok(barHtml.includes("main"));
+  // U20: WorkspaceBar & workspace store must NOT expose or trigger decorative external CLI probing.
+  const wsState = wsHarness.useWorkspaceStore.getState();
+  assert.equal("probeExternalClis" in wsState, false, "useWorkspaceStore must not expose probeExternalClis");
+  assert.equal("externalClis" in wsState, false, "useWorkspaceStore must not hold externalClis state");
 });
 
 test("[R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and IME guards", async () => {

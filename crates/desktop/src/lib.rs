@@ -156,7 +156,6 @@ pub fn run() {
             bridge_workspace::set_conversation_permission,
             bridge_workspace::execute_terminal_command,
             bridge_workspace::cancel_terminal_command,
-            bridge_workspace::probe_external_clis,
             bridge_workspace::get_workflow_state,
             bridge_workspace::save_workflow_plan,
             bridge_workspace::approve_workflow_plan,

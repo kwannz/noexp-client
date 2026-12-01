@@ -365,8 +365,6 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "workspace.rollbackConfirmAction": "確認回退",
   "workspace.rollbackCancel": "取消",
   "workspace.rollbackDone": "工作區已回退至檢查點。",
-  "workspace.cliAvailable": "{name} 可用",
-  "workspace.cliMissing": "未偵測到 {name}",
   "workspace.contextFiles": "上下文：{files}",
   "workspace.refresh": "重新整理",
 

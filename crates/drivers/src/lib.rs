@@ -1,14 +1,9 @@
-pub mod cli_agents;
 pub mod ego;
 pub mod plugin_host;
 pub mod ssh;
 pub mod terminal;
 pub mod workspace_git;
 
-pub use cli_agents::{
-    build_external_cli_command_args, map_permission_to_claude_args, map_permission_to_codex_args,
-    probe_cli_agents, resolve_cli_binary_with_env, EXTERNAL_CLI_NAMES,
-};
 pub use ego::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot, EgoLiteConfig,
     EgoLiteDriver, DEFAULT_MAX_SNAPSHOT_CHARS, DEFAULT_SCRIPT_TIMEOUT_MS,

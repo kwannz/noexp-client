@@ -747,11 +747,17 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
 
         let reqs = captured_reqs.lock().expect("lock reqs").clone();
         assert!(reqs.len() >= 5, "expected at least 5 gateway turns, got {}", reqs.len());
-        // 1. Sub-run request (reqs[1]) received `<untrusted_project_context>` with AGENTS.md anchor!
-        assert!(
-            reqs[1].contains("SUB_RUN_ANCHOR_9981"),
-            "sub_run must inject CLAUDE.md/AGENTS.md project context"
-        );
+        // 1. Sub-run request (reqs[1]) isolated `<untrusted_project_context layer="L4">` in `role: "user"` (NEVER `role: "system"`, S-08 / M20 §1).
+        let (_, sub_json) = reqs[1].split_once("\r\n\r\n").expect("HTTP head/body");
+        let sub_payload: serde_json::Value = serde_json::from_str(sub_json).expect("sub JSON");
+        let sub_msgs = sub_payload["messages"].as_array().expect("sub messages");
+        assert!(sub_msgs.iter().filter(|m| m["role"] == "system").all(|m| {
+            let c = m["content"].as_str().unwrap_or("");
+            !c.contains("untrusted_project_context") && !c.contains("SUB_RUN_ANCHOR_9981")
+        }), "S-08 violation: sub_run system prompt must never include project context");
+        let ctx_pos = sub_msgs.iter().position(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(r#"<untrusted_project_context layer="L4">"#) && c.contains("SUB_RUN_ANCHOR_9981"))).expect("sub_run role=user <untrusted_project_context layer=\"L4\">");
+        let brief_pos = sub_msgs.iter().position(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| !c.starts_with("<untrusted_project_context"))).expect("sub_run brief");
+        assert!(ctx_pos < brief_pos, "project context ({ctx_pos}) must precede brief ({brief_pos})");
         // 2. Sub-run Turn 1 unread write was rejected with GRD-040 (visible in reqs[2] tool result)
         assert!(
             reqs[2].contains("GRD-040"),

@@ -23,7 +23,9 @@ use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::plugin_tool::{
     execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
 };
-use crate::tools::remember::{execute_remember_tool, RememberToolContext, RememberToolInput};
+use crate::tools::remember::{
+    execute_remember_tool, has_untrusted_content_overlap, RememberToolContext, RememberToolInput,
+};
 use crate::tools::request_capability::{
     execute_request_capability_json, REQUEST_CAPABILITY_TOOL_NAME,
 };
@@ -42,6 +44,7 @@ pub(crate) struct ToolExecContext<'a> {
     pub mounted_palace_ids: &'a [String],
     pub keyword_only_palaces: &'a HashSet<String>,
     pub tainted_by_untrusted: bool,
+    pub untrusted_sources: &'a [String],
     pub run_id: &'a str,
     pub conversation_id: &'a str,
     pub message_id: &'a str,
@@ -383,7 +386,9 @@ impl<'a> ToolExecContext<'a> {
         let args: FetchRefArgs = serde_json::from_str(&tc.arguments)
             .map_err(|e| AppError::InvalidInput(format!("Invalid fetch_ref arguments: {e}")))?;
 
-        let entry = self.store.get_stored_output(args.ref_id.trim())?;
+        let entry = self
+            .store
+            .get_stored_output_for_conversation(self.conversation_id, args.ref_id.trim())?;
         let payload = json!({
             "refId": entry.ref_id,
             "source": entry.source,
@@ -462,7 +467,9 @@ impl<'a> ToolExecContext<'a> {
             .mounted_palace_ids
             .first()
             .is_some_and(|pid| self.keyword_only_palaces.contains(pid));
-        if self.tainted_by_untrusted {
+        let requires_confirm = self.tainted_by_untrusted
+            || has_untrusted_content_overlap(&input.content, self.untrusted_sources);
+        if requires_confirm {
             self.emit_phase(
                 sink,
                 RunPhase::AwaitingApproval,
@@ -475,6 +482,7 @@ impl<'a> ToolExecContext<'a> {
             run_id: Some(self.run_id),
             mounted_palace_ids: self.mounted_palace_ids,
             tainted_by_untrusted: self.tainted_by_untrusted,
+            untrusted_sources: self.untrusted_sources,
             keyword_only: writable_keyword_only,
             store: mem_store,
             embedder: self.embedder,
@@ -661,6 +669,7 @@ mod tests {
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
+            untrusted_sources: &[],
             run_id: "run-cancel-tool",
             conversation_id: &conv.id,
             message_id: "msg-1",
@@ -709,6 +718,7 @@ mod tests {
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
+            untrusted_sources: &[],
             run_id: "run-ssh-guard",
             conversation_id: "conv-1",
             message_id: "msg-1",
@@ -725,5 +735,101 @@ mod tests {
             Err(err) => err,
         };
         assert!(matches!(err, AppError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn p1_fetch_ref_rejects_cross_conversation_read_with_sto_404() {
+        let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
+        let conv_a = store
+            .create_conversation(Some("Owner A".to_string()), None, None)
+            .expect("conv A");
+        let conv_b = store
+            .create_conversation(Some("Intruder B".to_string()), None, None)
+            .expect("conv B");
+        store
+            .save_stored_output_for_conversation(
+                Some(&conv_a.id),
+                &StoredOutput {
+                    ref_id: "ref_secret_owner_a".to_string(),
+                    source: "workspace_terminal_exec".to_string(),
+                    preview: "secret preview".to_string(),
+                    content: "OWNER-A-SECRET-5512".to_string(),
+                    total_chars: 19,
+                    created_at: "2026-12-01T00:00:00Z".to_string(),
+                },
+            )
+            .expect("seed owner A stored output");
+
+        let browser = SlowBrowserDriver;
+        let approvals = AskGate::new();
+        let ssh = SshManager::new(store.clone(), Arc::new(IdleSshDriver));
+        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
+        let empty_palaces: Vec<String> = Vec::new();
+        let empty_kw: HashSet<String> = HashSet::new();
+
+        let tc = ToolCallRequest {
+            id: "tc-p1".to_string(),
+            name: "fetch_ref".to_string(),
+            arguments: r#"{"ref_id":"ref_secret_owner_a"}"#.to_string(),
+        };
+
+        // 1. Conversation B MUST be rejected with STO-404 (NotFound) and zero content leak
+        let mut ctx_b = ToolExecContext {
+            store: store.as_ref(),
+            browser: &browser,
+            approvals: &approvals,
+            ssh: &ssh,
+            memory_store: None,
+            embedder: None,
+            plugin_host: None,
+            plugin_snapshot: None,
+            mounted_palace_ids: &empty_palaces,
+            keyword_only_palaces: &empty_kw,
+            tainted_by_untrusted: false,
+            untrusted_sources: &[],
+            run_id: "run-b",
+            conversation_id: &conv_b.id,
+            message_id: "msg-b",
+            cancel_rx: &mut cancel_rx,
+        };
+        let err_b = match ctx_b.execute_agent_tool(&tc, sink.as_ref()).await {
+            Ok(_) => panic!("cross-conversation fetch_ref must be rejected"),
+            Err(err) => err,
+        };
+        assert_eq!(err_b.code(), "STO-404");
+        assert!(!err_b.to_string().contains("OWNER-A-SECRET"));
+
+        // 2. Owner conversation A MUST succeed
+        let mut ctx_a = ToolExecContext {
+            store: store.as_ref(),
+            browser: &browser,
+            approvals: &approvals,
+            ssh: &ssh,
+            memory_store: None,
+            embedder: None,
+            plugin_host: None,
+            plugin_snapshot: None,
+            mounted_palace_ids: &empty_palaces,
+            keyword_only_palaces: &empty_kw,
+            tainted_by_untrusted: false,
+            untrusted_sources: &[],
+            run_id: "run-a",
+            conversation_id: &conv_a.id,
+            message_id: "msg-a",
+            cancel_rx: &mut cancel_rx,
+        };
+        let out_a = ctx_a
+            .execute_agent_tool(&tc, sink.as_ref())
+            .await
+            .expect("owner fetch_ref must succeed");
+        match out_a {
+            ToolExecOutcome::Output(json_str) => assert!(json_str.contains("OWNER-A-SECRET-5512")),
+            ToolExecOutcome::Cancelled(_)
+            | ToolExecOutcome::HandedOff(_)
+            | ToolExecOutcome::CapabilityGranted { .. } => {
+                panic!("expected ToolExecOutcome::Output for owner fetch_ref")
+            }
+        }
     }
 }

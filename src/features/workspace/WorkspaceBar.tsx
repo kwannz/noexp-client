@@ -41,24 +41,18 @@ export function WorkspaceBar({
 }: WorkspaceBarProps) {
   const { t: tr } = useI18n();
   const status = useWorkspaceStore((s) => s.status);
-  const externalClis = useWorkspaceStore((s) => s.externalClis);
   const loadingStatus = useWorkspaceStore((s) => s.loadingStatus);
   const mutating = useWorkspaceStore((s) => s.mutating);
   const error = useWorkspaceStore((s) => s.error);
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
   const bindWorkspace = useWorkspaceStore((s) => s.bindWorkspace);
   const createWorktree = useWorkspaceStore((s) => s.createWorktree);
-  const probeExternalClis = useWorkspaceStore((s) => s.probeExternalClis);
 
   const [pathDraft, setPathDraft] = useState("");
   const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
   const [branchError, setBranchError] = useState<string | null>(null);
   const [barNotice, setBarNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    void probeExternalClis();
-  }, [probeExternalClis]);
 
   useEffect(() => {
     if (conversationId) {
@@ -193,27 +187,8 @@ export function WorkspaceBar({
           </div>
         )}
 
-        {/* Right badges & controls */}
+        {/* Right controls */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {externalClis.map((cli) => (
-            <Badge
-              key={cli.name}
-              variant={cli.available ? "emerald" : "neutral"}
-              title={
-                cli.available
-                  ? `${cli.binaryPath ?? cli.name} ${cli.version ?? ""}`.trim()
-                  : tr("workspace.cliMissing", { name: cli.name })
-              }
-            >
-              <Terminal className="h-2.5 w-2.5 shrink-0" />
-              <span>
-                {cli.available
-                  ? tr("workspace.cliAvailable", { name: cli.name })
-                  : tr("workspace.cliMissing", { name: cli.name })}
-              </span>
-            </Badge>
-          ))}
-
           {isBound && status?.isGitRepo && (
             <>
               <Button

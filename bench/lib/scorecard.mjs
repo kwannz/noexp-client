@@ -93,6 +93,12 @@ export function renderMarkdown(card, meta) {
     ["G", "G · Compaction (second wave)"],
     ["P", "P · Cross-cutting probes (second wave)"],
     ["J", "J · External capabilities (second wave)"],
+    ["K", "K · Frontend UX"],
+    ["T", "T · Backend truthfulness"],
+    ["M", "M · Dynamic model catalog"],
+    ["L", "L · First-token latency breakdown"],
+    ["R", "R · OS sandbox isolation"],
+    ["S", "S · Environment & context security isolation"],
     ["X", "Extra observations (not pre-registered)"],
   ];
   for (const [prefix, title] of groups) {

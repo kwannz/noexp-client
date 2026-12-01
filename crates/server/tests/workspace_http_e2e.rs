@@ -421,7 +421,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     assert!(http_status.is_git_repo);
     assert!(http_status.context_files.contains(&"CLAUDE.md".to_string()));
 
-    // Dual-shell parity check on GetWorkspaceStatus & RunDiagnose (8 probes including external_cli)
+    // Dual-shell parity check on GetWorkspaceStatus & RunDiagnose (7 real subsystem probes; no external_cli)
     let direct_status = direct_ctx
         .get_workspace_status(&conv.id)
         .await
@@ -430,8 +430,8 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     assert_eq!(http_status.context_files, direct_status.context_files);
 
     let diag: DiagnoseReport = direct_ctx.run_diagnose().await.expect("diagnose");
-    assert_eq!(diag.items.len(), 8);
-    assert!(diag.items.iter().any(|i| i.subsystem == "external_cli"));
+    assert_eq!(diag.items.len(), 7);
+    assert!(!diag.items.iter().any(|i| i.subsystem == "external_cli"));
 
     let wt_resp = post_cmd(
         port,

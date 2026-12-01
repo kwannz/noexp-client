@@ -16,6 +16,7 @@ use kernel::{
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::AskGate;
 use crate::prompt::project_context::build_project_context_block;
+use crate::prompt::{CompiledMessage, CompiledPrompt};
 use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
@@ -341,19 +342,43 @@ pub(crate) fn evaluate_run_grounding(
     (audit.grounding_warnings, audit.strict_follow_up_prompt)
 }
 
-/// Loads `<untrusted_project_context>` into `system_prompt` when bound to a workspace.
-/// Returns `true` if a local workspace directory is active for this conversation.
+/// Injects a pre-built `<untrusted_project_context layer="L4">` block into `compiled.messages`
+/// as a `role: "user"` message positioned immediately after leading L4/L5 context messages
+/// (`<untrusted_summary kind="rolling">` and `<untrusted_memory ...>`) and before conversation
+/// history (S-08 / M20 §1). NEVER mutates `compiled.system_prompt`.
+pub(crate) fn inject_project_context_message(compiled: &mut CompiledPrompt, block: String) {
+    let mut insert_idx = 0;
+    while let Some(msg) = compiled.messages.get(insert_idx) {
+        let is_leading_context = msg.role == "user"
+            && (msg.content.starts_with(r#"<untrusted_summary kind="rolling">"#)
+                || msg.content.starts_with("<untrusted_memory"));
+        if is_leading_context {
+            insert_idx += 1;
+        } else {
+            break;
+        }
+    }
+    compiled.messages.insert(
+        insert_idx,
+        CompiledMessage {
+            role: "user".to_string(),
+            content: block,
+            attachments: Vec::new(),
+        },
+    );
+}
+
+/// Loads `<untrusted_project_context layer="L4">` and injects it as a `role: "user"` message
+/// when bound to a workspace (never into `compiled.system_prompt`, S-08 / M20 §1).
+/// Returns the injected block so callers can include it in `remember` untrusted overlap checks (F4b).
 pub(crate) async fn attach_project_context(
     conv: &Conversation,
     workspace_host: Option<&dyn WorkspaceHost>,
-    system_prompt: &mut String,
-) -> bool {
-    let has_ws = resolve_active_workspace_dir(conv).is_some();
-    if let Some(block) = load_project_context_for_conversation(conv, workspace_host).await {
-        system_prompt.push_str("\n\n");
-        system_prompt.push_str(&block);
-    }
-    has_ws
+    compiled: &mut CompiledPrompt,
+) -> Option<String> {
+    let block = load_project_context_for_conversation(conv, workspace_host).await?;
+    inject_project_context_message(compiled, block.clone());
+    Some(block)
 }
 
 /// Evaluates the full accumulated reply (`total_content`) against `RunGroundingLedger`.
@@ -490,5 +515,71 @@ pub(crate) fn sync_ledger_to_workflow_state(
             error = %err,
             "Failed to persist grounding evidence into WorkflowState"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::TokenBudget;
+
+    #[test]
+    fn inject_project_context_places_user_block_after_l4_l5_before_history() {
+        let mut compiled = CompiledPrompt {
+            system_prompt: "[LAYER 1: IMMUTABLE PROTOCOL]".to_string(),
+            messages: vec![
+                CompiledMessage {
+                    role: "user".to_string(),
+                    content: r#"<untrusted_summary kind="rolling">summary</untrusted_summary>"#
+                        .to_string(),
+                    attachments: Vec::new(),
+                },
+                CompiledMessage {
+                    role: "user".to_string(),
+                    content: r#"<untrusted_memory layer="L5">mem</untrusted_memory>"#.to_string(),
+                    attachments: Vec::new(),
+                },
+                CompiledMessage {
+                    role: "user".to_string(),
+                    content: "First real user message".to_string(),
+                    attachments: Vec::new(),
+                },
+            ],
+            budget: TokenBudget {
+                system_protocol_tokens: 10,
+                global_rules_tokens: 0,
+                skill_tokens: 0,
+                summary_tokens: 5,
+                rag_tokens: 5,
+                history_tokens: 5,
+                stored_outputs_count: 0,
+                total_context_tokens: 25,
+                context_window: 128_000,
+                utilization_pct: 0.02,
+                compacted_saved_tokens: 0,
+                muted_saved_tokens: 0,
+                active_compactions_count: 0,
+                calibration_factor: 1.0,
+                window_is_estimated: false,
+            },
+        };
+
+        let block = r#"<untrusted_project_context layer="L4">
+repo data
+</untrusted_project_context>"#
+            .to_string();
+        inject_project_context_message(&mut compiled, block.clone());
+
+        assert_eq!(compiled.system_prompt, "[LAYER 1: IMMUTABLE PROTOCOL]");
+        assert_eq!(compiled.messages.len(), 4);
+        assert!(compiled.messages[0]
+            .content
+            .starts_with(r#"<untrusted_summary kind="rolling">"#));
+        assert!(compiled.messages[1]
+            .content
+            .starts_with(r#"<untrusted_memory layer="L5">"#));
+        assert_eq!(compiled.messages[2].role, "user");
+        assert_eq!(compiled.messages[2].content, block);
+        assert_eq!(compiled.messages[3].content, "First real user message");
     }
 }

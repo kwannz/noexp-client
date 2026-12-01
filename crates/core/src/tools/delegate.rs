@@ -492,13 +492,29 @@ pub fn enforce_evidence_requirement(result: DelegateResult) -> DelegateResult {
 
 /// Store-backed variant of `enforce_evidence_requirement` that verifies every candidate
 /// evidence reference ID (including `ref_*`, `artifact_*`, `out_*`, etc.) actually exists in
-/// `store` so model-fabricated reference strings of any prefix are unconditionally rejected.
+/// `store` AND belongs to `conversation_id` (P1 ownership isolation) so fabricated or
+/// cross-conversation reference strings of any prefix are unconditionally rejected.
 pub fn enforce_evidence_requirement_with_store(
     result: DelegateResult,
     store: &dyn Store,
+    conversation_id: &str,
 ) -> DelegateResult {
-    let valid_evidence =
-        filter_valid_evidence(result.evidence.clone(), |id| store.get_stored_output(id).is_ok());
+    let valid_evidence = filter_valid_evidence(result.evidence.clone(), |id| {
+        match store.get_stored_output_for_conversation(conversation_id, id) {
+            Ok(_) => true,
+            Err(AppError::NotFound(_)) => false,
+            Err(err) => {
+                tracing::warn!(
+                    code = err.code(),
+                    conversation_id = %conversation_id,
+                    ref_id = %id,
+                    error = %err,
+                    "Failed to verify delegate evidence ownership; rejecting candidate ref"
+                );
+                false
+            }
+        }
+    });
     downgrade_missing_evidence(result, valid_evidence)
 }
 
@@ -697,8 +713,14 @@ mod tests {
             ]
         );
 
-        // 4. Store-backed check rejects fabricated IDs of ANY prefix (including `ref_*` and `artifact_*`).
+        // 4. Store-backed check rejects fabricated IDs of ANY prefix AND cross-conversation refs (P1).
         let store = SqliteStore::open_in_memory().expect("store");
+        let conv_a = store
+            .create_conversation(Some("Conv A".to_string()), None, None)
+            .expect("conv A");
+        let conv_b = store
+            .create_conversation(Some("Conv B".to_string()), None, None)
+            .expect("conv B");
         let fabricated = enforce_evidence_requirement_with_store(
             DelegateResult::new(
                 DelegateStatus::Completed,
@@ -710,21 +732,41 @@ mod tests {
                 ],
             ),
             &store,
+            &conv_a.id,
         );
         assert_eq!(fabricated.status, DelegateStatus::Incomplete);
         assert!(fabricated.evidence.is_empty());
 
-        // Persisting the actual StoredOutput lets it pass store-backed verification.
+        // Persisting the actual StoredOutput under conv_a lets conv_a pass, while conv_b MUST fail.
         store
-            .save_stored_output(&StoredOutput {
-                ref_id: "ref_tool_real01".to_string(),
-                source: "tool:ssh_exec".to_string(),
-                preview: "nginx active".to_string(),
-                content: "active (running)".to_string(),
-                total_chars: 16,
-                created_at: "2026-12-01T00:00:00Z".to_string(),
-            })
+            .save_stored_output_for_conversation(
+                Some(&conv_a.id),
+                &StoredOutput {
+                    ref_id: "ref_tool_real01".to_string(),
+                    source: "tool:ssh_exec".to_string(),
+                    preview: "nginx active".to_string(),
+                    content: "active (running)".to_string(),
+                    total_chars: 16,
+                    created_at: "2026-12-01T00:00:00Z".to_string(),
+                },
+            )
             .expect("save offloaded ref");
+
+        let cross_conv = enforce_evidence_requirement_with_store(
+            DelegateResult::new(
+                DelegateStatus::Completed,
+                "Claimed A's ref from B",
+                vec!["ref_tool_real01".to_string()],
+            ),
+            &store,
+            &conv_b.id,
+        );
+        assert_eq!(
+            cross_conv.status,
+            DelegateStatus::Incomplete,
+            "delegate in conversation B must not cite conversation A's stored output as evidence"
+        );
+        assert!(cross_conv.evidence.is_empty());
 
         let real_backed = enforce_evidence_requirement_with_store(
             DelegateResult::new(
@@ -733,6 +775,7 @@ mod tests {
                 vec!["ref_tool_real01".to_string()],
             ),
             &store,
+            &conv_a.id,
         );
         assert_eq!(real_backed.status, DelegateStatus::Completed);
         assert_eq!(real_backed.evidence, vec!["ref_tool_real01".to_string()]);

@@ -330,10 +330,13 @@ export const ipc = {
     });
   },
 
-  async fetchStoredOutput(refId: string): Promise<StoredOutput> {
+  async fetchStoredOutput(
+    refId: string,
+    conversationId?: string | null,
+  ): Promise<StoredOutput> {
     return callCommand<StoredOutput>({
       cmd: "fetch_stored_output",
-      args: { refId },
+      args: { refId, conversationId: conversationId ?? null },
     });
   },
 

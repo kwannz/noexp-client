@@ -48,6 +48,7 @@ import { runCompaction } from "./scenarios/compaction.mjs";
 import { runProbes } from "./scenarios/probes.mjs";
 import { runExternal } from "./scenarios/external.mjs";
 import { runKeychain } from "./scenarios/keychain.mjs";
+import { runUntrustedContextIsolation } from "./scenarios/s2-untrusted-context.mjs";
 import { runUi } from "./scenarios/ui.mjs";
 import { runTruthfulness } from "./scenarios/truthfulness.mjs";
 import { runModelsCatalog } from "./scenarios/models-catalog.mjs";
@@ -234,6 +235,12 @@ async function main() {
         const g0 = Date.now();
         await fn(ctx);
         say(`group ${id} done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
+      }
+      if ((want("D") || want("S") || want("S2")) && !card.has("S2")) {
+        say("check S2: untrusted project context boundary isolation");
+        const g0 = Date.now();
+        await runUntrustedContextIsolation(ctx);
+        say(`check S2 done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
       }
     }
     if (want("E")) {

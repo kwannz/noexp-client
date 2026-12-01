@@ -435,7 +435,11 @@ test("[R3-2A-4] Trilingual merged Phase 2 keys parity, round3P2Keys deleted, zer
   assert.match(readmeSrc, /Shift\+Tab/);
   assert.match(readmeSrc, /Read-Before-Edit/);
   assert.match(readmeSrc, /Plan-First Workflows/);
-  assert.match(readmeSrc, /claude.*codex/i);
+  assert.doesNotMatch(
+    readmeSrc,
+    /claude.*codex/i,
+    "README must not claim decorative claude/codex CLI probing (U20)",
+  );
 
   const checkReport = await runAllChecks(path.resolve("."));
   assert.equal(

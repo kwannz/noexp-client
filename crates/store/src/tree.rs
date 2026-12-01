@@ -203,7 +203,9 @@ impl TreeEngine {
         };
         let context_window = known_model_context_window(&conversation.active_model);
         let window_is_estimated = !is_known_curated_model(&conversation.active_model);
-        let stored_outputs_count = self.store.count_stored_outputs()?;
+        let stored_outputs_count = self
+            .store
+            .count_stored_outputs_for_conversation(&conversation.id)?;
         let segments = self.store.list_compaction_segments(&conversation.id)?;
         let active_segments: Vec<CompactionSegment> =
             segments.into_iter().filter(|s| !s.restored).collect();

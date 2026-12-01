@@ -169,6 +169,7 @@ impl AppContext {
             }
         }
         self.approval_gate.clear_session_prefixes(conversation_id);
+        self.runner.clear_untrusted_corpus(conversation_id);
         self.store.delete_conversation(conversation_id)
     }
 
@@ -225,8 +226,20 @@ impl AppContext {
         self.store.get_tree_view(conversation_id)
     }
 
-    pub fn fetch_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput> {
-        self.store.get_stored_output(ref_id)
+    /// Fetches a stored output respecting P1 conversation ownership:
+    /// - With `Some(conv_id)`, matches strictly `WHERE ref_id = ?1 AND conversation_id = ?2`.
+    /// - With `None`/empty (standalone terminal/SSH), matches strictly `WHERE ref_id = ?1 AND conversation_id IS NULL`.
+    pub fn fetch_stored_output(
+        &self,
+        ref_id: &str,
+        conversation_id: Option<&str>,
+    ) -> AppResult<StoredOutput> {
+        match conversation_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(conv_id) => self
+                .store
+                .get_stored_output_for_conversation(conv_id, ref_id),
+            None => self.store.get_stored_output(ref_id),
+        }
     }
 
     pub async fn enhance_prompt(

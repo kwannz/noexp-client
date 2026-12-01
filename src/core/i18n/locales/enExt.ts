@@ -390,8 +390,6 @@ export const enExt = {
   "workspace.rollbackConfirmAction": "Confirm Rollback",
   "workspace.rollbackCancel": "Cancel",
   "workspace.rollbackDone": "Workspace restored to checkpoint.",
-  "workspace.cliAvailable": "{name} ready",
-  "workspace.cliMissing": "{name} not found",
   "workspace.contextFiles": "Context: {files}",
   "workspace.refresh": "Refresh",
 

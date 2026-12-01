@@ -237,8 +237,20 @@ impl Store for SqliteStore {
         SqliteStore::get_stored_output(self, ref_id)
     }
 
+    fn get_stored_output_for_conversation(
+        &self,
+        conversation_id: &str,
+        ref_id: &str,
+    ) -> AppResult<StoredOutput> {
+        SqliteStore::get_stored_output_for_conversation(self, conversation_id, ref_id)
+    }
+
     fn count_stored_outputs(&self) -> AppResult<usize> {
         SqliteStore::count_stored_outputs(self)
+    }
+
+    fn count_stored_outputs_for_conversation(&self, conversation_id: &str) -> AppResult<usize> {
+        SqliteStore::count_stored_outputs_for_conversation(self, conversation_id)
     }
 
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>> {

@@ -1,4 +1,4 @@
-//! Unified `LocalWorkspaceHost` implementing all 8 methods of `kernel::WorkspaceHost`
+//! Unified `LocalWorkspaceHost` implementing `kernel::WorkspaceHost`
 //! (`crates/drivers/src/workspace_git/host.rs`).
 
 use std::path::PathBuf;
@@ -8,15 +8,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use kernel::{
-    AppResult, ExternalCliTool, GitCheckpoint, SandboxAvailability, TerminalExecRequest,
-    TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus,
+    AppResult, GitCheckpoint, SandboxAvailability, TerminalExecRequest, TerminalExecResult,
+    TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus,
 };
 
-use crate::cli_agents;
 use crate::terminal::{probe_sandbox_availability, ManagedTerminal};
 use crate::workspace_git;
 
-/// Production `WorkspaceHost` backed by `ManagedTerminal`, `workspace_git`, and `cli_agents`.
+/// Production `WorkspaceHost` backed by `ManagedTerminal` and `workspace_git`.
 #[derive(Debug, Clone, Default)]
 pub struct LocalWorkspaceHost {
     terminal: ManagedTerminal,
@@ -105,9 +104,5 @@ impl WorkspaceHost for LocalWorkspaceHost {
 
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool> {
         Ok(self.terminal.cancel(exec_id))
-    }
-
-    async fn probe_cli_agents(&self) -> AppResult<Vec<ExternalCliTool>> {
-        cli_agents::probe_cli_agents().await
     }
 }

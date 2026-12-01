@@ -11,7 +11,7 @@ use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
-    CustomRoleConfig, ExternalCliTool, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
+    CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
     GuardRuleException, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
     MemorySearchHit, MessageNode, MessageRole,
     ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
@@ -67,7 +67,9 @@ pub trait Store: Send + Sync {
     fn save_stored_output(&self, entry: &StoredOutput) -> AppResult<StoredOutput>;
     fn save_stored_output_for_conversation(&self, _conversation_id: Option<&str>, entry: &StoredOutput) -> AppResult<StoredOutput> { self.save_stored_output(entry) }
     fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput>;
+    fn get_stored_output_for_conversation(&self, conversation_id: &str, ref_id: &str) -> AppResult<StoredOutput>;
     fn count_stored_outputs(&self) -> AppResult<usize>;
+    fn count_stored_outputs_for_conversation(&self, conversation_id: &str) -> AppResult<usize>;
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>>;
     fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig>;
     fn save_ssh_profile(&self, profile: &SshHostConfig) -> AppResult<SshHostConfig>;
@@ -254,5 +256,4 @@ pub trait WorkspaceHost: Send + Sync {
         self.exec_terminal(req, on_chunk).await
     }
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
-    async fn probe_cli_agents(&self) -> AppResult<Vec<ExternalCliTool>>;
 }

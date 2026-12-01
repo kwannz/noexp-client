@@ -473,16 +473,87 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
         .save_stored_output_for_conversation(Some(&conv_b.id), &ref_b)
         .expect("save ref B");
     assert_eq!(store.count_stored_outputs().expect("count before"), 2);
+    assert_eq!(
+        store
+            .count_stored_outputs_for_conversation(&conv_a.id)
+            .expect("count conv A"),
+        1
+    );
+    assert_eq!(
+        store
+            .count_stored_outputs_for_conversation(&conv_b.id)
+            .expect("count conv B"),
+        1
+    );
+    // P1: Cross-conversation AND omitted-conversation reads MUST be rejected with NotFound (STO-404),
+    // without leaking existence.
+    let cross_err = store
+        .get_stored_output_for_conversation(&conv_b.id, "ref_tool_conv_a")
+        .expect_err("conv B must not read conv A stored output");
+    assert_eq!(cross_err.code(), "STO-404");
+    assert!(matches!(cross_err, kernel::AppError::NotFound(_)));
+    let omitted_err = store
+        .get_stored_output("ref_tool_conv_a")
+        .expect_err("omitting conversation_id must NOT read conversation-owned stored output");
+    assert_eq!(omitted_err.code(), "STO-404");
+    assert!(matches!(omitted_err, kernel::AppError::NotFound(_)));
+    assert_eq!(
+        store
+            .get_stored_output_for_conversation(&conv_a.id, "ref_tool_conv_a")
+            .expect("owner conv A reads own ref")
+            .content,
+        "full output A"
+    );
+
+    // Standalone (unscoped) stored output (conversation_id IS NULL) is readable only unscoped.
+    let ref_standalone = kernel::StoredOutput {
+        ref_id: "ref_term_standalone".to_string(),
+        source: "terminal_exec".to_string(),
+        preview: "standalone".to_string(),
+        content: "standalone terminal output".to_string(),
+        total_chars: 26,
+        created_at: String::new(),
+    };
+    store
+        .save_stored_output_for_conversation(None, &ref_standalone)
+        .expect("save standalone ref");
+    assert_eq!(
+        store
+            .get_stored_output("ref_term_standalone")
+            .expect("unscoped read accesses standalone row")
+            .content,
+        "standalone terminal output"
+    );
+    assert!(
+        matches!(
+            store.get_stored_output_for_conversation(&conv_a.id, "ref_term_standalone"),
+            Err(kernel::AppError::NotFound(_))
+        ),
+        "conversation-scoped read must not match standalone NULL row"
+    );
 
     assert!(store.delete_conversation(&conv_a.id).expect("delete conv A"));
-    assert_eq!(store.count_stored_outputs().expect("count after"), 1);
+    assert_eq!(store.count_stored_outputs().expect("count after"), 2);
     assert!(
-        matches!(store.get_stored_output("ref_tool_conv_a"), Err(kernel::AppError::NotFound(_))),
+        matches!(
+            store.get_stored_output_for_conversation(&conv_a.id, "ref_tool_conv_a"),
+            Err(kernel::AppError::NotFound(_))
+        ),
         "ref belonging to deleted conversation must be removed"
     );
     assert_eq!(
-        store.get_stored_output("ref_tool_conv_b").expect("ref B kept").content,
+        store
+            .get_stored_output_for_conversation(&conv_b.id, "ref_tool_conv_b")
+            .expect("ref B kept for owner B")
+            .content,
         "full output B"
+    );
+    assert!(
+        matches!(
+            store.get_stored_output("ref_tool_conv_b"),
+            Err(kernel::AppError::NotFound(_))
+        ),
+        "omitted conversation_id must still reject surviving conv B ref"
     );
 }
 

@@ -304,7 +304,11 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }));
 
     try {
-      const stored = await ipc.fetchStoredOutput(refId);
+      const entry = get().entries.find((item) => item.execId === execId);
+      const stored = await ipc.fetchStoredOutput(
+        refId,
+        entry?.conversationId ?? null,
+      );
       set((state) => ({
         expandedOutputs: {
           ...state.expandedOutputs,
