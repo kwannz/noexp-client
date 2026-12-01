@@ -745,6 +745,7 @@ impl RunEngine {
                         )
                         .await;
                     if let Ok(final_out) = wrap_out {
+                        reported_usage.accumulate(final_out.reported_usage);
                         if !final_out.content.is_empty() {
                             if !total_content.is_empty() {
                                 total_content.push('\n');
@@ -752,7 +753,7 @@ impl RunEngine {
                             total_content.push_str(&final_out.content);
                         }
                     }
-                    return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started));
+                    return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
                 }
                 let lock_key = extract_resource_lock_key_scoped(
                     tc,
@@ -942,7 +943,7 @@ impl RunEngine {
                 &mut claude_messages,
                 &mut openai_messages,
             ) {
-                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started).with_usage(reported_usage));
             }
             // Refresh cancel receiver snapshot
             let _has_changed = spec.cancel_rx.has_changed();

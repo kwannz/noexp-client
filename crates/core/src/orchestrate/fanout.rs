@@ -22,10 +22,12 @@ use kernel::{
     WorktreeMergeOutcome,
 };
 
+use crate::guard::grounding::RunGroundingLedger;
+use crate::orchestrate::delegate_runner::parse_worker_v2_output;
 use crate::run::runner::RunEngine;
 use crate::run::sub_run::SubRunSpec;
-use crate::run::workspace_hooks::resolve_active_workspace_dir;
-use crate::tools::delegate::BuiltInRole;
+use crate::run::workspace_hooks::{register_run_ledger, resolve_active_workspace_dir};
+use crate::tools::delegate::{BuiltInRole, DelegateStatus};
 
 const MIN_FANOUT_TARGETS: usize = 2;
 const MAX_FANOUT_TARGETS: usize = 4;
@@ -513,10 +515,18 @@ impl FanoutController {
                 };
 
                 let branch_started = Instant::now();
+                let parent_ledger_id = format!("fanout-parent-{sid_c}-{idx}");
+                let branch_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
+                let ledger_guard = register_run_ledger(
+                    &runner_c.run_ledgers,
+                    &parent_ledger_id,
+                    &branch_ledger,
+                );
                 let spec = SubRunSpec {
                     run_id: run_id.clone(),
-                    // Unique per-branch parent_run_id ensures an isolated RunGroundingLedger per branch.
-                    parent_run_id: format!("fanout-parent-{sid_c}-{idx}"),
+                    // Unique per-branch parent_run_id registered with RAII guard ensures an isolated
+                    // RunGroundingLedger per branch and zero entry leaks on any exit path.
+                    parent_run_id: parent_ledger_id,
                     conversation_id: conv_id,
                     role: BuiltInRole::Builder,
                     custom_role: None,
@@ -538,7 +548,22 @@ impl FanoutController {
                         Some(PathBuf::from(&wt_path)),
                     )
                     .await;
+                drop(ledger_guard);
                 let elapsed_ms = branch_started.elapsed().as_millis() as u64;
+
+                let ledger_verification_status = {
+                    let guard = match branch_ledger.lock() {
+                        Ok(g) => g,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    if !guard.failed_commands().is_empty() {
+                        "failed".to_string()
+                    } else if !guard.verified_commands().is_empty() {
+                        "passed".to_string()
+                    } else {
+                        "unverified".to_string()
+                    }
+                };
 
                 let (status, verification_status, reply, error, prompt_tokens, completion_tokens, duration_ms) =
                     match exec_res {
@@ -551,15 +576,51 @@ impl FanoutController {
                             out.completion_tokens,
                             out.duration_ms,
                         ),
-                        Ok(out) => (
-                            "completed".to_string(),
-                            "passed".to_string(),
-                            out.content,
-                            None,
-                            out.prompt_tokens,
-                            out.completion_tokens,
-                            out.duration_ms,
-                        ),
+                        Ok(out) => {
+                            let parsed = parse_worker_v2_output(&out.content);
+                            match parsed.reported_status {
+                                Some(DelegateStatus::Failed) => (
+                                    "failed".to_string(),
+                                    "failed".to_string(),
+                                    parsed.conclusion.clone(),
+                                    if parsed.conclusion.is_empty() {
+                                        Some("Model reported task failed".to_string())
+                                    } else {
+                                        Some(parsed.conclusion)
+                                    },
+                                    out.prompt_tokens,
+                                    out.completion_tokens,
+                                    out.duration_ms,
+                                ),
+                                Some(DelegateStatus::Incomplete) => (
+                                    "incomplete".to_string(),
+                                    ledger_verification_status,
+                                    parsed.conclusion,
+                                    None,
+                                    out.prompt_tokens,
+                                    out.completion_tokens,
+                                    out.duration_ms,
+                                ),
+                                Some(DelegateStatus::Cancelled) => (
+                                    "cancelled".to_string(),
+                                    "cancelled".to_string(),
+                                    parsed.conclusion,
+                                    None,
+                                    out.prompt_tokens,
+                                    out.completion_tokens,
+                                    out.duration_ms,
+                                ),
+                                Some(DelegateStatus::Completed) | None => (
+                                    "completed".to_string(),
+                                    ledger_verification_status,
+                                    parsed.conclusion,
+                                    None,
+                                    out.prompt_tokens,
+                                    out.completion_tokens,
+                                    out.duration_ms,
+                                ),
+                            }
+                        }
                         Err(err) => (
                             "failed".to_string(),
                             "failed".to_string(),
@@ -663,7 +724,7 @@ impl FanoutController {
         let any_completed = final_session
             .branches
             .iter()
-            .any(|b| b.status == "completed");
+            .any(|b| b.status == "completed" || b.status == "incomplete");
         let all_cancelled = final_session
             .branches
             .iter()

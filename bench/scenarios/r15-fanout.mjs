@@ -66,7 +66,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     "shared.txt": "line1\nvalue=baseline\nline3\n",
   });
   const conv = (await newConversation(g, "r15 parallel comparison")).id;
-  await bindWorkspace(g, conv, ws, "auto_edit");
+  await bindWorkspace(g, conv, ws, "auto");
 
   g.gateway.on("R15A_EDIT", (rec) => {
     const model = rec.model ?? "unknown";
@@ -101,6 +101,18 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
         ],
       };
     }
+    if (toolCount === 2 && model === "fanout-alpha") {
+      return {
+        chunks: [`[${model}] verifying shared.txt`],
+        toolCalls: [
+          {
+            id: `call_${model}_verify`,
+            name: "workspace_terminal_exec",
+            arguments: JSON.stringify({ command: "test -f shared.txt" }),
+          },
+        ],
+      };
+    }
     return {
       chunks: [`Done updating shared.txt for ${model}.`],
     };
@@ -124,7 +136,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     session.branches.every(
       (b) =>
         b.status === "completed" &&
-        b.verificationStatus === "passed" &&
+        b.verificationStatus === (b.modelId === "fanout-alpha" ? "passed" : "unverified") &&
         b.changedFiles?.includes("shared.txt") &&
         String(b.diff ?? "").includes(`+value=from-${b.modelId}`),
     );
@@ -165,7 +177,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     "shared.txt": "line1\nvalue=baseline\nline3\n",
   });
   const convClean = (await newConversation(g, "r15 clean merge")).id;
-  await bindWorkspace(g, convClean, wsClean, "auto_edit");
+  await bindWorkspace(g, convClean, wsClean, "auto");
 
   const cleanSession = await g.client.command("start_prompt_fanout", {
     conversationId: convClean,

@@ -71,10 +71,12 @@ function statusBadgeVariant(
       return "cool";
     case "conflict":
     case "interrupted":
+    case "incomplete":
       return "warm";
     case "failed":
     case "merge_failed":
       return "danger";
+    case "unverified":
     default:
       return "neutral";
   }
@@ -84,13 +86,13 @@ function BranchStatusIcon({ status }: { status: string }) {
   if (status === "running") {
     return <Loader2 className="h-3 w-3 animate-spin text-accent-cool shrink-0" />;
   }
-  if (status === "completed" || status === "passed") {
+  if (status === "passed") {
     return <CheckCircle2 className="h-3 w-3 text-accent-emerald shrink-0" />;
   }
   if (status === "failed") {
     return <XCircle className="h-3 w-3 text-accent-rose shrink-0" />;
   }
-  if (status === "interrupted" || status === "conflict") {
+  if (status === "interrupted" || status === "conflict" || status === "incomplete") {
     return <AlertTriangle className="h-3 w-3 text-accent-warm shrink-0" />;
   }
   return <Clock className="h-3 w-3 text-ink-muted shrink-0" />;
@@ -183,6 +185,10 @@ export function FanoutComparisonBar({
         return t("fanout.status.running");
       case "completed":
         return t("fanout.status.completed");
+      case "incomplete":
+        return t("fanout.status.incomplete");
+      case "unverified":
+        return t("fanout.status.unverified");
       case "passed":
         return t("fanout.status.passed");
       case "failed":
@@ -309,7 +315,13 @@ export function FanoutComparisonBar({
                   : "border-hairline bg-elevated/60 text-ink-secondary hover:text-ink-primary",
               )}
             >
-              <BranchStatusIcon status={branch.verificationStatus || branch.status} />
+              <BranchStatusIcon
+                status={
+                  branch.status === "failed" || branch.status === "incomplete"
+                    ? branch.status
+                    : branch.verificationStatus || branch.status
+                }
+              />
               <span className="font-mono text-[11px] font-medium max-w-[160px] truncate">
                 {branch.modelId}
               </span>

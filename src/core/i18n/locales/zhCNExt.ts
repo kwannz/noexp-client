@@ -507,6 +507,8 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "fanout.status.pending": "等待中",
   "fanout.status.running": "运行中",
   "fanout.status.completed": "就绪",
+  "fanout.status.incomplete": "未完成",
+  "fanout.status.unverified": "未校验",
   "fanout.status.passed": "通过",
   "fanout.status.failed": "失败",
   "fanout.status.cancelled": "已取消",

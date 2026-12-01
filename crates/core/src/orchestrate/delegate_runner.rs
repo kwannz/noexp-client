@@ -148,13 +148,13 @@ struct WorkerV2Payload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedWorkerOutput {
-    reported_status: Option<DelegateStatus>,
-    conclusion: String,
-    declared_evidence: Vec<String>,
+pub(crate) struct ParsedWorkerOutput {
+    pub(crate) reported_status: Option<DelegateStatus>,
+    pub(crate) conclusion: String,
+    pub(crate) declared_evidence: Vec<String>,
 }
 
-fn parse_worker_v2_output(raw: &str) -> ParsedWorkerOutput {
+pub(crate) fn parse_worker_v2_output(raw: &str) -> ParsedWorkerOutput {
     let trimmed = raw.trim();
     match serde_json::from_str::<WorkerV2Payload>(trimmed) {
         Ok(payload) => {

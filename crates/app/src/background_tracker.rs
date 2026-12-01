@@ -493,6 +493,13 @@ impl AppContext {
     }
 
     pub async fn cancel_background_task(&self, task_id: &str) -> AppResult<bool> {
+        if let Some(sid) = task_id.strip_prefix("fanout:") {
+            return match self.discard_fanout(sid, self.broadcast_sink()).await {
+                Ok(_) => Ok(true),
+                Err(kernel::AppError::NotFound(_)) => Ok(false),
+                Err(err) => Err(err),
+            };
+        }
         if task_id.starts_with(core::run::background_cmd::BG_CMD_TASK_PREFIX) {
             let stopped = self.runner.background_commands().stop_job(task_id);
             let sink = self.broadcast_sink();

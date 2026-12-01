@@ -537,6 +537,8 @@ export const enExt = {
   "fanout.status.pending": "Pending",
   "fanout.status.running": "Running",
   "fanout.status.completed": "Ready",
+  "fanout.status.incomplete": "Incomplete",
+  "fanout.status.unverified": "Unverified",
   "fanout.status.passed": "Passed",
   "fanout.status.failed": "Failed",
   "fanout.status.cancelled": "Cancelled",

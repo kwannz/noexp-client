@@ -507,6 +507,8 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "fanout.status.pending": "等待中",
   "fanout.status.running": "執行中",
   "fanout.status.completed": "就緒",
+  "fanout.status.incomplete": "未完成",
+  "fanout.status.unverified": "未校驗",
   "fanout.status.passed": "通過",
   "fanout.status.failed": "失敗",
   "fanout.status.cancelled": "已取消",

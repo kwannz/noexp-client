@@ -3,11 +3,36 @@
 
 use std::sync::Arc;
 
-use kernel::{AppResult, EventSink, FanoutSessionView};
+use kernel::{AppResult, EventSink, FanoutSessionView, RunEvent};
 
+use crate::background_tracker::BackgroundTaskTracker;
 use crate::wiring::AppContext;
 
+struct FanoutTrackedSink {
+    tracker: Arc<BackgroundTaskTracker>,
+    inner: Arc<dyn EventSink>,
+}
+
+impl EventSink for FanoutTrackedSink {
+    fn emit(&self, event: RunEvent) {
+        if let RunEvent::BackgroundTaskUpdated(ref info) = event {
+            if let Some(sid) = info.task_id.strip_prefix("fanout:") {
+                self.tracker
+                    .record_external_task(info.clone(), Some(sid.to_string()));
+            }
+        }
+        self.inner.emit(event);
+    }
+}
+
 impl AppContext {
+    fn wrap_fanout_sink(&self, sink: Arc<dyn EventSink>) -> Arc<dyn EventSink> {
+        Arc::new(FanoutTrackedSink {
+            tracker: Arc::clone(&self.background_tracker),
+            inner: sink,
+        })
+    }
+
     pub async fn start_prompt_fanout(
         &self,
         conversation_id: &str,
@@ -15,8 +40,9 @@ impl AppContext {
         targets: &[String],
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
+        let tracked = self.wrap_fanout_sink(sink);
         self.fanout
-            .start_prompt_fanout(&self.runner, conversation_id, prompt, targets, sink)
+            .start_prompt_fanout(&self.runner, conversation_id, prompt, targets, tracked)
             .await
     }
 
@@ -35,8 +61,9 @@ impl AppContext {
         branch_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
+        let tracked = self.wrap_fanout_sink(sink);
         self.fanout
-            .merge_fanout_branch(&self.runner, session_id, branch_id, sink)
+            .merge_fanout_branch(&self.runner, session_id, branch_id, tracked)
             .await
     }
 
@@ -45,8 +72,9 @@ impl AppContext {
         session_id: &str,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<FanoutSessionView> {
+        let tracked = self.wrap_fanout_sink(sink);
         self.fanout
-            .discard_fanout(&self.runner, session_id, sink)
+            .discard_fanout(&self.runner, session_id, tracked)
             .await
     }
 }
