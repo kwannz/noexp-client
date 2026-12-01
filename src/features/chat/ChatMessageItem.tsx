@@ -23,6 +23,7 @@ import { Badge, Tooltip } from "@/ui/primitives";
 import { DelegateCard } from "@/features/chat/DelegateCard";
 import { extractDelegateCardsFromContent } from "@/features/chat/delegateEvidence";
 import { MarkdownMessage } from "@/features/chat/MarkdownMessage";
+import { StreamingMessage } from "@/features/chat/StreamingMessage";
 import {
   LiveAgentTrace,
   ReasoningCard,
@@ -124,10 +125,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const keepActionsVisible = msg.mutedFromContext || isRetryOpen;
   const extractedDelegates = useMemo(
     () =>
-      msg.role === "user"
+      msg.role === "user" || isStreamingThis
         ? { cards: [], remainingText: msg.content }
         : extractDelegateCardsFromContent(msg.content, msg.id),
-    [msg.role, msg.content, msg.id],
+    [msg.role, msg.content, msg.id, isStreamingThis],
   );
 
   useEffect(() => {
@@ -285,21 +286,24 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             />
           )}
 
-          {extractedDelegates.cards.map((card) => (
-            <DelegateCard
-              key={card.id}
-              result={card}
-              messageId={msg.id}
-              locatableMessageIds={locatableMessageIds}
-              onPreviewArtifact={onPreviewArtifact}
-              onLocateMessage={onLocateMessage}
-            />
-          ))}
+          {!isStreamingThis &&
+            extractedDelegates.cards.map((card) => (
+              <DelegateCard
+                key={card.id}
+                result={card}
+                messageId={msg.id}
+                locatableMessageIds={locatableMessageIds}
+                onPreviewArtifact={onPreviewArtifact}
+                onLocateMessage={onLocateMessage}
+              />
+            ))}
 
           {!msg.content && isStreamingThis ? null : !msg.content ? (
             <div className="py-1.5 text-[12.5px] text-ink-muted italic">
               {t("chat.noResponse")}
             </div>
+          ) : isStreamingThis ? (
+            <StreamingMessage content={msg.content} />
           ) : extractedDelegates.remainingText ? (
             <MarkdownMessage
               content={extractedDelegates.remainingText}
