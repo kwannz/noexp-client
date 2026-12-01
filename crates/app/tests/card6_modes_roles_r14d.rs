@@ -479,3 +479,295 @@ fn card6_3_direct_delegations_bypasses_initial_main_model_and_synthesizes() {
         assert!(outcome.content.contains("Final synthesis: Researcher verified notes.txt."));
     });
 }
+
+#[test]
+fn card6_7_async_title_refinement_r14d() {
+    use core::prompt::text_gen::{
+        build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
+        resolve_auxiliary_model, AuxTaskKind, MAX_TITLE_CONTEXT_CHARS,
+    };
+    use kernel::{GlobalConfig, MessageNode, MessageRole, SendMessageRequest};
+
+    // 1. Auxiliary model routing for ConversationTitle
+    let mut cfg = GlobalConfig {
+        default_model: "claude-sonnet-4".to_string(),
+        auxiliary_model: Some("gpt-4.1-mini".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_auxiliary_model(&cfg, AuxTaskKind::ConversationTitle, Some("o3-mini")),
+        "gpt-4.1-mini"
+    );
+    cfg.auxiliary_model = None;
+    assert_eq!(
+        resolve_auxiliary_model(&cfg, AuxTaskKind::ConversationTitle, Some("o3-mini")),
+        "o3-mini"
+    );
+    assert_eq!(
+        resolve_auxiliary_model(&cfg, AuxTaskKind::ConversationTitle, None),
+        "claude-sonnet-4"
+    );
+
+    // 2. format_title_context strips system + reasoning, caps <= 8,000 chars, wraps <untrusted_history>
+    let make_node = |id: &str, role: MessageRole, content: String, reasoning: Option<String>| MessageNode {
+        id: id.to_string(),
+        conversation_id: "c1".to_string(),
+        parent_id: None,
+        children_ids: Vec::new(),
+        active_child_id: None,
+        role,
+        model: None,
+        content,
+        reasoning,
+        reasoning_duration_ms: None,
+        muted_from_context: false,
+        token_count: 10,
+        attachments: Vec::new(),
+        token_usage: None,
+        created_at: "2026-12-01T00:00:00Z".to_string(),
+    };
+    let history = vec![
+        make_node("s0", MessageRole::System, "SECRET_SYSTEM_INSTRUCTIONS_DO_NOT_LEAK".to_string(), None),
+        make_node("u1", MessageRole::User, "Fix SQLite WAL lock contention during parallel writes".to_string(), None),
+        make_node(
+            "a1",
+            MessageRole::Assistant,
+            format!("Resolved WAL lock by setting busy_timeout. {}", "x".repeat(9_500)),
+            Some("SECRET_REASONING_TRACE_NEVER_SEND".to_string()),
+        ),
+    ];
+    let formatted = format_title_context(&history);
+    assert!(formatted.starts_with("<untrusted_history>"));
+    assert!(formatted.ends_with("</untrusted_history>"));
+    assert!(
+        formatted.chars().count() <= MAX_TITLE_CONTEXT_CHARS,
+        "format_title_context must stay <= 8000 chars, got {}",
+        formatted.chars().count()
+    );
+    assert!(!formatted.contains("SECRET_SYSTEM_INSTRUCTIONS_DO_NOT_LEAK"));
+    assert!(!formatted.contains("SECRET_REASONING_TRACE_NEVER_SEND"));
+    assert!(formatted.contains("Fix SQLite WAL lock contention"));
+
+    // 3. Exact M8 prompt template & strict JSON + placeholder rejection
+    let (sys_prompt, user_prompt) = build_conversation_title_prompt(&formatted, Some("Fix SQLite WAL"));
+    assert!(sys_prompt.contains("[TASK: GENERATE CONVERSATION TITLE]"));
+    assert!(sys_prompt.contains("Previous title (if any): Fix SQLite WAL"));
+    assert!(sys_prompt.contains("{ \"title\": \"...\", \"needsRefinement\": false }"));
+    assert_eq!(user_prompt, formatted);
+
+    assert!(decode_conversation_title_output(r#"{"title":"title","needsRefinement":false}"#).is_err());
+    assert!(decode_conversation_title_output(r#"{"title":"New Chat","needsRefinement":false}"#).is_err());
+    assert!(decode_conversation_title_output(r#"{"title":"   ","needsRefinement":false}"#).is_err());
+    let valid = decode_conversation_title_output(
+        "```json\n{\"title\":\"Fix SQLite WAL Lock Contention\",\"needsRefinement\":false}\n```",
+    )
+    .expect("valid json title");
+    assert_eq!(valid.title, "Fix SQLite WAL Lock Contention");
+    assert!(!valid.needs_refinement);
+
+    // 4. End-to-end async refinement over loopback HTTP gateway:
+    //    (a) placeholder "title" is rejected without interrupting user or changing local title
+    //    (b) valid JSON updates SQLite title and emits RunEvent::ConversationTitleUpdated
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    rt.block_on(async {
+        use std::sync::{Arc, Mutex as StdMutex};
+        use kernel::{EventSink, ReasoningEffort, RunEvent};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let captured = Arc::new(StdMutex::new(Vec::<serde_json::Value>::new()));
+        let captured_c = Arc::clone(&captured);
+
+        let sse_text = |content: &str| {
+            let chunk = serde_json::json!({
+                "choices": [{ "delta": { "content": content } }]
+            });
+            format!("data: {chunk}\n\ndata: [DONE]\n\n")
+        };
+        let scripts = vec![
+            sse_text("<think>INTERNAL_CHAIN_OF_THOUGHT_A</think>Configured WAL mode and busy_timeout."),
+            sse_text(r#"{"title":"title","needsRefinement":false}"#),
+            sse_text("<think>INTERNAL_CHAIN_OF_THOUGHT_B</think>Migrated auth tokens to Argon2id."),
+            sse_text(r#"{"title":"Migrate Auth Tokens to Argon2id","needsRefinement":false}"#),
+        ];
+
+        let server = tokio::spawn(async move {
+            for script in scripts {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let mut buf = Vec::new();
+                let mut tmp_b = [0u8; 4096];
+                let mut expected_len = None;
+                let mut header_end = None;
+                loop {
+                    let n = stream.read(&mut tmp_b).await.expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp_b[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            let hdr = String::from_utf8_lossy(&buf[..pos]);
+                            for line in hdr.lines() {
+                                if let Some((k, v)) = line.split_once(':') {
+                                    if k.eq_ignore_ascii_case("content-length") {
+                                        expected_len = v.trim().parse::<usize>().ok();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let (Some(he), Some(cl)) = (header_end, expected_len) {
+                        if buf.len() >= he + cl {
+                            break;
+                        }
+                    }
+                }
+                if let Some(he) = header_end {
+                    let body_json: serde_json::Value =
+                        serde_json::from_slice(&buf[he..]).expect("json req");
+                    captured_c.lock().expect("lock").push(body_json);
+                }
+                let http_resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    script.len(),
+                    script
+                );
+                stream.write_all(http_resp.as_bytes()).await.expect("write sse");
+            }
+        });
+
+        let ctx = AppContext::open_in_memory().expect("open_in_memory");
+        let mut cfg = ctx.store.get_config().expect("get config");
+        cfg.gateway_base_url = format!("http://{addr}/v1");
+        cfg.api_key = "test-key".to_string();
+        cfg.default_model = "o3-mini".to_string();
+        cfg.auxiliary_model = Some("gpt-4.1-mini".to_string());
+        ctx.store.save_config(&cfg).expect("save config");
+
+        let events: Arc<StdMutex<Vec<RunEvent>>> = Arc::new(StdMutex::new(Vec::new()));
+        let events_sink = Arc::clone(&events);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev| {
+            events_sink.lock().expect("lock events").push(ev);
+        });
+
+        // --- Conv A: placeholder "title" rejected, instant local title preserved ---
+        let conv_a = ctx
+            .store
+            .create_conversation(Some("New Chat".to_string()), Some("o3-mini".to_string()), None)
+            .expect("create conv A");
+        let (_s_a, prep_a) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv_a.id.clone(),
+                parent_id: None,
+                content: "How do I fix SQLite WAL busy lock contention?".to_string(),
+                model: Some("o3-mini".to_string()),
+                skill_id: None,
+                attachments: Vec::new(),
+                enable_thinking: true,
+                enable_browser: false,
+                reasoning_effort: Some(ReasoningEffort::Medium),
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
+            })
+            .expect("prepare conv A");
+        // Instant 0ms local title is set immediately before execute_run!
+        let local_title_a = ctx.store.get_conversation(&conv_a.id).expect("get conv A").title;
+        assert!(
+            local_title_a.contains("How do I fix SQLite WAL"),
+            "instant local derive_conversation_title must apply immediately, got: {local_title_a}"
+        );
+        ctx.runner.execute_run(prep_a, Arc::clone(&sink)).await.expect("run A");
+
+        // Wait until async title request #1 arrives at gateway
+        for _ in 0..50 {
+            if captured.lock().expect("lock").len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            ctx.store.get_conversation(&conv_a.id).expect("conv A after placeholder").title,
+            local_title_a,
+            "literal 'title' placeholder must be rejected and keep local title"
+        );
+        assert!(
+            !events.lock().expect("events").iter().any(|e| matches!(e, RunEvent::Error(_))),
+            "failed/rejected title refinement must never emit RunEvent::Error"
+        );
+
+        // --- Conv B: valid JSON updates SQLite title & emits ConversationTitleUpdated ---
+        let conv_b = ctx
+            .store
+            .create_conversation(None, Some("o3-mini".to_string()), None)
+            .expect("create conv B");
+        let (_s_b, prep_b) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv_b.id.clone(),
+                parent_id: None,
+                content: "Help me migrate authentication tokens to Argon2id hashing".to_string(),
+                model: Some("o3-mini".to_string()),
+                skill_id: None,
+                attachments: Vec::new(),
+                enable_thinking: true,
+                enable_browser: false,
+                reasoning_effort: Some(ReasoningEffort::High),
+                direct_delegations: Vec::new(),
+                preload_skills: Vec::new(),
+            })
+            .expect("prepare conv B");
+        ctx.runner.execute_run(prep_b, Arc::clone(&sink)).await.expect("run B");
+
+        for _ in 0..50 {
+            if ctx.store.get_conversation(&conv_b.id).expect("conv B").title
+                == "Migrate Auth Tokens to Argon2id"
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        server.await.expect("server join");
+
+        assert_eq!(
+            ctx.store.get_conversation(&conv_b.id).expect("conv B final").title,
+            "Migrate Auth Tokens to Argon2id"
+        );
+        let title_events: Vec<_> = events
+            .lock()
+            .expect("events")
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::ConversationTitleUpdated(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(title_events.len(), 1);
+        assert_eq!(title_events[0].conversation_id, conv_b.id);
+        assert_eq!(title_events[0].title, "Migrate Auth Tokens to Argon2id");
+        assert!(!title_events[0].needs_refinement);
+
+        // Verify aux requests used auxiliary_model ("gpt-4.1-mini"), no reasoning_effort, and stripped reasoning trace
+        let reqs = captured.lock().expect("captured");
+        assert_eq!(reqs.len(), 4);
+        for aux_idx in [1usize, 3usize] {
+            let aux_req = &reqs[aux_idx];
+            assert_eq!(aux_req["model"].as_str(), Some("gpt-4.1-mini"));
+            assert!(
+                aux_req.get("reasoning_effort").is_none(),
+                "auxiliary title call must disable reasoning_effort"
+            );
+            let serialized = aux_req.to_string();
+            assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_A"));
+            assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_B"));
+            assert!(serialized.contains("<untrusted_history>"));
+        }
+    });
+}

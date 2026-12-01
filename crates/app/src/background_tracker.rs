@@ -596,7 +596,8 @@ impl AppContext {
                         | RunEvent::BrowserSpaceUpdated(_)
                         | RunEvent::SshStatusUpdated(_)
                         | RunEvent::MemoryRemembered(_)
-                        | RunEvent::TerminalStreamChunk(_) => {}
+                        | RunEvent::TerminalStreamChunk(_)
+                        | RunEvent::ConversationTitleUpdated(_) => {}
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

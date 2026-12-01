@@ -6,13 +6,12 @@
 
 use kernel::{GlobalConfig, DEFAULT_MODEL_ID};
 
-/// Auxiliary non-chat model tasks introduced in Card 3.5 (M20 §3).
-/// Additional task kinds (`CommitMessage`, `BranchName`, `ConversationTitle`) are added in the
-/// cards that introduce their production callers.
+/// Auxiliary non-chat model tasks (M20 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuxTaskKind {
     PromptEnhance,
     ContextCompaction,
+    ConversationTitle,
 }
 
 /// Resolves the target model ID for an auxiliary task:
@@ -29,11 +28,11 @@ pub fn resolve_auxiliary_model(
             .map(ToString::to_string)
     };
     match task_kind {
-        AuxTaskKind::PromptEnhance | AuxTaskKind::ContextCompaction => {
-            pick(config.auxiliary_model.as_deref())
-                .or_else(|| pick(conversation_active_model))
-                .or_else(|| pick(Some(config.default_model.as_str())))
-                .unwrap_or_else(|| DEFAULT_MODEL_ID.to_string())
-        }
+        AuxTaskKind::PromptEnhance
+        | AuxTaskKind::ContextCompaction
+        | AuxTaskKind::ConversationTitle => pick(config.auxiliary_model.as_deref())
+            .or_else(|| pick(conversation_active_model))
+            .or_else(|| pick(Some(config.default_model.as_str())))
+            .unwrap_or_else(|| DEFAULT_MODEL_ID.to_string()),
     }
 }

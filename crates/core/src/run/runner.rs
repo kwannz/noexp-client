@@ -76,6 +76,7 @@ pub struct PreparedRun {
     pub enable_browser: bool,
     pub direct_delegations: Vec<kernel::DirectDelegation>,
     pub preload_skills: Vec<String>,
+    pub(crate) should_refine_title: bool,
     pub(crate) cancel_rx: watch::Receiver<bool>,
     pub(crate) enqueued_at: Instant,
 }
@@ -370,10 +371,16 @@ impl RunEngine {
         prepared: PreparedRun,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
+        let should_refine_title = prepared.should_refine_title;
+        let title_sink = Arc::clone(&sink);
         let (result, tracked_sink, identity, _guard) =
             self.run_guarded_inner(prepared, sink).await;
         if let Err(ref err) = result {
             emit_terminal_failure_if_missing(&tracked_sink, &identity, err);
+        } else if let Ok(ref outcome) = result {
+            if !outcome.cancelled && should_refine_title {
+                self.maybe_spawn_title_refinement(&outcome.conversation_id, title_sink);
+            }
         }
         result
     }

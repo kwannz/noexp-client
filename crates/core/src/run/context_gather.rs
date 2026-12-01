@@ -843,6 +843,9 @@ mod tests {
             enable_thinking: false,
             reasoning_effort: kernel::ReasoningEffort::Default,
             enable_browser: false,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
+            should_refine_title: false,
             cancel_rx: cancel_rx.clone(),
             enqueued_at: Instant::now(),
         };

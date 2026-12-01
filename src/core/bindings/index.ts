@@ -27,6 +27,7 @@ export type { CompactionSegment } from "./CompactionSegment";
 export type { Conversation } from "./Conversation";
 export type { ConversationCapability } from "./ConversationCapability";
 export type { ConversationPalaceMount } from "./ConversationPalaceMount";
+export type { ConversationTitleUpdatedPayload } from "./ConversationTitleUpdatedPayload";
 export type { ConversationTreeView } from "./ConversationTreeView";
 export type { CustomRoleConfig } from "./CustomRoleConfig";
 export type { DiagnoseReport } from "./DiagnoseReport";

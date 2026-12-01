@@ -7,7 +7,7 @@ use kernel::{
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
-    ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
+    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationTreeView, CustomRoleConfig,
     DiagnoseReport, DirectDelegation, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
@@ -125,6 +125,7 @@ fn export_all_to_dir(dir: &Path) {
     BackgroundTaskInfo::export_all_to(dir).expect("export BackgroundTaskInfo");
     WorkspaceHookSummary::export_all_to(dir).expect("export WorkspaceHookSummary");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
+    ConversationTitleUpdatedPayload::export_all_to(dir).expect("export ConversationTitleUpdatedPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");
     RunDeltaPayload::export_all_to(dir).expect("export RunDeltaPayload");

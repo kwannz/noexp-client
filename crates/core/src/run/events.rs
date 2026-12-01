@@ -475,7 +475,8 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
-                | RunEvent::TerminalStreamChunk(_) => true,
+                | RunEvent::TerminalStreamChunk(_)
+                | RunEvent::ConversationTitleUpdated(_) => true,
             };
             (emit_ok, action)
         };

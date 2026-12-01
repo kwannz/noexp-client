@@ -206,6 +206,9 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         enable_thinking: false,
         reasoning_effort: kernel::ReasoningEffort::Default,
         enable_browser: true,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
+        should_refine_title: false,
         cancel_rx,
         enqueued_at: std::time::Instant::now(),
     };

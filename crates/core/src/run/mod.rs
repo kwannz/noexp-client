@@ -23,6 +23,7 @@ pub mod streaming;
 pub mod sub_run;
 pub mod sub_run_resources;
 pub mod sub_run_worktree;
+pub mod title_refinement;
 pub mod tool_batch;
 pub mod workspace_hooks;
 
