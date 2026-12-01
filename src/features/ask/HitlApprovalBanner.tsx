@@ -14,9 +14,19 @@ import type {
   RiskCategory,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import {
+  deriveCommandPrefixCandidate,
+  useRound3P1I18n,
+} from "@/core/i18n/locales/round3P1Keys";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
 import { buildAskCardViewModel } from "@/features/ask/askModel";
+
+export function deriveSessionCommandPrefix(req: ApprovalRequest): string | null {
+  const vm = buildAskCardViewModel(req);
+  if (!vm.allowApproveForRun) return null;
+  return deriveCommandPrefixCandidate(req);
+}
 
 const RISK_META: Record<
   RiskCategory,
@@ -49,10 +59,12 @@ export function HitlApprovalBanner({
   floating?: boolean;
 }) {
   const { t } = useI18n();
+  const { tr } = useRound3P1I18n();
   if (approvals.length === 0) return null;
 
   const active = approvals[0];
   const vm = buildAskCardViewModel(active);
+  const sessionPrefix = deriveSessionCommandPrefix(active);
   const meta = RISK_META[active.category];
   const badgeLabel = meta ? t(meta.key) : active.category.toUpperCase();
   const badgeTone = meta?.tone ?? "danger";
@@ -211,6 +223,21 @@ export function HitlApprovalBanner({
             <XCircle className="h-3.5 w-3.5" />
             {t("hitl.rejectHalt")}
           </Button>
+          {sessionPrefix && (
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="ask-allow-session-prefix"
+              onClick={() =>
+                onResolve(active.requestId, true, {
+                  decision: "allow_session_prefix",
+                  prefix: sessionPrefix,
+                })
+              }
+            >
+              {tr("ask.allowSessionPrefix", { prefix: sessionPrefix })}
+            </Button>
+          )}
           {vm.allowApproveForRun && (
             <Button
               variant="outline"

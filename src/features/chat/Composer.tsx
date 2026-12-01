@@ -1,46 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
-  ArrowUp,
-  AtSign,
-  Check,
-  FileCode2,
-  Globe,
-  Loader2,
-  Mic,
-  MicOff,
-  Paperclip,
-  RotateCcw,
-  Sparkles,
-  Square,
-  Upload,
-  Wand2,
-  X,
+  AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2, Mic, MicOff,
+  Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X,
 } from "lucide-react";
 import type {
-  Attachment,
-  BrowserSpaceState,
-  HarnessPhase,
-  ModelSpec,
-  ScenarioPreset,
+  Attachment, BrowserSpaceState, HarnessPhase, ModelSpec, PermissionMode, ScenarioPreset,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import { cyclePermissionMode } from "@/core/i18n/locales/round3P1Keys";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
+import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { useChatStore } from "@/features/chat/store";
+import { processAttachmentFiles, readFileAsAttachment } from "@/features/chat/attachments";
 import {
-  processAttachmentFiles,
-  readFileAsAttachment,
-} from "@/features/chat/attachments";
-import {
-  createVoiceMergeState,
-  mergeVoiceRecognitionResults,
-  type SpeechResultItemLike,
-  type VoiceMergeState,
+  createVoiceMergeState, mergeVoiceRecognitionResults,
+  type SpeechResultItemLike, type VoiceMergeState,
 } from "@/features/chat/voiceMerge";
+
+export const nextPermissionMode = cyclePermissionMode;
 
 interface ComposerProps {
   value: string;
@@ -59,6 +40,8 @@ interface ComposerProps {
   onClearPreset: () => void;
   onOpenSkillsDrawer?: () => void;
   onSelectSpace?: (spaceId: string) => void;
+  permissionMode?: PermissionMode;
+  onChangePermissionMode?: (mode: PermissionMode) => void;
   isStreaming: boolean;
   isEnhancing: boolean;
   harnessPhase: HarnessPhase;
@@ -115,6 +98,8 @@ export function Composer({
   onClearPreset,
   onOpenSkillsDrawer,
   onSelectSpace,
+  permissionMode = "supervised",
+  onChangePermissionMode,
   isStreaming,
   isEnhancing,
   harnessPhase,
@@ -124,7 +109,6 @@ export function Composer({
   onCancel,
 }: ComposerProps) {
   const { t } = useI18n();
-  const tp = t;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const resolvedRef = inputRef ?? localTextareaRef;
@@ -143,21 +127,9 @@ export function Composer({
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [showEnhanceDiff, setShowEnhanceDiff] = useState(true);
-  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
-  const [skillFilter, setSkillFilter] = useState("");
   const [skillInjectNotice, setSkillInjectNotice] = useState<string | null>(
     null,
   );
-
-  const filteredQuickSkills = useMemo(() => {
-    const q = skillFilter.trim().toLowerCase();
-    if (!q) return presets;
-    return presets.filter((p) =>
-      [p.title, p.subtitle, p.category, ...p.tags].some((s) =>
-        s.toLowerCase().includes(q),
-      ),
-    );
-  }, [presets, skillFilter]);
 
   const handleQuickInjectSkill = (skill: ScenarioPreset, inject: boolean) => {
     onSelectPreset(skill);
@@ -166,12 +138,10 @@ export function Composer({
       onChange(merged.nextDraft);
       setSkillInjectNotice(
         merged.mode === "appended"
-          ? tp("composerSkill.appendedNotice", { title: skill.title })
-          : tp("composerSkill.populatedNotice", { title: skill.title }),
+          ? t("composerSkill.appendedNotice", { title: skill.title })
+          : t("composerSkill.populatedNotice", { title: skill.title }),
       );
     }
-    setSkillPickerOpen(false);
-    setSkillFilter("");
     resolvedRef.current?.focus();
   };
 
@@ -400,6 +370,12 @@ export function Composer({
         setMentionQuery(null);
         return;
       }
+    }
+
+    if (e.key === "Tab" && e.shiftKey) {
+      e.preventDefault();
+      onChangePermissionMode?.(nextPermissionMode(permissionMode));
+      return;
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -763,69 +739,16 @@ export function Composer({
                 </button>
               </Tooltip>
 
-              {/* Quick Skill Picker (Goal Phase 2A) */}
-              {presets.length > 0 && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    aria-expanded={skillPickerOpen}
-                    onClick={() => setSkillPickerOpen((v) => !v)}
-                    className={cn(
-                      "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] font-medium border transition-colors",
-                      skillPickerOpen
-                        ? "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40"
-                        : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
-                    )}
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
-                    <span className="hidden min-[440px]:inline">{tp("composerSkill.button")}</span>
-                  </button>
-                  {skillPickerOpen && (
-                    <div data-testid="composer-skill-picker" className="absolute bottom-9 left-0 z-30 w-72 rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-1.5">
-                      <div className="flex items-center justify-between gap-1.5 px-1">
-                        <span className="text-[11px] font-semibold text-ink-primary">{tp("composerSkill.title")}</span>
-                        {onOpenSkillsDrawer && (
-                          <button type="button" onClick={() => { setSkillPickerOpen(false); onOpenSkillsDrawer(); }} className="text-[10.5px] text-accent-cool hover:underline">
-                            {tp("skills.title")}
-                          </button>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        value={skillFilter}
-                        onChange={(e) => setSkillFilter(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape" && !isImeComposing(e)) { e.stopPropagation(); setSkillPickerOpen(false); }
-                        }}
-                        placeholder={tp("composerSkill.searchPlaceholder")}
-                        className="h-7 w-full rounded-lg border border-hairline bg-elevated px-2 text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm focus:outline-none"
-                      />
-                      <div className="max-h-48 overflow-y-auto space-y-1">
-                        {filteredQuickSkills.length === 0 ? (
-                          <div className="py-2 text-center text-[11px] text-ink-muted">{tp("composerSkill.empty")}</div>
-                        ) : (
-                          filteredQuickSkills.map((skill) => (
-                            <div key={skill.id} className="rounded-lg border border-hairline bg-elevated/50 p-1.5 text-[11px] space-y-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="font-medium text-ink-primary truncate">{skill.title}</span>
-                                <span className="font-mono text-[9.5px] text-ink-muted shrink-0">v{skill.version}</span>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <button type="button" onClick={() => handleQuickInjectSkill(skill, true)} className="rounded bg-[var(--accent-warm-soft)] px-1.5 py-0.5 text-[10px] font-medium text-accent-warm hover:opacity-90">
-                                  {tp("composerSkill.applyAndInject")}
-                                </button>
-                                <button type="button" onClick={() => handleQuickInjectSkill(skill, false)} className="rounded border border-hairline px-1.5 py-0.5 text-[10px] text-ink-secondary hover:text-ink-primary">
-                                  {tp("composerSkill.mountOnly")}
-                                </button>
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <PermissionModePill
+                mode={permissionMode}
+                onChange={onChangePermissionMode}
+              />
+
+              <QuickSkillPicker
+                presets={presets}
+                onApplySkill={handleQuickInjectSkill}
+                onOpenSkillsDrawer={onOpenSkillsDrawer}
+              />
 
               {/* Active Scenario Preset Badge */}
               {activePreset && (
@@ -856,22 +779,14 @@ export function Composer({
 
               {speechSupported && (
                 <Tooltip
-                  label={
-                    isListening
-                      ? t("composer.stopVoice")
-                      : t("composer.startVoice")
-                  }
+                  label={isListening ? t("composer.stopVoice") : t("composer.startVoice")}
                   side="top"
                   align="end"
                 >
                   <button
                     type="button"
                     onClick={toggleVoiceInput}
-                    aria-label={
-                      isListening
-                        ? t("composer.stopVoice")
-                        : t("composer.startVoice")
-                    }
+                    aria-label={isListening ? t("composer.stopVoice") : t("composer.startVoice")}
                     className={cn(
                       "inline-flex items-center justify-center gap-1 h-8 rounded-lg border text-[11.5px] transition-all duration-[140ms] active:scale-[0.96]",
                       isListening
@@ -882,9 +797,7 @@ export function Composer({
                     {isListening ? (
                       <>
                         <MicOff className="h-3.5 w-3.5 animate-pulse" />
-                        <span className="font-mono tabular-nums text-[11px]">
-                          {formattedVoiceTime}
-                        </span>
+                        <span className="font-mono tabular-nums text-[11px]">{formattedVoiceTime}</span>
                       </>
                     ) : (
                       <Mic className="h-3.5 w-3.5" />
@@ -905,9 +818,7 @@ export function Composer({
                   ) : (
                     <Wand2 className="h-3.5 w-3.5 text-accent-warm" />
                   )}
-                  <span className="hidden sm:inline">
-                    {t("composer.enhance")}
-                  </span>
+                  <span className="hidden sm:inline">{t("composer.enhance")}</span>
                 </button>
               </Tooltip>
 
@@ -927,11 +838,7 @@ export function Composer({
                   type="button"
                   disabled={!value.trim() && attachments.length === 0}
                   onClick={onSend}
-                  title={
-                    gatewayConfigured
-                      ? t("composer.sendMessageAria")
-                      : t("chat.gatewayRequiredSend")
-                  }
+                  title={gatewayConfigured ? t("composer.sendMessageAria") : t("chat.gatewayRequiredSend")}
                   className={cn(
                     "inline-flex items-center justify-center h-8 w-8 rounded-lg hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph",
                     gatewayConfigured
