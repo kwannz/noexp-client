@@ -22,7 +22,7 @@ impl SqliteStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::for_db_path(path_ref));
+        let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::for_db_path(path_ref)?);
         Self::open_with_secret_backend(path_ref, secrets)
     }
 

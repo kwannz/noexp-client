@@ -131,6 +131,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 
 - Open **Settings → Gateway** to configure an OpenAI-compatible or Anthropic endpoint and API key.
 - API keys are stored in your **OS keychain** (macOS Keychain / Windows Credential Manager / Linux Secret Service). If no keychain is available, noexp degrades explicitly to a `0600` key file and flags it in Settings.
+  For isolated tests, set `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file` before running `pnpm test` or the benchmark. The file backend persists credentials alongside the temporary database with `0600` permissions and reports `keychainDegraded`. `NOEXP_SECRET_BACKEND=os` is the production default; reaching it under test configuration panics before any OS keychain operation. Invalid backend configuration fails at storage initialization (card 1.3).
 - Local loopback gateways (`http://localhost:*` / `http://127.0.0.1:*`) work without requiring an API key.
 
 ### Memory Palace

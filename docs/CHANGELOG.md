@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [v0.1.0] - 2026-12-01
 
+- **Card 1.3 — secret backend configuration:** select the existing OS-keychain path or a real `0600` file backend through `NOEXP_SECRET_BACKEND`. `NOEXP_TEST_MODE=1` prevents OS-keychain reads, writes and deletes with a `STO-016` assertion. Invalid configuration is rejected before opening storage; temporary-file persistence and the OS-access guard have executable regression coverage.
+
 Complete production-ready **noexp** workspace: 8-crate Rust architecture (`86 / 86` repair ledger closed), dual native Desktop (Tauri v2) & Local/LAN HTTP Web shells, Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, MCP stdio plugins, curated Skills & 5-field Cron scheduler loops, hierarchical Todo/Task workbenches, T3 Local Code Workspace (Worktree/Diff/Checkpoint), managed local terminal (`<1s` cancel), 4-mode permission sandbox, code-level anti-hallucination Grounding Trio, Plan-First staged workflows, unified 7-kind Background Tasks center, and deep security & dual-OS audit hardening.
 
 ### 1. Core 8-Crate Architecture, Reliable Run Engine & `AskGate` (Stages 0–4)

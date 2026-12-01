@@ -1,0 +1,12 @@
+   Compiling rusqlite v0.32.1
+   Compiling store v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-c/crates/store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s
+     Running tests/secret_configuration.rs (target/debug/build/store/b4bdac85fde7dd6c/out/secret_configuration-b4bdac85fde7dd6c)
+
+running 4 tests
+test secret_configuration_child ... ok
+test unknown_secret_backend_is_rejected_before_opening_storage ... ok
+test test_configuration_panics_before_every_os_keychain_operation ... ok
+test file_configuration_persists_credentials_outside_sqlite ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
