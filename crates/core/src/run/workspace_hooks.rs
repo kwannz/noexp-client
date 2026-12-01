@@ -413,15 +413,51 @@ pub(crate) async fn execute_workspace_agent_tool(
     sink: Arc<dyn EventSink>,
     cancel_rx: watch::Receiver<bool>,
 ) -> AppResult<ToolExecOutcome> {
+    execute_workspace_agent_tool_in(
+        tc,
+        store,
+        ask_gate,
+        workspace_host,
+        data_dir,
+        None,
+        grounding_ledger,
+        conversation_id,
+        run_id,
+        sink,
+        cancel_rx,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_workspace_agent_tool_in(
+    tc: &ToolCallRequest,
+    store: &dyn Store,
+    ask_gate: &AskGate,
+    workspace_host: Option<&dyn WorkspaceHost>,
+    data_dir: Option<&Path>,
+    workspace_root_override: Option<&Path>,
+    grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
+    conversation_id: &str,
+    run_id: &str,
+    sink: Arc<dyn EventSink>,
+    cancel_rx: watch::Receiver<bool>,
+) -> AppResult<ToolExecOutcome> {
     if *cancel_rx.borrow() {
         return Ok(ToolExecOutcome::Cancelled(None));
     }
     let conv = store.get_conversation(conversation_id)?;
-    let Some(workspace_root) = resolve_active_workspace_dir(&conv) else {
-        return Err(AppError::InvalidInput(
-            "No local workspace is bound to this conversation. Bind a project directory first."
-                .to_string(),
-        ));
+    let workspace_root = match workspace_root_override {
+        Some(override_dir) => override_dir.to_path_buf(),
+        None => match resolve_active_workspace_dir(&conv) {
+            Some(dir) => dir,
+            None => {
+                return Err(AppError::InvalidInput(
+                    "No local workspace is bound to this conversation. Bind a project directory first."
+                        .to_string(),
+                ));
+            }
+        },
     };
     let config = store.get_config()?;
     let hook_ctx = HookExecutionContext {

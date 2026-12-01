@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use kernel::{
     AppResult, GitCheckpoint, SandboxAvailability, TerminalExecRequest, TerminalExecResult,
-    TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus,
+    TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus, WorktreeMergeOutcome,
 };
 
 use crate::terminal::{probe_sandbox_availability, ManagedTerminal};
@@ -62,6 +62,33 @@ impl WorkspaceHost for LocalWorkspaceHost {
         branch_name: &str,
     ) -> AppResult<(String, String)> {
         workspace_git::create_worktree(root_path, branch_name).await
+    }
+
+    async fn create_worktree_in(
+        &self,
+        root_path: &str,
+        branch_name: &str,
+        parent_dir: Option<&str>,
+        base_ref: Option<&str>,
+    ) -> AppResult<(String, String)> {
+        workspace_git::create_worktree_in(root_path, branch_name, parent_dir, base_ref).await
+    }
+
+    async fn remove_worktree(
+        &self,
+        root_path: &str,
+        worktree_path: &str,
+        branch_name: Option<&str>,
+    ) -> AppResult<()> {
+        workspace_git::remove_worktree(root_path, worktree_path, branch_name).await
+    }
+
+    async fn merge_worktree_branch(
+        &self,
+        root_path: &str,
+        branch_name: &str,
+    ) -> AppResult<WorktreeMergeOutcome> {
+        workspace_git::merge_worktree_branch(root_path, branch_name).await
     }
 
     async fn git_diff(&self, cwd: &str) -> AppResult<String> {

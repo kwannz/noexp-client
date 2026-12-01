@@ -8,6 +8,7 @@
 //! - NEVER invokes `finish_space` on parent conversation browser spaces (Section 6.7 L494).
 //! - NEVER overwrites the parent assistant message node in SQLite.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{
     extract_resource_lock_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
 };
-use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
+use crate::run::events::{emit_phase, ReasoningTimer, RunTraceRecorder};
 use crate::run::finalize::CatchUnwindFuture;
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
 use crate::run::loop_guard::LoopGuard;
@@ -35,16 +36,19 @@ use crate::run::protocol_helpers::{
 };
 use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
 use crate::run::sub_run_resources::{
-    acquire_sub_run_slot, append_assistant_tool_calls, emit_sub_phase,
-    ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref, release_sub_run_page, AbortOnDrop,
-    OwnedPageHandle, SubRunForwardingSink,
+    acquire_sub_run_slot, append_assistant_tool_calls, apply_sub_run_tool_batch_results,
+    emit_sub_phase, ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref,
+    release_sub_run_page, AbortOnDrop, OwnedPageHandle, SubRunForwardingSink,
+};
+use crate::run::sub_run_worktree::{
+    apply_worktree_merge_outcome, finalize_sub_run_worktree, prepare_sub_run_worktree,
 };
 use crate::run::memory_recall::{
     compute_active_tool_flags, has_prior_untrusted_tool_trace_without_corpus, is_untrusted_tool,
-    load_mounted_palace_context, record_untrusted_snippet, snapshot_untrusted_sources,
+    load_mounted_palace_context, snapshot_untrusted_sources,
 };
 use crate::run::workspace_hooks::{
-    execute_workspace_agent_tool, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
+    execute_workspace_agent_tool_in, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
     lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
     workspace_specs_for_conversation,
 };
@@ -81,6 +85,7 @@ pub struct SubRunOutcome {
     pub cancelled: bool,
     /// Verifiable `StoredOutput` / stored output reference IDs produced during this sub-run.
     pub produced_refs: Vec<String>,
+    pub merge_conflict_files: Vec<String>,
     pub tool_calls_executed: u32,
     pub duration_ms: u64,
 }
@@ -167,20 +172,46 @@ impl RunEngine {
                     content: String::new(),
                     cancelled: true,
                     produced_refs: Vec::new(),
+                    merge_conflict_files: Vec::new(),
                     tool_calls_executed: 0,
                     duration_ms: started.elapsed().as_millis() as u64,
                 });
             }
         };
 
+        let custom_allow_ref: Option<Vec<String>> =
+            spec.custom_role.as_ref().map(|c| c.allowed_tools.clone());
+        let owned_worktree = prepare_sub_run_worktree(
+            self.store.as_ref(),
+            self.workspace_host.as_deref(),
+            self.data_dir.as_deref(),
+            &self.resource_locks,
+            &self.resources,
+            &run_id,
+            &conversation_id,
+            spec.role,
+            custom_allow_ref.as_deref(),
+            sub_sink.as_ref(),
+        )
+        .await?;
+        let wt_override: Option<PathBuf> = owned_worktree
+            .as_ref()
+            .map(|h| h.worktree_path().to_path_buf());
+
         let owned_page_slot: Arc<StdMutex<Option<OwnedPageHandle>>> = Arc::new(StdMutex::new(None));
         let span = run_span(&run_id, Some(&spec.parent_run_id), &conversation_id);
         let guarded = CatchUnwindFuture::new(
-            self.execute_sub_run_inner(spec, Arc::clone(&sub_sink), Arc::clone(&owned_page_slot), started)
-                .instrument(span),
+            self.execute_sub_run_inner(
+                spec,
+                Arc::clone(&sub_sink),
+                Arc::clone(&owned_page_slot),
+                wt_override,
+                started,
+            )
+            .instrument(span),
         )
         .await;
-        let res = match guarded {
+        let mut res = match guarded {
             Ok(inner) => inner,
             Err(panic_msg) => Err(AppError::bug(
                 "RUN-901",
@@ -190,6 +221,28 @@ impl RunEngine {
             )
             .with_run_id(&run_id)),
         };
+
+        // R2: Merge back worktree if accepted, then unconditionally remove worktree & branch.
+        if let Some(wt_handle) = owned_worktree {
+            let accepted = matches!(&res, Ok(out) if !out.cancelled);
+            if let Some(merge_outcome) = finalize_sub_run_worktree(
+                wt_handle,
+                accepted,
+                self.workspace_host.as_deref(),
+                &self.resource_locks,
+                &self.resources,
+            )
+            .await
+            {
+                if let Ok(ref mut out) = res {
+                    apply_worktree_merge_outcome(
+                        merge_outcome,
+                        &mut out.content,
+                        &mut out.merge_conflict_files,
+                    );
+                }
+            }
+        }
 
         // Deterministically close the sub-run's owned browser page and verify owned_resources(run_id) == 0.
         let taken_page = match owned_page_slot.lock() {
@@ -201,7 +254,11 @@ impl RunEngine {
         }
         let _leaked = self
             .resources
-            .assert_and_cleanup_run_resources(&run_id, self.browser.as_ref())
+            .assert_and_cleanup_run_resources(
+                &run_id,
+                self.browser.as_ref(),
+                self.workspace_host.as_deref(),
+            )
             .await;
         let held_at_exit = self.resource_locks.held_locks_count(&run_id);
         if held_at_exit > 0 {
@@ -248,6 +305,7 @@ impl RunEngine {
         spec: SubRunSpec,
         sub_sink: Arc<dyn EventSink>,
         owned_page_slot: Arc<StdMutex<Option<OwnedPageHandle>>>,
+        worktree_override: Option<PathBuf>,
         started: Instant,
     ) -> AppResult<SubRunOutcome> {
         let role_name: String = spec
@@ -318,6 +376,7 @@ impl RunEngine {
                 content: String::new(),
                 cancelled: true,
                 produced_refs: Vec::new(),
+                merge_conflict_files: Vec::new(),
                 tool_calls_executed: 0,
                 duration_ms: started.elapsed().as_millis() as u64,
             });
@@ -508,6 +567,7 @@ impl RunEngine {
                     content: total_content,
                     cancelled: true,
                     produced_refs,
+                    merge_conflict_files: Vec::new(),
                     tool_calls_executed,
                     duration_ms: started.elapsed().as_millis() as u64,
                 });
@@ -580,6 +640,7 @@ impl RunEngine {
                     content: total_content,
                     cancelled: true,
                     produced_refs,
+                    merge_conflict_files: Vec::new(),
                     tool_calls_executed,
                     duration_ms: started.elapsed().as_millis() as u64,
                 });
@@ -607,6 +668,7 @@ impl RunEngine {
                     content: total_content,
                     cancelled: false,
                     produced_refs,
+                    merge_conflict_files: Vec::new(),
                     tool_calls_executed,
                     duration_ms: started.elapsed().as_millis() as u64,
                 });
@@ -631,6 +693,9 @@ impl RunEngine {
                 sub_sink.as_ref(),
             )
             .await?;
+            let wt_str_opt: Option<String> = worktree_override
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned());
             let default_palace_id = mounted_palace_ids.first().map(String::as_str);
 
             // Check loop limits for each tool call before executing batch
@@ -688,6 +753,7 @@ impl RunEngine {
                         produced_refs,
                         tool_calls_executed,
                         duration_ms: started.elapsed().as_millis() as u64,
+                        merge_conflict_files: Vec::new(),
                     });
                 }
                 let lock_key = extract_resource_lock_key_scoped(
@@ -696,7 +762,7 @@ impl RunEngine {
                         conversation_id: &spec.conversation_id,
                         browser_space_id: page_space_id.as_deref(),
                         browser_page_label: page_label_opt.as_deref(),
-                        workspace_write_root: None,
+                        workspace_write_root: wt_str_opt.as_deref(),
                         default_palace_id,
                     },
                 );
@@ -741,6 +807,7 @@ impl RunEngine {
             let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
             let page_space_arc = Arc::new(page_space_id.clone());
             let page_label_arc = Arc::new(page_label_opt.clone());
+            let wt_override_arc = Arc::new(worktree_override.clone());
             let cancel_rx_proto = spec.cancel_rx.clone();
             let sink_c = Arc::clone(&sub_sink);
 
@@ -769,6 +836,7 @@ impl RunEngine {
                     let msg_id = Arc::clone(&msg_id_arc);
                     let page_space = Arc::clone(&page_space_arc);
                     let page_label = Arc::clone(&page_label_arc);
+                    let wt_override_c = Arc::clone(&wt_override_arc);
                     let mut cancel_rx = cancel_rx_proto.clone();
                     let sink_ref = Arc::clone(&sink_c);
                     async move {
@@ -816,12 +884,13 @@ impl RunEngine {
                             cancel_rx: &mut cancel_rx,
                         };
                         let raw_res = if is_workspace_tool_name(&tc.name) {
-                            execute_workspace_agent_tool(
+                            execute_workspace_agent_tool_in(
                                 &tc,
                                 runner.store.as_ref(),
                                 runner.approvals.as_ref(),
                                 runner.workspace_host.as_deref(),
                                 runner.data_dir.as_deref(),
+                                wt_override_c.as_deref(),
                                 &ledger_ref,
                                 &conv_id,
                                 &run_id,
@@ -858,110 +927,30 @@ impl RunEngine {
             )
             .await;
 
-            let batch_results: Vec<_> = raw_batch_results
-                .into_iter()
-                .zip(scheduled_meta)
-                .map(|(entry, (step, tc))| match entry {
-                    Ok(item) => item,
-                    Err(panic_reason) => (
-                        tc.id,
-                        tc.name,
-                        step,
-                        Err(AppError::bug(
-                            "RUN-901",
-                            format!("Sub-run tool task panicked: {panic_reason}"),
-                            file!(),
-                            line!(),
-                        )),
-                        None,
-                    ),
-                })
-                .collect();
-
-            let mut claude_tool_results = Vec::new();
-            for (tc_id, tc_name, step, res, stored_ref_id) in batch_results {
-                tool_calls_executed = tool_calls_executed.saturating_add(1);
-                let ref_tag = match stored_ref_id {
-                    Some(ref_id) => {
-                        if !produced_refs.contains(&ref_id) {
-                            produced_refs.push(ref_id.clone());
-                        }
-                        Some(ref_id)
-                    }
-                    None => None,
-                };
-                let tool_text = match res {
-                    Ok(ToolExecOutcome::Cancelled(_)) => {
-                        return Ok(SubRunOutcome {
-                            run_id: spec.run_id,
-                            role: spec.role,
-                            content: total_content,
-                            cancelled: true,
-                            produced_refs,
-                            tool_calls_executed,
-                            duration_ms: started.elapsed().as_millis() as u64,
-                        });
-                    }
-                    Ok(ToolExecOutcome::HandedOff(info)) => {
-                        format!(
-                            "Browser handed off to user ({}): {}",
-                            info.reason, info.instructions
-                        )
-                    }
-                    Ok(ToolExecOutcome::PlanSubmitted(summary)) => summary,
-                    Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
-                    Ok(ToolExecOutcome::Output(raw)) => {
-                        if is_untrusted_tool(&tc_name) {
-                            record_untrusted_snippet(&self.untrusted_corpus, &spec.conversation_id, &raw);
-                        }
-                        let summary = match ref_tag {
-                            Some(ref rid) => format!("tool={tc_name} ref={rid}"),
-                            None => format!("tool={tc_name}"),
-                        };
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "sub_tool_done",
-                            None,
-                            summary,
-                        );
-                        raw
-                    }
-                    Err(err) => {
-                        log_app_error(&spec.run_id, &spec.conversation_id, "sub_tool_error", &err);
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "sub_tool_error",
-                            Some(err.code()),
-                            format!("tool={tc_name} error={}", err.detail()),
-                        );
-                        format!("Tool '{tc_name}' failed: {err}")
-                    }
-                };
-                if is_claude {
-                    claude_tool_results.push(json!({
-                        "type": "tool_result",
-                        "tool_use_id": tc_id,
-                        "content": tool_text,
-                    }));
-                } else {
-                    openai_messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": tc_id,
-                        "content": tool_text,
-                    }));
-                }
-            }
-            if is_claude {
-                claude_messages.push(json!({
-                    "role": "user",
-                    "content": claude_tool_results,
-                }));
+            if apply_sub_run_tool_batch_results(
+                raw_batch_results,
+                scheduled_meta,
+                &spec.run_id,
+                &spec.conversation_id,
+                turn,
+                is_claude,
+                &self.untrusted_corpus,
+                &trace,
+                &mut produced_refs,
+                &mut tool_calls_executed,
+                &mut claude_messages,
+                &mut openai_messages,
+            ) {
+                return Ok(SubRunOutcome {
+                    run_id: spec.run_id,
+                    role: spec.role,
+                    content: total_content,
+                    cancelled: true,
+                    produced_refs,
+                    tool_calls_executed,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    merge_conflict_files: Vec::new(),
+                });
             }
             // Refresh cancel receiver snapshot
             let _has_changed = spec.cancel_rx.has_changed();

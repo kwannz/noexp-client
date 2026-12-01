@@ -230,28 +230,28 @@ pub trait LogSink: Send + Sync { fn write_record(&self, level: &str, module: &st
 #[async_trait]
 pub trait HealthProbe: Send + Sync { fn name(&self) -> &'static str; async fn check(&self) -> AppResult<String>; }
 
-/// Availability of the host OS terminal sandbox (R1).
+/// Availability of the host OS terminal sandbox (R1) and OS sandbox policy computed from RunCtx.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxAvailability { Available, Unavailable { reason: String } }
-
-/// OS sandbox policy computed from RunCtx (never supplied by the model).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalSandboxPolicy {
     pub workspace_root: Option<std::path::PathBuf>, pub data_dir: Option<std::path::PathBuf>,
     pub read_only: bool, pub allow_network: bool, pub allow_unsandboxed_once: bool, pub hook_active: bool,
 }
-
 impl TerminalSandboxPolicy {
-    pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self {
-        Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false }
-    }
+    pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self { Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false } }
 }
+/// Explicit outcome of merging a sub-run Git worktree branch back into the parent workspace (R2).
+#[derive(Debug, Clone, PartialEq, Eq)] pub enum WorktreeMergeOutcome { Merged, Conflict { files: Vec<String> }, Failed { reason: String } }
 
 /// 10. Local project workspace, Git worktree/diff/checkpoint, managed terminal & external CLI port (`crates/drivers`, v0.4.0).
 #[async_trait]
 pub trait WorkspaceHost: Send + Sync {
     async fn inspect_workspace(&self, root_path: &str, worktree_path: Option<&str>) -> AppResult<WorkspaceStatus>;
     async fn create_worktree(&self, root_path: &str, branch_name: &str) -> AppResult<(String, String)>;
+    async fn create_worktree_in(&self, root_path: &str, branch_name: &str, _parent_dir: Option<&str>, _base_ref: Option<&str>) -> AppResult<(String, String)> { self.create_worktree(root_path, branch_name).await }
+    async fn remove_worktree(&self, _root_path: &str, _worktree_path: &str, _branch_name: Option<&str>) -> AppResult<()> { Ok(()) }
+    async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;

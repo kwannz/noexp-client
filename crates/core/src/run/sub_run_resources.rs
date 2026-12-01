@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use kernel::{
     AppError, AppResult, BrowserControlState, BrowserDriver, EventSink, RunEvent, RunPhase,
-    RunPhasePayload, Store, StoredOutput, ToolCallRequest,
+    RunPhasePayload, Store, StoredOutput, ToolCallRequest, WorkspaceHost,
 };
 
 /// Non-copyable ownership handle for a single sub-run browser page inside a conversation's space.
@@ -47,10 +47,18 @@ struct OwnedPageRecord {
     page_label: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedWorktreeRecord {
+    parent_root: String,
+    worktree_path: String,
+    branch_name: String,
+}
+
 /// Tracks active resources owned by each run so run completion can assert zero leaked resources.
 #[derive(Debug, Clone, Default)]
 pub struct RunResourceRegistry {
     pages_by_run: Arc<Mutex<HashMap<String, Vec<OwnedPageRecord>>>>,
+    worktrees_by_run: Arc<Mutex<HashMap<String, Vec<OwnedWorktreeRecord>>>>,
 }
 
 impl RunResourceRegistry {
@@ -60,6 +68,15 @@ impl RunResourceRegistry {
 
     fn lock_pages(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<OwnedPageRecord>>> {
         match self.pages_by_run.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn lock_worktrees(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, Vec<OwnedWorktreeRecord>>> {
+        match self.worktrees_by_run.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         }
@@ -94,44 +111,93 @@ impl RunResourceRegistry {
         removed
     }
 
-    /// Returns total number of tracked resources currently owned by `run_id`.
-    pub fn owned_resources(&self, run_id: &str) -> usize {
-        let map = self.lock_pages();
-        match map.get(run_id) {
-            Some(list) => list.len(),
-            None => 0,
+    pub fn register_worktree(
+        &self,
+        run_id: &str,
+        parent_root: &str,
+        worktree_path: &str,
+        branch_name: &str,
+    ) {
+        let mut map = self.lock_worktrees();
+        let entry = map.entry(run_id.to_string()).or_default();
+        let rec = OwnedWorktreeRecord {
+            parent_root: parent_root.to_string(),
+            worktree_path: worktree_path.to_string(),
+            branch_name: branch_name.to_string(),
+        };
+        if !entry.contains(&rec) {
+            entry.push(rec);
         }
     }
 
+    pub fn unregister_worktree(&self, run_id: &str, worktree_path: &str) -> bool {
+        let mut map = self.lock_worktrees();
+        if let Some(list) = map.get_mut(run_id) {
+            let before = list.len();
+            list.retain(|r| r.worktree_path != worktree_path);
+            let empty = list.is_empty();
+            let changed = list.len() < before;
+            if empty {
+                map.remove(run_id);
+            }
+            changed
+        } else {
+            false
+        }
+    }
+
+    /// Returns total number of tracked resources (pages + worktrees) currently owned by `run_id`.
+    pub fn owned_resources(&self, run_id: &str) -> usize {
+        let pages = match self.lock_pages().get(run_id) {
+            Some(list) => list.len(),
+            None => 0,
+        };
+        let worktrees = match self.lock_worktrees().get(run_id) {
+            Some(list) => list.len(),
+            None => 0,
+        };
+        pages.saturating_add(worktrees)
+    }
+
     /// Verifies `owned_resources(run_id) == 0` at run exit; if any leaked resources remain,
-    /// logs a `RUN-060` defect and forcibly closes them. Returns the number of leaked resources found.
+    /// logs a `RUN-060` defect and forcibly cleans them up. Returns the number of leaked resources found.
     pub async fn assert_and_cleanup_run_resources(
         &self,
         run_id: &str,
         browser: &dyn BrowserDriver,
+        workspace_host: Option<&dyn WorkspaceHost>,
     ) -> usize {
         if self.owned_resources(run_id) == 0 {
             return 0;
         }
-        let leaked: Vec<OwnedPageRecord> = {
+        let leaked_pages: Vec<OwnedPageRecord> = {
             let mut map = self.lock_pages();
             match map.remove(run_id) {
                 Some(list) => list,
                 None => Vec::new(),
             }
         };
-        if leaked.is_empty() {
+        let leaked_worktrees: Vec<OwnedWorktreeRecord> = {
+            let mut map = self.lock_worktrees();
+            match map.remove(run_id) {
+                Some(list) => list,
+                None => Vec::new(),
+            }
+        };
+        let leaked_count = leaked_pages.len().saturating_add(leaked_worktrees.len());
+        if leaked_count == 0 {
             return 0;
         }
-        let leaked_count = leaked.len();
         tracing::error!(
             module = "RUN",
             code = "RUN-060",
             run_id = %run_id,
             leaked_count,
+            leaked_pages = leaked_pages.len(),
+            leaked_worktrees = leaked_worktrees.len(),
             "Run ended with non-zero owned resources; forcing cleanup"
         );
-        for rec in leaked {
+        for rec in leaked_pages {
             if let Err(err) = browser.close_page(&rec.space_id, &rec.page_label).await {
                 tracing::warn!(
                     module = "RUN",
@@ -142,6 +208,24 @@ impl RunResourceRegistry {
                     error = %err,
                     "Failed closing leaked browser page during run-end cleanup"
                 );
+            }
+        }
+        if let Some(host) = workspace_host {
+            for rec in leaked_worktrees {
+                if let Err(err) = host
+                    .remove_worktree(&rec.parent_root, &rec.worktree_path, Some(&rec.branch_name))
+                    .await
+                {
+                    tracing::warn!(
+                        module = "RUN",
+                        code = "RUN-060",
+                        run_id = %run_id,
+                        worktree = %rec.worktree_path,
+                        branch = %rec.branch_name,
+                        error = %err,
+                        "Failed removing leaked worktree during run-end cleanup"
+                    );
+                }
             }
         }
         leaked_count
@@ -461,4 +545,135 @@ pub(crate) async fn ensure_sub_run_page_for_batch(
         ),
         None => (None, None),
     })
+}
+
+pub(crate) type SubRunToolBatchItem = (
+    String,
+    String,
+    u32,
+    AppResult<crate::tools::browser_ssh::ToolExecOutcome>,
+    Option<String>,
+);
+
+/// Maps panic-wrapped batch outputs and appends tool result messages for a sub-run turn.
+/// Returns `Ok(true)` if any tool outcome was `Cancelled`, `Ok(false)` otherwise.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_sub_run_tool_batch_results(
+    raw_batch_results: Vec<Result<SubRunToolBatchItem, String>>,
+    scheduled_meta: Vec<(u32, ToolCallRequest)>,
+    run_id: &str,
+    conversation_id: &str,
+    turn: u32,
+    is_claude: bool,
+    untrusted_corpus: &Arc<Mutex<HashMap<String, Vec<String>>>>,
+    trace: &crate::run::events::RunTraceRecorder<'_>,
+    produced_refs: &mut Vec<String>,
+    tool_calls_executed: &mut u32,
+    claude_messages: &mut Vec<Value>,
+    openai_messages: &mut Vec<Value>,
+) -> bool {
+    let batch_results: Vec<SubRunToolBatchItem> = raw_batch_results
+        .into_iter()
+        .zip(scheduled_meta)
+        .map(|(entry, (step, tc))| match entry {
+            Ok(item) => item,
+            Err(panic_reason) => (
+                tc.id,
+                tc.name,
+                step,
+                Err(AppError::bug(
+                    "RUN-901",
+                    format!("Sub-run tool task panicked: {panic_reason}"),
+                    file!(),
+                    line!(),
+                )),
+                None,
+            ),
+        })
+        .collect();
+
+    let mut claude_tool_results = Vec::new();
+    for (tc_id, tc_name, step, res, stored_ref_id) in batch_results {
+        *tool_calls_executed = tool_calls_executed.saturating_add(1);
+        let ref_tag = match stored_ref_id {
+            Some(ref_id) => {
+                if !produced_refs.contains(&ref_id) {
+                    produced_refs.push(ref_id.clone());
+                }
+                Some(ref_id)
+            }
+            None => None,
+        };
+        let tool_text = match res {
+            Ok(crate::tools::browser_ssh::ToolExecOutcome::Cancelled(_)) => {
+                return true;
+            }
+            Ok(crate::tools::browser_ssh::ToolExecOutcome::HandedOff(info)) => {
+                format!(
+                    "Browser handed off to user ({}): {}",
+                    info.reason, info.instructions
+                )
+            }
+            Ok(crate::tools::browser_ssh::ToolExecOutcome::PlanSubmitted(summary)) => summary,
+            Ok(crate::tools::browser_ssh::ToolExecOutcome::CapabilityGranted {
+                payload, ..
+            }) => payload,
+            Ok(crate::tools::browser_ssh::ToolExecOutcome::Output(raw)) => {
+                if crate::run::memory_recall::is_untrusted_tool(&tc_name) {
+                    crate::run::memory_recall::record_untrusted_snippet(
+                        untrusted_corpus,
+                        conversation_id,
+                        &raw,
+                    );
+                }
+                let summary = match ref_tag {
+                    Some(ref rid) => format!("tool={tc_name} ref={rid}"),
+                    None => format!("tool={tc_name}"),
+                };
+                trace.record(
+                    RunPhase::ExecutingTool,
+                    turn,
+                    0,
+                    step,
+                    "sub_tool_done",
+                    None,
+                    summary,
+                );
+                raw
+            }
+            Err(err) => {
+                crate::run::events::log_app_error(run_id, conversation_id, "sub_tool_error", &err);
+                trace.record(
+                    RunPhase::ExecutingTool,
+                    turn,
+                    0,
+                    step,
+                    "sub_tool_error",
+                    Some(err.code()),
+                    format!("tool={tc_name} error={}", err.detail()),
+                );
+                format!("Tool '{tc_name}' failed: {err}")
+            }
+        };
+        if is_claude {
+            claude_tool_results.push(json!({
+                "type": "tool_result",
+                "tool_use_id": tc_id,
+                "content": tool_text,
+            }));
+        } else {
+            openai_messages.push(json!({
+                "role": "tool",
+                "tool_call_id": tc_id,
+                "content": tool_text,
+            }));
+        }
+    }
+    if is_claude {
+        claude_messages.push(json!({
+            "role": "user",
+            "content": claude_tool_results,
+        }));
+    }
+    false
 }

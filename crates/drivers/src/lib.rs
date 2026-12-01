@@ -21,8 +21,8 @@ pub use terminal::{
     LARGE_OUTPUT_THRESHOLD_BYTES, MAX_TERMINAL_TIMEOUT_SECS,
 };
 pub use workspace_git::{
-    resolve_git_binary, sanitize_worktree_dir_name, validate_git_branch_name,
-    validate_snapshot_ref, LocalWorkspaceHost,
+    cleanup_orphaned_worktrees_sync, resolve_git_binary, sanitize_worktree_dir_name,
+    validate_git_branch_name, validate_snapshot_ref, LocalWorkspaceHost,
 };
 
 #[cfg(any(test, feature = "test-mocks"))]

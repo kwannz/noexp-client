@@ -142,6 +142,17 @@ impl AppContext {
         let approval_gate = Arc::new(AskGate::new());
         let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
         let data_dir = secrets_dir.as_ref().to_path_buf();
+        // R2 + R5 Startup Orphan Worktree Cleanup: remove any lingering `<data_dir>/worktrees/*`
+        // left behind by previously crashed sub-runs before serving requests.
+        let cleaned_orphans = drivers::cleanup_orphaned_worktrees_sync(&data_dir);
+        if cleaned_orphans > 0 {
+            tracing::info!(
+                code = "WKS-040",
+                cleaned_orphans,
+                data_dir = %data_dir.display(),
+                "Cleaned orphaned sub-run worktrees during startup recovery"
+            );
+        }
         let memory = Arc::new(RoutedMemoryStore::open(
             Arc::clone(&store),
             palaces_dir,

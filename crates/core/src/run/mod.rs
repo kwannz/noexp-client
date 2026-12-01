@@ -19,6 +19,7 @@ pub mod runner;
 pub mod streaming;
 pub mod sub_run;
 pub mod sub_run_resources;
+pub mod sub_run_worktree;
 pub mod tool_batch;
 pub mod workspace_hooks;
 
@@ -43,6 +44,7 @@ pub use loop_guard::LoopGuard;
 pub use runner::{RunEngine, PreparedRun, RunOutcome};
 pub use sub_run::{SubRunOutcome, SubRunSpec};
 pub use sub_run_resources::{OwnedPageHandle, RunResourceRegistry};
+pub use sub_run_worktree::{role_needs_write_worktree, OwnedWorktreeHandle};
 
 #[cfg(test)]
 mod tests_compactor;

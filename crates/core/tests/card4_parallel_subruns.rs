@@ -495,7 +495,7 @@ fn m14_three_parallel_subruns_use_distinct_pages_overlap_close_pages_and_offload
         assert_eq!(runner.resources().owned_resources("leaked-run"), 1);
         let leaked_cleaned = runner
             .resources()
-            .assert_and_cleanup_run_resources("leaked-run", browser.as_ref())
+            .assert_and_cleanup_run_resources("leaked-run", browser.as_ref(), None)
             .await;
         assert_eq!(leaked_cleaned, 1);
         assert_eq!(runner.resources().owned_resources("leaked-run"), 0);
