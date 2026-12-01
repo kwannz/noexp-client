@@ -1,4 +1,47 @@
-import type { ModelSpec } from "@/core/bindings";
+import type { ModelSpec, ReasoningEffort } from "@/core/bindings";
+
+const VALID_REASONING_EFFORTS: ReadonlyArray<ReasoningEffort> = [
+  "default",
+  "low",
+  "medium",
+  "high",
+  "max",
+];
+
+function sanitizeSupportedEfforts(raw: unknown): ReasoningEffort[] {
+  if (!Array.isArray(raw)) return ["default"];
+  const seen = new Set<ReasoningEffort>();
+  for (const item of raw) {
+    if (
+      typeof item === "string" &&
+      (VALID_REASONING_EFFORTS as readonly string[]).includes(item)
+    ) {
+      seen.add(item as ReasoningEffort);
+    }
+  }
+  if (seen.size === 0) return ["default"];
+  return VALID_REASONING_EFFORTS.filter((e) => seen.has(e));
+}
+
+export function getSupportedEfforts(model: ModelSpec | null): ReasoningEffort[] {
+  if (!model) return ["default"];
+  if (Array.isArray(model.supportedEfforts) && model.supportedEfforts.length > 0) {
+    return sanitizeSupportedEfforts(model.supportedEfforts);
+  }
+  if (model.tags.some((tag) => tag.toLowerCase() === "reasoning")) {
+    return ["default", "low", "medium", "high"];
+  }
+  return ["default"];
+}
+
+export function clampReasoningEffort(
+  effort: ReasoningEffort,
+  supported: ReadonlyArray<ReasoningEffort>,
+): ReasoningEffort {
+  if (supported.includes(effort)) return effort;
+  if (effort === "max" && supported.includes("high")) return "high";
+  return supported[0] ?? "default";
+}
 
 const MODEL_PREFS_KEY = "noexp-model-prefs-v1";
 const LEGACY_MODEL_PREFS_KEY = "prism-model-prefs-v1";
@@ -62,6 +105,7 @@ export function createCustomModelSpec(
     inputPricePer1k: 0,
     outputPricePer1k: 0,
     isEstimated: true,
+    supportedEfforts: ["default"],
   };
 }
 
@@ -109,6 +153,7 @@ function sanitizeCustomModel(raw: unknown): ModelSpec | null {
         : fallback.outputPricePer1k,
     isEstimated:
       typeof m.isEstimated === "boolean" ? m.isEstimated : fallback.isEstimated,
+    supportedEfforts: sanitizeSupportedEfforts(m.supportedEfforts),
   };
 }
 

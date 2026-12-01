@@ -9,15 +9,14 @@ use uuid::Uuid;
 
 use kernel::{
     AppError, AppResult, GatewayReportedUsage, GlobalConfig, ModelClient, ModelSpec,
-    ModelStreamRequest, Skill, StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
+    ModelStreamRequest, ReasoningEffort, StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
 };
 
-use crate::catalog::sync_gateway_models;
-use crate::enhancer::request_gateway_enhancement;
+use crate::catalog::{model_supports_xhigh, sync_gateway_models};
 use crate::protocol::{
-    extract_json_error_message, is_stream_options_rejection, normalize_claude_messages,
-    process_claude_sse_line, process_openai_sse_line, resolve_claude_messages_url,
-    resolve_openai_chat_url, ANTHROPIC_VERSION,
+    extract_json_error_message, is_reasoning_effort_rejection, is_stream_options_rejection,
+    normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,
+    resolve_claude_messages_url, resolve_openai_chat_url, ANTHROPIC_VERSION,
 };
 use crate::think_tags::{ParsedChunk, ThinkStreamParser};
 
@@ -556,6 +555,7 @@ impl HttpModelClient {
             tool_calls,
             reported_usage,
             cancelled,
+            warnings: Vec::new(),
         })
     }
 
@@ -572,43 +572,105 @@ impl HttpModelClient {
             "stream_options": { "include_usage": true },
             "messages": req.openai_messages,
         });
-        if !req.openai_tools.is_empty() {
-            if let Some(obj) = body.as_object_mut() {
+        let effort_wire = openai_reasoning_effort_wire(req.model_id, req.reasoning_effort);
+        let mut sent_reasoning_effort = false;
+        if let Some(obj) = body.as_object_mut() {
+            if let Some(effort_str) = effort_wire {
+                obj.insert(
+                    "reasoning_effort".to_string(),
+                    Value::String(effort_str.to_string()),
+                );
+                sent_reasoning_effort = true;
+            }
+            if !req.openai_tools.is_empty() {
                 obj.insert("tools".to_string(), Value::Array(req.openai_tools.to_vec()));
             }
         }
         let first_byte_timeout = effective_first_byte_timeout(self.first_byte_timeout);
         let first_byte_deadline = Instant::now() + first_byte_timeout;
 
-        let response = match self
-            .send_gateway_request(
-                self.client
-                    .post(&url)
-                    .bearer_auth(req.config.api_key.trim())
-                    .header("Accept", "text/event-stream")
-                    .json(&body),
-                first_byte_timeout,
-                cancel_rx,
-            )
-            .await
-        {
-            Ok(resp) => resp,
-            Err(first_err) if is_stream_options_rejection(&first_err.error) => {
-                if let Some(obj) = body.as_object_mut() {
-                    obj.remove("stream_options");
-                }
-                self.send_gateway_request(
-                    self.client
-                        .post(&url)
-                        .bearer_auth(req.config.api_key.trim())
-                        .header("Accept", "text/event-stream")
-                        .json(&body),
-                    first_byte_deadline.saturating_duration_since(Instant::now()),
-                    cancel_rx,
-                )
-                .await?
+        let mut warnings: Vec<String> = Vec::new();
+        let mut retried_reasoning_effort = false;
+        let mut retried_stream_options = false;
+        let api_key = req.config.api_key.trim();
+
+        let response = loop {
+            let remaining = first_byte_deadline.saturating_duration_since(Instant::now());
+            let mut rb = self
+                .client
+                .post(&url)
+                .header("Accept", "text/event-stream")
+                .json(&body);
+            if !api_key.is_empty() {
+                rb = rb.bearer_auth(api_key);
             }
-            Err(err) => return Err(err),
+            match self.send_gateway_request(rb, remaining, cancel_rx).await {
+                Ok(resp) => break resp,
+                Err(first_err)
+                    if !retried_reasoning_effort
+                        && is_reasoning_effort_rejection(&first_err.error, sent_reasoning_effort) =>
+                {
+                    retried_reasoning_effort = true;
+                    sent_reasoning_effort = false;
+                    if let Some(obj) = body.as_object_mut() {
+                        obj.remove("reasoning_effort");
+                    }
+                    let effort_label = match effort_wire {
+                        Some(label) => label,
+                        None => "default",
+                    };
+                    tracing::warn!(
+                        code = "NET-014",
+                        model = req.model_id,
+                        reasoning_effort = effort_label,
+                        error = %first_err.error,
+                        "Gateway rejected reasoning_effort with HTTP 400; retrying once without reasoning_effort"
+                    );
+                    warnings.push(format!(
+                        "Gateway rejected reasoning_effort ({effort_label}) for model {}; retried once without reasoning_effort (NET-014).",
+                        req.model_id
+                    ));
+                    if Instant::now() >= first_byte_deadline {
+                        return Err(StreamAttemptError {
+                            error: AppError::Gateway(format!(
+                                "Gateway first-byte timeout after {}ms",
+                                first_byte_timeout.as_millis()
+                            )),
+                            retryable: false,
+                            partial_content: String::new(),
+                            partial_reasoning: String::new(),
+                        });
+                    }
+                }
+                Err(first_err) if !retried_stream_options && is_stream_options_rejection(&first_err.error) => {
+                    // When we already retried after stripping `reasoning_effort`, only retry
+                    // `stream_options` if the error explicitly mentions `stream_options`/`include_usage`
+                    // so a generic HTTP 400 unknown-field error is never retried more than once.
+                    let msg = first_err.error.to_string().to_ascii_lowercase();
+                    if retried_reasoning_effort
+                        && !msg.contains("stream_options")
+                        && !msg.contains("include_usage")
+                    {
+                        return Err(first_err);
+                    }
+                    retried_stream_options = true;
+                    if let Some(obj) = body.as_object_mut() {
+                        obj.remove("stream_options");
+                    }
+                    if Instant::now() >= first_byte_deadline {
+                        return Err(StreamAttemptError {
+                            error: AppError::Gateway(format!(
+                                "Gateway first-byte timeout after {}ms",
+                                first_byte_timeout.as_millis()
+                            )),
+                            retryable: false,
+                            partial_content: String::new(),
+                            partial_reasoning: String::new(),
+                        });
+                    }
+                }
+                Err(err) => return Err(err),
+            }
         };
 
         let Some(response) = response else {
@@ -618,17 +680,21 @@ impl HttpModelClient {
                 tool_calls: Vec::new(),
                 reported_usage: GatewayReportedUsage::default(),
                 cancelled: true,
+                warnings,
             });
         };
 
-        self.read_sse_or_json_stream(
-            StreamProtocol::OpenAi,
-            response,
-            first_byte_deadline,
-            cancel_rx,
-            on_parsed,
-        )
-        .await
+        let mut output = self
+            .read_sse_or_json_stream(
+                StreamProtocol::OpenAi,
+                response,
+                first_byte_deadline,
+                cancel_rx,
+                on_parsed,
+            )
+            .await?;
+        output.warnings = warnings;
+        Ok(output)
     }
 
     async fn stream_claude(
@@ -640,18 +706,24 @@ impl HttpModelClient {
         let url = resolve_claude_messages_url(&req.config.gateway_base_url);
         let normalized_messages = normalize_claude_messages(req.claude_messages);
 
+        let thinking_budget = claude_thinking_budget(req.reasoning_effort, req.enable_thinking);
+        let max_tokens = match thinking_budget {
+            Some(budget) => (budget + 4096).max(8192),
+            None => 4096,
+        };
+
         let mut body = json!({
             "model": req.model_id,
-            "max_tokens": if req.enable_thinking { 8192 } else { 4096 },
+            "max_tokens": max_tokens,
             "stream": true,
             "system": req.claude_system,
             "messages": normalized_messages,
         });
         if let Some(obj) = body.as_object_mut() {
-            if req.enable_thinking {
+            if let Some(budget_tokens) = thinking_budget {
                 obj.insert(
                     "thinking".to_string(),
-                    json!({ "type": "enabled", "budget_tokens": 2048 }),
+                    json!({ "type": "enabled", "budget_tokens": budget_tokens }),
                 );
             }
             if !req.claude_tools.is_empty() {
@@ -661,17 +733,18 @@ impl HttpModelClient {
         let first_byte_timeout = effective_first_byte_timeout(self.first_byte_timeout);
         let first_byte_deadline = Instant::now() + first_byte_timeout;
 
+        let mut rb = self
+            .client
+            .post(&url)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("Accept", "text/event-stream")
+            .json(&body);
+        if !req.config.api_key.trim().is_empty() {
+            rb = rb.header("x-api-key", req.config.api_key.trim());
+        }
+
         let response = self
-            .send_gateway_request(
-                self.client
-                    .post(&url)
-                    .header("x-api-key", req.config.api_key.trim())
-                    .header("anthropic-version", ANTHROPIC_VERSION)
-                    .header("Accept", "text/event-stream")
-                    .json(&body),
-                first_byte_timeout,
-                cancel_rx,
-            )
+            .send_gateway_request(rb, first_byte_timeout, cancel_rx)
             .await?;
 
         let Some(response) = response else {
@@ -681,6 +754,7 @@ impl HttpModelClient {
                 tool_calls: Vec::new(),
                 reported_usage: GatewayReportedUsage::default(),
                 cancelled: true,
+                warnings: Vec::new(),
             });
         };
 
@@ -813,21 +887,43 @@ impl ModelClient for HttpModelClient {
         sync_gateway_models(&self.client, config).await
     }
 
-    async fn enhance_prompt(
-        &self,
-        config: &GlobalConfig,
-        raw_prompt: &str,
-        preset: Option<&Skill>,
-    ) -> AppResult<Option<String>> {
-        let enhanced = request_gateway_enhancement(&self.client, config, raw_prompt, preset).await?;
-        Ok(Some(enhanced))
-    }
-
     fn find_model(&self, model_id: &str) -> Option<ModelSpec> {
         crate::catalog::find_model(model_id)
     }
 
     fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec {
         crate::catalog::synthesize_model_spec(model_id, None, None, None)
+    }
+}
+
+fn openai_reasoning_effort_wire(model_id: &str, effort: ReasoningEffort) -> Option<&'static str> {
+    match effort {
+        ReasoningEffort::Default => None,
+        ReasoningEffort::Low => Some("low"),
+        ReasoningEffort::Medium => Some("medium"),
+        ReasoningEffort::High => Some("high"),
+        ReasoningEffort::Max => {
+            if model_supports_xhigh(model_id) {
+                Some("xhigh")
+            } else {
+                Some("high")
+            }
+        }
+    }
+}
+
+fn claude_thinking_budget(effort: ReasoningEffort, enable_thinking: bool) -> Option<u32> {
+    match effort {
+        ReasoningEffort::Low => Some(1024),
+        ReasoningEffort::Medium => Some(2048),
+        ReasoningEffort::High => Some(8192),
+        ReasoningEffort::Max => Some(16_384),
+        ReasoningEffort::Default => {
+            if enable_thinking {
+                Some(2048)
+            } else {
+                None
+            }
+        }
     }
 }

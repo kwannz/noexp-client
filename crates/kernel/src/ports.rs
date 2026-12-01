@@ -15,7 +15,7 @@ use crate::types::{
     GuardRuleException, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
     MemorySearchHit, MessageNode, MessageRole,
     ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, RunPhase, ScheduleJob,
+    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob,
     ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState,
     StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
     UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus, WorkflowState, WorkspaceStatus,
@@ -143,6 +143,7 @@ pub trait Store: Send + Sync {
     // Round 3 v0.4.0 persistence ports: Workspace, Permissions, Checkpoints, Workflow, Terminal history
     fn update_conversation_workspace(&self, conversation_id: &str, _workspace_root: Option<&str>, _worktree_path: Option<&str>, _worktree_branch: Option<&str>) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
     fn update_conversation_permission(&self, conversation_id: &str, _mode: PermissionMode) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
+    fn update_conversation_reasoning_effort(&self, conversation_id: &str, _effort: ReasoningEffort) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
     fn list_git_checkpoints(&self, _conversation_id: &str) -> AppResult<Vec<GitCheckpoint>> { Ok(Vec::new()) }
     fn save_git_checkpoint(&self, cp: &GitCheckpoint) -> AppResult<GitCheckpoint> { Ok(cp.clone()) }
     fn get_workflow_state(&self, _conversation_id: &str) -> AppResult<Option<WorkflowState>> { Ok(None) }
@@ -156,7 +157,6 @@ pub trait Store: Send + Sync {
 pub trait ModelClient: Send + Sync {
     async fn stream_turn(&self, req: ModelStreamRequest<'_>, cancel_rx: &mut watch::Receiver<bool>, on_parsed: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync)) -> Result<StreamAttemptOutput, StreamAttemptError>;
     async fn sync_gateway_models(&self, config: &GlobalConfig) -> AppResult<Vec<ModelSpec>>;
-    async fn enhance_prompt(&self, config: &GlobalConfig, raw_prompt: &str, skill: Option<&Skill>) -> AppResult<Option<String>>;
     fn find_model(&self, _model_id: &str) -> Option<ModelSpec> { None }
     fn synthesize_model_spec(&self, model_id: &str) -> ModelSpec;
 }

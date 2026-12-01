@@ -473,6 +473,7 @@ async fn run_parity_suite(shell: &ShellDriver, gateway_base_url: &str) -> Parity
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
+                    reasoning_effort: None,
                 },
             })
             .await

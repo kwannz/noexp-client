@@ -1,7 +1,6 @@
 pub mod catalog;
 pub mod dns;
 pub mod embeddings;
-pub mod enhancer;
 pub mod protocol;
 pub mod qdrant;
 pub mod sse;
@@ -15,10 +14,10 @@ pub use qdrant::{
     QdrantPalaceEndpoint,
 };
 pub use protocol::{
-    extract_json_error_message, is_claude_provider, is_stream_options_rejection,
-    normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,
-    resolve_claude_messages_url, resolve_models_url, resolve_openai_chat_url,
-    should_use_native_claude_api, ANTHROPIC_VERSION,
+    extract_json_error_message, is_claude_provider, is_reasoning_effort_rejection,
+    is_stream_options_rejection, normalize_claude_messages, process_claude_sse_line,
+    process_openai_sse_line, resolve_claude_messages_url, resolve_models_url,
+    resolve_openai_chat_url, should_use_native_claude_api, ANTHROPIC_VERSION,
 };
 pub use sse::{
     effective_first_byte_timeout, is_protocol_error_retryable, parse_retry_after_header,

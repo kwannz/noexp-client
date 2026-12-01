@@ -290,6 +290,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
+                        reasoning_effort: None,
                     },
                 },
                 desktop_sink.clone(),

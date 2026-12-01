@@ -477,6 +477,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 enable_thinking: false,
                 enable_browser: false,
                 skill_id: None,
+                reasoning_effort: None,
             },
         },
     )
@@ -515,6 +516,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
                 enable_thinking: false,
                 enable_browser: false,
                 skill_id: None,
+                reasoning_effort: None,
             },
         },
     )

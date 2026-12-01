@@ -1,10 +1,14 @@
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::watch;
 use kernel::{
-    estimate_tokens, AppError, AppResult, Attachment, CompactionLevel, CompactionSegment,
-    ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole, ModelClient,
-    PermissionMode, PromptEnhanceResult, Skill, TokenBudget, WorkflowStage, WorkflowState,
+    estimate_tokens, is_loopback_gateway_url, should_use_native_claude_api, AppError, AppResult,
+    Attachment, CompactionLevel, CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit,
+    MessageNode, MessageRole, ModelClient, ModelStreamRequest, PermissionMode,
+    PromptEnhanceResult, ReasoningEffort, Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
@@ -12,9 +16,13 @@ use crate::prompt::templates::{
     escape_untrusted_boundary, render_layer1_protocol, sanitize_single_line_metadata,
     wrap_untrusted_block,
 };
+use crate::prompt::text_gen::{
+    build_enhance_prompt, decode_enhanced_prompt_output, resolve_auxiliary_model, AuxTaskKind,
+};
 
 const DEFAULT_RAG_MMR_LAMBDA: f32 = 0.7;
 const RAG_GENERATION_RESERVE_TOKENS: u32 = 4_096;
+const ENHANCE_PROMPT_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -639,39 +647,25 @@ pub(crate) fn compile_prompt_with_base_system(
     }
 }
 
-pub(crate) fn is_loopback_gateway_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    let Some(rest) = trimmed
-        .strip_prefix("http://")
-        .or_else(|| trimmed.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(after_open) = host_port.strip_prefix('[') {
-        after_open.split(']').next().unwrap_or("")
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-    matches!(
-        host.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "::1"
-    )
-}
-
-/// Calls the configured model gateway to enhance `raw_prompt` (T-08 / Section 6.4).
+/// Calls the configured model gateway via the single `ModelClient::stream_turn` entry to
+/// rewrite `raw_prompt` using `resolve_auxiliary_model` (M8 / M20 §3 / T-08).
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
     raw_prompt: &str,
     preset: Option<&Skill>,
+    conversation_active_model: Option<&str>,
 ) -> AppResult<PromptEnhanceResult> {
+    let model_id = resolve_auxiliary_model(
+        config,
+        AuxTaskKind::PromptEnhance,
+        conversation_active_model,
+    );
     let trimmed = raw_prompt.trim();
     if trimmed.is_empty() {
         return Ok(PromptEnhanceResult {
             enhanced_prompt: String::new(),
-            model: config.default_model.clone(),
+            model: model_id,
         });
     }
 
@@ -685,21 +679,74 @@ pub async fn enhance_prompt_via_gateway(
         ));
     }
 
-    let model_id = if config.default_model.trim().is_empty() {
-        "gpt-4.1".to_string()
-    } else {
-        config.default_model.trim().to_string()
+    let (system_prompt, user_prompt) = build_enhance_prompt(trimmed, preset);
+    let openai_messages = vec![
+        json!({ "role": "system", "content": system_prompt }),
+        json!({ "role": "user", "content": user_prompt }),
+    ];
+    let claude_messages = vec![json!({ "role": "user", "content": user_prompt })];
+    let model_spec = model_client.find_model(&model_id);
+    let is_claude =
+        should_use_native_claude_api(&config.gateway_base_url, model_spec.as_ref(), &model_id);
+    let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+
+    let req = ModelStreamRequest {
+        is_claude,
+        config,
+        model_id: &model_id,
+        enable_thinking: false,
+        reasoning_effort: ReasoningEffort::Default,
+        openai_messages: &openai_messages,
+        openai_tools: &[],
+        claude_system: &system_prompt,
+        claude_messages: &claude_messages,
+        claude_tools: &[],
     };
 
-    match model_client.enhance_prompt(config, trimmed, preset).await? {
-        Some(enhanced) if !enhanced.trim().is_empty() => Ok(PromptEnhanceResult {
-            enhanced_prompt: enhanced.trim().to_string(),
-            model: model_id,
-        }),
-        _ => Err(AppError::coded(
-            "NET-033",
-            ErrorClass::Transient,
-            "Gateway returned an empty enhanced prompt.",
-        )),
-    }
+    let attempt = match tokio::time::timeout(
+        ENHANCE_PROMPT_TIMEOUT,
+        model_client.stream_turn(req, &mut cancel_rx, &|_, _| {}),
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => {
+            return Err(AppError::coded(
+                "NET-031",
+                ErrorClass::Transient,
+                format!(
+                    "Prompt enhancement request timed out after {}s",
+                    ENHANCE_PROMPT_TIMEOUT.as_secs()
+                ),
+            ));
+        }
+    };
+
+    let output = attempt.map_err(|attempt_err| {
+        let msg = attempt_err.error.to_string();
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("http 4") || lower.contains("http 5") {
+            let class = if lower.contains("http 401")
+                || lower.contains("http 403")
+                || lower.contains("http 404")
+            {
+                ErrorClass::UserFixable
+            } else {
+                ErrorClass::Transient
+            };
+            AppError::coded("NET-032", class, format!("Prompt enhancement failed: {msg}"))
+        } else {
+            AppError::coded(
+                "NET-031",
+                ErrorClass::Transient,
+                format!("Prompt enhancement request failed: {msg}"),
+            )
+        }
+    })?;
+
+    let enhanced_prompt = decode_enhanced_prompt_output(&output.content)?;
+    Ok(PromptEnhanceResult {
+        enhanced_prompt,
+        model: model_id,
+    })
 }

@@ -623,5 +623,29 @@ mod tests {
             ssh_profiles_count, 0,
             "v011 must drop legacy ssh_profiles table"
         );
+
+        // v014: verify auxiliary/commit model routing, commit_style, and reasoning_effort CRUD.
+        let mut cfg14 = reopened.get_config().expect("get v014 config");
+        cfg14.auxiliary_model = Some("gpt-4.1-mini".to_string());
+        cfg14.commit_model = Some("claude-3-5-haiku".to_string());
+        cfg14.default_reasoning_effort = kernel::ReasoningEffort::High;
+        cfg14.commit_style = "conventional_commits".to_string();
+        let saved14 = reopened.save_config(&cfg14).expect("save v014 config");
+        assert_eq!(saved14.auxiliary_model.as_deref(), Some("gpt-4.1-mini"));
+        assert_eq!(saved14.commit_model.as_deref(), Some("claude-3-5-haiku"));
+        assert_eq!(
+            saved14.default_reasoning_effort,
+            kernel::ReasoningEffort::High
+        );
+        assert_eq!(saved14.commit_style, "conventional_commits");
+
+        let inherited = reopened
+            .create_conversation(Some("Inherited Effort".to_string()), None, None)
+            .expect("create conv inheriting effort");
+        assert_eq!(inherited.reasoning_effort, kernel::ReasoningEffort::High);
+        let updated_effort = reopened
+            .update_conversation_reasoning_effort(&inherited.id, kernel::ReasoningEffort::Low)
+            .expect("update conv effort");
+        assert_eq!(updated_effort.reasoning_effort, kernel::ReasoningEffort::Low);
     }
 }

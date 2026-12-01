@@ -62,3 +62,16 @@ pub fn known_model_context_window(model_id: &str) -> u32 {
         _ => crate::types::DEFAULT_CONTEXT_WINDOW,
     }
 }
+
+/// Returns true when `url` targets a local loopback endpoint (`localhost`, `127.0.0.1`, `::1`).
+pub fn is_loopback_gateway_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("http://").or_else(|| trimmed.strip_prefix("https://")) else { return false; };
+    let Some(authority) = rest.split('/').next() else { return false; };
+    let host_port = match authority.rsplit('@').next() { Some(hp) => hp, None => authority };
+    let host = match host_port.strip_prefix('[') {
+        Some(after) => match after.split(']').next() { Some(h) => h, None => return false },
+        None => match host_port.split(':').next() { Some(h) => h, None => return false },
+    };
+    matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1")
+}

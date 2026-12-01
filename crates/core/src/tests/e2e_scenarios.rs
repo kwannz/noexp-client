@@ -248,6 +248,7 @@ async fn scenario_conversation_multi_turn_streaming_and_persistence() {
             attachments: vec![],
             enable_thinking: true,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare turn 1");
     let out1 = runner
@@ -269,6 +270,7 @@ async fn scenario_conversation_multi_turn_streaming_and_persistence() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare turn 2");
     let out2 = runner.execute_run(prepared2, sink).await.expect("turn 2 ok");
@@ -351,6 +353,7 @@ async fn scenario_retry_transient_error_and_sibling_model_branch() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
     let out1 = runner
@@ -378,6 +381,7 @@ async fn scenario_retry_transient_error_and_sibling_model_branch() {
             model: "deepseek-r1".to_string(),
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare retry");
     assert_ne!(
@@ -444,6 +448,7 @@ async fn scenario_cancel_mid_stream_persists_partial_output() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -567,6 +572,7 @@ async fn scenario_approval_approved_and_rejected_flows() {
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
+                reasoning_effort: None,
             })
             .expect("prepare");
         let outcome = runner.execute_run(prepared, sink).await.expect("approved ok");
@@ -623,6 +629,7 @@ async fn scenario_approval_approved_and_rejected_flows() {
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
+                reasoning_effort: None,
             })
             .expect("prepare");
 
@@ -724,6 +731,7 @@ async fn scenario_tool_calling_browser_and_ssh_multi_step_loop() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: true,
+            reasoning_effort: None,
         })
         .expect("prepare");
 

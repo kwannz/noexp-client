@@ -367,7 +367,7 @@ async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback
         api_key: String::new(),
         ..Default::default()
     };
-    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None)
+    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None, None)
         .await
         .expect_err("unconfigured gateway must fail explicitly");
     assert!(err.to_string().contains("NET-030"), "got: {err}");
@@ -382,6 +382,7 @@ async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback
         &client,
         &unreachable_config,
         "Write a SQLite index",
+        None,
         None,
     )
     .await
@@ -409,7 +410,7 @@ async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback
         ..Default::default()
     };
     let status_err =
-        enhance_prompt_via_gateway(&client, &bad_status_config, "Write a SQLite index", None)
+        enhance_prompt_via_gateway(&client, &bad_status_config, "Write a SQLite index", None, None)
             .await
             .expect_err("HTTP 500 must fail explicitly");
     assert!(
@@ -439,7 +440,7 @@ async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback
         ..Default::default()
     };
     let empty_err =
-        enhance_prompt_via_gateway(&client, &empty_resp_config, "Write a SQLite index", None)
+        enhance_prompt_via_gateway(&client, &empty_resp_config, "Write a SQLite index", None, None)
             .await
             .expect_err("empty gateway body must fail explicitly");
     assert!(empty_err.to_string().contains("NET-033"), "got: {empty_err}");
@@ -472,7 +473,7 @@ async fn enhance_prompt_via_gateway_uses_live_openai_gateway() {
         ..Default::default()
     };
 
-    let resp = enhance_prompt_via_gateway(&client, &config, "refine this", None)
+    let resp = enhance_prompt_via_gateway(&client, &config, "refine this", None, None)
         .await
         .expect("gateway enhance");
     assert_eq!(resp.model, "gpt-4.1");

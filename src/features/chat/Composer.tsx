@@ -4,7 +4,7 @@ import {
   Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X,
 } from "lucide-react";
 import type {
-  Attachment, BrowserSpaceState, RunPhase, ModelSpec, PermissionMode, Skill,
+  Attachment, BrowserSpaceState, RunPhase, ModelSpec, PermissionMode, ReasoningEffort, Skill,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
@@ -14,6 +14,7 @@ import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
+import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
 import { useChatStore } from "@/features/chat/store";
 import { processAttachmentFiles, readFileAsAttachment } from "@/features/chat/attachments";
 import {
@@ -42,6 +43,8 @@ interface ComposerProps {
   onSelectSpace?: (spaceId: string) => void;
   permissionMode?: PermissionMode;
   onChangePermissionMode?: (mode: PermissionMode) => void;
+  reasoningEffort?: ReasoningEffort;
+  onChangeReasoningEffort?: (effort: ReasoningEffort) => void;
   isStreaming: boolean;
   isEnhancing: boolean;
   harnessPhase: RunPhase;
@@ -100,6 +103,8 @@ export function Composer({
   onSelectSpace,
   permissionMode = "supervised",
   onChangePermissionMode,
+  reasoningEffort = "default",
+  onChangeReasoningEffort,
   isStreaming,
   isEnhancing,
   harnessPhase,
@@ -744,6 +749,12 @@ export function Composer({
               <PermissionModePill
                 mode={permissionMode}
                 onChange={onChangePermissionMode}
+              />
+
+              <ReasoningEffortPill
+                activeModel={activeModel}
+                effort={reasoningEffort}
+                onChange={onChangeReasoningEffort}
               />
 
               <QuickSkillPicker

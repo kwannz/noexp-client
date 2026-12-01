@@ -24,5 +24,40 @@ pub fn apply(tx: &Transaction<'_>) -> AppResult<()> {
         )
         .db()?;
     }
+    if !table_has_column(tx, "global_config", "auxiliary_model")? {
+        tx.execute(
+            "ALTER TABLE global_config ADD COLUMN auxiliary_model TEXT",
+            [],
+        )
+        .db()?;
+    }
+    if !table_has_column(tx, "global_config", "commit_model")? {
+        tx.execute(
+            "ALTER TABLE global_config ADD COLUMN commit_model TEXT",
+            [],
+        )
+        .db()?;
+    }
+    if !table_has_column(tx, "global_config", "default_reasoning_effort")? {
+        tx.execute(
+            "ALTER TABLE global_config ADD COLUMN default_reasoning_effort TEXT NOT NULL DEFAULT 'default'",
+            [],
+        )
+        .db()?;
+    }
+    if !table_has_column(tx, "global_config", "commit_style")? {
+        tx.execute(
+            "ALTER TABLE global_config ADD COLUMN commit_style TEXT NOT NULL DEFAULT 'repo_conventions'",
+            [],
+        )
+        .db()?;
+    }
+    if !table_has_column(tx, "conversations", "reasoning_effort")? {
+        tx.execute(
+            "ALTER TABLE conversations ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'default'",
+            [],
+        )
+        .db()?;
+    }
     Ok(())
 }

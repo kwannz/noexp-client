@@ -11,16 +11,15 @@ use tokio::sync::watch;
 use tracing::Instrument;
 
 use kernel::{
-    run_span, should_use_native_claude_api, turn_span, AppError, AppResult, BrowserDriver,
-    Embedder, EventSink, GatewayReportedUsage, RunPhase, MemoryStore, ModelClient, PluginHost,
-    Store, TokenUsage, WorkspaceHost, DEFAULT_CONTEXT_WINDOW,
+    is_loopback_gateway_url, run_span, should_use_native_claude_api, turn_span, AppError,
+    AppResult, BrowserDriver, Embedder, EventSink, GatewayReportedUsage, MemoryStore, ModelClient,
+    PluginHost, ReasoningEffort, RunPhase, Store, TokenUsage, WorkspaceHost,
+    DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::AskGate;
-use crate::prompt::compiler::{
-    build_base_system_prompt, compile_prompt_with_base_system, is_loopback_gateway_url,
-};
+use crate::prompt::compiler::{build_base_system_prompt, compile_prompt_with_base_system};
 use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
 use crate::run::context_gather::{
     gather_pre_request_context, maybe_schedule_post_turn_compaction, CompactionInFlightRegistry,
@@ -67,6 +66,7 @@ pub struct PreparedRun {
     pub model_id: String,
     pub skill_id: Option<String>,
     pub enable_thinking: bool,
+    pub reasoning_effort: ReasoningEffort,
     pub enable_browser: bool,
     pub(crate) cancel_rx: watch::Receiver<bool>,
     pub(crate) enqueued_at: Instant,
@@ -448,7 +448,8 @@ impl RunEngine {
         timings.read_history_ms = PreRequestTimings::elapsed_ms(t_hist);
 
         let active_plan = self.store.get_workflow_state(&prepared.conversation_id)?;
-        let runtime_info = build_runtime_info_for_run(&prepared.model_id, "default", Some(&conversation));
+        let runtime_info =
+            build_runtime_info_for_run(&prepared.model_id, prepared.reasoning_effort, Some(&conversation));
         let t_compile_base = Instant::now();
         let base_system = build_base_system_prompt(
             &config, preset.as_ref(), prepared.enable_thinking, prepared.enable_browser,

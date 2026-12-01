@@ -365,6 +365,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
+                reasoning_effort: None,
             },
             sink1,
         )
@@ -443,6 +444,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
+                reasoning_effort: None,
             },
             sink2,
         )

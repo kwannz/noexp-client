@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 
-use kernel::{GlobalConfig, ModelClient, ModelStreamRequest};
+use kernel::{GlobalConfig, ModelClient, ModelStreamRequest, ReasoningEffort};
 use net::{
     find_model, normalize_claude_messages, resolve_claude_messages_url, resolve_models_url,
     resolve_openai_chat_url, should_use_native_claude_api, synthesize_model_spec, HttpModelClient,
@@ -382,6 +382,7 @@ async fn real_http_gateway_models_openai_stream_options_retry_claude_sse_and_can
                 config: &cfg,
                 model_id: "gpt-6-luna",
                 enable_thinking: true,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &openai_msgs,
                 openai_tools: &[],
                 claude_system: "",
@@ -415,6 +416,7 @@ async fn real_http_gateway_models_openai_stream_options_retry_claude_sse_and_can
                 config: &claude_cfg,
                 model_id: "claude-sonnet-4",
                 enable_thinking: true,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &[],
                 openai_tools: &[],
                 claude_system: "sys",
@@ -442,6 +444,7 @@ async fn real_http_gateway_models_openai_stream_options_retry_claude_sse_and_can
                 config: &slow_cfg,
                 model_id: "gpt-6-luna",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &openai_msgs,
                 openai_tools: &[],
                 claude_system: "",
@@ -554,6 +557,7 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
                 config: &test_config(format!("http://127.0.0.1:{port}/err-json/v1"), "sk-test"),
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &base_msgs,
                 openai_tools: &[],
                 claude_system: "",
@@ -575,6 +579,7 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
                 config: &test_config(format!("http://127.0.0.1:{port}/err-raw/v1"), "sk-test"),
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &base_msgs,
                 openai_tools: &[],
                 claude_system: "",
@@ -596,6 +601,7 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
                 config: &test_config(format!("http://127.0.0.1:{port}/err-sse/v1"), "sk-test"),
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &base_msgs,
                 openai_tools: &[],
                 claude_system: "",
@@ -620,6 +626,7 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
                 ),
                 model_id: "claude-sonnet-4",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &[],
                 openai_tools: &[],
                 claude_system: "sys",
@@ -644,6 +651,7 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
                 ),
                 model_id: "claude-sonnet-4",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &[],
                 openai_tools: &[],
                 claude_system: "sys",
@@ -672,6 +680,7 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
                 ),
                 model_id: "claude-sonnet-4",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &[],
                 openai_tools: &[],
                 claude_system: "sys",

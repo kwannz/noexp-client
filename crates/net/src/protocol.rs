@@ -260,14 +260,37 @@ pub fn process_claude_sse_line(
 
 pub use kernel::{is_claude_provider, should_use_native_claude_api};
 
+pub fn is_reasoning_effort_rejection(err: &AppError, sent_reasoning_effort: bool) -> bool {
+    if !sent_reasoning_effort {
+        return false;
+    }
+    let msg = err.to_string().to_ascii_lowercase();
+    if !msg.contains("http 400") {
+        return false;
+    }
+    if msg.contains("reasoning_effort") {
+        return true;
+    }
+    if msg.contains("stream_options") || msg.contains("include_usage") {
+        return false;
+    }
+    msg.contains("unknown field")
+        || msg.contains("extra_forbidden")
+        || msg.contains("unrecognized")
+        || msg.contains("unsupported parameter")
+        || msg.contains("unexpected field")
+}
+
 pub fn is_stream_options_rejection(err: &AppError) -> bool {
     let msg = err.to_string().to_ascii_lowercase();
-    msg.contains("http 400")
-        && (msg.contains("stream_options")
-            || msg.contains("include_usage")
-            || msg.contains("unknown field")
-            || msg.contains("extra_forbidden")
-            || msg.contains("unrecognized"))
+    if !msg.contains("http 400") || msg.contains("reasoning_effort") {
+        return false;
+    }
+    msg.contains("stream_options")
+        || msg.contains("include_usage")
+        || msg.contains("unknown field")
+        || msg.contains("extra_forbidden")
+        || msg.contains("unrecognized")
 }
 
 pub fn resolve_openai_chat_url(base_url: &str) -> String {

@@ -31,13 +31,12 @@ import type {
   ConversationTreeView,
   GlobalConfig,
   ModelSpec,
+  ReasoningEffort,
   StoredOutput,
   Skill,
-  SshConfigAlias,
-  SshExecResult,
-  SshHostConfig,
   SshHostSummary,
 } from "@/core/bindings";
+import { useSshWorkspaceActions } from "@/app/useSshWorkspaceActions";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
 import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
@@ -82,6 +81,7 @@ interface UseWorkspaceActionsParams {
   attachments: Attachment[];
   setAttachments: Dispatch<SetStateAction<Attachment[]>>;
   enableThinking: boolean;
+  reasoningEffort?: ReasoningEffort;
   enableBrowser: boolean;
   setEnableBrowser: Dispatch<SetStateAction<boolean>>;
   isEnhancing: boolean;
@@ -132,6 +132,7 @@ export function useWorkspaceActions({
   attachments,
   setAttachments,
   enableThinking,
+  reasoningEffort = "default",
   enableBrowser,
   setEnableBrowser,
   isEnhancing,
@@ -597,6 +598,7 @@ export function useWorkspaceActions({
         attachments: sentAttachments,
         enableThinking,
         enableBrowser,
+        reasoningEffort,
       });
 
       // Only clear the user's draft & attachments AFTER IPC send succeeds (D-02)
@@ -654,6 +656,7 @@ export function useWorkspaceActions({
         model: modelId,
         enableThinking,
         enableBrowser,
+        reasoningEffort,
       });
       setTreeView((prev) =>
         insertRetryPlaceholderNode(prev, {
@@ -851,97 +854,21 @@ export function useWorkspaceActions({
     }
   };
 
-  // SSH Handlers
-  const handleListSshConfigAliases = useCallback(async (): Promise<
-    SshConfigAlias[]
-  > => {
-    try {
-      return await ipc.listSshConfigAliases();
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-      return [];
-    }
-  }, [showToast]);
-
-  const handleSaveSshProfile = async (profile: SshHostConfig) => {
-    try {
-      const saved = await ipc.saveSshProfile(profile);
-      setSshProfiles((prev) => {
-        const idx = prev.findIndex((p) => p.id === saved.id);
-        if (idx === -1) return [...prev, saved];
-        const copy = [...prev];
-        copy[idx] = saved;
-        return copy;
-      });
-      setActiveSshProfileId(saved.id);
-      showToast(`Saved host "${saved.label}"`);
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-    }
-  };
-
-  const handleDeleteSshProfile = async (profileId: string) => {
-    try {
-      await ipc.deleteSshProfile(profileId);
-      setSshProfiles((prev) => {
-        const next = prev.filter((p) => p.id !== profileId);
-        if (activeSshProfileId === profileId) {
-          setActiveSshProfileId(next[0]?.id ?? null);
-        }
-        return next;
-      });
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-    }
-  };
-
-  const handleConnectSshProfile = async (
-    profileId: string,
-    readOnlyMode: boolean,
-  ) => {
-    try {
-      const updated = await ipc.connectSshProfile({ profileId, readOnlyMode });
-      setSshProfiles((prev) =>
-        prev.map((p) => (p.id === updated.id ? updated : p)),
-      );
-      showToast(`SSH ${updated.label}: ${updated.state}`);
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-    }
-  };
-
-  const handleDisconnectSshProfile = async (profileId: string) => {
-    try {
-      const updated = await ipc.disconnectSshProfile(profileId);
-      setSshProfiles((prev) =>
-        prev.map((p) => (p.id === updated.id ? updated : p)),
-      );
-      showToast(`Disconnected ${updated.label}`);
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-    }
-  };
-
-  const handleExecuteSshCommand = async (
-    profileId: string,
-    command: string,
-  ): Promise<SshExecResult | null> => {
-    try {
-      const res = await ipc.executeSshCommand({
-        conversationId: activeConvId,
-        profileId,
-        command,
-      });
-      if (activeConvId) {
-        const budget = await ipc.getTokenBudget(activeConvId);
-        setTreeView((prev) => (prev ? { ...prev, budget } : prev));
-      }
-      return res;
-    } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-      return null;
-    }
-  };
+  const {
+    handleListSshConfigAliases,
+    handleSaveSshProfile,
+    handleDeleteSshProfile,
+    handleConnectSshProfile,
+    handleDisconnectSshProfile,
+    handleExecuteSshCommand,
+  } = useSshWorkspaceActions({
+    activeConvId,
+    setTreeView,
+    setSshProfiles,
+    activeSshProfileId,
+    setActiveSshProfileId,
+    showToast,
+  });
 
   const handleFetchOffloadedRef = async (
     refId: string,

@@ -428,6 +428,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
+                    reasoning_effort: None,
                 },
             },
         )
@@ -556,6 +557,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
+                    reasoning_effort: None,
                 },
             },
         )

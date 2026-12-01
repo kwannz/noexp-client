@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use kernel::{AppError, GlobalConfig, ModelClient, ModelStreamRequest};
+use kernel::{AppError, GlobalConfig, ModelClient, ModelStreamRequest, ReasoningEffort};
 use net::{
     effective_first_byte_timeout, is_protocol_error_retryable, parse_retry_after_header,
     HttpModelClient, DEFAULT_FIRST_BYTE_TIMEOUT, MAX_FIRST_BYTE_TIMEOUT,
@@ -55,6 +55,7 @@ async fn r05_corrupted_sse_json_is_non_retryable_bug_and_single_attempt() {
                 config: &cfg,
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &messages,
                 openai_tools: &[],
                 claude_system: "",
@@ -132,6 +133,7 @@ async fn r06_http_429_parses_retry_after_header_and_marks_retryable() {
                 config: &cfg,
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &messages,
                 openai_tools: &[],
                 claude_system: "",
@@ -196,6 +198,7 @@ async fn r07_first_byte_timeout_triggers_promptly_when_gateway_hangs() {
                 config: &cfg,
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &messages,
                 openai_tools: &[],
                 claude_system: "",
@@ -257,6 +260,7 @@ async fn r07_chunk_idle_timeout_stops_retries_and_preserves_partial_stream() {
                 config: &cfg,
                 model_id: "gpt-4.1",
                 enable_thinking: false,
+                reasoning_effort: ReasoningEffort::Default,
                 openai_messages: &messages,
                 openai_tools: &[],
                 claude_system: "",
@@ -327,6 +331,7 @@ async fn b9_stream_options_fallback_shares_the_first_byte_deadline() {
     let started = Instant::now();
     let result = client.stream_turn(ModelStreamRequest {
         is_claude: false, config: &config, model_id: "gpt-4.1", enable_thinking: false,
+        reasoning_effort: ReasoningEffort::Default,
         openai_messages: &messages, openai_tools: &[], claude_system: "",
         claude_messages: &[], claude_tools: &[],
     }, &mut cancel_rx, &|_, _| {}).await;
@@ -370,6 +375,7 @@ async fn timeouts_keep_the_original_deadline_when_cancel_sender_closes() {
         let started = Instant::now();
         let err = client.stream_turn(ModelStreamRequest {
             is_claude: false, config: &config, model_id: "gpt-4.1", enable_thinking: false,
+            reasoning_effort: ReasoningEffort::Default,
             openai_messages: &messages, openai_tools: &[], claude_system: "",
             claude_messages: &[], claude_tools: &[],
         }, &mut cancel_rx, &|_, _| {}).await.unwrap_err();

@@ -7,9 +7,29 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use kernel::{
-    AppError, AppResult, EventSink, MessageRole, RetryMessageRequest, RunStartedResponse,
-    SendMessageRequest,
+    AppError, AppResult, EventSink, MessageRole, ReasoningEffort, RetryMessageRequest,
+    RunStartedResponse, SendMessageRequest,
 };
+
+fn resolve_effective_reasoning(
+    requested_effort: Option<ReasoningEffort>,
+    requested_thinking: bool,
+    conversation_effort: ReasoningEffort,
+) -> (ReasoningEffort, bool) {
+    match requested_effort {
+        Some(ReasoningEffort::Default) => (ReasoningEffort::Default, requested_thinking),
+        Some(effort) => (effort, true),
+        None => {
+            if conversation_effort != ReasoningEffort::Default {
+                (conversation_effort, true)
+            } else if requested_thinking {
+                (ReasoningEffort::Medium, true)
+            } else {
+                (ReasoningEffort::Default, false)
+            }
+        }
+    }
+}
 
 use crate::run::protocol_helpers::derive_conversation_title;
 use crate::run::runner::{RunEngine, PreparedRun};
@@ -154,6 +174,18 @@ impl RunEngine {
             None,
         )?;
 
+        let (effective_effort, effective_thinking) = resolve_effective_reasoning(
+            req.reasoning_effort,
+            req.enable_thinking,
+            conv.reasoning_effort,
+        );
+        if let Some(explicit_effort) = req.reasoning_effort {
+            if explicit_effort != conv.reasoning_effort {
+                self.store
+                    .update_conversation_reasoning_effort(&req.conversation_id, explicit_effort)?;
+            }
+        }
+
         let run_id = Uuid::new_v4().to_string();
         let cancel_rx = self.register_run(&run_id)?;
 
@@ -170,7 +202,8 @@ impl RunEngine {
             assistant_message_id: assistant_node.id,
             model_id: resolved_model,
             skill_id: resolved_skill,
-            enable_thinking: req.enable_thinking,
+            enable_thinking: effective_thinking,
+            reasoning_effort: effective_effort,
             enable_browser: req.enable_browser,
             cancel_rx,
             enqueued_at: Instant::now(),
@@ -228,6 +261,18 @@ impl RunEngine {
             None,
         )?;
 
+        let (effective_effort, effective_thinking) = resolve_effective_reasoning(
+            req.reasoning_effort,
+            req.enable_thinking,
+            conv.reasoning_effort,
+        );
+        if let Some(explicit_effort) = req.reasoning_effort {
+            if explicit_effort != conv.reasoning_effort {
+                self.store
+                    .update_conversation_reasoning_effort(&req.conversation_id, explicit_effort)?;
+            }
+        }
+
         let run_id = Uuid::new_v4().to_string();
         let cancel_rx = self.register_run(&run_id)?;
 
@@ -244,7 +289,8 @@ impl RunEngine {
             assistant_message_id: sibling.id,
             model_id: model_clean.to_string(),
             skill_id: conv.skill_id,
-            enable_thinking: req.enable_thinking,
+            enable_thinking: effective_thinking,
+            reasoning_effort: effective_effort,
             enable_browser: req.enable_browser,
             cancel_rx,
             enqueued_at: Instant::now(),

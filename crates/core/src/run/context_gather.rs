@@ -800,6 +800,7 @@ mod tests {
                 input_price_per_1k: 0.0,
                 output_price_per_1k: 0.0,
                 is_estimated: false,
+                supported_efforts: vec![kernel::ReasoningEffort::Default],
             }
         }
         async fn sync_gateway_models(&self, _cfg: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
@@ -812,14 +813,6 @@ mod tests {
             _on_delta: &(dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync),
         ) -> Result<StreamAttemptOutput, StreamAttemptError> {
             unreachable!()
-        }
-        async fn enhance_prompt(
-            &self,
-            _cfg: &GlobalConfig,
-            _raw_prompt: &str,
-            _skill: Option<&Skill>,
-        ) -> AppResult<Option<String>> {
-            Ok(None)
         }
     }
 
@@ -851,6 +844,7 @@ mod tests {
             model_id: "gpt-4.1".to_string(),
             skill_id: None,
             enable_thinking: false,
+            reasoning_effort: kernel::ReasoningEffort::Default,
             enable_browser: false,
             cancel_rx: cancel_rx.clone(),
             enqueued_at: Instant::now(),

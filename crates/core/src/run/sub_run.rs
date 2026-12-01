@@ -18,12 +18,11 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use kernel::{
-    run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
-    CustomRoleConfig, EventSink, RunPhase, MessageNode, MessageRole, StoredOutput,
-    Skill, DEFAULT_CONTEXT_WINDOW,
+    is_loopback_gateway_url, run_span, should_use_native_claude_api, tool_span, turn_span,
+    AppError, AppResult, CustomRoleConfig, EventSink, MessageNode, MessageRole, ReasoningEffort,
+    RunPhase, Skill, StoredOutput, DEFAULT_CONTEXT_WINDOW,
 };
 
-use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
@@ -354,11 +353,12 @@ impl RunEngine {
             created_at: Utc::now().to_rfc3339(),
         };
 
+        let sub_effort = if spec.enable_thinking { ReasoningEffort::Medium } else { ReasoningEffort::Default };
         let (bound_conv, compiled, sub_untrusted_sources) = prepare_sub_run_prompt_and_sources(
             self.store.as_ref(), self.workspace_host.as_deref(), &config, &spec.conversation_id,
             &spec.model_id, &model_spec, &role_preset, brief_node, stored_outputs_count,
             context_window, spec.enable_thinking,
-            spec.enable_browser && allows_tool_name("ego_browser_run"), "default",
+            spec.enable_browser && allows_tool_name("ego_browser_run"), sub_effort,
         )
         .await;
 
@@ -429,6 +429,7 @@ impl RunEngine {
             model_id: spec.model_id.clone(),
             skill_id: None,
             enable_thinking: spec.enable_thinking,
+            reasoning_effort: sub_effort,
             enable_browser: spec.enable_browser,
             cancel_rx: spec.cancel_rx.clone(),
             enqueued_at: Instant::now(),

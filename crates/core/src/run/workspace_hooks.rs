@@ -10,8 +10,8 @@ use tokio::sync::watch;
 
 use kernel::{
     AppError, AppResult, BrowserDriver, Conversation, EventSink, GlobalConfig, MessageNode,
-    ModelSpec, PermissionMode, RunPhase, Skill, Store, ToolCallRequest, WorkflowStage,
-    WorkflowState, WorkspaceHost,
+    ModelSpec, PermissionMode, ReasoningEffort, RunPhase, Skill, Store, ToolCallRequest,
+    WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
@@ -85,17 +85,27 @@ pub(crate) fn lookup_or_create_run_ledger(
         .unwrap_or_else(|| Arc::new(Mutex::new(RunGroundingLedger::new())))
 }
 
+pub(crate) fn reasoning_effort_prompt_label(effort: kernel::ReasoningEffort) -> &'static str {
+    match effort {
+        kernel::ReasoningEffort::Default => "default",
+        kernel::ReasoningEffort::Low => "low",
+        kernel::ReasoningEffort::Medium => "medium",
+        kernel::ReasoningEffort::High => "high",
+        kernel::ReasoningEffort::Max => "max",
+    }
+}
+
 /// Builds single-line sanitized `<runtime_info>` string for L1 v2 protocol (M8).
 pub(crate) fn build_runtime_info_for_run(
     model_id: &str,
-    effort: &str,
+    effort: kernel::ReasoningEffort,
     conv: Option<&Conversation>,
 ) -> String {
     let ws = conv
         .and_then(resolve_active_workspace_dir)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "none".to_string());
-    format_runtime_info(model_id, effort, &ws)
+    format_runtime_info(model_id, reasoning_effort_prompt_label(effort), &ws)
 }
 
 /// Appends a formatted plan summary to the assistant's turn content without losing prior prose.
@@ -188,7 +198,7 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
     context_window: u32,
     enable_thinking: bool,
     enable_browser: bool,
-    effort_label: &str,
+    sub_effort: ReasoningEffort,
 ) -> (Option<Conversation>, CompiledPrompt, Arc<Vec<String>>) {
     let (bound_conv, sub_mode) = match store.get_conversation(conversation_id) {
         Ok(conv) => {
@@ -209,7 +219,7 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
         Some(conv) => load_project_context_for_conversation(conv, workspace_host).await,
         None => None,
     };
-    let runtime_info = build_runtime_info_for_run(model_id, effort_label, bound_conv.as_ref());
+    let runtime_info = build_runtime_info_for_run(model_id, sub_effort, bound_conv.as_ref());
     let brief_nodes = [brief_node];
     let compiled = compile_prompt_with_segments(&PromptCompileInput {
         config,
