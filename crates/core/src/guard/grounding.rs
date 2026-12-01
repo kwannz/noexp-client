@@ -16,9 +16,12 @@ const TEST_COMMAND_MARKERS: &[&str] = &[
     "cargo nextest",
     "pnpm test",
     "pnpm run test",
+    "pnpm test:ts",
     "npm test",
     "npm run test",
     "yarn test",
+    "npx vitest",
+    "npx jest",
     "vitest",
     "jest",
     "pytest",
@@ -45,10 +48,10 @@ const BUILD_CHECK_COMMAND_MARKERS: &[&str] = &[
     "npm run build",
     "npm run typecheck",
     "yarn build",
-    "tsc ",
-    "tsc\n",
+    "tsc",
     "npx tsc",
     "vite build",
+    "npx vite build",
     "node scripts/check.mjs",
     "go build",
     "mvn package",
@@ -285,15 +288,125 @@ pub fn check_read_before_edit(
 }
 
 fn is_test_command(cmd: &str) -> bool {
-    let lower = cmd.to_ascii_lowercase();
-    TEST_COMMAND_MARKERS.iter().any(|m| lower.contains(m))
+    command_matches_any_marker(cmd, TEST_COMMAND_MARKERS)
 }
 
 fn is_build_or_check_command(cmd: &str) -> bool {
-    let lower = format!("{} ", cmd.trim().to_ascii_lowercase());
-    BUILD_CHECK_COMMAND_MARKERS
-        .iter()
-        .any(|m| lower.contains(m))
+    command_matches_any_marker(cmd, BUILD_CHECK_COMMAND_MARKERS)
+}
+
+/// Splits a shell command line into sub-command segments (`&&`, `||`, `;`, `|`), strips
+/// leading `env` / `KEY=VAL` environment assignments, and checks whether the actual
+/// executable invocation starts with any canonical marker (on a word boundary).
+/// Prevents spoofed receipts like `echo "cargo test"` or `grep "cargo test" README.md`.
+fn command_matches_any_marker(cmd: &str, markers: &[&str]) -> bool {
+    for raw_segment in split_command_segments(cmd) {
+        let stripped = strip_leading_env_assignments(raw_segment);
+        if stripped.is_empty() {
+            continue;
+        }
+        // Collapse internal ASCII whitespace into single spaces for stable multi-word prefix checks.
+        let normalized = stripped
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        for marker in markers {
+            if matches_marker_prefix(&normalized, marker) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn split_command_segments(cmd: &str) -> Vec<&str> {
+    let mut segments = Vec::new();
+    let bytes = cmd.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' && !in_double {
+            in_single = !in_single;
+            i += 1;
+            continue;
+        }
+        if b == b'"' && !in_single {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        if !in_single && !in_double {
+            if b == b';' || b == b'\n' {
+                segments.push(&cmd[start..i]);
+                i += 1;
+                start = i;
+                continue;
+            }
+            if (b == b'&' && bytes.get(i + 1) == Some(&b'&'))
+                || (b == b'|' && bytes.get(i + 1) == Some(&b'|'))
+            {
+                segments.push(&cmd[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            if b == b'|' {
+                segments.push(&cmd[start..i]);
+                i += 1;
+                start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if start <= cmd.len() {
+        segments.push(&cmd[start..]);
+    }
+    segments
+}
+
+fn strip_leading_env_assignments(segment: &str) -> &str {
+    let mut rest = segment.trim();
+    loop {
+        if let Some(after_env) = rest
+            .strip_prefix("env ")
+            .or_else(|| rest.strip_prefix("env\t"))
+        {
+            rest = after_env.trim_start();
+            continue;
+        }
+        let first_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let first_tok = &rest[..first_end];
+        if is_env_assignment(first_tok) {
+            rest = rest[first_end..].trim_start();
+            continue;
+        }
+        break;
+    }
+    rest
+}
+
+fn is_env_assignment(token: &str) -> bool {
+    let Some((key, _val)) = token.split_once('=') else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !key.as_bytes()[0].is_ascii_digit()
+}
+
+fn matches_marker_prefix(normalized_lower: &str, marker: &str) -> bool {
+    let Some(rest) = normalized_lower.strip_prefix(marker) else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with(' ')
 }
 
 #[cfg(test)]

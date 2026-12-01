@@ -146,6 +146,8 @@ const FILE_EDIT_NEGATIONS: &[&str] = &[
     "没有修改",
     "尚未修改",
     "不修改",
+    "未改动",
+    "保持不变",
     "计划修改",
     "准备修改",
     "将修改",
@@ -155,6 +157,9 @@ const FILE_EDIT_NEGATIONS: &[&str] = &[
     "haven't modified",
     "haven't edited",
     "did not edit",
+    "unchanged",
+    "untouched",
+    "not touched",
     "will modify",
     "plan to modify",
     "plan to edit",
@@ -304,6 +309,33 @@ fn find_unnegated_claim(
     None
 }
 
+fn split_sentence_clauses(line: &str) -> Vec<&str> {
+    let mut clauses = Vec::new();
+    for part in line.split([';', '。', '；']) {
+        let mut rest = part.trim();
+        while !rest.is_empty() {
+            let next_sep = [". ", "! ", "? "]
+                .iter()
+                .filter_map(|sep| rest.find(sep).map(|idx| (idx, sep.len())))
+                .min_by_key(|(idx, _)| *idx);
+            match next_sep {
+                Some((idx, sep_len)) => {
+                    let head = rest[..idx].trim();
+                    if !head.is_empty() {
+                        clauses.push(head);
+                    }
+                    rest = rest[idx + sep_len..].trim();
+                }
+                None => {
+                    clauses.push(rest);
+                    break;
+                }
+            }
+        }
+    }
+    clauses
+}
+
 fn extract_claimed_edited_files(text: &str) -> Vec<String> {
     let mut claimed = Vec::new();
     let mut in_code_fence = false;
@@ -316,8 +348,7 @@ fn extract_claimed_edited_files(text: &str) -> Vec<String> {
         if in_code_fence || line.is_empty() || !line.contains('`') {
             continue;
         }
-        for clause in line.split([';', '。', '；']) {
-            let clean = clause.trim();
+        for clean in split_sentence_clauses(line) {
             if clean.is_empty() || !clean.contains('`') {
                 continue;
             }

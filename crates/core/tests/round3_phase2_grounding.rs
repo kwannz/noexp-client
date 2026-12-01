@@ -111,17 +111,26 @@ fn completion_gate_catches_ungrounded_test_build_and_file_claims_in_zh_and_en() 
     assert_eq!(en_audit.claims.len(), 3);
     assert!(en_audit.strict_follow_up_prompt.is_none());
 
-    // 3. Failing test receipt (non-zero exit) must NOT satisfy test-pass claim
+    // 3. Spoofed print/search commands must NOT count as real test or build receipts
+    ledger.record_command_result(r#"echo "cargo test""#, 0, "cargo test");
+    ledger.record_command_result(r#"grep "cargo test" README.md"#, 0, "match");
+    ledger.record_command_result(r#"echo "pnpm build""#, 0, "pnpm build");
+    assert!(!ledger.has_verified_test_run());
+    assert!(!ledger.has_verified_build_or_check());
+    assert!(!audit_completion_claims("All tests passed.", &ledger).passed);
+    assert!(!audit_completion_claims("Build succeeded.", &ledger).passed);
+
+    // 4. Failing test receipt (non-zero exit) must NOT satisfy test-pass claim
     ledger.record_command_result("cargo test -p core", 101, "1 test failed");
     let fail_audit = audit_completion_claims("cargo test passed with 0 failed.", &ledger);
     assert!(!fail_audit.passed);
     assert!(fail_audit.grounding_warnings[0].contains("non-zero exit code"));
 
-    // 4. Recording real exit_code == 0 receipts & real file edits clears all warnings
+    // 5. Real chained & env-prefixed exit_code == 0 receipts & edits clear all warnings
     ledger.record_edited_rel("src/main.rs");
     ledger.record_edited_rel("crates/core/src/lib.rs");
-    ledger.record_command_result("cargo test --workspace --locked", 0, "223 passed");
-    ledger.record_command_result("pnpm build", 0, "built in 1.2s");
+    ledger.record_command_result("cd crates/core && RUST_LOG=info cargo test --workspace --locked | tail -n 5", 0, "223 passed");
+    ledger.record_command_result("env CI=true pnpm build", 0, "built in 1.2s");
 
     let zh_ok = audit_completion_claims_with_mode(zh_reply, &ledger, true);
     assert!(zh_ok.passed, "expected grounded ZH reply to pass: {:?}", zh_ok.grounding_warnings);
@@ -130,12 +139,31 @@ fn completion_gate_catches_ungrounded_test_build_and_file_claims_in_zh_and_en() 
 
     let en_ok = audit_completion_claims_with_mode(en_reply, &ledger, true);
     assert!(en_ok.passed, "expected grounded EN reply to pass: {:?}", en_ok.grounding_warnings);
-    assert_eq!(
-        ledger.verified_command_strings(),
-        vec![
-            "cargo test --workspace --locked".to_string(),
-            "pnpm build".to_string(),
-        ]
+    assert!(ledger
+        .verified_command_strings()
+        .iter()
+        .any(|c| c.contains("cargo test --workspace --locked")));
+}
+
+#[test]
+fn completion_gate_handles_english_multi_sentence_isolation_accurately() {
+    let mut ledger = RunGroundingLedger::new();
+    ledger.record_edited_rel("src/a.ts");
+
+    // Clause 1 negation must NOT hide an ungrounded edit claim in Clause 2
+    let leak_reply = "I did not edit `src/a.ts`. I modified `src/b.ts`.";
+    let leak_audit = audit_completion_claims(leak_reply, &ledger);
+    assert!(!leak_audit.passed, "ungrounded src/b.ts in clause 2 must be caught");
+    assert_eq!(leak_audit.claims.len(), 1);
+    assert_eq!(leak_audit.claims[0].excerpt, "src/b.ts");
+
+    // Clause 1 edit verb must NOT falsely implicate an unchanged file mentioned in Clause 2
+    let safe_reply = "I modified `src/a.ts`. Note that `src/b.ts` is unchanged.";
+    let safe_audit = audit_completion_claims(safe_reply, &ledger);
+    assert!(
+        safe_audit.passed,
+        "unchanged src/b.ts in clause 2 must not trigger a false positive: {:?}",
+        safe_audit.grounding_warnings
     );
 }
 
