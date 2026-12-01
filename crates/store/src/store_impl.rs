@@ -678,4 +678,46 @@ impl Store for SqliteStore {
     fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()> {
         SqliteStore::save_hook_approval(self, workspace_root, config_sha256)
     }
+    fn list_message_queue(&self, conversation_id: &str) -> AppResult<kernel::MessageQueueSnapshot> {
+        SqliteStore::list_message_queue(self, conversation_id)
+    }
+    fn enqueue_message(
+        &self,
+        conversation_id: &str,
+        content: &str,
+        attachments: &[kernel::Attachment],
+    ) -> AppResult<kernel::QueuedMessage> {
+        SqliteStore::enqueue_message(self, conversation_id, content, attachments)
+    }
+    fn update_queued_message(
+        &self,
+        message_id: &str,
+        content: &str,
+    ) -> AppResult<kernel::QueuedMessage> {
+        SqliteStore::update_queued_message(self, message_id, content)
+    }
+    fn delete_queued_message(&self, message_id: &str) -> AppResult<Option<String>> {
+        SqliteStore::delete_queued_message(self, message_id)
+    }
+    fn dequeue_next_queued_message(
+        &self,
+        conversation_id: &str,
+        dispatched_run_id: &str,
+    ) -> AppResult<Option<kernel::QueuedMessage>> {
+        SqliteStore::dequeue_next_queued_message(self, conversation_id, dispatched_run_id)
+    }
+    fn set_message_queue_paused(
+        &self,
+        conversation_id: &str,
+        paused: bool,
+        reason: Option<&str>,
+    ) -> AppResult<kernel::MessageQueueSnapshot> {
+        SqliteStore::set_message_queue_paused(self, conversation_id, paused, reason)
+    }
+    fn complete_dispatched_queued_message(&self, run_id: &str) -> AppResult<Option<String>> {
+        SqliteStore::complete_dispatched_queued_message(self, run_id)
+    }
+    fn recover_orphaned_dispatched_messages(&self) -> AppResult<Vec<kernel::QueuedMessage>> {
+        SqliteStore::recover_orphaned_dispatched_messages(self)
+    }
 }

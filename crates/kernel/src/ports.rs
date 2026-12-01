@@ -10,8 +10,8 @@ use crate::trace::RunTraceEvent;
 use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo, BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig, GuardRuleException,
-    HealthCheckItem, InterruptedRunInfo, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob, ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig,
+    HealthCheckItem, InterruptedRunInfo, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
+    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage, ReasoningEffort, RunPhase, ScheduleJob, ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig,
     SshHostState, SshPortForward, StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage, UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus,
     WorkflowState, WorkspaceStatus,
 };
@@ -149,6 +149,10 @@ pub trait Store: Send + Sync {
     fn list_terminal_history(&self, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<TerminalExecResult>> { Ok(Vec::new()) }
     fn get_hook_approval(&self, _workspace_root: &str) -> AppResult<Option<String>> { Ok(None) }
     fn save_hook_approval(&self, _workspace_root: &str, _config_sha256: &str) -> AppResult<()> { Ok(()) }
+    fn list_message_queue(&self, conversation_id: &str) -> AppResult<MessageQueueSnapshot> { Ok(MessageQueueSnapshot { conversation_id: conversation_id.to_string(), paused: false, pause_reason: None, items: Vec::new() }) }
+    fn enqueue_message(&self, _conversation_id: &str, _content: &str, _attachments: &[Attachment]) -> AppResult<QueuedMessage> { Err(AppError::Internal("message queue unsupported".to_string())) } fn update_queued_message(&self, _message_id: &str, _content: &str) -> AppResult<QueuedMessage> { Err(AppError::Internal("message queue unsupported".to_string())) }
+    fn delete_queued_message(&self, _message_id: &str) -> AppResult<Option<String>> { Ok(None) } fn dequeue_next_queued_message(&self, _conversation_id: &str, _dispatched_run_id: &str) -> AppResult<Option<QueuedMessage>> { Ok(None) }
+    fn set_message_queue_paused(&self, conversation_id: &str, paused: bool, reason: Option<&str>) -> AppResult<MessageQueueSnapshot> { Ok(MessageQueueSnapshot { conversation_id: conversation_id.to_string(), paused, pause_reason: reason.map(ToString::to_string), items: Vec::new() }) } fn complete_dispatched_queued_message(&self, _run_id: &str) -> AppResult<Option<String>> { Ok(None) } fn recover_orphaned_dispatched_messages(&self) -> AppResult<Vec<QueuedMessage>> { Ok(Vec::new()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).

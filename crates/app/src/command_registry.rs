@@ -142,6 +142,12 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::CancelBackgroundTask { .. } => "cancel_background_task",
         Command::ListWorkspaceHooks { .. } => "list_workspace_hooks",
         Command::ApproveWorkspaceHooks { .. } => "approve_workspace_hooks",
+        Command::ListQueuedMessages { .. } => "list_queued_messages",
+        Command::EnqueueMessage { .. } => "enqueue_message",
+        Command::UpdateQueuedMessage { .. } => "update_queued_message",
+        Command::DeleteQueuedMessage { .. } => "delete_queued_message",
+        Command::ResumeMessageQueue { .. } => "resume_message_queue",
+        Command::InjectRunMessage { .. } => "inject_run_message",
     }
 }
 
@@ -381,6 +387,13 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
     sync_cmd!("list_workspace_hooks", Command::ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?),
     sync_cmd!("approve_workspace_hooks", Command::ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?),
+    // --- Card 6.4 (R6): Backend-Persisted Message Queue & Immediate Interrupt (`inject`) ---
+    sync_cmd!("list_queued_messages", Command::ListQueuedMessages { conversation_id } => |ctx| ctx.list_queued_messages(&conversation_id)?),
+    sync_cmd!("enqueue_message", Command::EnqueueMessage { conversation_id, content, attachments } => |ctx, sink| ctx.enqueue_message(&conversation_id, &content, &attachments, sink)?),
+    sync_cmd!("update_queued_message", Command::UpdateQueuedMessage { message_id, content } => |ctx, sink| ctx.update_queued_message(&message_id, &content, sink)?),
+    sync_cmd!("delete_queued_message", Command::DeleteQueuedMessage { message_id } => |ctx, sink| ctx.delete_queued_message(&message_id, sink)?),
+    sync_cmd!("resume_message_queue", Command::ResumeMessageQueue { conversation_id } => |ctx, sink| ctx.resume_message_queue(&conversation_id, sink)?),
+    sync_cmd!("inject_run_message", Command::InjectRunMessage { conversation_id, run_id, content, queued_message_id } => |ctx, sink| ctx.inject_run_message(&conversation_id, run_id.as_deref(), content, queued_message_id.as_deref(), sink)?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();

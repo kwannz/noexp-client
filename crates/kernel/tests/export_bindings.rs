@@ -11,10 +11,10 @@ use kernel::{
     DiagnoseReport, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
-    MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket,
-    ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig, PermissionMode,
-    PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
-    ReasoningEffort, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
+    MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
+    MessageRole, MetricBucket, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
+    PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
+    QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
     RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
@@ -123,6 +123,9 @@ fn export_all_to_dir(dir: &Path) {
     BackgroundTaskStatus::export_all_to(dir).expect("export BackgroundTaskStatus");
     BackgroundTaskInfo::export_all_to(dir).expect("export BackgroundTaskInfo");
     WorkspaceHookSummary::export_all_to(dir).expect("export WorkspaceHookSummary");
+    QueuedMessageStatus::export_all_to(dir).expect("export QueuedMessageStatus");
+    QueuedMessage::export_all_to(dir).expect("export QueuedMessage");
+    MessageQueueSnapshot::export_all_to(dir).expect("export MessageQueueSnapshot");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");

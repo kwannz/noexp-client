@@ -509,4 +509,20 @@ export const enExt = {
   "effort.max": "Max",
   "effort.selectorTitle": "Reasoning Effort",
   "effort.pillTooltip": "Reasoning effort: {effort}",
+
+  // R6 Message Queue & Immediate Interrupt (queue.*)
+  "queue.headerTitle": "Queued Messages ({count})",
+  "queue.pausedBannerTitle": "Queue paused — previous run did not complete",
+  "queue.resumeButton": "Resume",
+  "queue.clearButton": "Clear",
+  "queue.clearAll": "Clear all",
+  "queue.injectNow": "Interrupt now",
+  "queue.injectNowTooltip": "Deliver immediately before the next model turn",
+  "queue.enqueueTooltip": "Add message to queue (runs after current reply)",
+  "queue.enqueueAria": "Queue message",
+  "queue.editTooltip": "Edit queued message",
+  "queue.deleteTooltip": "Remove from queue",
+  "queue.saveEditAria": "Save edit",
+  "queue.cancelEditAria": "Cancel edit",
+  "queue.dispatchedBadge": "Running",
 } as const;

@@ -220,6 +220,7 @@ impl RunEngine {
     }
 
     pub fn model_client(&self) -> &Arc<dyn ModelClient> { &self.model_client }
+    pub fn is_conversation_active(&self, conversation_id: &str) -> bool { self.injections.active_run_for_conversation(conversation_id).is_some() }
     pub fn resources(&self) -> &RunResourceRegistry { &self.resources }
     pub fn resource_locks(&self) -> &Arc<KeyedResourceLocks> { &self.resource_locks }
     pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); }
@@ -368,10 +369,15 @@ impl RunEngine {
         prepared: PreparedRun,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
-        let (result, tracked_sink, identity, _guard) =
-            self.run_guarded_inner(prepared, sink).await;
+        let is_root = prepared.is_root_run();
+        let (result, tracked_sink, identity, guard) =
+            self.run_guarded_inner(prepared, Arc::clone(&sink)).await;
         if let Err(ref err) = result {
             emit_terminal_failure_if_missing(&tracked_sink, &identity, err);
+        }
+        drop(guard);
+        if is_root {
+            self.on_root_run_terminal(&identity, &result, &sink);
         }
         result
     }

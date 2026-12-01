@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2, Mic, MicOff,
-  Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X,
+  Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
 } from "lucide-react";
 import type {
   Attachment, BrowserSpaceState, RunPhase, ModelSpec, PermissionMode, ReasoningEffort, Skill,
@@ -51,6 +51,10 @@ interface ComposerProps {
   phaseDetail: string | null;
   onEnhancePrompt: () => void;
   onSend: () => void;
+  onQueueSend?: () => void;
+  onInjectNow?: () => void;
+  queueSlot?: React.ReactNode;
+  usageSlot?: React.ReactNode;
   onCancel: () => void;
 }
 
@@ -111,6 +115,10 @@ export function Composer({
   phaseDetail,
   onEnhancePrompt,
   onSend,
+  onQueueSend,
+  onInjectNow,
+  queueSlot,
+  usageSlot,
   onCancel,
 }: ComposerProps) {
   const { t } = useI18n();
@@ -385,8 +393,12 @@ export function Composer({
 
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (!isStreaming && (value.trim() || attachments.length > 0)) {
-        onSend();
+      if (value.trim() || attachments.length > 0) {
+        if (isStreaming) {
+          onQueueSend?.();
+        } else {
+          onSend();
+        }
       }
     }
   };
@@ -601,6 +613,9 @@ export function Composer({
           </div>
         )}
 
+        {/* R6 Queued Messages Bar (above Composer) */}
+        {queueSlot}
+
         {/* Floating CREAO-style Composer Card with Drag-and-Drop */}
         <div
           onDragOver={(e) => {
@@ -781,8 +796,9 @@ export function Composer({
               )}
             </div>
 
-            {/* Right Actions: Draft Estimate + Voice + Enhance + Send / Stop */}
+            {/* Right Actions: Usage Meter + Draft Estimate + Voice + Enhance + Send / Stop */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {usageSlot}
               {draftEstimate.tokens > 0 && !isListening && (
                 <span className="hidden md:inline font-mono text-[10.5px] tabular-nums text-ink-muted">
                   ~{formatTokens(draftEstimate.tokens)} tok · ~
@@ -836,15 +852,42 @@ export function Composer({
               </Tooltip>
 
               {isStreaming ? (
-                <button
-                  key="stop-btn"
-                  type="button"
-                  onClick={onCancel}
-                  className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph"
-                  aria-label={t("composer.stopResponseAria")}
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {(value.trim() || attachments.length > 0) && onInjectNow && (
+                    <Tooltip label={t("queue.injectNowTooltip")} side="top" align="end">
+                      <button
+                        type="button"
+                        onClick={onInjectNow}
+                        className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[var(--accent-cool-soft)] border border-accent-cool/35 text-accent-cool text-[11.5px] font-medium hover:opacity-90 transition-all duration-[140ms] active:scale-[0.96]"
+                        aria-label={t("queue.injectNow")}
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">{t("queue.injectNow")}</span>
+                      </button>
+                    </Tooltip>
+                  )}
+                  {(value.trim() || attachments.length > 0) && onQueueSend && (
+                    <Tooltip label={t("queue.enqueueTooltip")} side="top" align="end">
+                      <button
+                        type="button"
+                        onClick={onQueueSend}
+                        className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-accent-warm text-accent-warm-ink hover:opacity-90 transition-all duration-[150ms] active:scale-[0.95]"
+                        aria-label={t("queue.enqueueAria")}
+                      >
+                        <ArrowUp className="h-4 w-4 stroke-[2.2]" />
+                      </button>
+                    </Tooltip>
+                  )}
+                  <button
+                    key="stop-btn"
+                    type="button"
+                    onClick={onCancel}
+                    className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 transition-all duration-[150ms] active:scale-[0.95] animate-icon-morph"
+                    aria-label={t("composer.stopResponseAria")}
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  </button>
+                </div>
               ) : (
                 <button
                   key="send-btn"

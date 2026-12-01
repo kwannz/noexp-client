@@ -526,3 +526,6 @@ pub struct WorkspaceHookSummary {
     pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
     #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")] pub enum QueuedMessageStatus { #[default] Pending, Dispatched, Completed, Cancelled }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct QueuedMessage { pub id: String, pub conversation_id: String, pub content: String, #[serde(default)] pub attachments: Vec<Attachment>, #[serde(default)] pub status: QueuedMessageStatus, #[serde(default)] #[ts(optional = nullable)] pub dispatched_run_id: Option<String>, #[serde(default)] pub created_at: String, #[serde(default)] pub updated_at: String }
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct MessageQueueSnapshot { pub conversation_id: String, #[serde(default)] pub paused: bool, #[serde(default)] #[ts(optional = nullable)] pub pause_reason: Option<String>, #[serde(default)] pub items: Vec<QueuedMessage> }

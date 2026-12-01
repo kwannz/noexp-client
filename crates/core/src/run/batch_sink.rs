@@ -58,7 +58,8 @@ impl EventSink for SequencingSink {
             | RunEvent::SshStatusUpdated(_)
             | RunEvent::MemoryRemembered(_)
             | RunEvent::BackgroundTaskUpdated(_)
-            | RunEvent::TerminalStreamChunk(_) => {}
+            | RunEvent::TerminalStreamChunk(_)
+            | RunEvent::QueueUpdated(_) => {}
         }
         self.inner.emit(event);
     }
@@ -113,7 +114,8 @@ impl PendingStreamEvent {
                 | RunEvent::BrowserSpaceUpdated(_)
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
-                | RunEvent::BackgroundTaskUpdated(_) => false,
+                | RunEvent::BackgroundTaskUpdated(_)
+                | RunEvent::QueueUpdated(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
                 RunEvent::Reasoning(inc)
@@ -136,7 +138,8 @@ impl PendingStreamEvent {
                 | RunEvent::BrowserSpaceUpdated(_)
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
-                | RunEvent::BackgroundTaskUpdated(_) => false,
+                | RunEvent::BackgroundTaskUpdated(_)
+                | RunEvent::QueueUpdated(_) => false,
             },
             Self::Terminal(buf) => match incoming {
                 RunEvent::TerminalStreamChunk(inc)
@@ -159,7 +162,8 @@ impl PendingStreamEvent {
                 | RunEvent::BrowserSpaceUpdated(_)
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
-                | RunEvent::BackgroundTaskUpdated(_) => false,
+                | RunEvent::BackgroundTaskUpdated(_)
+                | RunEvent::QueueUpdated(_) => false,
             },
         }
     }
@@ -320,7 +324,8 @@ impl CoalescingEventSink {
             | RunEvent::BrowserSpaceUpdated(_)
             | RunEvent::SshStatusUpdated(_)
             | RunEvent::MemoryRemembered(_)
-            | RunEvent::BackgroundTaskUpdated(_)) => Err(other),
+            | RunEvent::BackgroundTaskUpdated(_)
+            | RunEvent::QueueUpdated(_)) => Err(other),
         }
     }
 }

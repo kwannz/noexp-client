@@ -26,6 +26,7 @@ import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useRunEvents } from "@/app/useRunEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
+import { useQueueState } from "@/app/useQueueState";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
@@ -33,6 +34,7 @@ import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
+import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -499,6 +501,21 @@ export function App() {
     onRunFinishedForConv: handleRunFinishedForConv,
   });
 
+  const {
+    queue,
+    handleEnqueue,
+    handleUpdateQueued,
+    handleDeleteQueued,
+    handleResumeQueue,
+    handleClearQueue,
+    handleInjectQueuedItem,
+    handleInjectDraft,
+  } = useQueueState({
+    activeConvId,
+    activeRunId,
+    showToast,
+  });
+
   // Derived objects
   const activePreset = useMemo(
     () => presets.find((p) => p.id === selectedPresetId) ?? null,
@@ -670,6 +687,32 @@ export function App() {
             phaseDetail={phaseDetail}
             onEnhancePrompt={() => void handleEnhancePrompt()}
             onSend={() => void handleSend()}
+            onQueueSend={() => {
+              void handleEnqueue(prompt, attachments).then((ok) => {
+                if (ok) {
+                  setPrompt("");
+                  setAttachments([]);
+                }
+              });
+            }}
+            onInjectNow={() => {
+              void handleInjectDraft(prompt).then((ok) => {
+                if (ok) {
+                  setPrompt("");
+                }
+              });
+            }}
+            queueSlot={
+              <MessageQueueBar
+                queue={queue}
+                isStreaming={isStreaming}
+                onUpdate={handleUpdateQueued}
+                onDelete={handleDeleteQueued}
+                onInjectNow={handleInjectQueuedItem}
+                onResume={handleResumeQueue}
+                onClear={handleClearQueue}
+              />
+            }
             onCancel={() => void handleCancel()}
             permissionMode={activePermissionMode}
             onChangePermissionMode={(mode) =>

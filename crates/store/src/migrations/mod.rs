@@ -19,6 +19,7 @@ mod v012_schedule_timeout;
 mod v013_hook_approvals;
 mod v014_model_routing_plan;
 mod v015_conversation_browser_space;
+mod v016_message_queue;
 
 pub struct Migration {
     pub version: u32,
@@ -102,9 +103,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "conversation_browser_space",
         apply: v015_conversation_browser_space::apply,
     },
+    Migration {
+        version: 16,
+        name: "message_queue",
+        apply: v016_message_queue::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 15;
+pub const LATEST_SCHEMA_VERSION: u32 = 16;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -703,5 +709,17 @@ mod tests {
             )
             .expect("clear v015 browser_space_id");
         assert_eq!(cleared.browser_space_id, None);
+
+        // v016: verify message_queue CRUD + pause state roundtrips on an upgraded database.
+        let queued = reopened
+            .enqueue_message(&inherited.id, "v016 queued prompt", &[])
+            .expect("enqueue v016 message");
+        assert_eq!(queued.status, kernel::QueuedMessageStatus::Pending);
+        let q_snap = reopened
+            .list_message_queue(&inherited.id)
+            .expect("list v016 queue");
+        assert!(!q_snap.paused);
+        assert_eq!(q_snap.items.len(), 1);
+        assert_eq!(q_snap.items[0].id, queued.id);
     }
 }

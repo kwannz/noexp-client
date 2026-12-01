@@ -3,6 +3,7 @@ mod conversations;
 mod feedback_monitor;
 pub mod instance_lock;
 pub mod memory;
+mod message_queue;
 mod messages;
 pub mod migrations;
 mod palaces_permissions;

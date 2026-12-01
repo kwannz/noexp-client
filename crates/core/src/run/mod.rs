@@ -16,6 +16,7 @@ pub mod loop_guard;
 pub mod memory_recall;
 pub mod prepare;
 pub mod protocol_helpers;
+pub mod queue_dispatcher;
 pub mod role_resolution;
 pub mod runner;
 pub mod streaming;

@@ -488,7 +488,8 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::AskResolved(_)
             | RunEvent::BrowserSpaceUpdated(_)
             | RunEvent::SshStatusUpdated(_)
-            | RunEvent::MemoryRemembered(_) => self.inner.emit(event),
+            | RunEvent::MemoryRemembered(_)
+            | RunEvent::QueueUpdated(_) => self.inner.emit(event),
             RunEvent::Reasoning(_)
             | RunEvent::Delta(_)
             | RunEvent::AttemptReset(_)
