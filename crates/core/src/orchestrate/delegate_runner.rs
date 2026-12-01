@@ -22,6 +22,7 @@ use crate::run::events::RunTraceRecorder;
 use crate::run::runner::RunEngine;
 use crate::run::role_resolution::resolve_agent_role;
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
+use crate::run::sub_run_worktree::{apply_worktree_merge_outcome, OwnedWorktreeHandle};
 use crate::tools::delegate::{
     enforce_evidence_requirement_with_store, is_valid_evidence_ref, parse_delegate_args,
     BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus, DelegateToolPayload,
@@ -464,6 +465,7 @@ impl DefaultDelegateExecutor {
                 model_id: req.model_id.clone(),
                 enable_thinking: req.enable_thinking,
                 enable_browser: req.enable_browser,
+                parent_tainted_by_untrusted: req.parent_tainted_by_untrusted,
                 max_steps: worker_steps,
                 max_duration: worker_dur,
                 cancel_rx: req.cancel_rx.clone(),
@@ -471,8 +473,9 @@ impl DefaultDelegateExecutor {
 
             let worker_outcome: SubRunOutcome = self
                 .sub_runner
-                .execute_sub_run(worker_spec, Arc::clone(&sink))
+                .execute_sub_run_with_worktree_control(worker_spec, Arc::clone(&sink), true, None)
                 .await?;
+            let mut pending_wt: Option<OwnedWorktreeHandle> = worker_outcome.owned_worktree;
             cumulative_steps_used =
                 cumulative_steps_used.saturating_add(worker_outcome.tool_calls_executed);
             let parsed_worker = parse_worker_v2_output(&worker_outcome.content);
@@ -493,6 +496,12 @@ impl DefaultDelegateExecutor {
             }
 
             if worker_outcome.cancelled {
+                if let Some(wt) = pending_wt.take() {
+                    let _discarded = self
+                        .sub_runner
+                        .finalize_deferred_sub_run_worktree(wt, false)
+                        .await;
+                }
                 return self.finalize_payload(
                     &parent_trace,
                     &req.conversation_id,
@@ -520,6 +529,12 @@ impl DefaultDelegateExecutor {
                     cumulative_steps_used,
                     delegate_started.elapsed(),
                 ) else {
+                    if let Some(wt) = pending_wt.take() {
+                        let _discarded = self
+                            .sub_runner
+                            .finalize_deferred_sub_run_worktree(wt, false)
+                            .await;
+                    }
                     return self.finalize_payload(
                         &parent_trace,
                         &req.conversation_id,
@@ -564,18 +579,54 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                     model_id: req.model_id.clone(),
                     enable_thinking: false,
                     enable_browser: req.enable_browser,
+                    parent_tainted_by_untrusted: req.parent_tainted_by_untrusted,
                     max_steps: v_steps,
                     max_duration: v_dur,
                     cancel_rx: req.cancel_rx.clone(),
                 };
-                let v_outcome = self
-                    .sub_runner
-                    .execute_sub_run(verifier_spec, Arc::clone(&sink))
-                    .await?;
+                // R2: Let Verifier inspect the worker's isolated worktree while parent HEAD stays untouched.
+                let verifier_wt_override = pending_wt
+                    .as_ref()
+                    .map(|h| h.worktree_path().to_path_buf());
+                let v_res = match verifier_wt_override {
+                    Some(wt_path) => {
+                        self.sub_runner
+                            .execute_sub_run_with_worktree_control(
+                                verifier_spec,
+                                Arc::clone(&sink),
+                                false,
+                                Some(wt_path),
+                            )
+                            .await
+                    }
+                    None => {
+                        self.sub_runner
+                            .execute_sub_run(verifier_spec, Arc::clone(&sink))
+                            .await
+                    }
+                };
+                let v_outcome = match v_res {
+                    Ok(out) => out,
+                    Err(err) => {
+                        if let Some(wt) = pending_wt.take() {
+                            let _discarded = self
+                                .sub_runner
+                                .finalize_deferred_sub_run_worktree(wt, false)
+                                .await;
+                        }
+                        return Err(err);
+                    }
+                };
                 cumulative_steps_used =
                     cumulative_steps_used.saturating_add(v_outcome.tool_calls_executed);
 
                 if v_outcome.cancelled {
+                    if let Some(wt) = pending_wt.take() {
+                        let _discarded = self
+                            .sub_runner
+                            .finalize_deferred_sub_run_worktree(wt, false)
+                            .await;
+                    }
                     return self.finalize_payload(
                         &parent_trace,
                         &req.conversation_id,
@@ -651,6 +702,20 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                 );
 
                 if verdict.passed && has_evidence {
+                    if let Some(wt) = pending_wt.take() {
+                        if let Some(merge_outcome) = self
+                            .sub_runner
+                            .finalize_deferred_sub_run_worktree(wt, true)
+                            .await
+                        {
+                            let mut conflict_files = Vec::new();
+                            apply_worktree_merge_outcome(
+                                merge_outcome,
+                                &mut last_conclusion,
+                                &mut conflict_files,
+                            );
+                        }
+                    }
                     return self.finalize_payload(
                         &parent_trace,
                         &req.conversation_id,
@@ -664,6 +729,14 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                         last_verifier_feedback,
                         cumulative_steps_used,
                     );
+                }
+
+                // Verifier rejected (or missing evidence): discard worker worktree cleanly without touching parent!
+                if let Some(wt) = pending_wt.take() {
+                    let _discarded = self
+                        .sub_runner
+                        .finalize_deferred_sub_run_worktree(wt, false)
+                        .await;
                 }
 
                 if rework_attempts < MAX_REWORK_ATTEMPTS {
@@ -748,6 +821,22 @@ Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\"
                         }
                     }
                 };
+                // Merge worktree ONLY when final_status is Completed (implies store-backed evidence).
+                if let Some(wt) = pending_wt.take() {
+                    let accept_merge = final_status == DelegateStatus::Completed;
+                    if let Some(merge_outcome) = self
+                        .sub_runner
+                        .finalize_deferred_sub_run_worktree(wt, accept_merge)
+                        .await
+                    {
+                        let mut conflict_files = Vec::new();
+                        apply_worktree_merge_outcome(
+                            merge_outcome,
+                            &mut last_conclusion,
+                            &mut conflict_files,
+                        );
+                    }
+                }
                 let feedback = if final_status == DelegateStatus::Completed {
                     None
                 } else if final_status == DelegateStatus::Failed {

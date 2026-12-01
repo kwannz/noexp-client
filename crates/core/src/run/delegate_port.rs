@@ -22,6 +22,7 @@ pub struct DelegateExecutionRequest {
     pub model_id: String,
     pub enable_thinking: bool,
     pub enable_browser: bool,
+    pub parent_tainted_by_untrusted: bool,
     pub raw_arguments: String,
     pub parent_remaining_steps: u32,
     pub parent_remaining_duration: Duration,

@@ -1,0 +1,238 @@
+//! Card 4.3 (M18 R2 / U11 / U16) TDD tests:
+//! - Parameterized `create_worktree_in` puts sub-run worktrees at `<data_dir>/worktrees/<run_id>`
+//!   on branch `noexp/<run_id>` starting from parent `create_checkpoint` snapshot.
+//! - Manual `create_worktree` continues using `<repo>/.worktrees/<branch>`.
+//! - `merge_worktree_branch` returns explicit `WorktreeMergeOutcome::Merged` or
+//!   `WorktreeMergeOutcome::Conflict { files }` without auto-resolving or corrupting parent.
+//! - `remove_worktree` and startup `cleanup_orphaned_worktrees` leave zero worktrees/branches.
+//! - macOS R1 sandbox (U11) denies `<data_dir>` first and allows only the run's own worktree.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use drivers::{cleanup_orphaned_worktrees_sync, LocalWorkspaceHost};
+use kernel::{
+    SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost,
+    WorktreeMergeOutcome,
+};
+use tempfile::tempdir;
+
+fn init_git_repo(dir: &Path) {
+    let run = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@noexp.local")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@noexp.local")
+            .output()
+            .expect("git cmd");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run(&["init"]);
+    fs::write(dir.join("shared.txt"), "line1\noriginal\nline3\n").expect("write shared");
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "initial"]);
+}
+
+#[tokio::test]
+async fn r2_worktree_isolation_checkpoint_base_merge_conflict_and_orphan_cleanup() {
+    let repo_dir = tempdir().expect("repo tempdir");
+    let data_dir = tempdir().expect("data tempdir");
+    init_git_repo(repo_dir.path());
+
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+    let wt_parent = data_dir.path().join("worktrees");
+    let wt_parent_str = wt_parent.to_string_lossy().into_owned();
+
+    // 1. Parent uncommitted change is captured via Round-3 create_checkpoint (U16).
+    fs::write(repo_dir.path().join("parent_draft.txt"), "uncommitted-from-parent\n")
+        .expect("write draft");
+    let cp = host
+        .create_checkpoint("conv-r2", &repo_str, "r2-base")
+        .await
+        .expect("checkpoint");
+    // Reset parent working tree to clean HEAD for clean merge testing afterwards
+    fs::remove_file(repo_dir.path().join("parent_draft.txt")).expect("clean draft");
+
+    // 2. Sub-run A & B create isolated worktrees under <data_dir>/worktrees/<run_id> on noexp/<run_id>.
+    let (wt_a, branch_a) = host
+        .create_worktree_in(&repo_str, "noexp/run-a", Some(&wt_parent_str), Some(&cp.snapshot_ref))
+        .await
+        .expect("create wt_a");
+    let (wt_b, branch_b) = host
+        .create_worktree_in(&repo_str, "noexp/run-b", Some(&wt_parent_str), None)
+        .await
+        .expect("create wt_b");
+
+    assert!(
+        wt_a.ends_with("/worktrees/run-a") || wt_a.ends_with("\\worktrees\\run-a"),
+        "U11: sub-run worktree must live under <data_dir>/worktrees/<run_id>, got {wt_a}"
+    );
+    assert_eq!(branch_a, "noexp/run-a");
+    assert_eq!(branch_b, "noexp/run-b");
+    assert_eq!(
+        fs::read_to_string(Path::new(&wt_a).join("parent_draft.txt")).expect("read draft in wt_a"),
+        "uncommitted-from-parent\n"
+    );
+
+    // 3. Both sub-runs edit the SAME file simultaneously -> isolated, zero overwrite.
+    fs::write(Path::new(&wt_a).join("shared.txt"), "line1\nfrom-run-a\nline3\n").expect("edit a");
+    fs::write(Path::new(&wt_b).join("shared.txt"), "line1\nfrom-run-b\nline3\n").expect("edit b");
+    assert!(fs::read_to_string(Path::new(&wt_a).join("shared.txt"))
+        .expect("r a")
+        .contains("from-run-a"));
+    assert!(fs::read_to_string(Path::new(&wt_b).join("shared.txt"))
+        .expect("r b")
+        .contains("from-run-b"));
+
+    // 4. First merge succeeds cleanly; second reports explicit Conflict { files: ["shared.txt"] }.
+    let out_a = host
+        .merge_worktree_branch(&repo_str, &branch_a)
+        .await
+        .expect("merge a");
+    assert_eq!(out_a, WorktreeMergeOutcome::Merged);
+
+    let out_b = host
+        .merge_worktree_branch(&repo_str, &branch_b)
+        .await
+        .expect("merge b");
+    match out_b {
+        WorktreeMergeOutcome::Conflict { files } => {
+            assert!(
+                files.iter().any(|f| f == "shared.txt"),
+                "conflict must report shared.txt verbatim, got: {files:?}"
+            );
+        }
+        other => panic!("expected Conflict for shared.txt, got: {other:?}"),
+    }
+    // Parent repo must keep run-a's merged content intact (no conflict markers left behind).
+    let parent_shared = fs::read_to_string(repo_dir.path().join("shared.txt")).expect("read parent");
+    assert!(parent_shared.contains("from-run-a"));
+    assert!(!parent_shared.contains("<<<<<<<"));
+
+    // 5. Remove both worktrees & branches -> zero leftovers.
+    host.remove_worktree(&repo_str, &wt_a, Some(&branch_a))
+        .await
+        .expect("remove a");
+    host.remove_worktree(&repo_str, &wt_b, Some(&branch_b))
+        .await
+        .expect("remove b");
+    assert!(!Path::new(&wt_a).exists());
+    assert!(!Path::new(&wt_b).exists());
+
+    // 6. Startup orphan cleanup (R5) removes lingering <data_dir>/worktrees/<orphan>.
+    let (wt_orphan, branch_orphan) = host
+        .create_worktree_in(&repo_str, "noexp/orphan-1", Some(&wt_parent_str), None)
+        .await
+        .expect("create orphan");
+    assert!(Path::new(&wt_orphan).exists());
+    let cleaned = cleanup_orphaned_worktrees_sync(data_dir.path());
+    assert_eq!(cleaned, 1);
+    assert!(!Path::new(&wt_orphan).exists());
+    let branches_out = Command::new("git")
+        .args(["branch", "--list", &branch_orphan])
+        .current_dir(repo_dir.path())
+        .output()
+        .expect("git branch");
+    assert!(
+        String::from_utf8_lossy(&branches_out.stdout).trim().is_empty(),
+        "orphan branch must be removed"
+    );
+
+    // 7. Manual UI worktree still uses <repo>/.worktrees/<branch>.
+    let (manual_wt, manual_br) = host
+        .create_worktree(&repo_str, "feat/manual-ui")
+        .await
+        .expect("manual wt");
+    assert!(manual_wt.contains(".worktrees"));
+    host.remove_worktree(&repo_str, &manual_wt, Some(&manual_br))
+        .await
+        .expect("clean manual wt");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn u11_macos_sandbox_allows_own_data_dir_worktree_and_denies_sibling_and_data_dir() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    if !matches!(host.sandbox_availability(), SandboxAvailability::Available) {
+        return;
+    }
+
+    fs::write(data_dir.path().join("secret.txt"), "top-secret-db-token").expect("seed secret");
+    let wt_parent = data_dir.path().join("worktrees");
+    let wt_parent_str = wt_parent.to_string_lossy().into_owned();
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+
+    let (wt_a, br_a) = host
+        .create_worktree_in(&repo_str, "noexp/sb-a", Some(&wt_parent_str), None)
+        .await
+        .expect("wt_a");
+    let (wt_b, br_b) = host
+        .create_worktree_in(&repo_str, "noexp/sb-b", Some(&wt_parent_str), None)
+        .await
+        .expect("wt_b");
+    fs::write(Path::new(&wt_b).join("sibling_only.txt"), "sibling-secret").expect("seed sibling");
+
+    let policy = TerminalSandboxPolicy::for_workspace(
+        Some(Path::new(&wt_a).to_path_buf()),
+        Some(data_dir.path().to_path_buf()),
+        false,
+    );
+
+    // Allowed: write inside own worktree
+    let ok_res = host
+        .exec_terminal_with_policy(
+            &TerminalExecRequest {
+                exec_id: None,
+                conversation_id: None,
+                cwd: Some(wt_a.clone()),
+                command: "echo own-ok > own_file.txt && cat own_file.txt".to_string(),
+                timeout_secs: Some(10),
+            },
+            &policy,
+            None,
+        )
+        .await
+        .expect("own worktree write");
+    assert_eq!(ok_res.exit_code, 0, "stderr={}", ok_res.stderr);
+    assert!(ok_res.stdout.contains("own-ok"));
+
+    // Denied: read <data_dir>/secret.txt or sibling worktree
+    let deny_res = host
+        .exec_terminal_with_policy(
+            &TerminalExecRequest {
+                exec_id: None,
+                conversation_id: None,
+                cwd: Some(wt_a.clone()),
+                command: format!(
+                    "cat '{}' || cat '{}'",
+                    data_dir.path().join("secret.txt").display(),
+                    Path::new(&wt_b).join("sibling_only.txt").display()
+                ),
+                timeout_secs: Some(10),
+            },
+            &policy,
+            None,
+        )
+        .await
+        .expect("sandboxed deny exec");
+    assert_ne!(deny_res.exit_code, 0, "must deny reading data_dir & sibling worktree");
+    assert!(!deny_res.stdout.contains("top-secret-db-token"));
+    assert!(!deny_res.stdout.contains("sibling-secret"));
+
+    let _ = host.remove_worktree(&repo_str, &wt_a, Some(&br_a)).await;
+    let _ = host.remove_worktree(&repo_str, &wt_b, Some(&br_b)).await;
+}

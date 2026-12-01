@@ -366,6 +366,15 @@ pub async fn release_browser_space(
 }
 
 #[tauri::command]
+pub async fn pick_browser_element(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    space_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::PickBrowserElement { space_id }).await
+}
+
+#[tauri::command]
 pub async fn execute_browser_script(
     app: AppHandle,
     state: State<'_, AppContext>,

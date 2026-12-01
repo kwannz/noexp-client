@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Camera,
+  Crosshair,
   FileText,
   Globe,
   Hand,
@@ -74,6 +75,7 @@ interface BrowserPaneProps {
     actions: BrowserAction[],
     taskDoneCleanup: boolean,
   ) => Promise<BrowserExecResult | null>;
+  onPickElement?: (spaceId: string) => Promise<void>;
   lastExecResult: BrowserExecResult | null;
 }
 
@@ -85,6 +87,7 @@ export function BrowserPane({
   onAllocateSpace,
   onReleaseSpace,
   onRunBrowserActions,
+  onPickElement,
   lastExecResult,
 }: BrowserPaneProps) {
   const { t } = useI18n();
@@ -109,11 +112,18 @@ export function BrowserPane({
         | "installRetry"
         | "installChecking"
         | "cancelFailed"
-        | "actionError",
+        | "actionError"
+        | "updateNoticeTitle"
+        | "updateNoticeDismiss"
+        | "pickElement"
+        | "pickingElement"
+        | "pickElementTitle",
       params?: TranslationParams,
     ) => t(`browser.ego.${key}` as TranslationKey, params),
     [t],
   );
+  const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
+  const [pickingElement, setPickingElement] = useState(false);
   const activeSpace = useMemo(
     () => spaces.find((s) => s.spaceId === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],
@@ -394,6 +404,34 @@ export function BrowserPane({
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </Button>
+          {onPickElement && activeSpace && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 shrink-0 px-2"
+              disabled={pickingElement || runningBrowser}
+              title={t5("pickElementTitle")}
+              aria-label={t5("pickElementTitle")}
+              onClick={async () => {
+                setPickingElement(true);
+                setActionError(null);
+                try {
+                  await onPickElement(activeSpace.spaceId);
+                } catch (err) {
+                  setActionError(extractErrorMessage(err));
+                } finally {
+                  setPickingElement(false);
+                }
+              }}
+            >
+              {pickingElement ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Crosshair className="h-3.5 w-3.5" />
+              )}
+              {pickingElement ? t5("pickingElement") : t5("pickElement")}
+            </Button>
+          )}
           {actionControl.mode === "stop" ? (
             <Button
               variant="danger"
@@ -573,6 +611,28 @@ export function BrowserPane({
               onClick={() => setActionError(null)}
               className="opacity-75 hover:opacity-100 shrink-0"
               aria-label="Dismiss"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {activeSpace?.notice && activeSpace.notice !== dismissedNotice && (
+          <div className="rounded-xl bg-[var(--accent-cool-soft)] border border-accent-cool/30 px-3 py-2 text-[11px] text-ink-secondary flex items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-medium text-ink-primary">
+                {t5("updateNoticeTitle")}
+              </div>
+              <p className="font-mono text-[10.5px] text-ink-secondary break-words">
+                {activeSpace.notice}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedNotice(activeSpace.notice ?? null)}
+              className="opacity-70 hover:opacity-100 shrink-0 text-ink-muted"
+              title={t5("updateNoticeDismiss")}
+              aria-label={t5("updateNoticeDismiss")}
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -63,6 +63,20 @@ export interface GatewayTestResult {
   error?: string;
 }
 
+export interface PickedBrowserElement {
+  cancelled: boolean;
+  selector?: string;
+  tag?: string;
+  attributes?: Record<string, string>;
+  outerHtml?: string;
+  computedStyles?: Record<string, string>;
+  rect?: { x: number; y: number; width: number; height: number } | null;
+  url?: string;
+  title?: string;
+  screenshotBase64?: string | null;
+  untrustedQuote?: string;
+}
+
 export function isTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -395,6 +409,13 @@ export const ipc = {
   async releaseBrowserSpace(spaceId: string): Promise<boolean> {
     return callCommand<boolean>({
       cmd: "release_browser_space",
+      args: { spaceId },
+    });
+  },
+
+  async pickBrowserElement(spaceId: string): Promise<PickedBrowserElement> {
+    return callCommand<PickedBrowserElement>({
+      cmd: "pick_browser_element",
       args: { spaceId },
     });
   },

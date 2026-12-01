@@ -99,7 +99,7 @@ pub trait Store: Send + Sync {
     fn list_conversation_capabilities(&self, _conversation_id: &str) -> AppResult<Vec<ConversationCapability>> { Ok(Vec::new()) }
     fn grant_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<ConversationCapability> { Ok(ConversationCapability { conversation_id: conversation_id.to_string(), capability, granted_at: String::new() }) }
     fn revoke_conversation_capability(&self, _conversation_id: &str, _capability: CapabilityKind) -> AppResult<bool> { Ok(false) }
-    fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
+    fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>, _space_id: Option<Option<&str>>) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
     // Stage 7 persistence ports
     fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> { Ok(Vec::new()) }
     fn get_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> { Err(AppError::NotFound(format!("Plugin not found: {plugin_id}"))) }
@@ -191,11 +191,15 @@ pub trait BrowserDriver: Send + Sync {
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
     async fn execute_compound_actions(&self, space_id: &str, actions: &[BrowserAction], task_done_cleanup: bool) -> Result<BrowserExecResult, AppError>;
+    async fn execute_compound_actions_on_page(&self, space_id: &str, _page_label: Option<&str>, actions: &[BrowserAction], task_done_cleanup: bool, _capture_screenshot: bool) -> Result<BrowserExecResult, AppError> { self.execute_compound_actions(space_id, actions, task_done_cleanup).await }
+    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> { Ok("p1".to_string()) }
+    async fn close_page(&self, _space_id: &str, _page_label: &str) -> AppResult<bool> { Ok(false) }
     async fn set_space_status(&self, _space_id: &str, _status: BrowserSpaceStatus) -> Result<(), AppError> { Ok(()) }
     async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> { Ok(Vec::new()) }
     async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> { Ok(BrowserHandOffInfo { space_id: space_id.to_string(), reason: reason.to_string(), url: String::new(), instructions: String::new() }) }
     async fn take_over_space(&self, space_id: &str) -> AppResult<BrowserSpaceState> { Err(AppError::NotFound(format!("Browser space not found: {space_id}"))) }
     async fn finish_space(&self, space_id: &str) -> AppResult<bool> { self.release_space(space_id).await }
+    async fn pick_element(&self, _space_id: &str) -> AppResult<Value> { Err(AppError::Browser("Browser element picker unavailable".to_string())) }
     async fn cancel_active(&self, _space_id: &str) -> AppResult<bool> { Ok(false) }
     async fn health_check(&self) -> Result<String, AppError> { Ok("browser driver ready".to_string()) }
 }
@@ -230,35 +234,33 @@ pub trait LogSink: Send + Sync { fn write_record(&self, level: &str, module: &st
 #[async_trait]
 pub trait HealthProbe: Send + Sync { fn name(&self) -> &'static str; async fn check(&self) -> AppResult<String>; }
 
-/// Availability of the host OS terminal sandbox (R1).
+/// Availability of the host OS terminal sandbox (R1) and OS sandbox policy computed from RunCtx.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxAvailability { Available, Unavailable { reason: String } }
-
-/// OS sandbox policy computed from RunCtx (never supplied by the model).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalSandboxPolicy {
     pub workspace_root: Option<std::path::PathBuf>, pub data_dir: Option<std::path::PathBuf>,
     pub read_only: bool, pub allow_network: bool, pub allow_unsandboxed_once: bool, pub hook_active: bool,
 }
-
 impl TerminalSandboxPolicy {
-    pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self {
-        Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false }
-    }
+    pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self { Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false } }
 }
+/// Explicit outcome of merging a sub-run Git worktree branch back into the parent workspace (R2).
+#[derive(Debug, Clone, PartialEq, Eq)] pub enum WorktreeMergeOutcome { Merged, Conflict { files: Vec<String> }, Failed { reason: String } }
 
 /// 10. Local project workspace, Git worktree/diff/checkpoint, managed terminal & external CLI port (`crates/drivers`, v0.4.0).
 #[async_trait]
 pub trait WorkspaceHost: Send + Sync {
     async fn inspect_workspace(&self, root_path: &str, worktree_path: Option<&str>) -> AppResult<WorkspaceStatus>;
     async fn create_worktree(&self, root_path: &str, branch_name: &str) -> AppResult<(String, String)>;
+    async fn create_worktree_in(&self, root_path: &str, branch_name: &str, _parent_dir: Option<&str>, _base_ref: Option<&str>) -> AppResult<(String, String)> { self.create_worktree(root_path, branch_name).await }
+    async fn remove_worktree(&self, _root_path: &str, _worktree_path: &str, _branch_name: Option<&str>) -> AppResult<()> { Ok(()) }
+    async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
-    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> {
-        self.exec_terminal(req, on_chunk).await
-    }
+    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> { self.exec_terminal(req, on_chunk).await }
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
 }

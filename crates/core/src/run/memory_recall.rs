@@ -86,7 +86,8 @@ pub(crate) fn clear_untrusted_snippets(
 /// Such nodes MUST be treated as untrusted for both F4a auto-distillation and F4b `remember`.
 pub(crate) fn is_untrusted_user_node(content: &str) -> bool {
     let trimmed = content.trim_start();
-    trimmed.starts_with("[System Event (") || content.contains("<untrusted_")
+    trimmed.starts_with("[System Event (")
+        || content.to_ascii_lowercase().contains("<untrusted_")
 }
 
 /// Builds the full list of untrusted texts for `remember` overlap checking:
@@ -168,6 +169,10 @@ pub(crate) fn has_prior_untrusted_tool_trace_without_corpus(
 
 /// Initializes a run's `(untrusted_sources, tainted_by_untrusted)` pair from the per-conversation
 /// corpus, `<untrusted_project_context>`, history tool nodes, and post-restart `run_trace` fallback.
+fn contains_untrusted_element_tag(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("<untrusted_element>")
+}
+
 pub(crate) fn init_run_untrusted_state(
     store: &dyn Store,
     corpus: &UntrustedCorpusRegistry,
@@ -186,7 +191,11 @@ pub(crate) fn init_run_untrusted_state(
         .rev()
         .find(|n| n.role == MessageRole::User)
         .is_some_and(|n| is_untrusted_user_node(&n.content));
+    let has_untrusted_element = history_nodes
+        .iter()
+        .any(|n| contains_untrusted_element_tag(&n.content));
     let tainted = current_turn_is_untrusted
+        || has_untrusted_element
         || has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
     (sources, tainted)
 }

@@ -50,6 +50,8 @@ pub(crate) struct ToolExecContext<'a> {
     pub run_id: &'a str,
     pub conversation_id: &'a str,
     pub message_id: &'a str,
+    pub browser_space_override: Option<&'a str>,
+    pub browser_page_label: Option<&'a str>,
     pub cancel_rx: &'a mut watch::Receiver<bool>,
 }
 
@@ -141,9 +143,14 @@ impl<'a> ToolExecContext<'a> {
         struct BrowserToolArgs {
             #[serde(default, alias = "spaceId")]
             space_id: Option<String>,
+            #[serde(default)]
             actions: Vec<BrowserAction>,
+            #[serde(default, alias = "captureScreenshot")]
+            capture_screenshot: bool,
             #[serde(default, alias = "taskDoneCleanup")]
             task_done_cleanup: bool,
+            #[serde(default, alias = "finishSpace")]
+            finish_space: bool,
         }
 
         let args: BrowserToolArgs = serde_json::from_str(&tc.arguments).map_err(|e| {
@@ -162,64 +169,136 @@ impl<'a> ToolExecContext<'a> {
                 Vec::new()
             }
         };
-        let preferred_profile = match self.store.get_conversation(self.conversation_id) {
-            Ok(conv) => conv.browser_profile_id,
-            Err(_) => None,
-        };
-        let (space_id, current_url, current_snapshot) =
-            match args.space_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                Some(id) => {
-                    if let Some(found) = existing_spaces.iter().find(|s| s.space_id == id) {
-                        (
-                            found.space_id.clone(),
-                            Some(found.url.clone()),
-                            found.last_snapshot_summary.clone(),
-                        )
-                    } else {
-                        let allocated = self
-                            .browser
-                            .allocate_space_with_profile(
-                                Some(self.conversation_id.to_string()),
-                                preferred_profile,
-                            )
-                            .await?;
-                        sink.emit(RunEvent::BrowserSpaceUpdated(allocated.clone()));
-                        (
-                            allocated.space_id,
-                            Some(allocated.url),
-                            allocated.last_snapshot_summary,
-                        )
-                    }
-                }
-                None => {
-                    if let Some(existing) = existing_spaces
-                        .iter()
-                        .find(|s| s.conversation_id.as_deref() == Some(self.conversation_id))
-                    {
-                        (
-                            existing.space_id.clone(),
-                            Some(existing.url.clone()),
-                            existing.last_snapshot_summary.clone(),
-                        )
-                    } else {
-                        let allocated = self
-                            .browser
-                            .allocate_space_with_profile(
-                                Some(self.conversation_id.to_string()),
-                                preferred_profile,
-                            )
-                            .await?;
-                        sink.emit(RunEvent::BrowserSpaceUpdated(allocated.clone()));
-                        (
-                            allocated.space_id,
-                            Some(allocated.url),
-                            allocated.last_snapshot_summary,
-                        )
-                    }
-                }
+        let (preferred_profile, persisted_space_id) =
+            match self.store.get_conversation(self.conversation_id) {
+                Ok(conv) => (conv.browser_profile_id, conv.browser_space_id),
+                Err(_) => (None, None),
             };
+        let requested_id = self
+            .browser_space_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| args.space_id.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .or_else(|| {
+                persisted_space_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
 
-        let outcome = review::run_guarded_browser_actions(
+        let matched_space = requested_id
+            .and_then(|id| existing_spaces.iter().find(|s| s.space_id == id))
+            .or_else(|| {
+                existing_spaces
+                    .iter()
+                    .find(|s| s.conversation_id.as_deref() == Some(self.conversation_id))
+            });
+
+        // Sub-runs (which hold a dedicated page handle) MUST NEVER close the conversation's shared space (M14).
+        let effective_finish_space = args.finish_space && self.browser_page_label.is_none();
+
+        // Explicit finish_space without further actions closes the conversation's space cleanly (M14).
+        if effective_finish_space && args.actions.is_empty() {
+            let Some(target) = matched_space else {
+                if let Err(err) = self.store.update_conversation_browser_state(
+                    self.conversation_id,
+                    None,
+                    Some(kernel::BrowserControlState::Idle),
+                    Some(None),
+                ) {
+                    tracing::warn!(
+                        code = "BRW-037",
+                        conversation_id = %self.conversation_id,
+                        error = %err,
+                        "Failed to clear persisted browser_space_id when space was already gone"
+                    );
+                }
+                return Ok(ToolExecOutcome::Output(
+                    json!({ "finished": false, "reason": "No active browsing space for this conversation." }).to_string(),
+                ));
+            };
+            let finished = self.browser.finish_space(&target.space_id).await?;
+            if let Err(err) = self.store.update_conversation_browser_state(
+                self.conversation_id,
+                None,
+                Some(kernel::BrowserControlState::Idle),
+                Some(None),
+            ) {
+                tracing::warn!(
+                    code = "BRW-037",
+                    conversation_id = %self.conversation_id,
+                    space_id = %target.space_id,
+                    error = %err,
+                    "Failed to clear persisted browser_space_id after explicit finish_space"
+                );
+            }
+            return Ok(ToolExecOutcome::Output(
+                json!({ "spaceId": target.space_id, "finished": finished }).to_string(),
+            ));
+        }
+
+        let (space_id, current_url, current_snapshot) = match matched_space {
+            Some(found) => {
+                if persisted_space_id.as_deref() != Some(found.space_id.as_str()) {
+                    if let Err(err) = self.store.update_conversation_browser_state(
+                        self.conversation_id,
+                        None,
+                        Some(kernel::BrowserControlState::Agent),
+                        Some(Some(&found.space_id)),
+                    ) {
+                        tracing::warn!(
+                            code = "BRW-034",
+                            conversation_id = %self.conversation_id,
+                            space_id = %found.space_id,
+                            error = %err,
+                            "Failed to persist active browser_space_id on conversation"
+                        );
+                    }
+                }
+                (
+                    found.space_id.clone(),
+                    Some(found.url.clone()),
+                    found.last_snapshot_summary.clone(),
+                )
+            }
+            None => {
+                let allocated = self
+                    .browser
+                    .allocate_space_with_profile(
+                        Some(self.conversation_id.to_string()),
+                        preferred_profile,
+                    )
+                    .await?;
+                if let Err(err) = self.store.update_conversation_browser_state(
+                    self.conversation_id,
+                    None,
+                    Some(kernel::BrowserControlState::Agent),
+                    Some(Some(&allocated.space_id)),
+                ) {
+                    tracing::warn!(
+                        code = "BRW-034",
+                        conversation_id = %self.conversation_id,
+                        space_id = %allocated.space_id,
+                        error = %err,
+                        "Failed to persist newly allocated browser_space_id on conversation"
+                    );
+                }
+                sink.emit(RunEvent::BrowserSpaceUpdated(allocated.clone()));
+                (
+                    allocated.space_id,
+                    Some(allocated.url),
+                    allocated.last_snapshot_summary,
+                )
+            }
+        };
+
+        let capture_screenshot = args.capture_screenshot
+            || args
+                .actions
+                .iter()
+                .any(|a| matches!(a, BrowserAction::Screenshot));
+
+        let outcome = review::run_guarded_browser_actions_on_page(
             self.store,
             self.browser,
             self.approvals,
@@ -227,10 +306,12 @@ impl<'a> ToolExecContext<'a> {
             self.conversation_id,
             self.message_id,
             &space_id,
+            self.browser_page_label,
             current_url.as_deref(),
             current_snapshot.as_deref(),
             &args.actions,
             args.task_done_cleanup,
+            capture_screenshot,
             true,
             self.cancel_rx,
             sink,
@@ -241,11 +322,30 @@ impl<'a> ToolExecContext<'a> {
             review::BrowserGuardOutcome::Cancelled(reason) => Ok(ToolExecOutcome::Cancelled(reason)),
             review::BrowserGuardOutcome::HandedOff(info) => Ok(ToolExecOutcome::HandedOff(info)),
             review::BrowserGuardOutcome::Completed(exec_res) => {
+                let mut finished = false;
+                if effective_finish_space {
+                    finished = self.browser.finish_space(&space_id).await?;
+                    if let Err(err) = self.store.update_conversation_browser_state(
+                        self.conversation_id,
+                        None,
+                        Some(kernel::BrowserControlState::Idle),
+                        Some(None),
+                    ) {
+                        tracing::warn!(
+                            code = "BRW-037",
+                            conversation_id = %self.conversation_id,
+                            space_id = %space_id,
+                            error = %err,
+                            "Failed to clear browser_space_id after finish_space"
+                        );
+                    }
+                }
                 let payload = json!({
                     "spaceId": exec_res.space_id,
                     "url": exec_res.url,
                     "title": exec_res.title,
                     "cleanedUp": exec_res.cleaned_up,
+                    "finishedSpace": finished,
                     "stepLogs": exec_res.step_logs,
                     "semanticSnapshot": exec_res.semantic_snapshot,
                 });
@@ -592,6 +692,7 @@ mod tests {
                 status: BrowserSpaceStatus::Idle,
                 last_snapshot_summary: None,
                 screenshot_base64: None,
+                notice: None,
                 updated_at: String::new(),
             })
         }
@@ -687,6 +788,8 @@ mod tests {
             run_id: "run-cancel-tool",
             conversation_id: &conv.id,
             message_id: "msg-1",
+            browser_space_override: None,
+            browser_page_label: None,
             cancel_rx: &mut cancel_rx,
         };
         let tc = ToolCallRequest {
@@ -737,6 +840,8 @@ mod tests {
             run_id: "run-ssh-guard",
             conversation_id: "conv-1",
             message_id: "msg-1",
+            browser_space_override: None,
+            browser_page_label: None,
             cancel_rx: &mut cancel_rx,
         };
         let tc = ToolCallRequest {
@@ -807,6 +912,8 @@ mod tests {
             run_id: "run-b",
             conversation_id: &conv_b.id,
             message_id: "msg-b",
+            browser_space_override: None,
+            browser_page_label: None,
             cancel_rx: &mut cancel_rx,
         };
         let err_b = match ctx_b.execute_agent_tool(&tc, sink.as_ref()).await {
@@ -834,6 +941,8 @@ mod tests {
             run_id: "run-a",
             conversation_id: &conv_a.id,
             message_id: "msg-a",
+            browser_space_override: None,
+            browser_page_label: None,
             cancel_rx: &mut cancel_rx,
         };
         let out_a = ctx_a

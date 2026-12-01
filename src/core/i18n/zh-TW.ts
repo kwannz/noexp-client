@@ -626,6 +626,13 @@ export const zhTW: Dictionary = {
   "browser.ego.handOffDescription":
     "請在 ego lite 視窗中完成登入或驗證（或處理待確認卡片），完成後在對話中回覆以繼續。",
   "browser.ego.installTitle": "未偵測到 ego lite 或未啟動",
+  "browser.ego.updateNoticeTitle": "ego lite 更新提示",
+  "browser.ego.updateNoticeDismiss": "關閉提示",
+  "browser.ego.pickElement": "選取元素",
+  "browser.ego.pickingElement": "選取中...",
+  "browser.ego.pickElementTitle": "在頁面中選取元素並作為不可信引用附加至輸入框",
+  "browser.ego.pickElementCancelled": "已取消選取元素",
+  "browser.ego.pickElementAttached": "已將元素引用附加至輸入框",
   "browser.ego.installDescription":
     "noexp 透過本機 ego lite 瀏覽器安全存取網頁。請先安裝 ego lite，並確保 ego-browser 位於 PATH 或 ~/.local/bin。",
   "browser.ego.installCommandHint": "終端機驗證指令：ego-browser --version",

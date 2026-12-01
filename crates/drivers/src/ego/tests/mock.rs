@@ -112,6 +112,7 @@ impl BrowserDriver for MockBrowserDriver {
             status: BrowserSpaceStatus::Idle,
             last_snapshot_summary: None,
             screenshot_base64: None,
+            notice: None,
             updated_at: Utc::now().to_rfc3339(),
         };
 
@@ -202,6 +203,9 @@ impl BrowserDriver for MockBrowserDriver {
                         snapshot_limit = (*limit).max(64);
                     }
                     step_logs.push("snapshot: captured".to_string());
+                }
+                BrowserAction::Screenshot => {
+                    step_logs.push("screenshot: requested".to_string());
                 }
             }
         }

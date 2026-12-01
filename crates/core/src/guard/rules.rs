@@ -449,6 +449,7 @@ pub(crate) fn format_action_preview(action: &BrowserAction) -> String {
             Some(limit) => format!("snapshot (max {limit} chars)"),
             None => "snapshot".to_string(),
         },
+        BrowserAction::Screenshot => "screenshot".to_string(),
     }
 }
 
@@ -469,6 +470,7 @@ pub fn format_action_log_safe(action: &BrowserAction) -> String {
             Some(limit) => format!("snapshot (max {limit} chars)"),
             None => "snapshot".to_string(),
         },
+        BrowserAction::Screenshot => "screenshot".to_string(),
     }
 }
 
@@ -509,7 +511,7 @@ fn collect_action_corpus(actions: &[BrowserAction]) -> String {
                 parts.push(value.as_str());
             }
             BrowserAction::Click { selector } => parts.push(selector.as_str()),
-            BrowserAction::Snapshot { .. } => {}
+            BrowserAction::Snapshot { .. } | BrowserAction::Screenshot => {}
         }
     }
     parts.join("\n")

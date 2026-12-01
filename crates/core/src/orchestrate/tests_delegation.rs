@@ -523,6 +523,7 @@ impl BrowserDriver for TrackingBrowser {
             status: BrowserSpaceStatus::Idle,
             last_snapshot_summary: None,
             screenshot_base64: None,
+            notice: None,
             updated_at: String::new(),
         };
         self.spaces.lock().expect("lock").push(sp.clone());
@@ -754,6 +755,7 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
                 model_id: "gpt-4.1".to_string(),
                 enable_thinking: false,
                 enable_browser: true,
+                parent_tainted_by_untrusted: false,
                 max_steps: 4,
                 max_duration: Duration::from_secs(30),
                 cancel_rx: rx_a,
@@ -787,6 +789,7 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
                 model_id: "gpt-4.1".to_string(),
                 enable_thinking: false,
                 enable_browser: false,
+                parent_tainted_by_untrusted: false,
                 max_steps: 4,
                 max_duration: Duration::from_secs(30),
                 cancel_rx: rx_b,

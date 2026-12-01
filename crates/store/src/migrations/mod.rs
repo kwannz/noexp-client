@@ -18,6 +18,7 @@ mod v011_drop_legacy_ssh_profiles;
 mod v012_schedule_timeout;
 mod v013_hook_approvals;
 mod v014_model_routing_plan;
+mod v015_conversation_browser_space;
 
 pub struct Migration {
     pub version: u32,
@@ -96,9 +97,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "model_routing_plan",
         apply: v014_model_routing_plan::apply,
     },
+    Migration {
+        version: 15,
+        name: "conversation_browser_space",
+        apply: v015_conversation_browser_space::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 14;
+pub const LATEST_SCHEMA_VERSION: u32 = 15;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -315,6 +321,7 @@ mod tests {
                 "c-legacy",
                 Some(Some("profile-clean")),
                 Some(kernel::BrowserControlState::HandedOff),
+                Some(Some("space-legacy-1")),
             )
             .expect("update browser state");
         assert_eq!(
@@ -324,6 +331,10 @@ mod tests {
         assert_eq!(
             updated_conv.browser_control_state,
             kernel::BrowserControlState::HandedOff
+        );
+        assert_eq!(
+            updated_conv.browser_space_id.as_deref(),
+            Some("space-legacy-1")
         );
 
         // v007: verify plugins, user rules/exceptions, custom roles & telemetry config CRUD
@@ -668,5 +679,29 @@ mod tests {
             .update_conversation_reasoning_effort(&inherited.id, kernel::ReasoningEffort::Low)
             .expect("update conv effort");
         assert_eq!(updated_effort.reasoning_effort, kernel::ReasoningEffort::Low);
+
+        // v015: verify persistent browser_space_id roundtrips cleanly on an upgraded database.
+        let with_space = reopened
+            .update_conversation_browser_state(
+                &inherited.id,
+                None,
+                Some(kernel::BrowserControlState::Agent),
+                Some(Some("space-v15")),
+            )
+            .expect("save v015 browser_space_id");
+        assert_eq!(with_space.browser_space_id.as_deref(), Some("space-v15"));
+        let reloaded = reopened
+            .get_conversation(&inherited.id)
+            .expect("reload v015 conversation");
+        assert_eq!(reloaded.browser_space_id.as_deref(), Some("space-v15"));
+        let cleared = reopened
+            .update_conversation_browser_state(
+                &inherited.id,
+                None,
+                Some(kernel::BrowserControlState::Idle),
+                Some(None),
+            )
+            .expect("clear v015 browser_space_id");
+        assert_eq!(cleared.browser_space_id, None);
     }
 }

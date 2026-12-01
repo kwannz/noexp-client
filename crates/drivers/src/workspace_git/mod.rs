@@ -6,6 +6,7 @@
 //! `\\?\` verbatim path prefix stripping.
 
 pub mod host;
+pub mod worktree_ops;
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -23,6 +24,9 @@ use kernel::{AppError, AppResult, ErrorClass, GitCheckpoint, WorkspaceStatus};
 use crate::terminal::strip_verbatim_prefix;
 
 pub use host::LocalWorkspaceHost;
+pub use worktree_ops::{
+    cleanup_orphaned_worktrees_sync, create_worktree_in, merge_worktree_branch, remove_worktree,
+};
 
 const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_DIFF_BYTES: usize = 512 * 1024;
@@ -136,7 +140,7 @@ pub fn resolve_git_binary_with_env(is_windows: bool, path_var: Option<&OsStr>) -
     name.to_string()
 }
 
-async fn run_git_with_env(
+pub(crate) async fn run_git_with_env(
     cwd: &Path,
     args: &[&str],
     extra_env: &[(&str, &OsStr)],
@@ -187,11 +191,11 @@ async fn run_git_with_env(
     ))
 }
 
-async fn run_git(cwd: &Path, args: &[&str]) -> AppResult<(i32, String, String)> {
+pub(crate) async fn run_git(cwd: &Path, args: &[&str]) -> AppResult<(i32, String, String)> {
     run_git_with_env(cwd, args, &[]).await
 }
 
-fn require_existing_dir(raw: &str, label: &str) -> AppResult<PathBuf> {
+pub(crate) fn require_existing_dir(raw: &str, label: &str) -> AppResult<PathBuf> {
     let clean = strip_verbatim_prefix(raw);
     if clean.is_empty() {
         return Err(AppError::InvalidInput(format!("{label} cannot be empty")));
@@ -333,66 +337,9 @@ pub async fn inspect_workspace(
 }
 
 /// Creates an isolated Git worktree under `<root>/.worktrees/<sanitized_branch>`.
-/// Returns `(worktree_path, validated_branch_name)`.
+/// Delegates to the single unified `create_worktree_in` implementation (U11).
 pub async fn create_worktree(root_path: &str, branch_name: &str) -> AppResult<(String, String)> {
-    let root_dir = require_existing_dir(root_path, "Workspace root")?;
-    let branch = validate_git_branch_name(branch_name)?;
-
-    let (head_code, _, head_err) = run_git(&root_dir, &["rev-parse", "--verify", "HEAD"]).await?;
-    if head_code != 0 {
-        return Err(AppError::InvalidInput(format!(
-            "Workspace must be an initialized Git repository with at least one commit: {}",
-            head_err.trim()
-        )));
-    }
-
-    let wt_parent = root_dir.join(".worktrees");
-    fs::create_dir_all(&wt_parent).map_err(|err| {
-        AppError::coded(
-            "GIT-005",
-            ErrorClass::UserFixable,
-            format!("Failed to create .worktrees directory: {err}"),
-        )
-    })?;
-
-    let safe_dir = sanitize_worktree_dir_name(&branch);
-    let wt_path = wt_parent.join(&safe_dir);
-    if wt_path.exists() {
-        return Err(AppError::InvalidInput(format!(
-            "Worktree directory already exists: {}",
-            wt_path.display()
-        )));
-    }
-
-    let full_ref = format!("refs/heads/{branch}");
-    let (ref_code, _, _) =
-        run_git(&root_dir, &["show-ref", "--verify", "--quiet", &full_ref]).await?;
-    let wt_path_str = strip_verbatim_prefix(&wt_path.to_string_lossy());
-
-    let (add_code, _, add_err) = if ref_code == 0 {
-        run_git(&root_dir, &["worktree", "add", "--", &wt_path_str, &branch]).await?
-    } else {
-        run_git(
-            &root_dir,
-            &["worktree", "add", "-b", &branch, "--", &wt_path_str, "HEAD"],
-        )
-        .await?
-    };
-
-    if add_code != 0 {
-        return Err(AppError::coded(
-            "GIT-006",
-            ErrorClass::UserFixable,
-            format!("git worktree add failed: {}", add_err.trim()),
-        ));
-    }
-
-    let resolved_path = wt_path
-        .canonicalize()
-        .map(|p| strip_verbatim_prefix(&p.to_string_lossy()))
-        .unwrap_or(wt_path_str);
-
-    Ok((resolved_path, branch))
+    create_worktree_in(root_path, branch_name, None, None).await
 }
 
 /// Returns unified diff against `HEAD` (including untracked file summary), capped at 512 KiB.

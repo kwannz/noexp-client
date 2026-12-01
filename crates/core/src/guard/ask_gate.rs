@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::time::Duration;
@@ -12,6 +14,32 @@ use kernel::{
     AppError, AskDecision as KernelDecision, AskRequest, AskKind, EventSink,
     RunEvent, AskResolvedPayload, RiskCategory, RuleLayer,
 };
+
+/// Task-scoped resource lock lease released before entering `AskGate` and re-acquired
+/// after user approval (Card 4.4 / M14).
+pub trait TaskResourceLockLease: Send + Sync {
+    fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+    fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+}
+
+/// Read-only observer injected by `RunEngine` so `AskGate` verifies `held_locks_count(run_id) == 0`
+/// right before waiting for user input (Card 4.4 / M14).
+pub trait HeldLockCounter: Send + Sync {
+    fn held_locks_count(&self, run_id: &str) -> usize;
+}
+
+tokio::task_local! {
+    static ACTIVE_ASK_LOCK_LEASE: Arc<dyn TaskResourceLockLease>;
+}
+
+/// Runs `fut` with `lease` registered as the active task's resource lock lease so any nested
+/// `AskGate::ask_and_wait` releases it before waiting on user approval and re-acquires afterward.
+pub async fn scope_ask_lock_lease<F: Future>(
+    lease: Arc<dyn TaskResourceLockLease>,
+    fut: F,
+) -> F::Output {
+    ACTIVE_ASK_LOCK_LEASE.scope(lease, fut).await
+}
 
 /// Wire-compatible resolution payload delivered to an awaiting caller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,11 +140,22 @@ impl Drop for PendingAskGuard {
 #[derive(Clone, Default)]
 pub struct AskGate {
     state: Arc<Mutex<AskGateState>>,
+    held_lock_counter: Arc<Mutex<Option<Arc<dyn HeldLockCounter>>>>,
 }
 
 impl AskGate {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Attaches a `HeldLockCounter` (e.g. `KeyedResourceLocks`) so `ask_and_wait` verifies
+    /// `held_locks_count(run_id) == 0` at gate entry (Card 4.4).
+    pub fn attach_held_lock_counter(&self, counter: Arc<dyn HeldLockCounter>) {
+        let mut slot = match self.held_lock_counter.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *slot = Some(counter);
     }
 
     /// Registers a pending request with RAII cleanup guard and optional same-run coalescing.
@@ -255,6 +294,41 @@ impl AskGate {
             }
         }
 
+        // Card 4.4: Release any held resource lock BEFORE waiting for user response, then assert
+        // `held_locks_count(run_id) == 0` at Ask gate entry so other runs are never blocked.
+        let active_lease = match ACTIVE_ASK_LOCK_LEASE.try_with(Arc::clone) {
+            Ok(lease) => Some(lease),
+            Err(_) => None,
+        };
+        if let Some(ref lease) = active_lease {
+            lease.release_before_ask().await;
+        }
+        if let Some(rid) = run_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let counter_opt = {
+                let slot = match self.held_lock_counter.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                slot.clone()
+            };
+            if let Some(counter) = counter_opt {
+                let held = counter.held_locks_count(rid);
+                if held != 0 {
+                    tracing::error!(
+                        module = "RUN",
+                        code = "RUN-062",
+                        run_id = %rid,
+                        held_locks = held,
+                        "AskGate entered while run still holds resource lock(s)"
+                    );
+                    debug_assert_eq!(
+                        held, 0,
+                        "AskGate entry requires held_locks_count(run_id) == 0"
+                    );
+                }
+            }
+        }
+
         let (registered, mut rx, mut guard) = self.register_guarded(run_id, req);
         let req_id = registered.request_id.clone();
         sink.emit(RunEvent::AskRequired(registered));
@@ -283,7 +357,7 @@ impl AskGate {
         };
 
         guard.disarm();
-        match wait_result {
+        let outcome = match wait_result {
             Ok(res) if res.approved => {
                 sink.emit(RunEvent::AskResolved(AskResolvedPayload {
                     request_id: req_id,
@@ -314,7 +388,30 @@ impl AskGate {
                 }
             }
             Err(_) => AskOutcome::Cancelled,
+        };
+
+        // Card 4.4: Re-acquire the released resource lock after user approves so tool execution
+        // resumes with exclusive ownership (cancellable while waiting on re-acquisition).
+        if let Some(lease) = active_lease {
+            if matches!(outcome, AskOutcome::Approved { .. }) {
+                if let Some(cancel) = cancel_rx {
+                    tokio::select! {
+                        biased;
+                        changed = cancel.changed() => {
+                            if changed.is_ok() && *cancel.borrow() {
+                                return AskOutcome::Cancelled;
+                            }
+                            lease.reacquire_after_ask().await;
+                        }
+                        _ = lease.reacquire_after_ask() => {}
+                    }
+                } else {
+                    lease.reacquire_after_ask().await;
+                }
+            }
         }
+
+        outcome
     }
 
     /// Resolves a pending request with a rich Section 6.2 `AskDecision`

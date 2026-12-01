@@ -1,5 +1,6 @@
 mod driver_impl;
 pub mod ego_lite;
+pub mod picker;
 pub mod script;
 #[cfg(any(test, feature = "test-mocks"))]
 pub mod tests;

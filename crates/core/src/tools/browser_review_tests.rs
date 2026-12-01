@@ -55,6 +55,7 @@ impl BrowserDriver for ScenarioBrowserDriver {
             status: BrowserSpaceStatus::Idle,
             last_snapshot_summary: None,
             screenshot_base64: None,
+            notice: None,
             updated_at: String::new(),
         })
     }

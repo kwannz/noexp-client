@@ -854,6 +854,36 @@ export function useWorkspaceActions({
     }
   };
 
+  const handlePickBrowserElement = async (spaceId: string): Promise<void> => {
+    try {
+      const picked = await ipc.pickBrowserElement(spaceId);
+      if (picked.cancelled) {
+        showToast(t("browser.ego.pickElementCancelled"), "info");
+        return;
+      }
+      const quote = picked.untrustedQuote?.trim();
+      if (quote) {
+        setPrompt((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${quote}` : quote));
+      }
+      if (picked.screenshotBase64 && picked.screenshotBase64.length > 0) {
+        const cleanTag = (picked.tag ?? "node").replace(/[^a-z0-9_-]/gi, "") || "node";
+        const att: Attachment = {
+          id: `picked-el-${Date.now()}`,
+          kind: "image",
+          name: `element-${cleanTag}.png`,
+          mimeType: "image/png",
+          dataUrlOrPath: `data:image/png;base64,${picked.screenshotBase64}`,
+          sizeBytes: Math.floor((picked.screenshotBase64.length * 3) / 4),
+        };
+        setAttachments((prev) => [...prev, att]);
+      }
+      focusComposer();
+      showToast(t("browser.ego.pickElementAttached"), "info");
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error", { err });
+    }
+  };
+
   const {
     handleListSshConfigAliases,
     handleSaveSshProfile,
@@ -915,7 +945,7 @@ export function useWorkspaceActions({
     handleAskFixError, handleSend, handleRetryWithModel, handleCancel,
     handleSwitchBranch, handleForkFromMessage, handleToggleMute,
     handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
-    handleReleaseSpace, handleRunBrowserActions, handleListSshConfigAliases,
+    handleReleaseSpace, handleRunBrowserActions, handlePickBrowserElement, handleListSshConfigAliases,
     handleSaveSshProfile, handleDeleteSshProfile, handleConnectSshProfile,
     handleDisconnectSshProfile, handleAddSshPortForward, handleCancelSshPortForward,
     handleExecuteSshCommand,

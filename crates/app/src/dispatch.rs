@@ -311,23 +311,71 @@ impl AppContext {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
-        if let Some(ref cid) = conversation_id {
-            if let Some(ref pid) = clean_profile {
-                let _updated = self
-                    .store
-                    .update_conversation_browser_state(cid, Some(Some(pid.as_str())), None)?;
-            }
-        }
         let space = self
             .browser
-            .allocate_space_with_profile(conversation_id, clean_profile)
+            .allocate_space_with_profile(conversation_id.clone(), clean_profile.clone())
             .await?;
+        if let Some(ref cid) = conversation_id {
+            let profile_opt = clean_profile.as_deref().map(Some);
+            if let Err(err) = self.store.update_conversation_browser_state(
+                cid,
+                profile_opt,
+                None,
+                Some(Some(&space.space_id)),
+            ) {
+                tracing::warn!(
+                    code = "BRW-034",
+                    conversation_id = %cid,
+                    space_id = %space.space_id,
+                    error = %err,
+                    "Failed to persist allocated browser_space_id on conversation"
+                );
+            }
+        }
         sink.emit(RunEvent::BrowserSpaceUpdated(space.clone()));
         Ok(space)
     }
 
     pub async fn release_browser_space(&self, space_id: &str) -> AppResult<bool> {
-        self.browser.release_space(space_id).await
+        let owner_conv = match self.browser.list_spaces().await {
+            Ok(spaces) => spaces
+                .into_iter()
+                .find(|s| s.space_id == space_id)
+                .and_then(|s| s.conversation_id),
+            Err(err) => {
+                tracing::warn!(
+                    code = "BRW-035",
+                    space_id = %space_id,
+                    error = %err,
+                    "Failed to look up browser space owner before release"
+                );
+                None
+            }
+        };
+        let released = self.browser.release_space(space_id).await?;
+        if released {
+            if let Some(ref cid) = owner_conv {
+                if let Err(err) = self.store.update_conversation_browser_state(
+                    cid,
+                    None,
+                    Some(kernel::BrowserControlState::Idle),
+                    Some(None),
+                ) {
+                    tracing::warn!(
+                        code = "BRW-037",
+                        conversation_id = %cid,
+                        space_id = %space_id,
+                        error = %err,
+                        "Failed to clear browser_space_id after user closed browser space"
+                    );
+                }
+            }
+        }
+        Ok(released)
+    }
+
+    pub async fn pick_browser_element(&self, space_id: &str) -> AppResult<serde_json::Value> {
+        self.browser.pick_element(space_id).await
     }
 
     pub async fn execute_browser_script(

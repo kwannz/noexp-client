@@ -78,6 +78,7 @@ pub fn run() {
             bridge::list_browser_spaces,
             bridge::allocate_browser_space,
             bridge::release_browser_space,
+            bridge::pick_browser_element,
             bridge::execute_browser_script,
             bridge::resolve_ask,
             bridge::list_pending_asks,

@@ -8,36 +8,48 @@
 //! - NEVER invokes `finish_space` on parent conversation browser spaces (Section 6.7 L494).
 //! - NEVER overwrites the parent assistant message node in SQLite.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde_json::json;
 use tokio::sync::watch;
 use tracing::Instrument;
-use uuid::Uuid;
 
 use kernel::{
     is_loopback_gateway_url, run_span, should_use_native_claude_api, tool_span, turn_span,
     AppError, AppResult, CustomRoleConfig, EventSink, MessageNode, MessageRole, ReasoningEffort,
-    RunPhase, Skill, StoredOutput, DEFAULT_CONTEXT_WINDOW,
+    RunPhase, Skill, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
-use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
-use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
+use crate::run::concurrency::{
+    extract_resource_lock_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
+};
+use crate::run::events::{emit_phase, ReasoningTimer, RunTraceRecorder};
+use crate::run::finalize::CatchUnwindFuture;
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
-    append_assistant_tool_calls, build_initial_claude_messages, build_initial_openai_messages,
+    build_initial_claude_messages, build_initial_openai_messages,
 };
 use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
+use crate::run::sub_run_resources::{
+    acquire_sub_run_slot, append_assistant_tool_calls, apply_sub_run_tool_batch_results,
+    emit_sub_phase, ensure_sub_run_page_for_batch, persist_sub_run_evidence_ref,
+    release_sub_run_page, AbortOnDrop, OwnedPageHandle, SubRunForwardingSink,
+};
+use crate::run::sub_run_worktree::{
+    apply_worktree_merge_outcome, finalize_sub_run_worktree, prepare_sub_run_worktree,
+    OwnedWorktreeHandle,
+};
 use crate::run::memory_recall::{
     compute_active_tool_flags, has_prior_untrusted_tool_trace_without_corpus, is_untrusted_tool,
-    load_mounted_palace_context, record_untrusted_snippet, snapshot_untrusted_sources,
+    load_mounted_palace_context, snapshot_untrusted_sources,
 };
 use crate::run::workspace_hooks::{
-    execute_workspace_agent_tool, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
+    execute_workspace_agent_tool_in, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
     lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
     workspace_specs_for_conversation,
 };
@@ -58,13 +70,14 @@ pub struct SubRunSpec {
     pub model_id: String,
     pub enable_thinking: bool,
     pub enable_browser: bool,
+    pub parent_tainted_by_untrusted: bool,
     pub max_steps: u32,
     pub max_duration: Duration,
     pub cancel_rx: watch::Receiver<bool>,
 }
 
 /// Result of an isolated sub-run returned to the Layer 3 `DelegateExecutor`.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct SubRunOutcome {
     pub run_id: String,
     pub role: BuiltInRole,
@@ -72,34 +85,16 @@ pub struct SubRunOutcome {
     pub cancelled: bool,
     /// Verifiable `StoredOutput` / stored output reference IDs produced during this sub-run.
     pub produced_refs: Vec<String>,
+    pub merge_conflict_files: Vec<String>,
+    pub owned_worktree: Option<OwnedWorktreeHandle>,
     pub tool_calls_executed: u32,
     pub duration_ms: u64,
 }
 
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
+impl SubRunOutcome {
+    fn finished(run_id: String, role: BuiltInRole, content: String, cancelled: bool, produced_refs: Vec<String>, tool_calls_executed: u32, started: Instant) -> Self {
+        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, duration_ms: started.elapsed().as_millis() as u64 }
     }
-}
-
-fn emit_sub_phase(
-    sink: &dyn EventSink,
-    run_id: &str,
-    conversation_id: &str,
-    phase: RunPhase,
-    detail: Option<String>,
-) {
-    sink.emit(kernel::RunEvent::Phase(kernel::RunPhasePayload {
-        run_id: run_id.to_string(),
-        conversation_id: conversation_id.to_string(),
-        message_id: format!("sub-msg-{run_id}"),
-        phase,
-        detail,
-        seq: None,
-        terminal: phase.is_terminal(),
-    }));
 }
 
 impl RunEngine {
@@ -107,8 +102,26 @@ impl RunEngine {
     /// parent browser lifecycle (`finish_space`) or parent assistant messages.
     pub async fn execute_sub_run(
         &self,
+        spec: SubRunSpec,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<SubRunOutcome> {
+        self.execute_sub_run_with_worktree_control(spec, sink, false, None)
+            .await
+    }
+
+    /// Executes an isolated sub-run with explicit worktree lifecycle control (R2):
+    /// - When `defer_worktree_finalize == true` (used by `DefaultDelegateExecutor`), a completed
+    ///   non-cancelled worker returns its `OwnedWorktreeHandle` on `SubRunOutcome.owned_worktree`
+    ///   without merging into the parent repo yet, allowing `Verifier` to inspect it before
+    ///   accepting/merging or discarding.
+    /// - When `external_worktree_override == Some(path)` (used by `Verifier`), tools inspect the
+    ///   worker's isolated worktree while the parent repository remains untouched.
+    pub(crate) async fn execute_sub_run_with_worktree_control(
+        &self,
         mut spec: SubRunSpec,
         sink: Arc<dyn EventSink>,
+        defer_worktree_finalize: bool,
+        external_worktree_override: Option<PathBuf>,
     ) -> AppResult<SubRunOutcome> {
         let started = Instant::now();
         let role_display: String = spec
@@ -167,11 +180,130 @@ impl RunEngine {
             Some(format!("Sub-agent ({role_display}) started")),
         );
 
+        // Acquire a dedicated sub-run slot (separate from tool-call slots) to avoid parent/child deadlock.
+        let _sub_run_permit = match acquire_sub_run_slot(&self.sub_run_slots, &mut spec.cancel_rx).await? {
+            Some(permit) => permit,
+            None => {
+                emit_sub_phase(
+                    sub_sink.as_ref(),
+                    &run_id,
+                    &conversation_id,
+                    RunPhase::Cancelled,
+                    Some(format!("Sub-agent ({role_display}) cancelled while waiting for slot")),
+                );
+                return Ok(SubRunOutcome::finished(run_id, spec.role, String::new(), true, Vec::new(), 0, started));
+            }
+        };
+
+        let custom_allow_ref: Option<Vec<String>> =
+            spec.custom_role.as_ref().map(|c| c.allowed_tools.clone());
+        let owned_worktree = if external_worktree_override.is_some() {
+            None
+        } else {
+            prepare_sub_run_worktree(
+                self.store.as_ref(),
+                self.workspace_host.as_deref(),
+                self.data_dir.as_deref(),
+                &self.resource_locks,
+                &self.resources,
+                &run_id,
+                &conversation_id,
+                spec.role,
+                custom_allow_ref.as_deref(),
+                sub_sink.as_ref(),
+            )
+            .await?
+        };
+        let wt_override: Option<PathBuf> = external_worktree_override.or_else(|| {
+            owned_worktree
+                .as_ref()
+                .map(|h| h.worktree_path().to_path_buf())
+        });
+
+        let owned_page_slot: Arc<StdMutex<Option<OwnedPageHandle>>> = Arc::new(StdMutex::new(None));
         let span = run_span(&run_id, Some(&spec.parent_run_id), &conversation_id);
-        let res = self
-            .execute_sub_run_inner(spec, Arc::clone(&sub_sink), started)
-            .instrument(span)
-            .await;
+        let guarded = CatchUnwindFuture::new(
+            self.execute_sub_run_inner(
+                spec,
+                Arc::clone(&sub_sink),
+                Arc::clone(&owned_page_slot),
+                wt_override,
+                started,
+            )
+            .instrument(span),
+        )
+        .await;
+        let mut res = match guarded {
+            Ok(inner) => inner,
+            Err(panic_msg) => Err(AppError::bug(
+                "RUN-901",
+                format!("Sub-run panicked without affecting sibling runs: {panic_msg}"),
+                file!(),
+                line!(),
+            )
+            .with_run_id(&run_id)),
+        };
+
+        // Deterministically close the sub-run's owned browser page first.
+        let taken_page = match owned_page_slot.lock() {
+            Ok(mut g) => g.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(handle) = taken_page {
+            release_sub_run_page(handle, self.browser.as_ref(), &self.resources).await;
+        }
+
+        // R2: When `defer_worktree_finalize` is set on a non-cancelled completed worker, hand
+        // ownership of the worktree to `DefaultDelegateExecutor` so Verifier inspects it before
+        // merge/discard. Otherwise finalize immediately and assert owned_resources(run_id) == 0.
+        let mut deferred_wt_handed_off = false;
+        if let Some(wt_handle) = owned_worktree {
+            if defer_worktree_finalize && matches!(&res, Ok(out) if !out.cancelled) {
+                if let Ok(ref mut out) = res {
+                    out.owned_worktree = Some(wt_handle);
+                    deferred_wt_handed_off = true;
+                }
+            } else {
+                let accepted = !defer_worktree_finalize && matches!(&res, Ok(out) if !out.cancelled);
+                if let Some(merge_outcome) = finalize_sub_run_worktree(
+                    wt_handle,
+                    accepted,
+                    self.workspace_host.as_deref(),
+                    &self.resource_locks,
+                    &self.resources,
+                )
+                .await
+                {
+                    if let Ok(ref mut out) = res {
+                        apply_worktree_merge_outcome(
+                            merge_outcome,
+                            &mut out.content,
+                            &mut out.merge_conflict_files,
+                        );
+                    }
+                }
+            }
+        }
+        if !deferred_wt_handed_off {
+            let _leaked = self
+                .resources
+                .assert_and_cleanup_run_resources(
+                    &run_id,
+                    self.browser.as_ref(),
+                    self.workspace_host.as_deref(),
+                )
+                .await;
+        }
+        let held_at_exit = self.resource_locks.held_locks_count(&run_id);
+        if held_at_exit > 0 {
+            tracing::error!(
+                module = "RUN",
+                code = "RUN-061",
+                run_id = %run_id,
+                held_at_exit,
+                "Sub-run exited while still holding resource locks"
+            );
+        }
 
         match &res {
             Ok(out) if out.cancelled => emit_sub_phase(
@@ -206,6 +338,8 @@ impl RunEngine {
         &self,
         spec: SubRunSpec,
         sub_sink: Arc<dyn EventSink>,
+        owned_page_slot: Arc<StdMutex<Option<OwnedPageHandle>>>,
+        worktree_override: Option<PathBuf>,
         started: Instant,
     ) -> AppResult<SubRunOutcome> {
         let role_name: String = spec
@@ -270,15 +404,7 @@ impl RunEngine {
                 None,
                 "Cancelled before sub-run started",
             );
-            return Ok(SubRunOutcome {
-                run_id: spec.run_id,
-                role: spec.role,
-                content: String::new(),
-                cancelled: true,
-                produced_refs: Vec::new(),
-                tool_calls_executed: 0,
-                duration_ms: started.elapsed().as_millis() as u64,
-            });
+            return Ok(SubRunOutcome::finished(spec.run_id, spec.role, String::new(), true, Vec::new(), 0, started));
         }
 
         let config = self.store.get_config()?;
@@ -440,7 +566,12 @@ impl RunEngine {
         let mut total_content = String::new();
         let mut produced_refs: Vec<String> = Vec::new();
         let mut tool_calls_executed: u32 = 0;
-        let mut tainted_by_untrusted = has_prior_untrusted_tool_trace_without_corpus(self.store.as_ref(), &self.untrusted_corpus, &spec.conversation_id);
+        let mut tainted_by_untrusted = spec.parent_tainted_by_untrusted
+            || has_prior_untrusted_tool_trace_without_corpus(
+                self.store.as_ref(),
+                &self.untrusted_corpus,
+                &spec.conversation_id,
+            );
         let mut turn: u32 = 0;
         let grounding_ledger = lookup_or_create_run_ledger(&self.run_ledgers, &spec.parent_run_id);
 
@@ -455,15 +586,7 @@ impl RunEngine {
                     None,
                     "Cancelled by parent run",
                 );
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: true,
-                    produced_refs,
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
             }
             if let Err(dur_err) = loop_guard.check_duration() {
                 trace.record(
@@ -527,15 +650,7 @@ impl RunEngine {
                     None,
                     "Cancelled mid-stream",
                 );
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: true,
-                    produced_refs,
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
             }
 
             if output.tool_calls.is_empty() {
@@ -554,19 +669,32 @@ impl RunEngine {
                         produced_refs.len()
                     ),
                 );
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: false,
-                    produced_refs,
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started));
             }
 
             // Record assistant tool_calls turn
             append_assistant_tool_calls(is_claude, &output.content, &output.tool_calls, &mut openai_messages, &mut claude_messages);
+
+            // Allocate a dedicated browser page (`newPage()`) on first browser tool call in this sub-run.
+            let batch_uses_browser = output
+                .tool_calls
+                .iter()
+                .any(|tc| tc.name == "ego_browser_run" && allows_tool_name(&tc.name));
+            let (page_space_id, page_label_opt) = ensure_sub_run_page_for_batch(
+                batch_uses_browser,
+                &owned_page_slot,
+                self.store.as_ref(),
+                self.browser.as_ref(),
+                &self.resources,
+                &spec.run_id,
+                &spec.conversation_id,
+                sub_sink.as_ref(),
+            )
+            .await?;
+            let wt_str_opt: Option<String> = worktree_override
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned());
+            let default_palace_id = mounted_palace_ids.first().map(String::as_str);
 
             // Check loop limits for each tool call before executing batch
             let mut scheduled = Vec::with_capacity(output.tool_calls.len());
@@ -615,17 +743,18 @@ impl RunEngine {
                             total_content.push_str(&final_out.content);
                         }
                     }
-                    return Ok(SubRunOutcome {
-                        run_id: spec.run_id,
-                        role: spec.role,
-                        content: total_content,
-                        cancelled: false,
-                        produced_refs,
-                        tool_calls_executed,
-                        duration_ms: started.elapsed().as_millis() as u64,
-                    });
+                    return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started));
                 }
-                let lock_key = extract_resource_lock_key(tc, &spec.conversation_id);
+                let lock_key = extract_resource_lock_key_scoped(
+                    tc,
+                    &ResourceLockScope {
+                        conversation_id: &spec.conversation_id,
+                        browser_space_id: page_space_id.as_deref(),
+                        browser_page_label: page_label_opt.as_deref(),
+                        workspace_write_root: wt_str_opt.as_deref(),
+                        default_palace_id,
+                    },
+                );
                 scheduled.push((lock_key, (loop_guard.step, tc.clone())));
             }
 
@@ -666,14 +795,23 @@ impl RunEngine {
             let sub_run_id_arc = Arc::new(spec.run_id.clone());
             let conv_id_arc = Arc::new(spec.conversation_id.clone());
             let msg_id_arc = Arc::new(prepared.assistant_message_id.clone());
+            let page_space_arc = Arc::new(page_space_id.clone());
+            let page_label_arc = Arc::new(page_label_opt.clone());
+            let wt_override_arc = Arc::new(worktree_override.clone());
             let cancel_rx_proto = spec.cancel_rx.clone();
             let sink_c = Arc::clone(&sub_sink);
 
-            let batch_results = run_indexed_batch(
+            let scheduled_meta: Vec<(u32, kernel::ToolCallRequest)> = scheduled
+                .iter()
+                .map(|(_, (step, tc))| (*step, tc.clone()))
+                .collect();
+
+            let raw_batch_results = run_indexed_batch_resilient(
                 scheduled,
                 self.concurrency
                     .current_cap_for_gateway(&config.gateway_base_url),
                 Arc::clone(&self.resource_locks),
+                Some(spec.run_id.clone()),
                 move |_idx, (step, tc)| {
                     let runner = runner_c.clone();
                     let mounted = Arc::clone(&mounted_arc);
@@ -687,6 +825,9 @@ impl RunEngine {
                     let run_id = Arc::clone(&sub_run_id_arc);
                     let conv_id = Arc::clone(&conv_id_arc);
                     let msg_id = Arc::clone(&msg_id_arc);
+                    let page_space = Arc::clone(&page_space_arc);
+                    let page_label = Arc::clone(&page_label_arc);
+                    let wt_override_c = Arc::clone(&wt_override_arc);
                     let mut cancel_rx = cancel_rx_proto.clone();
                     let sink_ref = Arc::clone(&sink_c);
                     async move {
@@ -713,52 +854,64 @@ impl RunEngine {
                             );
                         }
                         let tl_span = tool_span(&run_id, turn, step, &tc.name);
-                        let res = if is_workspace_tool_name(&tc.name) {
-                            execute_workspace_agent_tool(
+                        let mut ctx = ToolExecContext {
+                            store: runner.store.as_ref(),
+                            browser: runner.browser.as_ref(),
+                            approvals: runner.approvals.as_ref(),
+                            ssh: runner.ssh.as_ref(),
+                            memory_store: runner.memory_store.as_deref(),
+                            embedder: runner.embedder.as_deref(),
+                            plugin_host: runner.plugin_host.as_deref(),
+                            plugin_snapshot: Some(plugin_snap.as_ref()),
+                            plugin_guard_policy: Some(plugin_policy.as_ref()),
+                            mounted_palace_ids: mounted.as_slice(),
+                            keyword_only_palaces: kw.as_ref(),
+                            tainted_by_untrusted: effective_tainted,
+                            untrusted_sources: untrusted.as_slice(),
+                            run_id: &run_id,
+                            conversation_id: &conv_id,
+                            message_id: &msg_id,
+                            browser_space_override: page_space.as_deref(),
+                            browser_page_label: page_label.as_deref(),
+                            cancel_rx: &mut cancel_rx,
+                        };
+                        let raw_res = if is_workspace_tool_name(&tc.name) {
+                            execute_workspace_agent_tool_in(
                                 &tc,
                                 &runner,
+                                wt_override_c.as_deref(),
                                 &ledger_ref,
                                 &conv_id,
                                 &run_id,
                                 Arc::clone(&sink_ref),
-                                cancel_rx.clone(),
+                                ctx.cancel_rx.clone(),
                             )
                             .instrument(tl_span)
                             .await
                         } else {
-                            let mut ctx = ToolExecContext {
-                                store: runner.store.as_ref(),
-                                browser: runner.browser.as_ref(),
-                                approvals: runner.approvals.as_ref(),
-                                ssh: runner.ssh.as_ref(),
-                                memory_store: runner.memory_store.as_deref(),
-                                embedder: runner.embedder.as_deref(),
-                                plugin_host: runner.plugin_host.as_deref(),
-                                plugin_snapshot: Some(plugin_snap.as_ref()),
-                                plugin_guard_policy: Some(plugin_policy.as_ref()),
-                                mounted_palace_ids: mounted.as_slice(),
-                                keyword_only_palaces: kw.as_ref(),
-                                tainted_by_untrusted: effective_tainted,
-                                untrusted_sources: untrusted.as_slice(),
-                                run_id: &run_id,
-                                conversation_id: &conv_id,
-                                message_id: &msg_id,
-                                cancel_rx: &mut cancel_rx,
-                            };
-                            let out = ctx.execute_agent_tool(&tc, sink_ref.as_ref()).instrument(tl_span).await;
+                            let out = ctx
+                                .execute_agent_tool(&tc, sink_ref.as_ref())
+                                .instrument(tl_span)
+                                .await;
                             runner.plugin_snapshot_cache.invalidate_if_plugin_fault(&out);
                             out
                         };
-                        let stored_ref_id = if let Ok(ToolExecOutcome::Output(ref raw)) = res {
-                            persist_sub_run_evidence_ref(
-                                runner.store.as_ref(),
-                                &conv_id,
-                                &run_id,
-                                &tc.name,
-                                raw,
-                            )
-                        } else {
-                            None
+                        let (res, stored_ref_id) = match raw_res {
+                            Ok(ToolExecOutcome::Output(raw)) => {
+                                let evidence_ref = persist_sub_run_evidence_ref(
+                                    runner.store.as_ref(),
+                                    &conv_id,
+                                    &run_id,
+                                    &tc.name,
+                                    &raw,
+                                );
+                                // M14: sub-run tool outputs also pass through StoredOutput offloading.
+                                let offloaded = ctx
+                                    .maybe_offload_tool_output(&tc.name, raw)
+                                    .map(ToolExecOutcome::Output);
+                                (offloaded, evidence_ref)
+                            }
+                            other => (other, None),
                         };
                         (tc.id, tc.name, step, res, stored_ref_id)
                     }
@@ -766,154 +919,24 @@ impl RunEngine {
             )
             .await;
 
-            let mut claude_tool_results = Vec::new();
-            for (tc_id, tc_name, step, res, stored_ref_id) in batch_results {
-                tool_calls_executed = tool_calls_executed.saturating_add(1);
-                let ref_tag = match stored_ref_id {
-                    Some(ref_id) => {
-                        if !produced_refs.contains(&ref_id) {
-                            produced_refs.push(ref_id.clone());
-                        }
-                        Some(ref_id)
-                    }
-                    None => None,
-                };
-                let tool_text = match res {
-                    Ok(ToolExecOutcome::Cancelled(_)) => {
-                        return Ok(SubRunOutcome {
-                            run_id: spec.run_id,
-                            role: spec.role,
-                            content: total_content,
-                            cancelled: true,
-                            produced_refs,
-                            tool_calls_executed,
-                            duration_ms: started.elapsed().as_millis() as u64,
-                        });
-                    }
-                    Ok(ToolExecOutcome::HandedOff(info)) => {
-                        format!(
-                            "Browser handed off to user ({}): {}",
-                            info.reason, info.instructions
-                        )
-                    }
-                    Ok(ToolExecOutcome::PlanSubmitted(summary)) => summary,
-                    Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
-                    Ok(ToolExecOutcome::Output(raw)) => {
-                        if is_untrusted_tool(&tc_name) {
-                            record_untrusted_snippet(&self.untrusted_corpus, &spec.conversation_id, &raw);
-                        }
-                        let summary = match ref_tag {
-                            Some(ref rid) => format!("tool={tc_name} ref={rid}"),
-                            None => format!("tool={tc_name}"),
-                        };
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "sub_tool_done",
-                            None,
-                            summary,
-                        );
-                        raw
-                    }
-                    Err(err) => {
-                        log_app_error(&spec.run_id, &spec.conversation_id, "sub_tool_error", &err);
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "sub_tool_error",
-                            Some(err.code()),
-                            format!("tool={tc_name} error={}", err.detail()),
-                        );
-                        format!("Tool '{tc_name}' failed: {err}")
-                    }
-                };
-                if is_claude {
-                    claude_tool_results.push(json!({
-                        "type": "tool_result",
-                        "tool_use_id": tc_id,
-                        "content": tool_text,
-                    }));
-                } else {
-                    openai_messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": tc_id,
-                        "content": tool_text,
-                    }));
-                }
-            }
-            if is_claude {
-                claude_messages.push(json!({
-                    "role": "user",
-                    "content": claude_tool_results,
-                }));
+            if apply_sub_run_tool_batch_results(
+                raw_batch_results,
+                scheduled_meta,
+                &spec.run_id,
+                &spec.conversation_id,
+                turn,
+                is_claude,
+                &self.untrusted_corpus,
+                &trace,
+                &mut produced_refs,
+                &mut tool_calls_executed,
+                &mut claude_messages,
+                &mut openai_messages,
+            ) {
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
             }
             // Refresh cancel receiver snapshot
             let _has_changed = spec.cancel_rx.has_changed();
-        }
-    }
-}
-
-/// Persists a sub-run's tool output as a verifiable `StoredOutput` (`ref_sub_...`) so
-/// evidence verification can prove every claimed finding came from stored tool output.
-fn persist_sub_run_evidence_ref(
-    store: &dyn kernel::Store,
-    conversation_id: &str,
-    sub_run_id: &str,
-    tool_name: &str,
-    raw: &str,
-) -> Option<String> {
-    if raw.trim().is_empty() {
-        return None;
-    }
-    let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
-    let ref_id = format!("ref_sub_{short_id}");
-    let preview: String = raw.chars().take(240).collect();
-    let entry = StoredOutput {
-        ref_id: ref_id.clone(),
-        source: format!("sub_run:{sub_run_id}:{tool_name}"),
-        preview,
-        content: raw.to_string(),
-        total_chars: raw.chars().count(),
-        created_at: Utc::now().to_rfc3339(),
-    };
-    match store.save_stored_output_for_conversation(Some(conversation_id), &entry) {
-        Ok(_saved) => Some(ref_id),
-        Err(err) => {
-            tracing::warn!(
-                code = "RUN-016",
-                sub_run_id = %sub_run_id,
-                tool = %tool_name,
-                error = %err,
-                "Failed to persist sub-run tool evidence reference"
-            );
-            None
-        }
-    }
-}
-
-/// Forwards user-actionable events (approvals, sub-run phase lifecycle for
-/// `BackgroundTaskKind::SubAgent`, background task updates, browser/SSH updates,
-/// remembered memories) from sub-runs to the parent sink while suppressing sub-run
-/// streaming deltas/done/error so the parent conversation bubble remains clean.
-struct SubRunForwardingSink {
-    inner: Arc<dyn EventSink>,
-}
-
-impl EventSink for SubRunForwardingSink {
-    fn emit(&self, event: kernel::RunEvent) {
-        match event {
-            kernel::RunEvent::Phase(_)
-            | kernel::RunEvent::BackgroundTaskUpdated(_)
-            | kernel::RunEvent::AskRequired(_)
-            | kernel::RunEvent::AskResolved(_)
-            | kernel::RunEvent::BrowserSpaceUpdated(_)
-            | kernel::RunEvent::SshStatusUpdated(_)
-            | kernel::RunEvent::MemoryRemembered(_) => self.inner.emit(event),
-            _ => {}
         }
     }
 }

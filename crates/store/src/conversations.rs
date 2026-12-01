@@ -77,6 +77,7 @@ impl SqliteStore {
             rolling_summary: None,
             browser_profile_id: None,
             browser_control_state: BrowserControlState::Idle,
+            browser_space_id: None,
             tags: Vec::new(),
             permission_mode: default_perm,
             reasoning_effort: default_effort,
@@ -92,9 +93,9 @@ impl SqliteStore {
             "INSERT INTO conversations (
                 id, title, active_model, preset_id, root_message_id,
                 rolling_summary, browser_profile_id, browser_control_state,
-                tags_json, permission_mode, reasoning_effort, workspace_root,
+                browser_space_id, tags_json, permission_mode, reasoning_effort, workspace_root,
                 worktree_path, worktree_branch, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 conversation.id,
                 conversation.title,
@@ -104,6 +105,7 @@ impl SqliteStore {
                 conversation.rolling_summary,
                 conversation.browser_profile_id,
                 "idle",
+                conversation.browser_space_id,
                 "[]",
                 permission_mode_str(conversation.permission_mode),
                 reasoning_effort_str(conversation.reasoning_effort),
@@ -130,7 +132,7 @@ impl SqliteStore {
                         c.browser_profile_id, c.browser_control_state,
                         c.tags_json, c.permission_mode, c.reasoning_effort,
                         c.workspace_root, c.worktree_path, c.worktree_branch,
-                        c.created_at, c.updated_at
+                        c.created_at, c.updated_at, c.browser_space_id
                  FROM conversations c
                  LEFT JOIN message_nodes m ON m.conversation_id = c.id
                  WHERE LOWER(c.title) LIKE ?1
@@ -149,7 +151,7 @@ impl SqliteStore {
                         browser_profile_id, browser_control_state,
                         tags_json, permission_mode, reasoning_effort,
                         workspace_root, worktree_path, worktree_branch,
-                        created_at, updated_at
+                        created_at, updated_at, browser_space_id
                  FROM conversations
                  ORDER BY updated_at DESC, created_at DESC",
             ).db()?;
@@ -169,7 +171,7 @@ impl SqliteStore {
                     browser_profile_id, browser_control_state,
                     tags_json, permission_mode, reasoning_effort,
                     workspace_root, worktree_path, worktree_branch,
-                    created_at, updated_at
+                    created_at, updated_at, browser_space_id
              FROM conversations WHERE id = ?1",
             params![conversation_id],
             row_to_conversation,
@@ -361,6 +363,7 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         rolling_summary: row.get(5)?,
         browser_profile_id: row.get(6)?,
         browser_control_state: parse_control_state(&state_raw),
+        browser_space_id: row.get(16)?,
         tags,
         permission_mode: parse_permission_mode(&perm_raw),
         reasoning_effort: parse_reasoning_effort(&effort_raw),

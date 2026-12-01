@@ -1,4 +1,9 @@
-//! Browser HandOff / TakeOver / normal-end `finish_space` lifecycle hooks (Section 6.7 / R-09).
+//! Browser HandOff / TakeOver lifecycle hooks (Section 6.7 / R-09 / M14).
+//!
+//! Per M14 (Card 4.1), a conversation's browsing TaskSpace persists across replies;
+//! normal root-run completion NEVER closes the space. Closing occurs ONLY on explicit
+//! user close (`release_browser_space`), conversation delete, app exit, or explicit
+//! `finish_space`.
 
 use kernel::{BrowserControlState, BrowserDriver, EventSink, RunEvent, RunPhase, Store};
 
@@ -29,14 +34,14 @@ pub(crate) async fn resume_handed_off_browser_if_needed(
             return;
         }
     };
-    let mut took_over_any = false;
+    let mut took_over_space_id: Option<String> = None;
     for space in spaces
         .into_iter()
         .filter(|s| s.conversation_id.as_deref() == Some(conversation_id))
     {
         match browser.take_over_space(&space.space_id).await {
             Ok(updated) => {
-                took_over_any = true;
+                took_over_space_id = Some(updated.space_id.clone());
                 sink.emit(RunEvent::BrowserSpaceUpdated(updated));
                 trace.record(
                     RunPhase::CompilingPrompt,
@@ -59,85 +64,21 @@ pub(crate) async fn resume_handed_off_browser_if_needed(
             }
         }
     }
-    let next_state = if took_over_any {
-        BrowserControlState::Agent
-    } else {
-        BrowserControlState::Idle
+    let (next_state, space_update) = match took_over_space_id.as_deref() {
+        Some(sid) => (BrowserControlState::Agent, Some(Some(sid))),
+        None => (BrowserControlState::Idle, Some(None)),
     };
-    if let Err(err) =
-        store.update_conversation_browser_state(conversation_id, None, Some(next_state))
-    {
+    if let Err(err) = store.update_conversation_browser_state(
+        conversation_id,
+        None,
+        Some(next_state),
+        space_update,
+    ) {
         tracing::warn!(
             code = "BRW-034",
             conversation_id = %conversation_id,
             error = %err,
             "Failed to update conversation browser control state after take_over"
         );
-    }
-}
-
-/// Releases noexp-created browser TaskSpaces when a root run completes normally (Section 6.7 / R-09).
-/// Never called on errors, cancellations, or `HandedOff` endings.
-pub(crate) async fn finish_conversation_browser_spaces_on_normal_end(
-    store: &dyn Store,
-    browser: &dyn BrowserDriver,
-    conversation_id: &str,
-    trace: &RunTraceRecorder<'_>,
-) {
-    let spaces = match browser.list_spaces().await {
-        Ok(list) => list,
-        Err(err) => {
-            tracing::warn!(
-                code = "BRW-035",
-                conversation_id = %conversation_id,
-                error = %err,
-                "Failed to list browser spaces on normal run completion"
-            );
-            return;
-        }
-    };
-    let mut finished_any = false;
-    for space in spaces
-        .into_iter()
-        .filter(|s| s.conversation_id.as_deref() == Some(conversation_id))
-    {
-        match browser.finish_space(&space.space_id).await {
-            Ok(true) => {
-                finished_any = true;
-                trace.record(
-                    RunPhase::Completed,
-                    0,
-                    0,
-                    0,
-                    "browser_space_finished",
-                    None,
-                    format!("space_id={}", space.space_id),
-                );
-            }
-            Ok(false) => {}
-            Err(err) => {
-                tracing::warn!(
-                    code = "BRW-036",
-                    conversation_id = %conversation_id,
-                    space_id = %space.space_id,
-                    error = %err,
-                    "Failed to finish browser space on normal run completion"
-                );
-            }
-        }
-    }
-    if finished_any {
-        if let Err(err) = store.update_conversation_browser_state(
-            conversation_id,
-            None,
-            Some(BrowserControlState::Idle),
-        ) {
-            tracing::warn!(
-                code = "BRW-037",
-                conversation_id = %conversation_id,
-                error = %err,
-                "Failed to reset conversation browser control state to Idle"
-            );
-        }
     }
 }
