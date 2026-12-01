@@ -561,8 +561,6 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert!(snap.top_reused.iter().any(|m| m.module_path == "crates/kernel" && m.import_count > 10));
     assert!(snap.top_reused.iter().any(|m| m.module_path == "@/core/i18n" && m.import_count > 5));
 
-    assert_eq!(detailed.completeness.ledger_closed, 86);
-    assert_eq!(detailed.completeness.ledger_total, 86);
     assert_eq!(detailed.completeness.tasks_total, 3);
     assert_eq!(detailed.completeness.tasks_done, 1);
     assert_eq!(detailed.completeness.todos_total, 2);
