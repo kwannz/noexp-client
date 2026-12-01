@@ -1,0 +1,340 @@
+import { create } from "zustand";
+import type {
+  TerminalExecResult,
+  TerminalStreamChunkPayload,
+} from "@/core/bindings";
+import { extractErrorMessage } from "@/core/errors";
+import { ipc } from "@/core/transport";
+
+export type TerminalEntryStatus = "running" | "done" | "cancelled" | "error";
+
+export interface TerminalEntry {
+  execId: string;
+  conversationId: string | null;
+  cwd: string;
+  command: string;
+  stdout: string;
+  stderr: string;
+  status: TerminalEntryStatus;
+  exitCode: number | null;
+  durationMs: number | null;
+  offloadedRefId: string | null;
+  errorMessage: string | null;
+  startedAt: string;
+}
+
+export interface ExpandedOutputState {
+  open: boolean;
+  loading: boolean;
+  content: string | null;
+  error: string | null;
+}
+
+export interface RunTerminalCommandInput {
+  conversationId?: string | null;
+  cwd?: string | null;
+  command: string;
+  timeoutSecs?: number | null;
+}
+
+let execCounter = 0;
+
+/**
+ * Pre-generates a unique execId client-side BEFORE calling `ipc.executeTerminalCommand`,
+ * so live `terminal:stream_chunk` events attach immediately and Stop (`cancelTerminalCommand`)
+ * can terminate commands in <1s without waiting for a server round-trip id.
+ */
+export function generateTerminalExecId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `term-${crypto.randomUUID()}`;
+  }
+  execCounter += 1;
+  return `term-${Date.now().toString(36)}-${execCounter}`;
+}
+
+/**
+ * Pure reducer that appends a live stdout/stderr stream chunk to the matching terminal entry.
+ */
+export function appendTerminalChunk(
+  entries: TerminalEntry[],
+  payload: TerminalStreamChunkPayload,
+): TerminalEntry[] {
+  const isStderr = payload.stream === "stderr";
+  const idx = entries.findIndex((entry) => entry.execId === payload.execId);
+  if (idx === -1) {
+    return [
+      ...entries,
+      {
+        execId: payload.execId,
+        conversationId: payload.conversationId ?? null,
+        cwd: "",
+        command: "",
+        stdout: isStderr ? "" : payload.chunk,
+        stderr: isStderr ? payload.chunk : "",
+        status: "running",
+        exitCode: null,
+        durationMs: null,
+        offloadedRefId: null,
+        errorMessage: null,
+        startedAt: new Date().toISOString(),
+      },
+    ];
+  }
+
+  return entries.map((entry, i) => {
+    if (i !== idx) return entry;
+    return isStderr
+      ? { ...entry, stderr: entry.stderr + payload.chunk }
+      : { ...entry, stdout: entry.stdout + payload.chunk };
+  });
+}
+
+/**
+ * Pure reducer that reconciles final `TerminalExecResult` with any already-streamed chunks.
+ */
+export function applyTerminalResult(
+  entries: TerminalEntry[],
+  execId: string,
+  result: TerminalExecResult,
+  wasCancelled: boolean,
+): TerminalEntry[] {
+  const idx = entries.findIndex(
+    (entry) => entry.execId === execId || entry.execId === result.execId,
+  );
+  const nextStatus: TerminalEntryStatus = wasCancelled ? "cancelled" : "done";
+
+  if (idx === -1) {
+    return [
+      ...entries,
+      {
+        execId: result.execId,
+        conversationId: null,
+        cwd: result.cwd,
+        command: result.command,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        status: nextStatus,
+        exitCode: result.exitCode,
+        durationMs: result.durationMs,
+        offloadedRefId: result.offloadedRefId ?? null,
+        errorMessage: null,
+        startedAt: new Date().toISOString(),
+      },
+    ];
+  }
+
+  return entries.map((entry, i) => {
+    if (i !== idx) return entry;
+    return {
+      ...entry,
+      execId: result.execId,
+      cwd: result.cwd || entry.cwd,
+      command: result.command || entry.command,
+      stdout: result.stdout.length > 0 ? result.stdout : entry.stdout,
+      stderr: result.stderr.length > 0 ? result.stderr : entry.stderr,
+      status: nextStatus,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      offloadedRefId: result.offloadedRefId ?? null,
+      errorMessage: null,
+    };
+  });
+}
+
+interface TerminalStoreState {
+  entries: TerminalEntry[];
+  runningExecId: string | null;
+  cancellingExecId: string | null;
+  error: string | null;
+  expandedOutputs: Record<string, ExpandedOutputState>;
+
+  runCommand: (input: RunTerminalCommandInput) => Promise<TerminalExecResult | null>;
+  cancelActive: () => Promise<boolean>;
+  toggleFullOutput: (execId: string, refId: string) => Promise<void>;
+  clearEntries: () => void;
+  clearError: () => void;
+  subscribeStream: () => Promise<() => void>;
+}
+
+export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
+  entries: [],
+  runningExecId: null,
+  cancellingExecId: null,
+  error: null,
+  expandedOutputs: {},
+
+  async runCommand(input) {
+    const trimmed = input.command.trim();
+    if (!trimmed) return null;
+    if (get().runningExecId !== null) return null;
+
+    const execId = generateTerminalExecId();
+    const entry: TerminalEntry = {
+      execId,
+      conversationId: input.conversationId ?? null,
+      cwd: input.cwd ?? "",
+      command: trimmed,
+      stdout: "",
+      stderr: "",
+      status: "running",
+      exitCode: null,
+      durationMs: null,
+      offloadedRefId: null,
+      errorMessage: null,
+      startedAt: new Date().toISOString(),
+    };
+
+    set((state) => ({
+      entries: [...state.entries, entry],
+      runningExecId: execId,
+      cancellingExecId: null,
+      error: null,
+    }));
+
+    try {
+      const result = await ipc.executeTerminalCommand({
+        execId,
+        conversationId: input.conversationId ?? null,
+        cwd: input.cwd ?? null,
+        command: trimmed,
+        timeoutSecs: input.timeoutSecs ?? null,
+      });
+      const wasCancelled = get().cancellingExecId === execId;
+      set((state) => ({
+        entries: applyTerminalResult(state.entries, execId, result, wasCancelled),
+      }));
+      return result;
+    } catch (err) {
+      const message = extractErrorMessage(err);
+      const wasCancelled = get().cancellingExecId === execId;
+      set((state) => ({
+        error: wasCancelled ? null : message,
+        entries: state.entries.map((item) =>
+          item.execId === execId
+            ? {
+                ...item,
+                status: wasCancelled ? "cancelled" : "error",
+                errorMessage: wasCancelled ? null : message,
+              }
+            : item,
+        ),
+      }));
+      return null;
+    } finally {
+      set((state) => ({
+        runningExecId: state.runningExecId === execId ? null : state.runningExecId,
+        cancellingExecId:
+          state.cancellingExecId === execId ? null : state.cancellingExecId,
+      }));
+    }
+  },
+
+  async cancelActive() {
+    const activeId = get().runningExecId;
+    if (!activeId) return false;
+    set({ cancellingExecId: activeId, error: null });
+    try {
+      const cancelled = await ipc.cancelTerminalCommand(activeId);
+      if (!cancelled) {
+        set((state) => ({
+          cancellingExecId:
+            state.cancellingExecId === activeId ? null : state.cancellingExecId,
+        }));
+      }
+      return cancelled;
+    } catch (err) {
+      set((state) => ({
+        error: extractErrorMessage(err),
+        cancellingExecId:
+          state.cancellingExecId === activeId ? null : state.cancellingExecId,
+      }));
+      return false;
+    }
+  },
+
+  async toggleFullOutput(execId, refId) {
+    const existing = get().expandedOutputs[execId];
+    if (existing?.open) {
+      set((state) => ({
+        expandedOutputs: {
+          ...state.expandedOutputs,
+          [execId]: { ...existing, open: false },
+        },
+      }));
+      return;
+    }
+
+    if (existing?.content !== null && existing?.content !== undefined) {
+      set((state) => ({
+        expandedOutputs: {
+          ...state.expandedOutputs,
+          [execId]: { ...existing, open: true, error: null },
+        },
+      }));
+      return;
+    }
+
+    set((state) => ({
+      expandedOutputs: {
+        ...state.expandedOutputs,
+        [execId]: { open: true, loading: true, content: null, error: null },
+      },
+    }));
+
+    try {
+      const stored = await ipc.fetchOffloadedRef(refId);
+      set((state) => ({
+        expandedOutputs: {
+          ...state.expandedOutputs,
+          [execId]: {
+            open: true,
+            loading: false,
+            content: stored.content,
+            error: null,
+          },
+        },
+      }));
+    } catch (err) {
+      set((state) => ({
+        expandedOutputs: {
+          ...state.expandedOutputs,
+          [execId]: {
+            open: true,
+            loading: false,
+            content: null,
+            error: extractErrorMessage(err),
+          },
+        },
+      }));
+    }
+  },
+
+  clearEntries() {
+    set((state) => ({
+      entries: state.entries.filter((e) => e.execId === state.runningExecId),
+      expandedOutputs: {},
+      error: null,
+    }));
+  },
+
+  clearError() {
+    set({ error: null });
+  },
+
+  async subscribeStream() {
+    try {
+      const unlisten = await ipc.listen("terminal:stream_chunk", (payload) => {
+        set((state) => ({
+          entries: appendTerminalChunk(state.entries, payload),
+        }));
+      });
+      return unlisten;
+    } catch (err) {
+      set({ error: extractErrorMessage(err) });
+      return () => {};
+    }
+  },
+}));
