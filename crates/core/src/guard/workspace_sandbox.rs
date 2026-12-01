@@ -529,7 +529,9 @@ pub fn matches_any_command_prefix(
 
 const DISALLOWED_SESSION_PREFIX_HEADS: &[&str] = &[
     "rm", "sh", "bash", "zsh", "dash", "cmd", "cmd.exe", "powershell", "pwsh", "sudo", "su",
-    "command", "env", "exec",
+    "command", "env", "exec", "node", "nodejs", "python", "python3", "perl", "ruby",
+    "osascript", "deno", "bun", "npx", "xargs", "find", "make", "docker", "ssh", "curl",
+    "wget", "nohup", "time", "nice", "eval", "source", ".", "ksh", "fish",
 ];
 
 pub fn is_safe_session_prefix(prefix: &str) -> bool {
@@ -549,11 +551,16 @@ pub fn is_safe_session_prefix(prefix: &str) -> bool {
         return false;
     }
     let tokens = tokenize_shell_segment(stripped);
-    let Some(first) = tokens.first() else {
+    if tokens.len() != 2 || tokens[1].starts_with('-') {
         return false;
-    };
-    let head = normalize_exec_head(first);
+    }
+    let head = normalize_exec_head(&tokens[0]);
     if DISALLOWED_SESSION_PREFIX_HEADS.contains(&head.as_str()) {
+        return false;
+    }
+    if matches!(head.as_str(), "npm" | "pnpm" | "yarn")
+        && matches!(tokens[1].as_str(), "run" | "exec" | "x" | "dlx")
+    {
         return false;
     }
     if head == "git"
