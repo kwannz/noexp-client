@@ -148,6 +148,19 @@ pub struct ConversationTreeView {
 // --- Sprint 2 & Sprint 3 shared DTOs ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum HarnessPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed }
+impl HarnessPhase {
+    pub fn is_terminal(self) -> bool {
+        match self {
+            Self::Idle
+            | Self::CompilingPrompt
+            | Self::Streaming
+            | Self::ExecutingTool
+            | Self::AwaitingApproval
+            | Self::SelfHealing => false,
+            Self::Completed | Self::Cancelled | Self::Failed => true,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]

@@ -499,6 +499,8 @@ async fn goal_p1_sse_events_emits_system_lagged_frame_on_broadcast_overflow() {
             message_id: "msg-lag".to_string(),
             phase: HarnessPhase::Streaming,
             detail: Some(format!("tick-{i}")),
+            seq: Some(u64::from(i) + 1),
+            terminal: false,
         }));
     }
 

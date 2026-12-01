@@ -268,6 +268,8 @@ impl HarnessRunner {
             budget,
             reasoning_duration_ms,
             grounding_warnings,
+            seq: None,
+            terminal: true,
         }));
 
         Ok(RunOutcome {

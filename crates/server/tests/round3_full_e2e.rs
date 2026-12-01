@@ -313,7 +313,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     let db_path = dir.path().join("round3-full.db");
 
     let ctx = AppContext::open(db_path.clone()).expect("open AppContext");
-    let mut events_rx = ctx.subscribe_events();
+    let mut events_rx = ctx.subscribe_events_from(None).rx;
     let direct_ctx = ctx.clone();
 
     let srv_cfg = ServerConfig {
@@ -463,8 +463,8 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     // Drain events and check HarnessDonePayload.grounding_warnings for Run 1
     let mut run1_done_warnings: Option<Vec<String>> = None;
     let mut saw_bg_event = false;
-    while let Ok(ev) = events_rx.try_recv() {
-        match ev {
+    while let Ok(sequenced) = events_rx.try_recv() {
+        match sequenced.event {
             HarnessEvent::Done(d) if d.run_id == run1.run_id => {
                 run1_done_warnings = Some(d.grounding_warnings);
             }
@@ -547,8 +547,8 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     assert_eq!(gateway_calls.load(Ordering::SeqCst), 7);
 
     let mut run2_done_warnings: Option<Vec<String>> = None;
-    while let Ok(ev) = events_rx.try_recv() {
-        if let HarnessEvent::Done(d) = ev {
+    while let Ok(sequenced) = events_rx.try_recv() {
+        if let HarnessEvent::Done(d) = sequenced.event {
             if d.run_id == run2.run_id {
                 run2_done_warnings = Some(d.grounding_warnings);
             }

@@ -58,10 +58,25 @@ export interface HttpShellClientOptions {
   useGlobalBus?: boolean;
 }
 
+export interface EventReplayBatchResponse {
+  events: Array<{
+    streamId: number;
+    event: HarnessEventName;
+    payload: unknown;
+  }>;
+  resyncRequired: boolean;
+  headStreamId: number;
+}
+
 export interface HttpShellClient {
   ensureSession(forceRefresh?: boolean): Promise<string>;
   exchangeAccessCode(token: string): Promise<string>;
   sendCommand<T>(command: Command): Promise<T>;
+  replayEvents(params: {
+    runId?: string;
+    sinceSeq?: number;
+    sinceId?: number;
+  }): Promise<EventReplayBatchResponse>;
   listen<K extends HarnessEventName>(
     eventName: K,
     handler: (payload: HarnessEventPayload<K>) => void,
@@ -298,22 +313,31 @@ export async function readStructuredHttpError(
   );
 }
 
+interface ParsedSseFrame {
+  id: string | null;
+  data: string;
+}
+
 function parseSseFrames(
   buffer: string,
-  onData: (jsonText: string) => void,
+  onFrame: (frame: ParsedSseFrame) => void,
 ): string {
   const normalized = buffer.replace(/\r\n/g, "\n");
   const blocks = normalized.split("\n\n");
   const remainder = blocks.pop() ?? "";
   for (const block of blocks) {
+    let frameId: string | null = null;
     const dataLines: string[] = [];
     for (const line of block.split("\n")) {
-      if (line.startsWith("data:")) {
+      if (line.startsWith("id:")) {
+        const rawId = line.slice(3).trim();
+        if (rawId) frameId = rawId;
+      } else if (line.startsWith("data:")) {
         dataLines.push(line.slice(5).trimStart());
       }
     }
     if (dataLines.length > 0) {
-      onData(dataLines.join("\n"));
+      onFrame({ id: frameId, data: dataLines.join("\n") });
     }
   }
   return remainder;
@@ -356,6 +380,9 @@ export function createHttpShellClient(
   let streamRunning = false;
   let hasConnectedOnce = false;
   let reconnectAttempt = 0;
+  let lastEventId: number | null = null;
+  const lastSeqByRun = new Map<string, number>();
+  const replayInFlightByRun = new Set<string>();
 
   const emitAuthRequired = (notice: AuthRequiredNotice) => {
     authBlocked = true;
@@ -598,10 +625,122 @@ export function createHttpShellClient(
     return JSON.parse(text) as T;
   };
 
-  const dispatchEvent = (rawJson: string) => {
+  const replayEvents = async (params: {
+    runId?: string;
+    sinceSeq?: number;
+    sinceId?: number;
+  }): Promise<EventReplayBatchResponse> => {
+    const query = new URLSearchParams();
+    if (params.runId) query.set("run_id", params.runId);
+    if (typeof params.sinceSeq === "number" && Number.isFinite(params.sinceSeq)) {
+      query.set("since_seq", String(Math.max(0, Math.trunc(params.sinceSeq))));
+    }
+    if (typeof params.sinceId === "number" && Number.isFinite(params.sinceId)) {
+      query.set("since_id", String(Math.max(0, Math.trunc(params.sinceId))));
+    }
+    const qs = query.toString();
+    const url = `${baseUrl}/api/events/replay${qs ? `?${qs}` : ""}`;
+    let csrf = await ensureSession(false);
+    let resp = await fetchImpl(url, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { "X-Noexp-Csrf": csrf },
+    });
+    if (resp.status === 401) {
+      csrfToken = null;
+      csrf = await ensureSession(true);
+      resp = await fetchImpl(url, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { "X-Noexp-Csrf": csrf },
+      });
+    }
+    if (!resp.ok) {
+      throw await readStructuredHttpError(resp, "Event replay failed");
+    }
+    return (await resp.json()) as EventReplayBatchResponse;
+  };
+
+  const deliverParsedEvent = (
+    eventName: string,
+    payload: unknown,
+    fromReplay: boolean,
+  ) => {
+    const payloadObj =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : null;
+    const runId =
+      typeof payloadObj?.runId === "string" && payloadObj.runId.length > 0
+        ? payloadObj.runId
+        : null;
+    const seq =
+      typeof payloadObj?.seq === "number" &&
+      Number.isFinite(payloadObj.seq) &&
+      payloadObj.seq > 0
+        ? Math.trunc(payloadObj.seq)
+        : null;
+
+    if (runId !== null && seq !== null) {
+      const lastSeq = lastSeqByRun.get(runId) ?? 0;
+      if (seq <= lastSeq) {
+        return;
+      }
+      if (!fromReplay && lastSeq > 0 && seq > lastSeq + 1) {
+        // Sequence gap detected: request replay instead of ignoring the missing events.
+        if (!replayInFlightByRun.has(runId)) {
+          replayInFlightByRun.add(runId);
+          void replayEvents({ runId, sinceSeq: lastSeq })
+            .then((batch) => {
+              if (batch.resyncRequired) {
+                emitResync({ kind: "lagged", skipped: seq - lastSeq - 1 });
+                return;
+              }
+              for (const item of batch.events) {
+                if (
+                  typeof item.streamId === "number" &&
+                  Number.isFinite(item.streamId) &&
+                  (lastEventId === null || item.streamId > lastEventId)
+                ) {
+                  lastEventId = Math.trunc(item.streamId);
+                }
+                deliverParsedEvent(item.event, item.payload, true);
+              }
+            })
+            .catch((err) => {
+              console.error("[noexp/transport] event replay request failed:", err);
+              emitResync({ kind: "lagged", skipped: seq - lastSeq - 1 });
+            })
+            .finally(() => {
+              replayInFlightByRun.delete(runId);
+            });
+        }
+        return;
+      }
+      lastSeqByRun.set(runId, seq);
+    }
+
+    const bucket = listeners.get(eventName as HarnessEventName);
+    if (!bucket) return;
+    for (const cb of bucket) {
+      cb(payload);
+    }
+  };
+
+  const dispatchEvent = (frame: ParsedSseFrame) => {
+    if (frame.id !== null) {
+      const parsedId = Number.parseInt(frame.id, 10);
+      if (Number.isFinite(parsedId) && parsedId > 0) {
+        if (lastEventId !== null && parsedId <= lastEventId) {
+          return;
+        }
+        lastEventId = parsedId;
+      }
+    }
+
     let parsed: { event?: string; payload?: unknown };
     try {
-      parsed = JSON.parse(rawJson) as { event?: string; payload?: unknown };
+      parsed = JSON.parse(frame.data) as { event?: string; payload?: unknown };
     } catch (err) {
       console.error("[noexp/transport] invalid event frame JSON:", err);
       return;
@@ -617,12 +756,13 @@ export function createHttpShellClient(
       return;
     }
 
-    if (!parsed.event) return;
-    const bucket = listeners.get(parsed.event as HarnessEventName);
-    if (!bucket) return;
-    for (const cb of bucket) {
-      cb(parsed.payload);
+    if (parsed.event === "system:resync") {
+      emitResync({ kind: "lagged", skipped: 1 });
+      return;
     }
+
+    if (!parsed.event) return;
+    deliverParsedEvent(parsed.event, parsed.payload, false);
   };
 
   const startEventLoop = () => {
@@ -630,7 +770,7 @@ export function createHttpShellClient(
     streamRunning = true;
 
     const run = async () => {
-      let retryDelayMs = 500;
+      let retryDelayMs = 100;
       while (totalListeners() > 0) {
         if (authBlocked) {
           break;
@@ -639,13 +779,17 @@ export function createHttpShellClient(
         streamAbort = controller;
         try {
           const csrf = await ensureSession(false);
+          const streamHeaders: Record<string, string> = {
+            Accept: "text/event-stream",
+            "X-Noexp-Csrf": csrf,
+          };
+          if (lastEventId !== null) {
+            streamHeaders["Last-Event-ID"] = String(lastEventId);
+          }
           const resp = await fetchImpl(`${baseUrl}/api/events`, {
             method: "GET",
             credentials: "same-origin",
-            headers: {
-              Accept: "text/event-stream",
-              "X-Noexp-Csrf": csrf,
-            },
+            headers: streamHeaders,
             signal: controller.signal,
           });
 
@@ -676,7 +820,7 @@ export function createHttpShellClient(
             hasConnectedOnce = true;
           }
 
-          retryDelayMs = 500;
+          retryDelayMs = 100;
           const reader = resp.body.getReader();
           const decoder = new TextDecoder("utf-8");
           let buffer = "";
@@ -756,6 +900,7 @@ export function createHttpShellClient(
     ensureSession,
     exchangeAccessCode,
     sendCommand,
+    replayEvents,
     listen,
     onAuthRequired(handler) {
       authListeners.add(handler);

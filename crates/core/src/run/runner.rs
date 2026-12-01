@@ -239,7 +239,7 @@ impl HarnessRunner {
             active_runs: Arc::clone(&self.active_runs),
             run_id: identity.run_id.clone(),
         };
-        let tracked_sink = Arc::new(TerminalTrackingSink::new(sink));
+        let tracked_sink = Arc::new(TerminalTrackingSink::new(sink, identity.run_id.clone()));
         let sink_trait: Arc<dyn EventSink> = tracked_sink.clone();
         let partial_buf = PartialOutputBuffer::default();
         let span = run_span(&identity.run_id, None, &identity.conversation_id);

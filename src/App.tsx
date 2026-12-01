@@ -7,13 +7,13 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  HarnessPhase,
   ScenarioPreset,
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
+import { selectConversationRunView, useRunStore } from "@/core/runStore";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { useTheme } from "@/core/theme";
@@ -92,15 +92,15 @@ export function App() {
   const [scrollSignal, setScrollSignal] = useState(0);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Streaming & Harness state
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  // Streaming & Run Lifecycle state (single source of truth driven by sequenced backend events, M4)
+  const runStoreRuns = useRunStore((s) => s.runs);
+  const latestRunIdByConv = useRunStore((s) => s.latestRunIdByConversation);
+  const { activeRunId, streamingMessageId, harnessPhase, phaseDetail, isStreaming } = useMemo(
+    () => selectConversationRunView(runStoreRuns, latestRunIdByConv, activeConvId),
+    [runStoreRuns, latestRunIdByConv, activeConvId],
+  );
   const activeRunIdRef = useRef<string | null>(null);
   activeRunIdRef.current = activeRunId;
-  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
-    null,
-  );
-  const [harnessPhase, setHarnessPhase] = useState<HarnessPhase>("idle");
-  const [phaseDetail, setPhaseDetail] = useState<string | null>(null);
 
   const {
     isCompactViewport,
@@ -317,10 +317,6 @@ export function App() {
     setIsEnhancing,
     setScrollSignal,
     activeRunId,
-    setActiveRunId,
-    setStreamingMessageId,
-    setHarnessPhase,
-    setPhaseDetail,
     spaces,
     setSpaces,
     activeSpaceId,
@@ -593,14 +589,9 @@ export function App() {
   });
 
   useHarnessEvents({
-    activeRunIdRef,
     activeConvIdRef,
     searchQueryRef,
-    setHarnessPhase,
-    setPhaseDetail,
     setTreeView,
-    setActiveRunId,
-    setStreamingMessageId,
     setConfig,
     setArtifact,
     setSplitTab,
@@ -627,7 +618,6 @@ export function App() {
       null,
     [sshProfiles, activeSshProfileId],
   );
-  const isStreaming = activeRunId !== null;
 
   return (
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">

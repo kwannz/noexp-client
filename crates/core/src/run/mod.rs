@@ -20,6 +20,7 @@ pub use concurrency::{
     KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
 };
 pub use delegate_port::{DelegateExecutionRequest, DelegateExecutor};
+pub use events::transition_run_phase;
 pub use grounding_gate::{
     audit_completion_claims, audit_completion_claims_with_mode, GroundingAuditResult,
     GroundingClaimKind, UngroundedClaim,

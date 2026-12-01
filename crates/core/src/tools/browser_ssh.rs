@@ -55,6 +55,8 @@ impl<'a> ToolExecContext<'a> {
             message_id: self.message_id.to_string(),
             phase,
             detail,
+            seq: None,
+            terminal: phase.is_terminal(),
         }));
     }
 

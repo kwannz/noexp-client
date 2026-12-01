@@ -1,0 +1,360 @@
+import { create } from "zustand";
+import type {
+  HarnessDeltaPayload,
+  HarnessDonePayload,
+  HarnessErrorPayload,
+  HarnessPhase,
+  HarnessPhasePayload,
+} from "@/core/bindings";
+
+export interface RunSequenceGap {
+  runId: string;
+  expectedSeq: number;
+  receivedSeq: number;
+}
+
+export interface RunEventApplyResult {
+  applied: boolean;
+  gap: RunSequenceGap | null;
+}
+
+export interface RunRuntimeState {
+  runId: string;
+  conversationId: string;
+  messageId: string;
+  lastSeq: number;
+  phase: HarnessPhase;
+  detail: string | null;
+  terminal: boolean;
+  unconfirmedStop: boolean;
+  updatedAt: number;
+}
+
+export function isTerminalHarnessPhase(phase: HarnessPhase): boolean {
+  switch (phase) {
+    case "completed":
+    case "cancelled":
+    case "failed":
+      return true;
+    case "idle":
+    case "compiling_prompt":
+    case "streaming":
+    case "executing_tool":
+    case "awaiting_approval":
+    case "self_healing":
+      return false;
+  }
+}
+
+interface RunStoreState {
+  runs: Record<string, RunRuntimeState>;
+  latestRunIdByConversation: Record<string, string>;
+  onSendResponse: (params: {
+    runId: string;
+    conversationId: string;
+    assistantMessageId: string;
+  }) => void;
+  onPhaseEvent: (ev: HarnessPhasePayload) => RunEventApplyResult;
+  onDeltaEvent: (ev: HarnessDeltaPayload) => RunEventApplyResult;
+  onReasoningEvent: (ev: HarnessDeltaPayload) => RunEventApplyResult;
+  onDoneEvent: (ev: HarnessDonePayload) => RunEventApplyResult;
+  onErrorEvent: (ev: HarnessErrorPayload) => RunEventApplyResult;
+  markUnconfirmedStop: (runId: string) => void;
+  isConversationStreaming: (conversationId: string | null) => boolean;
+  activeRunForConversation: (
+    conversationId: string | null,
+  ) => RunRuntimeState | null;
+  latestRunForConversation: (
+    conversationId: string | null,
+  ) => RunRuntimeState | null;
+  resetAll: () => void;
+}
+
+function checkSequence(
+  existing: RunRuntimeState | undefined,
+  runId: string,
+  seq: number | null | undefined,
+): { ok: boolean; gap: RunSequenceGap | null; nextSeq: number } {
+  const prevSeq = existing ? existing.lastSeq : 0;
+  if (typeof seq !== "number" || !Number.isFinite(seq) || seq <= 0) {
+    return { ok: true, gap: null, nextSeq: prevSeq };
+  }
+  const normalized = Math.trunc(seq);
+  if (normalized <= prevSeq) {
+    return { ok: false, gap: null, nextSeq: prevSeq };
+  }
+  if (prevSeq > 0 && normalized > prevSeq + 1) {
+    return {
+      ok: false,
+      gap: {
+        runId,
+        expectedSeq: prevSeq + 1,
+        receivedSeq: normalized,
+      },
+      nextSeq: prevSeq,
+    };
+  }
+  return { ok: true, gap: null, nextSeq: normalized };
+}
+
+export const useRunStore = create<RunStoreState>((set, get) => ({
+  runs: {},
+  latestRunIdByConversation: {},
+
+  // M4 invariant: send_message response only creates an entry if no backend event has arrived yet.
+  // It NEVER overwrites an existing entry or reverts a terminal run back to running.
+  onSendResponse: ({ runId, conversationId, assistantMessageId }) => {
+    set((state) => {
+      if (state.runs[runId]) {
+        return state;
+      }
+      const nextRun: RunRuntimeState = {
+        runId,
+        conversationId,
+        messageId: assistantMessageId,
+        lastSeq: 0,
+        phase: "compiling_prompt",
+        detail: null,
+        terminal: false,
+        unconfirmedStop: false,
+        updatedAt: Date.now(),
+      };
+      return {
+        runs: { ...state.runs, [runId]: nextRun },
+        latestRunIdByConversation: {
+          ...state.latestRunIdByConversation,
+          [conversationId]: runId,
+        },
+      };
+    });
+  },
+
+  onPhaseEvent: (ev) => {
+    const existing = get().runs[ev.runId];
+    const seqCheck = checkSequence(existing, ev.runId, ev.seq);
+    if (!seqCheck.ok) {
+      return { applied: false, gap: seqCheck.gap };
+    }
+    const incomingTerminal = Boolean(ev.terminal) || isTerminalHarnessPhase(ev.phase);
+    if (existing?.terminal && !incomingTerminal) {
+      console.error(
+        `[RUN-050] Rejected non-terminal phase '${ev.phase}' after terminal phase '${existing.phase}' for run ${ev.runId}`,
+      );
+      return { applied: false, gap: null };
+    }
+    const nextRun: RunRuntimeState = {
+      runId: ev.runId,
+      conversationId: ev.conversationId,
+      messageId: ev.messageId || (existing ? existing.messageId : ""),
+      lastSeq: seqCheck.nextSeq,
+      phase: existing?.terminal ? existing.phase : ev.phase,
+      detail: ev.detail ?? null,
+      terminal: Boolean(existing?.terminal || incomingTerminal),
+      unconfirmedStop: existing ? existing.unconfirmedStop : false,
+      updatedAt: Date.now(),
+    };
+    set((state) => ({
+      runs: { ...state.runs, [ev.runId]: nextRun },
+      latestRunIdByConversation: {
+        ...state.latestRunIdByConversation,
+        [ev.conversationId]: ev.runId,
+      },
+    }));
+    return { applied: true, gap: null };
+  },
+
+  onDeltaEvent: (ev) => {
+    const existing = get().runs[ev.runId];
+    const seqCheck = checkSequence(existing, ev.runId, ev.seq);
+    if (!seqCheck.ok) {
+      return { applied: false, gap: seqCheck.gap };
+    }
+    if (existing?.terminal) {
+      return { applied: false, gap: null };
+    }
+    const nextRun: RunRuntimeState = {
+      runId: ev.runId,
+      conversationId: ev.conversationId,
+      messageId: ev.messageId || (existing ? existing.messageId : ""),
+      lastSeq: seqCheck.nextSeq,
+      phase: existing ? existing.phase : "streaming",
+      detail: existing ? existing.detail : null,
+      terminal: false,
+      unconfirmedStop: false,
+      updatedAt: Date.now(),
+    };
+    set((state) => ({
+      runs: { ...state.runs, [ev.runId]: nextRun },
+      latestRunIdByConversation: {
+        ...state.latestRunIdByConversation,
+        [ev.conversationId]: ev.runId,
+      },
+    }));
+    return { applied: true, gap: null };
+  },
+
+  onReasoningEvent: (ev) => {
+    return get().onDeltaEvent(ev);
+  },
+
+  onDoneEvent: (ev) => {
+    const existing = get().runs[ev.runId];
+    const seqCheck = checkSequence(existing, ev.runId, ev.seq);
+    if (!seqCheck.ok) {
+      return { applied: false, gap: seqCheck.gap };
+    }
+    const nextRun: RunRuntimeState = {
+      runId: ev.runId,
+      conversationId: ev.conversationId,
+      messageId: ev.messageId || (existing ? existing.messageId : ""),
+      lastSeq: seqCheck.nextSeq,
+      phase: "completed",
+      detail: null,
+      terminal: true,
+      unconfirmedStop: false,
+      updatedAt: Date.now(),
+    };
+    set((state) => ({
+      runs: { ...state.runs, [ev.runId]: nextRun },
+      latestRunIdByConversation: {
+        ...state.latestRunIdByConversation,
+        [ev.conversationId]: ev.runId,
+      },
+    }));
+    return { applied: true, gap: null };
+  },
+
+  onErrorEvent: (ev) => {
+    const existing = get().runs[ev.runId];
+    const seqCheck = checkSequence(existing, ev.runId, ev.seq);
+    if (!seqCheck.ok) {
+      return { applied: false, gap: seqCheck.gap };
+    }
+    const isTerminal = Boolean(ev.terminal);
+    const nextRun: RunRuntimeState = {
+      runId: ev.runId,
+      conversationId: ev.conversationId,
+      messageId: ev.messageId || (existing ? existing.messageId : ""),
+      lastSeq: seqCheck.nextSeq,
+      phase: isTerminal
+        ? "failed"
+        : existing
+          ? existing.phase
+          : "self_healing",
+      detail: ev.message,
+      terminal: Boolean(existing?.terminal || isTerminal),
+      unconfirmedStop: existing ? existing.unconfirmedStop : false,
+      updatedAt: Date.now(),
+    };
+    set((state) => ({
+      runs: { ...state.runs, [ev.runId]: nextRun },
+      latestRunIdByConversation: {
+        ...state.latestRunIdByConversation,
+        [ev.conversationId]: ev.runId,
+      },
+    }));
+    return { applied: true, gap: null };
+  },
+
+  markUnconfirmedStop: (runId) => {
+    set((state) => {
+      const existing = state.runs[runId];
+      if (!existing) return state;
+      return {
+        runs: {
+          ...state.runs,
+          [runId]: {
+            ...existing,
+            phase: "cancelled",
+            terminal: true,
+            unconfirmedStop: true,
+            updatedAt: Date.now(),
+          },
+        },
+      };
+    });
+  },
+
+  isConversationStreaming: (conversationId) => {
+    if (!conversationId) return false;
+    const runs = get().runs;
+    for (const run of Object.values(runs)) {
+      if (run.conversationId === conversationId && !run.terminal) {
+        return true;
+      }
+    }
+    return false;
+  },
+
+  activeRunForConversation: (conversationId) => {
+    if (!conversationId) return null;
+    const runs = get().runs;
+    let latestActive: RunRuntimeState | null = null;
+    for (const run of Object.values(runs)) {
+      if (run.conversationId === conversationId && !run.terminal) {
+        if (!latestActive || run.updatedAt >= latestActive.updatedAt) {
+          latestActive = run;
+        }
+      }
+    }
+    return latestActive;
+  },
+
+  latestRunForConversation: (conversationId) => {
+    if (!conversationId) return null;
+    const state = get();
+    const runId = state.latestRunIdByConversation[conversationId];
+    if (!runId) return null;
+    return state.runs[runId] ?? null;
+  },
+
+  resetAll: () => set({ runs: {}, latestRunIdByConversation: {} }),
+}));
+
+export function selectConversationRunView(
+  runs: Record<string, RunRuntimeState>,
+  latestRunIdByConversation: Record<string, string>,
+  conversationId: string | null,
+): {
+  activeRunId: string | null;
+  streamingMessageId: string | null;
+  harnessPhase: HarnessPhase;
+  phaseDetail: string | null;
+  isStreaming: boolean;
+} {
+  if (!conversationId) {
+    return {
+      activeRunId: null,
+      streamingMessageId: null,
+      harnessPhase: "idle",
+      phaseDetail: null,
+      isStreaming: false,
+    };
+  }
+  let activeRun: RunRuntimeState | null = null;
+  for (const run of Object.values(runs)) {
+    if (run.conversationId === conversationId && !run.terminal) {
+      if (!activeRun || run.updatedAt >= activeRun.updatedAt) {
+        activeRun = run;
+      }
+    }
+  }
+  if (activeRun) {
+    return {
+      activeRunId: activeRun.runId,
+      streamingMessageId: activeRun.messageId,
+      harnessPhase: activeRun.phase,
+      phaseDetail: activeRun.detail,
+      isStreaming: true,
+    };
+  }
+  const latestId = latestRunIdByConversation[conversationId];
+  const latestRun = latestId ? (runs[latestId] ?? null) : null;
+  return {
+    activeRunId: null,
+    streamingMessageId: null,
+    harnessPhase: latestRun ? latestRun.phase : "idle",
+    phaseDetail: latestRun ? latestRun.detail : null,
+    isStreaming: false,
+  };
+}

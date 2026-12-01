@@ -1,14 +1,59 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use chrono::Utc;
 use kernel::{
-    AppError, EventSink, HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessErrorPayload,
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, RunTraceEvent, Store,
+    AppError, AppResult, EventSink, HarnessAttemptResetPayload, HarnessDeltaPayload,
+    HarnessErrorPayload, HarnessEvent, HarnessPhase, HarnessPhasePayload, RunTraceEvent, Store,
 };
 
 use crate::run::runner::PreparedRun;
+
+/// Centralized enum-driven run phase transition guard (Card 1.2 / M4 / E0).
+/// Asserts in debug builds and returns a coded `RUN-050` bug error in release builds
+/// if any caller attempts to transition out of a terminal phase.
+pub fn transition_run_phase(
+    current: HarnessPhase,
+    next: HarnessPhase,
+    run_id: &str,
+    conversation_id: &str,
+) -> AppResult<HarnessPhase> {
+    match current {
+        HarnessPhase::Idle
+        | HarnessPhase::CompilingPrompt
+        | HarnessPhase::Streaming
+        | HarnessPhase::ExecutingTool
+        | HarnessPhase::AwaitingApproval
+        | HarnessPhase::SelfHealing => Ok(next),
+        HarnessPhase::Completed | HarnessPhase::Cancelled | HarnessPhase::Failed => {
+            let err = AppError::bug(
+                "RUN-050",
+                format!(
+                    "Invariant violated: run phase cannot transition out of terminal state {:?} -> {:?} (run_id={}, conversation_id={})",
+                    current, next, run_id, conversation_id
+                ),
+                file!(),
+                line!(),
+            )
+            .with_run_id(run_id);
+            tracing::error!(
+                code = "RUN-050",
+                run_id = %run_id,
+                conversation_id = %conversation_id,
+                from_phase = ?current,
+                to_phase = ?next,
+                "Rejected phase transition out of terminal state"
+            );
+            debug_assert!(
+                false,
+                "RUN-050: run {run_id} (conversation {conversation_id}) attempted phase transition {current:?} -> {next:?} after terminal state"
+            );
+            Err(err)
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct ReasoningTimer {
@@ -52,47 +97,210 @@ pub(crate) fn combine_turn_text(acc: &str, extra: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone)]
+struct RunEventState {
+    phase: HarnessPhase,
+    next_seq: u64,
+    terminal_phase_emitted: bool,
+    terminal_error_emitted: bool,
+    done_emitted: bool,
+}
+
+impl Default for RunEventState {
+    fn default() -> Self {
+        Self {
+            phase: HarnessPhase::Idle,
+            next_seq: 0,
+            terminal_phase_emitted: false,
+            terminal_error_emitted: false,
+            done_emitted: false,
+        }
+    }
+}
+
 pub(crate) struct TerminalTrackingSink {
     inner: Arc<dyn EventSink>,
-    terminal_phase_emitted: AtomicBool,
-    terminal_error_emitted: AtomicBool,
+    root_run_id: String,
+    runs: Mutex<HashMap<String, RunEventState>>,
 }
 
 impl TerminalTrackingSink {
-    pub(crate) fn new(inner: Arc<dyn EventSink>) -> Self {
+    pub(crate) fn new(inner: Arc<dyn EventSink>, root_run_id: impl Into<String>) -> Self {
         Self {
             inner,
-            terminal_phase_emitted: AtomicBool::new(false),
-            terminal_error_emitted: AtomicBool::new(false),
+            root_run_id: root_run_id.into(),
+            runs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn lock_runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunEventState>> {
+        match self.runs.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!(
+                    code = "RUN-054",
+                    run_id = %self.root_run_id,
+                    "TerminalTrackingSink mutex was poisoned; recovering state"
+                );
+                poisoned.into_inner()
+            }
         }
     }
 
     pub(crate) fn terminal_phase_emitted(&self) -> bool {
-        self.terminal_phase_emitted.load(Ordering::SeqCst)
+        let guard = self.lock_runs();
+        guard
+            .get(&self.root_run_id)
+            .is_some_and(|s| s.terminal_phase_emitted)
     }
 
     pub(crate) fn terminal_error_emitted(&self) -> bool {
-        self.terminal_error_emitted.load(Ordering::SeqCst)
+        let guard = self.lock_runs();
+        guard
+            .get(&self.root_run_id)
+            .is_some_and(|s| s.terminal_error_emitted)
     }
 }
 
 impl EventSink for TerminalTrackingSink {
-    fn emit(&self, event: HarnessEvent) {
-        match &event {
-            HarnessEvent::Phase(payload)
-                if matches!(
-                    payload.phase,
-                    HarnessPhase::Completed | HarnessPhase::Cancelled | HarnessPhase::Failed
-                ) =>
-            {
-                self.terminal_phase_emitted.store(true, Ordering::SeqCst);
+    fn emit(&self, mut event: HarnessEvent) {
+        let should_emit = {
+            let mut guard = self.lock_runs();
+            match &mut event {
+                HarnessEvent::Phase(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    match transition_run_phase(
+                        state.phase,
+                        payload.phase,
+                        &payload.run_id,
+                        &payload.conversation_id,
+                    ) {
+                        Ok(next_phase) => {
+                            state.phase = next_phase;
+                            let is_terminal = next_phase.is_terminal();
+                            payload.terminal = is_terminal;
+                            if is_terminal {
+                                state.terminal_phase_emitted = true;
+                            }
+                            state.next_seq = state.next_seq.saturating_add(1);
+                            payload.seq = Some(state.next_seq);
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                }
+                HarnessEvent::Done(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    if state.done_emitted {
+                        tracing::error!(
+                            code = "RUN-051",
+                            run_id = %payload.run_id,
+                            conversation_id = %payload.conversation_id,
+                            "Rejected duplicate harness:done terminal event"
+                        );
+                        debug_assert!(
+                            false,
+                            "RUN-051: duplicate harness:done for run {}",
+                            payload.run_id
+                        );
+                        false
+                    } else {
+                        state.done_emitted = true;
+                        payload.terminal = true;
+                        state.next_seq = state.next_seq.saturating_add(1);
+                        payload.seq = Some(state.next_seq);
+                        true
+                    }
+                }
+                HarnessEvent::Error(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    if payload.terminal {
+                        if state.terminal_error_emitted {
+                            tracing::error!(
+                                code = "RUN-052",
+                                run_id = %payload.run_id,
+                                conversation_id = %payload.conversation_id,
+                                "Rejected duplicate terminal harness:error event"
+                            );
+                            debug_assert!(
+                                false,
+                                "RUN-052: duplicate terminal harness:error for run {}",
+                                payload.run_id
+                            );
+                            false
+                        } else {
+                            state.terminal_error_emitted = true;
+                            state.next_seq = state.next_seq.saturating_add(1);
+                            payload.seq = Some(state.next_seq);
+                            true
+                        }
+                    } else if state.phase.is_terminal() {
+                        tracing::error!(
+                            code = "RUN-053",
+                            run_id = %payload.run_id,
+                            conversation_id = %payload.conversation_id,
+                            phase = ?state.phase,
+                            "Rejected non-terminal harness:error after terminal phase"
+                        );
+                        false
+                    } else {
+                        state.next_seq = state.next_seq.saturating_add(1);
+                        payload.seq = Some(state.next_seq);
+                        true
+                    }
+                }
+                HarnessEvent::Reasoning(payload) | HarnessEvent::Delta(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    if state.phase.is_terminal() {
+                        tracing::error!(
+                            code = "RUN-053",
+                            run_id = %payload.run_id,
+                            conversation_id = %payload.conversation_id,
+                            phase = ?state.phase,
+                            "Rejected delta/reasoning event after terminal phase"
+                        );
+                        debug_assert!(
+                            false,
+                            "RUN-053: delta/reasoning emitted after terminal phase {:?} for run {}",
+                            state.phase,
+                            payload.run_id
+                        );
+                        false
+                    } else {
+                        state.next_seq = state.next_seq.saturating_add(1);
+                        payload.seq = Some(state.next_seq);
+                        true
+                    }
+                }
+                HarnessEvent::AttemptReset(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    if state.phase.is_terminal() {
+                        tracing::error!(
+                            code = "RUN-053",
+                            run_id = %payload.run_id,
+                            conversation_id = %payload.conversation_id,
+                            phase = ?state.phase,
+                            "Rejected attempt_reset event after terminal phase"
+                        );
+                        false
+                    } else {
+                        state.next_seq = state.next_seq.saturating_add(1);
+                        payload.seq = Some(state.next_seq);
+                        true
+                    }
+                }
+                HarnessEvent::ApprovalRequired(_)
+                | HarnessEvent::ApprovalResolved(_)
+                | HarnessEvent::BrowserSpaceUpdated(_)
+                | HarnessEvent::SshStatusUpdated(_)
+                | HarnessEvent::MemoryRemembered(_)
+                | HarnessEvent::BackgroundTaskUpdated(_)
+                | HarnessEvent::TerminalStreamChunk(_) => true,
             }
-            HarnessEvent::Error(payload) if payload.terminal => {
-                self.terminal_error_emitted.store(true, Ordering::SeqCst);
-            }
-            _ => {}
+        };
+        if should_emit {
+            self.inner.emit(event);
         }
-        self.inner.emit(event);
     }
 }
 
@@ -120,6 +328,7 @@ pub(crate) fn emit_terminal_failure_if_missing(
             source_file: err.source_file().map(ToString::to_string),
             source_line: err.source_line(),
             module_path: err.module_path().map(ToString::to_string),
+            seq: None,
         }));
     }
     if !tracked_sink.terminal_phase_emitted() {
@@ -129,6 +338,8 @@ pub(crate) fn emit_terminal_failure_if_missing(
             message_id: identity.assistant_message_id.clone(),
             phase: HarnessPhase::Failed,
             detail: Some(err_msg),
+            seq: None,
+            terminal: true,
         }));
     }
 }
@@ -149,6 +360,7 @@ pub(crate) fn emit_delta_pair(
             conversation_id: prepared.conversation_id.clone(),
             message_id: prepared.assistant_message_id.clone(),
             delta: reasoning.to_string(),
+            seq: None,
         }));
     }
     if !content.is_empty() {
@@ -160,6 +372,7 @@ pub(crate) fn emit_delta_pair(
             conversation_id: prepared.conversation_id.clone(),
             message_id: prepared.assistant_message_id.clone(),
             delta: content.to_string(),
+            seq: None,
         }));
     }
 }
@@ -176,6 +389,8 @@ pub(crate) fn emit_phase(
         message_id: prepared.assistant_message_id.clone(),
         phase,
         detail,
+        seq: None,
+        terminal: phase.is_terminal(),
     }));
 }
 
@@ -197,6 +412,7 @@ pub(crate) fn emit_error(
         source_file: None,
         source_line: None,
         module_path: None,
+        seq: None,
     }));
 }
 
@@ -218,6 +434,7 @@ pub(crate) fn emit_app_error(
         source_file: err.source_file().map(ToString::to_string),
         source_line: err.source_line(),
         module_path: err.module_path().map(ToString::to_string),
+        seq: None,
     }));
 }
 
@@ -233,6 +450,7 @@ pub(crate) fn emit_attempt_reset(
         message_id: prepared.assistant_message_id.clone(),
         turn,
         attempt,
+        seq: None,
     }));
 }
 
@@ -390,5 +608,96 @@ impl<'a> RunTraceRecorder<'a> {
                 "Failed to record telemetry completion metric"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_non_terminal_transitions_succeed_and_reach_terminal() {
+        let mut phase = HarnessPhase::Idle;
+        for next in [
+            HarnessPhase::CompilingPrompt,
+            HarnessPhase::Streaming,
+            HarnessPhase::ExecutingTool,
+            HarnessPhase::AwaitingApproval,
+            HarnessPhase::SelfHealing,
+            HarnessPhase::Completed,
+        ] {
+            phase = transition_run_phase(phase, next, "run-ok", "conv-ok")
+                .expect("valid transition must succeed");
+            assert_eq!(phase, next);
+        }
+        assert!(phase.is_terminal());
+    }
+
+    #[test]
+    #[should_panic(expected = "RUN-050")]
+    fn transition_out_of_terminal_completed_panics_in_debug() {
+        let _ = transition_run_phase(
+            HarnessPhase::Completed,
+            HarnessPhase::Streaming,
+            "run-term",
+            "conv-term",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "RUN-050")]
+    fn transition_out_of_terminal_failed_panics_in_debug() {
+        let _ = transition_run_phase(
+            HarnessPhase::Failed,
+            HarnessPhase::Cancelled,
+            "run-term",
+            "conv-term",
+        );
+    }
+
+    #[test]
+    fn terminal_tracking_sink_stamps_monotonic_seq_and_terminal_flag() {
+        let captured = Arc::new(Mutex::new(Vec::<HarnessEvent>::new()));
+        let captured_clone = Arc::clone(&captured);
+        let inner: Arc<dyn EventSink> = Arc::new(move |ev| {
+            captured_clone.lock().expect("lock").push(ev);
+        });
+        let sink = TerminalTrackingSink::new(inner, "run-seq");
+        sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+            run_id: "run-seq".to_string(),
+            conversation_id: "conv-1".to_string(),
+            message_id: "msg-1".to_string(),
+            phase: HarnessPhase::CompilingPrompt,
+            detail: None,
+            seq: None,
+            terminal: false,
+        }));
+        sink.emit(HarnessEvent::Delta(HarnessDeltaPayload {
+            run_id: "run-seq".to_string(),
+            conversation_id: "conv-1".to_string(),
+            message_id: "msg-1".to_string(),
+            delta: "hello".to_string(),
+            seq: None,
+        }));
+        sink.emit(HarnessEvent::Phase(HarnessPhasePayload {
+            run_id: "run-seq".to_string(),
+            conversation_id: "conv-1".to_string(),
+            message_id: "msg-1".to_string(),
+            phase: HarnessPhase::Completed,
+            detail: None,
+            seq: None,
+            terminal: false,
+        }));
+
+        let emitted = captured.lock().expect("lock");
+        let seqs: Vec<Option<u64>> = emitted.iter().map(HarnessEvent::seq).collect();
+        assert_eq!(seqs, vec![Some(1), Some(2), Some(3)]);
+        match &emitted[2] {
+            HarnessEvent::Phase(p) => {
+                assert!(p.terminal, "terminal phase payload must set terminal=true");
+            }
+            other => panic!("expected terminal phase event, got {other:?}"),
+        }
+        assert!(sink.terminal_phase_emitted());
     }
 }

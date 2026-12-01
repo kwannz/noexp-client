@@ -17,7 +17,6 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  HarnessPhase,
   ModelSpec,
   OffloadedRef,
   ScenarioPreset,
@@ -28,6 +27,7 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
+import { useRunStore } from "@/core/runStore";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
@@ -71,10 +71,6 @@ interface UseWorkspaceActionsParams {
   setIsEnhancing: Dispatch<SetStateAction<boolean>>;
   setScrollSignal: Dispatch<SetStateAction<number>>;
   activeRunId: string | null;
-  setActiveRunId: Dispatch<SetStateAction<string | null>>;
-  setStreamingMessageId: Dispatch<SetStateAction<string | null>>;
-  setHarnessPhase: Dispatch<SetStateAction<HarnessPhase>>;
-  setPhaseDetail: Dispatch<SetStateAction<string | null>>;
   spaces: BrowserSpaceState[];
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
   activeSpaceId: string | null;
@@ -125,10 +121,6 @@ export function useWorkspaceActions({
   setIsEnhancing,
   setScrollSignal,
   activeRunId,
-  setActiveRunId,
-  setStreamingMessageId,
-  setHarnessPhase,
-  setPhaseDetail,
   spaces,
   setSpaces,
   activeSpaceId,
@@ -556,7 +548,6 @@ export function useWorkspaceActions({
       const parentId =
         activePath.length > 0 ? activePath[activePath.length - 1].id : null;
 
-      setHarnessPhase("compiling_prompt");
       setScrollSignal((n) => n + 1);
 
       const started = await ipc.sendMessage({
@@ -578,16 +569,16 @@ export function useWorkspaceActions({
         useChatStore.getState().setEnhancedSnapshot(null);
       }
 
-      setActiveRunId(started.runId);
-      setStreamingMessageId(started.assistantMessageId);
+      useRunStore.getState().onSendResponse({
+        runId: started.runId,
+        conversationId: convId,
+        assistantMessageId: started.assistantMessageId,
+      });
 
       const view = await ipc.getConversationTree(convId);
       setTreeView(view);
       await refreshConversations(searchQuery);
     } catch (err) {
-      setActiveRunId(null);
-      setStreamingMessageId(null);
-      setHarnessPhase("failed");
       showToast(extractErrorMessage(err), "error", { err });
     } finally {
       sendingRef.current = false;
@@ -608,7 +599,6 @@ export function useWorkspaceActions({
     }
     try {
       setSelectedModelId(modelId);
-      setHarnessPhase("compiling_prompt");
       setScrollSignal((n) => n + 1);
       const started = await ipc.retryMessageWithModel({
         conversationId: activeConvId,
@@ -617,25 +607,29 @@ export function useWorkspaceActions({
         enableThinking,
         enableBrowser,
       });
-      setActiveRunId(started.runId);
-      setStreamingMessageId(started.assistantMessageId);
+      useRunStore.getState().onSendResponse({
+        runId: started.runId,
+        conversationId: activeConvId,
+        assistantMessageId: started.assistantMessageId,
+      });
       const view = await ipc.getConversationTree(activeConvId);
       setTreeView(view);
     } catch (err) {
-      setActiveRunId(null);
-      setStreamingMessageId(null);
       showToast(extractErrorMessage(err), "error", { err });
     }
   };
 
   const handleCancel = async () => {
     if (!activeRunId) return;
+    const targetRunId = activeRunId;
     try {
-      await ipc.cancelRun(activeRunId);
-      setActiveRunId(null);
-      setStreamingMessageId(null);
-      setHarnessPhase("cancelled");
+      const ok = await ipc.cancelRun(targetRunId);
+      if (!ok) {
+        useRunStore.getState().markUnconfirmedStop(targetRunId);
+      }
     } catch (err) {
+      // M4: Even if cancel_run fails, immediately mark stopped (unconfirmed) so the user is never locked out.
+      useRunStore.getState().markUnconfirmedStop(targetRunId);
       showToast(extractErrorMessage(err), "error", { err });
     }
   };
@@ -910,8 +904,6 @@ export function useWorkspaceActions({
       setPendingApprovals((prev) =>
         prev.filter((p) => p.requestId !== requestId),
       );
-      setHarnessPhase("idle");
-      setPhaseDetail(null);
       showToast(
         approved ? "Approved — continuing" : "Action declined",
         "info",

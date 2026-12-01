@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
@@ -14,6 +13,7 @@ use net::HttpModelClient;
 use store::SqliteStore;
 
 use crate::background_tracker::BackgroundTaskTracker;
+use crate::event_log::{EventReplayBatch, EventReplayLog, EventSubscription};
 use crate::memory_router::RoutedMemoryStore;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
@@ -32,7 +32,7 @@ pub struct AppContext {
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
-    events_tx: broadcast::Sender<HarnessEvent>,
+    event_log: Arc<EventReplayLog>,
 }
 
 fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
@@ -126,7 +126,7 @@ impl AppContext {
             .with_plugin_host(Arc::clone(&plugin_host_dyn))
             .with_workspace_host(Arc::clone(&workspace_host_dyn)),
         );
-        let (events_tx, _) = broadcast::channel(512);
+        let event_log = Arc::new(EventReplayLog::new());
         Ok(Self {
             store,
             model_client,
@@ -140,7 +140,7 @@ impl AppContext {
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
             background_tracker: Arc::new(BackgroundTaskTracker::new()),
-            events_tx,
+            event_log,
         })
     }
 
@@ -156,20 +156,23 @@ impl AppContext {
         self
     }
 
-    pub fn subscribe_events(&self) -> broadcast::Receiver<HarnessEvent> {
-        self.events_tx.subscribe()
+    pub fn subscribe_events_from(&self, since_stream_id: Option<u64>) -> EventSubscription {
+        self.event_log.subscribe_from(since_stream_id)
+    }
+
+    pub fn replay_events(
+        &self,
+        run_id: Option<&str>,
+        since_seq: Option<u64>,
+        since_stream_id: Option<u64>,
+    ) -> EventReplayBatch {
+        self.event_log.replay(run_id, since_seq, since_stream_id)
     }
 
     pub fn broadcast_sink(&self) -> Arc<dyn EventSink> {
-        let tx = self.events_tx.clone();
+        let log = Arc::clone(&self.event_log);
         Arc::new(move |event: HarnessEvent| {
-            if let Err(err) = tx.send(event) {
-                tracing::debug!(
-                    code = "APP-001",
-                    error = %err,
-                    "Dropped broadcast event because no SSE subscribers are connected"
-                );
-            }
+            let _sequenced = log.publish(event);
         })
     }
 

@@ -162,7 +162,7 @@ enum ShellDriver {
 }
 
 enum EventStreamHandle {
-    Desktop(broadcast::Receiver<HarnessEvent>),
+    Desktop(broadcast::Receiver<app::SequencedStreamEvent>),
     Http(BufReader<TcpStream>),
 }
 
@@ -276,7 +276,7 @@ impl ShellDriver {
 
     async fn subscribe_events(&self) -> EventStreamHandle {
         match self {
-            Self::Desktop { ctx, .. } => EventStreamHandle::Desktop(ctx.subscribe_events()),
+            Self::Desktop { ctx, .. } => EventStreamHandle::Desktop(ctx.subscribe_events_from(None).rx),
             Self::Http {
                 port,
                 host,
@@ -340,7 +340,8 @@ impl EventStreamHandle {
                 tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         match rx.recv().await {
-                            Ok(ev) => {
+                            Ok(sequenced) => {
+                                let ev = sequenced.event;
                                 let is_done = matches!(&ev, HarnessEvent::Done(p) if p.run_id == run_id);
                                 events.push(ev);
                                 if is_done {

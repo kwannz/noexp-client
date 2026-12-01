@@ -328,6 +328,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             conversation_id: "c1".to_string(),
             message_id: "m1".to_string(),
             delta: "ignored".to_string(),
+            seq: Some(1),
         }));
         bcast.emit(HarnessEvent::ApprovalRequired(ApprovalRequest {
             request_id: "req-1".to_string(),
@@ -380,6 +381,8 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             },
             reasoning_duration_ms: None,
             grounding_warnings: Vec::new(),
+            seq: Some(2),
+            terminal: true,
         }));
         bcast.emit(HarnessEvent::Error(HarnessErrorPayload {
             run_id: "r1".to_string(),
@@ -392,6 +395,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             source_file: None,
             source_line: None,
             module_path: None,
+            seq: Some(3),
         }));
         tokio::time::sleep(Duration::from_millis(50)).await;
         let names = received.lock().expect("lock").clone();

@@ -276,7 +276,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     )
     .expect("parse conv");
 
-    let mut d_rx = desktop_ctx.subscribe_events();
+    let mut d_rx = desktop_ctx.subscribe_events_from(None).rx;
     let started: RunStartedResponse = serde_json::from_value(
         desktop_ctx
             .dispatch(
@@ -302,10 +302,12 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     let stream_err = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match d_rx.recv().await {
-                Ok(HarnessEvent::Error(p)) if p.run_id == started.run_id && p.terminal => {
-                    return p;
-                }
-                Ok(_) => continue,
+                Ok(sequenced) => match sequenced.event {
+                    HarnessEvent::Error(p) if p.run_id == started.run_id && p.terminal => {
+                        return p;
+                    }
+                    _ => continue,
+                },
                 Err(_) => panic!("event stream closed before terminal error"),
             }
         }
@@ -344,6 +346,8 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
             message_id: "lag-msg".to_string(),
             phase: HarnessPhase::Streaming,
             detail: None,
+            seq: Some(u64::from(idx) + 1),
+            terminal: false,
         }));
     }
     let saw_lagged = tokio::time::timeout(Duration::from_secs(3), async {
