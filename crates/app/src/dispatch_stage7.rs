@@ -366,7 +366,7 @@ impl AppContext {
         let cfg = self.store.get_telemetry_config()?;
         if cfg.mode != TelemetryMode::Off && !cfg.endpoint.trim().is_empty() {
             let stored = self.store.get_config()?;
-            kernel::validate_outbound_url(
+            core::guard::site_policy::validate_outbound_url(
                 &cfg.endpoint,
                 Some(&stored.gateway_base_url),
                 "NET-040",

@@ -227,7 +227,7 @@ impl AppContext {
                         None
                     }
                 };
-                match kernel::validate_outbound_url(
+                match core::guard::site_policy::validate_outbound_url(
                     &tel_cfg.endpoint,
                     saved_gw.as_deref(),
                     "NET-040",

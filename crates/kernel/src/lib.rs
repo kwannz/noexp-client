@@ -5,7 +5,6 @@ pub mod secret;
 pub mod text;
 pub mod trace;
 pub mod types;
-pub mod url_policy;
 
 pub use error::{normalize_source_file, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
@@ -29,7 +28,3 @@ pub use text::{
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;
-pub use url_policy::{
-    check_blocked_host, parse_http_origin, validate_outbound_url, validate_public_http_origin,
-    ParsedHttpOrigin,
-};

@@ -62,7 +62,7 @@ impl AppContext {
     /// When the draft leaves `api_key` empty and `has_api_key` is true, reuses the stored secret.
     pub async fn test_gateway_connection(&self, draft: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         let stored = self.store.get_config()?;
-        kernel::validate_outbound_url(
+        core::guard::site_policy::validate_outbound_url(
             &draft.gateway_base_url,
             Some(&stored.gateway_base_url),
             "NET-040",
