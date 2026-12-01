@@ -18,7 +18,7 @@ use core::SshManager;
 use kernel::{
     AppError, AppResult, BrowserDriver, DiagnoseReport, ErrorClass, HealthCheckItem,
     HealthCheckStatus, HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost,
-    PluginStatus, Store, WorkspaceHost,
+    PluginStatus, SecretLastOp, Store, WorkspaceHost,
 };
 
 use crate::wiring::AppContext;
@@ -40,7 +40,7 @@ impl HealthProbe for StoreHealthProbe {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let cfg = self.store.get_config()?;
+            let cfg = self.store.get_config_without_secret()?;
             let convs = self.store.list_conversations(None)?;
             // Verify SQLite writeability via a lightweight system run_trace probe entry.
             self.store.append_run_trace(&kernel::RunTraceEvent {
@@ -84,15 +84,43 @@ impl HealthProbe for KeychainHealthProbe {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let cfg = self.store.get_config()?;
-            if cfg.keychain_degraded {
-                Err(AppError::coded(
-                    "STO-020",
-                    ErrorClass::UserFixable,
-                    "OS keychain unavailable; degraded to restricted 0600 local key file",
-                ))
-            } else {
-                Ok("OS keychain storage available".to_string())
+            // Report the last real keychain read/write/delete outcome directly without reading
+            // a stale config boolean flag or performing any extra OS keychain read during diagnose.
+            match self.store.last_secret_op() {
+                SecretLastOp::NotYetAccessed => Ok(
+                    "Keychain not yet accessed in this session (no extra probe read performed)"
+                        .to_string(),
+                ),
+                SecretLastOp::Succeeded { op, backend } => Ok(format!(
+                    "Last secret {op} succeeded ({backend})"
+                )),
+                SecretLastOp::Failed {
+                    op,
+                    error_code,
+                    detail,
+                } => {
+                    let static_code: &'static str = match error_code.as_str() {
+                        "STO-010" => "STO-010",
+                        "STO-012" => "STO-012",
+                        "STO-013" => "STO-013",
+                        "STO-014" => "STO-014",
+                        "STO-017" => "STO-017",
+                        "STO-018" => "STO-018",
+                        other => {
+                            tracing::warn!(
+                                code = "STO-020",
+                                original_code = %other,
+                                "Reporting unmapped secret error code under STO-020"
+                            );
+                            "STO-020"
+                        }
+                    };
+                    Err(AppError::coded(
+                        static_code,
+                        ErrorClass::UserFixable,
+                        format!("Last keychain {op} failed ({error_code}): {detail}"),
+                    ))
+                }
             }
         })
     }
@@ -116,7 +144,7 @@ impl HealthProbe for GatewayHealthProbe {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let cfg = self.store.get_config()?;
+            let cfg = self.store.get_config_without_secret()?;
             if cfg.gateway_base_url.trim().is_empty() {
                 return Err(AppError::coded(
                     "NET-020",
@@ -414,7 +442,10 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             }),
             Err(err) => {
                 let code = err.code().to_string();
-                let status = if matches!(code.as_str(), "STO-020" | "NET-021" | "BRW-050") {
+                let status = if matches!(
+                    code.as_str(),
+                    "STO-010" | "STO-018" | "STO-020" | "NET-021" | "BRW-050"
+                ) {
                     HealthCheckStatus::Warn
                 } else {
                     HealthCheckStatus::Error

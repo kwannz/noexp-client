@@ -21,9 +21,20 @@ use crate::types::{
     UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus, WorkflowState, WorkspaceStatus,
 };
 
+/// Outcome of the most recent real secret/keychain operation (read, write, or delete).
+/// Reported by `diagnose` without re-reading a config flag or performing an extra keychain read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretLastOp {
+    NotYetAccessed,
+    Succeeded { op: String, backend: String },
+    Failed { op: String, error_code: String, detail: String },
+}
+
 /// 1. Persistent storage & message tree port (`crates/store`).
 pub trait Store: Send + Sync {
     fn get_config(&self) -> AppResult<GlobalConfig>;
+    fn get_config_without_secret(&self) -> AppResult<GlobalConfig> { self.get_config() }
+    fn last_secret_op(&self) -> SecretLastOp { SecretLastOp::NotYetAccessed }
     fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig>;
     fn deduct_balance(&self, amount_usd: f64) -> AppResult<f64>;
     fn list_skills(&self) -> AppResult<Vec<Skill>>;
