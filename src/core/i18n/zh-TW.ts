@@ -430,6 +430,7 @@ export const zhTW: Dictionary = {
   "toast.approvalApproved": "已確認 — 繼續執行",
   "toast.approvalRejected": "已取消此確認請求",
   "toast.connectGatewayToRun": "請先設定閘道網址與 API 金鑰再開始即時執行",
+  "toast.openSettings": "打開設定",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
   "nav.diagnosticsTooltip": "診斷面板與執行軌跡",
@@ -441,6 +442,7 @@ export const zhTW: Dictionary = {
   "settings.unsavedDesc": "你的閘道或全域規則變更尚未儲存。",
   "settings.discard": "捨棄變更",
   "settings.keepEditing": "繼續編輯",
+  "settings.gatewaySendGuide": "先連上閘道，你的訊息還在。儲存後將自動發送。",
   "settings.keyConfigured": "已存入鑰匙圈（{hint}）",
   "settings.keyConfiguredNoHint": "已安全儲存",
   "settings.keyReplacePlaceholder": "輸入新金鑰以取代已儲存的金鑰…",
@@ -470,6 +472,8 @@ export const zhTW: Dictionary = {
   "error.stoNotFound.next": "請重新整理列表或建立新對話。",
   "error.net.summary": "模型閘道未能完成本次請求。",
   "error.net.next": "請在設定中檢查閘道網址、金鑰與網路連線後重試。",
+  "error.gatewayAuth.summary": "閘道拒絕了金鑰，請到設定裡檢查。",
+  "error.gatewayAuth.next": "打開設定核對金鑰與閘道網址後重試。",
   "error.brw.summary": "ego lite 瀏覽器工具執行失敗。",
   "error.brw.next": "請確認 ego lite 已安裝且可用，再重試操作。",
   "error.ssh.summary": "遠端 SSH 指令執行失敗。",

@@ -31,6 +31,7 @@ import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
+import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -181,45 +182,34 @@ export function App() {
   // Right split pane & SSH data
   const [spaces, setSpaces] = useState<BrowserSpaceState[]>([]);
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
-  const [lastExecResult, setLastExecResult] =
-    useState<BrowserExecResult | null>(null);
+  const [lastExecResult, setLastExecResult] = useState<BrowserExecResult | null>(null);
   const [artifact, setArtifact] = useState<ArtifactPreview | null>(null);
-  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>(
-    [],
-  );
+  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([]);
   const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
-  const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(
-    null,
-  );
+  const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(null);
 
-  // Non-disruptive toast state with proper timer cleanup
+  // Non-disruptive toast state (auto-dismiss & hover pause owned by ErrorToast)
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef(0);
+  const [settingsFocusApiKeyNonce, setSettingsFocusApiKeyNonce] = useState(0);
+  const hasPendingGatewaySend = useChatStore((s) => s.pendingGatewaySend !== null);
+
+  const openSettingsForGateway = useCallback(() => {
+    closeAllOverlays();
+    setSettingsDrawerOpen(true);
+    setSettingsFocusApiKeyNonce((n) => n + 1);
+  }, [closeAllOverlays, setSettingsDrawerOpen]);
 
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerInputRef.current?.focus());
   }, []);
 
   const showToast = useCallback(
-    (
-      text: string,
-      kind: "info" | "error" = "info",
-      meta?: { err?: unknown; runId?: string | null },
-    ) => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      const id = Date.now();
-      const errorView =
-        kind === "error"
-          ? describeAppError(meta?.err ?? text, t, meta?.runId)
-          : undefined;
+    (text: string, kind: "info" | "error" = "info", meta?: { err?: unknown; runId?: string | null }) => {
+      toastSeqRef.current += 1;
+      const id = toastSeqRef.current;
+      const errorView = kind === "error" ? describeAppError(meta?.err ?? text, t, meta?.runId) : undefined;
       setToast({ id, kind, text, errorView });
-      const duration = kind === "error" ? 6500 : 2200;
-      toastTimerRef.current = window.setTimeout(() => {
-        setToast((curr) => (curr?.id === id ? null : curr));
-        toastTimerRef.current = null;
-      }, duration);
     },
     [t],
   );
@@ -330,6 +320,7 @@ export function App() {
     activeSshProfileId,
     setActiveSshProfileId,
     handleSyncModels,
+    onOpenSettingsForGateway: openSettingsForGateway,
     focusComposer,
     showToast,
   });
@@ -391,6 +382,8 @@ export function App() {
     [showToast],
   );
 
+  const tRef = useRef(t);
+  tRef.current = t;
   const handleSyncModelsRef = useRef(handleSyncModels);
   handleSyncModelsRef.current = handleSyncModels;
   const showToastRef = useRef(showToast);
@@ -460,7 +453,7 @@ export function App() {
           }
         } else {
           const first = await ipc.createConversation({
-            title: "New Chat",
+            title: tRef.current("chat.newChatTitle"),
             model: cfg.defaultModel,
             presetId: null,
           });
@@ -745,9 +738,7 @@ export function App() {
             onQuickPrompt={(text) => {
               if (!gatewayConnected) {
                 setPrompt(text);
-                closeAllOverlays();
-                setSettingsDrawerOpen(true);
-                showToast("Connect your Gateway URL & API Key to run live");
+                void handleSend(text, { clearDraftOnSuccess: true });
                 return;
               }
               void handleSend(text);
@@ -900,7 +891,12 @@ export function App() {
         onCancelActiveRun={activeRunId ? handleCancel : undefined}
         onFetchOffloadedRef={handleFetchOffloadedRef}
         settingsDrawerOpen={settingsDrawerOpen}
-        onCloseSettingsDrawer={() => setSettingsDrawerOpen(false)}
+        onCloseSettingsDrawer={() => {
+          setSettingsDrawerOpen(false);
+          useChatStore.getState().clearPendingGatewaySend();
+        }}
+        settingsFocusApiKeyNonce={settingsFocusApiKeyNonce}
+        showGatewaySendGuide={hasPendingGatewaySend}
         config={config}
         theme={theme}
         onThemeChange={setTheme}
@@ -931,6 +927,7 @@ export function App() {
         onDismissToast={() => setToast(null)}
         onInspectRun={(runId) => void openDiagnosticsForRun(runId)}
         onReportErrorView={handleReportErrorView}
+        onOpenSettingsFromToast={openSettingsForGateway}
         onReportFromDiagnostics={handleReportFromDiagnostics}
         onInspectHotspot={handleInspectHotspot}
         onReportHotspot={handleReportHotspot}

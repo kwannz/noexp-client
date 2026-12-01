@@ -81,6 +81,8 @@ export interface AppDrawersProps {
 
   settingsDrawerOpen: boolean;
   onCloseSettingsDrawer: () => void;
+  settingsFocusApiKeyNonce?: number;
+  showGatewaySendGuide?: boolean;
   config: GlobalConfig | null;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
@@ -119,6 +121,7 @@ export interface AppDrawersProps {
   onDismissToast: () => void;
   onInspectRun: (runId: string) => void;
   onReportErrorView: (view: ThreePartErrorView) => void;
+  onOpenSettingsFromToast?: () => void;
   onReportFromDiagnostics: (prefill: {
     runId?: string | null;
     errorCode?: string | null;
@@ -182,6 +185,8 @@ export function AppDrawers(props: AppDrawersProps) {
       <SettingsDrawer
         open={props.settingsDrawerOpen}
         onClose={props.onCloseSettingsDrawer}
+        focusApiKeyNonce={props.settingsFocusApiKeyNonce}
+        showGatewaySendGuide={props.showGatewaySendGuide}
         config={props.config}
         models={props.catalogModels}
         theme={props.theme}
@@ -272,6 +277,7 @@ export function AppDrawers(props: AppDrawersProps) {
         onDismiss={props.onDismissToast}
         onInspectRun={props.onInspectRun}
         onReportIssue={props.onReportErrorView}
+        onOpenSettings={props.onOpenSettingsFromToast}
       />
     </>
   );

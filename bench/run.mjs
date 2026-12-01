@@ -8,9 +8,10 @@
 // scenarios and writes bench/results/<timestamp>.json and bench/results/latest.md.
 //
 // Options:
-//   --only=A,B,C,D,E,I,F,H,G,P,J,S  run only these groups (default: all).
+//   --only=A,B,C,D,E,I,F,H,G,P,J,K,S run only these groups (default: all).
 //                         A-E: first wave. I guards, F memory, H delegation, G compaction,
-//                         P cross-cutting probes, J external capabilities, S keychain isolation: second wave.
+//                         P cross-cutting probes, J external capabilities, K frontend UX,
+//                         S keychain isolation: second wave.
 //   --skip-build          use the existing dist/ and target/<profile>/server
 //   --profile=release     benchmark target/release/server (default: debug, as in the README)
 //   --quick               skip the two "hangs forever" scenarios and stop the large-history
@@ -46,6 +47,7 @@ import { runCompaction } from "./scenarios/compaction.mjs";
 import { runProbes } from "./scenarios/probes.mjs";
 import { runExternal } from "./scenarios/external.mjs";
 import { runKeychain } from "./scenarios/keychain.mjs";
+import { runUi } from "./scenarios/ui.mjs";
 
 const benchDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(benchDir, "..");
@@ -217,6 +219,7 @@ async function main() {
         ["G", "compaction", runCompaction],
         ["P", "cross-cutting probes", runProbes],
         ["J", "external capabilities", runExternal],
+        ["K", "frontend UX", runUi],
       ];
       for (const [id, label, fn] of groups) {
         if (!want(id)) continue;
