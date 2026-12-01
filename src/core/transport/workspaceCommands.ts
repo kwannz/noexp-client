@@ -10,7 +10,7 @@ import type {
   WorkflowState,
   WorkspaceStatus,
 } from "@/core/bindings";
-import type { CommandInvoker } from "@/core/transport/goalCommands";
+import type { CommandInvoker } from "@/core/transport/types";
 
 export function createWorkspaceTransport(callCommand: CommandInvoker) {
   return {

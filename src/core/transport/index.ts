@@ -51,7 +51,9 @@ import {
   type HarnessEventName,
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
-import { createGoalTransport } from "@/core/transport/goalCommands";
+import { createDiagnosticsTransport } from "@/core/transport/diagnosticsCommands";
+import { createSkillsTransport } from "@/core/transport/skillsCommands";
+import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
 
 export type { HarnessEventName, HarnessEventPayload };
@@ -759,7 +761,9 @@ export const ipc = {
     return callCommand<DiagnoseReport>({ cmd: "run_diagnose" });
   },
 
-  ...createGoalTransport(callCommand),
+  ...createDiagnosticsTransport(callCommand),
+  ...createSkillsTransport(callCommand),
+  ...createTasksTransport(callCommand),
   ...createWorkspaceTransport(callCommand),
 
   async replayEvents(params: {

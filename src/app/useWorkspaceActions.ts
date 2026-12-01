@@ -1,3 +1,16 @@
+/**
+ * Send-message main path (M12 #3):
+ * 1. `src/features/chat/Composer.tsx` -> triggers `onSend` wired in `src/App.tsx`.
+ * 2. `src/app/useWorkspaceActions.ts` (`handleSend`): checks `isGatewayConfigured`
+ *    (if unconfigured, stashes draft in `src/features/chat/store.ts` and opens Settings),
+ *    lazily creates a conversation if needed, invokes `ipc.sendMessage` in
+ *    `src/core/transport/index.ts` (Tauri invoke or `src/core/transport/httpShell.ts`),
+ *    clears draft after IPC acceptance, registers run in `src/core/runStore.ts`,
+ *    and refreshes `ConversationTreeView`.
+ * 3. `src/app/useHarnessEvents.ts` receives sequenced backend run events
+ *    (`harness:phase`/`delta`/`attempt_reset`/`done`/`error`) and updates
+ *    `src/core/runStore.ts` + `treeView` until terminal.
+ */
 import {
   useCallback,
   useEffect,
