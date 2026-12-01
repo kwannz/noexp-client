@@ -506,4 +506,12 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "usage.totalInput": "累計輸入",
   "usage.totalOutput": "累計輸出",
   "usage.thresholdLegend": "壓縮閾值",
+
+  "layout.swapSides": "換到另一邊",
+  "layout.swapSidesTooltip": "對調對話與工作區面板（{shortcut}）",
+  "layout.flipSidebar": "側欄換邊",
+  "layout.resetLayout": "恢復預設佈局",
+  "layout.chatPaneTitle": "對話",
+  "layout.workspacePaneTitle": "工作區",
+  "layout.dragHeaderHint": "拖動面板標題列越過中線可對調位置",
 };

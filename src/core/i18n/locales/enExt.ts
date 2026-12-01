@@ -538,4 +538,13 @@ export const enExt = {
   "usage.totalInput": "Total Input",
   "usage.totalOutput": "Total Output",
   "usage.thresholdLegend": "Compaction thresholds",
+
+  // M17 Panel Swap & Layout Persistence (layout.*)
+  "layout.swapSides": "Swap sides",
+  "layout.swapSidesTooltip": "Swap chat and workspace sides ({shortcut})",
+  "layout.flipSidebar": "Move sidebar to opposite side",
+  "layout.resetLayout": "Reset default layout",
+  "layout.chatPaneTitle": "Conversation",
+  "layout.workspacePaneTitle": "Workspace",
+  "layout.dragHeaderHint": "Drag panel header across center line to swap sides",
 } as const;

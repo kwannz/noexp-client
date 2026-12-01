@@ -506,4 +506,12 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "usage.totalInput": "累计输入",
   "usage.totalOutput": "累计输出",
   "usage.thresholdLegend": "压缩阈值",
+
+  "layout.swapSides": "换到另一边",
+  "layout.swapSidesTooltip": "对调对话与工作区面板（{shortcut}）",
+  "layout.flipSidebar": "侧栏换边",
+  "layout.resetLayout": "恢复默认布局",
+  "layout.chatPaneTitle": "对话",
+  "layout.workspacePaneTitle": "工作区",
+  "layout.dragHeaderHint": "拖动面板标题栏越过中线可对调位置",
 };

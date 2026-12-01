@@ -29,6 +29,24 @@ export function resolveTopEscapeSurface(
   return null;
 }
 
+export interface SwapShortcutEventLike {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  key: string;
+  code?: string;
+}
+
+/**
+ * Recognizes Cmd/Ctrl+Shift+\ (M17 panel swap shortcut).
+ * Handles both `key === "\\"` and `key === "|"` (US Shift+\) as well as `code === "Backslash"`.
+ */
+export function isPanelSwapShortcut(e: SwapShortcutEventLike): boolean {
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || !e.shiftKey) return false;
+  return e.code === "Backslash" || e.key === "\\" || e.key === "|";
+}
+
 export interface UseGlobalShortcutsParams extends EscapeStackState {
   setModelPaletteOpen: (open: boolean) => void;
   onCloseDrawer: () => void;
@@ -38,6 +56,7 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
   toggleSidebar: () => void;
   toggleSettingsDrawer: () => void;
   onNewChat: () => Promise<void>;
+  onSwapPanels?: () => void;
 }
 
 // Global keyboard shortcuts & unified top-most Escape stack
@@ -56,11 +75,19 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     toggleSidebar,
     toggleSettingsDrawer,
     onNewChat,
+    onSwapPanels,
   } = params;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      if (isPanelSwapShortcut(e)) {
+        if (!isCompactViewport && splitOpen && onSwapPanels) {
+          e.preventDefault();
+          onSwapPanels();
+        }
+        return;
+      }
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         toggleModelPalette();
@@ -111,6 +138,7 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     modelPaletteOpen,
     onCloseDrawer,
     onNewChat,
+    onSwapPanels,
     setModelPaletteOpen,
     setSidebarOpen,
     setSplitOpen,

@@ -10,6 +10,7 @@ import {
   Languages,
   Moon,
   PanelLeft,
+  PanelRight,
   Plug,
   Settings2,
   Sparkles,
@@ -47,6 +48,7 @@ import { BackgroundTasksPill } from "@/features/workflows/BackgroundTasksPill";
 
 interface TopNavProps {
   sidebarOpen: boolean;
+  sidebarSide?: "left" | "right";
   onToggleSidebar: () => void;
   activeModel: ModelSpec | null;
   modelCatalogStatus?: ModelCatalogStatus;
@@ -84,6 +86,7 @@ interface TopNavProps {
 
 export function TopNav({
   sidebarOpen,
+  sidebarSide = "left",
   onToggleSidebar,
   activeModel,
   modelCatalogStatus = "idle",
@@ -199,7 +202,11 @@ export function TopNav({
             className={cn(sidebarOpen && "text-ink-primary bg-subtle")}
             aria-label={t("nav.toggleSidebarAria")}
           >
-            <PanelLeft className="h-4 w-4" />
+            {sidebarSide === "right" ? (
+              <PanelRight className="h-4 w-4" />
+            ) : (
+              <PanelLeft className="h-4 w-4" />
+            )}
           </Button>
         </Tooltip>
 
@@ -225,7 +232,7 @@ export function TopNav({
                   : "bg-ink-muted",
             )}
           />
-          <span className="text-[12.5px] sm:text-[13px] font-medium text-ink-primary truncate max-w-[120px] sm:max-w-[155px]">
+          <span className="text-[12.5px] sm:text-[13px] font-medium text-ink-primary truncate max-w-[112px] sm:max-w-[136px] 2xl:max-w-[175px]">
             {activeModel?.name ??
               (modelCatalogStatus === "unconfigured"
                 ? t("models.unconfiguredShort")
@@ -236,7 +243,7 @@ export function TopNav({
 
           {activeModel && (
             <>
-              <span className="hidden xl:inline-flex items-center gap-1">
+              <span className="hidden 2xl:inline-flex items-center gap-1">
                 {activeModel.tags.slice(0, 2).map((tag) => (
                   <Badge
                     key={tag}
@@ -341,9 +348,14 @@ export function TopNav({
               />
               {totalTokens > 0 && (
                 <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-ink-primary">
-                  {utilPct >= 50 && budget
-                    ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
-                    : `${Math.max(1, Math.round(utilPct))}%`}
+                  <span className="hidden 2xl:inline">
+                    {utilPct >= 50 && budget
+                      ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
+                      : `${Math.max(1, Math.round(utilPct))}%`}
+                  </span>
+                  <span className="2xl:hidden">
+                    {`${Math.max(1, Math.round(utilPct))}%`}
+                  </span>
                 </span>
               )}
             </button>
@@ -460,6 +472,7 @@ export function TopNav({
 
         <div className="hidden sm:block">
           <SegmentedControl
+            size="xs"
             value={splitTab}
             active={splitOpen}
             onChange={(next) => onToggleSplit(next)}
@@ -506,7 +519,7 @@ export function TopNav({
               type="button"
               onClick={onToggleSettings}
               className={cn(
-                "hidden md:flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
+                "hidden lg:flex items-center gap-1.5 h-8 px-2 rounded-lg border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
                 !gatewayConnected
                   ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
                   : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
@@ -522,7 +535,7 @@ export function TopNav({
               ) : (
                 <>
                   <span className="h-1.5 w-1.5 rounded-full bg-accent-emerald shrink-0" />
-                  <span className="font-mono text-[11.5px] font-medium truncate max-w-[130px]">
+                  <span className="font-mono text-[11px] font-medium truncate max-w-[96px] 2xl:max-w-[130px]">
                     {gatewayHost}
                   </span>
                 </>
