@@ -126,7 +126,8 @@ impl AppContext {
         let mcp_plugin_host = Arc::new(McpStdioPluginHost::new());
         let plugin_host_dyn: Arc<dyn PluginHost> =
             Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
-        let workspace_host_dyn: Arc<dyn WorkspaceHost> = Arc::new(LocalWorkspaceHost::new());
+        let workspace_host_dyn: Arc<dyn WorkspaceHost> =
+            Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
         let runner = core::orchestrate::wire_orchestrator(
             HarnessRunner::new(
                 Arc::clone(&model_client),

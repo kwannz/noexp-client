@@ -22,8 +22,9 @@ use crate::guard::user_rules::load_guard_policy_for_target;
 use kernel::{
     AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, BackgroundTaskKind,
     BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, HarnessEvent, OffloadedRef,
-    PermissionMode, RiskCategory, RunTraceEvent, Store, TerminalExecRequest, TerminalExecResult,
-    TerminalStreamChunkPayload, WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
+    PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability, Store,
+    TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
+    WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
@@ -298,8 +299,6 @@ pub async fn execute_workspace_terminal_exec(
         Some(_) | None => verdict,
     };
 
-    enforce_verdict(ctx, verdict, format!("Run command: {cmd}")).await?;
-
     let host = ctx.workspace_host.ok_or_else(|| {
         AppError::coded(
             "WKS-010",
@@ -307,6 +306,61 @@ pub async fn execute_workspace_terminal_exec(
             "Managed local terminal driver is not attached to this runtime",
         )
     })?;
+
+    let sandbox_availability = host.sandbox_availability();
+    let (verdict, allow_unsandboxed_once) = match sandbox_availability {
+        SandboxAvailability::Available => (verdict, false),
+        SandboxAvailability::Unavailable { reason } => {
+            tracing::warn!(
+                module = "TRM",
+                code = "TRM-020",
+                run_id = %ctx.run_id,
+                conversation_id = %ctx.conversation_id,
+                mode = ?ctx.permission_mode,
+                reason = %reason,
+                "OS sandbox unavailable; requiring Ask confirmation for terminal command even in YOLO/auto mode"
+            );
+            record_workspace_trace(
+                ctx,
+                "sandbox_unavailable",
+                Some("TRM-020"),
+                format!("OS sandbox unavailable ({reason}); forcing Ask confirmation"),
+            );
+            let upgraded = match verdict {
+                deny @ PermissionVerdict::Deny { .. } => deny,
+                PermissionVerdict::Allow => PermissionVerdict::Ask {
+                    reason: format!(
+                        "OS sandbox is unavailable ({reason}); explicit confirmation is required for every command (including YOLO/auto mode)"
+                    ),
+                    suggested_prefix: None,
+                    category: RiskCategory::HighRiskSsh,
+                    rule_layer: RuleLayer::Fixed,
+                    rule_id: "fixed.sandbox_unavailable".to_string(),
+                },
+                PermissionVerdict::Ask {
+                    reason: existing,
+                    category,
+                    ..
+                } => PermissionVerdict::Ask {
+                    reason: format!("OS sandbox is unavailable ({reason}); {existing}"),
+                    suggested_prefix: None,
+                    category,
+                    rule_layer: RuleLayer::Fixed,
+                    rule_id: "fixed.sandbox_unavailable".to_string(),
+                },
+            };
+            (upgraded, true)
+        }
+    };
+
+    enforce_verdict(ctx, verdict, format!("Run command: {cmd}")).await?;
+
+    let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
+        Some(ctx.workspace_root.to_path_buf()),
+        None,
+        ctx.permission_mode == PermissionMode::Plan,
+    );
+    sandbox_policy.allow_unsandboxed_once = allow_unsandboxed_once;
 
     let exec_id = format!("term-{}", Uuid::new_v4().simple());
     let req = TerminalExecRequest {
@@ -370,7 +424,7 @@ pub async fn execute_workspace_terminal_exec(
         None,
     );
 
-    let exec_fut = host.exec_terminal(&req, Some(on_chunk));
+    let exec_fut = host.exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk));
     let mut result = tokio::select! {
         biased;
         _ = async {

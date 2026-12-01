@@ -5,6 +5,8 @@
 //! captured output against runaway commands, and guarantees `< 1s` forced cancellation via
 //! `exec_id` registry + Unix process-group termination + `kill_on_drop(true)`.
 
+pub mod sandbox;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -17,7 +19,15 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use kernel::{AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult};
+use kernel::{
+    AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult,
+    TerminalSandboxPolicy,
+};
+
+pub use sandbox::{
+    build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed,
+    ENV_SANDBOX_EXEC_BIN,
+};
 
 type StreamChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
@@ -87,6 +97,7 @@ pub struct ManagedTerminal {
     active: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     default_timeout: Duration,
     max_capture_bytes: usize,
+    data_dir: Option<PathBuf>,
 }
 
 impl Default for ManagedTerminal {
@@ -101,6 +112,14 @@ impl ManagedTerminal {
             active: Arc::new(Mutex::new(HashMap::new())),
             default_timeout: Duration::from_secs(DEFAULT_TERMINAL_TIMEOUT_SECS),
             max_capture_bytes: DEFAULT_MAX_CAPTURE_BYTES,
+            data_dir: None,
+        }
+    }
+
+    pub fn with_data_dir(data_dir: PathBuf) -> Self {
+        Self {
+            data_dir: Some(data_dir),
+            ..Self::new()
         }
     }
 
@@ -109,6 +128,7 @@ impl ManagedTerminal {
             active: Arc::new(Mutex::new(HashMap::new())),
             default_timeout,
             max_capture_bytes: max_capture_bytes.max(1024),
+            data_dir: None,
         }
     }
 
@@ -137,10 +157,27 @@ impl ManagedTerminal {
         }
     }
 
-    /// Executes a shell command bound to `req.cwd`, emitting streaming chunks via `on_chunk`.
+    /// Executes a shell command bound to `req.cwd` under default workspace sandbox policy.
     pub async fn exec(
         &self,
         req: &TerminalExecRequest,
+        on_chunk: Option<StreamChunkCallback>,
+    ) -> AppResult<TerminalExecResult> {
+        let cwd = resolve_working_dir(req.cwd.as_deref())?;
+        let policy = TerminalSandboxPolicy::for_workspace(
+            Some(cwd),
+            self.data_dir.clone(),
+            false,
+        );
+        self.exec_with_policy(req, &policy, on_chunk).await
+    }
+
+    /// Executes a shell command bound to `req.cwd` via the single `spawn_sandboxed` entrypoint,
+    /// applying the caller's `TerminalSandboxPolicy` and emitting streaming chunks via `on_chunk`.
+    pub async fn exec_with_policy(
+        &self,
+        req: &TerminalExecRequest,
+        policy: &TerminalSandboxPolicy,
         on_chunk: Option<StreamChunkCallback>,
     ) -> AppResult<TerminalExecResult> {
         let command_text = req.command.trim();
@@ -181,28 +218,15 @@ impl ManagedTerminal {
         let (shell_bin, shell_args) = resolve_shell_invocation(command_text, cfg!(windows));
         let started = Instant::now();
 
-        let mut cmd = Command::new(&shell_bin);
-        cmd.args(&shell_args)
-            .current_dir(&cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        #[cfg(unix)]
-        {
-            // Isolate child shell and any spawned subprocesses (e.g. `sleep 30`) into their
-            // own process group so forced cancellation terminates the entire tree immediately.
-            cmd.process_group(0);
-        }
-
-        let mut child = cmd.spawn().map_err(|err| {
-            AppError::coded(
-                "TRM-001",
-                ErrorClass::UserFixable,
-                format!("Failed to launch terminal shell '{shell_bin}': {err}"),
-            )
-        })?;
+        let mut spawned = spawn_sandboxed(
+            &shell_bin,
+            &shell_args,
+            &cwd,
+            policy,
+            self.data_dir.as_deref(),
+        )?;
+        let sandboxed = spawned.sandboxed;
+        let child = &mut spawned.child;
 
         let child_pid = child.id();
         let stdout_pipe = child.stdout.take();
@@ -220,7 +244,7 @@ impl ManagedTerminal {
         let status = tokio::select! {
             biased;
             _ = wait_for_cancel(&mut cancel_rx) => {
-                terminate_child_tree(&mut child, child_pid).await;
+                terminate_child_tree(child, child_pid).await;
                 stdout_task.abort();
                 stderr_task.abort();
                 tracing::info!(
@@ -235,7 +259,7 @@ impl ManagedTerminal {
                 )));
             }
             _ = tokio::time::sleep(timeout) => {
-                terminate_child_tree(&mut child, child_pid).await;
+                terminate_child_tree(child, child_pid).await;
                 stdout_task.abort();
                 stderr_task.abort();
                 tracing::warn!(
@@ -266,9 +290,20 @@ impl ManagedTerminal {
         };
 
         let stdout = collect_stream_with_cap(stdout_task).await;
-        let stderr = collect_stream_with_cap(stderr_task).await;
-        let duration_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-        let exit_code = status.code().unwrap_or(-1);
+        let raw_stderr = collect_stream_with_cap(stderr_task).await;
+        let duration_ms = match u32::try_from(started.elapsed().as_millis()) {
+            Ok(ms) => ms,
+            Err(_) => u32::MAX,
+        };
+        let exit_code = match status.code() {
+            Some(code) => code,
+            None => -1,
+        };
+        let stderr = if sandboxed && exit_code != 0 && sandbox::looks_like_sandbox_denial(&raw_stderr) {
+            sandbox::annotate_sandbox_boundary_stderr(raw_stderr)
+        } else {
+            raw_stderr
+        };
 
         Ok(TerminalExecResult {
             exec_id,

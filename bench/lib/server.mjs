@@ -60,6 +60,7 @@ export async function startServer(opts) {
       NOEXP_TEST_MODE: "1",
       NOEXP_SECRET_BACKEND: "file",
       EGO_BROWSER_BIN: stubPath,
+      ...(opts.extraEnv ?? {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -18,9 +18,9 @@ use core::guard::{
 use kernel::{
     AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
     Command, Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent,
-    OffloadedRef, PermissionMode, RunTraceEvent, TerminalExecRequest, TerminalExecResult,
-    TerminalStreamChunkPayload, WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,
-    DEFAULT_OFFLOAD_INLINE_CHARS,
+    OffloadedRef, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
+    TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
+    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -353,6 +353,45 @@ impl AppContext {
             WorkspaceAction::ExecCommand { command: &cmd },
         );
 
+        let host = self.require_workspace_host()?;
+        let (verdict, allow_unsandboxed_once) = match host.sandbox_availability() {
+            SandboxAvailability::Available => (verdict, false),
+            SandboxAvailability::Unavailable { reason } => {
+                tracing::warn!(
+                    module = "TRM",
+                    code = "TRM-020",
+                    conversation_id = session_key,
+                    mode = ?mode,
+                    reason = %reason,
+                    "OS sandbox unavailable; requiring Ask confirmation for manual terminal command even in YOLO/auto mode"
+                );
+                let upgraded = match verdict {
+                    deny @ PermissionVerdict::Deny { .. } => deny,
+                    PermissionVerdict::Allow => PermissionVerdict::Ask {
+                        reason: format!(
+                            "OS sandbox is unavailable ({reason}); explicit confirmation is required for every command (including YOLO/auto mode)"
+                        ),
+                        suggested_prefix: None,
+                        category: RiskCategory::HighRiskSsh,
+                        rule_layer: RuleLayer::Fixed,
+                        rule_id: "fixed.sandbox_unavailable".to_string(),
+                    },
+                    PermissionVerdict::Ask {
+                        reason: existing,
+                        category,
+                        ..
+                    } => PermissionVerdict::Ask {
+                        reason: format!("OS sandbox is unavailable ({reason}); {existing}"),
+                        suggested_prefix: None,
+                        category,
+                        rule_layer: RuleLayer::Fixed,
+                        rule_id: "fixed.sandbox_unavailable".to_string(),
+                    },
+                };
+                (upgraded, true)
+            }
+        };
+
         match verdict {
             PermissionVerdict::Allow => {}
             PermissionVerdict::Deny { code, reason, .. } => {
@@ -402,7 +441,16 @@ impl AppContext {
             }
         }
 
-        let host = self.require_workspace_host()?;
+        let sandbox_workspace = match bound_root.as_deref() {
+            Some(root) => PathBuf::from(root),
+            None => effective_cwd.clone(),
+        };
+        let mut sandbox_policy = TerminalSandboxPolicy::for_workspace(
+            Some(sandbox_workspace),
+            Some(self.data_dir.clone()),
+            mode == PermissionMode::Plan,
+        );
+        sandbox_policy.allow_unsandboxed_once = allow_unsandboxed_once;
         let exec_id = req
             .exec_id
             .as_deref()
@@ -446,7 +494,10 @@ impl AppContext {
             sink.as_ref(),
         );
 
-        let mut res = match host.exec_terminal(&req, Some(on_chunk)).await {
+        let mut res = match host
+            .exec_terminal_with_policy(&req, &sandbox_policy, Some(on_chunk))
+            .await
+        {
             Ok(result) => {
                 let final_status = if result.exit_code == 0 {
                     BackgroundTaskStatus::Completed

@@ -20,9 +20,10 @@ pub use plugin_host::{
 };
 pub use ssh::{resolve_ssh_binary, SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
 pub use terminal::{
-    is_large_terminal_output, resolve_shell_invocation, strip_verbatim_prefix, ManagedTerminal,
-    DEFAULT_MAX_CAPTURE_BYTES, DEFAULT_TERMINAL_TIMEOUT_SECS, LARGE_OUTPUT_THRESHOLD_BYTES,
-    MAX_TERMINAL_TIMEOUT_SECS,
+    build_macos_sandbox_profile, is_large_terminal_output, probe_sandbox_availability,
+    resolve_shell_invocation, spawn_sandboxed, strip_verbatim_prefix, ManagedTerminal,
+    DEFAULT_MAX_CAPTURE_BYTES, DEFAULT_TERMINAL_TIMEOUT_SECS, ENV_SANDBOX_EXEC_BIN,
+    LARGE_OUTPUT_THRESHOLD_BYTES, MAX_TERMINAL_TIMEOUT_SECS,
 };
 pub use workspace_git::{
     resolve_git_binary, sanitize_worktree_dir_name, validate_git_branch_name,

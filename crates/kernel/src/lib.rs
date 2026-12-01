@@ -18,8 +18,8 @@ pub use events::{
     EVENT_MEMORY_REMEMBERED, EVENT_SSH_STATUS_UPDATED, EVENT_TERMINAL_STREAM_CHUNK,
 };
 pub use ports::{
-    BrowserDriver, Embedder, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost, SshDriver,
-    Store, WorkspaceHost,
+    BrowserDriver, Embedder, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost,
+    SandboxAvailability, SshDriver, Store, TerminalSandboxPolicy, WorkspaceHost,
 };
 pub use secret::Secret;
 pub use text::{
