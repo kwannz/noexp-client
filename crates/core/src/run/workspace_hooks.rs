@@ -348,31 +348,10 @@ pub(crate) async fn load_project_context_for_conversation(
     build_project_context_block(status.as_ref(), &active_dir)
 }
 
-/// Enforces role-level workspace tool eligibility for delegated sub-agents.
-/// Read-only inspection/verification roles (`Verifier`, `Researcher`, `ResearchScientist`)
-/// may only read files; write & terminal execution remain restricted to engineering/build roles.
+/// Enforces role-level workspace tool eligibility for delegated sub-agents via the single
+/// canonical M8 workspace tool role matrix in `BuiltInRole::allowed_tools` (Rule 5).
 pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &str) -> bool {
-    matches!(
-        (role, tool_name),
-        (
-            BuiltInRole::Builder | BuiltInRole::SoftwareEngineer | BuiltInRole::General,
-            "workspace_read_file"
-                | "workspace_glob"
-                | "workspace_grep"
-                | "workspace_edit_file"
-                | "workspace_write_file"
-                | "workspace_terminal_exec",
-        ) | (
-            BuiltInRole::Operator | BuiltInRole::OperationsSpecialist,
-            "workspace_read_file"
-                | "workspace_glob"
-                | "workspace_grep"
-                | "workspace_terminal_exec",
-        ) | (
-            BuiltInRole::Verifier | BuiltInRole::Researcher | BuiltInRole::ResearchScientist,
-            "workspace_read_file" | "workspace_glob" | "workspace_grep",
-        )
-    )
+    is_workspace_tool_name(tool_name) && role.allows_tool(tool_name)
 }
 
 /// Returns workspace tool declarations for the active conversation.

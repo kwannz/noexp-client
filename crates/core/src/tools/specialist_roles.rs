@@ -7,17 +7,24 @@
 use super::delegate::RoleLimits;
 
 pub const RESEARCH_SCIENTIST_ROLE_TEMPLATE: &str =
-    include_str!("../prompt/templates/roles/research_scientist_v1.md");
+    include_str!("../prompt/templates/roles/research_scientist_v2.md");
 pub const SOFTWARE_ENGINEER_ROLE_TEMPLATE: &str =
-    include_str!("../prompt/templates/roles/software_engineer_v1.md");
+    include_str!("../prompt/templates/roles/software_engineer_v2.md");
 pub const OPERATIONS_SPECIALIST_ROLE_TEMPLATE: &str =
-    include_str!("../prompt/templates/roles/operations_specialist_v1.md");
+    include_str!("../prompt/templates/roles/operations_specialist_v2.md");
 
-/// Read-only research toolset: browser snapshots + stored refs + memory recall.
-/// Excludes `ssh_exec`, `remember`, `delegate`, and `request_capability`.
-pub const RESEARCH_SCIENTIST_ALLOWED_TOOLS: &[&str] = &["ego_browser_run", "fetch_ref", "retrieve"];
+/// Read-only research toolset: browser snapshots + stored refs + memory recall + read-only workspace tools.
+/// Excludes `ssh_exec`, `remember`, `delegate`, `request_capability`, write/edit, and terminal exec.
+pub const RESEARCH_SCIENTIST_ALLOWED_TOOLS: &[&str] = &[
+    "ego_browser_run",
+    "fetch_ref",
+    "retrieve",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+];
 
-/// Software engineering toolset: browser + SSH + stored refs + memory recall/write.
+/// Software engineering toolset: browser + SSH + stored refs + memory + full workspace tools.
 /// Strictly excludes recursive `delegate` and `request_capability`.
 pub const SOFTWARE_ENGINEER_ALLOWED_TOOLS: &[&str] = &[
     "ego_browser_run",
@@ -25,16 +32,26 @@ pub const SOFTWARE_ENGINEER_ALLOWED_TOOLS: &[&str] = &[
     "fetch_ref",
     "retrieve",
     "remember",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+    "workspace_edit_file",
+    "workspace_write_file",
+    "workspace_terminal_exec",
 ];
 
-/// Operations toolset: browser + SSH + stored refs + memory recall/write.
-/// Strictly excludes recursive `delegate` and `request_capability`.
+/// Operations toolset: browser + SSH + stored refs + memory + read-only workspace & terminal tools.
+/// Strictly excludes `workspace_edit_file`, `workspace_write_file`, recursive `delegate`, and `request_capability`.
 pub const OPERATIONS_SPECIALIST_ALLOWED_TOOLS: &[&str] = &[
     "ego_browser_run",
     "ssh_exec",
     "fetch_ref",
     "retrieve",
     "remember",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+    "workspace_terminal_exec",
 ];
 
 pub const RESEARCH_SCIENTIST_LIMITS: RoleLimits = RoleLimits {
@@ -113,13 +130,13 @@ mod tests {
         hash
     }
 
-    /// Single-character-sensitive snapshot test for all 3 specialist versioned role templates.
+    /// Single-character-sensitive snapshot test for all 3 specialist versioned role templates (M8 v2).
     #[test]
     fn goal_p2_specialist_role_templates_exact_byte_snapshots() {
         let expected: [(BuiltInRole, usize, u64); 3] = [
-            (BuiltInRole::ResearchScientist, 1035, 0x5da6_2dac_83eb_b204),
-            (BuiltInRole::SoftwareEngineer, 1002, 0x29e9_529c_2b5c_1de8),
-            (BuiltInRole::OperationsSpecialist, 998, 0xdec0_4d16_10f3_017e),
+            (BuiltInRole::ResearchScientist, 1010, 0xbdde_bbeb_2d09_f325),
+            (BuiltInRole::SoftwareEngineer, 1137, 0xfe6b_07f5_4ab1_594a),
+            (BuiltInRole::OperationsSpecialist, 1008, 0x2994_dfff_da96_3dd5),
         ];
 
         for (role, expected_len, expected_hash) in expected {
@@ -127,17 +144,17 @@ mod tests {
             assert_eq!(
                 tpl.len(),
                 expected_len,
-                "{}_v1.md byte length changed; bump version & review intentionally",
+                "{}_v2.md byte length changed; bump version & review intentionally",
                 role.as_str()
             );
             assert_eq!(
                 fnv1a_64(tpl.as_bytes()),
                 expected_hash,
-                "{}_v1.md FNV-1a hash changed; any 1-char edit must be explicitly reviewed",
+                "{}_v2.md FNV-1a hash changed; any 1-char edit must be explicitly reviewed",
                 role.as_str()
             );
-            assert!(tpl.starts_with("[LAYER 3: BUILT-IN ROLE TEMPLATE"));
-            assert!(tpl.contains("(READ-ONLY)]"));
+            assert!(tpl.starts_with("[LAYER 3: ROLE — "));
+            assert!(tpl.contains(" v2]"));
             assert!(
                 !role.allows_tool(DELEGATE_TOOL_NAME),
                 "specialist role {:?} must not allow recursive delegate",

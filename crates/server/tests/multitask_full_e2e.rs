@@ -256,21 +256,21 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         sse_tool_call("call_sc1_del", "delegate", r#"{"task":"Verify experimental claim in ref_research_paper_01.","role":"research_scientist"}"#),
         sse_tool_call("call_sc1_ref", "fetch_ref", r#"{"ref_id":"ref_research_paper_01"}"#),
         sse_text_reply("Verified from ref_research_paper_01: p99 error rate dropped from 1.8% to 0.2% (n=1200)."),
-        sse_text_reply(r#"{"passed":true,"feedback":"Primary source ref_research_paper_01 verified with sample size."}"#),
+        sse_text_reply(r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_research_paper_01"}],"rework":""}"#),
         sse_text_reply("Research synthesis complete and verified with ref_research_paper_01."),
         // Scenario 2: Software Engineer -> missing evidence -> verifier reject -> rework fetch_ref -> verifier approve
         sse_tool_call("call_sc2_del", "delegate", r#"{"task":"Verify build results in ref_build_log_01.","role":"software_engineer","acceptance_criteria":"Must fetch and cite ref_build_log_01 with exact test counts."}"#),
         sse_text_reply("All unit tests appear green based on prior expectations."),
-        sse_text_reply(r#"{"passed":false,"feedback":"Missing stored evidence ref; fetch ref_build_log_01."}"#),
+        sse_text_reply(r#"{"passed":false,"criteria":[{"text":"Fetch ref_build_log_01","result":"not_met","checked":"none"}],"rework":"Missing stored evidence ref; fetch ref_build_log_01."}"#),
         sse_tool_call("call_sc2_ref", "fetch_ref", r#"{"ref_id":"ref_build_log_01"}"#),
         sse_text_reply("Rework verified via ref_build_log_01: 428 passed, 0 failed, 0 clippy warnings."),
-        sse_text_reply(r#"{"passed":true,"feedback":"Rework fetched ref_build_log_01 and cited exact counts."}"#),
+        sse_text_reply(r#"{"passed":true,"criteria":[{"text":"Fetch ref_build_log_01","result":"met","checked":"ref_build_log_01"}],"rework":""}"#),
         sse_text_reply("Engineering sign-off completed after rework citing ref_build_log_01."),
         // Scenario 3: Operations Specialist via 5-field Cron ScheduleJob -> fetch_ref -> verifier pass
         sse_tool_call("call_sc3_del", "delegate", r#"{"task":"Audit production SLO metrics from ref_ops_metrics_01.","role":"operations_specialist"}"#),
         sse_tool_call("call_sc3_ref", "fetch_ref", r#"{"ref_id":"ref_ops_metrics_01"}"#),
         sse_text_reply("Ops audit verified from ref_ops_metrics_01: availability 99.98%, queue depth 0."),
-        sse_text_reply(r#"{"passed":true,"feedback":"Operations SLO metrics from ref_ops_metrics_01 verified."}"#),
+        sse_text_reply(r#"{"passed":true,"criteria":[{"text":"Operations SLO verified","result":"met","checked":"ref_ops_metrics_01"}],"rework":""}"#),
         sse_text_reply("Scheduled operations digest complete citing ref_ops_metrics_01."),
     ];
     let (gw_url, gw_calls, gw_task) = spawn_scripted_gateway(scripts).await;

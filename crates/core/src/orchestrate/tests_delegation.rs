@@ -101,11 +101,11 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
         );
         s2.write_all(sse_resp(sse2).as_bytes()).await.expect("w2");
 
-        // Req 3: Verifier attempt 0 -> rejects with concrete feedback
+        // Req 3: Verifier attempt 0 -> rejects with concrete v2 JSON rework feedback
         let (mut s3, _) = listener.accept().await.expect("accept 3");
         capture(read_http_req(&mut s3).await);
         let sse3 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":false,\\\"feedback\\\":\\\"Run uptime via ssh_exec on prod-1 to produce stored evidence.\\\"}\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":false,\\\"criteria\\\":[{\\\"text\\\":\\\"Must report exact uptime from ssh_exec\\\",\\\"result\\\":\\\"not_met\\\",\\\"checked\\\":\\\"no stored evidence\\\"}],\\\"rework\\\":\\\"Run uptime via ssh_exec on prod-1 to produce stored evidence.\\\"}\"}}]}\n\n",
             "data: [DONE]\n\n"
         );
         s3.write_all(sse_resp(sse3).as_bytes()).await.expect("w3");
@@ -128,11 +128,11 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
         );
         s5.write_all(sse_resp(sse5).as_bytes()).await.expect("w5");
 
-        // Req 6: Verifier attempt 1 -> passes
+        // Req 6: Verifier attempt 1 -> passes with valid v2 JSON
         let (mut s6, _) = listener.accept().await.expect("accept 6");
         capture(read_http_req(&mut s6).await);
         let sse6 = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":true,\\\"feedback\\\":\\\"Verified with stored SSH output.\\\"}\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":true,\\\"criteria\\\":[{\\\"text\\\":\\\"Must report exact uptime from ssh_exec\\\",\\\"result\\\":\\\"met\\\",\\\"checked\\\":\\\"Verified with stored SSH output.\\\"}],\\\"rework\\\":\\\"\\\"}\"}}]}\n\n",
             "data: [DONE]\n\n"
         );
         s6.write_all(sse_resp(sse6).as_bytes()).await.expect("w6");
@@ -274,10 +274,10 @@ async fn scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_compl
         !reqs[2].contains("\"name\":\"delegate\""),
         "Verifier sub-run must NEVER expose recursive delegate tool"
     );
-    // Isolated sub-run MUST use versioned L3 role template and MUST NOT contain parent history!
+    // Isolated sub-run MUST use versioned L3 v2 role template and MUST NOT contain parent history!
     assert!(
-        reqs[1].contains("[LAYER 3: BUILT-IN ROLE TEMPLATE — OPERATOR v1 (READ-ONLY)]"),
-        "Worker sub-run must inject versioned operator_v1.md template at L3"
+        reqs[1].contains("[LAYER 3: ROLE — OPERATOR v2]"),
+        "Worker sub-run must inject versioned operator_v2.md template at L3"
     );
     assert!(
         !reqs[1].contains("PRIVATE_PARENT_HISTORY_SENTINEL_XYZ"),
