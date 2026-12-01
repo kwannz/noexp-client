@@ -138,9 +138,21 @@ pub(crate) async fn load_project_context_for_conversation(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| active_dir.to_str().unwrap_or(""));
-        host.inspect_workspace(base_root, conv.worktree_path.as_deref())
+        match host
+            .inspect_workspace(base_root, conv.worktree_path.as_deref())
             .await
-            .ok()
+        {
+            Ok(ws) => Some(ws),
+            Err(err) => {
+                tracing::warn!(
+                    code = "WKS-012",
+                    workspace_root = %base_root,
+                    error = %err,
+                    "Failed to inspect workspace git status while building project context"
+                );
+                None
+            }
+        }
     } else {
         None
     };

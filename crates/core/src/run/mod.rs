@@ -1,5 +1,6 @@
 pub mod browser_lifecycle;
 pub mod concurrency;
+pub(crate) mod context_gather;
 pub mod delegate_port;
 pub mod events;
 pub mod finalize;

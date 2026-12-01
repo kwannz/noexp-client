@@ -260,7 +260,24 @@ pub async fn inspect_workspace(
     };
 
     let context_files = detect_context_files(&active_dir, &root_dir);
-    let (code, inside_out, _) = run_git(&active_dir, &["rev-parse", "--is-inside-work-tree"]).await?;
+    // M13 #3: Run all three read-only git inspection subprocesses concurrently via tokio::join!
+    // so workspace inspection latency is bounded by max(git) instead of sum(git).
+    let (inside_res, sym_res, status_res) = tokio::join!(
+        run_git(&active_dir, &["rev-parse", "--is-inside-work-tree"]),
+        run_git(&active_dir, &["symbolic-ref", "--short", "HEAD"]),
+        run_git(
+            &active_dir,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-uall",
+                "--",
+                ".",
+                ":(exclude).worktrees",
+            ],
+        )
+    );
+    let (code, inside_out, _) = inside_res?;
     let is_git_repo = code == 0 && inside_out.trim() == "true";
 
     if !is_git_repo {
@@ -276,19 +293,18 @@ pub async fn inspect_workspace(
         });
     }
 
-    let branch = detect_branch(&active_dir).await?;
-    let (st_code, st_out, st_err) = run_git(
-        &active_dir,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-uall",
-            "--",
-            ".",
-            ":(exclude).worktrees",
-        ],
-    )
-    .await?;
+    let (sym_code, sym_out, _) = sym_res?;
+    let branch = if sym_code == 0 && !sym_out.trim().is_empty() {
+        Some(sym_out.trim().to_string())
+    } else {
+        let (det_code, det_out, _) = run_git(&active_dir, &["rev-parse", "--short", "HEAD"]).await?;
+        if det_code == 0 && !det_out.trim().is_empty() {
+            Some(format!("detached@{}", det_out.trim()))
+        } else {
+            None
+        }
+    };
+    let (st_code, st_out, st_err) = status_res?;
     if st_code != 0 {
         return Err(AppError::coded(
             "GIT-004",
@@ -314,18 +330,6 @@ pub async fn inspect_workspace(
         context_files,
         checkpoints: Vec::new(),
     })
-}
-
-async fn detect_branch(dir: &Path) -> AppResult<Option<String>> {
-    let (code, out, _) = run_git(dir, &["symbolic-ref", "--short", "HEAD"]).await?;
-    if code == 0 && !out.trim().is_empty() {
-        return Ok(Some(out.trim().to_string()));
-    }
-    let (det_code, det_out, _) = run_git(dir, &["rev-parse", "--short", "HEAD"]).await?;
-    if det_code == 0 && !det_out.trim().is_empty() {
-        return Ok(Some(format!("detached@{}", det_out.trim())));
-    }
-    Ok(None)
 }
 
 /// Creates an isolated Git worktree under `<root>/.worktrees/<sanitized_branch>`.

@@ -16,12 +16,14 @@ use kernel::{
     Store, TokenUsage, WorkspaceHost, DEFAULT_CONTEXT_WINDOW,
 };
 
-use crate::context::maybe_compact_context;
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::AskGate;
 use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
 use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
+use crate::run::context_gather::{
+    gather_pre_request_context, GatherContextInput, PreRequestTimeouts,
+};
 use crate::run::delegate_port::DelegateExecutor;
 use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
@@ -42,12 +44,11 @@ use crate::run::browser_lifecycle::{
 };
 use crate::run::memory_recall::{
     compute_active_tool_flags, load_mounted_palace_context,
-    maybe_auto_distill_level4_after_compaction, recall_l5_memories_for_turn,
+    maybe_auto_distill_level4_after_compaction,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
-    attach_project_context, build_provider_tool_lists, finish_or_retry_grounding,
-    register_run_ledger, RunLedgerRegistry,
+    build_provider_tool_lists, finish_or_retry_grounding, register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -445,15 +446,46 @@ impl RunEngine {
             window_is_estimated, prepared.enable_thinking, prepared.enable_browser,
         );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_pre_compile);
-        let t_compact = Instant::now();
-        let compact_report = maybe_compact_context(
-            self.store.as_ref(), self.model_client.as_ref(), &config, &pre_compiled.system_prompt,
-            &prepared.conversation_id, &prepared.model_id, Some(&model_spec),
-            conversation.rolling_summary.as_deref(), &history_nodes, stored_outputs_count,
-            context_window, calibration_factor, window_is_estimated, &mut prepared.cancel_rx,
+
+        let gathered = gather_pre_request_context(
+            GatherContextInput {
+                store: self.store.as_ref(),
+                model_client: self.model_client.as_ref(),
+                browser: self.browser.as_ref(),
+                ssh: self.ssh.as_ref(),
+                memory_store: self.memory_store.as_ref(),
+                embedder: self.embedder.as_ref(),
+                workspace_host: self.workspace_host.as_deref(),
+                config: &config,
+                preset: preset.as_ref(),
+                conversation: &conversation,
+                prepared: &prepared,
+                model_spec: &model_spec,
+                base_system_prompt: &pre_compiled.system_prompt,
+                history_nodes: &history_nodes,
+                mounted_palace_ids: &mounted_palace_ids,
+                keyword_only_palaces: &keyword_only_palaces,
+                stored_outputs_count,
+                context_window,
+                calibration_factor,
+                window_is_estimated,
+                cancel_rx: prepared.cancel_rx.clone(),
+                trace: &trace,
+                sink: sink.as_ref(),
+            },
+            PreRequestTimeouts::default(),
         )
         .await?;
-        timings.compaction_check_ms = PreRequestTimings::elapsed_ms(t_compact);
+        timings.compaction_check_ms = gathered.compaction_check_ms;
+        timings.memory_recall_ms = gathered.memory_recall_ms;
+        timings.workspace_context_ms = gathered.workspace_context_ms;
+        timings.tool_probe_ms = gathered.tool_probe_ms;
+        let compact_report = gathered.compact_report;
+        let recalled_memories = gathered.recalled_memories;
+        let has_bound_workspace = gathered.has_bound_workspace;
+        let tool_flags = gathered.tool_flags;
+        let _omission_count = gathered.omission_notices.len();
+
         if compact_report.cancelled {
             return self.finalize_cancelled(&prepared, "", "", None, None, &trace, sink.as_ref());
         }
@@ -500,14 +532,6 @@ impl RunEngine {
             emit_error(sink.as_ref(), &prepared, &warning, None, false);
         }
 
-        let t_mem = Instant::now();
-        let recalled_memories = recall_l5_memories_for_turn(
-            &mounted_palace_ids, &keyword_only_palaces, self.memory_store.as_ref(),
-            self.embedder.as_ref(), &history_nodes, &trace,
-        )
-        .await;
-        timings.memory_recall_ms = PreRequestTimings::elapsed_ms(t_mem);
-
         let t_compile2 = Instant::now();
         let segments = self.store.list_compaction_segments(&prepared.conversation_id)?;
         let mut compiled = compile_prompt_with_segments(
@@ -515,33 +539,22 @@ impl RunEngine {
             &segments, &recalled_memories, stored_outputs_count, context_window,
             calibration_factor, window_is_estimated, prepared.enable_thinking, prepared.enable_browser,
         );
+        if let Some(block) = gathered.project_context_block {
+            compiled.system_prompt.push_str("\n\n");
+            compiled.system_prompt.push_str(&block);
+        }
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile2);
-
-        let t_ws = Instant::now();
-        let has_bound_workspace = attach_project_context(
-            &conversation, self.workspace_host.as_deref(), &mut compiled.system_prompt,
-        )
-        .await;
-        timings.workspace_context_ms = PreRequestTimings::elapsed_ms(t_ws);
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let is_claude = should_use_native_claude_api(
             &config.gateway_base_url, Some(&model_spec), &prepared.model_id,
         );
         let has_offloaded_refs = stored_outputs_count > 0;
-        let t_tools = Instant::now();
-        let tool_flags = compute_active_tool_flags(
-            self.store.as_ref(), self.browser.as_ref(), self.ssh.as_ref(),
-            &prepared.conversation_id, preset.as_ref(), prepared.enable_browser,
-            has_offloaded_refs, &mounted_palace_ids, self.memory_store.is_some(),
-        )
-        .await;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
         let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
         let (mut openai_tools, mut claude_tools) = build_provider_tool_lists(
             tool_flags, allow_delegate, &conversation, self.plugin_host.is_some(), plugin_snapshot.as_ref(),
         );
-        timings.tool_probe_ms = PreRequestTimings::elapsed_ms(t_tools);
 
         let mut openai_messages = build_initial_openai_messages(&compiled);
         let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
