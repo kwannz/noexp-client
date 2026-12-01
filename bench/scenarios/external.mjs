@@ -74,7 +74,11 @@ async function pluginScenario(ctx, g, card, out) {
 
 async function terminalScenario(ctx, g, card, out, ws) {
   const conv = (await newConversation(g, "terminal")).id;
-  await bindWorkspace(g, conv, ws, "auto");
+  await bindWorkspace(g, conv, ws, null);
+  const wt = await g.client.commandRaw("create_git_worktree", { conversationId: conv, branchName: "bench-terminal-yolo" });
+  if (wt.status !== 200) throw new Error(`create_git_worktree failed: ${wt.text.slice(0, 200)}`);
+  const perm = await g.client.commandRaw("set_conversation_permission", { conversationId: conv, mode: "yolo" });
+  if (perm.status !== 200) throw new Error(`set_conversation_permission(yolo) failed: ${perm.text.slice(0, 200)}`);
   const execId = `bench-term-${Math.random().toString(36).slice(2, 8)}`;
   const mine = () => descendants(g.server.pid).filter((p) => /(^|\s|\/)sleep 30$/.test(p.command));
   const t0 = performance.now();
@@ -113,7 +117,7 @@ async function terminalScenario(ctx, g, card, out, ws) {
 async function checkpointScenario(ctx, g, card, out) {
   const ws = makeWorkspace(ctx.tmpRoot, "ws-J-checkpoint", { "a.txt": "version one\n", "c.txt": "to be deleted\n" });
   const conv = (await newConversation(g, "checkpoint")).id;
-  await bindWorkspace(g, conv, ws, "auto");
+  await bindWorkspace(g, conv, ws, "collaborate");
   const cp = await g.client.commandRaw("create_checkpoint", { conversationId: conv, label: "bench checkpoint" });
   fs.writeFileSync(path.join(ws, "a.txt"), "version two (modified after the checkpoint)\n");
   fs.rmSync(path.join(ws, "c.txt"));
