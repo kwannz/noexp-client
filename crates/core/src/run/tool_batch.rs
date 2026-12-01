@@ -133,9 +133,23 @@ impl HarnessRunner {
         let remaining_duration: Duration = loop_guard.remaining_duration();
         let sink_c = Arc::clone(&sink);
 
+        let concurrency_cap = match self.store.get_config() {
+            Ok(cfg) => self
+                .concurrency
+                .current_cap_for_gateway(&cfg.gateway_base_url),
+            Err(err) => {
+                tracing::warn!(
+                    code = err.code(),
+                    error = %err,
+                    "Failed to read gateway URL for per-gateway concurrency cap; using active cap"
+                );
+                self.concurrency.current_cap()
+            }
+        };
+
         let results = run_indexed_batch(
             scheduled,
-            self.concurrency.current_cap(),
+            concurrency_cap,
             Arc::clone(&self.resource_locks),
             move |_idx, (step, tc)| {
                 let runner = runner_c.clone();
