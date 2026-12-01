@@ -6,12 +6,12 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
-  HarnessPhase,
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { isUserApprovalDecline } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
+import { useRunStore, type RunSequenceGap } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
@@ -29,14 +29,9 @@ export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
 }
 
 interface UseHarnessEventsParams {
-  activeRunIdRef: MutableRefObject<string | null>;
   activeConvIdRef: MutableRefObject<string | null>;
   searchQueryRef: MutableRefObject<string>;
-  setHarnessPhase: Dispatch<SetStateAction<HarnessPhase>>;
-  setPhaseDetail: Dispatch<SetStateAction<string | null>>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
-  setActiveRunId: Dispatch<SetStateAction<string | null>>;
-  setStreamingMessageId: Dispatch<SetStateAction<string | null>>;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
   setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
@@ -57,14 +52,9 @@ interface UseHarnessEventsParams {
 
 // Real-time IPC event subscriptions for runs, confirmations, browser sessions, and SSH
 export function useHarnessEvents({
-  activeRunIdRef,
   activeConvIdRef,
   searchQueryRef,
-  setHarnessPhase,
-  setPhaseDetail,
   setTreeView,
-  setActiveRunId,
-  setStreamingMessageId,
   setConfig,
   setArtifact,
   setSplitTab,
@@ -96,11 +86,40 @@ export function useHarnessEvents({
     let cancelled = false;
     const attemptTracker = attemptTrackerRef.current;
 
+    const handleSequenceGap = (gap: RunSequenceGap, conversationId: string) => {
+      console.warn(
+        `[noexp/runStore] Sequence gap detected for run ${gap.runId}: expected seq ${gap.expectedSeq}, received ${gap.receivedSeq}; requesting replay`,
+      );
+      void ipc
+        .replayEvents({ runId: gap.runId, sinceSeq: gap.expectedSeq - 1 })
+        .then((batch) => {
+          if (batch.resyncRequired && activeConvIdRef.current === conversationId) {
+            return ipc.getConversationTree(conversationId).then(setTreeView);
+          }
+          return undefined;
+        })
+        .catch((err) => {
+          console.warn("[noexp/runStore] replay request failed, resyncing tree:", err);
+          if (activeConvIdRef.current === conversationId) {
+            void ipc
+              .getConversationTree(conversationId)
+              .then(setTreeView)
+              .catch((treeErr) => {
+                console.warn("[noexp/runStore] tree resync failed:", treeErr);
+              });
+          }
+        });
+    };
+
     const bind = async () => {
       const subs = await Promise.all([
         ipc.listen("harness:phase", (ev) => {
-          setHarnessPhase(ev.phase);
-          setPhaseDetail(ev.detail ?? null);
+          const applied = useRunStore.getState().onPhaseEvent(ev);
+          if (applied.gap) {
+            handleSequenceGap(applied.gap, ev.conversationId);
+            return;
+          }
+          if (!applied.applied) return;
 
           if (
             (ev.phase === "executing_tool" || ev.phase === "awaiting_approval") &&
@@ -141,9 +160,56 @@ export function useHarnessEvents({
             if (ev.messageId) {
               attemptTracker.clear(ev.messageId);
             }
-            if (!activeRunIdRef.current || activeRunIdRef.current === ev.runId) {
-              setActiveRunId(null);
-              setStreamingMessageId(null);
+            if (ev.phase === "failed" || ev.phase === "cancelled") {
+              if (ev.messageId) {
+                const targetId = ev.messageId;
+                setTreeView((prev) => {
+                  if (!prev || prev.conversation.id !== ev.conversationId) {
+                    return prev;
+                  }
+                  const target = prev.nodes[targetId];
+                  if (
+                    !target ||
+                    target.role !== "assistant" ||
+                    target.content.trim().length > 0 ||
+                    (target.reasoning && target.reasoning.trim().length > 0)
+                  ) {
+                    return prev;
+                  }
+                  const nextNodes = { ...prev.nodes };
+                  delete nextNodes[targetId];
+                  if (target.parentId && nextNodes[target.parentId]) {
+                    const parent = nextNodes[target.parentId];
+                    const nextChildren = parent.childrenIds.filter(
+                      (cid) => cid !== targetId,
+                    );
+                    nextNodes[target.parentId] = {
+                      ...parent,
+                      childrenIds: nextChildren,
+                      activeChildId:
+                        parent.activeChildId === targetId
+                          ? (nextChildren[nextChildren.length - 1] ?? null)
+                          : parent.activeChildId,
+                    };
+                  }
+                  return {
+                    ...prev,
+                    nodes: nextNodes,
+                    activePath: prev.activePath.filter((n) => n.id !== targetId),
+                  };
+                });
+              }
+              if (activeConvIdRef.current === ev.conversationId) {
+                void ipc
+                  .getConversationTree(ev.conversationId)
+                  .then(setTreeView)
+                  .catch((err) => {
+                    console.warn(
+                      "[noexp/chat] failed to refresh conversation tree after failed/cancelled run:",
+                      err,
+                    );
+                  });
+              }
             }
           }
         }),
@@ -184,6 +250,13 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:reasoning", (ev) => {
+          const applied = useRunStore.getState().onReasoningEvent(ev);
+          if (applied.gap) {
+            handleSequenceGap(applied.gap, ev.conversationId);
+            return;
+          }
+          if (!applied.applied) return;
+
           setTreeView((prev) => {
             if (!prev || prev.conversation.id !== ev.conversationId) {
               return prev;
@@ -205,6 +278,13 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:delta", (ev) => {
+          const applied = useRunStore.getState().onDeltaEvent(ev);
+          if (applied.gap) {
+            handleSequenceGap(applied.gap, ev.conversationId);
+            return;
+          }
+          if (!applied.applied) return;
+
           setTreeView((prev) => {
             if (!prev || prev.conversation.id !== ev.conversationId) {
               return prev;
@@ -226,11 +306,14 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:done", (ev) => {
+          const applied = useRunStore.getState().onDoneEvent(ev);
+          if (applied.gap) {
+            handleSequenceGap(applied.gap, ev.conversationId);
+            return;
+          }
+          if (!applied.applied) return;
+
           attemptTracker.clear(ev.messageId);
-          setActiveRunId(null);
-          setStreamingMessageId(null);
-          setHarnessPhase("completed");
-          setPhaseDetail(null);
 
           if (typeof ev.balanceUsd === "number") {
             const nextBal = ev.balanceUsd;
@@ -297,6 +380,13 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:error", (ev) => {
+          const applied = useRunStore.getState().onErrorEvent(ev);
+          if (applied.gap) {
+            handleSequenceGap(applied.gap, ev.conversationId);
+            return;
+          }
+          if (!applied.applied) return;
+
           const showToast = showToastRef.current;
           const approvalDeclinedText = approvalDeclinedTextRef.current;
           const errText = ev.message || "Request failed";
@@ -310,12 +400,6 @@ export function useHarnessEvents({
             : isUserApprovalDecline(errText);
           if (declinedByUser) {
             showToast(approvalDeclinedText, "info");
-            if (isTerminal) {
-              setActiveRunId(null);
-              setStreamingMessageId(null);
-              setHarnessPhase("cancelled");
-              setPhaseDetail(null);
-            }
             return;
           }
           showToast(
@@ -325,12 +409,6 @@ export function useHarnessEvents({
             "error",
             { err: ev, runId: ev.runId },
           );
-          if (isTerminal) {
-            setActiveRunId(null);
-            setStreamingMessageId(null);
-            setHarnessPhase("failed");
-            setPhaseDetail(errText);
-          }
         }),
 
         ipc.listen("hitl:approval_required", (req) => {
@@ -338,8 +416,6 @@ export function useHarnessEvents({
             if (prev.some((p) => p.requestId === req.requestId)) return prev;
             return [...prev, req];
           });
-          setHarnessPhase("awaiting_approval");
-          setPhaseDetail(req.summary);
         }),
 
         ipc.listen("hitl:approval_resolved", (ev) => {
@@ -385,20 +461,15 @@ export function useHarnessEvents({
     };
   }, [
     activeConvIdRef,
-    activeRunIdRef,
     searchQueryRef,
-    setActiveRunId,
     setArtifact,
     setConfig,
     setConversations,
-    setHarnessPhase,
     setPendingApprovals,
-    setPhaseDetail,
     setSpaces,
     setSplitOpen,
     setSplitTab,
     setSshProfiles,
-    setStreamingMessageId,
     setTreeView,
   ]);
 }

@@ -21,7 +21,7 @@ use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
 use crate::run::delegate_port::DelegateExecutor;
 use crate::run::events::{
     combine_turn_text, emit_error, emit_phase, emit_terminal_failure_if_missing, log_app_error,
-    ReasoningTimer, RunIdentity, RunTraceRecorder, TerminalTrackingSink,
+    record_run_tool_state, ReasoningTimer, RunIdentity, RunTraceRecorder, TerminalTrackingSink,
 };
 use crate::run::finalize::{CatchUnwindFuture, PartialOutputBuffer};
 use crate::run::limits::{
@@ -239,7 +239,11 @@ impl HarnessRunner {
             active_runs: Arc::clone(&self.active_runs),
             run_id: identity.run_id.clone(),
         };
-        let tracked_sink = Arc::new(TerminalTrackingSink::new(sink));
+        let tracked_sink = Arc::new(TerminalTrackingSink::with_persistence(
+            sink,
+            &prepared,
+            Arc::clone(&self.store),
+        ));
         let sink_trait: Arc<dyn EventSink> = tracked_sink.clone();
         let partial_buf = PartialOutputBuffer::default();
         let span = run_span(&identity.run_id, None, &identity.conversation_id);
@@ -286,6 +290,14 @@ impl HarnessRunner {
         };
         span.record("duration_ms", started_at.elapsed().as_millis() as u64);
         if let Err(ref err) = result {
+            let (saved_content, saved_reasoning) = partial_buf.snapshot();
+            self.cleanup_empty_assistant_if_needed(
+                &identity.run_id,
+                &identity.assistant_message_id,
+                &saved_content,
+                &saved_reasoning,
+                "run_failed",
+            );
             span.record("error_code", err.code());
             log_app_error(&identity.run_id, &identity.conversation_id, "run_failed", err);
         }
@@ -779,6 +791,7 @@ impl HarnessRunner {
                 let tool_elapsed_ms = executed.elapsed_ms;
                 let tool_text = match executed.outcome {
                     Ok(ToolExecOutcome::Cancelled(cancel_detail)) => {
+                        record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "cancelled");
                         let dur = reasoning_timer.finish();
                         return self.finalize_cancelled(
                             &prepared,
@@ -837,6 +850,7 @@ impl HarnessRunner {
                         payload
                     }
                     Ok(ToolExecOutcome::Output(raw)) => {
+                        record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
                         trace.record(
                             HarnessPhase::ExecutingTool,
                             turn,
@@ -875,6 +889,7 @@ impl HarnessRunner {
                         return Err(err);
                     }
                     Err(err) => {
+                        record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "failed");
                         trace.record(
                             HarnessPhase::ExecutingTool,
                             turn,

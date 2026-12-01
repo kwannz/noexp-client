@@ -12,7 +12,7 @@ use kernel::{
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
     HarnessEvent, HarnessPhase, HarnessPhasePayload, HealthCheckItem, HealthCheckStatus,
-    HitlApprovalResolvedPayload, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
+    HitlApprovalResolvedPayload, InterruptedRunInfo, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
     MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket, ModelCalibration,
     ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig, PermissionMode,
     PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
@@ -41,6 +41,7 @@ fn export_all_to_dir(dir: &Path) {
     CompactionLevel::export_all_to(dir).expect("export CompactionLevel");
     CompactionSegment::export_all_to(dir).expect("export CompactionSegment");
     ModelCalibration::export_all_to(dir).expect("export ModelCalibration");
+    InterruptedRunInfo::export_all_to(dir).expect("export InterruptedRunInfo");
     ConversationTreeView::export_all_to(dir).expect("export ConversationTreeView");
     HarnessPhase::export_all_to(dir).expect("export HarnessPhase");
     RiskCategory::export_all_to(dir).expect("export RiskCategory");

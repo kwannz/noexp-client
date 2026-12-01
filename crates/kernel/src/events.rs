@@ -31,17 +31,27 @@ pub const EVENT_TERMINAL_STREAM_CHUNK: &str = "terminal:stream_chunk";
 pub struct HarnessPhasePayload {
     pub run_id: String, pub conversation_id: String, pub message_id: String,
     pub phase: HarnessPhase, pub detail: Option<String>,
+    #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
+    #[serde(default)] pub terminal: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct HarnessDeltaPayload { pub run_id: String, pub conversation_id: String, pub message_id: String, pub delta: String }
+pub struct HarnessDeltaPayload {
+    pub run_id: String, pub conversation_id: String, pub message_id: String, pub delta: String,
+    #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct HarnessAttemptResetPayload { pub run_id: String, pub conversation_id: String, pub message_id: String, pub turn: u32, pub attempt: u32 }
+pub struct HarnessAttemptResetPayload {
+    pub run_id: String, pub conversation_id: String, pub message_id: String, pub turn: u32, pub attempt: u32,
+    #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct HarnessDonePayload {
     pub run_id: String, pub conversation_id: String, pub message_id: String,
     pub usage: TokenUsage, pub balance_usd: f64, pub budget: TokenBudget,
     #[ts(optional = nullable, type = "number | null")] pub reasoning_duration_ms: Option<u64>,
     #[serde(default)] pub grounding_warnings: Vec<String>,
+    #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
+    #[serde(default)] pub terminal: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct HarnessErrorPayload {
@@ -51,6 +61,7 @@ pub struct HarnessErrorPayload {
     #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
     #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
+    #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct HitlApprovalResolvedPayload { pub request_id: String, pub approved: bool, pub note: Option<String> }
@@ -101,6 +112,54 @@ impl HarnessEvent {
             Self::SshStatusUpdated(p) => serde_json::to_value(p)?, Self::MemoryRemembered(p) => serde_json::to_value(p)?,
             Self::BackgroundTaskUpdated(p) => serde_json::to_value(p)?, Self::TerminalStreamChunk(p) => serde_json::to_value(p)?,
         })
+    }
+    pub fn run_id(&self) -> Option<&str> {
+        match self {
+            Self::Phase(p) => Some(p.run_id.as_str()),
+            Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),
+            Self::AttemptReset(p) => Some(p.run_id.as_str()),
+            Self::Done(p) => Some(p.run_id.as_str()),
+            Self::Error(p) => Some(p.run_id.as_str()),
+            Self::ApprovalRequired(_)
+            | Self::ApprovalResolved(_)
+            | Self::BrowserSpaceUpdated(_)
+            | Self::SshStatusUpdated(_)
+            | Self::MemoryRemembered(_)
+            | Self::BackgroundTaskUpdated(_)
+            | Self::TerminalStreamChunk(_) => None,
+        }
+    }
+    pub fn seq(&self) -> Option<u64> {
+        match self {
+            Self::Phase(p) => p.seq,
+            Self::Reasoning(p) | Self::Delta(p) => p.seq,
+            Self::AttemptReset(p) => p.seq,
+            Self::Done(p) => p.seq,
+            Self::Error(p) => p.seq,
+            Self::ApprovalRequired(_)
+            | Self::ApprovalResolved(_)
+            | Self::BrowserSpaceUpdated(_)
+            | Self::SshStatusUpdated(_)
+            | Self::MemoryRemembered(_)
+            | Self::BackgroundTaskUpdated(_)
+            | Self::TerminalStreamChunk(_) => None,
+        }
+    }
+    pub fn set_seq(&mut self, seq: u64) {
+        match self {
+            Self::Phase(p) => p.seq = Some(seq),
+            Self::Reasoning(p) | Self::Delta(p) => p.seq = Some(seq),
+            Self::AttemptReset(p) => p.seq = Some(seq),
+            Self::Done(p) => p.seq = Some(seq),
+            Self::Error(p) => p.seq = Some(seq),
+            Self::ApprovalRequired(_)
+            | Self::ApprovalResolved(_)
+            | Self::BrowserSpaceUpdated(_)
+            | Self::SshStatusUpdated(_)
+            | Self::MemoryRemembered(_)
+            | Self::BackgroundTaskUpdated(_)
+            | Self::TerminalStreamChunk(_) => {}
+        }
     }
 }
 

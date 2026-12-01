@@ -12,7 +12,8 @@ use crate::types::{
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
     CustomRoleConfig, ExternalCliTool, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
-    GuardRuleException, HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageRole,
+    GuardRuleException, HarnessPhase, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
+    MemorySearchHit, MessageNode, MessageRole,
     ModelCalibration, ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig,
     PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ScenarioPreset, ScheduleJob,
     ScheduleRunRecord, SitePermission, SshConfigAlias, SshHostConfig, SshHostState,
@@ -42,6 +43,7 @@ pub trait Store: Send + Sync {
     fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode>;
     fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     fn set_active_child(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<()>;
+    fn delete_message_node(&self, message_id: &str) -> AppResult<bool>;
     fn set_message_muted(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<MessageNode>;
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
@@ -66,6 +68,12 @@ pub trait Store: Send + Sync {
     fn upsert_model_calibration(&self, calibration: &ModelCalibration) -> AppResult<ModelCalibration> { Ok(calibration.clone()) }
     fn append_run_trace(&self, _event: &RunTraceEvent) -> AppResult<()> { Ok(()) }
     fn list_run_trace(&self, _run_id: Option<&str>, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<RunTraceEvent>> { Ok(Vec::new()) }
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_run_state(&self, _run_id: &str, _parent_run_id: Option<&str>, _conversation_id: &str, _assistant_message_id: &str, _model_id: &str, _phase: HarnessPhase) -> AppResult<()> { Ok(()) }
+    fn update_run_tool_state(&self, _run_id: &str, _tool_name: &str, _status: &str) -> AppResult<()> { Ok(()) }
+    fn recover_interrupted_runs(&self) -> AppResult<Vec<InterruptedRunInfo>> { Ok(Vec::new()) }
+    fn count_in_progress_runs(&self) -> AppResult<usize> { Ok(0) }
+    fn list_interrupted_runs(&self, _conversation_id: &str) -> AppResult<Vec<InterruptedRunInfo>> { Ok(Vec::new()) }
     fn list_palaces(&self) -> AppResult<Vec<PalaceConfig>> { Ok(Vec::new()) }
     fn get_palace(&self, palace_id: &str) -> AppResult<PalaceConfig> { Err(AppError::NotFound(format!("Palace not found: {palace_id}"))) }
     fn save_palace(&self, palace: &PalaceConfig) -> AppResult<PalaceConfig> { Ok(palace.clone()) }

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type {
   HarnessPhase,
+  InterruptedRunInfo,
   MemoryEntry,
   MessageNode,
   ModelSpec,
@@ -32,6 +33,10 @@ import {
   extractDelegateCardsFromTraceEvents,
   type ParsedDelegateResult,
 } from "@/features/chat/delegateEvidence";
+import {
+  buildContinueInterruptedPrompt,
+  indexInterruptedRunsByMessage,
+} from "@/features/chat/interruptedRun";
 import {
   resolveQuickPromptClick,
   useChatStore,
@@ -62,40 +67,19 @@ interface ChatStreamProps {
   onToggleMute: (messageId: string, muted: boolean) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onQuickPrompt: (prompt: string) => void;
+  interruptedRuns?: InterruptedRunInfo[];
+  onContinueInterruptedRun?: (prompt: string) => void;
   groundingWarningsByMessage?: Record<string, string[]>;
   workflowPlanSlot?: ReactNode;
 }
 
 const STARTER_CARDS: Array<{
-  icon: typeof Box;
-  badgeKey: TranslationKey;
-  titleKey: TranslationKey;
-  promptKey: TranslationKey;
+  icon: typeof Box; badgeKey: TranslationKey; titleKey: TranslationKey; promptKey: TranslationKey;
 }> = [
-  {
-    icon: Box,
-    badgeKey: "starter.shenron.badge",
-    titleKey: "starter.shenron.title",
-    promptKey: "starter.shenron.prompt",
-  },
-  {
-    icon: Sparkles,
-    badgeKey: "starter.dashboard.badge",
-    titleKey: "starter.dashboard.title",
-    promptKey: "starter.dashboard.prompt",
-  },
-  {
-    icon: Code2,
-    badgeKey: "starter.react.badge",
-    titleKey: "starter.react.title",
-    promptKey: "starter.react.prompt",
-  },
-  {
-    icon: Layers,
-    badgeKey: "starter.svg.badge",
-    titleKey: "starter.svg.title",
-    promptKey: "starter.svg.prompt",
-  },
+  { icon: Box, badgeKey: "starter.shenron.badge", titleKey: "starter.shenron.title", promptKey: "starter.shenron.prompt" },
+  { icon: Sparkles, badgeKey: "starter.dashboard.badge", titleKey: "starter.dashboard.title", promptKey: "starter.dashboard.prompt" },
+  { icon: Code2, badgeKey: "starter.react.badge", titleKey: "starter.react.title", promptKey: "starter.react.prompt" },
+  { icon: Layers, badgeKey: "starter.svg.badge", titleKey: "starter.svg.title", promptKey: "starter.svg.prompt" },
 ];
 
 export function ChatStream({
@@ -116,10 +100,12 @@ export function ChatStream({
   onToggleMute,
   onPreviewArtifact,
   onQuickPrompt,
+  interruptedRuns,
+  onContinueInterruptedRun,
   groundingWarningsByMessage,
   workflowPlanSlot,
 }: ChatStreamProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tr = t;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -158,6 +144,7 @@ export function ChatStream({
     onForkFromMessage,
     onToggleMute,
     onPreviewArtifact,
+    onContinueInterruptedRun,
   });
   callbacksRef.current = {
     onSwitchBranch,
@@ -165,7 +152,22 @@ export function ChatStream({
     onForkFromMessage,
     onToggleMute,
     onPreviewArtifact,
+    onContinueInterruptedRun,
   };
+
+  const interruptedByMessage = useMemo(
+    () => indexInterruptedRunsByMessage(interruptedRuns),
+    [interruptedRuns],
+  );
+
+  const handleContinueInterruptedRun = useCallback(
+    (info: InterruptedRunInfo) => {
+      callbacksRef.current.onContinueInterruptedRun?.(
+        buildContinueInterruptedPrompt(info, locale),
+      );
+    },
+    [locale],
+  );
 
   const handleSwitchBranch = useCallback(
     (parentId: string, childId: string, dir: -1 | 1) => {
@@ -629,6 +631,7 @@ export function ChatStream({
     harnessPhase !== "completed" &&
     harnessPhase !== "cancelled" &&
     harnessPhase !== "failed" &&
+    harnessPhase !== "interrupted" &&
     harnessPhase !== "idle";
 
   return (
@@ -677,6 +680,12 @@ export function ChatStream({
                     models={models}
                     highlighted={highlightedMessageId === msg.id}
                     locatableMessageIds={locatableMessageIds}
+                    interruptedRun={interruptedByMessage[msg.id] ?? null}
+                    onContinueInterruptedRun={
+                      onContinueInterruptedRun
+                        ? handleContinueInterruptedRun
+                        : undefined
+                    }
                     onSwitchBranch={handleSwitchBranch}
                     onRetryWithModel={handleRetryWithModel}
                     onRetryOpenChange={handleRetryOpenChange}

@@ -384,6 +384,12 @@ pub fn compile_prompt_with_segments(
             Some(trimmed_text) => (*trimmed_text).to_string(),
             None => node.content.clone(),
         };
+        if node.role == MessageRole::Assistant
+            && content.trim().is_empty()
+            && node.attachments.is_empty()
+        {
+            continue;
+        }
         if node.role == MessageRole::Tool {
             content = wrap_untrusted_block("untrusted_tool_output", r#"layer="L7""#, &content);
         }

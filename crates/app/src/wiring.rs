@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
@@ -9,13 +8,14 @@ use drivers::{
     EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor,
 };
 use kernel::{
-    AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
-    SshDriver, Store, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient,
+    PluginHost, SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
 
 use crate::background_tracker::BackgroundTaskTracker;
+use crate::event_log::{EventReplayBatch, EventReplayLog, EventSubscription};
 use crate::memory_router::RoutedMemoryStore;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
@@ -34,7 +34,7 @@ pub struct AppContext {
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
-    events_tx: broadcast::Sender<HarnessEvent>,
+    event_log: Arc<EventReplayLog>,
 }
 
 fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
@@ -115,6 +115,34 @@ impl AppContext {
         palaces_dir: impl AsRef<Path>,
         secrets_dir: impl AsRef<Path>,
     ) -> AppResult<Self> {
+        // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
+        // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
+        let recovered_runs = store.recover_interrupted_runs()?;
+        if !recovered_runs.is_empty() {
+            let run_ids: Vec<&str> = recovered_runs.iter().map(|r| r.run_id.as_str()).collect();
+            tracing::warn!(
+                code = "RUN-056",
+                recovered_count = recovered_runs.len(),
+                run_ids = ?run_ids,
+                "Recovered interrupted in-progress runs on startup (R5); waiting for user Continue"
+            );
+        }
+        let in_progress_run_count = store.count_in_progress_runs()?;
+        debug_assert_eq!(
+            in_progress_run_count, 0,
+            "RUN-055: startup recovery invariant violated: in_progress_run_count={in_progress_run_count}"
+        );
+        if in_progress_run_count != 0 {
+            return Err(AppError::bug(
+                "RUN-055",
+                format!(
+                    "Startup crash recovery invariant violated: expected in_progress_run_count == 0, found {in_progress_run_count}"
+                ),
+                file!(),
+                line!(),
+            ));
+        }
+
         let approval_gate = Arc::new(ApprovalGate::new());
         let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
         let data_dir = secrets_dir.as_ref().to_path_buf();
@@ -141,7 +169,7 @@ impl AppContext {
             .with_plugin_host(Arc::clone(&plugin_host_dyn))
             .with_workspace_host(Arc::clone(&workspace_host_dyn)),
         );
-        let (events_tx, _) = broadcast::channel(512);
+        let event_log = Arc::new(EventReplayLog::new());
         Ok(Self {
             store,
             model_client,
@@ -155,7 +183,7 @@ impl AppContext {
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
             background_tracker: Arc::new(BackgroundTaskTracker::new()),
-            events_tx,
+            event_log,
         })
     }
 
@@ -171,20 +199,23 @@ impl AppContext {
         self
     }
 
-    pub fn subscribe_events(&self) -> broadcast::Receiver<HarnessEvent> {
-        self.events_tx.subscribe()
+    pub fn subscribe_events_from(&self, since_stream_id: Option<u64>) -> EventSubscription {
+        self.event_log.subscribe_from(since_stream_id)
+    }
+
+    pub fn replay_events(
+        &self,
+        run_id: Option<&str>,
+        since_seq: Option<u64>,
+        since_stream_id: Option<u64>,
+    ) -> EventReplayBatch {
+        self.event_log.replay(run_id, since_seq, since_stream_id)
     }
 
     pub fn broadcast_sink(&self) -> Arc<dyn EventSink> {
-        let tx = self.events_tx.clone();
+        let log = Arc::clone(&self.event_log);
         Arc::new(move |event: HarnessEvent| {
-            if let Err(err) = tx.send(event) {
-                tracing::debug!(
-                    code = "APP-001",
-                    error = %err,
-                    "Dropped broadcast event because no SSE subscribers are connected"
-                );
-            }
+            let _sequenced = log.publish(event);
         })
     }
 

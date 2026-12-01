@@ -137,6 +137,8 @@ fn emit_phase(
         message_id: message_id.to_string(),
         phase,
         detail,
+        seq: None,
+        terminal: phase.is_terminal(),
     }));
 }
 

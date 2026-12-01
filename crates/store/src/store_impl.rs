@@ -140,6 +140,10 @@ impl Store for SqliteStore {
         SqliteStore::set_active_child(self, conversation_id, parent_id, child_id)
     }
 
+    fn delete_message_node(&self, message_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_message_node(self, message_id)
+    }
+
     fn set_message_muted(
         &self,
         conversation_id: &str,
@@ -284,6 +288,50 @@ impl Store for SqliteStore {
         limit: usize,
     ) -> AppResult<Vec<RunTraceEvent>> {
         SqliteStore::list_run_trace(self, run_id, conversation_id, limit)
+    }
+
+    fn upsert_run_state(
+        &self,
+        run_id: &str,
+        parent_run_id: Option<&str>,
+        conversation_id: &str,
+        assistant_message_id: &str,
+        model_id: &str,
+        phase: kernel::HarnessPhase,
+    ) -> AppResult<()> {
+        SqliteStore::upsert_run_state(
+            self,
+            run_id,
+            parent_run_id,
+            conversation_id,
+            assistant_message_id,
+            model_id,
+            phase,
+        )
+    }
+
+    fn update_run_tool_state(
+        &self,
+        run_id: &str,
+        tool_name: &str,
+        status: &str,
+    ) -> AppResult<()> {
+        SqliteStore::update_run_tool_state(self, run_id, tool_name, status)
+    }
+
+    fn recover_interrupted_runs(&self) -> AppResult<Vec<kernel::InterruptedRunInfo>> {
+        SqliteStore::recover_interrupted_runs(self)
+    }
+
+    fn count_in_progress_runs(&self) -> AppResult<usize> {
+        SqliteStore::count_in_progress_runs(self)
+    }
+
+    fn list_interrupted_runs(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<kernel::InterruptedRunInfo>> {
+        SqliteStore::list_interrupted_runs(self, conversation_id)
     }
 
     fn list_palaces(&self) -> AppResult<Vec<kernel::PalaceConfig>> {

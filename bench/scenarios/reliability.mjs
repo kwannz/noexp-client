@@ -5,6 +5,8 @@ import { performance } from "node:perf_hooks";
 import { readAssistant, sleep, summariseRun } from "../lib/client.mjs";
 import { newConversation, runTracked, startGroup, textKept, upstreamGaps } from "../lib/group.mjs";
 import { fmtMs, fmtS } from "../lib/scorecard.mjs";
+import { runEventReconnect } from "./event-reconnect.mjs";
+import { runUiRecovery } from "./ui-recovery.mjs";
 
 const okChunks = (label, n = 6) => Array.from({ length: n }, (_, i) => (i === n - 1 ? `${label}-end.` : `${label}${i} `));
 
@@ -254,4 +256,6 @@ export async function runReliability(ctx) {
   } finally {
     if (g) await g.stop();
   }
+  await runEventReconnect(ctx);
+  await runUiRecovery(ctx);
 }

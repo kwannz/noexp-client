@@ -1,10 +1,11 @@
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
@@ -15,11 +16,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream;
 use kernel::{AppError, Command};
+use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
-use app::AppContext;
+use app::{AppContext, SequencedStreamEvent};
 
 use crate::auth::{exchange_handler, logout_handler, session_handler, AuthManager};
 use crate::middleware::{host_and_origin_guard, HostOriginPolicy};
@@ -46,6 +48,7 @@ pub fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
         .route("/api/auth/logout", post(logout_handler))
         .route("/api/command", post(command_handler))
         .route("/api/events", get(events_handler))
+        .route("/api/events/replay", get(replay_events_handler))
         .route("/api/telemetry/ingest", post(telemetry_ingest_handler))
         .route("/api/feedback/ingest", post(feedback_ingest_handler))
         .route("/api/monitor/summary", get(monitor_summary_handler))
@@ -85,80 +88,163 @@ async fn command_handler(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct EventsQuery {
+    since_seq: Option<u64>,
+    since_id: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ReplayEventsQuery {
+    run_id: Option<String>,
+    since_seq: Option<u64>,
+    since_id: Option<u64>,
+}
+
+fn parse_last_event_id(headers: &HeaderMap, query: &EventsQuery) -> Option<u64> {
+    if let Some(raw) = headers.get("last-event-id") {
+        if let Ok(text) = raw.to_str() {
+            if let Ok(parsed) = text.trim().parse::<u64>() {
+                return Some(parsed);
+            }
+        }
+    }
+    query.since_id.or(query.since_seq)
+}
+
+fn format_sse_sequenced_frame(item: &SequencedStreamEvent) -> String {
+    match serde_json::to_string(&item.event) {
+        Ok(json_line) => format!("id: {}\ndata: {json_line}\n\n", item.stream_id),
+        Err(err) => format!(": serialize_error {err}\n\n"),
+    }
+}
+
+async fn replay_events_handler(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<ReplayEventsQuery>,
+) -> Response {
+    if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
+        return auth_err.into_response();
+    }
+    let batch = state.ctx.replay_events(
+        query.run_id.as_deref(),
+        query.since_seq,
+        query.since_id,
+    );
+    (StatusCode::OK, Json(batch)).into_response()
+}
+
+struct EventsStreamState {
+    send_connected: bool,
+    pending_resync: Option<u64>,
+    backlog: VecDeque<SequencedStreamEvent>,
+    last_sent_id: u64,
+    rx: tokio::sync::broadcast::Receiver<SequencedStreamEvent>,
+    shutdown_rx: watch::Receiver<bool>,
+    keepalive: tokio::time::Interval,
+}
+
 async fn events_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
+    Query(query): Query<EventsQuery>,
 ) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
 
-    let rx = state.ctx.subscribe_events();
+    let since_stream_id = parse_last_event_id(&headers, &query);
+    let sub = state.ctx.subscribe_events_from(since_stream_id);
     let shutdown_rx = state.shutdown_rx.clone();
     let keepalive = tokio::time::interval(Duration::from_secs(EVENT_KEEPALIVE_SECS));
-
-    let event_stream = stream::unfold(
-        (true, rx, shutdown_rx, keepalive),
-        |(send_connected, mut rx, mut shutdown_rx, mut keepalive)| async move {
-            if *shutdown_rx.borrow() {
-                return None;
-            }
-            if send_connected {
-                // Flush headers immediately so `fetch()` resolves without waiting for the first run event.
-                keepalive.tick().await;
-                return Some((
-                    Ok::<String, Infallible>(": connected\n\n".to_string()),
-                    (false, rx, shutdown_rx, keepalive),
-                ));
-            }
-
-            loop {
-                tokio::select! {
-                    biased;
-                    changed = shutdown_rx.changed() => {
-                        if changed.is_err() || *shutdown_rx.borrow() {
-                            return None;
-                        }
-                    }
-                    recv_res = rx.recv() => {
-                        match recv_res {
-                            Ok(event) => {
-                                match serde_json::to_string(&event) {
-                                    Ok(json_line) => {
-                                        return Some((
-                                            Ok::<String, Infallible>(format!("data: {json_line}\n\n")),
-                                            (false, rx, shutdown_rx, keepalive),
-                                        ));
-                                    }
-                                    Err(err) => {
-                                        return Some((
-                                            Ok::<String, Infallible>(format!(": serialize_error {err}\n\n")),
-                                            (false, rx, shutdown_rx, keepalive),
-                                        ));
-                                    }
-                                }
-                            }
-                            Err(RecvError::Lagged(skipped)) => {
-                                return Some((
-                                    Ok::<String, Infallible>(format!(
-                                        "data: {{\"event\":\"system:lagged\",\"payload\":{{\"skipped\":{skipped}}}}}\n\n"
-                                    )),
-                                    (false, rx, shutdown_rx, keepalive),
-                                ));
-                            }
-                            Err(RecvError::Closed) => return None,
-                        }
-                    }
-                    _ = keepalive.tick() => {
-                        return Some((
-                            Ok::<String, Infallible>(": keepalive\n\n".to_string()),
-                            (false, rx, shutdown_rx, keepalive),
-                        ));
-                    }
-                }
+    let initial_state = EventsStreamState {
+        send_connected: true,
+        pending_resync: if sub.resync_required {
+            Some(sub.head_stream_id)
+        } else {
+            None
+        },
+        backlog: VecDeque::from(sub.backlog),
+        last_sent_id: if sub.resync_required {
+            0
+        } else {
+            match since_stream_id {
+                Some(id) => id,
+                None => 0,
             }
         },
-    );
+        rx: sub.rx,
+        shutdown_rx,
+        keepalive,
+    };
+
+    let event_stream = stream::unfold(initial_state, |mut st| async move {
+        if *st.shutdown_rx.borrow() {
+            return None;
+        }
+        if st.send_connected {
+            // Flush headers immediately so `fetch()` resolves without waiting for the first run event.
+            st.keepalive.tick().await;
+            st.send_connected = false;
+            return Some((Ok::<String, Infallible>(": connected\n\n".to_string()), st));
+        }
+        if let Some(head_stream_id) = st.pending_resync.take() {
+            return Some((
+                Ok::<String, Infallible>(format!(
+                    "data: {{\"event\":\"system:resync\",\"payload\":{{\"reason\":\"gap_evicted\",\"headStreamId\":{head_stream_id}}}}}\n\n"
+                )),
+                st,
+            ));
+        }
+        if let Some(item) = st.backlog.pop_front() {
+            st.last_sent_id = st.last_sent_id.max(item.stream_id);
+            return Some((
+                Ok::<String, Infallible>(format_sse_sequenced_frame(&item)),
+                st,
+            ));
+        }
+
+        loop {
+            tokio::select! {
+                biased;
+                changed = st.shutdown_rx.changed() => {
+                    if changed.is_err() || *st.shutdown_rx.borrow() {
+                        return None;
+                    }
+                }
+                recv_res = st.rx.recv() => {
+                    match recv_res {
+                        Ok(item) => {
+                            if item.stream_id <= st.last_sent_id {
+                                continue;
+                            }
+                            st.last_sent_id = item.stream_id;
+                            return Some((
+                                Ok::<String, Infallible>(format_sse_sequenced_frame(&item)),
+                                st,
+                            ));
+                        }
+                        Err(RecvError::Lagged(skipped)) => {
+                            return Some((
+                                Ok::<String, Infallible>(format!(
+                                    "data: {{\"event\":\"system:lagged\",\"payload\":{{\"skipped\":{skipped}}}}}\n\n"
+                                )),
+                                st,
+                            ));
+                        }
+                        Err(RecvError::Closed) => return None,
+                    }
+                }
+                _ = st.keepalive.tick() => {
+                    return Some((
+                        Ok::<String, Infallible>(": keepalive\n\n".to_string()),
+                        st,
+                    ));
+                }
+            }
+        }
+    });
 
     let mut resp = Response::new(Body::from_stream(event_stream));
     *resp.status_mut() = StatusCode::OK;

@@ -118,6 +118,62 @@ impl HarnessRunner {
         }
     }
 
+    /// Deletes the placeholder assistant node when a run fails or is cancelled with zero
+    /// received content and zero reasoning (Card 1.5 / M4). Preserves any non-empty partial text.
+    pub(crate) fn cleanup_empty_assistant_if_needed(
+        &self,
+        run_id: &str,
+        assistant_message_id: &str,
+        content: &str,
+        reasoning: &str,
+        context_label: &str,
+    ) {
+        if !content.trim().is_empty() || !reasoning.trim().is_empty() {
+            self.persist_partial_output(
+                run_id,
+                assistant_message_id,
+                content,
+                reasoning,
+                context_label,
+            );
+            return;
+        }
+        let persisted_has_text = match self.store.get_message_node(assistant_message_id) {
+            Ok(node) => {
+                !node.content.trim().is_empty()
+                    || node
+                        .reasoning
+                        .as_deref()
+                        .is_some_and(|r| !r.trim().is_empty())
+            }
+            Err(AppError::NotFound(_)) => return,
+            Err(err) => {
+                tracing::warn!(
+                    code = "RUN-019",
+                    run_id = %run_id,
+                    message_id = %assistant_message_id,
+                    context = %context_label,
+                    error = %err,
+                    "Failed to inspect assistant placeholder before empty cleanup"
+                );
+                return;
+            }
+        };
+        if persisted_has_text {
+            return;
+        }
+        if let Err(del_err) = self.store.delete_message_node(assistant_message_id) {
+            tracing::warn!(
+                code = "RUN-019",
+                run_id = %run_id,
+                message_id = %assistant_message_id,
+                context = %context_label,
+                error = %del_err,
+                "Failed to delete empty assistant placeholder after failed/cancelled run"
+            );
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn finalize_cancelled(
         &self,
@@ -130,17 +186,29 @@ impl HarnessRunner {
         sink: &dyn EventSink,
     ) -> AppResult<RunOutcome> {
         let reasoning_opt = (!partial_reasoning.is_empty()).then_some(partial_reasoning);
-        self.store.update_message_content_and_usage(
-            &prepared.assistant_message_id,
-            partial_content,
-            reasoning_opt,
-            None,
-        )?;
-        if reasoning_duration_ms.is_some() {
-            self.store.update_message_reasoning_duration(
+        let is_empty_reply =
+            partial_content.trim().is_empty() && partial_reasoning.trim().is_empty();
+        if is_empty_reply {
+            self.cleanup_empty_assistant_if_needed(
+                &prepared.run_id,
                 &prepared.assistant_message_id,
-                reasoning_duration_ms,
+                partial_content,
+                partial_reasoning,
+                "run_cancelled_empty",
+            );
+        } else {
+            self.store.update_message_content_and_usage(
+                &prepared.assistant_message_id,
+                partial_content,
+                reasoning_opt,
+                None,
             )?;
+            if reasoning_duration_ms.is_some() {
+                self.store.update_message_reasoning_duration(
+                    &prepared.assistant_message_id,
+                    reasoning_duration_ms,
+                )?;
+            }
         }
         let balance_usd = self.store.get_config()?.balance_usd;
         let cancel_msg = detail
@@ -268,6 +336,8 @@ impl HarnessRunner {
             budget,
             reasoning_duration_ms,
             grounding_warnings,
+            seq: None,
+            terminal: true,
         }));
 
         Ok(RunOutcome {

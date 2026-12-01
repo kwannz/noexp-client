@@ -138,16 +138,40 @@ pub struct CompactionSegment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ModelCalibration { pub model_id: String, pub factor: f64, pub sample_count: u32, pub updated_at: String }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct InterruptedRunInfo {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    #[serde(default)] #[ts(optional = nullable)] pub last_tool_name: Option<String>,
+    #[serde(default)] pub had_in_progress_tool: bool,
+    pub interrupted_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationTreeView {
     pub conversation: Conversation,
     #[ts(type = "Record<string, MessageNode>")] pub nodes: HashMap<String, MessageNode>,
     pub active_path: Vec<MessageNode>, pub budget: TokenBudget,
+    #[serde(default)] pub interrupted_runs: Vec<InterruptedRunInfo>,
 }
 
 // --- Sprint 2 & Sprint 3 shared DTOs ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum HarnessPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed }
+pub enum HarnessPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed, Interrupted }
+impl HarnessPhase {
+    pub fn is_terminal(self) -> bool {
+        match self {
+            Self::Idle
+            | Self::CompilingPrompt
+            | Self::Streaming
+            | Self::ExecutingTool
+            | Self::AwaitingApproval
+            | Self::SelfHealing => false,
+            Self::Completed | Self::Cancelled | Self::Failed | Self::Interrupted => true,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]

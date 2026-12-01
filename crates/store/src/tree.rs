@@ -35,12 +35,14 @@ impl TreeEngine {
 
         let active_path = reconstruct_active_path(conversation.root_message_id.as_deref(), &nodes);
         let budget = self.compute_budget_for(&conversation, &active_path)?;
+        let interrupted_runs = self.store.list_interrupted_runs(conversation_id)?;
 
         Ok(ConversationTreeView {
             conversation,
             nodes,
             active_path,
             budget,
+            interrupted_runs,
         })
     }
 

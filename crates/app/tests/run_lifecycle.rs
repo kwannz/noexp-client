@@ -1,0 +1,405 @@
+//! Card 1.5 / M4: exercise the real runner, SQLite message tree, and prompt compiler
+//! in an isolated directory to verify empty assistant replies are removed on failure/cancel
+//! while partial streamed output is preserved (B8/B10).
+use std::sync::{Arc, Mutex};
+
+use app::AppContext;
+use core::compile_prompt;
+use drivers::{EgoLiteDriver, SystemSshExecutor};
+use kernel::{
+    EventSink, GlobalConfig, HarnessEvent, HarnessPhase, MessageNode, MessageRole,
+    SendMessageRequest, Store,
+};
+use net::HttpModelClient;
+use store::{MemorySecretStore, SqliteStore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+#[test]
+fn failed_or_cancelled_empty_reply_is_removed_from_the_message_tree() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for cancel in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let sqlite = SqliteStore::open_with_secret_backend(
+                dir.path().join("lifecycle.db"),
+                Arc::new(MemorySecretStore::default()),
+            )
+            .unwrap();
+            let store: Arc<dyn Store> = Arc::new(sqlite);
+            let ctx = AppContext::with_ports_and_dirs(
+                store,
+                Arc::new(HttpModelClient::default()),
+                Arc::new(EgoLiteDriver::default()),
+                Arc::new(SystemSshExecutor::default()),
+                dir.path().join("palaces"),
+                dir.path(),
+            )
+            .unwrap();
+            let conversation = ctx.create_conversation(None, None, None).unwrap();
+            let (started, prepared) = ctx
+                .runner
+                .prepare_send_message(&SendMessageRequest {
+                    conversation_id: conversation.id.clone(),
+                    parent_id: None,
+                    content: "Keep this user message when generation fails.".into(),
+                    model: None,
+                    preset_id: None,
+                    attachments: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                })
+                .unwrap();
+            assert!(ctx
+                .store
+                .get_message_node(&started.assistant_message_id)
+                .is_ok());
+            if cancel {
+                assert!(ctx.runner.cancel_run(&started.run_id));
+            }
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let captured = Arc::clone(&events);
+            let sink: Arc<dyn EventSink> = Arc::new(move |event| {
+                captured.lock().unwrap().push(event);
+            });
+            let result = ctx.runner.execute_run(prepared, sink).await;
+            if cancel {
+                assert!(result.unwrap().cancelled);
+            } else {
+                assert!(result.is_err(), "missing gateway credentials must fail");
+            }
+            let terminal_count = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        HarnessEvent::Phase(p)
+                            if matches!(
+                                p.phase,
+                                HarnessPhase::Completed
+                                    | HarnessPhase::Cancelled
+                                    | HarnessPhase::Failed
+                            )
+                    )
+                })
+                .count();
+            assert_eq!(terminal_count, 1);
+            let view = ctx.store.get_tree_view(&conversation.id).unwrap();
+            assert!(
+                !view.nodes.contains_key(&started.assistant_message_id),
+                "M4: failed/cancelled empty assistant must be deleted (cancel={cancel})"
+            );
+            assert_eq!(view.active_path.len(), 1);
+            assert!(view.active_path[0].children_ids.is_empty());
+            assert_eq!(view.active_path[0].active_child_id, None);
+        }
+    });
+}
+
+#[test]
+fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assistant() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 4096];
+            let _ = socket.read(&mut req_buf).await;
+            let header = concat!(
+                "HTTP/1.1 200 OK\r\n",
+                "Content-Type: text/event-stream\r\n",
+                "Cache-Control: no-cache\r\n",
+                "Connection: close\r\n\r\n"
+            );
+            socket.write_all(header.as_bytes()).await.unwrap();
+            for chunk in ["partial-", "chunk-"] {
+                let frame = format!(
+                    "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{chunk}\"}}}}]}}\n\n"
+                );
+                socket.write_all(frame.as_bytes()).await.unwrap();
+                socket.flush().await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let sqlite = SqliteStore::open_with_secret_backend(
+            dir.path().join("partial.db"),
+            Arc::new(MemorySecretStore::default()),
+        )
+        .unwrap();
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let ctx = AppContext::with_ports_and_dirs(
+            store,
+            Arc::new(HttpModelClient::default()),
+            Arc::new(EgoLiteDriver::default()),
+            Arc::new(SystemSshExecutor::default()),
+            dir.path().join("palaces"),
+            dir.path(),
+        )
+        .unwrap();
+        let mut cfg = ctx.store.get_config().unwrap();
+        cfg.gateway_base_url = format!("http://{addr}/v1");
+        cfg.api_key = "test-key".to_string();
+        ctx.store.save_config(&cfg).unwrap();
+
+        let conversation = ctx.create_conversation(None, Some("gpt-4.1".into()), None).unwrap();
+        let (started, prepared) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conversation.id.clone(),
+                parent_id: None,
+                content: "Stream partial text then cancel.".into(),
+                model: Some("gpt-4.1".into()),
+                preset_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+            })
+            .unwrap();
+
+        let runner_for_cancel = ctx.runner.clone();
+        let run_id_for_cancel = started.run_id.clone();
+        let delta_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let delta_count_sink = Arc::clone(&delta_count);
+        let sink: Arc<dyn EventSink> = Arc::new(move |event| {
+            if matches!(event, HarnessEvent::Delta(_)) {
+                let n = delta_count_sink.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if n == 2 {
+                    runner_for_cancel.cancel_run(&run_id_for_cancel);
+                }
+            }
+        });
+
+        let outcome = ctx.runner.execute_run(prepared, sink).await.unwrap();
+        assert!(outcome.cancelled);
+        let view = ctx.store.get_tree_view(&conversation.id).unwrap();
+        let assistant = view
+            .nodes
+            .get(&started.assistant_message_id)
+            .expect("partial assistant message must be preserved on mid-stream cancel");
+        assert_eq!(assistant.content, "partial-chunk-");
+        server_task.abort();
+
+        // Also verify prompt compiler filters out any empty assistant messages in history (M4)
+        let history = vec![
+            MessageNode {
+                id: "u1".into(),
+                conversation_id: conversation.id.clone(),
+                parent_id: None,
+                children_ids: vec!["a1".into()],
+                active_child_id: Some("a1".into()),
+                role: MessageRole::User,
+                model: None,
+                content: "first prompt".into(),
+                reasoning: None,
+                reasoning_duration_ms: None,
+                muted_from_context: false,
+                token_count: 4,
+                attachments: Vec::new(),
+                token_usage: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+            },
+            MessageNode {
+                id: "a1".into(),
+                conversation_id: conversation.id.clone(),
+                parent_id: Some("u1".into()),
+                children_ids: vec!["u2".into()],
+                active_child_id: Some("u2".into()),
+                role: MessageRole::Assistant,
+                model: Some("gpt-4.1".into()),
+                content: "   ".into(),
+                reasoning: None,
+                reasoning_duration_ms: None,
+                muted_from_context: false,
+                token_count: 1,
+                attachments: Vec::new(),
+                token_usage: None,
+                created_at: "2026-01-01T00:00:01Z".into(),
+            },
+            MessageNode {
+                id: "u2".into(),
+                conversation_id: conversation.id.clone(),
+                parent_id: Some("a1".into()),
+                children_ids: Vec::new(),
+                active_child_id: None,
+                role: MessageRole::User,
+                model: None,
+                content: "second prompt".into(),
+                reasoning: None,
+                reasoning_duration_ms: None,
+                muted_from_context: false,
+                token_count: 4,
+                attachments: Vec::new(),
+                token_usage: None,
+                created_at: "2026-01-01T00:00:02Z".into(),
+            },
+        ];
+        let compiled = compile_prompt(
+            &GlobalConfig::default(),
+            None,
+            None,
+            &history,
+            128_000,
+            false,
+            false,
+        );
+        assert!(
+            !compiled
+                .messages
+                .iter()
+                .any(|m| m.role == "assistant" && m.content.trim().is_empty()),
+            "M4: prompt compiler must filter empty assistant messages from history"
+        );
+        assert_eq!(compiled.messages.len(), 2);
+    });
+}
+
+#[test]
+fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partial_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("crash-recovery.db");
+
+    let (conv_id, run_id, assistant_msg_id) = {
+        let sqlite = SqliteStore::open_with_secret_backend(
+            &db_path,
+            Arc::new(MemorySecretStore::default()),
+        )
+        .unwrap();
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let ctx = AppContext::with_ports_and_dirs(
+            store,
+            Arc::new(HttpModelClient::default()),
+            Arc::new(EgoLiteDriver::default()),
+            Arc::new(SystemSshExecutor::default()),
+            dir.path().join("palaces"),
+            dir.path(),
+        )
+        .unwrap();
+        let conv = ctx.create_conversation(Some("Crash Test".into()), None, None).unwrap();
+        let (started, _prepared) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv.id.clone(),
+                parent_id: None,
+                content: "Start a long task before crash".into(),
+                model: None,
+                preset_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+            })
+            .unwrap();
+        // Simulate partial streamed output flushed before SIGKILL and an in-progress run_trace
+        ctx.store
+            .update_message_content_and_usage(
+                &started.assistant_message_id,
+                "already received text before crash",
+                None,
+                None,
+            )
+            .unwrap();
+        ctx.store
+            .append_run_trace(&kernel::RunTraceEvent {
+                run_id: started.run_id.clone(),
+                parent_run_id: None,
+                conversation_id: conv.id.clone(),
+                seq: 1,
+                ts: String::new(),
+                phase: "compiling_prompt".into(),
+                turn: 0,
+                attempt: 0,
+                step: 0,
+                role: Some("assistant".into()),
+                event: "run_start".into(),
+                error_code: None,
+                summary: "model=gpt-4.1".into(),
+            })
+            .unwrap();
+        ctx.store
+            .append_run_trace(&kernel::RunTraceEvent {
+                run_id: started.run_id.clone(),
+                parent_run_id: None,
+                conversation_id: conv.id.clone(),
+                seq: 2,
+                ts: String::new(),
+                phase: "executing_tool".into(),
+                turn: 1,
+                attempt: 0,
+                step: 1,
+                role: Some("assistant".into()),
+                event: "tool_start".into(),
+                error_code: None,
+                summary: "tool=workspace_terminal_exec".into(),
+            })
+            .unwrap();
+        (conv.id, started.run_id, started.assistant_message_id)
+    };
+
+    // Reopen AppContext on the same SQLite database (simulating restart after crash).
+    let sqlite_reopened = SqliteStore::open_with_secret_backend(
+        &db_path,
+        Arc::new(MemorySecretStore::default()),
+    )
+    .unwrap();
+    let store_reopened: Arc<dyn Store> = Arc::new(sqlite_reopened);
+    let ctx_reopened = AppContext::with_ports_and_dirs(
+        store_reopened,
+        Arc::new(HttpModelClient::default()),
+        Arc::new(EgoLiteDriver::default()),
+        Arc::new(SystemSshExecutor::default()),
+        dir.path().join("palaces"),
+        dir.path(),
+    )
+    .unwrap();
+
+    let trace = ctx_reopened
+        .store
+        .list_run_trace(Some(&run_id), None, 100)
+        .unwrap();
+    let interrupted_events: Vec<_> = trace
+        .iter()
+        .filter(|e| e.run_id == run_id && e.event == "run_interrupted")
+        .collect();
+    assert_eq!(
+        interrupted_events.len(),
+        1,
+        "R5: startup recovery must record exactly one run_interrupted event"
+    );
+    assert_eq!(interrupted_events[0].phase, "interrupted");
+    assert!(
+        trace
+            .iter()
+            .any(|e| e.run_id == run_id && e.event == "tool_interrupted"),
+        "R5: in-progress tool call must be marked tool_interrupted with unknown outcome"
+    );
+
+    let view = ctx_reopened.store.get_tree_view(&conv_id).unwrap();
+    let msg = view
+        .nodes
+        .get(&assistant_msg_id)
+        .expect("partial assistant text must survive crash recovery");
+    assert_eq!(msg.content, "already received text before crash");
+    assert_eq!(
+        ctx_reopened.store.count_in_progress_runs().unwrap(),
+        0,
+        "R5: in_progress_run_count must be 0 after startup recovery"
+    );
+    assert_eq!(view.interrupted_runs.len(), 1);
+    assert_eq!(view.interrupted_runs[0].run_id, run_id);
+    assert_eq!(view.interrupted_runs[0].message_id, assistant_msg_id);
+    assert!(view.interrupted_runs[0].had_in_progress_tool);
+    assert_eq!(
+        view.interrupted_runs[0].last_tool_name.as_deref(),
+        Some("workspace_terminal_exec")
+    );
+}

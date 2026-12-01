@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -7,8 +8,14 @@ import {
   Eye,
   EyeOff,
   GitBranch,
+  Play,
 } from "lucide-react";
-import type { HarnessPhase, MessageNode, ModelSpec } from "@/core/bindings";
+import type {
+  HarnessPhase,
+  InterruptedRunInfo,
+  MessageNode,
+  ModelSpec,
+} from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
@@ -76,6 +83,8 @@ export interface ChatMessageItemProps {
   models: ModelSpec[];
   highlighted?: boolean;
   locatableMessageIds?: ReadonlySet<string>;
+  interruptedRun?: InterruptedRunInfo | null;
+  onContinueInterruptedRun?: (info: InterruptedRunInfo) => void;
   onSwitchBranch: (parentId: string, childId: string, dir: -1 | 1) => void;
   onRetryWithModel: (assistantMessageId: string, modelId: string) => void;
   onRetryOpenChange: (messageId: string, open: boolean) => void;
@@ -99,6 +108,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   models,
   highlighted = false,
   locatableMessageIds,
+  interruptedRun = null,
+  onContinueInterruptedRun,
   onSwitchBranch,
   onRetryWithModel,
   onRetryOpenChange,
@@ -174,6 +185,15 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             <Badge variant="neutral" className="text-[10px]">
               <EyeOff className="h-2.5 w-2.5" />
               {t("chat.excludedFromContext")}
+            </Badge>
+          )}
+          {interruptedRun && !isStreamingThis && (
+            <Badge
+              variant="neutral"
+              className="text-[10px] border-accent-warm/45 text-accent-warm bg-[var(--accent-warm-soft)]/60"
+            >
+              <AlertTriangle className="h-2.5 w-2.5" />
+              {t("chat.runInterruptedBadge")}
             </Badge>
           )}
         </div>
@@ -287,6 +307,39 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               onPreviewArtifact={onPreviewArtifact}
             />
           ) : null}
+
+          {interruptedRun && !isStreamingThis && (
+            <div
+              data-testid={`interrupted-run-banner-${msg.id}`}
+              role="status"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-accent-warm/45 bg-[var(--accent-warm-soft)]/55 px-3.5 py-2.5 text-[12px]"
+            >
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 font-medium text-accent-warm">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("chat.runInterruptedNotice")}</span>
+                </div>
+                {interruptedRun.hadInProgressTool && interruptedRun.lastToolName && (
+                  <div className="text-[11.5px] text-ink-secondary">
+                    {t("chat.runInterruptedToolUnknown", {
+                      tool: interruptedRun.lastToolName,
+                    })}
+                  </div>
+                )}
+              </div>
+              {onContinueInterruptedRun && (
+                <button
+                  type="button"
+                  data-testid="continue-interrupted-run-btn"
+                  onClick={() => onContinueInterruptedRun(interruptedRun)}
+                  className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-accent-warm text-white text-[12px] font-medium hover:opacity-90 active:scale-[0.98] transition-all shrink-0"
+                >
+                  <Play className="h-3 w-3" />
+                  <span>{t("chat.continueInterruptedRun")}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

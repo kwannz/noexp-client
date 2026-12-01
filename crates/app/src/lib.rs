@@ -7,6 +7,7 @@ pub mod dispatch_schedule;
 pub mod dispatch_stage7;
 pub mod dispatch_tasks;
 pub mod dispatch_workspace;
+pub mod event_log;
 pub mod logging;
 pub mod memory_router;
 pub mod preview;
@@ -18,6 +19,7 @@ pub mod wiring;
 mod tests_dispatch;
 
 pub use background_tracker::BackgroundTaskTracker;
+pub use event_log::{EventReplayBatch, EventReplayLog, EventSubscription, SequencedStreamEvent};
 pub use logging::{enforce_log_retention, init_logging, TracingLogSink};
 pub use net::report::{process_reporter_token, sanitize_log_line, REPORTER_TOKEN_HEADER};
 pub use preview::{PREVIEW_SANDBOX_CSP, PREVIEW_SANDBOX_HTML};

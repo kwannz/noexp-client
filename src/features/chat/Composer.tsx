@@ -579,7 +579,9 @@ export function Composer({
                     ? "bg-accent-rose animate-pulse"
                     : harnessPhase === "failed" || harnessPhase === "cancelled"
                       ? "bg-accent-rose"
-                      : "bg-accent-warm animate-breath-glow",
+                      : harnessPhase === "interrupted"
+                        ? "bg-accent-warm"
+                        : "bg-accent-warm animate-breath-glow",
                 )}
               />
               <span className="font-medium text-ink-primary">

@@ -762,6 +762,17 @@ export const ipc = {
   ...createGoalTransport(callCommand),
   ...createWorkspaceTransport(callCommand),
 
+  async replayEvents(params: {
+    runId?: string;
+    sinceSeq?: number;
+    sinceId?: number;
+  }) {
+    if (isTauriRuntime()) {
+      return { events: [], resyncRequired: true, headStreamId: 0 };
+    }
+    return httpClient.replayEvents(params);
+  },
+
   async listen<K extends HarnessEventName>(
     event: K,
     handler: (payload: HarnessEventPayload<K>) => void,

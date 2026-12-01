@@ -338,7 +338,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         .await
         .expect("set Supervised mode");
 
-        let mut rx = ctx.subscribe_events();
+        let mut rx = ctx.subscribe_events_from(None).rx;
         let ctx_for_resolver = Arc::clone(&ctx);
         let sink_for_resolver = Arc::clone(&sink);
         let resolver = tokio::spawn(async move {
@@ -409,7 +409,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         // Verify TerminalStreamChunk was broadcast
         let mut saw_stream_chunk = false;
         while let Ok(ev) = rx.try_recv() {
-            if matches!(ev, HarnessEvent::TerminalStreamChunk(_)) {
+            if matches!(ev.event, HarnessEvent::TerminalStreamChunk(_)) {
                 saw_stream_chunk = true;
             }
         }

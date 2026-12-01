@@ -98,6 +98,8 @@ fn emit_sub_phase(
         message_id: format!("sub-msg-{run_id}"),
         phase,
         detail,
+        seq: None,
+        terminal: phase.is_terminal(),
     }));
 }
 

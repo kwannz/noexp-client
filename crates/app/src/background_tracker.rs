@@ -497,18 +497,25 @@ impl AppContext {
     /// Interactive Desktop commands emit directly to `make_tauri_event_sink` without using
     /// `events_tx`, so this forwarder produces zero duplicate events.
     pub fn spawn_background_event_forwarder(&self, sink: Arc<dyn EventSink>) {
-        let mut rx = self.subscribe_events();
+        let mut rx = self.subscribe_events_from(None).rx;
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(
+                    Ok(sequenced) => match sequenced.event {
                         ev @ (HarnessEvent::BackgroundTaskUpdated(_)
                         | HarnessEvent::ApprovalRequired(_)
                         | HarnessEvent::ApprovalResolved(_)
                         | HarnessEvent::Done(_)
-                        | HarnessEvent::Error(_)),
-                    ) => sink.emit(ev),
-                    Ok(_) => {}
+                        | HarnessEvent::Error(_)) => sink.emit(ev),
+                        HarnessEvent::Phase(_)
+                        | HarnessEvent::Reasoning(_)
+                        | HarnessEvent::Delta(_)
+                        | HarnessEvent::AttemptReset(_)
+                        | HarnessEvent::BrowserSpaceUpdated(_)
+                        | HarnessEvent::SshStatusUpdated(_)
+                        | HarnessEvent::MemoryRemembered(_)
+                        | HarnessEvent::TerminalStreamChunk(_) => {}
+                    },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
@@ -713,6 +720,9 @@ impl EventSink for AgentRunTrackingSink {
                         (BackgroundTaskStatus::Cancelled, "cancelled", None)
                     }
                     HarnessPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
+                    HarnessPhase::Interrupted => {
+                        (BackgroundTaskStatus::Failed, "interrupted", None)
+                    }
                 };
                 let summary = p
                     .detail

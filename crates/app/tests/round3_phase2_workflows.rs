@@ -55,7 +55,7 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
 
         let ctx = Arc::new(AppContext::open_in_memory().expect("open AppContext"));
         let sink = ctx.broadcast_sink();
-        let mut rx = ctx.subscribe_events();
+        let mut rx = ctx.subscribe_events_from(None).rx;
 
         let conv: Conversation = serde_json::from_value(
             ctx.dispatch(
@@ -285,7 +285,7 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
         // Verify real-time BackgroundTaskUpdated events were broadcast
         let mut bg_events = 0usize;
         while let Ok(ev) = rx.try_recv() {
-            if matches!(ev, HarnessEvent::BackgroundTaskUpdated(_)) {
+            if matches!(ev.event, HarnessEvent::BackgroundTaskUpdated(_)) {
                 bg_events += 1;
             }
         }
