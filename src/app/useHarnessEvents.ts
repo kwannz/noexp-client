@@ -73,13 +73,23 @@ export function useHarnessEvents({
   setPendingApprovals,
   setSpaces,
   setSshProfiles,
-  showToast,
-  approvalDeclinedText,
+  showToast: showToastProp,
+  approvalDeclinedText: approvalDeclinedTextProp,
   onGroundingWarnings,
   onRunFinishedForConv,
 }: UseHarnessEventsParams) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const attemptTrackerRef = useRef(createAttemptRollbackTracker());
+  const showToastRef = useRef(showToastProp);
+  showToastRef.current = showToastProp;
+  const approvalDeclinedTextRef = useRef(approvalDeclinedTextProp);
+  approvalDeclinedTextRef.current = approvalDeclinedTextProp;
+  const onGroundingWarningsRef = useRef(onGroundingWarnings);
+  onGroundingWarningsRef.current = onGroundingWarnings;
+  const onRunFinishedForConvRef = useRef(onRunFinishedForConv);
+  onRunFinishedForConvRef.current = onRunFinishedForConv;
 
   useEffect(() => {
     const unlisteners: UnlistenFn[] = [];
@@ -126,7 +136,7 @@ export function useHarnessEvents({
                 ev.detail,
               )
             ) {
-              showToast(t("ssh.cancelledRemoteNotice"), "info");
+              showToastRef.current(tRef.current("ssh.cancelledRemoteNotice"), "info");
             }
             if (ev.messageId) {
               attemptTracker.clear(ev.messageId);
@@ -254,11 +264,12 @@ export function useHarnessEvents({
               };
             });
           }
-          if (ev.groundingWarnings && ev.groundingWarnings.length > 0) {
-            onGroundingWarnings?.(ev.messageId, ev.groundingWarnings);
-          }
+          onGroundingWarningsRef.current?.(
+            ev.messageId,
+            ev.groundingWarnings ?? [],
+          );
           if (activeConvIdRef.current === ev.conversationId) {
-            onRunFinishedForConv?.(ev.conversationId);
+            onRunFinishedForConvRef.current?.(ev.conversationId);
             void ipc.getConversationTree(ev.conversationId).then((view) => {
               setTreeView(view);
               const finished = view.nodes[ev.messageId];
@@ -286,13 +297,18 @@ export function useHarnessEvents({
         }),
 
         ipc.listen("harness:error", (ev) => {
+          const showToast = showToastRef.current;
+          const approvalDeclinedText = approvalDeclinedTextRef.current;
           const errText = ev.message || "Request failed";
           const isTerminal =
             typeof ev.terminal === "boolean"
               ? ev.terminal
               : !(typeof ev.retryAttempt === "number" && ev.retryAttempt > 0);
-          // U-09: User-declined confirmation displays neutral notice instead of red error
-          if (isUserApprovalDecline(errText)) {
+          // U-09: User-declined confirmation (strictly GRD-001) displays neutral notice instead of red error
+          const declinedByUser = ev.errorCode
+            ? isUserApprovalDecline(ev)
+            : isUserApprovalDecline(errText);
+          if (declinedByUser) {
             showToast(approvalDeclinedText, "info");
             if (isTerminal) {
               setActiveRunId(null);
@@ -307,7 +323,7 @@ export function useHarnessEvents({
               ? `Retrying (attempt ${ev.retryAttempt}): ${errText}`
               : errText,
             "error",
-            { err: errText, runId: ev.runId },
+            { err: ev, runId: ev.runId },
           );
           if (isTerminal) {
             setActiveRunId(null);
@@ -370,9 +386,6 @@ export function useHarnessEvents({
   }, [
     activeConvIdRef,
     activeRunIdRef,
-    approvalDeclinedText,
-    onGroundingWarnings,
-    onRunFinishedForConv,
     searchQueryRef,
     setActiveRunId,
     setArtifact,
@@ -387,6 +400,5 @@ export function useHarnessEvents({
     setSshProfiles,
     setStreamingMessageId,
     setTreeView,
-    showToast,
   ]);
 }

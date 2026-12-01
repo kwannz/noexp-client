@@ -12,13 +12,56 @@ import type {
   ConversationTreeView,
   ErrorHotspot,
 } from "@/core/bindings";
-import type { ThreePartErrorView } from "@/core/errors";
+import { parseAppError, type ThreePartErrorView } from "@/core/errors";
 import { ipc, isTauriRuntime } from "@/core/transport";
 import {
+  exchangeWebAccessCode,
+  extractBootstrapTokenFromUrl,
   subscribeTransportResync,
   subscribeWebAuthRequired,
   type AuthRequiredNotice,
 } from "@/core/transport/httpShell";
+import { useWorkflowStore } from "@/features/workflows/store";
+import { useWorkspaceStore } from "@/features/workspace/store";
+
+export interface HashUnlockParams {
+  href: string;
+  replaceUrl?: (cleanedUrl: string) => void;
+  exchangeCode?: (token: string) => Promise<string>;
+  onUnlocked: () => void;
+  onError: (notice: AuthRequiredNotice) => void;
+}
+
+/**
+ * Handles secondary `#token=` / `#bootstrap_token=` unlocks triggered via `hashchange`
+ * without requiring a full browser reload.
+ */
+export async function processHashUnlockUrl({
+  href,
+  replaceUrl,
+  exchangeCode = exchangeWebAccessCode,
+  onUnlocked,
+  onError,
+}: HashUnlockParams): Promise<boolean> {
+  const { token, cleanedUrl } = extractBootstrapTokenFromUrl(href);
+  if (!token) return false;
+  if (cleanedUrl && replaceUrl) {
+    replaceUrl(cleanedUrl);
+  }
+  try {
+    await exchangeCode(token);
+    onUnlocked();
+    return true;
+  } catch (err) {
+    const parsed = parseAppError(err);
+    onError({
+      status: 401,
+      code: parsed.code === "UI-001" ? "SRV-401" : parsed.code,
+      reason: parsed.message,
+    });
+    return false;
+  }
+}
 
 export interface FeedbackPrefill {
   title?: string;
@@ -59,7 +102,12 @@ export function useWebSessionBridge({
   );
   const [bootstrapNonce, setBootstrapNonce] = useState(0);
 
-  // Web shell auth-unlock & SSE reconnect / system:lagged state resynchronization
+  const handleWebAuthUnlocked = useCallback(() => {
+    setWebAuthNotice(null);
+    setBootstrapNonce((n) => n + 1);
+  }, []);
+
+  // Web shell auth-unlock, secondary #token= hashchange unlock, & SSE reconnect / system:lagged resync
   useEffect(() => {
     if (isTauriRuntime()) return;
     const unsubAuth = subscribeWebAuthRequired((notice) => {
@@ -77,7 +125,25 @@ export function useWebSessionBridge({
               err,
             );
           });
+        void useWorkflowStore
+          .getState()
+          .refreshWorkflow(convId)
+          .catch((err) => {
+            console.warn("[noexp/resync] failed to refresh workflow state:", err);
+          });
+        void useWorkspaceStore
+          .getState()
+          .refreshStatus(convId)
+          .catch((err) => {
+            console.warn("[noexp/resync] failed to refresh workspace status:", err);
+          });
       }
+      void useWorkflowStore
+        .getState()
+        .refreshTasks()
+        .catch((err) => {
+          console.warn("[noexp/resync] failed to refresh background tasks:", err);
+        });
       void ipc
         .listPendingApprovals()
         .then((approvals) => setPendingApprovals(approvals))
@@ -94,16 +160,46 @@ export function useWebSessionBridge({
           console.warn("[noexp/resync] failed to refresh browser spaces:", err);
         });
     });
+
+    const onHashChange = () => {
+      if (typeof window === "undefined") return;
+      void processHashUnlockUrl({
+        href: window.location.href,
+        replaceUrl: (cleaned) => {
+          window.history.replaceState(null, "", cleaned);
+        },
+        onUnlocked: handleWebAuthUnlocked,
+        onError: (notice) => setWebAuthNotice(notice),
+      });
+    };
+    window.addEventListener("hashchange", onHashChange);
+
     return () => {
       unsubAuth();
       unsubResync();
+      window.removeEventListener("hashchange", onHashChange);
     };
-  }, [activeConvIdRef, setPendingApprovals, setSpaces, setTreeView]);
+  }, [
+    activeConvIdRef,
+    handleWebAuthUnlocked,
+    setPendingApprovals,
+    setSpaces,
+    setTreeView,
+  ]);
 
-  const handleWebAuthUnlocked = useCallback(() => {
-    setWebAuthNotice(null);
-    setBootstrapNonce((n) => n + 1);
-  }, []);
+  useEffect(() => {
+    if (isTauriRuntime() || !webAuthNotice || typeof window === "undefined") {
+      return;
+    }
+    void processHashUnlockUrl({
+      href: window.location.href,
+      replaceUrl: (cleaned) => {
+        window.history.replaceState(null, "", cleaned);
+      },
+      onUnlocked: handleWebAuthUnlocked,
+      onError: (notice) => setWebAuthNotice(notice),
+    });
+  }, [handleWebAuthUnlocked, webAuthNotice]);
 
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {

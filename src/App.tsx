@@ -395,7 +395,17 @@ export function App() {
     [showToast],
   );
 
+  const handleSyncModelsRef = useRef(handleSyncModels);
+  handleSyncModelsRef.current = handleSyncModels;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  const refreshConversationsRef = useRef(refreshConversations);
+  refreshConversationsRef.current = refreshConversations;
+  const prevSearchQueryRef = useRef(searchQuery);
+
   // Initial bootstrap + silent background model sync when gateway & key exist
+  // Dependencies deliberately exclude locale-bound callbacks so switching language
+  // never re-runs bootstrap or jumps back to convs[0].
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -428,14 +438,18 @@ export function App() {
           cfg.gatewayBaseUrl.trim() &&
           (cfg.hasApiKey || cfg.apiKey.trim() || isLocalGatewayUrl(cfg.gatewayBaseUrl))
         ) {
-          void handleSyncModels(true);
+          void handleSyncModelsRef.current(true);
         }
 
         if (convs.length > 0) {
-          const view = await ipc.getConversationTree(convs[0].id);
+          const preserved = activeConvIdRef.current
+            ? convs.find((c) => c.id === activeConvIdRef.current)
+            : undefined;
+          const targetConvId = preserved ? preserved.id : convs[0].id;
+          const view = await ipc.getConversationTree(targetConvId);
           if (!mounted) return;
           setTreeView(view);
-          setActiveConvId(convs[0].id);
+          setActiveConvId(targetConvId);
           setSelectedModelId(view.conversation.activeModel);
           setSelectedPresetId(view.conversation.presetId);
           for (let i = view.activePath.length - 1; i >= 0; i--) {
@@ -462,28 +476,25 @@ export function App() {
           setActiveConvId(first.id);
         }
       } catch (err) {
-        if (mounted) showToast(extractErrorMessage(err), "error");
+        if (mounted) showToastRef.current(extractErrorMessage(err), "error", { err });
       }
     })();
 
     return () => {
       mounted = false;
     };
-  }, [
-    bootstrapNonce,
-    handleSyncModels,
-    setModels,
-    setSelectedModelId,
-    showToast,
-  ]);
+  }, [bootstrapNonce, setModels, setSelectedModelId]);
 
-  // Search filter
+  // Search filter — skip initial mount, locale changes, and locked Web auth state
   useEffect(() => {
+    if (searchQuery === prevSearchQueryRef.current) return;
+    prevSearchQueryRef.current = searchQuery;
+    if (webAuthNotice) return;
     const timer = window.setTimeout(() => {
-      void refreshConversations(searchQuery);
+      void refreshConversationsRef.current(searchQuery);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, refreshConversations]);
+  }, [searchQuery, webAuthNotice]);
 
   const handleShortcutNewChat = useCallback(
     () => handleNewChat(null),
