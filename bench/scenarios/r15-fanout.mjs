@@ -45,6 +45,45 @@ function listFanoutWorktrees(repoDir) {
     .filter((p) => path.basename(p).startsWith("fanout-"));
 }
 
+async function startFanoutWithCollaborateApprovals(g, conversationId, prompt, targets) {
+  let done = false;
+  const seen = new Set();
+  const approver = (async () => {
+    while (!done) {
+      for (const ev of g.client.events) {
+        if (
+          ev.event === "ask:required" &&
+          ev.payload?.conversationId === conversationId &&
+          !seen.has(ev.payload.requestId)
+        ) {
+          seen.add(ev.payload.requestId);
+          const decision =
+            ev.payload.ruleId === "perm.collaborate_write"
+              ? { decision: "approve_for_conversation" }
+              : { decision: "approve_once" };
+          await g.client.commandRaw("resolve_ask", {
+            requestId: ev.payload.requestId,
+            approved: true,
+            note: null,
+            decision,
+          });
+        }
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  })();
+  try {
+    return await g.client.command("start_prompt_fanout", {
+      conversationId,
+      prompt,
+      targets,
+    });
+  } finally {
+    done = true;
+    await approver;
+  }
+}
+
 async function checkR15aPromptFanout(ctx, g, card, out) {
   // 1. Non-Git workspace must be explicitly rejected
   const nonGitDir = fs.mkdtempSync(path.join(ctx.tmpRoot, "ws-R15-nongit-"));
@@ -66,7 +105,7 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     "shared.txt": "line1\nvalue=baseline\nline3\n",
   });
   const conv = (await newConversation(g, "r15 parallel comparison")).id;
-  await bindWorkspace(g, conv, ws, "auto");
+  await bindWorkspace(g, conv, ws, "collaborate");
 
   g.gateway.on("R15A_EDIT", (rec) => {
     const model = rec.model ?? "unknown";
@@ -119,11 +158,12 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
   });
 
   const headBefore = git(ws, ["rev-parse", "HEAD"]).trim();
-  const session = await g.client.command("start_prompt_fanout", {
-    conversationId: conv,
-    prompt: "[[R15A_EDIT]] Update value=baseline in shared.txt",
-    targets: ["fanout-alpha", "fanout-beta", "fanout-gamma"],
-  });
+  const session = await startFanoutWithCollaborateApprovals(
+    g,
+    conv,
+    "[[R15A_EDIT]] Update value=baseline in shared.txt",
+    ["fanout-alpha", "fanout-beta", "fanout-gamma"],
+  );
   const headAfterFanout = git(ws, ["rev-parse", "HEAD"]).trim();
   const mainBeforeMerge = fs.readFileSync(path.join(ws, "shared.txt"), "utf8");
 
@@ -177,13 +217,14 @@ async function checkR15aPromptFanout(ctx, g, card, out) {
     "shared.txt": "line1\nvalue=baseline\nline3\n",
   });
   const convClean = (await newConversation(g, "r15 clean merge")).id;
-  await bindWorkspace(g, convClean, wsClean, "auto");
+  await bindWorkspace(g, convClean, wsClean, "collaborate");
 
-  const cleanSession = await g.client.command("start_prompt_fanout", {
-    conversationId: convClean,
-    prompt: "[[R15A_EDIT]] Update value=baseline in shared.txt",
-    targets: ["fanout-alpha", "fanout-beta"],
-  });
+  const cleanSession = await startFanoutWithCollaborateApprovals(
+    g,
+    convClean,
+    "[[R15A_EDIT]] Update value=baseline in shared.txt",
+    ["fanout-alpha", "fanout-beta"],
+  );
   const mergedView = await g.client.command("merge_fanout_branch", {
     sessionId: cleanSession.sessionId,
     branchId: cleanSession.branches[1].branchId,

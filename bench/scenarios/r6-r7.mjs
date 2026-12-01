@@ -218,7 +218,7 @@ export async function runR6(ctx) {
     });
     await client.command("set_conversation_permission", {
       conversationId: convInject.id,
-      mode: "auto",
+      mode: "collaborate",
     });
 
     let turn1Arrived;

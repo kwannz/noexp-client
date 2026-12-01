@@ -59,6 +59,10 @@ import { runR14 } from "./scenarios/r14.mjs";
 import { runCard5Plugins } from "./scenarios/card5-plugins.mjs";
 import { runR14cR11 } from "./scenarios/r14c-r11.mjs";
 import { runR2Parallel } from "./scenarios/r2-parallel.mjs";
+import { runR3R10 } from "./scenarios/r3-r10.mjs";
+import { runR15Fanout } from "./scenarios/r15-fanout.mjs";
+import { runR6R7 } from "./scenarios/r6-r7.mjs";
+import { runCard6ModesR14d } from "./scenarios/card6-modes-r14d.mjs";
 
 const benchDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(benchDir, "..");
@@ -237,11 +241,15 @@ async function main() {
           await runCard5Plugins(c);
         }],
         ["L", "first-token latency breakdown", runLatency],
-        ["R", "code tools, prompt/plan, parallel sub-runs, wake-up & hooks (R2/R11/R13/R14/R16/M14b)", async (c) => {
+        ["R", "code tools, prompt/plan, review/fanout, modes/skills, queue/usage & hooks (R2/R3/R6/R7/R10/R11/R13/R14/R15/R16/M5/M6/M14b)", async (c) => {
           await runR13R16(c);
           await runR14(c);
           await runR14cR11(c);
           await runR2Parallel(c);
+          await runR3R10(c);
+          await runR15Fanout(c);
+          await runR6R7(c);
+          await runCard6ModesR14d(c);
         }],
       ];
       for (const [id, label, fn] of groups) {

@@ -40,7 +40,7 @@ async function checkR3(ctx, g, card, out) {
   const indexShaBefore = sha256File(path.join(ws, ".git", "index"));
 
   const conv = (await newConversation(g, "r3 checkpoint bench")).id;
-  await bindWorkspace(g, conv, ws, "auto_edit");
+  await bindWorkspace(g, conv, ws, "collaborate");
 
   // Run a real turn -> auto-creates an R3 checkpoint under refs/noexp/checkpoints/<conv>/<turn>/<id>
   await plainTurn(g, conv, "R3_TURN1", "inspect app", "Turn 1 complete.");
@@ -142,7 +142,7 @@ async function checkR10a(ctx, g, card, out) {
   );
 
   const conv = (await newConversation(g, "r10a commit gen")).id;
-  await bindWorkspace(g, conv, ws, "auto_edit");
+  await bindWorkspace(g, conv, ws, "collaborate");
 
   const baseCfg = await g.client.command("get_config");
   const saveRouting = async (commitModel, auxiliaryModel, defaultModel) => {
@@ -289,7 +289,7 @@ async function checkR16bPreCommit(ctx, g, card, out) {
   const headBefore = git(ws, "rev-parse", "HEAD").trim();
 
   const conv = (await newConversation(g, "r16b pre_commit")).id;
-  await bindWorkspace(g, conv, ws, "auto_edit");
+  await bindWorkspace(g, conv, ws, "collaborate");
 
   const hooksPath = path.join(g.dataDir, "hooks.json");
 
