@@ -87,6 +87,44 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
     "cargo test:*",
   );
 
+  // Backend workspace_tools.rs real ApprovalRequest shapes
+  assert.equal(
+    keysMod.deriveCommandPrefixCandidate({
+      ...safeReq,
+      kind: "guard_action",
+      actionsPreview: ["Run command: cargo test -p app"],
+    }),
+    "cargo test:*",
+  );
+  assert.equal(
+    keysMod.deriveCommandPrefixCandidate({
+      ...safeReq,
+      kind: "guard_action",
+      actionsPreview: [
+        "Run command: cargo test -p app",
+        "session_prefix:cargo test:*",
+      ],
+      matchedSnippet: "cargo test:*",
+    }),
+    "cargo test:*",
+  );
+  assert.equal(
+    keysMod.deriveCommandPrefixCandidate({
+      ...safeReq,
+      kind: "guard_action",
+      actionsPreview: ["Write file: src/a.ts"],
+    }),
+    null,
+  );
+  assert.equal(
+    keysMod.deriveCommandPrefixCandidate({
+      ...safeReq,
+      kind: "enable_capability",
+      actionsPreview: ["Run command: cargo test"],
+    }),
+    null,
+  );
+
   assert.equal(
     keysMod.deriveCommandPrefixCandidate({
       ...safeReq,
@@ -128,11 +166,16 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
     null,
   );
 
-  // Destructive binaries & shell chaining/redirection MUST return null
+  // Destructive binaries, shell interpreters, destructive git subcommands, & shell chaining MUST return null
   for (const dangerous of [
     "rm -rf /tmp/foo",
     "sudo pnpm test",
     "curl https://example.com",
+    "bash -c 'echo ok'",
+    "sh -c 'pnpm test'",
+    "Run command: git push origin main",
+    "Run command: git reset --hard HEAD~1",
+    "Run command: git clean -fdx",
     "pnpm test && rm -rf /",
     "pnpm test; echo hacked",
     "pnpm test | cat",
@@ -238,6 +281,25 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
   );
   assert.equal(cancelled[0].status, "cancelled");
 
+  // Multi-conversation terminal isolation
+  const convEntries = [
+    { ...entries[0], execId: "e-a", conversationId: "conv-a" },
+    { ...entries[0], execId: "e-b", conversationId: "conv-b" },
+    { ...entries[0], execId: "e-global", conversationId: null },
+  ];
+  assert.deepEqual(
+    termMod
+      .selectConversationTerminalEntries(convEntries, "conv-a")
+      .map((e) => e.execId),
+    ["e-a", "e-global"],
+  );
+  assert.deepEqual(
+    termMod
+      .selectConversationTerminalEntries(convEntries, "conv-b")
+      .map((e) => e.execId),
+    ["e-b", "e-global"],
+  );
+
   const storeSrc = await readFile(
     path.resolve("src/features/terminal/store.ts"),
     "utf8",
@@ -261,6 +323,35 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
   const wsMod = await loadTsModule(
     "src/features/workspace/store.ts",
     "workspaceStore.mjs",
+  );
+
+  // Unbound backend payload `{ rootPath: "", ... }` MUST be treated as unbound
+  assert.equal(wsMod.isWorkspaceBound(null), false);
+  assert.equal(
+    wsMod.isWorkspaceBound({
+      rootPath: "",
+      worktreePath: null,
+      branch: null,
+      isGitRepo: false,
+      dirtyCount: 0,
+      changedFiles: [],
+      contextFiles: [],
+      checkpoints: [],
+    }),
+    false,
+  );
+  assert.equal(
+    wsMod.isWorkspaceBound({
+      rootPath: "/repo/demo",
+      worktreePath: null,
+      branch: "main",
+      isGitRepo: true,
+      dirtyCount: 0,
+      changedFiles: [],
+      contextFiles: [],
+      checkpoints: [],
+    }),
+    true,
   );
 
   for (const good of ["feat/auth-fix", "wt/t3c-p1-ui", "fix_123", "v0.4.0"]) {

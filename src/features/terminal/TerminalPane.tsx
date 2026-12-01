@@ -15,7 +15,11 @@ import { useRound3P1I18n } from "@/core/i18n/locales/round3P1Keys";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
-import { useTerminalStore, type TerminalEntry } from "@/features/terminal/store";
+import {
+  selectConversationTerminalEntries,
+  useTerminalStore,
+  type TerminalEntry,
+} from "@/features/terminal/store";
 
 export interface TerminalPaneProps {
   conversationId?: string | null;
@@ -61,12 +65,17 @@ export function TerminalPane({
     };
   }, [subscribeStream]);
 
+  const visibleEntries = selectConversationTerminalEntries(
+    entries,
+    conversationId,
+  );
+
   useEffect(() => {
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [entries]);
+  }, [visibleEntries]);
 
   const isRunning = runningExecId !== null;
   const isCancelling = cancellingExecId !== null;
@@ -126,8 +135,8 @@ export function TerminalPane({
             type="button"
             variant="ghost"
             size="xs"
-            disabled={entries.length === 0}
-            onClick={clearEntries}
+            disabled={visibleEntries.length === 0}
+            onClick={() => clearEntries(conversationId)}
           >
             <Trash2 className="h-3 w-3" />
             <span>{tr("terminal.clearButton")}</span>
@@ -148,12 +157,12 @@ export function TerminalPane({
         ref={scrollRef}
         className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 font-mono text-[12px] bg-canvas/70"
       >
-        {entries.length === 0 ? (
+        {visibleEntries.length === 0 ? (
           <div className="flex h-full min-h-[120px] items-center justify-center text-center font-sans text-[12px] text-ink-muted">
             {tr("terminal.empty")}
           </div>
         ) : (
-          entries.map((entry) => (
+          visibleEntries.map((entry) => (
             <TerminalEntryCard
               key={entry.execId}
               entry={entry}

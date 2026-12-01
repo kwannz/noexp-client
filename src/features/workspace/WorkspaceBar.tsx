@@ -18,6 +18,7 @@ import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
+  isWorkspaceBound,
   useWorkspaceStore,
   validateBranchName,
 } from "@/features/workspace/store";
@@ -60,6 +61,8 @@ export function WorkspaceBar({
   useEffect(() => {
     if (conversationId) {
       void refreshStatus(conversationId);
+    } else {
+      void refreshStatus("");
     }
   }, [conversationId, refreshStatus]);
 
@@ -100,7 +103,10 @@ export function WorkspaceBar({
     }
   };
 
-  const activePath = status?.worktreePath || status?.rootPath || null;
+  const isBound = isWorkspaceBound(status);
+  const activePath = isBound
+    ? status?.worktreePath || status?.rootPath || null
+    : null;
 
   return (
     <div
@@ -111,7 +117,7 @@ export function WorkspaceBar({
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {!status ? (
+        {!isBound || !status ? (
           <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[220px]">
             <FolderGit2 className="h-3.5 w-3.5 text-ink-muted shrink-0" />
             <input
@@ -206,7 +212,7 @@ export function WorkspaceBar({
             </Badge>
           ))}
 
-          {status && status.isGitRepo && (
+          {isBound && status?.isGitRepo && (
             <>
               <Button
                 type="button"
@@ -236,7 +242,7 @@ export function WorkspaceBar({
             </>
           )}
 
-          {status && (
+          {isBound && (
             <>
               <Button
                 type="button"
@@ -272,7 +278,7 @@ export function WorkspaceBar({
       </div>
 
       {/* Inline Worktree Creator Popover */}
-      {worktreeOpen && status?.isGitRepo && (
+      {worktreeOpen && isBound && status?.isGitRepo && (
         <div
           data-testid="workspace-worktree-popover"
           className="rounded-lg border border-hairline bg-elevated/80 px-3 py-2.5 space-y-2"

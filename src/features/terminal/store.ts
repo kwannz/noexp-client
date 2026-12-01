@@ -144,6 +144,20 @@ export function applyTerminalResult(
   });
 }
 
+/**
+ * Filters terminal entries to the active conversation so switching conversations
+ * never leaks command history across threads.
+ */
+export function selectConversationTerminalEntries(
+  entries: readonly TerminalEntry[],
+  conversationId: string | null | undefined,
+): TerminalEntry[] {
+  if (!conversationId) return [...entries];
+  return entries.filter(
+    (entry) => !entry.conversationId || entry.conversationId === conversationId,
+  );
+}
+
 interface TerminalStoreState {
   entries: TerminalEntry[];
   runningExecId: string | null;
@@ -154,7 +168,7 @@ interface TerminalStoreState {
   runCommand: (input: RunTerminalCommandInput) => Promise<TerminalExecResult | null>;
   cancelActive: () => Promise<boolean>;
   toggleFullOutput: (execId: string, refId: string) => Promise<void>;
-  clearEntries: () => void;
+  clearEntries: (conversationId?: string | null) => void;
   clearError: () => void;
   subscribeStream: () => Promise<() => void>;
 }
@@ -312,12 +326,28 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }
   },
 
-  clearEntries() {
-    set((state) => ({
-      entries: state.entries.filter((e) => e.execId === state.runningExecId),
-      expandedOutputs: {},
-      error: null,
-    }));
+  clearEntries(conversationId?: string | null) {
+    set((state) => {
+      const remaining = state.entries.filter((entry) => {
+        if (entry.execId === state.runningExecId) return true;
+        if (!conversationId) return false;
+        return Boolean(
+          entry.conversationId && entry.conversationId !== conversationId,
+        );
+      });
+      const remainingIds = new Set(remaining.map((entry) => entry.execId));
+      const nextExpanded: Record<string, ExpandedOutputState> = {};
+      for (const [execId, value] of Object.entries(state.expandedOutputs)) {
+        if (remainingIds.has(execId)) {
+          nextExpanded[execId] = value;
+        }
+      }
+      return {
+        entries: remaining,
+        expandedOutputs: nextExpanded,
+        error: null,
+      };
+    });
   },
 
   clearError() {

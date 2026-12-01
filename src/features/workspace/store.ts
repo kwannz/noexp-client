@@ -14,6 +14,14 @@ export interface UnifiedDiffStats {
 }
 
 /**
+ * Backend `get_workspace_status` returns `{ rootPath: "", ... }` when a conversation
+ * has no bound workspace. Only treat a workspace as bound when `rootPath` is non-empty.
+ */
+export function isWorkspaceBound(status: WorkspaceStatus | null): boolean {
+  return Boolean(status?.rootPath?.trim());
+}
+
+/**
  * Validates a Git branch name before calling `create_git_worktree`.
  * Rejects empty names, whitespace, `..`, `@{`, leading `-` or `/`, trailing `/` or `.lock`,
  * and Git ref forbidden punctuation (`~`, `^`, `:`, `?`, `*`, `[`, `\`).
