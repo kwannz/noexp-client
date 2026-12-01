@@ -6,9 +6,9 @@ use kernel::{
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
+    CodeMetricsSnapshot, Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
-    DiagnoseReport, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
+    DiagnoseReport, DiffFile, DiffHunk, DiffLine, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket,
@@ -18,7 +18,7 @@ use kernel::{
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
     RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
-    SshExecResult, SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, TerminalExecRequest,
+    SshExecResult, SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
     TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceStatus,
@@ -113,6 +113,11 @@ fn export_all_to_dir(dir: &Path) {
     PermissionMode::export_all_to(dir).expect("export PermissionMode");
     ReasoningEffort::export_all_to(dir).expect("export ReasoningEffort");
     GitCheckpoint::export_all_to(dir).expect("export GitCheckpoint");
+    DiffLine::export_all_to(dir).expect("export DiffLine");
+    DiffHunk::export_all_to(dir).expect("export DiffHunk");
+    DiffFile::export_all_to(dir).expect("export DiffFile");
+    StructuredDiff::export_all_to(dir).expect("export StructuredDiff");
+    CommitMessageDraft::export_all_to(dir).expect("export CommitMessageDraft");
     WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
     TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
     TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");

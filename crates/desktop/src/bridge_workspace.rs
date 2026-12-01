@@ -63,6 +63,26 @@ pub async fn get_git_diff(
 }
 
 #[tauri::command]
+pub async fn get_structured_diff(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    scope: Option<String>,
+    checkpoint_id: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GetStructuredDiff {
+            conversation_id,
+            scope,
+            checkpoint_id,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn create_checkpoint(
     app: AppHandle,
     state: State<'_, AppContext>,
@@ -86,6 +106,7 @@ pub async fn rollback_checkpoint(
     state: State<'_, AppContext>,
     conversation_id: String,
     checkpoint_id: String,
+    truncate_conversation: Option<bool>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
@@ -93,6 +114,27 @@ pub async fn rollback_checkpoint(
         Command::RollbackCheckpoint {
             conversation_id,
             checkpoint_id,
+            truncate_conversation,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn revert_checkpoint_file(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    checkpoint_id: String,
+    file_path: String,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RevertCheckpointFile {
+            conversation_id,
+            checkpoint_id,
+            file_path,
         },
     )
     .await
@@ -218,6 +260,86 @@ pub async fn approve_workspace_hooks(
         Command::ApproveWorkspaceHooks {
             conversation_id,
             config_sha256,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn generate_commit_message(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    files: Vec<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GenerateCommitMessage {
+            conversation_id,
+            files,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn generate_branch_name(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: Option<String>,
+    user_message: String,
+    naming_mode: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GenerateBranchName {
+            conversation_id,
+            user_message,
+            naming_mode,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn commit_workspace_changes(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    subject: String,
+    body: String,
+    files: Vec<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::CommitWorkspaceChanges {
+            conversation_id,
+            subject,
+            body,
+            files,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn push_workspace_branch(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    remote: Option<String>,
+    branch: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::PushWorkspaceBranch {
+            conversation_id,
+            remote,
+            branch,
         },
     )
     .await

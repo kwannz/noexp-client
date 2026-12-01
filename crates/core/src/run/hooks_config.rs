@@ -20,7 +20,7 @@ pub(crate) enum HookEventKind {
     PreTool,
     PostEdit,
     PostTurn,
-    FutureIgnored,
+    PreCommit,
 }
 
 impl HookEventKind {
@@ -29,7 +29,7 @@ impl HookEventKind {
             Self::PreTool => "pre_tool",
             Self::PostEdit => "post_edit",
             Self::PostTurn => "post_turn",
-            Self::FutureIgnored => "other",
+            Self::PreCommit => "pre_commit",
         }
     }
 
@@ -38,7 +38,7 @@ impl HookEventKind {
             "pre_tool" | "pretool" => Some(Self::PreTool),
             "post_edit" | "postedit" => Some(Self::PostEdit),
             "post_turn" | "postturn" => Some(Self::PostTurn),
-            "pre_commit" | "precommit" => Some(Self::FutureIgnored),
+            "pre_commit" | "precommit" => Some(Self::PreCommit),
             _unknown => None,
         }
     }
@@ -86,6 +86,8 @@ struct RawHooksFile {
     post_edit: Vec<RawHookEntry>,
     #[serde(default, alias = "post_turn")]
     post_turn: Vec<RawHookEntry>,
+    #[serde(default, alias = "pre_commit")]
+    pre_commit: Vec<RawHookEntry>,
 }
 
 pub(crate) fn canonical_workspace_key(workspace_root: &Path) -> String {
@@ -204,14 +206,13 @@ fn parse_hooks_bytes(raw_bytes: &[u8], source: &'static str) -> AppResult<Vec<Pa
                 format!("Unsupported hook event '{ev_name}' in {source} hooks.json"),
             ));
         };
-        if event != HookEventKind::FutureIgnored {
-            out.push(normalize_hook_entry(entry, event, source)?);
-        }
+        out.push(normalize_hook_entry(entry, event, source)?);
     }
     for (event, entries) in [
         (HookEventKind::PreTool, parsed.pre_tool),
         (HookEventKind::PostEdit, parsed.post_edit),
         (HookEventKind::PostTurn, parsed.post_turn),
+        (HookEventKind::PreCommit, parsed.pre_commit),
     ] {
         for entry in entries {
             out.push(normalize_hook_entry(entry, event, source)?);
@@ -284,5 +285,19 @@ pub(crate) fn hook_matches_post_edit_glob(hook: &ParsedHook, norm_rel_path: &str
         re.is_match(basename) || re.is_match(norm_rel_path)
     } else {
         re.is_match(norm_rel_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_commit_hook_is_parsed_and_retained() {
+        let json = br#"{"hooks":[{"event":"pre_commit","command":"echo check"}]}"#;
+        let parsed = parse_hooks_bytes(json, "global").expect("parse hooks");
+        assert_eq!(parsed.len(), 1, "pre_commit hook must be parsed and retained");
+        assert_eq!(parsed[0].event.as_str(), "pre_commit");
+        assert_eq!(parsed[0].command, "echo check");
     }
 }

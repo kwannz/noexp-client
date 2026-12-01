@@ -526,3 +526,8 @@ pub struct WorkspaceHookSummary {
     pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
     #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffLine { pub kind: String, #[ts(optional = nullable)] pub old_line: Option<u32>, #[ts(optional = nullable)] pub new_line: Option<u32>, pub text: String }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffHunk { pub header: String, pub lines: Vec<DiffLine> }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffFile { pub path: String, pub status: String, pub additions: u32, pub deletions: u32, pub hunks: Vec<DiffHunk> }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct StructuredDiff { pub scope: String, pub is_git_repo: bool, #[ts(optional = nullable)] pub base_ref: Option<String>, #[ts(optional = nullable)] pub head_ref: Option<String>, #[ts(optional = nullable)] pub notice: Option<String>, pub files: Vec<DiffFile> }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct CommitMessageDraft { pub subject: String, pub body: String, pub model: String }

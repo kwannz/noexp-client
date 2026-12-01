@@ -5,24 +5,30 @@
 //! option terminators, strict branch-name validation, `GIT_TERMINAL_PROMPT=0`, and Windows
 //! `\\?\` verbatim path prefix stripping.
 
+pub mod checkpoint;
+pub mod commit;
+pub mod diff;
 pub mod host;
 pub mod worktree_ops;
 
-use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use chrono::Utc;
 use tokio::process::Command;
-use uuid::Uuid;
 
-use kernel::{AppError, AppResult, ErrorClass, GitCheckpoint, WorkspaceStatus};
+use kernel::{AppError, AppResult, ErrorClass, WorkspaceStatus};
 
 use crate::terminal::strip_verbatim_prefix;
 
+pub use checkpoint::{
+    create_checkpoint, create_turn_checkpoint, delete_conversation_checkpoints,
+    migrate_legacy_checkpoints, parse_turn_index_from_label, revert_file_to_checkpoint,
+    rollback_checkpoint, CHECKPOINT_REF_ROOT, LEGACY_CHECKPOINT_REF_PREFIX,
+};
+pub use commit::{git_commit, git_diff_stat_and_patch_for_files, git_push, resolve_push_target};
+pub use diff::structured_diff;
 pub use host::LocalWorkspaceHost;
 pub use worktree_ops::{
     cleanup_orphaned_worktrees_sync, create_worktree_in, merge_worktree_branch, remove_worktree,
@@ -31,7 +37,6 @@ pub use worktree_ops::{
 const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_DIFF_BYTES: usize = 512 * 1024;
 const MAX_CHANGED_FILES_REPORTED: usize = 200;
-const CHECKPOINT_REF_PREFIX: &str = "refs/noexp-checkpoints/";
 
 /// Validates a Git branch name with strict allowlist & option-injection guards.
 pub fn validate_git_branch_name(raw: &str) -> AppResult<String> {
@@ -227,7 +232,7 @@ fn is_internal_worktree_path(path: &str) -> bool {
         || trimmed.starts_with(".worktrees\\")
 }
 
-fn parse_porcelain_paths(stdout: &str) -> Vec<String> {
+pub(crate) fn parse_porcelain_paths(stdout: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for line in stdout.lines() {
         if line.len() < 4 {
@@ -272,6 +277,7 @@ pub async fn inspect_workspace(
         run_git(
             &active_dir,
             &[
+                "--no-optional-locks",
                 "status",
                 "--porcelain=v1",
                 "-uall",
@@ -413,158 +419,7 @@ pub async fn git_diff(cwd: &str) -> AppResult<String> {
     Ok(combined)
 }
 
-/// Captures a 100% non-destructive Git checkpoint commit (tracked + staged + untracked files)
-/// using a temporary `GIT_INDEX_FILE` so the user's working tree, real index, and `git stash`
-/// stack remain completely untouched. Anchors the snapshot under `refs/noexp-checkpoints/<id>`.
-pub async fn create_checkpoint(
-    conversation_id: &str,
-    cwd: &str,
-    label: &str,
-) -> AppResult<GitCheckpoint> {
-    let dir = require_existing_dir(cwd, "Checkpoint cwd")?;
-    let (head_code, head_out, head_err) = run_git(&dir, &["rev-parse", "--verify", "HEAD"]).await?;
-    if head_code != 0 {
-        return Err(AppError::InvalidInput(format!(
-            "Cannot create checkpoint without an initial Git commit: {}",
-            head_err.trim()
-        )));
-    }
-    let head_sha = head_out.trim().to_string();
-
-    let (_, st_out, _) = run_git(
-        &dir,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-uall",
-            "--",
-            ".",
-            ":(exclude).worktrees",
-        ],
-    )
-    .await?;
-    let files_changed = parse_porcelain_paths(&st_out).len() as u32;
-
-    let cp_id = Uuid::new_v4().to_string();
-    let clean_label = if label.trim().is_empty() {
-        "Turn checkpoint".to_string()
-    } else {
-        label.trim().to_string()
-    };
-
-    let snapshot_sha = if files_changed == 0 {
-        head_sha
-    } else {
-        capture_worktree_snapshot_commit(&dir, &head_sha, &cp_id, &clean_label).await?
-    };
-
-    let anchor_ref = format!("{CHECKPOINT_REF_PREFIX}{cp_id}");
-    let (ref_code, _, ref_err) =
-        run_git(&dir, &["update-ref", &anchor_ref, &snapshot_sha]).await?;
-    if ref_code != 0 {
-        return Err(AppError::coded(
-            "GIT-009",
-            ErrorClass::Transient,
-            format!("Failed to anchor checkpoint ref: {}", ref_err.trim()),
-        ));
-    }
-
-    Ok(GitCheckpoint {
-        id: cp_id,
-        conversation_id: conversation_id.to_string(),
-        label: clean_label,
-        snapshot_ref: snapshot_sha,
-        files_changed,
-        created_at: Utc::now().to_rfc3339(),
-    })
-}
-
-async fn capture_worktree_snapshot_commit(
-    dir: &Path,
-    head_sha: &str,
-    cp_id: &str,
-    label: &str,
-) -> AppResult<String> {
-    let (_, git_dir_out, _) = run_git(dir, &["rev-parse", "--git-dir"]).await?;
-    let git_dir_raw = git_dir_out.trim();
-    let git_dir = if Path::new(git_dir_raw).is_absolute() {
-        PathBuf::from(git_dir_raw)
-    } else {
-        dir.join(git_dir_raw)
-    };
-
-    let tmp_index = std::env::temp_dir().join(format!("noexp-git-index-{cp_id}"));
-    let real_index = git_dir.join("index");
-    if real_index.is_file() {
-        fs::copy(&real_index, &tmp_index).map_err(|err| {
-            AppError::coded(
-                "GIT-008",
-                ErrorClass::Transient,
-                format!("Failed to clone git index for non-destructive checkpoint: {err}"),
-            )
-        })?;
-    }
-
-    struct TempFileGuard(PathBuf);
-    impl Drop for TempFileGuard {
-        fn drop(&mut self) {
-            if self.0.exists() {
-                if let Err(err) = fs::remove_file(&self.0) {
-                    tracing::debug!(module = "GIT", error = %err, "Failed to clean temp git index");
-                }
-            }
-        }
-    }
-    let _tmp_guard = TempFileGuard(tmp_index.clone());
-    let env_pair = [("GIT_INDEX_FILE", tmp_index.as_os_str())];
-
-    let (add_code, _, add_err) = run_git_with_env(
-        dir,
-        &["add", "-A", "--", ".", ":(exclude).worktrees"],
-        &env_pair,
-    )
-    .await?;
-    if add_code != 0 {
-        return Err(AppError::coded(
-            "GIT-008",
-            ErrorClass::Transient,
-            format!("git add -A on temp index failed: {}", add_err.trim()),
-        ));
-    }
-
-    let (tree_code, tree_out, tree_err) = run_git_with_env(dir, &["write-tree"], &env_pair).await?;
-    if tree_code != 0 {
-        return Err(AppError::coded(
-            "GIT-008",
-            ErrorClass::Transient,
-            format!("git write-tree failed: {}", tree_err.trim()),
-        ));
-    }
-    let tree_sha = tree_out.trim();
-    let commit_msg = format!("noexp checkpoint: {label}");
-    let author_env = [
-        ("GIT_AUTHOR_NAME", OsStr::new("noexp")),
-        ("GIT_AUTHOR_EMAIL", OsStr::new("checkpoint@noexp.local")),
-        ("GIT_COMMITTER_NAME", OsStr::new("noexp")),
-        ("GIT_COMMITTER_EMAIL", OsStr::new("checkpoint@noexp.local")),
-    ];
-    let (commit_code, commit_out, commit_err) = run_git_with_env(
-        dir,
-        &["commit-tree", tree_sha, "-p", head_sha, "-m", &commit_msg],
-        &author_env,
-    )
-    .await?;
-    if commit_code != 0 {
-        return Err(AppError::coded(
-            "GIT-008",
-            ErrorClass::Transient,
-            format!("git commit-tree failed: {}", commit_err.trim()),
-        ));
-    }
-    Ok(commit_out.trim().to_string())
-}
-
-fn is_safe_repo_relative_path(rel: &str) -> bool {
+pub(crate) fn is_safe_repo_relative_path(rel: &str) -> bool {
     if rel.is_empty()
         || rel == ".git"
         || rel.starts_with(".git/")
@@ -585,108 +440,10 @@ fn is_safe_repo_relative_path(rel: &str) -> bool {
     })
 }
 
-/// Safely rolls back the working tree in `cwd` to match `snapshot_ref` (restoring snapshot
-/// files and removing untracked, staged, or post-checkpoint committed files not in the
-/// snapshot, while keeping `.git` / `.worktrees` untouched and never following symlinks).
-pub async fn rollback_checkpoint(cwd: &str, snapshot_ref: &str) -> AppResult<String> {
-    let dir = require_existing_dir(cwd, "Rollback cwd")?;
-    let clean_ref = validate_snapshot_ref(snapshot_ref)?;
-
-    let verify_spec = format!("{clean_ref}^{{commit}}");
-    let (v_code, resolved_out, v_err) =
-        run_git(&dir, &["rev-parse", "--verify", &verify_spec]).await?;
-    if v_code != 0 {
-        return Err(AppError::NotFound(format!(
-            "Checkpoint snapshot ref not found: {clean_ref} ({})",
-            v_err.trim()
-        )));
-    }
-    let commit_sha = resolved_out.trim().to_string();
-
-    // Collect the exact set of files present in the checkpoint tree using NUL-delimited `-z`
-    // so paths containing spaces, quotes, or non-ASCII characters are handled losslessly.
-    let (ls_code, ls_out, ls_err) =
-        run_git(&dir, &["ls-tree", "-r", "-z", "--name-only", &commit_sha]).await?;
-    if ls_code != 0 {
-        return Err(AppError::coded(
-            "GIT-010",
-            ErrorClass::Transient,
-            format!("git ls-tree failed: {}", ls_err.trim()),
-        ));
-    }
-    let snapshot_files: HashSet<String> = ls_out
-        .split('\0')
-        .filter(|entry| !entry.is_empty())
-        .map(ToString::to_string)
-        .collect();
-
-    // Collect ALL current tracked (including post-checkpoint commits) and untracked files
-    // via NUL-delimited `-z` so nothing created after the checkpoint can linger.
-    let (cur_code, cur_out, cur_err) = run_git(
-        &dir,
-        &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    )
-    .await?;
-    if cur_code != 0 {
-        return Err(AppError::coded(
-            "GIT-010",
-            ErrorClass::Transient,
-            format!("git ls-files failed: {}", cur_err.trim()),
-        ));
-    }
-    let current_files: Vec<String> = cur_out
-        .split('\0')
-        .filter(|entry| !entry.is_empty())
-        .map(ToString::to_string)
-        .collect();
-
-    // Restore all files from snapshot into the working tree.
-    if !snapshot_files.is_empty() {
-        let (co_code, _, co_err) = run_git(&dir, &["checkout", &commit_sha, "--", "."]).await?;
-        if co_code != 0 {
-            return Err(AppError::coded(
-                "GIT-011",
-                ErrorClass::Transient,
-                format!("git checkout snapshot failed: {}", co_err.trim()),
-            ));
-        }
-    }
-
-    // Remove extra files created after the checkpoint (untracked, staged, or committed),
-    // enforcing Rule 6 path traversal guards and symlink_metadata (never following symlinks).
-    let mut removed_extra: u32 = 0;
-    for rel in current_files {
-        if snapshot_files.contains(&rel) || !is_safe_repo_relative_path(&rel) {
-            continue;
-        }
-        let target = dir.join(&rel);
-        if let Ok(meta) = fs::symlink_metadata(&target) {
-            if (meta.is_file() || meta.file_type().is_symlink()) && fs::remove_file(&target).is_ok() {
-                removed_extra = removed_extra.saturating_add(1);
-            }
-        }
-    }
-
-    // Reset index cleanly to HEAD so restored differences appear naturally in the working tree.
-    let (rs_code, _, rs_err) = run_git(&dir, &["reset", "--mixed", "HEAD"]).await?;
-    if rs_code != 0 {
-        return Err(AppError::coded(
-            "GIT-012",
-            ErrorClass::Transient,
-            format!("git reset --mixed HEAD failed after rollback: {}", rs_err.trim()),
-        ));
-    }
-
-    let short_sha: String = commit_sha.chars().take(10).collect();
-    Ok(format!(
-        "Rolled back workspace to checkpoint {short_sha} (restored {} snapshot file(s), removed {removed_extra} extra file(s))",
-        snapshot_files.len()
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn branch_name_validator_accepts_valid_and_blocks_injection() {

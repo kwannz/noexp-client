@@ -6,6 +6,7 @@ pub mod dispatch;
 pub mod dispatch_memory;
 pub mod dispatch_monitor;
 pub mod dispatch_plugins;
+pub mod dispatch_review;
 pub mod dispatch_rules;
 pub mod dispatch_schedules;
 pub mod dispatch_skills;

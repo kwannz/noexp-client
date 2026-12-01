@@ -70,9 +70,9 @@ interface TopNavProps {
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
   splitOpen: boolean;
-  splitTab: "browser" | "preview" | "terminal";
+  splitTab: "browser" | "preview" | "terminal" | "review";
   hasReadyArtifact: boolean;
-  onToggleSplit: (tab?: "browser" | "preview" | "terminal") => void;
+  onToggleSplit: (tab?: "browser" | "preview" | "terminal" | "review") => void;
   config: GlobalConfig | null;
   settingsOpen: boolean;
   onToggleSettings: () => void;

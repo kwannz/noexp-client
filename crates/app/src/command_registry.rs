@@ -129,8 +129,10 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::GetWorkspaceStatus { .. } => "get_workspace_status",
         Command::CreateGitWorktree { .. } => "create_git_worktree",
         Command::GetGitDiff { .. } => "get_git_diff",
+        Command::GetStructuredDiff { .. } => "get_structured_diff",
         Command::CreateCheckpoint { .. } => "create_checkpoint",
         Command::RollbackCheckpoint { .. } => "rollback_checkpoint",
+        Command::RevertCheckpointFile { .. } => "revert_checkpoint_file",
         Command::SetConversationPermission { .. } => "set_conversation_permission",
         Command::ExecuteTerminalCommand { .. } => "execute_terminal_command",
         Command::CancelTerminalCommand { .. } => "cancel_terminal_command",
@@ -142,6 +144,10 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::CancelBackgroundTask { .. } => "cancel_background_task",
         Command::ListWorkspaceHooks { .. } => "list_workspace_hooks",
         Command::ApproveWorkspaceHooks { .. } => "approve_workspace_hooks",
+        Command::GenerateCommitMessage { .. } => "generate_commit_message",
+        Command::GenerateBranchName { .. } => "generate_branch_name",
+        Command::CommitWorkspaceChanges { .. } => "commit_workspace_changes",
+        Command::PushWorkspaceBranch { .. } => "push_workspace_branch",
     }
 }
 
@@ -368,8 +374,10 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("get_workspace_status", Command::GetWorkspaceStatus { conversation_id } => |ctx| ctx.get_workspace_status(&conversation_id).await?),
     async_cmd!("create_git_worktree", Command::CreateGitWorktree { conversation_id, branch_name } => |ctx| ctx.create_git_worktree(&conversation_id, &branch_name).await?),
     async_cmd!("get_git_diff", Command::GetGitDiff { conversation_id } => |ctx| ctx.get_git_diff(&conversation_id).await?),
+    async_cmd!("get_structured_diff", Command::GetStructuredDiff { conversation_id, scope, checkpoint_id } => |ctx, sink| ctx.get_structured_diff(&conversation_id, scope.as_deref(), checkpoint_id.as_deref(), Some(sink.as_ref())).await?),
     async_cmd!("create_checkpoint", Command::CreateCheckpoint { conversation_id, label } => |ctx| ctx.create_checkpoint(&conversation_id, &label).await?),
-    async_cmd!("rollback_checkpoint", Command::RollbackCheckpoint { conversation_id, checkpoint_id } => |ctx| ctx.rollback_checkpoint(&conversation_id, &checkpoint_id).await?),
+    async_cmd!("rollback_checkpoint", Command::RollbackCheckpoint { conversation_id, checkpoint_id, truncate_conversation } => |ctx, sink| ctx.rollback_checkpoint_with_options(&conversation_id, &checkpoint_id, matches!(truncate_conversation, Some(true)), Some(sink.as_ref())).await?),
+    async_cmd!("revert_checkpoint_file", Command::RevertCheckpointFile { conversation_id, checkpoint_id, file_path } => |ctx, sink| ctx.revert_checkpoint_file(&conversation_id, &checkpoint_id, &file_path, Some(sink.as_ref())).await?),
     sync_cmd!("set_conversation_permission", Command::SetConversationPermission { conversation_id, mode } => |ctx| ctx.set_conversation_permission(&conversation_id, mode)?),
     async_cmd!("execute_terminal_command", Command::ExecuteTerminalCommand { req } => |ctx, sink| ctx.execute_terminal_command(req, sink).await?),
     async_cmd!("cancel_terminal_command", Command::CancelTerminalCommand { exec_id } => |ctx| ctx.cancel_terminal_command(&exec_id).await?),
@@ -381,6 +389,10 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
     sync_cmd!("list_workspace_hooks", Command::ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?),
     sync_cmd!("approve_workspace_hooks", Command::ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?),
+    async_cmd!("generate_commit_message", Command::GenerateCommitMessage { conversation_id, files } => |ctx| ctx.generate_commit_message(&conversation_id, &files).await?),
+    async_cmd!("generate_branch_name", Command::GenerateBranchName { conversation_id, user_message, naming_mode } => |ctx| ctx.generate_branch_name(conversation_id.as_deref(), &user_message, naming_mode.as_deref()).await?),
+    async_cmd!("commit_workspace_changes", Command::CommitWorkspaceChanges { conversation_id, subject, body, files } => |ctx, sink| ctx.commit_workspace_changes(&conversation_id, &subject, &body, &files, sink).await?),
+    async_cmd!("push_workspace_branch", Command::PushWorkspaceBranch { conversation_id, remote, branch } => |ctx, sink| ctx.push_workspace_branch(&conversation_id, remote.as_deref(), branch.as_deref(), sink).await?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();

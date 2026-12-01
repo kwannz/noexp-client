@@ -1,8 +1,10 @@
 import type {
   BackgroundTaskInfo,
+  CommitMessageDraft,
   Conversation,
   GitCheckpoint,
   PermissionMode,
+  StructuredDiff,
   TerminalExecRequest,
   TerminalExecResult,
   WorkflowStage,
@@ -48,6 +50,21 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       });
     },
 
+    async getStructuredDiff(
+      conversationId: string,
+      scope?: "this_turn" | "conversation" | null,
+      checkpointId?: string | null,
+    ): Promise<StructuredDiff> {
+      return callCommand<StructuredDiff>({
+        cmd: "get_structured_diff",
+        args: {
+          conversationId,
+          scope: scope ?? null,
+          checkpointId: checkpointId ?? null,
+        },
+      });
+    },
+
     async createCheckpoint(
       conversationId: string,
       label: string,
@@ -61,10 +78,26 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
     async rollbackCheckpoint(
       conversationId: string,
       checkpointId: string,
+      truncateConversation?: boolean,
     ): Promise<string> {
       return callCommand<string>({
         cmd: "rollback_checkpoint",
-        args: { conversationId, checkpointId },
+        args: {
+          conversationId,
+          checkpointId,
+          truncateConversation: truncateConversation ?? null,
+        },
+      });
+    },
+
+    async revertCheckpointFile(
+      conversationId: string,
+      checkpointId: string,
+      filePath: string,
+    ): Promise<string> {
+      return callCommand<string>({
+        cmd: "revert_checkpoint_file",
+        args: { conversationId, checkpointId, filePath },
       });
     },
 
@@ -154,6 +187,61 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       return callCommand<WorkspaceHookSummary[]>({
         cmd: "approve_workspace_hooks",
         args: { conversationId, configSha256 },
+      });
+    },
+
+    async generateCommitMessage(
+      conversationId: string,
+      files: string[] = [],
+    ): Promise<CommitMessageDraft> {
+      return callCommand<CommitMessageDraft>({
+        cmd: "generate_commit_message",
+        args: { conversationId, files },
+      });
+    },
+
+    async generateBranchName(
+      userMessage: string,
+      options?: { conversationId?: string | null; namingMode?: string | null },
+    ): Promise<string> {
+      return callCommand<string>({
+        cmd: "generate_branch_name",
+        args: {
+          conversationId: options?.conversationId ?? null,
+          userMessage,
+          namingMode: options?.namingMode ?? null,
+        },
+      });
+    },
+
+    async commitWorkspaceChanges(params: {
+      conversationId: string;
+      subject: string;
+      body?: string;
+      files: string[];
+    }): Promise<string> {
+      return callCommand<string>({
+        cmd: "commit_workspace_changes",
+        args: {
+          conversationId: params.conversationId,
+          subject: params.subject,
+          body: params.body ?? "",
+          files: params.files,
+        },
+      });
+    },
+
+    async pushWorkspaceBranch(
+      conversationId: string,
+      options?: { remote?: string | null; branch?: string | null },
+    ): Promise<string> {
+      return callCommand<string>({
+        cmd: "push_workspace_branch",
+        args: {
+          conversationId,
+          remote: options?.remote ?? null,
+          branch: options?.branch ?? null,
+        },
       });
     },
   };

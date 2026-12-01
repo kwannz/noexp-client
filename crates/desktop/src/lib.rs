@@ -154,8 +154,10 @@ pub fn run() {
             bridge_workspace::get_workspace_status,
             bridge_workspace::create_git_worktree,
             bridge_workspace::get_git_diff,
+            bridge_workspace::get_structured_diff,
             bridge_workspace::create_checkpoint,
             bridge_workspace::rollback_checkpoint,
+            bridge_workspace::revert_checkpoint_file,
             bridge_workspace::set_conversation_permission,
             bridge_workspace::execute_terminal_command,
             bridge_workspace::cancel_terminal_command,
@@ -167,6 +169,10 @@ pub fn run() {
             bridge_workspace::cancel_background_task,
             bridge_workspace::list_workspace_hooks,
             bridge_workspace::approve_workspace_hooks,
+            bridge_workspace::generate_commit_message,
+            bridge_workspace::generate_branch_name,
+            bridge_workspace::commit_workspace_changes,
+            bridge_workspace::push_workspace_branch,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

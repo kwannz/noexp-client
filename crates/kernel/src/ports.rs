@@ -12,7 +12,7 @@ use crate::types::{
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig, GuardRuleException,
     HealthCheckItem, InterruptedRunInfo, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
     PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob, ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig,
-    SshHostState, SshPortForward, StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage, UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage, UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus,
     WorkflowState, WorkspaceStatus,
 };
 
@@ -252,8 +252,15 @@ pub trait WorkspaceHost: Send + Sync {
     async fn remove_worktree(&self, _root_path: &str, _worktree_path: &str, _branch_name: Option<&str>) -> AppResult<()> { Ok(()) }
     async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
+    async fn structured_diff(&self, _cwd: &str, _from_ref: Option<&str>, _to_ref: Option<&str>, _scope: &str) -> AppResult<StructuredDiff> { Err(AppError::InvalidInput("Structured diff unsupported".to_string())) }
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
+    async fn create_turn_checkpoint(&self, conversation_id: &str, cwd: &str, _turn_idx: u32, label: &str) -> AppResult<GitCheckpoint> { self.create_checkpoint(conversation_id, cwd, label).await }
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
+    async fn revert_file_to_checkpoint(&self, _cwd: &str, _snapshot_ref: &str, _file_path: &str) -> AppResult<String> { Err(AppError::InvalidInput("Single-file revert unsupported".to_string())) }
+    async fn delete_conversation_checkpoints(&self, _cwd: &str, _conversation_id: &str) -> AppResult<u32> { Ok(0) }
+    async fn migrate_legacy_checkpoints(&self, _cwd: &str, _checkpoints: &[GitCheckpoint]) -> AppResult<u32> { Ok(0) }
+    async fn git_commit(&self, _cwd: &str, _message: &str, _files: &[String]) -> AppResult<String> { Err(AppError::InvalidInput("Git commit unsupported".to_string())) }
+    async fn git_push(&self, _cwd: &str, _remote: Option<&str>, _branch: Option<&str>) -> AppResult<String> { Err(AppError::InvalidInput("Git push unsupported".to_string())) }
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
     async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> { self.exec_terminal(req, on_chunk).await }

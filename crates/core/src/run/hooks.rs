@@ -179,6 +179,84 @@ pub async fn run_pre_tool_hooks(
     Ok(())
 }
 
+/// Runs matching `pre_commit` hooks before R10 `git commit` (M21 / R16).
+/// Disabled in `PermissionMode::Plan`, enforced by R1 OS sandbox + M3 fixed baseline & user rules,
+/// `NOEXP_HOOK_ACTIVE=1` recursion guard, timeout <= 60s, max 3 hooks, and < 1s cancellation.
+/// Any non-zero exit code or security policy block aborts the commit with an explicit reason.
+pub async fn run_pre_commit_hooks(
+    ctx: &HookExecutionContext<'_>,
+    files: &[String],
+) -> AppResult<()> {
+    if ctx.permission_mode == PermissionMode::Plan {
+        return Err(AppError::coded(
+            "PRM-012",
+            ErrorClass::UserFixable,
+            "Git commit and pre_commit hooks are disabled in Plan mode.",
+        ));
+    }
+    if is_recursion_guard_active() {
+        record_hook_trace(
+            ctx,
+            "pre_commit",
+            None,
+            format!(
+                "skipped: {HOOK_ACTIVE_ENV}=1 recursion guard (files={})",
+                files.len()
+            ),
+        );
+        return Ok(());
+    }
+    if *ctx.cancel_rx.borrow() {
+        return Err(AppError::Cancelled(
+            "pre_commit hook cancelled before start".to_string(),
+        ));
+    }
+
+    let hooks = collect_runnable_hooks(ctx, HookEventKind::PreCommit, |_| true).await?;
+    if hooks.len() > MAX_HOOKS_PER_EVENT {
+        record_hook_trace(
+            ctx,
+            "pre_commit",
+            None,
+            format!(
+                "capped {} matching pre_commit hooks to limit {MAX_HOOKS_PER_EVENT}",
+                hooks.len()
+            ),
+        );
+    }
+
+    for hook in hooks.into_iter().take(MAX_HOOKS_PER_EVENT) {
+        match run_guarded_hook(ctx, &hook).await? {
+            HookRunOutcome::Executed(res) => {
+                if res.exit_code != 0 {
+                    let detail = combine_hook_output(&res);
+                    let reason = if detail.is_empty() {
+                        format!(
+                            "pre_commit hook '{}' exited with status {}",
+                            redact_hook_command(&hook.command),
+                            res.exit_code
+                        )
+                    } else {
+                        format!(
+                            "pre_commit hook blocked commit (exit={}): {detail}",
+                            res.exit_code
+                        )
+                    };
+                    return Err(AppError::coded("HOK-010", ErrorClass::UserFixable, reason));
+                }
+            }
+            HookRunOutcome::Blocked { code, reason } => {
+                return Err(AppError::coded(
+                    code,
+                    ErrorClass::UserFixable,
+                    format!("pre_commit hook blocked by security policy ({code}): {reason}"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs matching `post_edit` hooks after `workspace_edit_file` / `workspace_write_file`.
 /// Disabled in `PermissionMode::Plan`. Returns bounded output wrapped in
 /// `<untrusted_tool_output kind="hook">` when any hook produced diagnostics or a policy/config notice.

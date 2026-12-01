@@ -41,7 +41,7 @@ interface UseRunEventsParams {
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
+  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal" | "review">>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;

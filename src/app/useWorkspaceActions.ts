@@ -93,7 +93,7 @@ interface UseWorkspaceActionsParams {
   setActiveSpaceId: Dispatch<SetStateAction<string | null>>;
   setLastExecResult: Dispatch<SetStateAction<BrowserExecResult | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
+  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal" | "review">>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;

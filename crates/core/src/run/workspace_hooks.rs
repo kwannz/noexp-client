@@ -770,3 +770,102 @@ pub(crate) fn sync_ledger_to_workflow_state(
         );
     }
 }
+
+/// R3: Automatically creates a non-destructive temp-index checkpoint at the start of every root
+/// turn when the conversation is bound to a Git repository with an existing `HEAD`.
+pub(crate) async fn maybe_create_turn_checkpoint(
+    engine: &RunEngine,
+    conversation: &Conversation,
+    active_path: &[MessageNode],
+    prepared: &PreparedRun,
+    has_bound_workspace: bool,
+    trace: &RunTraceRecorder<'_>,
+) {
+    if !prepared.is_root_run() || !has_bound_workspace {
+        return;
+    }
+    let Some(host) = engine.workspace_host.as_deref() else {
+        return;
+    };
+    let Some(active_dir) = resolve_active_workspace_dir(conversation) else {
+        return;
+    };
+    let root_path = match conversation.workspace_root.as_deref() {
+        Some(r) if !r.trim().is_empty() => r,
+        Some(_) | None => return,
+    };
+    let status = match host
+        .inspect_workspace(root_path, conversation.worktree_path.as_deref())
+        .await
+    {
+        Ok(st) => st,
+        Err(err) => {
+            tracing::warn!(
+                module = "GIT",
+                code = %err.code(),
+                conversation_id = %prepared.conversation_id,
+                error = %err,
+                "Failed to inspect workspace before auto turn checkpoint"
+            );
+            return;
+        }
+    };
+    if !status.is_git_repo {
+        return;
+    }
+
+    let user_turns = active_path
+        .iter()
+        .filter(|m| m.role == kernel::MessageRole::User)
+        .count();
+    let turn_idx = u32::try_from(user_turns).map_or(u32::MAX, |n| n.max(1));
+    let label = format!("Turn {turn_idx}");
+    let active_str = active_dir.to_string_lossy().into_owned();
+
+    match host
+        .create_turn_checkpoint(&prepared.conversation_id, &active_str, turn_idx, &label)
+        .await
+    {
+        Ok(cp) => {
+            if let Err(err) = engine.store.save_git_checkpoint(&cp) {
+                tracing::warn!(
+                    module = "GIT",
+                    code = %err.code(),
+                    conversation_id = %prepared.conversation_id,
+                    checkpoint_id = %cp.id,
+                    error = %err,
+                    "Failed to persist auto turn checkpoint metadata"
+                );
+            } else {
+                trace.record(
+                    RunPhase::CompilingPrompt,
+                    0,
+                    0,
+                    0,
+                    "turn_checkpoint",
+                    None,
+                    format!("turn={turn_idx} id={} files={}", cp.id, cp.files_changed),
+                );
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                module = "GIT",
+                code = %err.code(),
+                conversation_id = %prepared.conversation_id,
+                turn_idx,
+                error = %err,
+                "Auto turn checkpoint skipped/failed"
+            );
+            trace.record(
+                RunPhase::CompilingPrompt,
+                0,
+                0,
+                0,
+                "turn_checkpoint_failed",
+                Some(err.code()),
+                err.to_string(),
+            );
+        }
+    }
+}

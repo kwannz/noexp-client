@@ -599,6 +599,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         &Command::RollbackCheckpoint {
             conversation_id: conv.id.clone(),
             checkpoint_id: cp.id.clone(),
+            truncate_conversation: None,
         },
     )
     .await;

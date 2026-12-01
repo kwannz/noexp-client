@@ -588,7 +588,10 @@ export function App() {
             onWorkspaceChanged={() => {
               if (activeConvId) void loadConversationTree(activeConvId);
             }}
-            onOpenDiffDrawer={() => toggleDrawerExclusive("workspace")}
+            onOpenDiffDrawer={() => {
+              setSplitTab("review");
+              setSplitOpen(true);
+            }}
             onOpenTerminal={() => {
               setSplitTab("terminal");
               setSplitOpen(true);
@@ -720,6 +723,16 @@ export function App() {
           activeConvId={activeConvId}
           workspaceCwd={activeWorkspaceCwd}
           workspaceBranch={activeWorkspaceBranch}
+          onSendReviewAnnotations={(formatted) => {
+            void handleSend(formatted);
+            focusComposer();
+          }}
+          onReviewWorkspaceMutated={() => {
+            if (activeConvId) {
+              void loadConversationTree(activeConvId);
+              handleWorkflowChanged();
+            }
+          }}
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={setActiveSpaceId}

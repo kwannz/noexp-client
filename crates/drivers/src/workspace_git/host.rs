@@ -8,8 +8,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use kernel::{
-    AppResult, GitCheckpoint, SandboxAvailability, TerminalExecRequest, TerminalExecResult,
-    TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus, WorktreeMergeOutcome,
+    AppResult, GitCheckpoint, SandboxAvailability, StructuredDiff, TerminalExecRequest,
+    TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus,
+    WorktreeMergeOutcome,
 };
 
 use crate::terminal::{probe_sandbox_availability, ManagedTerminal};
@@ -95,6 +96,16 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::git_diff(cwd).await
     }
 
+    async fn structured_diff(
+        &self,
+        cwd: &str,
+        from_ref: Option<&str>,
+        to_ref: Option<&str>,
+        scope: &str,
+    ) -> AppResult<StructuredDiff> {
+        workspace_git::structured_diff(cwd, from_ref, to_ref, scope).await
+    }
+
     async fn create_checkpoint(
         &self,
         conversation_id: &str,
@@ -104,8 +115,56 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::create_checkpoint(conversation_id, cwd, label).await
     }
 
+    async fn create_turn_checkpoint(
+        &self,
+        conversation_id: &str,
+        cwd: &str,
+        turn_idx: u32,
+        label: &str,
+    ) -> AppResult<GitCheckpoint> {
+        workspace_git::create_turn_checkpoint(conversation_id, cwd, turn_idx, label).await
+    }
+
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String> {
         workspace_git::rollback_checkpoint(cwd, snapshot_ref).await
+    }
+
+    async fn revert_file_to_checkpoint(
+        &self,
+        cwd: &str,
+        snapshot_ref: &str,
+        file_path: &str,
+    ) -> AppResult<String> {
+        workspace_git::revert_file_to_checkpoint(cwd, snapshot_ref, file_path).await
+    }
+
+    async fn delete_conversation_checkpoints(
+        &self,
+        cwd: &str,
+        conversation_id: &str,
+    ) -> AppResult<u32> {
+        workspace_git::delete_conversation_checkpoints(cwd, conversation_id).await
+    }
+
+    async fn migrate_legacy_checkpoints(
+        &self,
+        cwd: &str,
+        checkpoints: &[GitCheckpoint],
+    ) -> AppResult<u32> {
+        workspace_git::migrate_legacy_checkpoints(cwd, checkpoints).await
+    }
+
+    async fn git_commit(&self, cwd: &str, message: &str, files: &[String]) -> AppResult<String> {
+        workspace_git::git_commit(cwd, message, files).await
+    }
+
+    async fn git_push(
+        &self,
+        cwd: &str,
+        remote: Option<&str>,
+        branch: Option<&str>,
+    ) -> AppResult<String> {
+        workspace_git::git_push(cwd, remote, branch).await
     }
 
     async fn exec_terminal(

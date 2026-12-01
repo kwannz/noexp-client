@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Globe, Maximize2, Minimize2, Sparkles, Terminal, X } from "lucide-react";
+import { FileDiff, Globe, Maximize2, Minimize2, Sparkles, Terminal, X } from "lucide-react";
 import type {
   AskDecision,
   AskRequest,
@@ -19,9 +19,10 @@ import {
 } from "@/features/browser/BrowserPane";
 import { AskBanner } from "@/features/ask/AskBanner";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
+import { ReviewPane } from "@/features/review/ReviewPane";
 import { TerminalPane } from "@/features/terminal/TerminalPane";
 
-export type SplitWorkspaceTab = "browser" | "preview" | "terminal";
+export type SplitWorkspaceTab = "browser" | "preview" | "terminal" | "review";
 
 export {
   AskBanner,
@@ -38,10 +39,12 @@ interface SplitWorkspaceProps {
   tab: SplitWorkspaceTab;
   onTabChange: (tab: SplitWorkspaceTab) => void;
   onClose: () => void;
-  // Managed Local Terminal props
+  // Managed Local Terminal & Review props
   activeConvId?: string | null;
   workspaceCwd?: string | null;
   workspaceBranch?: string | null;
+  onSendReviewAnnotations?: (formattedMessage: string) => void;
+  onReviewWorkspaceMutated?: () => void;
   // ego lite Browser View props
   spaces: BrowserSpaceState[];
   activeSpaceId: string | null;
@@ -83,6 +86,8 @@ export function SplitWorkspace({
   activeConvId = null,
   workspaceCwd = null,
   workspaceBranch = null,
+  onSendReviewAnnotations,
+  onReviewWorkspaceMutated,
   spaces,
   activeSpaceId,
   onSelectSpace,
@@ -149,6 +154,11 @@ export function SplitWorkspace({
               value: "terminal",
               label: t("terminal.title"),
               icon: <Terminal className="h-3.5 w-3.5 text-accent-emerald" />,
+            },
+            {
+              value: "review",
+              label: t("review.tabTitle"),
+              icon: <FileDiff className="h-3.5 w-3.5 text-accent-cool" />,
             },
           ]}
         />
@@ -241,6 +251,24 @@ export function SplitWorkspace({
             conversationId={activeConvId}
             cwd={workspaceCwd}
             branch={workspaceBranch}
+          />
+        </div>
+
+        <div
+          aria-hidden={tab !== "review"}
+          className={cn(
+            "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+            tab === "review"
+              ? "opacity-100 pointer-events-auto z-10"
+              : "opacity-0 pointer-events-none z-0",
+          )}
+        >
+          <ReviewPane
+            visible={open && tab === "review"}
+            conversationId={activeConvId}
+            workspaceCwd={workspaceCwd}
+            onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)}
+            onWorkspaceMutated={onReviewWorkspaceMutated}
           />
         </div>
       </div>
