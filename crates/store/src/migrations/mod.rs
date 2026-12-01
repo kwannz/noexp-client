@@ -379,18 +379,6 @@ mod tests {
         assert_eq!(role.id, "my-auditor");
         assert_eq!(reopened.list_custom_roles().expect("list roles").len(), 1);
 
-        let default_tel = reopened.get_telemetry_config().expect("default telemetry");
-        assert_eq!(default_tel.mode, kernel::TelemetryMode::Off);
-        let saved_tel = reopened
-            .save_telemetry_config(&kernel::TelemetryConfig {
-                mode: kernel::TelemetryMode::Stats,
-                endpoint: "https://telemetry.example/ingest".to_string(),
-                updated_at: String::new(),
-            })
-            .expect("save telemetry");
-        assert_eq!(saved_tel.mode, kernel::TelemetryMode::Stats);
-        assert_eq!(saved_tel.endpoint, "https://telemetry.example/ingest");
-
         // v008 Goal Phase 1-3 tables & columns CRUD smoke test
         let conv = reopened
             .create_conversation(Some("Tagged Conv".to_string()), None, None)

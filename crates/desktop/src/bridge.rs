@@ -10,7 +10,7 @@ use kernel::{
     AppResult, ApprovalDecision, BrowserExecRequest, CapabilityKind, ClientLogEntry, Command,
     CustomRoleConfig, EventSink, GlobalConfig, GuardRuleException, HarnessEvent, MemoryEntry,
     MemorySource, PalaceConfig, PluginManifest, RetryMessageRequest, SendMessageRequest,
-    SshExecRequest, SshHostConfig, TelemetryConfig, TelemetryMode, UserGuardRule,
+    SshExecRequest, SshHostConfig, UserGuardRule,
 };
 
 pub(crate) fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
@@ -880,40 +880,6 @@ pub async fn delete_custom_role(
     role_id: String,
 ) -> AppResult<Value> {
     dispatch_tauri(app, state, Command::DeleteCustomRole { role_id }).await
-}
-
-#[tauri::command]
-pub async fn get_telemetry_config(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::GetTelemetryConfig).await
-}
-
-#[tauri::command]
-pub async fn save_telemetry_config(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-    config: TelemetryConfig,
-) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::SaveTelemetryConfig { config }).await
-}
-
-#[tauri::command]
-pub async fn preview_telemetry_payload(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-    mode: Option<TelemetryMode>,
-) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::PreviewTelemetryPayload { mode }).await
-}
-
-#[tauri::command]
-pub async fn flush_telemetry_now(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::FlushTelemetryNow).await
 }
 
 #[tauri::command]

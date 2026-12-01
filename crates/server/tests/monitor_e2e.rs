@@ -19,7 +19,7 @@ use app::AppContext;
 use kernel::{
     AppErrorPayload, Command, Conversation, FeedbackReport, GlobalConfig, GuardRuleException,
     HarnessEvent, HarnessPhase, HarnessPhasePayload, MonitorDashboardSnapshot, RunStartedResponse,
-    SendMessageRequest, TelemetryConfig, TelemetryMode,
+    SendMessageRequest,
 };
 use serde_json::{json, Value};
 use server::{start_server_with_context, ServerConfig};
@@ -366,22 +366,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
     .expect("timeout waiting for system:lagged");
     assert!(saw_lagged, "HTTP SSE must emit system:lagged frame on overflow");
 
-    // 5. Point Desktop telemetry at self-hosted HTTP server -> SubmitFeedback forwards non-blockingly
-    //    AND FlushTelemetryNow uploads Tier 1 Stats with validated sourceFile:sourceLine!
-    desktop_ctx
-        .dispatch(
-            Command::SaveTelemetryConfig {
-                config: TelemetryConfig {
-                    mode: TelemetryMode::Stats,
-                    endpoint: format!("{origin}/api/telemetry/ingest"),
-                    updated_at: String::new(),
-                },
-            },
-            desktop_sink.clone(),
-        )
-        .await
-        .expect("save telemetry config");
-
+    // 5. Submit sanitized local feedback (remote telemetry upload removed in Card 2.6)
     let fb: FeedbackReport = serde_json::from_value(
         desktop_ctx
             .dispatch(

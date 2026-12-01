@@ -5,11 +5,10 @@ use serde_json::{json, Value};
 
 use kernel::{
     normalize_source_file, AppResult, CodeMetricsSnapshot, FeedbackReport, FeedbackStatus,
-    MonitorDashboardSnapshot, RunTraceEvent, TelemetryMode, VersionMilestone,
+    MonitorDashboardSnapshot, RunTraceEvent, VersionMilestone,
 };
-use net::report::{forward_feedback_report, sanitize_log_line};
 
-use crate::logging::read_recent_log_lines;
+use crate::logging::{read_recent_log_lines, sanitize_log_line};
 use crate::wiring::AppContext;
 
 const MAX_FEEDBACK_TRACE_EVENTS: usize = 25;
@@ -166,52 +165,6 @@ impl AppContext {
             summary: format!("Feedback {} submitted: {}{}", saved.id, saved.title, loc_note),
         }) {
             tracing::warn!(code = "MON-003", error = %err, "Failed to append feedback_submitted trace");
-        }
-
-        // Non-blocking forward to configured self-hosted monitor endpoint (never blocks local save).
-        if let Ok(tel_cfg) = self.store.get_telemetry_config() {
-            if tel_cfg.mode != TelemetryMode::Off && !tel_cfg.endpoint.trim().is_empty() {
-                let saved_gw = match self.store.get_config() {
-                    Ok(cfg) => Some(cfg.gateway_base_url),
-                    Err(err) => {
-                        tracing::warn!(
-                            code = err.code(),
-                            error = %err,
-                            "Failed to load saved gateway URL before telemetry feedback forward"
-                        );
-                        None
-                    }
-                };
-                match core::guard::site_policy::validate_outbound_url(
-                    &tel_cfg.endpoint,
-                    saved_gw.as_deref(),
-                    "NET-040",
-                    "NET-041",
-                ) {
-                    Ok(_) => {
-                        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                            let report_clone = saved.clone();
-                            handle.spawn(async move {
-                                let forwarded = forward_feedback_report(&tel_cfg, &report_clone).await;
-                                tracing::debug!(
-                                    module = "MON",
-                                    feedback_id = %report_clone.id,
-                                    forwarded,
-                                    "Completed background feedback forward attempt"
-                                );
-                            });
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            module = "MON",
-                            code = err.code(),
-                            error = %err,
-                            "Blocked background feedback forward by outbound address policy"
-                        );
-                    }
-                }
-            }
         }
 
         tracing::info!(

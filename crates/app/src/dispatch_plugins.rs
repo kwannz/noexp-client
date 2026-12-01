@@ -1,20 +1,14 @@
-//! MCP Plugins, Telemetry, and `diagnose` self-check command handlers (`crates/app/src/dispatch_plugins.rs`).
+//! MCP Plugins and `diagnose` self-check command handlers (`crates/app/src/dispatch_plugins.rs`).
 
 use drivers::plugin_host::{
     stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
 };
 use kernel::{
     AppError, AppResult, DiagnoseReport, ErrorClass, PluginManifest, PluginRecord, PluginStatus,
-    TelemetryConfig, TelemetryMode, TelemetryPreview,
 };
-use net::report::{build_telemetry_preview, flush_telemetry};
 
 use crate::diagnose::run_all_health_probes;
-use crate::logging::read_recent_log_lines;
 use crate::wiring::AppContext;
-
-const MAX_TELEMETRY_TRACE_EVENTS: usize = 200;
-const MAX_TELEMETRY_LOG_LINES: usize = 100;
 
 impl AppContext {
     // --- Section 6.9 MCP Plugin lifecycle (wired to `McpStdioPluginHost`) ---
@@ -212,46 +206,6 @@ impl AppContext {
     ) -> AppResult<PluginRecord> {
         self.store
             .set_plugin_tool_auto_approve(plugin_id, tool_name, auto_approve)
-    }
-
-    // --- Section 7.3 Two-Tier Remote Telemetry ---
-
-    pub fn get_telemetry_config(&self) -> AppResult<TelemetryConfig> {
-        self.store.get_telemetry_config()
-    }
-
-    pub fn save_telemetry_config(&self, config: TelemetryConfig) -> AppResult<TelemetryConfig> {
-        self.store.save_telemetry_config(&config)
-    }
-
-    pub fn preview_telemetry_payload(
-        &self,
-        override_mode: Option<TelemetryMode>,
-    ) -> AppResult<TelemetryPreview> {
-        let cfg = self.store.get_telemetry_config()?;
-        let traces = self
-            .store
-            .list_run_trace(None, None, MAX_TELEMETRY_TRACE_EVENTS)?;
-        let log_lines = read_recent_log_lines(&self.data_dir, MAX_TELEMETRY_LOG_LINES);
-        build_telemetry_preview(&cfg, &traces, &log_lines, override_mode)
-    }
-
-    pub async fn flush_telemetry_now(&self) -> AppResult<bool> {
-        let cfg = self.store.get_telemetry_config()?;
-        if cfg.mode != TelemetryMode::Off && !cfg.endpoint.trim().is_empty() {
-            let stored = self.store.get_config()?;
-            core::guard::site_policy::validate_outbound_url(
-                &cfg.endpoint,
-                Some(&stored.gateway_base_url),
-                "NET-040",
-                "NET-041",
-            )?;
-        }
-        let traces = self
-            .store
-            .list_run_trace(None, None, MAX_TELEMETRY_TRACE_EVENTS)?;
-        let log_lines = read_recent_log_lines(&self.data_dir, MAX_TELEMETRY_LOG_LINES);
-        Ok(flush_telemetry(&cfg, &traces, &log_lines).await)
     }
 
     // --- Section 7.6 Unified `diagnose` Self-Check ---

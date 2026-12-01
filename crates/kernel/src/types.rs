@@ -364,15 +364,6 @@ pub struct AgentRoleInfo {
     #[ts(type = "number")] pub max_duration_secs: u64, pub is_builtin: bool,
     #[serde(default)] #[ts(optional = nullable)] pub template_version: Option<String>,
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum TelemetryMode { #[default] Off, Stats, FullLogs }
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct TelemetryConfig { #[serde(default)] pub mode: TelemetryMode, #[serde(default)] pub endpoint: String, #[serde(default)] pub updated_at: String }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct TelemetryPreview {
-    pub mode: TelemetryMode, pub endpoint: String, pub record_count: u32,
-    pub payload_json: String, #[serde(default)] #[ts(optional = nullable)] pub warning: Option<String>,
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum HealthCheckStatus { Ok, Warn, Error }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]

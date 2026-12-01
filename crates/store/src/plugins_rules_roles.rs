@@ -7,7 +7,7 @@ use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
     AppError, AppResult, CustomRoleConfig, GuardRuleException, PluginManifest, PluginRecord,
-    PluginStatus, PluginToolInfo, TelemetryConfig, TelemetryMode, UserGuardRule, UserRuleAction,
+    PluginStatus, PluginToolInfo, UserGuardRule, UserRuleAction,
 };
 
 fn plugin_status_to_str(status: PluginStatus) -> &'static str {
@@ -44,22 +44,6 @@ fn parse_user_rule_action(raw: &str) -> AppResult<UserRuleAction> {
         other => Err(AppError::Storage(format!(
             "Invalid user_guard_rules.action '{other}' (only ask|deny allowed)"
         ))),
-    }
-}
-
-fn telemetry_mode_to_str(mode: TelemetryMode) -> &'static str {
-    match mode {
-        TelemetryMode::Off => "off",
-        TelemetryMode::Stats => "stats",
-        TelemetryMode::FullLogs => "full_logs",
-    }
-}
-
-fn parse_telemetry_mode(raw: &str) -> TelemetryMode {
-    match raw {
-        "stats" => TelemetryMode::Stats,
-        "full_logs" => TelemetryMode::FullLogs,
-        _ => TelemetryMode::Off,
     }
 }
 
@@ -603,52 +587,5 @@ impl SqliteStore {
             .execute("DELETE FROM custom_agent_roles WHERE id = ?1", params![role_id])
             .db()?;
         Ok(affected > 0)
-    }
-
-    pub fn get_telemetry_config(&self) -> AppResult<TelemetryConfig> {
-        let conn = self.lock_conn()?;
-        let row = conn
-            .query_row(
-                "SELECT mode, endpoint, updated_at FROM telemetry_config WHERE id = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                },
-            )
-            .optional()
-            .db()?;
-        match row {
-            Some((mode_raw, endpoint, updated_at)) => Ok(TelemetryConfig {
-                mode: parse_telemetry_mode(&mode_raw),
-                endpoint,
-                updated_at,
-            }),
-            None => Ok(TelemetryConfig::default()),
-        }
-    }
-
-    pub fn save_telemetry_config(&self, config: &TelemetryConfig) -> AppResult<TelemetryConfig> {
-        let now = Utc::now().to_rfc3339();
-        let saved = TelemetryConfig {
-            mode: config.mode,
-            endpoint: config.endpoint.trim().to_string(),
-            updated_at: now,
-        };
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "INSERT INTO telemetry_config (id, mode, endpoint, updated_at)
-             VALUES (1, ?1, ?2, ?3)
-             ON CONFLICT(id) DO UPDATE SET
-                mode = excluded.mode,
-                endpoint = excluded.endpoint,
-                updated_at = excluded.updated_at",
-            params![telemetry_mode_to_str(saved.mode), saved.endpoint, saved.updated_at],
-        )
-        .db()?;
-        Ok(saved)
     }
 }

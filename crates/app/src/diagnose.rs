@@ -42,9 +42,22 @@ impl HealthProbe for StoreHealthProbe {
         Box::pin(async move {
             let cfg = self.store.get_config()?;
             let convs = self.store.list_conversations(None)?;
-            let tel = self.store.get_telemetry_config()?;
-            // Verify writeability via an idempotent save of current telemetry config.
-            let _saved = self.store.save_telemetry_config(&tel)?;
+            // Verify SQLite writeability via a lightweight system run_trace probe entry.
+            self.store.append_run_trace(&kernel::RunTraceEvent {
+                run_id: format!("diagnose-{}", uuid::Uuid::new_v4().simple()),
+                parent_run_id: None,
+                conversation_id: "system".to_string(),
+                seq: 0,
+                ts: Utc::now().to_rfc3339(),
+                phase: "idle".to_string(),
+                turn: 0,
+                attempt: 0,
+                step: 0,
+                role: None,
+                event: "diagnose_store_probe".to_string(),
+                error_code: None,
+                summary: "Store writeability health probe".to_string(),
+            })?;
             Ok(format!(
                 "SQLite readable & writable ({} conversations, default model {})",
                 convs.len(),

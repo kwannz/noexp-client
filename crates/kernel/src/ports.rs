@@ -17,7 +17,7 @@ use crate::types::{
     ModelCalibration, ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig,
     PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ScenarioPreset, ScheduleJob,
     ScheduleRunRecord, SitePermission, SshConfigAlias, SshHostConfig, SshHostState,
-    TelemetryConfig, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
+    TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
     UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus, WorkflowState, WorkspaceStatus,
 };
 
@@ -103,8 +103,6 @@ pub trait Store: Send + Sync {
     fn list_custom_roles(&self) -> AppResult<Vec<CustomRoleConfig>> { Ok(Vec::new()) }
     fn save_custom_role(&self, role: &CustomRoleConfig) -> AppResult<CustomRoleConfig> { Ok(role.clone()) }
     fn delete_custom_role(&self, _role_id: &str) -> AppResult<bool> { Ok(false) }
-    fn get_telemetry_config(&self) -> AppResult<TelemetryConfig> { Ok(TelemetryConfig::default()) }
-    fn save_telemetry_config(&self, config: &TelemetryConfig) -> AppResult<TelemetryConfig> { Ok(config.clone()) }
     // Goal v0.3.0 persistence ports
     fn save_preset(&self, preset: &ScenarioPreset) -> AppResult<ScenarioPreset> { Ok(preset.clone()) }
     fn delete_preset(&self, _preset_id: &str) -> AppResult<bool> { Ok(false) }

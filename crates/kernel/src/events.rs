@@ -8,7 +8,7 @@ use crate::types::{
     CapabilityKind, CustomRoleConfig, FeedbackStatus, GlobalConfig, GuardRuleException,
     HarnessPhase, MemoryEntry, MemorySource, PalaceConfig, PermissionMode, PluginManifest,
     RetryMessageRequest, ScenarioPreset, ScheduleJob, SendMessageRequest, SshExecRequest,
-    SshHostConfig, SshHostSummary, TelemetryConfig, TelemetryMode, TerminalExecRequest, TodoItem,
+    SshHostConfig, SshHostSummary, TerminalExecRequest, TodoItem,
     TokenBudget, TokenUsage, UserGuardRule, WorkTaskItem, WorkTaskStatus, WorkflowStage,
     WorkflowState,
 };
@@ -257,9 +257,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] DeleteRuleException { exception_id: String },
     ResetGuardRules, ListAgentRoles, SaveCustomRole { role: CustomRoleConfig },
     #[serde(rename_all = "camelCase")] DeleteCustomRole { role_id: String },
-    GetTelemetryConfig, SaveTelemetryConfig { config: TelemetryConfig },
-    #[serde(rename_all = "camelCase")] PreviewTelemetryPayload { #[serde(default)] #[ts(optional = nullable)] mode: Option<TelemetryMode> },
-    FlushTelemetryNow, RunDiagnose,
+    RunDiagnose,
     // Goal v0.3.0: Feedback, Monitor, Skills/Tags, Schedules, Todos/Tasks, Code Metrics, Versions
     #[serde(rename_all = "camelCase")] SubmitFeedback { title: String, description: String, #[serde(default)] #[ts(optional = nullable)] error_code: Option<String>, #[serde(default)] #[ts(optional = nullable)] source_file: Option<String>, #[serde(default)] #[ts(optional = nullable)] source_line: Option<u32>, #[serde(default)] #[ts(optional = nullable)] module_path: Option<String>, #[serde(default)] #[ts(optional = nullable)] run_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, #[serde(default)] tags: Vec<String> },
     #[serde(rename_all = "camelCase")] ListFeedback { #[serde(default)] #[ts(optional = nullable)] status: Option<FeedbackStatus>, #[serde(default)] #[ts(optional = nullable)] tag: Option<String>, #[serde(default)] #[ts(optional = nullable)] limit: Option<u32> },
