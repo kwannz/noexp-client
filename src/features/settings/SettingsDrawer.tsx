@@ -48,6 +48,8 @@ interface SettingsDrawerProps {
   onOpenRules?: () => void;
   onOpenRoles?: () => void;
   onOpenPlugins?: () => void;
+  focusApiKeyNonce?: number;
+  showGatewaySendGuide?: boolean;
 }
 
 const PROVIDER_QUICK_PRESETS = [
@@ -92,6 +94,8 @@ export function SettingsDrawer({
   onOpenRules,
   onOpenRoles,
   onOpenPlugins,
+  focusApiKeyNonce = 0,
+  showGatewaySendGuide = false,
 }: SettingsDrawerProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<GlobalConfig | null>(config);
@@ -102,6 +106,7 @@ export function SettingsDrawer({
   const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const wasOpenRef = useRef(false);
+  const apiKeyInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open && (!wasOpenRef.current || !draft) && config) {
@@ -112,6 +117,14 @@ export function SettingsDrawer({
     }
     wasOpenRef.current = open;
   }, [open, config, draft]);
+
+  useEffect(() => {
+    if (!open || focusApiKeyNonce <= 0) return;
+    const rafId = requestAnimationFrame(() => {
+      apiKeyInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [open, focusApiKeyNonce]);
 
   const liveBalanceUsd = config?.balanceUsd ?? draft?.balanceUsd ?? 0;
 
@@ -198,6 +211,18 @@ export function SettingsDrawer({
       widthClass="w-full sm:w-[450px]"
     >
       <div className="space-y-5">
+        {/* M4 Unconfigured Gateway Send Guide Banner */}
+        {showGatewaySendGuide && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-accent-warm/40 bg-[var(--accent-warm-soft)] px-3.5 py-2.5 text-[12px] text-ink-primary flex items-start gap-2 animate-surface-enter"
+          >
+            <KeyRound className="h-4 w-4 text-accent-warm shrink-0 mt-0.5" />
+            <span>{t("settings.gatewaySendGuide")}</span>
+          </div>
+        )}
+
         {/* D-04: Unsaved changes confirmation guard */}
         {confirmDiscard && (
           <div
@@ -456,6 +481,7 @@ export function SettingsDrawer({
             </div>
           </div>
           <input
+            ref={apiKeyInputRef}
             type={showKey ? "text" : "password"}
             value={draft.apiKey}
             onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}

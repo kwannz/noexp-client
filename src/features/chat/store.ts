@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import type { ConversationTreeView, GlobalConfig } from "@/core/bindings";
+import type {
+  Attachment,
+  ConversationTreeView,
+  GlobalConfig,
+} from "@/core/bindings";
 import { isLocalGatewayUrl } from "@/core/transport";
 
 /**
@@ -50,23 +54,48 @@ export interface EnhancedPromptSnapshot {
   usedGateway: boolean;
 }
 
+export interface PendingGatewaySend {
+  content: string;
+  attachments: Attachment[];
+  isOverride: boolean;
+}
+
+/**
+ * Resolves whether saving gateway settings should automatically dispatch a
+ * preserved pending send (M4 / Card 1 Item 8b).
+ */
+export function resolvePostGatewaySaveSend(
+  savedConfig: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
+  pending: PendingGatewaySend | null,
+): PendingGatewaySend | null {
+  if (!pending || !isGatewayConfigured(savedConfig)) {
+    return null;
+  }
+  return pending;
+}
+
 interface ChatStoreState {
   gatewayConfigured: boolean;
   currentDraft: string;
   stashedDraft: string | null;
   enhancedSnapshot: EnhancedPromptSnapshot | null;
+  pendingGatewaySend: PendingGatewaySend | null;
   setGatewayConfigured: (configured: boolean) => void;
   setCurrentDraft: (draft: string) => void;
   stashDraft: (draft: string) => void;
   clearStashedDraft: () => void;
   setEnhancedSnapshot: (snapshot: EnhancedPromptSnapshot | null) => void;
+  setPendingGatewaySend: (pending: PendingGatewaySend | null) => void;
+  consumePendingGatewaySend: () => PendingGatewaySend | null;
+  clearPendingGatewaySend: () => void;
 }
 
-export const useChatStore = create<ChatStoreState>((set) => ({
+export const useChatStore = create<ChatStoreState>((set, get) => ({
   gatewayConfigured: false,
   currentDraft: "",
   stashedDraft: null,
   enhancedSnapshot: null,
+  pendingGatewaySend: null,
 
   setGatewayConfigured: (configured) => set({ gatewayConfigured: configured }),
   setCurrentDraft: (draft) => set({ currentDraft: draft }),
@@ -74,4 +103,13 @@ export const useChatStore = create<ChatStoreState>((set) => ({
     set({ stashedDraft: draft.trim().length > 0 ? draft : null }),
   clearStashedDraft: () => set({ stashedDraft: null }),
   setEnhancedSnapshot: (snapshot) => set({ enhancedSnapshot: snapshot }),
+  setPendingGatewaySend: (pending) => set({ pendingGatewaySend: pending }),
+  consumePendingGatewaySend: () => {
+    const current = get().pendingGatewaySend;
+    if (current !== null) {
+      set({ pendingGatewaySend: null });
+    }
+    return current;
+  },
+  clearPendingGatewaySend: () => set({ pendingGatewaySend: null }),
 }));

@@ -1,10 +1,18 @@
 import type { AppErrorPayload, ErrorClass } from "@/core/bindings";
 import type { TranslateFn } from "@/core/i18n";
 
+export const FRONTEND_UNEXPECTED_ERROR_CODE = "UI-001";
+
+const BACKEND_CODE_RE = /\b([A-Z]{2,6}-\d{3,4})\b/;
+
+export type ErrorToastAction = "open_settings";
+
 export interface ParsedAppError {
   code: string;
+  hasBackendCode: boolean;
   class: ErrorClass;
   message: string;
+  rawMessage: string;
   detail: string;
   causes: string[];
   runId: string | null;
@@ -14,11 +22,18 @@ export interface ParsedAppError {
   sourceLocation: string | null;
 }
 
+export interface ResolvedErrorDisplay {
+  summary: string;
+  nextStep: string;
+  action?: ErrorToastAction;
+}
+
 export interface ThreePartErrorView {
   summary: string;
   nextStep: string;
   code: string;
   class: ErrorClass;
+  action?: ErrorToastAction;
   runId: string | null;
   sourceFile: string | null;
   sourceLine: number | null;
@@ -26,6 +41,25 @@ export interface ThreePartErrorView {
   sourceLocation: string | null;
   diagnosticText: string;
   diagnosticJson: string;
+}
+
+/**
+ * Offensive invariant (M4 / Card 1 Item 8): `UI-001` is strictly reserved for
+ * frontend's own unexpected exceptions. An error carrying a backend error code
+ * must never resolve to `UI-001`.
+ */
+export function assertUiCodeInvariant(
+  hasBackendCode: boolean,
+  resolvedCode: string,
+): void {
+  if (
+    hasBackendCode &&
+    resolvedCode.trim().toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE
+  ) {
+    throw new Error(
+      `[${FRONTEND_UNEXPECTED_ERROR_CODE}] Invariant violated: backend error code fell back to ${FRONTEND_UNEXPECTED_ERROR_CODE}`,
+    );
+  }
 }
 
 export interface FeedbackErrorPrefill {
@@ -84,6 +118,42 @@ function extractLocationFromText(text: string): {
   };
 }
 
+function extractCodeFromText(text: string): string | null {
+  const match = BACKEND_CODE_RE.exec(text);
+  return match ? match[1] : null;
+}
+
+function resolveCodeFields(
+  rec: Partial<AppErrorPayload> & Record<string, unknown>,
+  rawMessage: string,
+  detail: string,
+): { code: string; hasBackendCode: boolean } {
+  const nestedCode =
+    rec.error &&
+    typeof rec.error === "object" &&
+    typeof (rec.error as Record<string, unknown>).code === "string"
+      ? String((rec.error as Record<string, unknown>).code).trim()
+      : "";
+  const explicit =
+    (typeof rec.code === "string" && rec.code.trim()) ||
+    (typeof rec.errorCode === "string" && rec.errorCode.trim()) ||
+    nestedCode ||
+    "";
+  if (explicit) {
+    const isFrontendOnly =
+      explicit.toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE;
+    return { code: explicit, hasBackendCode: !isFrontendOnly };
+  }
+  const embedded =
+    extractCodeFromText(rawMessage) ?? extractCodeFromText(detail);
+  if (embedded) {
+    const isFrontendOnly =
+      embedded.toUpperCase() === FRONTEND_UNEXPECTED_ERROR_CODE;
+    return { code: embedded, hasBackendCode: !isFrontendOnly };
+  }
+  return { code: FRONTEND_UNEXPECTED_ERROR_CODE, hasBackendCode: false };
+}
+
 function parseRecordObject(
   rec: Partial<AppErrorPayload> & Record<string, unknown>,
 ): ParsedAppError {
@@ -99,16 +169,11 @@ function parseRecordObject(
     (typeof rec.error === "string" && rec.error.trim()) ||
     nestedErrorMsg ||
     "";
-  const message: string =
-    (typeof rec.message === "string" && rec.message.trim()) ||
-    detail ||
-    "Unexpected error";
-  const code =
-    typeof rec.code === "string" && rec.code.trim()
-      ? rec.code.trim()
-      : typeof rec.errorCode === "string" && rec.errorCode.trim()
-        ? rec.errorCode.trim()
-        : "UI-001";
+  const rawMessage: string =
+    (typeof rec.message === "string" && rec.message.trim()) || detail || "";
+  const message: string = rawMessage || "Unexpected error";
+  const { code, hasBackendCode } = resolveCodeFields(rec, rawMessage, detail);
+  assertUiCodeInvariant(hasBackendCode, code);
   const errClass: ErrorClass = isErrorClass(rec.class)
     ? rec.class
     : "transient";
@@ -140,8 +205,10 @@ function parseRecordObject(
 
   return {
     code,
+    hasBackendCode,
     class: errClass,
     message,
+    rawMessage,
     detail: detail || message,
     causes,
     runId,
@@ -172,22 +239,27 @@ function tryParseJsonObject(
  */
 export function parseAppError(err: unknown): ParsedAppError {
   if (typeof err === "string") {
-    const text = err.trim() || "Unknown error";
+    const trimmed = err.trim();
+    const text = trimmed || "Unknown error";
     if (text.startsWith("{") && text.endsWith("}")) {
       const decoded = tryParseJsonObject(text);
       if (decoded) {
         return parseRecordObject(decoded);
       }
     }
-    const codeMatch =
-      /\b((?:STO|NET|BRW|SSH|PLG|RUN|PRM|MEM|GRD|TOL|APP|SRV|IPC|CTX|UI)-\d{3})\b/.exec(
-        text,
-      );
+    const extractedCode = extractCodeFromText(text);
+    const code = extractedCode ?? FRONTEND_UNEXPECTED_ERROR_CODE;
+    const hasBackendCode =
+      extractedCode !== null &&
+      extractedCode.toUpperCase() !== FRONTEND_UNEXPECTED_ERROR_CODE;
+    assertUiCodeInvariant(hasBackendCode, code);
     const loc = extractLocationFromText(text);
     return {
-      code: codeMatch?.[1] ?? "UI-001",
+      code,
+      hasBackendCode,
       class: "transient",
       message: text,
+      rawMessage: trimmed,
       detail: text,
       causes: [],
       runId: null,
@@ -210,9 +282,11 @@ export function parseAppError(err: unknown): ParsedAppError {
   }
 
   return {
-    code: "UI-001",
+    code: FRONTEND_UNEXPECTED_ERROR_CODE,
+    hasBackendCode: false,
     class: "transient",
     message: "Unknown error",
+    rawMessage: "",
     detail: "Unknown error",
     causes: [],
     runId: null,
@@ -340,6 +414,54 @@ export function isAuthUnauthorizedError(
   );
 }
 
+export function isGatewayCredentialError(
+  parsed: Pick<ParsedAppError, "code" | "hasBackendCode" | "message" | "detail" | "causes">,
+  rawErr?: unknown,
+): boolean {
+  const code = parsed.code.toUpperCase();
+  if (code === "SRV-401" || code === "SRV-403" || code === "AUTH-401") {
+    return false;
+  }
+  if (code === "NET-401" || code === "NET-403") {
+    return true;
+  }
+  const rec =
+    rawErr && typeof rawErr === "object"
+      ? (rawErr as Record<string, unknown>)
+      : null;
+  const rawStatus =
+    typeof rec?.status === "number"
+      ? rec.status
+      : typeof rec?.httpStatus === "number"
+        ? rec.httpStatus
+        : null;
+  const combined = `${parsed.message} ${parsed.detail} ${parsed.causes.join(" ")}`.toLowerCase();
+  const has401Or403 = /\b(?:http\s*)?(?:401|403)\b/.test(combined);
+  const hasApiKeyRejected =
+    /invalid[\s_-]?api[\s_-]?key|incorrect\s+api\s+key|invalid\s+x-api-key|authentication[_\s]?error|api\s*key.*(?:rejected|invalid|expired)|unauthorized|forbidden/.test(
+      combined,
+    );
+
+  if (code.startsWith("NET-")) {
+    if (rawStatus === 401 || rawStatus === 403) return true;
+    return has401Or403 || hasApiKeyRejected;
+  }
+  if (parsed.hasBackendCode && (code.endsWith("-401") || code.endsWith("-403"))) {
+    return true;
+  }
+  const isLocalShellHttp401 = rec?.httpStatus === 401 && !code.startsWith("NET-");
+  if (!isLocalShellHttp401) {
+    if (
+      /gateway.*(?:401|403)|(?:401|403).*gateway|invalid[\s_-]?api[\s_-]?key|incorrect\s+api\s+key/.test(
+        combined,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizePolicySummary(raw: string, fallback: string): string {
   const stripped = raw
     .replace(/\s*(?:at\s+|\[)(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js):\d+\]?/g, "")
@@ -348,9 +470,123 @@ function sanitizePolicySummary(raw: string, fallback: string): string {
 }
 
 /**
+ * Centralized M4 error display resolver (Card 1 Item 8).
+ * Strict priority:
+ *   1. i18n translation for the backend error code / classification (incl. 401/403 gateway credentials)
+ *   2. Backend's non-empty `message` (sanitized of internal source file paths)
+ *   3. Generic fallback copy ONLY when neither a translation nor a backend message exists
+ */
+export function resolveErrorDisplay(
+  parsed: ParsedAppError,
+  t: TranslateFn,
+  rawErr?: unknown,
+): ResolvedErrorDisplay {
+  assertUiCodeInvariant(parsed.hasBackendCode, parsed.code);
+  const code = parsed.code.toUpperCase();
+
+  // Priority 1: explicit i18n translation for known error codes & classes
+  if (isGatewayCredentialError(parsed, rawErr)) {
+    return {
+      summary: t("error.gatewayAuth.summary"),
+      nextStep: t("error.gatewayAuth.next"),
+      action: "open_settings",
+    };
+  }
+  if (isAuthUnauthorizedError(parsed, rawErr)) {
+    return {
+      summary: t("auth.sessionExpiredNote", {
+        code: parsed.code || "SRV-401",
+      }),
+      nextStep: t("auth.unlockSubtitle"),
+    };
+  }
+  if (parsed.class === "bug") {
+    return {
+      summary: t("error.bug.summary"),
+      nextStep: t("error.bug.next"),
+    };
+  }
+  if (code === "STO-404") {
+    return {
+      summary: t("error.stoNotFound.summary"),
+      nextStep: t("error.stoNotFound.next"),
+    };
+  }
+  if (code.startsWith("STO-")) {
+    return {
+      summary: t("error.sto.summary"),
+      nextStep: t("error.sto.next"),
+    };
+  }
+  if (code.startsWith("NET-")) {
+    return {
+      summary: t("error.net.summary"),
+      nextStep: t("error.net.next"),
+    };
+  }
+  if (code.startsWith("BRW-")) {
+    return {
+      summary: t("error.brw.summary"),
+      nextStep: t("error.brw.next"),
+    };
+  }
+  if (code.startsWith("SSH-")) {
+    return {
+      summary: t("error.ssh.summary"),
+      nextStep: t("error.ssh.next"),
+    };
+  }
+  if (isUserApprovalDecline(rawErr ?? parsed)) {
+    return {
+      summary: t("error.grd.summary"),
+      nextStep: t("error.grd.next"),
+    };
+  }
+  if (code === "RUN-499") {
+    return {
+      summary: t("error.runCancel.summary"),
+      nextStep: t("error.runCancel.next"),
+    };
+  }
+  if (code === "RUN-508") {
+    return {
+      summary: t("error.runLoop.summary"),
+      nextStep: t("error.runLoop.next"),
+    };
+  }
+  if (code === "APP-400") {
+    return {
+      summary: t("error.input.summary"),
+      nextStep: t("error.input.next"),
+    };
+  }
+
+  // Priority 2: backend's own non-empty message for backend-coded errors without a dedicated translation
+  if (parsed.hasBackendCode) {
+    const backendMessage = sanitizePolicySummary(parsed.rawMessage, "");
+    if (backendMessage) {
+      return {
+        summary: backendMessage,
+        nextStep: code.startsWith("GRD-")
+          ? t("error.grd.next")
+          : t("error.generic.next"),
+      };
+    }
+  }
+
+  // Priority 3: generic fallback copy (no translation & no backend message, or pure frontend UI-001 exception)
+  return {
+    summary: t("error.generic.summary"),
+    nextStep: code.startsWith("GRD-")
+      ? t("error.grd.next")
+      : t("error.generic.next"),
+  };
+}
+
+/**
  * Translates any backend/frontend error into the 7.1 three-part UI contract:
- * 1. Human-readable one-line summary keyed by error code (never raw English stack traces)
- * 2. Actionable next step
+ * 1. Human-readable one-line summary resolved through `resolveErrorDisplay`
+ * 2. Actionable next step (plus optional quick action such as `open_settings`)
  * 3. Error code + copyable diagnostic text/JSON preserving exact source location
  */
 export function describeAppError(
@@ -361,60 +597,12 @@ export function describeAppError(
   const parsed = parseAppError(err);
   const runId = overrideRunId ?? parsed.runId;
   const normalized: ParsedAppError = { ...parsed, runId };
-  const code = normalized.code.toUpperCase();
-
-  let summary: string;
-  let nextStep: string;
-
-  if (normalized.class === "bug") {
-    summary = t("error.bug.summary");
-    nextStep = t("error.bug.next");
-  } else if (code === "STO-404") {
-    summary = t("error.stoNotFound.summary");
-    nextStep = t("error.stoNotFound.next");
-  } else if (code.startsWith("STO-")) {
-    summary = t("error.sto.summary");
-    nextStep = t("error.sto.next");
-  } else if (code.startsWith("NET-")) {
-    summary = t("error.net.summary");
-    nextStep = t("error.net.next");
-  } else if (code.startsWith("BRW-")) {
-    summary = t("error.brw.summary");
-    nextStep = t("error.brw.next");
-  } else if (code.startsWith("SSH-")) {
-    summary = t("error.ssh.summary");
-    nextStep = t("error.ssh.next");
-  } else if (isUserApprovalDecline(err)) {
-    summary = t("error.grd.summary");
-    nextStep = t("error.grd.next");
-  } else if (code.startsWith("GRD-")) {
-    summary = sanitizePolicySummary(
-      normalized.message,
-      t("error.generic.summary"),
-    );
-    nextStep = t("error.grd.next");
-  } else if (isAuthUnauthorizedError(normalized, err)) {
-    summary = t("auth.sessionExpiredNote", {
-      code: normalized.code || "SRV-401",
-    });
-    nextStep = t("auth.unlockSubtitle");
-  } else if (code === "RUN-499") {
-    summary = t("error.runCancel.summary");
-    nextStep = t("error.runCancel.next");
-  } else if (code === "RUN-508") {
-    summary = t("error.runLoop.summary");
-    nextStep = t("error.runLoop.next");
-  } else if (code === "APP-400" || normalized.class === "user_fixable") {
-    summary = t("error.input.summary");
-    nextStep = t("error.input.next");
-  } else {
-    summary = t("error.generic.summary");
-    nextStep = t("error.generic.next");
-  }
+  const resolved = resolveErrorDisplay(normalized, t, err);
 
   return {
-    summary,
-    nextStep,
+    summary: resolved.summary,
+    nextStep: resolved.nextStep,
+    action: resolved.action,
     code: normalized.code,
     class: normalized.class,
     runId,

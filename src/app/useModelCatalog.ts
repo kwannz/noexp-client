@@ -32,7 +32,11 @@ interface UseModelCatalogParams {
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
   focusComposer: () => void;
-  showToast: (text: string, kind?: "info" | "error") => void;
+  showToast: (
+    text: string,
+    kind?: "info" | "error",
+    meta?: { err?: unknown; runId?: string | null },
+  ) => void;
 }
 
 export function useModelCatalog({
@@ -100,7 +104,7 @@ export function useModelCatalog({
         }
       } catch (err) {
         if (!silent) {
-          showToast(extractErrorMessage(err), "error");
+          showToast(extractErrorMessage(err), "error", { err });
         }
       } finally {
         setIsSyncingModels(false);

@@ -429,6 +429,7 @@ export const zhCN: Dictionary = {
   "toast.approvalApproved": "已确认 — 继续执行",
   "toast.approvalRejected": "已取消该确认请求",
   "toast.connectGatewayToRun": "请先配置网关地址与 API Key 再开始实时运行",
+  "toast.openSettings": "打开设置",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
   "nav.diagnosticsTooltip": "诊断面板与运行轨迹",
@@ -440,6 +441,7 @@ export const zhCN: Dictionary = {
   "settings.unsavedDesc": "你的网关或全局规则修改尚未保存。",
   "settings.discard": "放弃修改",
   "settings.keepEditing": "继续编辑",
+  "settings.gatewaySendGuide": "先连上网关，你的消息还在。保存后将自动发送。",
   "settings.keyConfigured": "已存入钥匙串（{hint}）",
   "settings.keyConfiguredNoHint": "已安全保存",
   "settings.keyReplacePlaceholder": "输入新密钥以替换已保存的密钥…",
@@ -469,6 +471,8 @@ export const zhCN: Dictionary = {
   "error.stoNotFound.next": "请刷新列表或新建一个对话。",
   "error.net.summary": "模型网关未能完成本次请求。",
   "error.net.next": "请在设置中检查网关地址、密钥与网络连接后重试。",
+  "error.gatewayAuth.summary": "网关拒绝了密钥，请到设置里检查。",
+  "error.gatewayAuth.next": "打开设置核对密钥与网关地址后重试。",
   "error.brw.summary": "ego lite 浏览器工具执行失败。",
   "error.brw.next": "请确认 ego lite 已安装并可用，然后重试操作。",
   "error.ssh.summary": "远程 SSH 命令执行失败。",

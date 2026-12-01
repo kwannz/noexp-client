@@ -428,6 +428,7 @@ export const en = {
   "toast.approvalApproved": "Confirmed — continuing",
   "toast.approvalRejected": "Request declined",
   "toast.connectGatewayToRun": "Connect your Gateway URL & API Key to run live",
+  "toast.openSettings": "Open Settings",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
   "nav.diagnosticsTooltip": "Diagnostics & Run Timeline",
@@ -439,6 +440,7 @@ export const en = {
   "settings.unsavedDesc": "Your gateway or rule edits have not been saved yet.",
   "settings.discard": "Discard",
   "settings.keepEditing": "Keep Editing",
+  "settings.gatewaySendGuide": "Connect your gateway first — your message is still here. It will send automatically after you save.",
   "settings.keyConfigured": "Saved in keychain ({hint})",
   "settings.keyConfiguredNoHint": "Saved securely",
   "settings.keyReplacePlaceholder": "Enter new key to replace saved key…",
@@ -468,6 +470,8 @@ export const en = {
   "error.stoNotFound.next": "Refresh the list or create a new conversation.",
   "error.net.summary": "The model gateway could not complete this request.",
   "error.net.next": "Verify your Gateway URL, API key, and network connection in Settings.",
+  "error.gatewayAuth.summary": "The gateway rejected your API key. Please check it in Settings.",
+  "error.gatewayAuth.next": "Open Settings to verify your API key and gateway URL, then try again.",
   "error.brw.summary": "The ego lite browser tool ran into a problem.",
   "error.brw.next": "Check that ego lite is installed and retry the page action.",
   "error.ssh.summary": "The remote SSH command could not be completed.",

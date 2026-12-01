@@ -28,7 +28,7 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
-import { ipc, isLocalGatewayUrl } from "@/core/transport";
+import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
@@ -38,6 +38,7 @@ import {
 } from "@/features/sidebar/store";
 import {
   isGatewayConfigured,
+  resolvePostGatewaySaveSend,
   shouldReuseEmptyConversation,
   useChatStore,
 } from "@/features/chat/store";
@@ -88,6 +89,7 @@ interface UseWorkspaceActionsParams {
   activeSshProfileId: string | null;
   setActiveSshProfileId: Dispatch<SetStateAction<string | null>>;
   handleSyncModels: (silent?: boolean) => Promise<void>;
+  onOpenSettingsForGateway: () => void;
   focusComposer: () => void;
   showToast: (
     text: string,
@@ -142,6 +144,7 @@ export function useWorkspaceActions({
   activeSshProfileId,
   setActiveSshProfileId,
   handleSyncModels,
+  onOpenSettingsForGateway,
   focusComposer,
   showToast,
 }: UseWorkspaceActionsParams) {
@@ -225,7 +228,7 @@ export function useWorkspaceActions({
           models[0]?.id ??
           "claude-sonnet-4";
         const created = await ipc.createConversation({
-          title: preset ? `${preset.title} Session` : "New Chat",
+          title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
           model,
           presetId,
         });
@@ -254,6 +257,7 @@ export function useWorkspaceActions({
       setEnableBrowser,
       setSelectedPresetId,
       showToast,
+      t,
       treeView,
     ],
   );
@@ -521,19 +525,37 @@ export function useWorkspaceActions({
     focusComposer();
   };
 
-  const handleSend = async (overrideText?: string) => {
-    const isOverrideSend = overrideText !== undefined;
+  const handleSend = async (
+    overrideText?: string,
+    options?: {
+      overrideConfig?: GlobalConfig;
+      overrideAttachments?: Attachment[];
+      clearDraftOnSuccess?: boolean;
+    },
+  ) => {
+    const isOverrideSend = options?.clearDraftOnSuccess
+      ? false
+      : overrideText !== undefined;
     const content = (overrideText ?? prompt).trim();
-    const sentAttachments = isOverrideSend ? [] : [...attachments];
+    const sentAttachments =
+      options?.overrideAttachments ?? (isOverrideSend ? [] : [...attachments]);
     if (!content && sentAttachments.length === 0) return;
 
-    // Pre-flight gateway check: block before IPC so we show a single clear
-    // guidance message and never trigger duplicate error toasts/chips (U-01).
-    if (!isGatewayConfigured(config)) {
-      showToast(
-        "Connect a gateway URL and API key in Settings before sending.",
-        "error",
-      );
+    // Pre-flight gateway check (M4 / Card 1 Item 8b): never pop an error toast;
+    // preserve draft + attachments, open Settings with API key focused, and auto-send on save.
+    if (
+      !isGatewayConfigured(config) &&
+      !isGatewayConfigured(options?.overrideConfig ?? null)
+    ) {
+      if (overrideText !== undefined && !prompt.trim()) {
+        setPrompt(content);
+      }
+      useChatStore.getState().setPendingGatewaySend({
+        content,
+        attachments: sentAttachments,
+        isOverride: isOverrideSend,
+      });
+      onOpenSettingsForGateway();
       return;
     }
 
@@ -544,7 +566,7 @@ export function useWorkspaceActions({
       let convId = activeConvId;
       if (!convId) {
         const created = await ipc.createConversation({
-          title: content.slice(0, 44) || "New Chat",
+          title: content.slice(0, 44) || t("chat.newChatTitle"),
           model: selectedModelId,
           presetId: selectedPresetId,
         });
@@ -600,10 +622,7 @@ export function useWorkspaceActions({
   ) => {
     if (!activeConvId) return;
     if (!isGatewayConfigured(config)) {
-      showToast(
-        "Connect a gateway URL and API key in Settings before retrying.",
-        "error",
-      );
+      onOpenSettingsForGateway();
       return;
     }
     try {
@@ -731,16 +750,27 @@ export function useWorkspaceActions({
     try {
       const saved = await ipc.saveConfig(next);
       setConfig(saved);
+      const configured = isGatewayConfigured(saved);
+      useChatStore.getState().setGatewayConfigured(configured);
       if (activeConvId) {
         const budget = await ipc.getTokenBudget(activeConvId);
         setTreeView((prev) => (prev ? { ...prev, budget } : prev));
       }
-      showToast("Settings saved");
-      if (
-        saved.gatewayBaseUrl.trim() &&
-        (saved.apiKey.trim() || isLocalGatewayUrl(saved.gatewayBaseUrl))
-      ) {
+      showToast(t("toast.settingsSaved"));
+      if (configured) {
         void handleSyncModels(false);
+        const pending = resolvePostGatewaySaveSend(
+          saved,
+          useChatStore.getState().pendingGatewaySend,
+        );
+        if (pending) {
+          useChatStore.getState().consumePendingGatewaySend();
+          void handleSend(pending.content, {
+            overrideConfig: saved,
+            overrideAttachments: pending.attachments,
+            clearDraftOnSuccess: !pending.isOverride,
+          });
+        }
       }
       return true;
     } catch (err) {
