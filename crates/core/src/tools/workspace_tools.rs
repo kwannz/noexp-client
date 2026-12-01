@@ -81,6 +81,8 @@ pub struct WorkspaceWriteArgs {
 pub struct WorkspaceWriteOutput {
     pub path: String,
     pub bytes_written: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_diagnostics: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -255,6 +257,7 @@ pub async fn execute_workspace_write_file(
     Ok(WorkspaceWriteOutput {
         path: trimmed.to_string(),
         bytes_written: bytes.len(),
+        hook_diagnostics: None,
     })
 }
 

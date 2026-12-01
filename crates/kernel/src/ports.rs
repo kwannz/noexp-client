@@ -149,6 +149,8 @@ pub trait Store: Send + Sync {
     fn save_workflow_state(&self, state: &WorkflowState) -> AppResult<WorkflowState> { Ok(state.clone()) }
     fn save_terminal_history(&self, _conversation_id: Option<&str>, _res: &TerminalExecResult) -> AppResult<()> { Ok(()) }
     fn list_terminal_history(&self, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<TerminalExecResult>> { Ok(Vec::new()) }
+    fn get_hook_approval(&self, _workspace_root: &str) -> AppResult<Option<String>> { Ok(None) }
+    fn save_hook_approval(&self, _workspace_root: &str, _config_sha256: &str) -> AppResult<()> { Ok(()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).
@@ -231,12 +233,12 @@ pub enum SandboxAvailability { Available, Unavailable { reason: String } }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalSandboxPolicy {
     pub workspace_root: Option<std::path::PathBuf>, pub data_dir: Option<std::path::PathBuf>,
-    pub read_only: bool, pub allow_network: bool, pub allow_unsandboxed_once: bool,
+    pub read_only: bool, pub allow_network: bool, pub allow_unsandboxed_once: bool, pub hook_active: bool,
 }
 
 impl TerminalSandboxPolicy {
     pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self {
-        Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false }
+        Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false, hook_active: false }
     }
 }
 

@@ -520,3 +520,10 @@ pub struct BackgroundTaskInfo {
     #[serde(default)] pub log_summary: String, pub started_at: String, pub updated_at: String,
     #[serde(default)] pub cancellable: bool,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct WorkspaceHookSummary {
+    pub source: String, pub event: String, pub command: String,
+    #[serde(default)] #[ts(optional = nullable)] pub glob: Option<String>,
+    pub timeout_secs: u32, pub trusted: bool, pub approved: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub config_sha256: Option<String>,
+}

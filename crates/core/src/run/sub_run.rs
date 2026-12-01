@@ -723,6 +723,7 @@ impl RunEngine {
                                 runner.store.as_ref(),
                                 runner.approvals.as_ref(),
                                 runner.workspace_host.as_deref(),
+                                runner.data_dir.as_deref(),
                                 &ledger_ref,
                                 &conv_id,
                                 &run_id,

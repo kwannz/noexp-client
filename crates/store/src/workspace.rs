@@ -228,6 +228,44 @@ impl SqliteStore {
         }
         Ok(out)
     }
+
+    pub fn get_hook_approval(&self, workspace_root: &str) -> AppResult<Option<String>> {
+        let key = workspace_root.trim();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT config_sha256 FROM hook_approvals WHERE workspace_root = ?1")
+            .db()?;
+        let mut rows = stmt.query(params![key]).db()?;
+        match rows.next().db()? {
+            Some(row) => Ok(Some(row.get(0).db()?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()> {
+        let key = workspace_root.trim();
+        let sha = config_sha256.trim();
+        if key.is_empty() || sha.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Hook approval workspace_root and config_sha256 cannot be empty".to_string(),
+            ));
+        }
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO hook_approvals (workspace_root, config_sha256, approved_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(workspace_root) DO UPDATE SET
+                config_sha256 = excluded.config_sha256,
+                approved_at = excluded.approved_at",
+            params![key, sha, now],
+        )
+        .db()?;
+        Ok(())
+    }
 }
 
 fn row_to_checkpoint(row: &Row<'_>) -> rusqlite::Result<GitCheckpoint> {

@@ -163,7 +163,8 @@ impl AppContext {
             .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
             .with_embedder(memory.embedder_arc())
             .with_plugin_host(Arc::clone(&plugin_host_dyn))
-            .with_workspace_host(Arc::clone(&workspace_host_dyn)),
+            .with_workspace_host(Arc::clone(&workspace_host_dyn))
+            .with_data_dir(data_dir.clone()),
         );
         let event_log = Arc::new(EventReplayLog::new());
         Ok(Self {

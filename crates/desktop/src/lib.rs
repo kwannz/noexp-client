@@ -163,6 +163,8 @@ pub fn run() {
             bridge_workspace::advance_workflow_stage,
             bridge_workspace::list_background_tasks,
             bridge_workspace::cancel_background_task,
+            bridge_workspace::list_workspace_hooks,
+            bridge_workspace::approve_workspace_hooks,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

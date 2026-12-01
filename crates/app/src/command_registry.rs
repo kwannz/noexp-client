@@ -138,6 +138,8 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::AdvanceWorkflowStage { .. } => "advance_workflow_stage",
         Command::ListBackgroundTasks => "list_background_tasks",
         Command::CancelBackgroundTask { .. } => "cancel_background_task",
+        Command::ListWorkspaceHooks { .. } => "list_workspace_hooks",
+        Command::ApproveWorkspaceHooks { .. } => "approve_workspace_hooks",
     }
 }
 
@@ -373,6 +375,8 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("advance_workflow_stage", Command::AdvanceWorkflowStage { conversation_id, stage } => |ctx, sink| ctx.advance_workflow_stage_async(&conversation_id, stage, sink).await?),
     sync_cmd!("list_background_tasks", Command::ListBackgroundTasks => |ctx| ctx.list_background_tasks()?),
     async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
+    sync_cmd!("list_workspace_hooks", Command::ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?),
+    sync_cmd!("approve_workspace_hooks", Command::ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();

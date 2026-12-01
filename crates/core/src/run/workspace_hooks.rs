@@ -19,7 +19,10 @@ use crate::prompt::project_context::build_project_context_block;
 use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
-use crate::run::runner::PreparedRun;
+use crate::run::hooks::{
+    run_post_edit_hooks, run_post_turn_hooks, run_pre_tool_hooks, HookExecutionContext,
+};
+use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -226,6 +229,7 @@ pub(crate) async fn execute_workspace_agent_tool(
     store: &dyn Store,
     ask_gate: &AskGate,
     workspace_host: Option<&dyn WorkspaceHost>,
+    data_dir: Option<&Path>,
     grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
     conversation_id: &str,
     run_id: &str,
@@ -243,6 +247,19 @@ pub(crate) async fn execute_workspace_agent_tool(
         ));
     };
     let config = store.get_config()?;
+    let hook_ctx = HookExecutionContext {
+        workspace_root: &workspace_root,
+        data_dir,
+        conversation_id,
+        run_id,
+        permission_mode: conv.permission_mode,
+        config: &config,
+        store,
+        ask_gate,
+        workspace_host,
+        sink: Arc::clone(&sink),
+        cancel_rx: cancel_rx.clone(),
+    };
     let ctx = WorkspaceToolContext {
         workspace_root: &workspace_root,
         conversation_id,
@@ -296,7 +313,9 @@ pub(crate) async fn execute_workspace_agent_tool(
             let args: WorkspaceEditArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
                 AppError::InvalidInput(format!("Invalid workspace_edit_file arguments: {err}"))
             })?;
-            let out = execute_workspace_edit_file(&ctx, grounding_ledger.as_ref(), args).await?;
+            run_pre_tool_hooks(&hook_ctx, "workspace_edit_file").await?;
+            let mut out = execute_workspace_edit_file(&ctx, grounding_ledger.as_ref(), args).await?;
+            out.hook_diagnostics = run_post_edit_hooks(&hook_ctx, &out.path).await;
             serde_json::to_string(&out).map_err(AppError::from)
         }
         "workspace_write_file" => {
@@ -304,6 +323,7 @@ pub(crate) async fn execute_workspace_agent_tool(
                 AppError::InvalidInput(format!("Invalid workspace_write_file arguments: {err}"))
             })?;
             let path_copy = args.path.clone();
+            run_pre_tool_hooks(&hook_ctx, "workspace_write_file").await?;
             // Code-level Read-Before-Edit gate (skip only in Plan mode so Plan still surfaces PRM-010).
             if conv.permission_mode != PermissionMode::Plan {
                 let guard = grounding_ledger
@@ -311,18 +331,21 @@ pub(crate) async fn execute_workspace_agent_tool(
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 check_read_before_edit(&guard, &workspace_root, Path::new(&path_copy))?;
             }
-            let out = execute_workspace_write_file(&ctx, args).await?;
-            let mut guard = grounding_ledger
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Err(err) = guard.record_edited_file(&workspace_root, Path::new(&path_copy)) {
-                tracing::warn!(
-                    code = "GRD-042",
-                    path = %path_copy,
-                    error = %err,
-                    "Failed to record edited_file in RunGroundingLedger"
-                );
+            let mut out = execute_workspace_write_file(&ctx, args).await?;
+            {
+                let mut guard = grounding_ledger
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Err(err) = guard.record_edited_file(&workspace_root, Path::new(&path_copy)) {
+                    tracing::warn!(
+                        code = "GRD-042",
+                        path = %path_copy,
+                        error = %err,
+                        "Failed to record edited_file in RunGroundingLedger"
+                    );
+                }
             }
+            out.hook_diagnostics = run_post_edit_hooks(&hook_ctx, &out.path).await;
             serde_json::to_string(&out).map_err(AppError::from)
         }
         "workspace_terminal_exec" => {
@@ -332,6 +355,7 @@ pub(crate) async fn execute_workspace_agent_tool(
                         "Invalid workspace_terminal_exec arguments: {err}"
                     ))
                 })?;
+            run_pre_tool_hooks(&hook_ctx, "workspace_terminal_exec").await?;
             let cmd_copy = args.command.clone();
             let out = execute_workspace_terminal_exec(&ctx, args).await?;
             let mut guard = grounding_ledger
@@ -356,6 +380,37 @@ pub(crate) async fn execute_workspace_agent_tool(
         Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
         Err(err) => Err(err),
     }
+}
+
+/// Runs `post_turn` lifecycle hooks when the conversation is bound to a local workspace.
+pub(crate) async fn maybe_run_post_turn_hooks(
+    engine: &RunEngine,
+    conv: &Conversation,
+    config: &kernel::GlobalConfig,
+    prepared: &PreparedRun,
+    has_bound_workspace: bool,
+    sink: &Arc<dyn EventSink>,
+) {
+    if !has_bound_workspace {
+        return;
+    }
+    let Some(workspace_root) = resolve_active_workspace_dir(conv) else {
+        return;
+    };
+    let hook_ctx = HookExecutionContext {
+        workspace_root: &workspace_root,
+        data_dir: engine.data_dir.as_deref(),
+        conversation_id: &conv.id,
+        run_id: &prepared.run_id,
+        permission_mode: conv.permission_mode,
+        config,
+        store: engine.store.as_ref(),
+        ask_gate: engine.approvals.as_ref(),
+        workspace_host: engine.workspace_host.as_deref(),
+        sink: Arc::clone(sink),
+        cancel_rx: prepared.cancel_rx.clone(),
+    };
+    run_post_turn_hooks(&hook_ctx).await;
 }
 
 /// Audits the assistant's reply against `RunGroundingLedger`.

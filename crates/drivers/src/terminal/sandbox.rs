@@ -265,6 +265,7 @@ fn spawn_child_process(
     args: &[String],
     cwd: &Path,
     temp_dir: Option<&Path>,
+    hook_active: bool,
 ) -> AppResult<Child> {
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -275,6 +276,9 @@ fn spawn_child_process(
         .kill_on_drop(true);
     if let Some(tmp) = temp_dir {
         cmd.env("TMPDIR", tmp);
+    }
+    if hook_active {
+        cmd.env("NOEXP_HOOK_ACTIVE", "1");
     }
 
     #[cfg(unix)]
@@ -319,7 +323,7 @@ pub fn spawn_sandboxed(
             full_args.push(profile);
             full_args.push(shell_bin.to_string());
             full_args.extend(shell_args.iter().cloned());
-            let child = spawn_child_process(&sandbox_bin, &full_args, cwd, temp_path)?;
+            let child = spawn_child_process(&sandbox_bin, &full_args, cwd, temp_path, policy.hook_active)?;
             Ok(SandboxedSpawn {
                 child,
                 sandboxed: true,
@@ -333,7 +337,7 @@ pub fn spawn_sandboxed(
                 cwd = %cwd.display(),
                 "Executing single user-approved command outside OS sandbox"
             );
-            let child = spawn_child_process(Path::new(shell_bin), shell_args, cwd, None)?;
+            let child = spawn_child_process(Path::new(shell_bin), shell_args, cwd, None, policy.hook_active)?;
             Ok(SandboxedSpawn {
                 child,
                 sandboxed: false,
@@ -363,7 +367,7 @@ pub fn spawn_sandboxed(
                 cwd = %cwd.display(),
                 "OS sandbox unavailable; executing single user-approved command unsandboxed"
             );
-            let child = spawn_child_process(Path::new(shell_bin), shell_args, cwd, None)?;
+            let child = spawn_child_process(Path::new(shell_bin), shell_args, cwd, None, policy.hook_active)?;
             Ok(SandboxedSpawn {
                 child,
                 sandboxed: false,

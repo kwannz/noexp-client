@@ -8,6 +8,7 @@ import type {
   TerminalExecResult,
   WorkflowStage,
   WorkflowState,
+  WorkspaceHookSummary,
   WorkspaceStatus,
 } from "@/core/bindings";
 import type { CommandInvoker } from "@/core/transport/types";
@@ -139,6 +140,25 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       return callCommand<boolean>({
         cmd: "cancel_background_task",
         args: { taskId },
+      });
+    },
+
+    async listWorkspaceHooks(
+      conversationId: string,
+    ): Promise<WorkspaceHookSummary[]> {
+      return callCommand<WorkspaceHookSummary[]>({
+        cmd: "list_workspace_hooks",
+        args: { conversationId },
+      });
+    },
+
+    async approveWorkspaceHooks(
+      conversationId: string,
+      configSha256: string,
+    ): Promise<WorkspaceHookSummary[]> {
+      return callCommand<WorkspaceHookSummary[]>({
+        cmd: "approve_workspace_hooks",
+        args: { conversationId, configSha256 },
       });
     },
   };
