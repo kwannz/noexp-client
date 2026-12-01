@@ -19,6 +19,7 @@ use kernel::{
 };
 
 use crate::guard::guardrails::{assess_ssh_command_with_policy, AskGate, AskOutcome};
+use crate::guard::rules::GuardPolicy;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::plugin_tool::{
     execute_plugin_tool, PluginToolOutcome, PluginToolSnapshot, PLUGIN_TOOL_PREFIX,
@@ -41,6 +42,7 @@ pub(crate) struct ToolExecContext<'a> {
     pub embedder: Option<&'a dyn Embedder>,
     pub plugin_host: Option<&'a dyn PluginHost>,
     pub plugin_snapshot: Option<&'a PluginToolSnapshot>,
+    pub plugin_guard_policy: Option<&'a GuardPolicy>,
     pub mounted_palace_ids: &'a [String],
     pub keyword_only_palaces: &'a HashSet<String>,
     pub tainted_by_untrusted: bool,
@@ -98,13 +100,23 @@ impl<'a> ToolExecContext<'a> {
             )));
         };
         let empty = PluginToolSnapshot::default();
-        let snapshot = self.plugin_snapshot.unwrap_or(&empty);
-        let policy = load_guard_policy_for_target(self.store, "plugin");
+        let snapshot = match self.plugin_snapshot {
+            Some(s) => s,
+            None => &empty,
+        };
+        let owned_policy;
+        let policy = match self.plugin_guard_policy {
+            Some(p) => p,
+            None => {
+                owned_policy = load_guard_policy_for_target(self.store, "plugin");
+                &owned_policy
+            }
+        };
         match execute_plugin_tool(
             self.store,
             host,
             self.approvals,
-            &policy,
+            policy,
             snapshot,
             self.run_id,
             self.conversation_id,
@@ -667,6 +679,7 @@ mod tests {
             embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
+            plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
@@ -716,6 +729,7 @@ mod tests {
             embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
+            plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
@@ -785,6 +799,7 @@ mod tests {
             embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
+            plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,
@@ -811,6 +826,7 @@ mod tests {
             embedder: None,
             plugin_host: None,
             plugin_snapshot: None,
+            plugin_guard_policy: None,
             mounted_palace_ids: &empty_palaces,
             keyword_only_palaces: &empty_kw,
             tainted_by_untrusted: false,

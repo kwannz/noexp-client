@@ -525,7 +525,18 @@ impl AppContext {
                 }
                 route.callback_triggered
             }
-            BackgroundTaskKind::Ssh | BackgroundTaskKind::Plugin => route.callback_triggered,
+            BackgroundTaskKind::Plugin => {
+                let mut ok = route.callback_triggered;
+                if let Some(ref rid) = route.run_id.or(route.target_id) {
+                    if self.runner.cancel_run(rid) {
+                        ok = true;
+                    }
+                }
+                // Let `execute_plugin_tool` emit the truthful final status (`Cancelled` on
+                // cooperative ack vs `MayStillBeRunning` on unresponsive force-kill).
+                return Ok(ok);
+            }
+            BackgroundTaskKind::Ssh => route.callback_triggered,
         };
 
         if cancelled {

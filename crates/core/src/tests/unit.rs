@@ -231,6 +231,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         embedder: None,
         plugin_host: None,
         plugin_snapshot: None,
+        plugin_guard_policy: None,
         mounted_palace_ids: &empty_palaces,
         keyword_only_palaces: &empty_kw,
         tainted_by_untrusted: false,

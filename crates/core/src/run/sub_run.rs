@@ -43,7 +43,6 @@ use crate::run::workspace_hooks::{
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
-use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
 
 /// Isolated sub-run specification constructed by Layer 3 `orchestrate`.
@@ -396,7 +395,7 @@ impl RunEngine {
             };
             filtered_specs.extend(ws_specs);
         }
-        let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
+        let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
         let mut openai_tools = to_openai_tools(&filtered_specs);
         let mut claude_tools = to_claude_tools(&filtered_specs);
         if self.plugin_host.is_some() && custom_allowlist.is_some() && !plugin_snapshot.is_empty() {
@@ -659,6 +658,7 @@ impl RunEngine {
                 &[],
             ));
             let plugin_snap_arc = Arc::clone(&plugin_snapshot);
+            let plugin_policy_arc = Arc::clone(&plugin_guard_policy);
             let ledger_arc = Arc::clone(&grounding_ledger);
             let role = spec.role;
             let custom_allow_arc = Arc::new(custom_allowlist.clone());
@@ -680,6 +680,7 @@ impl RunEngine {
                     let kw = Arc::clone(&kw_arc);
                     let untrusted = Arc::clone(&untrusted_arc);
                     let plugin_snap = Arc::clone(&plugin_snap_arc);
+                    let plugin_policy = Arc::clone(&plugin_policy_arc);
                     let ledger_ref = Arc::clone(&ledger_arc);
                     let custom_allow = Arc::clone(&custom_allow_arc);
                     let role_label = Arc::clone(&role_name_arc);
@@ -737,6 +738,7 @@ impl RunEngine {
                                 embedder: runner.embedder.as_deref(),
                                 plugin_host: runner.plugin_host.as_deref(),
                                 plugin_snapshot: Some(plugin_snap.as_ref()),
+                                plugin_guard_policy: Some(plugin_policy.as_ref()),
                                 mounted_palace_ids: mounted.as_slice(),
                                 keyword_only_palaces: kw.as_ref(),
                                 tainted_by_untrusted: effective_tainted,
@@ -746,9 +748,9 @@ impl RunEngine {
                                 message_id: &msg_id,
                                 cancel_rx: &mut cancel_rx,
                             };
-                            ctx.execute_agent_tool(&tc, sink_ref.as_ref())
-                                .instrument(tl_span)
-                                .await
+                            let out = ctx.execute_agent_tool(&tc, sink_ref.as_ref()).instrument(tl_span).await;
+                            runner.plugin_snapshot_cache.invalidate_if_plugin_fault(&out);
+                            out
                         };
                         let stored_ref_id = if let Ok(ToolExecOutcome::Output(ref raw)) = res {
                             persist_sub_run_evidence_ref(

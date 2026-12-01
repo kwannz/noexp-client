@@ -216,6 +216,7 @@ pub trait PluginHost: Send + Sync {
     async fn start_and_discover(&self, manifest: &PluginManifest) -> AppResult<Vec<PluginToolInfo>>;
     async fn stop_plugin(&self, plugin_id: &str) -> AppResult<()>;
     async fn call_tool(&self, plugin_id: &str, tool_name: &str, args: Value) -> AppResult<Value>;
+    async fn call_tool_with_options(&self, manifest: &PluginManifest, tool_name: &str, args: Value, _timeout: Option<Duration>, _cancel_rx: Option<watch::Receiver<bool>>) -> AppResult<Value> { self.call_tool(&manifest.id, tool_name, args).await }
     async fn is_running(&self, _plugin_id: &str) -> bool { false }
     async fn health_check_plugins(&self, _enabled_ids: &[String]) -> AppResult<Vec<HealthCheckItem>> { Ok(Vec::new()) }
 }

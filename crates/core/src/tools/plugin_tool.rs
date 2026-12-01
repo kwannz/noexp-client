@@ -5,11 +5,15 @@
 //! `kernel` and layer-0 `crate::guard`. Never references `crate::run`, `crate::orchestrate`,
 //! or `crate::prompt`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
 use chrono::Utc;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
     assess_ssh_command_with_policy, evaluate_browser_risk_with_policy, AskGate, AskOutcome,
     GuardPolicy, RiskFinding,
@@ -180,18 +184,20 @@ pub struct SnapshotPluginTool {
     pub auto_approve: bool,
 }
 
-/// Immutable per-Run snapshot of all enabled plugin tools (Section 6.9 #6:
-/// "A single run uses the tool set frozen at the moment that run begins").
+/// Immutable per-Run snapshot of all enabled plugin tools and records (Section 6.9 #6 / M15 Card 5.3).
+/// Carries enabled `PluginRecord`s through the run context so tool calls never hit SQLite on the hot path.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PluginToolSnapshot {
     tools: Vec<SnapshotPluginTool>,
+    records: HashMap<String, PluginRecord>,
 }
 
 impl PluginToolSnapshot {
-    /// Captures all tools belonging to `PluginStatus::Enabled` plugins at run start.
+    /// Captures all tools and records belonging to `PluginStatus::Enabled` plugins at run start.
     /// Plugins that are `ManifestPending`, `ToolsPending`, `Disabled`, or `Tampered` are excluded.
     pub fn from_records(records: &[PluginRecord]) -> Self {
         let mut tools = Vec::new();
+        let mut record_map = HashMap::new();
         for record in records {
             if record.status != PluginStatus::Enabled {
                 continue;
@@ -200,6 +206,7 @@ impl PluginToolSnapshot {
             if plugin_id.is_empty() {
                 continue;
             }
+            record_map.insert(plugin_id.to_string(), record.clone());
             for tool in &record.tools {
                 let tool_name = tool.name.trim();
                 if tool_name.is_empty() {
@@ -222,7 +229,14 @@ impl PluginToolSnapshot {
                 });
             }
         }
-        Self { tools }
+        Self {
+            tools,
+            records: record_map,
+        }
+    }
+
+    pub fn plugin_record(&self, plugin_id: &str) -> Option<&PluginRecord> {
+        self.records.get(plugin_id)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -270,6 +284,65 @@ impl PluginToolSnapshot {
             .iter()
             .map(PluginToolSpec::to_claude_value)
             .collect()
+    }
+}
+
+/// Shared process-level cache for `PluginToolSnapshot` (M15 Card 5.3).
+/// Built once from `Store::list_plugins()` and reused across runs until invalidated on
+/// manifest change, enable/disable, auto-approve update, restart, tamper, or protocol defect.
+#[derive(Debug, Clone, Default)]
+pub struct PluginSnapshotCache {
+    cached: Arc<RwLock<Option<Arc<PluginToolSnapshot>>>>,
+}
+
+impl PluginSnapshotCache {
+    pub fn get_or_load(&self, store: &dyn Store) -> AppResult<Arc<PluginToolSnapshot>> {
+        {
+            let guard = match self.cached.read() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if let Some(ref snap) = *guard {
+                return Ok(Arc::clone(snap));
+            }
+        }
+        let records = store.list_plugins()?;
+        let built = Arc::new(PluginToolSnapshot::from_records(&records));
+        let mut guard = match self.cached.write() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = Some(Arc::clone(&built));
+        Ok(built)
+    }
+
+    pub fn load_run_context(
+        &self,
+        store: &dyn Store,
+    ) -> AppResult<(Arc<PluginToolSnapshot>, Arc<GuardPolicy>)> {
+        let snapshot = self.get_or_load(store)?;
+        let policy = Arc::new(if snapshot.is_empty() {
+            GuardPolicy::default()
+        } else {
+            load_guard_policy_for_target(store, "plugin")
+        });
+        Ok((snapshot, policy))
+    }
+
+    pub fn invalidate_if_plugin_fault<T>(&self, res: &AppResult<T>) {
+        if let Err(err) = res {
+            if err.code() == "PLG-010" || err.code() == "PLG-011" {
+                self.invalidate();
+            }
+        }
+    }
+
+    pub fn invalidate(&self) {
+        let mut guard = match self.cached.write() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = None;
     }
 }
 
@@ -411,9 +484,18 @@ pub async fn execute_plugin_tool(
         })?
     };
 
-    // Re-check live persisted status so tampered or disabled plugins are never invoked.
-    let live_record = store.get_plugin(&snap_tool.plugin_id)?;
-    if live_record.status == PluginStatus::Tampered {
+    // Use the plugin record carried by the run-start snapshot (M15 Card 5.3: zero per-call DB reads).
+    let run_record = snapshot.plugin_record(&snap_tool.plugin_id).ok_or_else(|| {
+        AppError::coded(
+            "PLG-003",
+            ErrorClass::UserFixable,
+            format!(
+                "Plugin '{}' is not enabled in this run's snapshot",
+                snap_tool.plugin_id
+            ),
+        )
+    })?;
+    if run_record.status == PluginStatus::Tampered {
         return Err(AppError::coded(
             "PLG-010",
             ErrorClass::UserFixable,
@@ -423,25 +505,17 @@ pub async fn execute_plugin_tool(
             ),
         ));
     }
-    if live_record.status != PluginStatus::Enabled {
+    if run_record.status != PluginStatus::Enabled {
         return Err(AppError::coded(
             "PLG-003",
             ErrorClass::UserFixable,
             format!(
                 "Plugin '{}' is not enabled (status: {:?})",
-                snap_tool.plugin_id, live_record.status
+                snap_tool.plugin_id, run_record.status
             ),
         ));
     }
-
-    // Effective auto_approve requires BOTH snapshot & live record approval (revoking takes effect immediately).
-    let live_auto_approve = live_record
-        .tools
-        .iter()
-        .find(|t| t.name == snap_tool.tool_name)
-        .map(|t| t.auto_approve)
-        .unwrap_or(false);
-    let effective_auto_approve = snap_tool.auto_approve && live_auto_approve;
+    let effective_auto_approve = snap_tool.auto_approve;
 
     // 1. noexp-side guardrails ALWAYS apply, overriding auto_approve (Section 6.9 #5).
     if let Some(finding) =
@@ -477,9 +551,8 @@ pub async fn execute_plugin_tool(
         }
     }
 
-    // 3. Call the out-of-process MCP plugin host while tracking it in BackgroundTaskTracker.
-    //    MCP stdio tool calls cannot be aborted mid-flight; if cancelled while running, report
-    //    `MayStillBeRunning` honestly instead of claiming `Cancelled`.
+    // 3. Call the out-of-process MCP plugin host with real cancellation (`notifications/cancelled`,
+    //    < 1s cancel/kill guarantee) while tracking it in BackgroundTaskTracker (M15 Card 5.4).
     let bg_task_id = format!(
         "plugin:{}:{}:{}",
         snap_tool.plugin_id,
@@ -504,7 +577,7 @@ pub async fn execute_plugin_tool(
             log_summary: summary,
             started_at: started_at.clone(),
             updated_at: Utc::now().to_rfc3339(),
-            cancellable: false,
+            cancellable: true,
         }));
     };
     emit_plugin_bg(
@@ -513,31 +586,15 @@ pub async fn execute_plugin_tool(
         format!("Calling plugin tool '{}'", snap_tool.qualified_name),
     );
 
-    let call_fut = plugin_host.call_tool(&snap_tool.plugin_id, &snap_tool.tool_name, args);
-    let mut local_cancel = cancel_rx.clone();
-    let call_outcome = if *local_cancel.borrow() {
-        None
-    } else {
-        tokio::select! {
-            res = call_fut => Some(res),
-            changed = local_cancel.changed() => {
-                if changed.is_ok() && *local_cancel.borrow() {
-                    None
-                } else {
-                    Some(Err(AppError::Cancelled("Plugin tool call cancelled".to_string())))
-                }
-            }
-        }
-    };
-
-    let Some(call_res) = call_outcome else {
-        emit_plugin_bg(
-            BackgroundTaskStatus::MayStillBeRunning,
-            "may_still_be_running",
-            "Plugin step cannot be aborted mid-flight; may still be running".to_string(),
-        );
-        return Ok(PluginToolOutcome::Cancelled);
-    };
+    let call_res = plugin_host
+        .call_tool_with_options(
+            &run_record.manifest,
+            &snap_tool.tool_name,
+            args,
+            None,
+            Some(cancel_rx.clone()),
+        )
+        .await;
 
     match call_res {
         Ok(result) => {
@@ -554,12 +611,28 @@ pub async fn execute_plugin_tool(
             });
             Ok(PluginToolOutcome::Output(serde_json::to_string(&payload)?))
         }
+        Err(AppError::Cancelled(msg)) => {
+            if msg.starts_with("[unconfirmed]") {
+                emit_plugin_bg(
+                    BackgroundTaskStatus::MayStillBeRunning,
+                    "may_still_be_running",
+                    "Plugin did not confirm cancellation; local process stopped, external work may still be running".to_string(),
+                );
+            } else {
+                emit_plugin_bg(
+                    BackgroundTaskStatus::Cancelled,
+                    "cancelled",
+                    format!("Plugin tool '{}' cancelled", snap_tool.qualified_name),
+                );
+            }
+            Ok(PluginToolOutcome::Cancelled)
+        }
         Err(err) => {
             emit_plugin_bg(BackgroundTaskStatus::Failed, "failed", err.to_string());
             // If the host detected entry-file tampering (`PLG-010`), immediately mark the
             // persisted record Tampered and clear all auto_approve flags (Section 6.9 #2/#4).
             if err.code() == "PLG-010" {
-                let mut tampered = live_record;
+                let mut tampered = run_record.clone();
                 tampered.status = PluginStatus::Tampered;
                 for tool in &mut tampered.tools {
                     tool.auto_approve = false;
@@ -572,6 +645,19 @@ pub async fn execute_plugin_tool(
                         plugin_id = %snap_tool.plugin_id,
                         error = %store_err,
                         "Failed to persist Tampered status after PLG-010 detection"
+                    );
+                }
+            } else if err.code() == "PLG-011" {
+                let mut disabled = run_record.clone();
+                disabled.status = PluginStatus::Disabled;
+                disabled.last_error = Some(err.to_string());
+                if let Err(store_err) = store.upsert_plugin(&disabled) {
+                    tracing::warn!(
+                        module = "PLG",
+                        code = "PLG-011",
+                        plugin_id = %snap_tool.plugin_id,
+                        error = %store_err,
+                        "Failed to persist Disabled status after PLG-011 protocol defect"
                     );
                 }
             }
