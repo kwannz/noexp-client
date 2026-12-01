@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   Box,
   Brain,
@@ -22,6 +23,7 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
@@ -61,6 +63,8 @@ interface ChatStreamProps {
   onToggleMute: (messageId: string, muted: boolean) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onQuickPrompt: (prompt: string) => void;
+  groundingWarningsByMessage?: Record<string, string[]>;
+  workflowPlanSlot?: ReactNode;
 }
 
 const STARTER_CARDS: Array<{
@@ -113,8 +117,11 @@ export function ChatStream({
   onToggleMute,
   onPreviewArtifact,
   onQuickPrompt,
+  groundingWarningsByMessage,
+  workflowPlanSlot,
 }: ChatStreamProps) {
   const { t } = useI18n();
+  const { tr } = useRound3P2I18n();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -654,40 +661,50 @@ export function ChatStream({
                 ? branchDirByParent[parent.id]
                 : undefined;
 
+              const msgWarnings = groundingWarningsByMessage?.[msg.id] ?? [];
+
               return (
-                <ChatMessageItem
-                  key={msg.id}
-                  msg={msg}
-                  parentId={parent ? parent.id : null}
-                  siblings={siblings}
-                  siblingIndex={siblingIndex}
-                  hasSiblings={hasSiblings}
-                  branchDir={branchDir}
-                  isStreamingThis={isStreamingThis}
-                  harnessPhase={isStreamingThis ? harnessPhase : "idle"}
-                  isRetryOpen={openRetryMsgId === msg.id}
-                  models={models}
-                  highlighted={highlightedMessageId === msg.id}
-                  locatableMessageIds={locatableMessageIds}
-                  onSwitchBranch={handleSwitchBranch}
-                  onRetryWithModel={handleRetryWithModel}
-                  onRetryOpenChange={handleRetryOpenChange}
-                  onForkFromMessage={handleForkFromMessage}
-                  onToggleMute={handleToggleMute}
-                  onPreviewArtifact={handlePreviewArtifact}
-                  onLocateMessage={handleLocateMessage}
-                  onMeasureHeight={handleMeasureHeight}
-                />
+                <div key={msg.id} className="space-y-2">
+                  <ChatMessageItem
+                    msg={msg}
+                    parentId={parent ? parent.id : null}
+                    siblings={siblings}
+                    siblingIndex={siblingIndex}
+                    hasSiblings={hasSiblings}
+                    branchDir={branchDir}
+                    isStreamingThis={isStreamingThis}
+                    harnessPhase={isStreamingThis ? harnessPhase : "idle"}
+                    isRetryOpen={openRetryMsgId === msg.id}
+                    models={models}
+                    highlighted={highlightedMessageId === msg.id}
+                    locatableMessageIds={locatableMessageIds}
+                    onSwitchBranch={handleSwitchBranch}
+                    onRetryWithModel={handleRetryWithModel}
+                    onRetryOpenChange={handleRetryOpenChange}
+                    onForkFromMessage={handleForkFromMessage}
+                    onToggleMute={handleToggleMute}
+                    onPreviewArtifact={handlePreviewArtifact}
+                    onLocateMessage={handleLocateMessage}
+                    onMeasureHeight={handleMeasureHeight}
+                  />
+                  {msgWarnings.length > 0 && (
+                    <div data-testid={`grounding-warning-${msg.id}`} role="status" className="rounded-xl border border-accent-warm/45 bg-[var(--accent-warm-soft)]/55 px-3 py-2 text-[11.5px] text-accent-warm space-y-1">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>{tr("grounding.chatWarningBadge", { count: msgWarnings.length })}</span>
+                      </div>
+                      <ul className="list-disc pl-4 space-y-0.5 text-ink-secondary">
+                        {msgWarnings.map((warn, wIdx) => <li key={wIdx}>{warn}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
 
-          {virtualWindow.bottomSpacerPx > 0 && (
-            <div
-              aria-hidden="true"
-              style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
-            />
-          )}
+          {virtualWindow.bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: `${virtualWindow.bottomSpacerPx}px` }} />}
+          {workflowPlanSlot && <div data-testid="chat-workflow-plan-slot" className="mt-4">{workflowPlanSlot}</div>}
 
           {/* Delegated Sub-Run & Evidence Cards from run_trace (6.3) */}
           {visibleTraceDelegates.length > 0 && (

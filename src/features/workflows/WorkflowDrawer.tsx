@@ -1,0 +1,773 @@
+import { useEffect, useState } from "react";
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  Check,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  FileCode2,
+  GitBranch,
+  ListChecks,
+  Loader2,
+  Plug,
+  Plus,
+  RefreshCw,
+  Save,
+  Server,
+  Square,
+  Terminal,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import type {
+  BackgroundTaskInfo,
+  BackgroundTaskKind,
+  WorkflowPlanStep,
+} from "@/core/bindings";
+import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
+import { isImeComposing } from "@/ui/ime";
+import { Badge, Button, Drawer } from "@/ui/primitives";
+import { cn } from "@/ui/utils";
+import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
+import {
+  WORKFLOW_PROGRESS_STAGES,
+  createEmptyWorkflowState,
+  createWorkflowStep,
+  formatTaskDuration,
+  getWorkflowStageIndex,
+  isTaskActive,
+  partitionBackgroundTasks,
+  useWorkflowStore,
+} from "@/features/workflows/store";
+
+export interface WorkflowDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  conversationId: string | null;
+  onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
+  onSelectConversation?: (conversationId: string) => void;
+}
+
+const TASK_KIND_ICON: Record<BackgroundTaskKind, typeof Activity> = {
+  agent_run: Bot,
+  sub_agent: GitBranch,
+  schedule: Clock,
+  terminal: Terminal,
+  ssh: Server,
+  plugin: Plug,
+  workflow: ListChecks,
+};
+
+export function WorkflowDrawer({
+  open,
+  onClose,
+  conversationId,
+  onOpenTrace,
+  onSelectConversation,
+}: WorkflowDrawerProps) {
+  const { tr } = useRound3P2I18n();
+  const tasks = useWorkflowStore((s) => s.tasks);
+  const workflowByConversation = useWorkflowStore(
+    (s) => s.workflowByConversation,
+  );
+  const loadingTasks = useWorkflowStore((s) => s.loadingTasks);
+  const loadingWorkflow = useWorkflowStore((s) => s.loadingWorkflow);
+  const mutating = useWorkflowStore((s) => s.mutating);
+  const cancellingTaskId = useWorkflowStore((s) => s.cancellingTaskId);
+  const error = useWorkflowStore((s) => s.error);
+  const refreshTasks = useWorkflowStore((s) => s.refreshTasks);
+  const cancelTask = useWorkflowStore((s) => s.cancelTask);
+  const refreshWorkflow = useWorkflowStore((s) => s.refreshWorkflow);
+  const saveWorkflowPlan = useWorkflowStore((s) => s.saveWorkflowPlan);
+  const approveWorkflowPlan = useWorkflowStore((s) => s.approveWorkflowPlan);
+  const advanceWorkflowStage = useWorkflowStore((s) => s.advanceWorkflowStage);
+
+  const activeWorkflow = conversationId
+    ? (workflowByConversation[conversationId] ?? null)
+    : null;
+
+  const [summaryDraft, setSummaryDraft] = useState("");
+  const [stepsDraft, setStepsDraft] = useState<WorkflowPlanStep[]>([]);
+  const [newStepTitle, setNewStepTitle] = useState("");
+  const [newStepVerify, setNewStepVerify] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) return;
+    setNotice(null);
+    void refreshTasks();
+    if (conversationId) {
+      void refreshWorkflow(conversationId);
+    } else {
+      setSummaryDraft("");
+      setStepsDraft([]);
+    }
+  }, [open, conversationId, refreshTasks, refreshWorkflow]);
+
+  useEffect(() => {
+    if (!conversationId) {
+      setSummaryDraft("");
+      setStepsDraft([]);
+      return;
+    }
+    if (activeWorkflow) {
+      setSummaryDraft(activeWorkflow.summary);
+      setStepsDraft(activeWorkflow.steps);
+    } else {
+      setSummaryDraft("");
+      setStepsDraft([]);
+    }
+  }, [conversationId, activeWorkflow]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+
+  const { active: activeTasks, recent: recentTasks } =
+    partitionBackgroundTasks(tasks);
+
+  const currentStage = activeWorkflow?.stage ?? "plan";
+  const currentStageIdx = getWorkflowStageIndex(currentStage);
+  const doneSteps = stepsDraft.filter((s) => s.done).length;
+
+  const handleAddStep = () => {
+    const created = createWorkflowStep(newStepTitle, newStepVerify);
+    if (!created) return;
+    setStepsDraft((prev) => [...prev, created]);
+    setNewStepTitle("");
+    setNewStepVerify("");
+  };
+
+  const handleSavePlan = async () => {
+    if (!conversationId || mutating) return;
+    setNotice(null);
+    const base = activeWorkflow ?? createEmptyWorkflowState(conversationId);
+    const saved = await saveWorkflowPlan({
+      ...base,
+      conversationId,
+      summary: summaryDraft.trim(),
+      steps: stepsDraft,
+      updatedAt: new Date().toISOString(),
+    });
+    if (saved) {
+      setNotice(tr("wf.planSaved"));
+    }
+  };
+
+  const handleApprove = async () => {
+    if (!conversationId || mutating) return;
+    setNotice(null);
+    const updated = await approveWorkflowPlan(conversationId);
+    if (updated) {
+      setNotice(tr("wf.planApprovedNotice"));
+    }
+  };
+
+  const handleAdvance = async (
+    nextStage: "awaiting_approval" | "verify" | "completed" | "cancelled",
+  ) => {
+    if (!conversationId || mutating) return;
+    setNotice(null);
+    await advanceWorkflowStage(conversationId, nextStage);
+  };
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tr("bg.drawerTitle")}
+      subtitle={tr("bg.drawerSubtitle")}
+      widthClass="w-full sm:w-[580px]"
+    >
+      <div className="space-y-6">
+        {error && (
+          <div className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span className="break-all">{error}</span>
+          </div>
+        )}
+
+        {notice && (
+          <div className="flex items-center gap-2 rounded-lg border border-accent-emerald/35 bg-[var(--accent-emerald-soft)] px-3 py-2 text-[12px] text-accent-emerald">
+            <Check className="h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {/* Upper Zone: Live Background Tasks (7 kinds) */}
+        <section data-testid="workflow-tasks-section" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-accent-cool" />
+              <h3 className="text-[13px] font-semibold text-ink-primary">
+                {tr("bg.sectionTasks")}
+              </h3>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={loadingTasks}
+              onClick={() => {
+                void refreshTasks();
+              }}
+            >
+              <RefreshCw
+                className={cn("h-3 w-3", loadingTasks && "animate-spin")}
+              />
+              <span>{tr("bg.refresh")}</span>
+            </Button>
+          </div>
+
+          {tasks.length === 0 ? (
+            <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-6 text-center text-[12px] text-ink-muted">
+              {tr("bg.emptyTasks")}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {activeTasks.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-accent-cool">
+                    {tr("bg.runningGroup", { count: activeTasks.length })}
+                  </div>
+                  {activeTasks.map((task) => (
+                    <BackgroundTaskCard
+                      key={task.taskId}
+                      task={task}
+                      nowMs={nowMs}
+                      cancelling={cancellingTaskId === task.taskId}
+                      onCancel={() => {
+                        void cancelTask(task.taskId);
+                      }}
+                      onOpenTrace={onOpenTrace}
+                      onSelectConversation={onSelectConversation}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {recentTasks.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                    {tr("bg.recentGroup", { count: recentTasks.length })}
+                  </div>
+                  {recentTasks.map((task) => (
+                    <BackgroundTaskCard
+                      key={task.taskId}
+                      task={task}
+                      nowMs={nowMs}
+                      cancelling={false}
+                      onCancel={() => {}}
+                      onOpenTrace={onOpenTrace}
+                      onSelectConversation={onSelectConversation}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <hr className="border-hairline" />
+
+        {/* Lower Zone: Plan-First 5-Stage Workflow + Evidence Ledger */}
+        <section data-testid="workflow-plan-section" className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ListChecks className="h-4 w-4 text-accent-warm" />
+              <h3 className="text-[13px] font-semibold text-ink-primary">
+                {tr("wf.sectionTitle")}
+              </h3>
+            </div>
+            {conversationId && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={loadingWorkflow}
+                onClick={() => {
+                  void refreshWorkflow(conversationId);
+                }}
+              >
+                <RefreshCw
+                  className={cn("h-3 w-3", loadingWorkflow && "animate-spin")}
+                />
+                <span>{tr("bg.refresh")}</span>
+              </Button>
+            )}
+          </div>
+
+          {!conversationId ? (
+            <div className="rounded-xl border border-hairline bg-elevated/40 px-4 py-6 text-center text-[12px] text-ink-muted">
+              {tr("wf.noConversation")}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* 5-Stage Progress Bar */}
+              <div className="grid grid-cols-5 gap-1.5">
+                {WORKFLOW_PROGRESS_STAGES.map((stage, idx) => {
+                  const isCurrent = currentStage === stage;
+                  const isCompleted =
+                    currentStageIdx > idx || currentStage === "completed";
+                  return (
+                    <div
+                      key={stage}
+                      className={cn(
+                        "rounded-lg border px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
+                        isCurrent
+                          ? "border-accent-warm bg-[var(--accent-warm-soft)] text-accent-warm"
+                          : isCompleted
+                            ? "border-accent-emerald/40 bg-[var(--accent-emerald-soft)]/60 text-accent-emerald"
+                            : "border-hairline bg-elevated/40 text-ink-muted",
+                      )}
+                    >
+                      {tr(`wf.stage.${stage}`)}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {currentStage === "cancelled" && (
+                <Badge variant="danger">{tr("wf.stage.cancelled")}</Badge>
+              )}
+
+              {/* Embedded Approval Card when awaiting approval */}
+              {activeWorkflow && currentStage === "awaiting_approval" && (
+                <PlanApprovalCard
+                  workflow={activeWorkflow}
+                  busy={mutating}
+                  onApprove={handleApprove}
+                  onCancel={() => handleAdvance("cancelled")}
+                />
+              )}
+
+              {/* Editable Plan Summary */}
+              <div className="space-y-1.5">
+                <label className="block text-[11.5px] font-medium text-ink-secondary">
+                  {tr("wf.summaryLabel")}
+                </label>
+                <input
+                  type="text"
+                  data-testid="workflow-summary-input"
+                  value={summaryDraft}
+                  onChange={(e) => setSummaryDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSavePlan();
+                    }
+                  }}
+                  placeholder={tr("wf.summaryPlaceholder")}
+                  className="w-full h-8 rounded-lg border border-hairline bg-elevated px-2.5 text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
+                />
+              </div>
+
+              {/* Editable Steps Checklist */}
+              <div className="space-y-2">
+                <div className="text-[11.5px] font-medium text-ink-secondary">
+                  {tr("wf.stepsLabel", {
+                    done: doneSteps,
+                    total: stepsDraft.length,
+                  })}
+                </div>
+
+                {stepsDraft.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-hairline px-3 py-3 text-[11.5px] text-ink-muted">
+                    {tr("wf.emptyWorkflow")}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {stepsDraft.map((step) => (
+                      <div
+                        key={step.id}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-hairline bg-elevated/50 px-2.5 py-2 text-[12px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStepsDraft((prev) =>
+                              prev.map((item) =>
+                                item.id === step.id
+                                  ? { ...item, done: !item.done }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="flex items-start gap-2 text-left min-w-0 flex-1"
+                        >
+                          <CheckCircle2
+                            className={cn(
+                              "h-3.5 w-3.5 mt-0.5 shrink-0",
+                              step.done
+                                ? "text-accent-emerald"
+                                : "text-ink-muted/60",
+                            )}
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <div
+                              className={cn(
+                                "text-ink-primary",
+                                step.done && "line-through opacity-70",
+                              )}
+                            >
+                              {step.title}
+                            </div>
+                            {step.verifyCmd && (
+                              <div className="font-mono text-[10.5px] text-ink-muted truncate">
+                                $ {step.verifyCmd}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Remove step"
+                          onClick={() =>
+                            setStepsDraft((prev) =>
+                              prev.filter((item) => item.id !== step.id),
+                            )
+                          }
+                          className="p-0.5 text-ink-muted hover:text-accent-rose"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add Step Form */}
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-1.5">
+                  <input
+                    type="text"
+                    data-testid="workflow-step-title-input"
+                    value={newStepTitle}
+                    onChange={(e) => setNewStepTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (isImeComposing(e)) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddStep();
+                      }
+                    }}
+                    placeholder={tr("wf.stepTitlePlaceholder")}
+                    className="h-8 rounded-lg border border-hairline bg-surface px-2.5 text-[12px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    data-testid="workflow-step-verify-input"
+                    value={newStepVerify}
+                    onChange={(e) => setNewStepVerify(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (isImeComposing(e)) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddStep();
+                      }
+                    }}
+                    placeholder={tr("wf.stepVerifyPlaceholder")}
+                    className="h-8 rounded-lg border border-hairline bg-surface px-2.5 font-mono text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="workflow-step-add-button"
+                    disabled={!newStepTitle.trim()}
+                    onClick={handleAddStep}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{tr("wf.addStep")}</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Stage Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="workflow-save-button"
+                  disabled={mutating}
+                  onClick={() => {
+                    void handleSavePlan();
+                  }}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{tr("wf.savePlan")}</span>
+                </Button>
+
+                {currentStage === "plan" && (
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    disabled={mutating}
+                    onClick={() => {
+                      void handleAdvance("awaiting_approval");
+                    }}
+                  >
+                    <ArrowRight className="h-3.5 w-3.5" />
+                    <span>{tr("wf.submitForReview")}</span>
+                  </Button>
+                )}
+
+                {currentStage === "execute" && (
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    disabled={mutating}
+                    onClick={() => {
+                      void handleAdvance("verify");
+                    }}
+                  >
+                    <ArrowRight className="h-3.5 w-3.5" />
+                    <span>{tr("wf.advanceVerify")}</span>
+                  </Button>
+                )}
+
+                {currentStage === "verify" && (
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    disabled={mutating}
+                    onClick={() => {
+                      void handleAdvance("completed");
+                    }}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{tr("wf.markCompleted")}</span>
+                  </Button>
+                )}
+
+                {currentStage !== "completed" &&
+                  currentStage !== "cancelled" && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={mutating}
+                      onClick={() => {
+                        void handleAdvance("cancelled");
+                      }}
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      <span>{tr("wf.cancelWorkflow")}</span>
+                    </Button>
+                  )}
+              </div>
+
+              {/* Grounding Evidence Ledger */}
+              <div
+                data-testid="workflow-evidence-ledger"
+                className="rounded-xl border border-hairline bg-elevated/40 p-3 space-y-3"
+              >
+                <div className="text-[12px] font-semibold text-ink-primary">
+                  {tr("grounding.evidenceTitle")}
+                </div>
+
+                {activeWorkflow && activeWorkflow.groundingWarnings.length > 0 && (
+                  <div className="rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-accent-rose">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {tr("grounding.warningsTitle", {
+                          count: activeWorkflow.groundingWarnings.length,
+                        })}
+                      </span>
+                    </div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-accent-rose">
+                      {activeWorkflow.groundingWarnings.map((warn, i) => (
+                        <li key={i}>{warn}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-ink-secondary">
+                    {tr("grounding.readFilesLabel", {
+                      count: activeWorkflow?.readFiles.length ?? 0,
+                    })}
+                  </div>
+                  {activeWorkflow && activeWorkflow.readFiles.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeWorkflow.readFiles.map((file) => (
+                        <Badge key={file} variant="neutral" className="font-mono">
+                          <FileCode2 className="h-2.5 w-2.5 shrink-0" />
+                          <span>{file}</span>
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-ink-muted">
+                      {tr("grounding.noReadFiles")}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium text-ink-secondary">
+                    {tr("grounding.verifiedCmdsLabel", {
+                      count: activeWorkflow?.verifiedCommands.length ?? 0,
+                    })}
+                  </div>
+                  {activeWorkflow &&
+                  activeWorkflow.verifiedCommands.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeWorkflow.verifiedCommands.map((cmd, idx) => (
+                        <Badge
+                          key={`${cmd}-${idx}`}
+                          variant="emerald"
+                          className="font-mono"
+                        >
+                          <Terminal className="h-2.5 w-2.5 shrink-0" />
+                          <span>{cmd}</span>
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-ink-muted">
+                      {tr("grounding.noVerifiedCmds")}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </Drawer>
+  );
+}
+
+function BackgroundTaskCard({
+  task,
+  nowMs,
+  cancelling,
+  onCancel,
+  onOpenTrace,
+  onSelectConversation,
+}: {
+  task: BackgroundTaskInfo;
+  nowMs: number;
+  cancelling: boolean;
+  onCancel: () => void;
+  onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
+  onSelectConversation?: (conversationId: string) => void;
+}) {
+  const { tr } = useRound3P2I18n();
+  const Icon = TASK_KIND_ICON[task.kind] ?? Activity;
+  const active = isTaskActive(task.status);
+  const statusVariant =
+    task.status === "completed"
+      ? "emerald"
+      : task.status === "failed"
+        ? "danger"
+        : task.status === "running"
+          ? "cool"
+          : task.status === "awaiting_approval" || task.status === "queued"
+            ? "warm"
+            : "neutral";
+
+  return (
+    <div
+      data-testid={`bg-task-card-${task.taskId}`}
+      className="rounded-xl border border-hairline bg-elevated/50 p-3 space-y-2"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0">
+          <Icon className="h-3.5 w-3.5 mt-0.5 text-accent-cool shrink-0" />
+          <div className="min-w-0 space-y-1">
+            <div className="text-[12.5px] font-medium text-ink-primary truncate">
+              {task.title}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="neutral">{tr(`bg.kind.${task.kind}`)}</Badge>
+              <Badge variant={statusVariant}>
+                {tr(`bg.status.${task.status}`)}
+              </Badge>
+              {task.stage && (
+                <Badge variant="neutral" className="font-mono">
+                  {task.stage}
+                </Badge>
+              )}
+              <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
+                {formatTaskDuration(
+                  task.startedAt,
+                  task.updatedAt,
+                  nowMs,
+                  active,
+                )}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {onOpenTrace && (task.runId || task.conversationId) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="bg-task-trace-button"
+              onClick={() => {
+                if (task.conversationId) {
+                  onSelectConversation?.(task.conversationId);
+                }
+                onOpenTrace(task.runId ?? null, task.conversationId ?? null);
+              }}
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>{tr("bg.openDiagnostics")}</span>
+            </Button>
+          )}
+
+          {active && task.cancellable && (
+            <Button
+              type="button"
+              variant="danger"
+              size="xs"
+              data-testid="bg-task-stop-button"
+              disabled={cancelling}
+              onClick={onCancel}
+            >
+              {cancelling ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Square className="h-2.5 w-2.5 fill-current" />
+              )}
+              <span>{tr("bg.stopTask")}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {typeof task.progressPct === "number" && (
+        <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
+          <div
+            className="h-full rounded-full bg-accent-cool transition-all duration-200"
+            style={{ width: `${Math.min(100, Math.max(0, task.progressPct))}%` }}
+          />
+        </div>
+      )}
+
+      {task.logSummary && (
+        <p className="text-[11px] leading-relaxed text-ink-secondary break-words line-clamp-2">
+          {task.logSummary}
+        </p>
+      )}
+    </div>
+  );
+}
