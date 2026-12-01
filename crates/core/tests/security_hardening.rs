@@ -8,10 +8,8 @@
 //!    and `merge_from`.
 
 use std::fs;
-use std::future::Future;
 use std::path::Path;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use core::guard::workspace_sandbox::resolve_terminal_cwd;
@@ -29,10 +27,10 @@ use core::tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, WorkspaceReadArgs,
     WorkspaceTerminalArgs, WorkspaceToolContext,
 };
+use drivers::LocalWorkspaceHost;
 use kernel::{
-    AppError, AppResult, EventSink, ExternalCliTool, GitCheckpoint, GlobalConfig, RunEvent,
-    PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
-    TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
+    AppError, AskDecision, EventSink, GlobalConfig, PermissionMode, PluginManifest, PluginRecord,
+    PluginStatus, PluginToolInfo, RunEvent, SandboxAvailability, WorkspaceHost,
 };
 use serde_json::json;
 use store::SqliteStore;
@@ -223,167 +221,6 @@ fn p1_plugin_tool_names_conform_to_openai_and_anthropic_schema_with_bidirectiona
     assert_eq!(found.tool_name, long_tool);
 }
 
-struct CancellableSlowHost {
-    cancelled_ids: Arc<Mutex<Vec<String>>>,
-}
-
-type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-impl WorkspaceHost for CancellableSlowHost {
-    fn inspect_workspace<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        root_path: &'life1 str,
-        worktree_path: Option<&'life2 str>,
-    ) -> BoxFut<'async_trait, AppResult<WorkspaceStatus>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        let root = root_path.to_string();
-        let wt = worktree_path.map(ToString::to_string);
-        Box::pin(async move {
-            Ok(WorkspaceStatus {
-                root_path: root,
-                worktree_path: wt,
-                branch: None,
-                is_git_repo: false,
-                dirty_count: 0,
-                changed_files: vec![],
-                context_files: vec![],
-                checkpoints: vec![],
-            })
-        })
-    }
-
-    fn create_worktree<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        root_path: &'life1 str,
-        branch_name: &'life2 str,
-    ) -> BoxFut<'async_trait, AppResult<(String, String)>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        let res = (root_path.to_string(), branch_name.to_string());
-        Box::pin(async move { Ok(res) })
-    }
-
-    fn git_diff<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _cwd: &'life1 str,
-    ) -> BoxFut<'async_trait, AppResult<String>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { Ok(String::new()) })
-    }
-
-    fn create_checkpoint<'life0, 'life1, 'life2, 'life3, 'async_trait>(
-        &'life0 self,
-        conversation_id: &'life1 str,
-        _cwd: &'life2 str,
-        label: &'life3 str,
-    ) -> BoxFut<'async_trait, AppResult<GitCheckpoint>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        'life3: 'async_trait,
-        Self: 'async_trait,
-    {
-        let cid = conversation_id.to_string();
-        let lbl = label.to_string();
-        Box::pin(async move {
-            Ok(GitCheckpoint {
-                id: "cp".to_string(),
-                conversation_id: cid,
-                label: lbl,
-                snapshot_ref: "HEAD".to_string(),
-                files_changed: 0,
-                created_at: String::new(),
-            })
-        })
-    }
-
-    fn rollback_checkpoint<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        _cwd: &'life1 str,
-        _snapshot_ref: &'life2 str,
-    ) -> BoxFut<'async_trait, AppResult<String>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { Ok(String::new()) })
-    }
-
-    fn exec_terminal<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        req: &'life1 TerminalExecRequest,
-        _on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
-    ) -> BoxFut<'async_trait, AppResult<TerminalExecResult>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        let cmd = req.command.clone();
-        let exec_id = req.exec_id.clone().unwrap_or_default();
-        Box::pin(async move {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            Ok(TerminalExecResult {
-                exec_id,
-                cwd: String::new(),
-                command: cmd,
-                exit_code: 0,
-                stdout: String::new(),
-                stderr: String::new(),
-                stored_output_id: None,
-                duration_ms: 30_000,
-            })
-        })
-    }
-
-    fn sandbox_availability(&self) -> kernel::SandboxAvailability {
-        kernel::SandboxAvailability::Available
-    }
-
-    fn cancel_terminal<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        exec_id: &'life1 str,
-    ) -> BoxFut<'async_trait, AppResult<bool>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        let id = exec_id.to_string();
-        let list = Arc::clone(&self.cancelled_ids);
-        Box::pin(async move {
-            list.lock().expect("lock").push(id);
-            Ok(true)
-        })
-    }
-
-    fn probe_cli_agents<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> BoxFut<'async_trait, AppResult<Vec<ExternalCliTool>>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move { Ok(vec![]) })
-    }
-}
-
 #[test]
 fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -401,9 +238,9 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
         file.set_len(MAX_WORKSPACE_READ_BYTES + 1024)
             .expect("set sparse length");
         let (cancel_tx, cancel_rx) = watch::channel(false);
-        let host = CancellableSlowHost {
-            cancelled_ids: Arc::new(Mutex::new(Vec::new())),
-        };
+        let host = LocalWorkspaceHost::new();
+        let sandbox_available =
+            matches!(host.sandbox_availability(), SandboxAvailability::Available);
         let ctx = WorkspaceToolContext {
             workspace_root: dir.path(),
             conversation_id: &conv.id,
@@ -428,21 +265,45 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
         .expect_err("oversized file must be rejected before read_to_string");
         assert_eq!(size_err.code(), "WKS-011");
 
-        // 2. Cancelling `cancel_rx` aborts slow terminal execution in <1s and calls `host.cancel_terminal`
+        // 2. Cancelling `cancel_rx` aborts a REAL slow child process in <1s via LocalWorkspaceHost
+        let ask_resolver = if sandbox_available {
+            None
+        } else {
+            let gate_clone = gate.clone();
+            Some(tokio::spawn(async move {
+                loop {
+                    if let Some(req) = gate_clone.list_pending().first() {
+                        gate_clone
+                            .resolve_with_decision(&req.request_id, AskDecision::ApproveOnce)
+                            .expect("approve unsandboxed sleep in non-macOS test");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }))
+        };
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
             let _sent = cancel_tx.send(true);
         });
+        let slow_cmd = if cfg!(windows) {
+            "ping -n 30 127.0.0.1 >nul"
+        } else {
+            "sleep 30"
+        };
         let started = Instant::now();
         let term_err = execute_workspace_terminal_exec(
             &ctx,
             WorkspaceTerminalArgs {
-                command: "sleep 30".to_string(),
+                command: slow_cmd.to_string(),
                 timeout_secs: Some(60),
             },
         )
         .await
         .expect_err("cancelled terminal must error");
+        if let Some(handle) = ask_resolver {
+            handle.await.expect("ask resolver joined");
+        }
         assert!(matches!(term_err, AppError::Cancelled(_)));
         assert!(
             started.elapsed() < Duration::from_secs(1),
@@ -450,9 +311,9 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
             started.elapsed()
         );
         assert_eq!(
-            host.cancelled_ids.lock().expect("lock").len(),
-            1,
-            "host.cancel_terminal must be called with exec_id"
+            host.terminal().active_count(),
+            0,
+            "real child terminal process must be terminated on cancellation"
         );
     });
 }
