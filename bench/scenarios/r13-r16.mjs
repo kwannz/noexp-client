@@ -337,7 +337,10 @@ async function checkR13c(ctx, g, card, out) {
   const offloadedId = grepRes?.storedOutputId ?? null;
   let storedOk = false;
   if (offloadedId) {
-    const fetched = await g.client.commandRaw("fetch_stored_output", { refId: offloadedId });
+    const fetched = await g.client.commandRaw("fetch_stored_output", {
+      refId: offloadedId,
+      conversationId: convId,
+    });
     storedOk =
       fetched.status === 200 &&
       String(fetched.json?.content ?? "").includes("row_075: R13C_MATCH");
