@@ -41,6 +41,7 @@ pub struct HarnessDonePayload {
     pub run_id: String, pub conversation_id: String, pub message_id: String,
     pub usage: TokenUsage, pub balance_usd: f64, pub budget: TokenBudget,
     #[ts(optional = nullable, type = "number | null")] pub reasoning_duration_ms: Option<u64>,
+    #[serde(default)] pub grounding_warnings: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct HarnessErrorPayload {

@@ -237,6 +237,7 @@ impl HarnessRunner {
             balance_usd,
             budget,
             reasoning_duration_ms,
+            grounding_warnings: Vec::new(),
         }));
 
         Ok(RunOutcome {

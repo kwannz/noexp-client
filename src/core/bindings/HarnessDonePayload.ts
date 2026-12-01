@@ -2,4 +2,4 @@
 import type { TokenBudget } from "./TokenBudget";
 import type { TokenUsage } from "./TokenUsage";
 
-export type HarnessDonePayload = { runId: string, conversationId: string, messageId: string, usage: TokenUsage, balanceUsd: number, budget: TokenBudget, reasoningDurationMs?: number | null, };
+export type HarnessDonePayload = { runId: string, conversationId: string, messageId: string, usage: TokenUsage, balanceUsd: number, budget: TokenBudget, reasoningDurationMs?: number | null, groundingWarnings: Array<string>, };

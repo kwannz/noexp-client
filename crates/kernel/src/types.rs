@@ -463,6 +463,7 @@ pub struct ExternalCliTool {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct TerminalExecRequest {
+    #[serde(default)] #[ts(optional = nullable)] pub exec_id: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub cwd: Option<String>,
     pub command: String, #[serde(default)] #[ts(optional = nullable)] pub timeout_secs: Option<u32>,
