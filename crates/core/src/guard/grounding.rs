@@ -1,0 +1,315 @@
+//! Code-level anti-hallucination Run Grounding Ledger & Read-Before-Edit gate
+//! (`crates/core/src/guard/grounding.rs`, Layer 0).
+//!
+//! Strictly obeys Rule 3 (`CORE_LAYER_ORDER = 0`): imports only `std`, `kernel`, and sibling
+//! `workspace_sandbox`. Records real file reads, file edits, and command execution receipts
+//! during a run, and blocks edits to existing workspace files that have not been read yet.
+
+use std::path::Path;
+
+use kernel::{AppError, AppResult, ErrorClass};
+
+use crate::guard::workspace_sandbox::resolve_sandboxed_path;
+
+const TEST_COMMAND_MARKERS: &[&str] = &[
+    "cargo test",
+    "cargo nextest",
+    "pnpm test",
+    "pnpm run test",
+    "npm test",
+    "npm run test",
+    "yarn test",
+    "vitest",
+    "jest",
+    "pytest",
+    "node --test",
+    "go test",
+    "python -m unittest",
+    "python3 -m unittest",
+    "mvn test",
+    "gradle test",
+    "dotnet test",
+    "rspec",
+    "phpunit",
+    "ctest",
+];
+
+const BUILD_CHECK_COMMAND_MARKERS: &[&str] = &[
+    "cargo check",
+    "cargo build",
+    "cargo clippy",
+    "pnpm build",
+    "pnpm run build",
+    "pnpm typecheck",
+    "pnpm check",
+    "npm run build",
+    "npm run typecheck",
+    "yarn build",
+    "tsc ",
+    "tsc\n",
+    "npx tsc",
+    "vite build",
+    "node scripts/check.mjs",
+    "go build",
+    "mvn package",
+    "mvn compile",
+    "gradle build",
+    "dotnet build",
+    "make",
+];
+
+/// Verified or failed terminal command receipt captured during a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandReceipt {
+    pub command: String,
+    pub exit_code: i32,
+    pub summary: String,
+}
+
+/// Per-run ground-truth ledger of files actually read, files actually edited, and commands
+/// actually executed (split into `exit_code == 0` verified vs non-zero failed).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunGroundingLedger {
+    read_files: Vec<String>,
+    edited_files: Vec<String>,
+    verified_commands: Vec<CommandReceipt>,
+    failed_commands: Vec<CommandReceipt>,
+}
+
+impl RunGroundingLedger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Normalizes `target_path` inside `workspace_root` and records it as genuinely read.
+    pub fn record_read_file(
+        &mut self,
+        workspace_root: &Path,
+        target_path: &Path,
+    ) -> AppResult<String> {
+        let rel = normalize_workspace_rel_path(workspace_root, target_path, false)?;
+        self.record_read_rel(&rel);
+        Ok(rel)
+    }
+
+    /// Records a pre-normalized relative path as read (deduplicated, order-preserving).
+    pub fn record_read_rel(&mut self, rel_path: &str) {
+        let norm = normalize_rel_string(rel_path);
+        if !norm.is_empty() && !self.read_files.iter().any(|p| p == &norm) {
+            self.read_files.push(norm);
+        }
+    }
+
+    /// Normalizes `target_path` inside `workspace_root` and records it as genuinely edited.
+    pub fn record_edited_file(
+        &mut self,
+        workspace_root: &Path,
+        target_path: &Path,
+    ) -> AppResult<String> {
+        let rel = normalize_workspace_rel_path(workspace_root, target_path, true)?;
+        self.record_edited_rel(&rel);
+        Ok(rel)
+    }
+
+    /// Records a pre-normalized relative path as edited (deduplicated, order-preserving).
+    pub fn record_edited_rel(&mut self, rel_path: &str) {
+        let norm = normalize_rel_string(rel_path);
+        if !norm.is_empty() && !self.edited_files.iter().any(|p| p == &norm) {
+            self.edited_files.push(norm);
+        }
+    }
+
+    /// Records a real command execution result. Only `exit_code == 0` enters `verified_commands`.
+    pub fn record_command_result(&mut self, command: &str, exit_code: i32, summary: &str) {
+        let clean_cmd = command.trim().to_string();
+        if clean_cmd.is_empty() {
+            return;
+        }
+        let receipt = CommandReceipt {
+            command: clean_cmd,
+            exit_code,
+            summary: summary.trim().to_string(),
+        };
+        if exit_code == 0 {
+            self.verified_commands.push(receipt);
+        } else {
+            self.failed_commands.push(receipt);
+        }
+    }
+
+    pub fn has_read(&self, rel_path: &str) -> bool {
+        let norm = normalize_rel_string(rel_path);
+        self.read_files.iter().any(|p| p == &norm)
+    }
+
+    pub fn has_edited(&self, rel_path: &str) -> bool {
+        let norm = normalize_rel_string(rel_path);
+        if norm.is_empty() {
+            return false;
+        }
+        let suffix = format!("/{norm}");
+        self.edited_files
+            .iter()
+            .any(|p| p == &norm || p.ends_with(&suffix))
+    }
+
+    /// Returns `true` iff at least one test command succeeded (`exit_code == 0`) in this run.
+    pub fn has_verified_test_run(&self) -> bool {
+        self.verified_commands
+            .iter()
+            .any(|r| is_test_command(&r.command))
+    }
+
+    /// Returns `true` iff at least one failed test command was recorded in this run.
+    pub fn has_failed_test_run(&self) -> bool {
+        self.failed_commands
+            .iter()
+            .any(|r| is_test_command(&r.command))
+    }
+
+    /// Returns `true` iff at least one build/check/typecheck command succeeded (`exit_code == 0`).
+    pub fn has_verified_build_or_check(&self) -> bool {
+        self.verified_commands
+            .iter()
+            .any(|r| is_build_or_check_command(&r.command))
+    }
+
+    /// Returns `true` iff at least one failed build/check/typecheck command was recorded.
+    pub fn has_failed_build_or_check(&self) -> bool {
+        self.failed_commands
+            .iter()
+            .any(|r| is_build_or_check_command(&r.command))
+    }
+
+    pub fn read_files(&self) -> &[String] {
+        &self.read_files
+    }
+
+    pub fn edited_files(&self) -> &[String] {
+        &self.edited_files
+    }
+
+    pub fn verified_commands(&self) -> &[CommandReceipt] {
+        &self.verified_commands
+    }
+
+    pub fn failed_commands(&self) -> &[CommandReceipt] {
+        &self.failed_commands
+    }
+
+    /// Returns deduplicated verified command strings suitable for `WorkflowState.verified_commands`.
+    pub fn verified_command_strings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for receipt in &self.verified_commands {
+            if !out.iter().any(|c| c == &receipt.command) {
+                out.push(receipt.command.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Normalizes a relative path string (`\` -> `/`, trims leading `./` and redundant slashes).
+pub fn normalize_rel_string(raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_string();
+    }
+    while let Some(rest) = s.strip_prefix('/') {
+        s = rest.to_string();
+    }
+    s
+}
+
+/// Resolves `target_path` through the Layer 0 workspace sandbox and returns its canonical
+/// forward-slash path relative to `workspace_root`.
+pub fn normalize_workspace_rel_path(
+    workspace_root: &Path,
+    target_path: &Path,
+    for_write: bool,
+) -> AppResult<String> {
+    let resolved = resolve_sandboxed_path(workspace_root, target_path, for_write)?;
+    let canonical_root = std::fs::canonicalize(workspace_root).map_err(|err| {
+        AppError::InvalidInput(format!(
+            "Failed to canonicalize workspace root '{}': {err}",
+            workspace_root.display()
+        ))
+    })?;
+    let rel = resolved.strip_prefix(&canonical_root).unwrap_or(&resolved);
+    Ok(normalize_rel_string(&rel.to_string_lossy()))
+}
+
+/// Code-level **Read-Before-Edit** enforcement gate.
+///
+/// - Always runs `resolve_sandboxed_path(workspace_root, target_path, true)` first so path
+///   escapes (`GRD-030`) and sensitive paths (`GRD-031`) are blocked unconditionally.
+/// - Creating a brand-new file (`!resolved.exists()`) is permitted without a prior read.
+/// - Modifying an existing file (`resolved.exists()`) requires that `ledger` already recorded
+///   a `workspace_read_file` for the same canonical relative path; otherwise returns structured
+///   error `GRD-040` guiding the model to read the file first.
+pub fn check_read_before_edit(
+    ledger: &RunGroundingLedger,
+    workspace_root: &Path,
+    target_path: &Path,
+) -> AppResult<String> {
+    let resolved = resolve_sandboxed_path(workspace_root, target_path, true)?;
+    let canonical_root = std::fs::canonicalize(workspace_root).map_err(|err| {
+        AppError::InvalidInput(format!(
+            "Failed to canonicalize workspace root '{}': {err}",
+            workspace_root.display()
+        ))
+    })?;
+    let rel = normalize_rel_string(
+        &resolved
+            .strip_prefix(&canonical_root)
+            .unwrap_or(&resolved)
+            .to_string_lossy(),
+    );
+
+    if !resolved.exists() {
+        return Ok(rel);
+    }
+
+    if ledger.has_read(&rel) {
+        return Ok(rel);
+    }
+
+    Err(AppError::coded(
+        "GRD-040",
+        ErrorClass::UserFixable,
+        format!(
+            "Read-Before-Edit blocked: existing file '{rel}' has not been read in this run. \
+             Call `workspace_read_file` on '{rel}' before editing it."
+        ),
+    ))
+}
+
+fn is_test_command(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    TEST_COMMAND_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+fn is_build_or_check_command(cmd: &str) -> bool {
+    let lower = format!("{} ", cmd.trim().to_ascii_lowercase());
+    BUILD_CHECK_COMMAND_MARKERS
+        .iter()
+        .any(|m| lower.contains(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ledger_separates_verified_and_failed_command_receipts() {
+        let mut ledger = RunGroundingLedger::new();
+        ledger.record_command_result("cargo test -p core", 101, "1 failed");
+        assert!(!ledger.has_verified_test_run());
+        assert!(ledger.has_failed_test_run());
+
+        ledger.record_command_result("cargo test -p core", 0, "110 passed");
+        assert!(ledger.has_verified_test_run());
+        assert_eq!(ledger.verified_commands().len(), 1);
+        assert_eq!(ledger.failed_commands().len(), 1);
+    }
+}

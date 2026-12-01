@@ -1,4 +1,5 @@
 pub mod ask_gate;
+pub mod grounding;
 pub mod guardrails;
 pub mod rules;
 pub mod site_policy;
@@ -6,6 +7,10 @@ pub mod user_rules;
 pub mod workspace_sandbox;
 
 pub use ask_gate::{ApprovalDecision, AskGate, AskOutcome, PendingAskGuard};
+pub use grounding::{
+    check_read_before_edit, normalize_rel_string, normalize_workspace_rel_path, CommandReceipt,
+    RunGroundingLedger,
+};
 pub use workspace_sandbox::{
     check_fixed_command_baseline, evaluate_workspace_action, has_shell_control_operators,
     is_read_only_inspection_command, is_safe_session_prefix, matches_any_command_prefix,

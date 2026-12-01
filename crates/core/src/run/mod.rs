@@ -2,6 +2,7 @@ pub mod concurrency;
 pub mod delegate_port;
 pub mod events;
 pub mod finalize;
+pub mod grounding_gate;
 pub mod limits;
 pub mod loop_guard;
 pub mod prepare;
@@ -19,6 +20,10 @@ pub use concurrency::{
     KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
 };
 pub use delegate_port::{DelegateExecutionRequest, DelegateExecutor};
+pub use grounding_gate::{
+    audit_completion_claims, audit_completion_claims_with_mode, GroundingAuditResult,
+    GroundingClaimKind, UngroundedClaim,
+};
 pub use limits::{
     compute_retry_backoff, extract_retry_after_duration, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
     DEFAULT_LOOP_MAX_STEPS, DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RETRY_MAX_BACKOFF,
