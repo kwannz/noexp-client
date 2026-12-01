@@ -18,7 +18,7 @@ use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::prompt::project_context::build_project_context_block;
 use crate::prompt::skill_loader::{
     execute_load_skill, load_unified_skills, preload_skills_for_turn, LoadSkillArgs,
-    LoadSkillContext, PreloadedSkill, SkillSummary, LOAD_SKILL_TOOL_NAME,
+    LoadSkillContext, PreloadedSkill, SkillSource, SkillSummary, LOAD_SKILL_TOOL_NAME,
 };
 use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
@@ -29,7 +29,9 @@ use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::run::hooks::{
     run_post_edit_hooks, run_post_turn_hooks, run_pre_tool_hooks, HookExecutionContext,
 };
-use crate::run::memory_recall::compute_active_tool_flags;
+use crate::run::memory_recall::{
+    compute_active_tool_flags, record_untrusted_snippet, UntrustedCorpusRegistry,
+};
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::delegate::BuiltInRole;
@@ -305,6 +307,27 @@ pub(crate) async fn preload_run_skills_if_any(
         cancel_rx: prepared.cancel_rx.clone(),
     };
     preload_skills_for_turn(&ctx, &prepared.preload_skills).await
+}
+
+/// Propagates untrusted taint (`F4b`) whenever any preloaded `@skill` came from the untrusted
+/// repository workspace (`.noexp/skills/*/SKILL.md`), so `remember` requires `AskGate`.
+pub(crate) fn apply_workspace_skill_taint(
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+    preloaded_skills: &[PreloadedSkill],
+    untrusted_sources: &mut Vec<String>,
+    tainted_by_untrusted: &mut bool,
+) {
+    for skill in preloaded_skills {
+        if skill.source == SkillSource::Workspace {
+            *tainted_by_untrusted = true;
+            record_untrusted_snippet(corpus, conversation_id, &skill.body);
+            let trimmed = skill.body.trim();
+            if !trimmed.is_empty() {
+                untrusted_sources.push(trimmed.chars().take(8_000).collect());
+            }
+        }
+    }
 }
 
 /// Builds the base system prompt for a main run including the R9 skill index (name + description ONLY).

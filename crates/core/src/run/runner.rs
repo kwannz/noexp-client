@@ -583,6 +583,10 @@ impl RunEngine {
             self.store.as_ref(), &self.untrusted_corpus, &prepared.conversation_id,
             project_context_block.as_deref(), &history_nodes,
         );
+        crate::run::workspace_hooks::apply_workspace_skill_taint(
+            &self.untrusted_corpus, &prepared.conversation_id, &preloaded_skills,
+            &mut untrusted_sources, &mut tainted_by_untrusted,
+        );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile);
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);

@@ -450,12 +450,17 @@ export async function runM5M6R9(ctx) {
     });
 
     let r9SystemPrompt = "";
+    let r9UserMessagesText = "";
     let r9LoadV1Result = "";
     let r9LoadV2Result = "";
     gateway.on("R9_LOAD_V1", (rec, seq) => {
       if (seq === 0) {
         r9SystemPrompt =
           (rec.body?.messages ?? []).find((m) => m.role === "system")?.content ?? "";
+        r9UserMessagesText = (rec.body?.messages ?? [])
+          .filter((m) => m.role === "user")
+          .map((m) => String(m.content ?? ""))
+          .join("\n");
         return {
           toolCalls: [
             {
@@ -542,9 +547,13 @@ export async function runM5M6R9(ctx) {
     await client.waitTerminal(sendR9V2.started.runId, 20_000);
 
     const r9IndexOnly =
-      r9SystemPrompt.includes("bench-audit") &&
-      r9SystemPrompt.includes("Audit workspace configs on demand") &&
-      !r9SystemPrompt.includes("R9_BENCH_SECRET_BODY_V1");
+      !r9SystemPrompt.includes("bench-audit") &&
+      !r9SystemPrompt.includes("Audit workspace configs on demand") &&
+      !r9SystemPrompt.includes("R9_BENCH_SECRET_BODY_V1") &&
+      r9UserMessagesText.includes("<untrusted_skill_index") &&
+      r9UserMessagesText.includes("bench-audit") &&
+      r9UserMessagesText.includes("Audit workspace configs on demand") &&
+      !r9UserMessagesText.includes("R9_BENCH_SECRET_BODY_V1");
     const r9AskAndLoadOk =
       Boolean(r9Ask1) &&
       r9LoadV1Result.includes("R9_BENCH_SECRET_BODY_V1") &&

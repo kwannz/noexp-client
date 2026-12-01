@@ -13,8 +13,9 @@ use kernel::{
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
 use crate::prompt::skill_loader::{
-    format_preloaded_skills_for_prompt, format_skill_index_for_prompt, PreloadedSkill,
-    SkillSummary,
+    format_preloaded_skills_for_prompt, format_skill_index_for_prompt,
+    format_workspace_preloaded_skills_for_prompt, format_workspace_skill_index_for_prompt,
+    PreloadedSkill, SkillSummary,
 };
 use crate::prompt::templates::{
     escape_untrusted_boundary, render_layer1_protocol, sanitize_single_line_metadata,
@@ -373,6 +374,9 @@ pub(crate) struct BaseSystemPrompt {
     pub(crate) layer2: Option<String>,
     pub(crate) layer3: Option<String>,
     pub(crate) system_prompt: String,
+    /// Untrusted workspace `.noexp/skills` index + preloaded bodies, emitted strictly inside a
+    /// `role: "user"` message alongside `<untrusted_project_context>` (NEVER in `system_prompt`, S2).
+    pub(crate) untrusted_workspace_skills: Option<String>,
 }
 
 /// Builds the static L1 + L2 + L3 system prompt layers once per turn so compaction assessment
@@ -399,6 +403,19 @@ pub(crate) fn build_base_system_prompt_with_skills(
         preloaded_skills,
     );
 
+    let mut untrusted_parts: Vec<String> = Vec::new();
+    if let Some(ws_idx) = format_workspace_skill_index_for_prompt(available_skills) {
+        untrusted_parts.push(ws_idx);
+    }
+    if let Some(ws_preloaded) = format_workspace_preloaded_skills_for_prompt(preloaded_skills) {
+        untrusted_parts.push(ws_preloaded);
+    }
+    let untrusted_workspace_skills = if untrusted_parts.is_empty() {
+        None
+    } else {
+        Some(untrusted_parts.join("\n\n"))
+    };
+
     let mut system_sections = Vec::with_capacity(3);
     system_sections.push(layer1.as_str());
     if let Some(ref l2) = layer2 {
@@ -413,6 +430,7 @@ pub(crate) fn build_base_system_prompt_with_skills(
         layer2,
         layer3,
         system_prompt,
+        untrusted_workspace_skills,
     }
 }
 
@@ -481,6 +499,10 @@ pub(crate) fn compile_prompt_with_base_system(
         Some(pc) => estimate_tokens(pc),
         None => 0,
     };
+    let workspace_skills_tokens = match base.untrusted_workspace_skills.as_deref() {
+        Some(ws) => estimate_tokens(ws),
+        None => 0,
+    };
 
     let active_segments: Vec<&CompactionSegment> =
         segments.iter().filter(|seg| !seg.restored).collect();
@@ -545,6 +567,9 @@ pub(crate) fn compile_prompt_with_base_system(
         stored_outputs_count,
     );
     budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+    budget.skill_tokens = budget
+        .skill_tokens
+        .saturating_add(workspace_skills_tokens);
     budget.summary_tokens = budget
         .summary_tokens
         .saturating_add(summary_segment_tokens)
@@ -598,6 +623,14 @@ pub(crate) fn compile_prompt_with_base_system(
         messages.push(CompiledMessage {
             role: "user".to_string(),
             content: pc_block,
+            attachments: Vec::new(),
+        });
+    }
+
+    if let Some(ref ws_skills_block) = base.untrusted_workspace_skills {
+        messages.push(CompiledMessage {
+            role: "user".to_string(),
+            content: ws_skills_block.clone(),
             attachments: Vec::new(),
         });
     }

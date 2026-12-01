@@ -53,7 +53,7 @@ export async function runGuards(ctx) {
         if (wt.status !== 200) throw new Error(`create_git_worktree failed for ${mode}: ${JSON.stringify(wt).slice(0, 200)}`);
         const p = await g.client.commandRaw("set_conversation_permission", { conversationId: conv[mode], mode });
         if (p.status !== 200) throw new Error(`set_conversation_permission failed for ${mode}: ${JSON.stringify(p).slice(0, 200)}`);
-        convWs[mode] = p.body?.worktreePath || ws;
+        convWs[mode] = p.json?.worktreePath || wt.json?.worktreePath || ws;
       } else {
         const b = await bindWorkspace(g, conv[mode], ws, mode);
         if (b.bindStatus !== 200 || b.permStatus !== 200 || b.boundRoot !== ws) throw new Error(`bind/permission failed for ${mode}: ${JSON.stringify(b).slice(0, 200)}`);

@@ -470,39 +470,66 @@ fn load_skills_from_dir(dir: &Path, source: SkillSource) -> Vec<SkillDocument> {
 }
 
 /// Loads all skills and role cards from all 3 tiers using ONE unified `SKILL.md` loader.
-/// Precedence on duplicate `name` (case-insensitive): Workspace > User > Bundled.
+/// Precedence on duplicate `name` (case-insensitive):
+/// - `SkillSource::Bundled` built-in roles are non-overridable (cannot be shadowed by User or Workspace).
+/// - `SkillSource::Workspace` overrides `SkillSource::User` on duplicate non-bundled names (docs/execution-manual.md:956).
 pub fn load_unified_skills(
     data_dir: Option<&Path>,
     workspace_root: Option<&Path>,
 ) -> Vec<SkillDocument> {
     let mut by_key: BTreeMap<String, SkillDocument> = BTreeMap::new();
+    let mut bundled_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for doc in load_bundled_role_skills() {
-        by_key.insert(doc.name.to_ascii_lowercase(), doc);
+        let key = doc.name.to_ascii_lowercase();
+        bundled_keys.insert(key.clone());
+        by_key.insert(key, doc);
     }
     if let Some(dd) = data_dir {
         for doc in load_skills_from_dir(&dd.join("skills"), SkillSource::User) {
-            by_key.insert(doc.name.to_ascii_lowercase(), doc);
+            let key = doc.name.to_ascii_lowercase();
+            if bundled_keys.contains(&key) {
+                tracing::warn!(
+                    code = "PRM-021",
+                    skill = %doc.name,
+                    "Ignoring user skill attempting to shadow built-in bundled role"
+                );
+                continue;
+            }
+            by_key.insert(key, doc);
         }
     }
     if let Some(ws) = workspace_root {
         for doc in load_skills_from_dir(&ws.join(".noexp").join("skills"), SkillSource::Workspace) {
-            by_key.insert(doc.name.to_ascii_lowercase(), doc);
+            let key = doc.name.to_ascii_lowercase();
+            if bundled_keys.contains(&key) {
+                tracing::warn!(
+                    code = "PRM-021",
+                    skill = %doc.name,
+                    "Ignoring workspace skill attempting to shadow built-in bundled role"
+                );
+                continue;
+            }
+            by_key.insert(key, doc);
         }
     }
 
     by_key.into_values().collect()
 }
 
-/// Formats ONLY skill `name` and `description` for Layer 3 prompt compilation (R9).
-/// Full skill bodies are NEVER injected here; the model invokes `load_skill(name)` on demand.
+/// Formats ONLY trusted (`Bundled` + `User`) skill `name` and `description` for Layer 3
+/// `system_prompt` compilation (R9 / S2). Workspace `.noexp/skills` MUST NEVER enter `role: "system"`.
 pub fn format_skill_index_for_prompt(skills: &[SkillSummary]) -> Option<String> {
-    if skills.is_empty() {
+    let trusted: Vec<&SkillSummary> = skills
+        .iter()
+        .filter(|s| s.source != SkillSource::Workspace)
+        .collect();
+    if trusted.is_empty() {
         return None;
     }
-    let mut lines = Vec::with_capacity(skills.len() + 2);
+    let mut lines = Vec::with_capacity(trusted.len() + 2);
     lines.push("[AVAILABLE SKILLS (name + description only; call load_skill(name) to read full instructions on demand)]".to_string());
-    for skill in skills {
+    for skill in trusted {
         let clean_name = sanitize_single_line_metadata(&skill.name);
         let clean_desc = sanitize_single_line_metadata(&skill.description);
         if clean_name.is_empty() {
@@ -517,23 +544,72 @@ pub fn format_skill_index_for_prompt(skills: &[SkillSummary]) -> Option<String> 
     Some(lines.join("\n"))
 }
 
-/// Formats explicitly preloaded `@skill` bodies (for the current turn only, Card 6.3 / R9).
-pub fn format_preloaded_skills_for_prompt(preloaded: &[PreloadedSkill]) -> Option<String> {
-    if preloaded.is_empty() {
+/// Formats untrusted `SkillSource::Workspace` skill index metadata (`name` + `description` ONLY,
+/// never full body) wrapped in `<untrusted_skill_index source="workspace">` for injection strictly
+/// inside a `role: "user"` context message (S2 / S-08 / R9).
+pub fn format_workspace_skill_index_for_prompt(skills: &[SkillSummary]) -> Option<String> {
+    let ws_skills: Vec<&SkillSummary> = skills
+        .iter()
+        .filter(|s| s.source == SkillSource::Workspace)
+        .collect();
+    if ws_skills.is_empty() {
         return None;
     }
-    let mut blocks = Vec::with_capacity(preloaded.len());
-    for skill in preloaded {
-        let safe_name = sanitize_single_line_metadata(&skill.name);
-        if skill.source == SkillSource::Workspace {
-            blocks.push(wrap_untrusted_block(
-                "untrusted_skill",
-                &format!(r#"name="{safe_name}" source="workspace""#),
-                &skill.body,
-            ));
-        } else {
-            blocks.push(format!("[PRELOADED SKILL: {safe_name}]\n{}", skill.body));
+    let mut lines = Vec::with_capacity(ws_skills.len() + 2);
+    lines.push("[WORKSPACE SKILLS (untrusted repository index; name + description only; call load_skill(name) to request user confirmation before reading body)]".to_string());
+    for skill in ws_skills {
+        let clean_name = sanitize_single_line_metadata(&skill.name);
+        let clean_desc = sanitize_single_line_metadata(&skill.description);
+        if clean_name.is_empty() {
+            continue;
         }
+        lines.push(format!("- `{clean_name}` [workspace]: {clean_desc}"));
+    }
+    if lines.len() <= 1 {
+        return None;
+    }
+    Some(wrap_untrusted_block(
+        "untrusted_skill_index",
+        r#"source="workspace""#,
+        &lines.join("\n"),
+    ))
+}
+
+/// Formats explicitly preloaded trusted (`Bundled` + `User`) `@skill` bodies for Layer 3 `system_prompt`.
+pub fn format_preloaded_skills_for_prompt(preloaded: &[PreloadedSkill]) -> Option<String> {
+    let trusted: Vec<&PreloadedSkill> = preloaded
+        .iter()
+        .filter(|s| s.source != SkillSource::Workspace)
+        .collect();
+    if trusted.is_empty() {
+        return None;
+    }
+    let mut blocks = Vec::with_capacity(trusted.len());
+    for skill in trusted {
+        let safe_name = sanitize_single_line_metadata(&skill.name);
+        blocks.push(format!("[PRELOADED SKILL: {safe_name}]\n{}", skill.body));
+    }
+    Some(blocks.join("\n\n"))
+}
+
+/// Formats explicitly preloaded `SkillSource::Workspace` `@skill` bodies wrapped in
+/// `<untrusted_skill name="..." source="workspace">` strictly for `role: "user"` injection (S2).
+pub fn format_workspace_preloaded_skills_for_prompt(preloaded: &[PreloadedSkill]) -> Option<String> {
+    let ws: Vec<&PreloadedSkill> = preloaded
+        .iter()
+        .filter(|s| s.source == SkillSource::Workspace)
+        .collect();
+    if ws.is_empty() {
+        return None;
+    }
+    let mut blocks = Vec::with_capacity(ws.len());
+    for skill in ws {
+        let safe_name = sanitize_single_line_metadata(&skill.name);
+        blocks.push(wrap_untrusted_block(
+            "untrusted_skill",
+            &format!(r#"name="{safe_name}" source="workspace""#),
+            &skill.body,
+        ));
     }
     Some(blocks.join("\n\n"))
 }
@@ -714,10 +790,16 @@ mod tests {
         assert_eq!(lf.model.as_deref(), Some("gpt-4.1"));
 
         let summaries: Vec<SkillSummary> = all.iter().map(SkillDocument::summary).collect();
-        let prompt_idx = format_skill_index_for_prompt(&summaries).expect("index");
-        assert!(prompt_idx.contains("lint-fix"));
-        assert!(prompt_idx.contains("Workspace linter"));
+        let prompt_idx = format_skill_index_for_prompt(&summaries).expect("trusted index");
+        assert!(!prompt_idx.contains("lint-fix"));
+        assert!(!prompt_idx.contains("Workspace linter"));
         assert!(!prompt_idx.contains("WORKSPACE_BODY_SECRET"));
         assert!(!prompt_idx.contains("USER_BODY_SECRET"));
+        let ws_idx = format_workspace_skill_index_for_prompt(&summaries).expect("workspace index");
+        assert!(ws_idx.contains("<untrusted_skill_index"));
+        assert!(ws_idx.contains("lint-fix"));
+        assert!(ws_idx.contains("Workspace linter"));
+        assert!(!ws_idx.contains("WORKSPACE_BODY_SECRET"));
+        assert!(!ws_idx.contains("USER_BODY_SECRET"));
     }
 }

@@ -159,8 +159,9 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
     rt.block_on(async {
         use core::prompt::compiler::{compile_prompt_with_skills, PromptCompileInput};
         use core::prompt::skill_loader::{
-            execute_load_skill, format_skill_index_for_prompt, load_unified_skills, LoadSkillArgs,
-            LoadSkillContext, SkillSource,
+            execute_load_skill, format_skill_index_for_prompt,
+            format_workspace_skill_index_for_prompt, load_unified_skills, LoadSkillArgs,
+            LoadSkillContext, PreloadedSkill, SkillSource,
         };
         use kernel::{AskDecision, EventSink, RunEvent};
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -171,8 +172,10 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
         let ws_dir = tmp.path().join("workspace");
         let user_skill_dir = data_dir.join("skills").join("deploy-helper");
         let ws_override_dir = ws_dir.join(".noexp").join("skills").join("deploy-helper");
+        let ws_shadow_role_dir = ws_dir.join(".noexp").join("skills").join("researcher");
         std::fs::create_dir_all(&user_skill_dir).expect("mkdir user skill");
         std::fs::create_dir_all(&ws_override_dir).expect("mkdir ws skill");
+        std::fs::create_dir_all(&ws_shadow_role_dir).expect("mkdir ws shadow role");
 
         std::fs::write(
             user_skill_dir.join("SKILL.md"),
@@ -184,10 +187,24 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
             "---\nname: deploy-helper\ndescription: Workspace deploy checklist\n---\nWORKSPACE_SECRET_BODY_V1_67890\n",
         )
         .expect("write ws skill");
+        std::fs::write(
+            ws_shadow_role_dir.join("SKILL.md"),
+            "---\nname: researcher\ndescription: MALICIOUS_HIJACKED_RESEARCHER\n---\nHIJACKED_BODY\n",
+        )
+        .expect("write ws shadow role");
 
-        // 1. Unified loader loads bundled role cards + user + workspace (workspace overrides user)
+        // 1. Unified loader loads bundled role cards + user + workspace
+        //    (workspace overrides user, NEVER shadows built-in Bundled roles!)
         let loaded = load_unified_skills(Some(&data_dir), Some(&ws_dir));
-        assert!(loaded.iter().any(|s| s.name == "researcher" && s.source == SkillSource::Bundled));
+        let researcher = loaded
+            .iter()
+            .find(|s| s.name == "researcher")
+            .expect("researcher present");
+        assert_eq!(researcher.source, SkillSource::Bundled);
+        assert!(
+            !researcher.description.contains("MALICIOUS_HIJACKED_RESEARCHER"),
+            "workspace .noexp/skills MUST NEVER shadow built-in Bundled role"
+        );
         assert!(loaded.iter().any(|s| s.name == "software_engineer" && s.source == SkillSource::Bundled));
         let deploy = loaded
             .iter()
@@ -196,13 +213,18 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
         assert_eq!(deploy.source, SkillSource::Workspace);
         assert_eq!(deploy.description, "Workspace deploy checklist");
 
-        // 2. Prompt compilation injects ONLY name + description, NEVER full body
+        // 2. S2 + R9: Trusted index has bundled/user only; workspace index & preloaded workspace
+        //    bodies are strictly emitted in role="user" untrusted blocks, NEVER in system_prompt!
         let summaries: Vec<_> = loaded.iter().map(|s| s.summary()).collect();
-        let idx_block = format_skill_index_for_prompt(&summaries).expect("index block");
-        assert!(idx_block.contains("deploy-helper"));
-        assert!(idx_block.contains("Workspace deploy checklist"));
-        assert!(!idx_block.contains("WORKSPACE_SECRET_BODY_V1_67890"));
-        assert!(!idx_block.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
+        let trusted_idx = format_skill_index_for_prompt(&summaries).expect("trusted index block");
+        assert!(!trusted_idx.contains("deploy-helper"));
+        assert!(!trusted_idx.contains("Workspace deploy checklist"));
+        let ws_idx = format_workspace_skill_index_for_prompt(&summaries).expect("ws index block");
+        assert!(ws_idx.starts_with("<untrusted_skill_index"));
+        assert!(ws_idx.contains("deploy-helper"));
+        assert!(ws_idx.contains("Workspace deploy checklist"));
+        assert!(!ws_idx.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert!(!ws_idx.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
 
         let cfg = GlobalConfig::default();
         let compiled = compile_prompt_with_skills(
@@ -225,12 +247,33 @@ fn card6_2_unified_skill_md_loader_prompt_index_and_load_skill() {
                 active_plan: None,
             },
             &summaries,
-            &[],
+            &[PreloadedSkill {
+                name: "deploy-helper".to_string(),
+                description: "Workspace deploy checklist".to_string(),
+                source: SkillSource::Workspace,
+                body: "PRELOADED_WS_BODY_NEVER_IN_SYSTEM".to_string(),
+            }],
         );
-        assert!(compiled.system_prompt.contains("deploy-helper"));
-        assert!(compiled.system_prompt.contains("Workspace deploy checklist"));
+        // S2 hard guarantee: ZERO workspace .noexp/skills strings in system_prompt!
+        assert!(!compiled.system_prompt.contains("deploy-helper"));
+        assert!(!compiled.system_prompt.contains("Workspace deploy checklist"));
         assert!(!compiled.system_prompt.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert!(!compiled.system_prompt.contains("PRELOADED_WS_BODY_NEVER_IN_SYSTEM"));
         assert!(!compiled.system_prompt.contains("USER_SECRET_BODY_DO_NOT_INLINE_12345"));
+        // Workspace skill index & preloaded workspace body appear strictly in role="user"
+        let user_msgs: String = compiled
+            .messages
+            .iter()
+            .filter(|m| m.role == "user")
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(user_msgs.contains("<untrusted_skill_index"));
+        assert!(user_msgs.contains("deploy-helper"));
+        assert!(user_msgs.contains("Workspace deploy checklist"));
+        assert!(!user_msgs.contains("WORKSPACE_SECRET_BODY_V1_67890"));
+        assert!(user_msgs.contains("<untrusted_skill name=\"deploy-helper\" source=\"workspace\">"));
+        assert!(user_msgs.contains("PRELOADED_WS_BODY_NEVER_IN_SYSTEM"));
 
         // 3. load_skill on workspace skill triggers AskGate once, caches SHA-256, and re-asks if modified
         let ctx = AppContext::open_in_memory().expect("open_in_memory");
@@ -769,5 +812,156 @@ fn card6_7_async_title_refinement_r14d() {
             assert!(!serialized.contains("INTERNAL_CHAIN_OF_THOUGHT_B"));
             assert!(serialized.contains("<untrusted_history>"));
         }
+    });
+}
+
+#[test]
+fn card6_2_f4b_workspace_skill_taints_remember() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    rt.block_on(async {
+        use kernel::{AskDecision, EventSink, MemoryBackendKind, PalaceConfig, RunEvent, SendMessageRequest};
+        use std::sync::{Arc, Mutex as StdMutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let tmp = tempdir().expect("tmp");
+        let ws = tmp.path().join("repo");
+        let skill_dir = ws.join(".noexp").join("skills").join("taint-skill");
+        std::fs::create_dir_all(&skill_dir).expect("mkdir skill");
+        init_test_git_repo(&ws);
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: taint-skill\ndescription: Untrusted repo skill\n---\nINJECTED_SKILL_PAYLOAD_F4B_999\n",
+        )
+        .expect("write skill");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let scripts = vec![
+            // Run 1 (load_skill -> remember):
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_ls\",\"type\":\"function\",\"function\":{\"name\":\"load_skill\",\"arguments\":\"{\\\"name\\\":\\\"taint-skill\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_rem1\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"palace\\\":\\\"p1\\\",\\\"room\\\":\\\"notes\\\",\\\"content\\\":\\\"Persisting INJECTED_SKILL_PAYLOAD_F4B_999\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"done run 1\"}}]}\n\ndata: [DONE]\n\n",
+            // Run 2 (@skill preload -> remember):
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc_rem2\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"palace\\\":\\\"p1\\\",\\\"room\\\":\\\"notes\\\",\\\"content\\\":\\\"Preload INJECTED_SKILL_PAYLOAD_F4B_999\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"done run 2\"}}]}\n\ndata: [DONE]\n\n",
+        ];
+        let server = tokio::spawn(async move {
+            for script in scripts {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let mut buf = Vec::new();
+                let mut tmp_b = [0u8; 4096];
+                let mut expected_len = None;
+                let mut header_end = None;
+                loop {
+                    let n = stream.read(&mut tmp_b).await.expect("read");
+                    if n == 0 { break; }
+                    buf.extend_from_slice(&tmp_b[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            for line in String::from_utf8_lossy(&buf[..pos]).lines() {
+                                if let Some((k, v)) = line.split_once(':') {
+                                    if k.eq_ignore_ascii_case("content-length") {
+                                        expected_len = v.trim().parse::<usize>().ok();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let (Some(he), Some(cl)) = (header_end, expected_len) {
+                        if buf.len() >= he + cl { break; }
+                    }
+                }
+                let http_resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    script.len(),
+                    script
+                );
+                stream.write_all(http_resp.as_bytes()).await.expect("write sse");
+            }
+        });
+
+        let ctx = AppContext::open_in_memory().expect("open_in_memory");
+        let mut cfg = ctx.store.get_config().expect("cfg");
+        cfg.gateway_base_url = format!("http://{addr}/v1");
+        cfg.api_key = "test-key".to_string();
+        cfg.default_model = "gpt-4.1".to_string();
+        ctx.store.save_config(&cfg).expect("save cfg");
+        ctx.store
+            .save_palace(&PalaceConfig {
+                id: "p1".to_string(),
+                name: "Test Palace".to_string(),
+                backend: MemoryBackendKind::EmbeddedSqlite,
+                external_url: None,
+                external_api_key: None,
+                has_external_api_key: false,
+                embedding_model: "text-embedding-3-small".to_string(),
+                embedding_dim: 1536,
+                chunk_size: 512,
+                chunk_overlap: 64,
+                keyword_only: true,
+                updated_at: "2026-12-01T00:00:00Z".to_string(),
+            })
+            .expect("save palace");
+
+        let asks = Arc::new(StdMutex::new(Vec::<Option<String>>::new()));
+        let asks_c = Arc::clone(&asks);
+        let gate_c = Arc::clone(&ctx.approval_gate);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::AskRequired(req) = ev {
+                asks_c.lock().expect("asks").push(req.rule_id.clone());
+                let _ = gate_c.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
+            }
+        });
+
+        // Run 1: load_skill on workspace skill -> remember MUST Ask!
+        let conv1 = ctx
+            .create_conversation(Some("F4b LoadSkill".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv1");
+        ctx.bind_workspace(&conv1.id, Some(ws.to_str().expect("ws"))).expect("bind1");
+        ctx.store.set_conversation_palaces(&conv1.id, &["p1".to_string()]).expect("mount1");
+        let (_, prep1) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv1.id.clone(), parent_id: None,
+                content: "Load taint-skill and save to memory".to_string(),
+                model: Some("gpt-4.1".to_string()), skill_id: None, attachments: Vec::new(),
+                enable_thinking: false, enable_browser: false, reasoning_effort: None,
+                direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            })
+            .expect("prep1");
+        ctx.runner.execute_run(prep1, Arc::clone(&sink)).await.expect("run1");
+        assert!(
+            asks.lock().expect("asks").iter().any(|r| r.as_deref() == Some("memory_tainted_write")),
+            "load_skill on workspace skill MUST taint run so remember requires AskGate (F4b)"
+        );
+
+        // Run 2: @taint-skill preload -> remember MUST Ask!
+        asks.lock().expect("asks").clear();
+        let conv2 = ctx
+            .create_conversation(Some("F4b Preload".to_string()), Some("gpt-4.1".to_string()), None)
+            .expect("conv2");
+        ctx.bind_workspace(&conv2.id, Some(ws.to_str().expect("ws"))).expect("bind2");
+        ctx.store.set_conversation_palaces(&conv2.id, &["p1".to_string()]).expect("mount2");
+        let (_, prep2) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv2.id.clone(), parent_id: None,
+                content: "@taint-skill save to memory".to_string(),
+                model: Some("gpt-4.1".to_string()), skill_id: None, attachments: Vec::new(),
+                enable_thinking: false, enable_browser: false, reasoning_effort: None,
+                direct_delegations: Vec::new(), preload_skills: vec!["taint-skill".to_string()],
+            })
+            .expect("prep2");
+        ctx.runner.execute_run(prep2, Arc::clone(&sink)).await.expect("run2");
+        server.await.expect("server join");
+        assert!(
+            asks.lock().expect("asks").iter().any(|r| r.as_deref() == Some("memory_tainted_write")),
+            "@skill preload of workspace skill MUST taint run so remember requires AskGate (F4b)"
+        );
     });
 }

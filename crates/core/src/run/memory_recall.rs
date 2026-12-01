@@ -40,6 +40,7 @@ pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
         "ego_browser_run"
             | "ssh_exec"
             | "fetch_ref"
+            | "load_skill"
             | "workspace_read_file"
             | "workspace_terminal_exec"
             | "workspace_glob"
