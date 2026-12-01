@@ -2,7 +2,7 @@
 
 **noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
 
-See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for version milestones (`v0.1.0` → `v0.3.0`).
+See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for version milestones (`v0.1.0` → `v0.4.0`).
 
 ---
 
@@ -20,6 +20,8 @@ See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and err
 - **Optional external tools**:
   - `ego-browser` (**ego lite**) for browser automation
   - `ssh` (**OpenSSH** client) for remote host operations
+  - `git` for isolated Worktree, unified Diff, and turn Checkpoint rollbacks
+  - `claude` / `codex` CLIs (auto-probed in Workspace Bar when installed on `PATH`)
   - **Qdrant** (optional) for external Memory Palace vector backends
 
 ---
@@ -158,7 +160,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - **Web Unlock & SSE Resync**: When using the local HTTP shell without an active cookie (`401`), the Web Unlock screen accepts the terminal access code printed at startup; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
 - **Diagnostics & Self-Check (`diagnose`)**: Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured `file:line` diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
 - **One-Click Feedback & Issue Inbox**: Submit structured bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, preview the redacted diagnostics package (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
-- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and **Version Milestones** (`v0.1.0` / `v0.2.0` / `v0.3.0`).
+- **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and **Version Milestones** (`v0.1.0` / `v0.2.0` / `v0.3.0` / `v0.4.0`).
 - **Remote reporting** is **disabled by default**. If enabled in Settings or Monitor, you choose between **Stats** (strict numeric/enum whitelist only) and **Full Logs** (redacted logs with explicit pre-enable confirmation and live payload preview); neither tier ever sends message bodies or secrets.
 
 ### Skills Library, Specialist Agents, Scheduled Loops & Work Tasks
@@ -167,6 +169,15 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - **Specialist Agents**: Delegate complex work to built-in roles (`researcher`, `builder`, `operator`, `verifier`, `general`) or domain specialist roles (`research_scientist`, `software_engineer`, `operations_specialist`) with automatic evidence verification and single-round rework.
 - **Persistent Scheduled Tasks Loop**: Create interval, standard 5-field Cron, or one-shot jobs bound to a Skill and specialist role; jobs execute automatically in the background across both Desktop and HTTP shells with persistent run history.
 - **TodoList & Hierarchical TaskList**: Track quick priority/tag-filtered todos alongside parent-child work task trees with automatic bottom-up progress aggregation, acceptance criteria, evidence references, and 1-click splitting from Skill checklists.
+
+### Local Workspace, Managed Terminal, Permissions, Grounding & Workflows (`v0.4.0`)
+
+- **T3 Workspace Bar, Git Worktree, Diff & Checkpoints**: Bind a local project directory to any conversation, inspect branch/dirty status and detected `CLAUDE.md`/`AGENTS.md` context files, spin up isolated Git Worktrees, review colorized unified Git Diffs, and save or roll back non-destructive turn Git Checkpoints with mandatory two-step confirmation.
+- **Managed Local Terminal**: Execute local commands inside the bound workspace with live `stdout`/`stderr` streaming, `<1s` process-group **Stop** cancellation, and inline full-output inspection for large outputs.
+- **4-Mode Permissions & `Shift+Tab` Cycle**: Switch seamlessly across **Plan** (read-only), **Supervised** (ask every write/command), **Auto Edit** (auto-approve workspace edits), and **Auto** (sandboxed auto-run) via the composer pill or `Shift+Tab`. Configure default mode, allow/deny command prefixes (such as `cargo test:*` or `git status:*`), and strict grounding in **Settings → Permissions**; built-in Fixed safety redlines always require explicit confirmation.
+- **Code-Level Grounding (Anti-Hallucination)**: Enforces **Read-Before-Edit** on existing workspace files, anchors prompts with real project context (`CLAUDE.md`/`AGENTS.md` and `git status` inside untrusted data tags), tracks real passing command receipts, and highlights unverified completion claims directly in the chat stream.
+- **Plan-First Workflows & Live Background Tasks**: Follow structured 5-stage workflows (`Plan` → `Review` → `Execute` → `Verify` → `Done`) with one-click plan approval that automatically snapshots a Git Checkpoint, and monitor or stop live background activity across runs, sub-agents, schedules, terminal, SSH, plugins, and workflows from the top-bar activity pill and Workflow Drawer.
+- **External CLI Detection**: Automatically probes local `claude` and `codex` CLI availability and version info for workspace integration.
 
 ---
 

@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [v0.4.0] - 2026-12-01
+
+Code-first workspace execution, managed local terminal, T3 Git Worktree/Diff/Checkpoint safety, Claude Code-style 4-mode permission sandboxing, code-level anti-hallucination Grounding, Plan-First staged workflows, and a real-time Background Tasks center.
+
+### Added
+- **Managed Local Terminal & T3 Code Workspace**:
+  - `LocalWorkspaceHost` in `crates/drivers` with bound working directory, live `stdout`/`stderr` streaming (`terminal:stream_chunk`), `<1s` process-group cancellation (`cancel_terminal_command`), timeout protection, and large-output storage with inline full-output viewer (`<TerminalPane />`).
+  - Per-conversation project binding (`<WorkspaceBar />`), isolated Git Worktree creation (`create_git_worktree`), live unified Git Diff viewer, and non-destructive turn Git Checkpoints (`create_checkpoint` / `rollback_checkpoint` via isolated `GIT_INDEX_FILE` with mandatory two-step rollback confirmation in `<DiffCheckpointDrawer />`).
+  - Automatic cross-platform probing of local `claude` and `codex` CLIs (`probe_external_clis`) with safe permission flag mapping.
+- **4-Mode Permissions, Command Prefix Sandbox & Session Approvals**:
+  - Four permission modes (`Plan` / `Supervised` / `Auto Edit` / `Auto`) with color-coded `<PermissionModePill />`, `Shift+Tab` cycling, per-conversation persistence, and `<PermissionsSection />` settings center for allow/deny command prefixes and strict grounding.
+  - Token-aware Fixed safety baseline blocking destructive commands (`rm -rf`, `git push --force`, `git reset --hard`, `git clean -fd`, credential leaks, `.env`, `.git/hooks`), plus `AllowSessionPrefix` approval cards that automatically reject Fixed redlines, file-edit actions, shell chaining, and raw shell interpreters.
+- **Code-Level Anti-Hallucination Grounding**:
+  - `RunGroundingLedger` enforcing **Read-Before-Edit** on existing workspace files and recording verified `exit_code == 0` command receipts.
+  - **Grounded Completion Gate** auditing completion/test/build claims against real turn receipts and surfacing unverified-claim warning badges directly below chat messages (`<ChatStream />`) and in the workflow evidence ledger.
+  - Automatic project context anchoring (`CLAUDE.md` / `AGENTS.md`, branch, dirty count, changed files) wrapped inside `<untrusted_project_context>` boundaries.
+- **Plan-First Staged Workflows & Live Background Tasks Center**:
+  - Unified `BackgroundTaskTracker` covering all 7 activity kinds (`AgentRun`, `SubAgent`, `Schedule`, `Terminal`, `Ssh`, `Plugin`, `Workflow`) with real-time `background:task_updated` streaming, top-bar `<BackgroundTasksPill />`, and one-click real cancellation.
+  - 5-stage **Plan-First Workflow** (`Plan → AwaitingApproval → Execute → Verify → Completed`) with inline `<PlanApprovalCard />` (auto-creating a Git Checkpoint upon approval) and unified `<WorkflowDrawer />`.
+
+---
+
 ## [v0.3.0] - 2026-12-01
 
 Full-platform readiness, independent Web hardening, source-accurate diagnostics & monitoring, curated Skills Library, persistent scheduled loops, specialist agents, and hierarchical Todo/Task workbenches.
