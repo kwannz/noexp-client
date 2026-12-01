@@ -21,6 +21,7 @@ use tokio::sync::{oneshot, watch, Mutex};
 
 use kernel::{AppError, AppResult, ErrorClass, LogSink, PluginManifest};
 
+use super::hash::EntryFileStamp;
 use super::rpc::{emit_plugin_log, parse_untrusted_stdout_line, ParsedInboundLine};
 
 #[derive(Debug, Clone)]
@@ -66,6 +67,7 @@ pub(crate) type ExitCallback = Arc<dyn Fn(String, u64, bool) + Send + Sync>;
 pub(crate) struct PluginProcess {
     pub(crate) instance_id: u64,
     pub(crate) manifest: PluginManifest,
+    pub(crate) entry_stamp: StdMutex<Option<EntryFileStamp>>,
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) pid: Option<u32>,
     stdin: Mutex<ChildStdin>,
@@ -96,6 +98,7 @@ impl PluginProcess {
     pub(crate) fn spawn_multiplexed(
         instance_id: u64,
         manifest: PluginManifest,
+        entry_stamp: Option<EntryFileStamp>,
         pid: Option<u32>,
         child: Child,
         stdin: ChildStdin,
@@ -108,6 +111,7 @@ impl PluginProcess {
         let proc = Arc::new(Self {
             instance_id,
             manifest,
+            entry_stamp: StdMutex::new(entry_stamp),
             pid,
             stdin: Mutex::new(stdin),
             child: Mutex::new(Some(child)),
@@ -130,6 +134,21 @@ impl PluginProcess {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    pub(crate) fn recorded_entry_stamp(&self) -> Option<EntryFileStamp> {
+        match self.entry_stamp.lock() {
+            Ok(guard) => *guard,
+            Err(poisoned) => *poisoned.into_inner(),
+        }
+    }
+
+    pub(crate) fn update_entry_stamp(&self, stamp: Option<EntryFileStamp>) {
+        let mut guard = match self.entry_stamp.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = stamp;
     }
 
     pub(crate) fn is_alive_flag(&self) -> bool {

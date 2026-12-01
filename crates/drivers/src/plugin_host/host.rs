@@ -27,7 +27,7 @@ use kernel::{
 };
 
 use super::hash::{
-    sanitize_plugin_tool_description, stamp_manifest_hashes, verify_manifest_integrity,
+    sanitize_plugin_tool_description, stamp_manifest_hashes, verify_entry_with_stamp_blocking,
     IntegrityCheck,
 };
 pub use super::process::{baseline_env_keys_for_platform, build_plugin_env};
@@ -37,6 +37,13 @@ use super::rpc::ToolsListPage;
 pub const DEFAULT_PLUGIN_RPC_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS: u64 = 600;
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+
+#[derive(Debug, Clone)]
+struct CachedPluginTools {
+    manifest_hash: String,
+    entry_hash: String,
+    tools: Vec<PluginToolInfo>,
+}
 
 #[derive(Debug, Default)]
 struct HostLifecycleState {
@@ -49,9 +56,11 @@ struct HostLifecycleState {
 #[derive(Clone)]
 pub struct McpStdioPluginHost {
     processes: Arc<RwLock<HashMap<String, Arc<PluginProcess>>>>,
+    tool_cache: Arc<RwLock<HashMap<String, CachedPluginTools>>>,
     start_locks: Arc<RwLock<HashMap<String, Arc<Mutex<()>>>>>,
     lifecycle: Arc<StdMutex<HostLifecycleState>>,
     next_instance_id: Arc<AtomicU64>,
+    hash_compute_count: Arc<AtomicU64>,
     rpc_timeout: Duration,
     idle_timeout: Duration,
     env_overrides: Arc<HashMap<String, String>>,
@@ -68,9 +77,11 @@ impl McpStdioPluginHost {
     pub fn new() -> Self {
         Self {
             processes: Arc::new(RwLock::new(HashMap::new())),
+            tool_cache: Arc::new(RwLock::new(HashMap::new())),
             start_locks: Arc::new(RwLock::new(HashMap::new())),
             lifecycle: Arc::new(StdMutex::new(HostLifecycleState::default())),
             next_instance_id: Arc::new(AtomicU64::new(1)),
+            hash_compute_count: Arc::new(AtomicU64::new(0)),
             rpc_timeout: Duration::from_millis(DEFAULT_PLUGIN_RPC_TIMEOUT_MS),
             idle_timeout: Duration::from_secs(DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS),
             env_overrides: Arc::new(HashMap::new()),
@@ -88,6 +99,44 @@ impl McpStdioPluginHost {
     pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
         self.idle_timeout = timeout.max(Duration::from_millis(50));
         self
+    }
+
+    // integration-test-hook: observes SHA-256 recomputation count in Card 5.3 M15 integration tests
+    pub fn hash_compute_count(&self) -> u64 {
+        self.hash_compute_count.load(Ordering::Acquire)
+    }
+
+    // integration-test-hook: verifies per-plugin tools/list snapshot cache hit & invalidation in M15 tests
+    pub async fn cached_tools_for_manifest(
+        &self,
+        manifest: &PluginManifest,
+    ) -> Option<Vec<PluginToolInfo>> {
+        let guard = self.tool_cache.read().await;
+        let cached = guard.get(manifest.id.trim())?;
+        if cached.manifest_hash == manifest.manifest_hash.trim()
+            && cached.entry_hash == manifest.entry_hash.trim()
+        {
+            Some(cached.tools.clone())
+        } else {
+            None
+        }
+    }
+
+    async fn store_cached_tools(&self, manifest: &PluginManifest, tools: &[PluginToolInfo]) {
+        let mut guard = self.tool_cache.write().await;
+        guard.insert(
+            manifest.id.trim().to_string(),
+            CachedPluginTools {
+                manifest_hash: manifest.manifest_hash.trim().to_string(),
+                entry_hash: manifest.entry_hash.trim().to_string(),
+                tools: tools.to_vec(),
+            },
+        );
+    }
+
+    async fn invalidate_cached_tools(&self, plugin_id: &str) {
+        let mut guard = self.tool_cache.write().await;
+        guard.remove(plugin_id.trim());
     }
 
     #[cfg(test)]
@@ -164,6 +213,7 @@ impl McpStdioPluginHost {
 
     fn build_process_callbacks(&self) -> (DefectCallback, ExitCallback) {
         let processes_defect = Arc::clone(&self.processes);
+        let cache_defect = Arc::clone(&self.tool_cache);
         let lifecycle_defect = Arc::clone(&self.lifecycle);
         let on_defect: DefectCallback = Arc::new(move |plugin_id, instance_id, reason| {
             {
@@ -176,6 +226,7 @@ impl McpStdioPluginHost {
                 state.restart_exhausted.remove(&plugin_id);
             }
             let procs = Arc::clone(&processes_defect);
+            let cache = Arc::clone(&cache_defect);
             tokio::spawn(async move {
                 let mut guard = procs.write().await;
                 let matches = match guard.get(&plugin_id) {
@@ -185,10 +236,13 @@ impl McpStdioPluginHost {
                 if matches {
                     guard.remove(&plugin_id);
                 }
+                drop(guard);
+                cache.write().await.remove(&plugin_id);
             });
         });
 
         let processes_exit = Arc::clone(&self.processes);
+        let cache_exit = Arc::clone(&self.tool_cache);
         let lifecycle_exit = Arc::clone(&self.lifecycle);
         let on_exit: ExitCallback = Arc::new(move |plugin_id, instance_id, clean| {
             if !clean {
@@ -201,6 +255,7 @@ impl McpStdioPluginHost {
                 }
             }
             let procs = Arc::clone(&processes_exit);
+            let cache = Arc::clone(&cache_exit);
             tokio::spawn(async move {
                 let mut guard = procs.write().await;
                 let matches = match guard.get(&plugin_id) {
@@ -210,6 +265,8 @@ impl McpStdioPluginHost {
                 if matches {
                     guard.remove(&plugin_id);
                 }
+                drop(guard);
+                cache.write().await.remove(&plugin_id);
             });
         });
 
@@ -404,7 +461,8 @@ impl McpStdioPluginHost {
         }
 
         match self.spawn_and_handshake(manifest).await {
-            Ok((proc, _tools)) => {
+            Ok((proc, tools)) => {
+                self.store_cached_tools(&proc.manifest, &tools).await;
                 let installed = self.install_running_plugin(proc).await;
                 Ok((installed, was_crashed))
             }
@@ -419,7 +477,12 @@ impl McpStdioPluginHost {
     }
 
     pub async fn verify_and_enforce_record(&self, record: &mut PluginRecord) -> AppResult<bool> {
-        match verify_manifest_integrity(&record.manifest)? {
+        let (check, _stamp, recomputed) =
+            verify_entry_with_stamp_blocking(record.manifest.clone(), None).await?;
+        if recomputed {
+            self.hash_compute_count.fetch_add(1, Ordering::AcqRel);
+        }
+        match check {
             IntegrityCheck::Valid => Ok(false),
             IntegrityCheck::Tampered { reason } => {
                 self.stop_plugin(&record.manifest.id).await?;
@@ -448,15 +511,40 @@ impl McpStdioPluginHost {
         }
 
         let mut effective_manifest = manifest.clone();
-        if effective_manifest.manifest_hash.trim().is_empty()
+        let entry_stamp = if effective_manifest.manifest_hash.trim().is_empty()
             || effective_manifest.entry_hash.trim().is_empty()
         {
-            stamp_manifest_hashes(&mut effective_manifest)?;
-        } else if let IntegrityCheck::Tampered { reason } =
-            verify_manifest_integrity(&effective_manifest)?
-        {
-            return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
-        }
+            let mut m = effective_manifest.clone();
+            let stamped = tokio::task::spawn_blocking(move || {
+                stamp_manifest_hashes(&mut m)?;
+                let stamp = super::hash::read_entry_file_stamp(std::path::Path::new(
+                    m.entry_path.trim(),
+                ))?;
+                Ok::<_, AppError>((m, Some(stamp)))
+            })
+            .await
+            .map_err(|join_err| {
+                AppError::coded(
+                    "PLG-002",
+                    ErrorClass::Bug,
+                    format!("Blocking manifest stamp task failed: {join_err}"),
+                )
+            })??;
+            self.hash_compute_count.fetch_add(1, Ordering::AcqRel);
+            effective_manifest = stamped.0;
+            stamped.1
+        } else {
+            let (check, stamp, recomputed) =
+                verify_entry_with_stamp_blocking(effective_manifest.clone(), None).await?;
+            if recomputed {
+                self.hash_compute_count.fetch_add(1, Ordering::AcqRel);
+            }
+            if let IntegrityCheck::Tampered { reason } = check {
+                self.invalidate_cached_tools(plugin_id).await;
+                return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
+            }
+            stamp
+        };
 
         let mut cmd = Command::new(command_bin);
         cmd.args(&effective_manifest.args)
@@ -502,6 +590,7 @@ impl McpStdioPluginHost {
         let proc = PluginProcess::spawn_multiplexed(
             instance_id,
             effective_manifest,
+            entry_stamp,
             pid,
             child,
             stdin,
@@ -602,14 +691,24 @@ impl McpStdioPluginHost {
             ));
         }
 
-        match verify_manifest_integrity(&proc.manifest) {
-            Ok(IntegrityCheck::Tampered { reason }) => {
+        let recorded_stamp = proc.recorded_entry_stamp();
+        let (integrity, new_stamp, recomputed) =
+            verify_entry_with_stamp_blocking(proc.manifest.clone(), recorded_stamp).await?;
+        if recomputed {
+            self.hash_compute_count.fetch_add(1, Ordering::AcqRel);
+        }
+        match integrity {
+            IntegrityCheck::Tampered { reason } => {
                 proc.stop_and_kill(true, None).await;
                 self.remove_if_same(plugin_id, proc).await;
+                self.invalidate_cached_tools(plugin_id).await;
                 return Err(AppError::coded("PLG-010", ErrorClass::UserFixable, reason));
             }
-            Err(err) => return Err(err),
-            Ok(IntegrityCheck::Valid) => {}
+            IntegrityCheck::Valid => {
+                if recomputed {
+                    proc.update_entry_stamp(new_stamp);
+                }
+            }
         }
 
         let params = json!({
@@ -659,12 +758,14 @@ impl PluginHost for McpStdioPluginHost {
             "Started MCP stdio plugin and discovered tools"
         );
 
+        self.store_cached_tools(&proc.manifest, &tools).await;
         let _installed = self.install_running_plugin(proc).await;
         Ok(tools)
     }
 
     async fn stop_plugin(&self, plugin_id: &str) -> AppResult<()> {
         self.clear_crash_flags(plugin_id);
+        self.invalidate_cached_tools(plugin_id).await;
         let removed = {
             let mut guard = self.processes.write().await;
             guard.remove(plugin_id)
@@ -791,9 +892,16 @@ impl PluginHost for McpStdioPluginHost {
                 continue;
             }
 
-            if let IntegrityCheck::Tampered { reason } = verify_manifest_integrity(&proc.manifest)? {
+            let recorded_stamp = proc.recorded_entry_stamp();
+            let (integrity, new_stamp, recomputed) =
+                verify_entry_with_stamp_blocking(proc.manifest.clone(), recorded_stamp).await?;
+            if recomputed {
+                self.hash_compute_count.fetch_add(1, Ordering::AcqRel);
+            }
+            if let IntegrityCheck::Tampered { reason } = integrity {
                 proc.stop_and_kill(true, None).await;
                 self.remove_if_same(plugin_id, &proc).await;
+                self.invalidate_cached_tools(plugin_id).await;
                 items.push(HealthCheckItem {
                     subsystem: format!("plugin:{plugin_id}"),
                     status: HealthCheckStatus::Error,
@@ -801,6 +909,9 @@ impl PluginHost for McpStdioPluginHost {
                     message: reason,
                 });
                 continue;
+            }
+            if recomputed {
+                proc.update_entry_stamp(new_stamp);
             }
 
             items.push(HealthCheckItem {

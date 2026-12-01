@@ -14,6 +14,7 @@ use tracing::Instrument;
 use kernel::{tool_span, AppError, AppResult, EventSink, RunPhase, ToolCallRequest};
 
 use crate::guard::grounding::RunGroundingLedger;
+use crate::guard::GuardPolicy;
 
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::delegate_port::DelegateExecutionRequest;
@@ -60,6 +61,7 @@ impl RunEngine {
         mounted_palace_ids: &[String],
         keyword_only_palaces: &HashSet<String>,
         plugin_snapshot: Arc<PluginToolSnapshot>,
+        plugin_guard_policy: Arc<GuardPolicy>,
         grounding_ledger: Arc<Mutex<RunGroundingLedger>>,
         tainted_by_untrusted: bool,
         untrusted_sources: &[String],
@@ -168,6 +170,7 @@ impl RunEngine {
                 let kw = Arc::clone(&kw_arc);
                 let untrusted = Arc::clone(&untrusted_arc);
                 let plugin_snap = Arc::clone(&plugin_snapshot);
+                let plugin_policy = Arc::clone(&plugin_guard_policy);
                 let ledger_ref = Arc::clone(&grounding_ledger);
                 let run_id = Arc::clone(&run_id_arc);
                 let conv_id = Arc::clone(&conv_id_arc);
@@ -242,6 +245,7 @@ impl RunEngine {
                             embedder: runner.embedder.as_deref(),
                             plugin_host: runner.plugin_host.as_deref(),
                             plugin_snapshot: Some(plugin_snap.as_ref()),
+                            plugin_guard_policy: Some(plugin_policy.as_ref()),
                             mounted_palace_ids: mounted.as_slice(),
                             keyword_only_palaces: kw.as_ref(),
                             tainted_by_untrusted: effective_tainted,
@@ -255,6 +259,11 @@ impl RunEngine {
                             .execute_agent_tool(&tc, sink_ref.as_ref())
                             .instrument(tl_span.clone())
                             .await;
+                        if let Err(ref err) = raw_res {
+                            if err.code() == "PLG-010" || err.code() == "PLG-011" {
+                                runner.invalidate_plugin_snapshot();
+                            }
+                        }
                         match raw_res {
                             Ok(ToolExecOutcome::Output(raw)) => tool_ctx
                                 .maybe_offload_tool_output(&tc.name, raw)

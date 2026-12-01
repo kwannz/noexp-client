@@ -535,3 +535,78 @@ async fn m15_card5_2_malformed_stdout_fails_only_that_call_without_crashing_host
     assert_eq!(parse_tool_json(&ok)["echo"], json!("still-alive"));
     host.stop_plugin("m15-malformed").await.expect("stop");
 }
+
+/// Card 5.3: Integrity check records `(size, mtime)` on start and skips SHA-256 recomputation
+/// while unchanged; modifying the entry file triggers `spawn_blocking` recomputation, stops the
+/// plugin, invalidates the tool snapshot cache, and reports `PLG-010`.
+#[tokio::test]
+async fn m15_card5_3_startup_only_integrity_check_tool_cache_and_tamper_detection() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-integrity", &entry);
+
+    let host = McpStdioPluginHost::new();
+    assert_eq!(host.hash_compute_count(), 0);
+    assert!(host.cached_tools_for_manifest(&manifest).await.is_none());
+
+    // First call lazily starts plugin, computes SHA-256 ONCE on spawn_blocking, and populates cache.
+    for i in 0..5 {
+        let res = host
+            .call_tool_with_options(
+                &manifest,
+                "echo_text",
+                json!({ "text": format!("call-{i}") }),
+                Some(Duration::from_secs(5)),
+                None,
+            )
+            .await
+            .expect("unmodified call must succeed");
+        assert_eq!(parse_tool_json(&res)["echo"], json!(format!("call-{i}")));
+    }
+
+    assert_eq!(
+        host.hash_compute_count(),
+        1,
+        "5 calls on unmodified resident plugin must compute SHA-256 ONLY once on start"
+    );
+
+    // Tool snapshot cache hits for matching manifest and misses if manifest hash changed.
+    let cached = host
+        .cached_tools_for_manifest(&manifest)
+        .await
+        .expect("cached tools snapshot should be populated after start");
+    assert!(!cached.is_empty());
+    let mut changed_manifest = manifest.clone();
+    changed_manifest.manifest_hash = "different-hash".to_string();
+    assert!(
+        host.cached_tools_for_manifest(&changed_manifest)
+            .await
+            .is_none(),
+        "tool snapshot cache must invalidate on manifest change"
+    );
+
+    // Tamper entry file on disk (size & mtime change) -> detected, stopped, cache invalidated, PLG-010!
+    fs::write(&entry, "// TAMPERED M15 ENTRY\nprocess.exit(0);\n").expect("tamper file");
+    let tamper_err = host
+        .call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "must-be-blocked" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect_err("tampered entry file must be refused with PLG-010");
+    assert_eq!(tamper_err.code(), "PLG-010");
+    assert_eq!(
+        host.hash_compute_count(),
+        2,
+        "changed (size, mtime) must trigger SHA-256 recomputation"
+    );
+    assert!(!host.is_running("m15-integrity").await);
+    assert!(
+        host.cached_tools_for_manifest(&manifest).await.is_none(),
+        "tamper detection must invalidate cached tools snapshot"
+    );
+}

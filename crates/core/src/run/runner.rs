@@ -18,7 +18,8 @@ use kernel::{
 };
 
 use crate::guard::grounding::RunGroundingLedger;
-use crate::guard::AskGate;
+use crate::guard::user_rules::load_guard_policy_for_target;
+use crate::guard::{AskGate, GuardPolicy};
 use crate::prompt::compiler::{build_base_system_prompt, compile_prompt_with_base_system};
 use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
 use crate::run::context_gather::{
@@ -55,7 +56,7 @@ use crate::run::workspace_hooks::{
     register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
-use crate::tools::plugin_tool::PluginToolSnapshot;
+use crate::tools::plugin_tool::PluginSnapshotCache;
 use crate::tools::SshManager;
 
 #[derive(Debug, Clone)]
@@ -118,6 +119,7 @@ pub struct RunEngine {
     pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) plugin_host: Option<Arc<dyn PluginHost>>,
+    pub(crate) plugin_snapshot_cache: PluginSnapshotCache,
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub(crate) data_dir: Option<std::path::PathBuf>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
@@ -148,6 +150,7 @@ impl RunEngine {
             memory_store: None,
             embedder: None,
             plugin_host: None,
+            plugin_snapshot_cache: PluginSnapshotCache::default(),
             workspace_host: None,
             data_dir: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
@@ -175,6 +178,10 @@ impl RunEngine {
     pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self {
         self.plugin_host = Some(plugin_host);
         self
+    }
+
+    pub fn invalidate_plugin_snapshot(&self) {
+        self.plugin_snapshot_cache.invalidate();
     }
 
     pub fn with_workspace_host(mut self, workspace_host: Arc<dyn WorkspaceHost>) -> Self {
@@ -546,7 +553,12 @@ impl RunEngine {
         );
         let has_offloaded_refs = stored_outputs_count > 0;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
-        let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
+        let plugin_snapshot = self.plugin_snapshot_cache.get_or_load(self.store.as_ref())?;
+        let plugin_guard_policy = Arc::new(if plugin_snapshot.is_empty() {
+            GuardPolicy::default()
+        } else {
+            load_guard_policy_for_target(self.store.as_ref(), "plugin")
+        });
         let (mut openai_tools, mut claude_tools) = build_provider_tool_lists(
             tool_flags, allow_delegate, &conversation, active_plan.as_ref(),
             self.plugin_host.is_some(), plugin_snapshot.as_ref(),
@@ -748,6 +760,7 @@ impl RunEngine {
                     &mounted_palace_ids,
                     &keyword_only_palaces,
                     Arc::clone(&plugin_snapshot),
+                    Arc::clone(&plugin_guard_policy),
                     Arc::clone(&grounding_ledger),
                     tainted_by_untrusted,
                     &untrusted_sources,
