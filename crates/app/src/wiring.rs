@@ -147,7 +147,9 @@ impl AppContext {
             palaces_dir,
             secrets_dir,
         )?);
-        let mcp_plugin_host = Arc::new(McpStdioPluginHost::new());
+        let mcp_plugin_host = Arc::new(
+            McpStdioPluginHost::new().with_log_sink(Arc::new(crate::logging::TracingLogSink)),
+        );
         let plugin_host_dyn: Arc<dyn PluginHost> =
             Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =

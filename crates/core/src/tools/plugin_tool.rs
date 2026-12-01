@@ -582,6 +582,19 @@ pub async fn execute_plugin_tool(
                         "Failed to persist Tampered status after PLG-010 detection"
                     );
                 }
+            } else if err.code() == "PLG-011" {
+                let mut disabled = live_record;
+                disabled.status = PluginStatus::Disabled;
+                disabled.last_error = Some(err.to_string());
+                if let Err(store_err) = store.upsert_plugin(&disabled) {
+                    tracing::warn!(
+                        module = "PLG",
+                        code = "PLG-011",
+                        plugin_id = %snap_tool.plugin_id,
+                        error = %store_err,
+                        "Failed to persist Disabled status after PLG-011 protocol defect"
+                    );
+                }
             }
             Err(err)
         }

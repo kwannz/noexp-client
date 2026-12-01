@@ -1,6 +1,7 @@
 pub mod hash;
 pub mod host;
 pub mod process;
+pub mod rpc;
 #[cfg(test)]
 mod tests;
 

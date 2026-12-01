@@ -269,3 +269,269 @@ async fn m15_card5_1_single_restart_exhausted_returns_explicit_error() {
         "error should explain automatic restart failure: {err3}"
     );
 }
+
+/// Card 5.2: Concurrent calls to the same plugin overlap in wall-clock time via JSON-RPC `id`
+/// multiplexing (two 250ms calls finish in < 420ms, proving zero per-plugin global lock).
+#[tokio::test]
+async fn m15_card5_2_concurrent_calls_overlap_in_wall_clock_time() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-mux", &entry);
+
+    let host = McpStdioPluginHost::new();
+    // Warm up once so startup latency is excluded from concurrency timing.
+    let warm = host
+        .call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "warm" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect("warm");
+    let pid = parse_tool_json(&warm)["pid"].as_u64().expect("pid");
+
+    let t0 = Instant::now();
+    let (r1, r2) = tokio::join!(
+        host.call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "alpha", "delayMs": 250 }),
+            Some(Duration::from_secs(5)),
+            None,
+        ),
+        host.call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "beta", "delayMs": 250 }),
+            Some(Duration::from_secs(5)),
+            None,
+        ),
+    );
+    let elapsed = t0.elapsed();
+
+    let p1 = parse_tool_json(&r1.expect("call alpha"));
+    let p2 = parse_tool_json(&r2.expect("call beta"));
+    assert_eq!(p1["echo"], json!("alpha"));
+    assert_eq!(p2["echo"], json!("beta"));
+    assert_eq!(p1["pid"].as_u64(), Some(pid));
+    assert_eq!(p2["pid"].as_u64(), Some(pid));
+    assert!(
+        elapsed < Duration::from_millis(420),
+        "two concurrent 250ms plugin calls took {:?}, expected < 420ms (no global serialization lock)",
+        elapsed
+    );
+
+    host.stop_plugin("m15-mux").await.expect("stop");
+}
+
+/// Card 5.2: Killing / crashing plugin while multiple requests are in-flight immediately fails
+/// ALL waiters (< 500ms), never waiting for their 10s timeouts.
+#[tokio::test]
+async fn m15_card5_2_crash_wakes_all_concurrent_waiters_immediately() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-crash-all", &entry);
+
+    let host = McpStdioPluginHost::new();
+    host.call_tool_with_options(
+        &manifest,
+        "echo_text",
+        json!({ "text": "warm" }),
+        Some(Duration::from_secs(5)),
+        None,
+    )
+    .await
+    .expect("warm");
+
+    let t0 = Instant::now();
+    let host_slow = host.clone();
+    let manifest_slow = manifest.clone();
+    let slow_task = tokio::spawn(async move {
+        host_slow
+            .call_tool_with_options(
+                &manifest_slow,
+                "slow_work",
+                json!({ "delayMs": 10_000 }),
+                Some(Duration::from_secs(10)),
+                None,
+            )
+            .await
+    });
+
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let crash_res = host
+        .call_tool_with_options(
+            &manifest,
+            "protocol_anomaly",
+            json!({ "mode": "crash_mid_call" }),
+            Some(Duration::from_secs(10)),
+            None,
+        )
+        .await;
+    let slow_res = slow_task.await.expect("join slow task");
+    let elapsed = t0.elapsed();
+
+    assert_eq!(crash_res.expect_err("crash call must fail").code(), "PLG-004");
+    assert_eq!(slow_res.expect_err("slow waiter must fail immediately").code(), "PLG-004");
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "all waiters must terminate immediately on crash, took {:?}",
+        elapsed
+    );
+}
+
+/// Card 5.2: Receiving a duplicate second response for an already-resolved JSON-RPC `id` OR an
+/// unregistered `id` MUST log a defect to `LogSink`, immediately stop the process, and disable it.
+#[tokio::test]
+async fn m15_card5_2_duplicate_and_unknown_id_log_defect_stop_and_disable_plugin() {
+    use kernel::LogSink;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    struct CaptureLogSink {
+        records: StdMutex<Vec<(String, String, String)>>,
+    }
+    impl CaptureLogSink {
+        fn new() -> Self {
+            Self {
+                records: StdMutex::new(Vec::new()),
+            }
+        }
+        fn snapshot(&self) -> Vec<(String, String, String)> {
+            self.records.lock().expect("lock").clone()
+        }
+    }
+    impl LogSink for CaptureLogSink {
+        fn write_record(&self, level: &str, module: &str, message: &str) {
+            self.records.lock().expect("lock").push((
+                level.to_string(),
+                module.to_string(),
+                message.to_string(),
+            ));
+        }
+    }
+
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+
+    // Case A: duplicate response for the same id
+    {
+        let manifest = make_manifest("m15-dup-id", &entry);
+        let sink = Arc::new(CaptureLogSink::new());
+        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+
+        // First call returns the first response, then immediately receives the duplicate 2nd frame.
+        let _first = host
+            .call_tool_with_options(
+                &manifest,
+                "protocol_anomaly",
+                json!({ "mode": "duplicate_id" }),
+                Some(Duration::from_secs(5)),
+                None,
+            )
+            .await;
+
+        // Allow background stdout reader a brief moment to process the immediate 2nd frame.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        assert!(
+            !host.is_running("m15-dup-id").await,
+            "duplicate id must stop the plugin immediately"
+        );
+        assert!(
+            host.defect_disabled_reason("m15-dup-id").is_some(),
+            "duplicate id must mark plugin defect-disabled"
+        );
+        let logs = sink.snapshot();
+        assert!(
+            logs.iter()
+                .any(|(lvl, mod_name, msg)| lvl == "error"
+                    && mod_name == "PLG"
+                    && msg.contains("duplicate JSON-RPC response")),
+            "defect must be logged to LogSink; got: {logs:?}"
+        );
+
+        // Subsequent calls MUST be refused with PLG-011!
+        let next_err = host
+            .call_tool_with_options(
+                &manifest,
+                "echo_text",
+                json!({ "text": "blocked" }),
+                Some(Duration::from_secs(5)),
+                None,
+            )
+            .await
+            .expect_err("defect-disabled plugin must refuse subsequent calls");
+        assert_eq!(next_err.code(), "PLG-011");
+    }
+
+    // Case B: unregistered id
+    {
+        let manifest = make_manifest("m15-unknown-id", &entry);
+        let sink = Arc::new(CaptureLogSink::new());
+        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+
+        let err = host
+            .call_tool_with_options(
+                &manifest,
+                "protocol_anomaly",
+                json!({ "mode": "unknown_id" }),
+                Some(Duration::from_secs(5)),
+                None,
+            )
+            .await
+            .expect_err("unregistered id must fail in-flight request with PLG-011");
+        assert_eq!(err.code(), "PLG-011");
+        assert!(!host.is_running("m15-unknown-id").await);
+        assert!(host.defect_disabled_reason("m15-unknown-id").is_some());
+        let logs = sink.snapshot();
+        assert!(
+            logs.iter()
+                .any(|(lvl, mod_name, msg)| lvl == "error"
+                    && mod_name == "PLG"
+                    && msg.contains("unregistered JSON-RPC response id")),
+            "unregistered id defect must be logged to LogSink; got: {logs:?}"
+        );
+    }
+}
+
+/// Card 5.2: Untrusted malformed JSON stdout line fails ONLY that call (`PLG-005`) without
+/// crashing the host process; subsequent valid calls still succeed.
+#[tokio::test]
+async fn m15_card5_2_malformed_stdout_fails_only_that_call_without_crashing_host() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-malformed", &entry);
+
+    let host = McpStdioPluginHost::new();
+    let bad = host
+        .call_tool_with_options(
+            &manifest,
+            "protocol_anomaly",
+            json!({ "mode": "malformed_json" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect_err("malformed JSON stdout must return PLG-005");
+    assert_eq!(bad.code(), "PLG-005");
+
+    // Host and plugin process remain usable for subsequent valid calls.
+    let ok = host
+        .call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "still-alive" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect("subsequent valid call must succeed");
+    assert_eq!(parse_tool_json(&ok)["echo"], json!("still-alive"));
+    host.stop_plugin("m15-malformed").await.expect("stop");
+}

@@ -16,6 +16,24 @@ impl AppContext {
     pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
         let mut records = self.store.list_plugins()?;
         for record in &mut records {
+            if let Some(defect_reason) =
+                self.mcp_plugin_host.defect_disabled_reason(&record.manifest.id)
+            {
+                if record.status == PluginStatus::Enabled {
+                    record.status = PluginStatus::Disabled;
+                    record.last_error = Some(defect_reason);
+                    if let Err(err) = self.store.upsert_plugin(record) {
+                        tracing::warn!(
+                            module = "PLG",
+                            code = %err.code(),
+                            plugin_id = %record.manifest.id,
+                            error = %err,
+                            "Failed to persist defect-disabled plugin status during list_plugins"
+                        );
+                    }
+                }
+                continue;
+            }
             if record.manifest.manifest_hash.trim().is_empty()
                 || record.manifest.entry_hash.trim().is_empty()
             {
