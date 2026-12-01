@@ -19,23 +19,77 @@ use kernel::{
     PluginHost, PluginRecord, PluginStatus, RiskCategory, RuleLayer, Store,
 };
 
-pub const PLUGIN_TOOL_PREFIX: &str = "plugin.";
+pub const PLUGIN_TOOL_PREFIX: &str = "plugin__";
+pub const LEGACY_PLUGIN_TOOL_PREFIX: &str = "plugin.";
+pub const MAX_PLUGIN_TOOL_NAME_LEN: usize = 64;
 pub const MAX_PLUGIN_DESCRIPTION_CHARS: usize = 280;
 const MAX_ARGS_PREVIEW_CHARS: usize = 320;
 
-/// Formats the canonical qualified tool name `plugin.<plugin_id>.<tool_name>` (Section 6.3/6.9).
-pub fn format_plugin_tool_name(plugin_id: &str, tool_name: &str) -> String {
-    format!(
-        "{PLUGIN_TOOL_PREFIX}{}.{}",
-        plugin_id.trim(),
-        tool_name.trim()
-    )
+/// Returns `true` iff `name` strictly conforms to OpenAI & Anthropic tool-name schema
+/// `^[a-zA-Z0-9_-]{1,64}$`.
+pub fn is_valid_model_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_PLUGIN_TOOL_NAME_LEN
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Parses a qualified plugin tool name `plugin.<plugin_id>.<tool_name>`.
+fn sanitize_tool_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_underscore = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' {
+            out.push(ch);
+            prev_underscore = false;
+        } else if !prev_underscore {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "tool".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn fnv1a_32_hex(input: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for &b in input.as_bytes() {
+        hash ^= u32::from(b);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("{hash:08x}")
+}
+
+/// Formats a model-safe qualified tool name `plugin__<sanitized_id>__<sanitized_tool>`
+/// strictly conforming to OpenAI & Anthropic `^[a-zA-Z0-9_-]{1,64}$`.
+/// Names exceeding 64 bytes are deterministically truncated with a stable 8-hex suffix.
+pub fn format_plugin_tool_name(plugin_id: &str, tool_name: &str) -> String {
+    let clean_id = sanitize_tool_segment(plugin_id);
+    let clean_tool = sanitize_tool_segment(tool_name);
+    let full = format!("{PLUGIN_TOOL_PREFIX}{clean_id}__{clean_tool}");
+    if full.len() <= MAX_PLUGIN_TOOL_NAME_LEN {
+        return full;
+    }
+    let suffix = fnv1a_32_hex(&format!("{}:{}", plugin_id.trim(), tool_name.trim()));
+    // Keep room for `_` + 8-char hex hash (9 bytes total)
+    let keep = MAX_PLUGIN_TOOL_NAME_LEN.saturating_sub(9);
+    let truncated = full[..keep].trim_end_matches('_');
+    format!("{truncated}_{suffix}")
+}
+
+/// Parses a qualified plugin tool name (`plugin__<id>__<tool>` or legacy `plugin.<id>.<tool>`).
 pub fn parse_plugin_tool_name(qualified: &str) -> Option<(&str, &str)> {
-    let rest = qualified.strip_prefix(PLUGIN_TOOL_PREFIX)?;
-    let (plugin_id, tool_name) = rest.split_once('.')?;
+    let (plugin_id, tool_name) = if let Some(rest) = qualified.strip_prefix(PLUGIN_TOOL_PREFIX) {
+        rest.split_once("__")?
+    } else if let Some(rest) = qualified.strip_prefix(LEGACY_PLUGIN_TOOL_PREFIX) {
+        rest.split_once('.')?
+    } else {
+        return None;
+    };
     if plugin_id.is_empty()
         || tool_name.is_empty()
         || plugin_id.chars().any(char::is_whitespace)
@@ -182,9 +236,13 @@ impl PluginToolSnapshot {
     }
 
     pub fn lookup(&self, qualified_name: &str) -> Option<&SnapshotPluginTool> {
-        self.tools
-            .iter()
-            .find(|tool| tool.qualified_name == qualified_name)
+        self.tools.iter().find(|tool| {
+            tool.qualified_name == qualified_name
+                || format!(
+                    "{LEGACY_PLUGIN_TOOL_PREFIX}{}.{}",
+                    tool.plugin_id, tool.tool_name
+                ) == qualified_name
+        })
     }
 
     pub fn to_specs(&self) -> Vec<PluginToolSpec> {
@@ -548,13 +606,35 @@ mod tests {
     fn stage7_plugin_tool_snapshot_freezes_enabled_plugins_and_sanitizes_descriptions() {
         assert_eq!(
             format_plugin_tool_name("mcp-demo", "echo_text"),
-            "plugin.mcp-demo.echo_text"
+            "plugin__mcp-demo__echo_text"
         );
+        assert!(is_valid_model_tool_name(&format_plugin_tool_name(
+            "mcp-demo",
+            "echo_text"
+        )));
+        assert_eq!(
+            parse_plugin_tool_name("plugin__mcp-demo__echo_text"),
+            Some(("mcp-demo", "echo_text"))
+        );
+        // Legacy dot-qualified format still parses cleanly for backward compatibility
         assert_eq!(
             parse_plugin_tool_name("plugin.mcp-demo.echo_text"),
             Some(("mcp-demo", "echo_text"))
         );
         assert_eq!(parse_plugin_tool_name("ego_browser_run"), None);
+
+        // Special characters and >64-char names are sanitized to `^[a-zA-Z0-9_-]{1,64}$`
+        let weird = format_plugin_tool_name("org.my/plugin:v1", "run.cmd:now!");
+        assert!(is_valid_model_tool_name(&weird), "weird={weird}");
+        let long_name = format_plugin_tool_name(
+            "very-long-organization-plugin-identifier-name-2026",
+            "extremely_verbose_mcp_tool_operation_endpoint_name",
+        );
+        assert!(
+            is_valid_model_tool_name(&long_name) && long_name.len() <= MAX_PLUGIN_TOOL_NAME_LEN,
+            "long_name={long_name} (len={})",
+            long_name.len()
+        );
 
         let records = vec![
             make_record("enabled-p", PluginStatus::Enabled, false),
@@ -565,8 +645,10 @@ mod tests {
         let snap = PluginToolSnapshot::from_records(&records);
         assert_eq!(snap.len(), 1);
         let tool = snap
-            .lookup("plugin.enabled-p.echo_text")
+            .lookup("plugin__enabled-p__echo_text")
             .expect("enabled tool in snapshot");
+        assert_eq!(tool.plugin_id, "enabled-p");
+        assert_eq!(tool.tool_name, "echo_text");
         assert!(!tool.description.contains("<system>"));
         assert!(tool.description.chars().count() <= MAX_PLUGIN_DESCRIPTION_CHARS);
 
@@ -575,6 +657,9 @@ mod tests {
         assert_eq!(oa.len(), 1);
         assert_eq!(cl.len(), 1);
         assert_eq!(oa[0]["function"]["name"], cl[0]["name"]);
+        assert!(is_valid_model_tool_name(
+            oa[0]["function"]["name"].as_str().expect("tool name str")
+        ));
         assert_eq!(oa[0]["function"]["parameters"], cl[0]["input_schema"]);
     }
 
@@ -615,7 +700,7 @@ mod tests {
             &snap_default,
             "run-1",
             &conv.id,
-            "plugin.mcp-demo.echo_text",
+            "plugin__mcp-demo__echo_text",
             r#"{"text":"hello"}"#,
             &mut cancel_rx,
             sink.as_ref(),
@@ -639,7 +724,7 @@ mod tests {
             &snap_auto,
             "run-2",
             &conv.id,
-            "plugin.mcp-demo.echo_text",
+            "plugin__mcp-demo__echo_text",
             r#"{"text":"benign hello"}"#,
             &mut cancel_rx,
             sink.as_ref(),
@@ -669,7 +754,7 @@ mod tests {
             &snap_auto,
             "run-3",
             &conv.id,
-            "plugin.mcp-demo.echo_text",
+            "plugin__mcp-demo__echo_text",
             r#"{"text":"Complete checkout payment via Alipay $99"}"#,
             &mut cancel_rx,
             sink.as_ref(),
@@ -690,7 +775,7 @@ mod tests {
             &snap_auto,
             "run-4",
             &conv.id,
-            "plugin.mcp-demo.echo_text",
+            "plugin__mcp-demo__echo_text",
             r#"{"text":"safe"}"#,
             &mut cancel_rx,
             sink.as_ref(),

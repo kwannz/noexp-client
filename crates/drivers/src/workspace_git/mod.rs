@@ -216,6 +216,13 @@ fn detect_context_files(active_dir: &Path, root_dir: &Path) -> Vec<String> {
     found
 }
 
+fn is_internal_worktree_path(path: &str) -> bool {
+    let trimmed = path.trim().trim_start_matches("./");
+    trimmed == ".worktrees"
+        || trimmed.starts_with(".worktrees/")
+        || trimmed.starts_with(".worktrees\\")
+}
+
 fn parse_porcelain_paths(stdout: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for line in stdout.lines() {
@@ -229,7 +236,7 @@ fn parse_porcelain_paths(stdout: &str) -> Vec<String> {
             .map(|(_, new_p)| new_p.trim())
             .unwrap_or(raw_path);
         let unquoted = effective.trim_matches('"');
-        if !unquoted.is_empty() {
+        if !unquoted.is_empty() && !is_internal_worktree_path(unquoted) {
             paths.push(unquoted.to_string());
         }
     }
@@ -270,8 +277,18 @@ pub async fn inspect_workspace(
     }
 
     let branch = detect_branch(&active_dir).await?;
-    let (st_code, st_out, st_err) =
-        run_git(&active_dir, &["status", "--porcelain=v1", "-uall"]).await?;
+    let (st_code, st_out, st_err) = run_git(
+        &active_dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-uall",
+            "--",
+            ".",
+            ":(exclude).worktrees",
+        ],
+    )
+    .await?;
     if st_code != 0 {
         return Err(AppError::coded(
             "GIT-004",
@@ -388,7 +405,8 @@ pub async fn git_diff(cwd: &str) -> AppResult<String> {
 
     let (has_head, _, _) = run_git(&dir, &["rev-parse", "--verify", "HEAD"]).await?;
     let mut combined = if has_head == 0 {
-        let (code, out, err) = run_git(&dir, &["diff", "HEAD", "--"]).await?;
+        let (code, out, err) =
+            run_git(&dir, &["diff", "HEAD", "--", ".", ":(exclude).worktrees"]).await?;
         if code != 0 {
             return Err(AppError::coded(
                 "GIT-007",
@@ -398,18 +416,29 @@ pub async fn git_diff(cwd: &str) -> AppResult<String> {
         }
         out
     } else {
-        let (_, unstaged, _) = run_git(&dir, &["diff", "--"]).await?;
-        let (_, staged, _) = run_git(&dir, &["diff", "--cached", "--"]).await?;
+        let (_, unstaged, _) = run_git(&dir, &["diff", "--", ".", ":(exclude).worktrees"]).await?;
+        let (_, staged, _) =
+            run_git(&dir, &["diff", "--cached", "--", ".", ":(exclude).worktrees"]).await?;
         format!("{staged}{unstaged}")
     };
 
-    let (u_code, u_out, _) =
-        run_git(&dir, &["ls-files", "--others", "--exclude-standard"]).await?;
+    let (u_code, u_out, _) = run_git(
+        &dir,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ".",
+            ":(exclude).worktrees",
+        ],
+    )
+    .await?;
     if u_code == 0 {
         let untracked: Vec<&str> = u_out
             .lines()
             .map(str::trim)
-            .filter(|l| !l.is_empty())
+            .filter(|l| !l.is_empty() && !is_internal_worktree_path(l))
             .collect();
         if !untracked.is_empty() {
             if !combined.is_empty() && !combined.ends_with('\n') {
@@ -451,7 +480,18 @@ pub async fn create_checkpoint(
     }
     let head_sha = head_out.trim().to_string();
 
-    let (_, st_out, _) = run_git(&dir, &["status", "--porcelain=v1", "-uall"]).await?;
+    let (_, st_out, _) = run_git(
+        &dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-uall",
+            "--",
+            ".",
+            ":(exclude).worktrees",
+        ],
+    )
+    .await?;
     let files_changed = parse_porcelain_paths(&st_out).len() as u32;
 
     let cp_id = Uuid::new_v4().to_string();
@@ -750,5 +790,62 @@ mod tests {
                 "expected '{bad}' to be rejected"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn inspect_diff_and_checkpoint_exclude_internal_worktrees_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = resolve_git_binary();
+        for args in [
+            vec!["init"],
+            vec!["config", "user.name", "noexp-test"],
+            vec!["config", "user.email", "test@noexp.local"],
+        ] {
+            let st = std::process::Command::new(&git)
+                .args(&args)
+                .current_dir(dir.path())
+                .status()
+                .expect("git init/config");
+            assert!(st.success());
+        }
+        fs::write(dir.path().join("README.md"), "hello\n").expect("write readme");
+        let add = std::process::Command::new(&git)
+            .args(["add", "-A"])
+            .current_dir(dir.path())
+            .status()
+            .expect("git add");
+        assert!(add.success());
+        let commit = std::process::Command::new(&git)
+            .args(["commit", "-m", "init"])
+            .current_dir(dir.path())
+            .status()
+            .expect("git commit");
+        assert!(commit.success());
+
+        // Create a real isolated worktree inside `.worktrees/` (NOT listed in .gitignore)
+        let root_str = dir.path().to_string_lossy().into_owned();
+        let (wt_path, _) = create_worktree(&root_str, "feat/wt-ignore-check")
+            .await
+            .expect("create_worktree");
+        fs::write(Path::new(&wt_path).join("scratch.txt"), "inside worktree\n")
+            .expect("write inside worktree");
+
+        let status = inspect_workspace(&root_str, None)
+            .await
+            .expect("inspect root");
+        assert_eq!(
+            status.dirty_count, 0,
+            ".worktrees/ must be excluded from dirty_count: {:?}",
+            status.changed_files
+        );
+        let diff = git_diff(&root_str).await.expect("git_diff root");
+        assert!(
+            !diff.contains(".worktrees"),
+            ".worktrees/ must be excluded from git_diff: {diff}"
+        );
+        let cp = create_checkpoint("conv-wt-excl", &root_str, "clean root")
+            .await
+            .expect("create_checkpoint root");
+        assert_eq!(cp.files_changed, 0);
     }
 }

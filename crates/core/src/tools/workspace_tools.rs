@@ -26,6 +26,8 @@ use kernel::{
 pub const WORKSPACE_READ_TOOL_NAME: &str = "workspace_read_file";
 pub const WORKSPACE_WRITE_TOOL_NAME: &str = "workspace_write_file";
 pub const WORKSPACE_TERMINAL_TOOL_NAME: &str = "workspace_terminal_exec";
+/// Hard file-size ceiling checked via `std::fs::metadata` before reading a workspace file into RAM.
+pub const MAX_WORKSPACE_READ_BYTES: u64 = 5 * 1024 * 1024;
 
 /// Execution context for sandboxed workspace tools.
 pub struct WorkspaceToolContext<'a> {
@@ -155,6 +157,27 @@ pub fn execute_workspace_read_file(
         return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
     }
     let resolved = resolve_sandboxed_path(ctx.workspace_root, &raw, false)?;
+    let meta = std::fs::metadata(&resolved).map_err(|err| {
+        AppError::InvalidInput(format!("Failed to inspect '{}': {err}", args.path.trim()))
+    })?;
+    if !meta.is_file() {
+        return Err(AppError::InvalidInput(format!(
+            "Target '{}' is not a regular file",
+            args.path.trim()
+        )));
+    }
+    if meta.len() > MAX_WORKSPACE_READ_BYTES {
+        return Err(AppError::coded(
+            "WKS-011",
+            ErrorClass::UserFixable,
+            format!(
+                "File '{}' ({} bytes) exceeds maximum readable size of {} bytes",
+                args.path.trim(),
+                meta.len(),
+                MAX_WORKSPACE_READ_BYTES
+            ),
+        ));
+    }
     let text = std::fs::read_to_string(&resolved).map_err(|err| {
         AppError::InvalidInput(format!("Failed to read '{}': {err}", args.path.trim()))
     })?;
@@ -283,7 +306,38 @@ pub async fn execute_workspace_terminal_exec(
         ));
     });
 
-    let mut result = host.exec_terminal(&req, Some(on_chunk)).await?;
+    let mut cancel_rx = ctx.cancel_rx.clone();
+    if *cancel_rx.borrow() {
+        return Err(AppError::Cancelled(format!(
+            "Terminal command cancelled before start (exec_id={exec_id})"
+        )));
+    }
+
+    let exec_fut = host.exec_terminal(&req, Some(on_chunk));
+    let mut result = tokio::select! {
+        biased;
+        _ = async {
+            while !*cancel_rx.borrow() {
+                if cancel_rx.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        } => {
+            if let Err(err) = host.cancel_terminal(&exec_id).await {
+                tracing::warn!(
+                    module = "WKS",
+                    code = "WKS-012",
+                    exec_id = %exec_id,
+                    error = %err,
+                    "Failed to signal host terminal cancellation"
+                );
+            }
+            return Err(AppError::Cancelled(format!(
+                "Terminal command cancelled (exec_id={exec_id})"
+            )));
+        }
+        outcome = exec_fut => outcome?,
+    };
 
     // Offload oversized combined output into StoredOutput if driver did not already offload it.
     if result.offloaded_ref_id.is_none()
