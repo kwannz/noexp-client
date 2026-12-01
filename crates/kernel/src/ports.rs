@@ -8,17 +8,12 @@ use crate::error::{AppError, AppResult};
 use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput};
 use crate::trace::RunTraceEvent;
 use crate::types::{
-    Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
-    BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
-    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
-    CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
-    GuardRuleException, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
-    MemorySearchHit, MessageNode, MessageRole,
-    ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob,
-    ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState, SshPortForward,
-    StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
-    UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus, WorkflowState, WorkspaceStatus,
+    Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo, BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
+    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig, GuardRuleException,
+    HealthCheckItem, InterruptedRunInfo, MemoryEntry, MemorySearchHit, MessageNode, MessageRole, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
+    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob, ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig,
+    SshHostState, SshPortForward, StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage, UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    WorkflowState, WorkspaceStatus,
 };
 
 /// Outcome of the most recent real secret/keychain operation (read, write, or delete).

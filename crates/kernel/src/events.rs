@@ -115,34 +115,18 @@ impl RunEvent {
     }
     pub fn run_id(&self) -> Option<&str> {
         match self {
-            Self::Phase(p) => Some(p.run_id.as_str()),
-            Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),
-            Self::AttemptReset(p) => Some(p.run_id.as_str()),
-            Self::Done(p) => Some(p.run_id.as_str()),
-            Self::Error(p) => Some(p.run_id.as_str()),
-            Self::AskRequired(_)
-            | Self::AskResolved(_)
-            | Self::BrowserSpaceUpdated(_)
-            | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_)
-            | Self::BackgroundTaskUpdated(_)
-            | Self::TerminalStreamChunk(_) => None,
+            Self::Phase(p) => Some(p.run_id.as_str()), Self::Reasoning(p) | Self::Delta(p) => Some(p.run_id.as_str()),
+            Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()),
+            Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
+            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
         match self {
-            Self::Phase(p) => p.seq,
-            Self::Reasoning(p) | Self::Delta(p) => p.seq,
-            Self::AttemptReset(p) => p.seq,
-            Self::Done(p) => p.seq,
-            Self::Error(p) => p.seq,
-            Self::AskRequired(_)
-            | Self::AskResolved(_)
-            | Self::BrowserSpaceUpdated(_)
-            | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_)
-            | Self::BackgroundTaskUpdated(_)
-            | Self::TerminalStreamChunk(_) => None,
+            Self::Phase(p) => p.seq, Self::Reasoning(p) | Self::Delta(p) => p.seq,
+            Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq,
+            Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
+            | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) => None,
         }
     }
 }

@@ -95,7 +95,7 @@ export function renderMarkdown(card, meta) {
     ["J", "J · External capabilities (second wave)"],
     ["K", "K · Frontend UX"],
     ["T", "T · Backend truthfulness"],
-    ["M", "M · Dynamic model catalog"],
+    ["M", "M · Dynamic model catalog, persistent browser & MCP plugins"],
     ["L", "L · First-token latency breakdown"],
     ["R", "R · Sandbox, code tools, prompt/plan & lifecycle hooks"],
     ["S", "S · Environment & context security isolation"],

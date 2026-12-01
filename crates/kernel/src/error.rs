@@ -26,12 +26,8 @@ pub struct AppErrorPayload {
 
 #[derive(Debug)]
 pub struct CodedErrorMeta {
-    pub detail: String,
-    pub causes: Vec<String>,
-    pub run_id: Option<String>,
-    pub source_file: Option<String>,
-    pub source_line: Option<u32>,
-    pub module_path: Option<String>,
+    pub detail: String, pub causes: Vec<String>, pub run_id: Option<String>,
+    pub source_file: Option<String>, pub source_line: Option<u32>, pub module_path: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -46,10 +42,8 @@ pub enum AppError {
     #[error("Loop broken: {0}")] LoopBroken(String),
     #[error("SSH error: {0}")] Ssh(String),
     #[error("Internal error: {0}")] Internal(String),
-    #[error("[{code}] {}", meta.detail)]
-    Coded { code: String, class: ErrorClass, meta: Box<CodedErrorMeta> },
-    #[error("Bug [{code}]: {}", meta.detail)]
-    Bug { code: String, meta: Box<CodedErrorMeta> },
+    #[error("[{code}] {}", meta.detail)] Coded { code: String, class: ErrorClass, meta: Box<CodedErrorMeta> },
+    #[error("Bug [{code}]: {}", meta.detail)] Bug { code: String, meta: Box<CodedErrorMeta> },
 }
 
 impl AppError {
@@ -57,64 +51,36 @@ impl AppError {
     pub fn coded(code: impl Into<String>, class: ErrorClass, detail: impl Into<String>) -> Self {
         let loc = Location::caller();
         Self::Coded {
-            code: code.into(),
-            class,
-            meta: Box::new(CodedErrorMeta {
-                detail: detail.into(),
-                causes: Vec::new(),
-                run_id: None,
-                source_file: Some(normalize_source_file(loc.file())),
-                source_line: Some(loc.line()),
-                module_path: None,
-            }),
+            code: code.into(), class,
+            meta: Box::new(CodedErrorMeta { detail: detail.into(), causes: Vec::new(), run_id: None, source_file: Some(normalize_source_file(loc.file())), source_line: Some(loc.line()), module_path: None }),
         }
     }
-
     pub fn bug(code: impl Into<String>, detail: impl Into<String>, file: &'static str, line: u32) -> Self {
         let norm = normalize_source_file(file);
         Self::Bug {
             code: code.into(),
-            meta: Box::new(CodedErrorMeta {
-                detail: detail.into(),
-                causes: vec![format!("at {norm}:{line}")],
-                run_id: None,
-                source_file: Some(norm),
-                source_line: Some(line),
-                module_path: None,
-            }),
+            meta: Box::new(CodedErrorMeta { detail: detail.into(), causes: vec![format!("at {norm}:{line}")], run_id: None, source_file: Some(norm), source_line: Some(line), module_path: None }),
         }
     }
-
     fn promote_to_coded(self) -> Self {
         match self {
             s @ (Self::Coded { .. } | Self::Bug { .. }) => s,
             other => Self::Coded {
-                code: other.code().to_string(),
-                class: other.class(),
-                meta: Box::new(CodedErrorMeta {
-                    detail: other.detail().to_string(),
-                    causes: Vec::new(),
-                    run_id: None,
-                    source_file: None,
-                    source_line: None,
-                    module_path: None,
-                }),
+                code: other.code().to_string(), class: other.class(),
+                meta: Box::new(CodedErrorMeta { detail: other.detail().to_string(), causes: Vec::new(), run_id: None, source_file: None, source_line: None, module_path: None }),
             },
         }
     }
-
     pub fn with_cause(self, cause: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
         if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.causes.push(cause.into()); }
         s
     }
-
     pub fn with_run_id(self, id: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
         if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.run_id = Some(id.into()); }
         s
     }
-
     pub fn with_module(self, module: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
         if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.module_path = Some(module.into()); }
@@ -154,27 +120,16 @@ impl AppError {
 
     pub fn to_payload(&self) -> AppErrorPayload {
         AppErrorPayload {
-            code: self.code().to_string(), class: self.class(), message: self.to_string(), detail: self.detail().to_string(),
-            causes: self.causes().to_vec(), run_id: self.run_id().map(ToString::to_string),
-            source_file: self.source_file().map(ToString::to_string), source_line: self.source_line(),
-            module_path: self.module_path().map(ToString::to_string),
+            code: self.code().to_string(), class: self.class(), message: self.to_string(), detail: self.detail().to_string(), causes: self.causes().to_vec(),
+            run_id: self.run_id().map(ToString::to_string), source_file: self.source_file().map(ToString::to_string),
+            source_line: self.source_line(), module_path: self.module_path().map(ToString::to_string),
         }
     }
 }
 
-impl Serialize for AppError {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> { self.to_payload().serialize(serializer) }
-}
-
-impl From<serde_json::Error> for AppError {
-    #[track_caller]
-    fn from(err: serde_json::Error) -> Self { Self::coded("APP-501", ErrorClass::Transient, format!("JSON serialization error: {err}")) }
-}
-
-impl From<std::io::Error> for AppError {
-    #[track_caller]
-    fn from(err: std::io::Error) -> Self { Self::coded("APP-502", ErrorClass::Transient, format!("I/O error: {err}")) }
-}
+impl Serialize for AppError { fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> { self.to_payload().serialize(serializer) } }
+impl From<serde_json::Error> for AppError { #[track_caller] fn from(err: serde_json::Error) -> Self { Self::coded("APP-501", ErrorClass::Transient, format!("JSON serialization error: {err}")) } }
+impl From<std::io::Error> for AppError { #[track_caller] fn from(err: std::io::Error) -> Self { Self::coded("APP-502", ErrorClass::Transient, format!("I/O error: {err}")) } }
 
 /// Offensive invariant assertion (Rule 13 & Section 7.1).
 #[macro_export]

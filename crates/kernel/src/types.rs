@@ -110,15 +110,12 @@ pub struct GlobalConfig {
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
-            gateway_base_url: DEFAULT_GATEWAY_URL.to_string(), api_key: String::new(),
-            has_api_key: false, api_key_hint: None, keychain_degraded: false,
-            global_user_rules: String::new(), balance_usd: 0.0,
+            gateway_base_url: DEFAULT_GATEWAY_URL.to_string(), api_key: String::new(), has_api_key: false,
+            api_key_hint: None, keychain_degraded: false, global_user_rules: String::new(), balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(), max_self_heal_retries: 2,
-            default_permission_mode: PermissionMode::Supervised,
-            command_allow_prefixes: Vec::new(), command_deny_prefixes: Vec::new(),
-            strict_grounding: false, auxiliary_model: None, commit_model: None,
-            default_reasoning_effort: ReasoningEffort::Default,
-            commit_style: default_commit_style(),
+            default_permission_mode: PermissionMode::Supervised, command_allow_prefixes: Vec::new(),
+            command_deny_prefixes: Vec::new(), strict_grounding: false, auxiliary_model: None, commit_model: None,
+            default_reasoning_effort: ReasoningEffort::Default, commit_style: default_commit_style(),
         }
     }
 }
@@ -153,20 +150,15 @@ pub struct ModelCalibration { pub model_id: String, pub factor: f64, pub sample_
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct InterruptedRunInfo {
-    pub run_id: String,
-    pub conversation_id: String,
-    pub message_id: String,
+    pub run_id: String, pub conversation_id: String, pub message_id: String,
     #[serde(default)] #[ts(optional = nullable)] pub last_tool_name: Option<String>,
-    #[serde(default)] pub had_in_progress_tool: bool,
-    pub interrupted_at: String,
+    #[serde(default)] pub had_in_progress_tool: bool, pub interrupted_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationTreeView {
-    pub conversation: Conversation,
-    #[ts(type = "Record<string, MessageNode>")] pub nodes: HashMap<String, MessageNode>,
-    pub active_path: Vec<MessageNode>, pub budget: TokenBudget,
-    #[serde(default)] pub interrupted_runs: Vec<InterruptedRunInfo>,
+    pub conversation: Conversation, #[ts(type = "Record<string, MessageNode>")] pub nodes: HashMap<String, MessageNode>,
+    pub active_path: Vec<MessageNode>, pub budget: TokenBudget, #[serde(default)] pub interrupted_runs: Vec<InterruptedRunInfo>,
 }
 
 // --- Run Lifecycle & Ask Contracts ---
@@ -174,15 +166,7 @@ pub struct ConversationTreeView {
 pub enum RunPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed, Interrupted }
 impl RunPhase {
     pub fn is_terminal(self) -> bool {
-        match self {
-            Self::Idle
-            | Self::CompilingPrompt
-            | Self::Streaming
-            | Self::ExecutingTool
-            | Self::AwaitingApproval
-            | Self::SelfHealing => false,
-            Self::Completed | Self::Cancelled | Self::Failed | Self::Interrupted => true,
-        }
+        matches!(self, Self::Completed | Self::Cancelled | Self::Failed | Self::Interrupted)
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]

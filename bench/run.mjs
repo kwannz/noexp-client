@@ -56,6 +56,9 @@ import { runModelsCatalog } from "./scenarios/models-catalog.mjs";
 import { runLatency } from "./scenarios/latency.mjs";
 import { runR13R16 } from "./scenarios/r13-r16.mjs";
 import { runR14 } from "./scenarios/r14.mjs";
+import { runCard5Plugins } from "./scenarios/card5-plugins.mjs";
+import { runR14cR11 } from "./scenarios/r14c-r11.mjs";
+import { runR2Parallel } from "./scenarios/r2-parallel.mjs";
 
 const benchDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(benchDir, "..");
@@ -229,11 +232,16 @@ async function main() {
         ["J", "external capabilities", runExternal],
         ["K", "frontend UX", runUi],
         ["T", "backend truthfulness", runTruthfulness],
-        ["M", "dynamic model catalog", runModelsCatalog],
+        ["M", "dynamic model catalog & MCP plugins (M1, M15a-c)", async (c) => {
+          await runModelsCatalog(c);
+          await runCard5Plugins(c);
+        }],
         ["L", "first-token latency breakdown", runLatency],
-        ["R", "code tools, prompt/plan & lifecycle hooks (R13/R14/R16)", async (c) => {
+        ["R", "code tools, prompt/plan, parallel sub-runs, wake-up & hooks (R2/R11/R13/R14/R16/M14b)", async (c) => {
           await runR13R16(c);
           await runR14(c);
+          await runR14cR11(c);
+          await runR2Parallel(c);
         }],
       ];
       for (const [id, label, fn] of groups) {
