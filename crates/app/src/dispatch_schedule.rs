@@ -9,6 +9,7 @@ use crate::scheduler::{compute_next_run_at, execute_schedule_job};
 use crate::wiring::AppContext;
 
 impl AppContext {
+    #[allow(clippy::result_large_err)]
     pub async fn try_dispatch_schedule(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
         match cmd {
             Command::SaveSkillPreset { preset } => Ok(self

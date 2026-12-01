@@ -19,6 +19,8 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult};
 
+type StreamChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
+
 /// Default command timeout when `req.timeout_secs` is omitted.
 pub const DEFAULT_TERMINAL_TIMEOUT_SECS: u64 = 120;
 /// Upper bound for caller-requested timeout seconds.
@@ -139,7 +141,7 @@ impl ManagedTerminal {
     pub async fn exec(
         &self,
         req: &TerminalExecRequest,
-        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
+        on_chunk: Option<StreamChunkCallback>,
     ) -> AppResult<TerminalExecResult> {
         let command_text = req.command.trim();
         if command_text.is_empty() {
@@ -316,7 +318,7 @@ fn spawn_stream_reader<R>(
     pipe: Option<R>,
     stream_name: &'static str,
     max_capture_bytes: usize,
-    on_chunk: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
+    on_chunk: Option<StreamChunkCallback>,
 ) -> JoinHandle<String>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,

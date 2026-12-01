@@ -350,7 +350,7 @@ impl AskGate {
                         let list = state
                             .allowed_session_prefixes
                             .entry(pending.request.conversation_id.clone())
-                            .or_insert_with(Vec::new);
+                            .or_default();
                         if !list.iter().any(|existing| existing == clean) {
                             list.push(clean.to_string());
                         }

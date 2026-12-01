@@ -528,8 +528,8 @@ pub fn collect_detailed_workspace_metrics(
 
     let rule17_score_pct = compute_rule17_score(root, max_file_loc, test_loc);
     let mut score_components: Vec<u32> = vec![u32::from(rule17_score_pct)];
-    if ledger_total > 0 {
-        score_components.push((ledger_closed * 100) / ledger_total);
+    if let Some(pct) = (ledger_closed * 100).checked_div(ledger_total) {
+        score_components.push(pct);
     }
     if let Some(tp) = tasks_avg_pct {
         score_components.push(u32::from(tp));

@@ -55,15 +55,14 @@ pub fn encode_embedding_le(vec: &[f32]) -> Vec<u8> {
 
 /// Decodes little-endian float32 embedding bytes with zero `unsafe`.
 pub fn decode_embedding_le(bytes: &[u8]) -> AppResult<Vec<f32>> {
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return Err(AppError::Storage(format!(
             "Corrupt embedding blob length: {} bytes (must be multiple of 4)",
             bytes.len()
         )));
     }
     let mut out = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
-        let arr: [u8; 4] = [chunk[0], chunk[1], chunk[2], chunk[3]];
+    for &arr in bytes.as_chunks::<4>().0 {
         out.push(f32::from_le_bytes(arr));
     }
     Ok(out)

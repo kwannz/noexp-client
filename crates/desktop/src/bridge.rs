@@ -417,6 +417,7 @@ pub async fn list_memories(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn remember_entry(
     app: AppHandle,
     state: State<'_, AppContext>,

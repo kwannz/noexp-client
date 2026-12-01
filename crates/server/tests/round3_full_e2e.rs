@@ -653,6 +653,20 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     );
 
     // 5. Real <1s CancelBackgroundTask on live `sleep 30` terminal task
+    //    (ApproveWorkflowPlan upgraded Plan -> default Supervised; switch to Auto for unprompted sleep)
+    assert_eq!(
+        post_cmd(
+            port,
+            &auth_headers,
+            &Command::SetConversationPermission {
+                conversation_id: conv.id.clone(),
+                mode: PermissionMode::Auto,
+            },
+        )
+        .await
+        .status,
+        200
+    );
     let origin_c = origin.clone();
     let cookie_c = cookie.clone();
     let csrf_c = csrf.clone();

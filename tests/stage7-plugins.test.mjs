@@ -80,7 +80,7 @@ test("[6.9] pluginLogic validates manifests, parses JSON drafts, and drives two-
 
   assert.equal(
     formatQualifiedPluginToolName("mcp-demo", "echo_text"),
-    "plugin.mcp-demo.echo_text",
+    "plugin__mcp-demo__echo_text",
   );
   assert.equal(
     countAutoApprovedTools({

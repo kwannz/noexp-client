@@ -85,10 +85,8 @@ pub fn format_plugin_tool_name(plugin_id: &str, tool_name: &str) -> String {
 pub fn parse_plugin_tool_name(qualified: &str) -> Option<(&str, &str)> {
     let (plugin_id, tool_name) = if let Some(rest) = qualified.strip_prefix(PLUGIN_TOOL_PREFIX) {
         rest.split_once("__")?
-    } else if let Some(rest) = qualified.strip_prefix(LEGACY_PLUGIN_TOOL_PREFIX) {
-        rest.split_once('.')?
     } else {
-        return None;
+        qualified.strip_prefix(LEGACY_PLUGIN_TOOL_PREFIX)?.split_once('.')?
     };
     if plugin_id.is_empty()
         || tool_name.is_empty()

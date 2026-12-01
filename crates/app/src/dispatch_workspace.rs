@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use core::guard::{
-    evaluate_workspace_action, resolve_sandboxed_path, AskOutcome, PermissionVerdict,
+    evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict,
     WorkspaceAction,
 };
 use kernel::{
@@ -28,6 +28,7 @@ use crate::wiring::AppContext;
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
 impl AppContext {
+    #[allow(clippy::result_large_err)]
     pub async fn try_dispatch_workspace(
         &self,
         cmd: Command,
@@ -337,14 +338,9 @@ impl AppContext {
             _ => (None, config.default_permission_mode, None),
         };
 
-        let effective_cwd: PathBuf = match (bound_root.as_deref(), req.cwd.as_deref()) {
-            (Some(root), Some(requested)) if !requested.trim().is_empty() => {
-                resolve_sandboxed_path(Path::new(root), Path::new(requested.trim()), false)?
-            }
-            (Some(root), _) => PathBuf::from(root),
-            (None, Some(requested)) if !requested.trim().is_empty() => PathBuf::from(requested.trim()),
-            (None, _) => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        };
+        let effective_cwd: PathBuf =
+            resolve_terminal_cwd(bound_root.as_deref().map(Path::new), req.cwd.as_deref())?
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
         let session_key = conv_id_opt.as_deref().unwrap_or("terminal");
         let session_prefixes = self.approval_gate.session_allowed_prefixes(session_key);

@@ -118,7 +118,7 @@ pub async fn execute_remember_tool(
 
     let embedding: Option<Vec<f32>> = if !ctx.keyword_only {
         if let Some(emb) = ctx.embedder {
-            let mut vecs = emb.embed(&[sanitized.clone()]).await?;
+            let mut vecs = emb.embed(std::slice::from_ref(&sanitized)).await?;
             vecs.pop()
         } else {
             None

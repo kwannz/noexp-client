@@ -135,11 +135,19 @@ export function resolvePluginPrimaryStep(
   return "approve_start";
 }
 
+function sanitizePluginToolSegment(raw: string): string {
+  const sanitized = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return sanitized.length > 0 ? sanitized : "tool";
+}
+
 export function formatQualifiedPluginToolName(
   pluginId: string,
   toolName: string,
 ): string {
-  return `plugin.${pluginId.trim()}.${toolName.trim()}`;
+  return `plugin__${sanitizePluginToolSegment(pluginId)}__${sanitizePluginToolSegment(toolName)}`;
 }
 
 export function countAutoApprovedTools(record: PluginRecord): number {

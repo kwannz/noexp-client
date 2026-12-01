@@ -12,6 +12,7 @@ use crate::tools::delegate::{
     BuiltInRole, MAX_DELEGATE_DURATION_SECS, MAX_DELEGATE_TOOL_STEPS, MIN_DELEGATE_DURATION_SECS,
     MIN_DELEGATE_TOOL_STEPS,
 };
+use crate::tools::plugin_tool::format_plugin_tool_name;
 use crate::tools::spec::all_canonical_tool_specs;
 
 /// Snapshot of enabled plugin tools captured at run start so mid-run plugin changes
@@ -25,7 +26,7 @@ impl FrozenPluginSnapshot {
     pub fn qualified_names(&self) -> Vec<String> {
         self.tools
             .iter()
-            .map(|t| format!("plugin.{}.{}", t.plugin_id, t.name))
+            .map(|t| format_plugin_tool_name(&t.plugin_id, &t.name))
             .collect()
     }
 }

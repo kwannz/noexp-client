@@ -373,14 +373,14 @@ pub fn normalize_claude_messages(messages: &[Value]) -> Vec<Value> {
     merged
         .into_iter()
         .map(|(role, blocks)| {
-            if blocks.len() == 1 {
-                if blocks[0].get("type").and_then(Value::as_str) == Some("text") {
-                    if let Some(text) = blocks[0].get("text").and_then(Value::as_str) {
-                        return json!({
-                            "role": role,
-                            "content": text,
-                        });
-                    }
+            if blocks.len() == 1
+                && blocks[0].get("type").and_then(Value::as_str) == Some("text")
+            {
+                if let Some(text) = blocks[0].get("text").and_then(Value::as_str) {
+                    return json!({
+                        "role": role,
+                        "content": text,
+                    });
                 }
             }
             json!({

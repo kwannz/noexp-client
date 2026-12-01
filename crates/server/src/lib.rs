@@ -278,7 +278,8 @@ pub async fn start_server_with_context_and_config(
     config: ServerConfig,
     instance_lock: Option<InstanceLock>,
 ) -> AppResult<StartedServer> {
-    let (auth, bootstrap_token) = AuthManager::new();
+    let (auth, bootstrap_token) =
+        AuthManager::with_reporter_token(app::process_reporter_token());
     start_server_with_auth(ctx, config, auth, bootstrap_token, instance_lock).await
 }
 

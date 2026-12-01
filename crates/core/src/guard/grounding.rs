@@ -385,7 +385,7 @@ fn segment_has_non_executing_flag(normalized_lower: &str) -> bool {
         return true;
     }
     // `make -n` is dry-run
-    tokens.first() == Some(&"make") && tokens.iter().any(|tok| *tok == "-n")
+    tokens.first() == Some(&"make") && tokens.contains(&"-n")
 }
 
 /// Splits a shell command line into sub-command segments (`&&`, `;`, `|`), strips

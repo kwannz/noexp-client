@@ -14,8 +14,8 @@ pub use grounding::{
 pub use workspace_sandbox::{
     check_fixed_command_baseline, evaluate_workspace_action, has_shell_control_operators,
     is_read_only_inspection_command, is_safe_session_prefix, matches_any_command_prefix,
-    matches_command_prefix, resolve_sandboxed_path, suggest_command_prefix, FixedBaselineViolation,
-    PermissionVerdict, WorkspaceAction,
+    matches_command_prefix, resolve_sandboxed_path, resolve_terminal_cwd, suggest_command_prefix,
+    FixedBaselineViolation, PermissionVerdict, WorkspaceAction,
 };
 pub use guardrails::{
     assess_browser_actions, assess_ssh_command, assess_ssh_command_with_policy,

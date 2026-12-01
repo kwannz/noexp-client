@@ -20,6 +20,7 @@ use crate::context::recall::{
 use crate::run::events::{emit_error, RunTraceRecorder};
 use crate::run::protocol_helpers::is_browser_tool_enabled;
 use crate::run::runner::PreparedRun;
+use crate::tools::plugin_tool::{LEGACY_PLUGIN_TOOL_PREFIX, PLUGIN_TOOL_PREFIX};
 use crate::tools::spec::ActiveToolFlags;
 use crate::tools::SshManager;
 
@@ -29,7 +30,8 @@ use crate::tools::SshManager;
 /// require `AskGate`.
 pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
     matches!(tool_name, "ego_browser_run" | "ssh_exec" | "fetch_ref")
-        || tool_name.starts_with("plugin.")
+        || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
+        || tool_name.starts_with(LEGACY_PLUGIN_TOOL_PREFIX)
 }
 
 /// Resolves mounted palaces for a conversation and identifies which ones are `keyword_only`.
@@ -343,7 +345,7 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
         for node in slice {
             distill_turns.push(DistillableTurn {
                 message_id: node.id.clone(),
-                role: node.role.clone(),
+                role: node.role,
                 content: node.content.clone(),
                 tainted_by_untrusted: segment_has_tool_output || node.role != MessageRole::User,
             });

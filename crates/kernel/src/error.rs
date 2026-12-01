@@ -24,6 +24,16 @@ pub struct AppErrorPayload {
     #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
 }
 
+#[derive(Debug)]
+pub struct CodedErrorMeta {
+    pub detail: String,
+    pub causes: Vec<String>,
+    pub run_id: Option<String>,
+    pub source_file: Option<String>,
+    pub source_line: Option<u32>,
+    pub module_path: Option<String>,
+}
+
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("Storage error: {0}")] Storage(String),
@@ -36,10 +46,10 @@ pub enum AppError {
     #[error("Loop broken: {0}")] LoopBroken(String),
     #[error("SSH error: {0}")] Ssh(String),
     #[error("Internal error: {0}")] Internal(String),
-    #[error("[{code}] {detail}")]
-    Coded { code: String, class: ErrorClass, detail: String, causes: Vec<String>, run_id: Option<String>, source_file: Option<String>, source_line: Option<u32>, module_path: Option<String> },
-    #[error("Bug [{code}]: {detail}")]
-    Bug { code: String, detail: String, causes: Vec<String>, run_id: Option<String>, source_file: Option<String>, source_line: Option<u32>, module_path: Option<String> },
+    #[error("[{code}] {}", meta.detail)]
+    Coded { code: String, class: ErrorClass, meta: Box<CodedErrorMeta> },
+    #[error("Bug [{code}]: {}", meta.detail)]
+    Bug { code: String, meta: Box<CodedErrorMeta> },
 }
 
 impl AppError {
@@ -47,16 +57,31 @@ impl AppError {
     pub fn coded(code: impl Into<String>, class: ErrorClass, detail: impl Into<String>) -> Self {
         let loc = Location::caller();
         Self::Coded {
-            code: code.into(), class, detail: detail.into(), causes: Vec::new(), run_id: None,
-            source_file: Some(normalize_source_file(loc.file())), source_line: Some(loc.line()), module_path: None,
+            code: code.into(),
+            class,
+            meta: Box::new(CodedErrorMeta {
+                detail: detail.into(),
+                causes: Vec::new(),
+                run_id: None,
+                source_file: Some(normalize_source_file(loc.file())),
+                source_line: Some(loc.line()),
+                module_path: None,
+            }),
         }
     }
 
     pub fn bug(code: impl Into<String>, detail: impl Into<String>, file: &'static str, line: u32) -> Self {
         let norm = normalize_source_file(file);
         Self::Bug {
-            code: code.into(), detail: detail.into(), causes: vec![format!("at {norm}:{line}")], run_id: None,
-            source_file: Some(norm), source_line: Some(line), module_path: None,
+            code: code.into(),
+            meta: Box::new(CodedErrorMeta {
+                detail: detail.into(),
+                causes: vec![format!("at {norm}:{line}")],
+                run_id: None,
+                source_file: Some(norm),
+                source_line: Some(line),
+                module_path: None,
+            }),
         }
     }
 
@@ -64,39 +89,45 @@ impl AppError {
         match self {
             s @ (Self::Coded { .. } | Self::Bug { .. }) => s,
             other => Self::Coded {
-                code: other.code().to_string(), class: other.class(), detail: other.detail().to_string(),
-                causes: Vec::new(), run_id: None, source_file: None, source_line: None, module_path: None,
+                code: other.code().to_string(),
+                class: other.class(),
+                meta: Box::new(CodedErrorMeta {
+                    detail: other.detail().to_string(),
+                    causes: Vec::new(),
+                    run_id: None,
+                    source_file: None,
+                    source_line: None,
+                    module_path: None,
+                }),
             },
         }
     }
 
     pub fn with_cause(self, cause: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
-        if let Self::Coded { causes, .. } | Self::Bug { causes, .. } = &mut s { causes.push(cause.into()); }
+        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.causes.push(cause.into()); }
         s
     }
 
     pub fn with_run_id(self, id: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
-        if let Self::Coded { run_id, .. } | Self::Bug { run_id, .. } = &mut s { *run_id = Some(id.into()); }
+        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.run_id = Some(id.into()); }
         s
     }
 
     pub fn with_location(self, file: &str, line: u32, module: Option<&str>) -> Self {
         let mut s = self.promote_to_coded();
-        if let Self::Coded { source_file, source_line, module_path, .. }
-            | Self::Bug { source_file, source_line, module_path, .. } = &mut s
-        {
-            *source_file = Some(normalize_source_file(file));
-            *source_line = Some(line);
-            if let Some(m) = module { *module_path = Some(m.to_string()); }
+        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s {
+            meta.source_file = Some(normalize_source_file(file));
+            meta.source_line = Some(line);
+            if let Some(m) = module { meta.module_path = Some(m.to_string()); }
         }
         s
     }
 
     pub fn with_module(self, module: impl Into<String>) -> Self {
         let mut s = self.promote_to_coded();
-        if let Self::Coded { module_path, .. } | Self::Bug { module_path, .. } = &mut s { *module_path = Some(module.into()); }
+        if let Self::Coded { meta, .. } | Self::Bug { meta, .. } = &mut s { meta.module_path = Some(module.into()); }
         s
     }
 
@@ -120,15 +151,16 @@ impl AppError {
         match self {
             Self::Storage(s) | Self::NotFound(s) | Self::InvalidInput(s) | Self::Gateway(s) | Self::Browser(s)
             | Self::ApprovalRejected(s) | Self::Cancelled(s) | Self::LoopBroken(s) | Self::Ssh(s)
-            | Self::Internal(s) | Self::Coded { detail: s, .. } | Self::Bug { detail: s, .. } => s.as_str(),
+            | Self::Internal(s) => s.as_str(),
+            Self::Coded { meta, .. } | Self::Bug { meta, .. } => meta.detail.as_str(),
         }
     }
 
-    pub fn causes(&self) -> &[String] { match self { Self::Coded { causes, .. } | Self::Bug { causes, .. } => causes.as_slice(), _ => &[] } }
-    pub fn run_id(&self) -> Option<&str> { match self { Self::Coded { run_id, .. } | Self::Bug { run_id, .. } => run_id.as_deref(), _ => None } }
-    pub fn source_file(&self) -> Option<&str> { match self { Self::Coded { source_file, .. } | Self::Bug { source_file, .. } => source_file.as_deref(), _ => None } }
-    pub fn source_line(&self) -> Option<u32> { match self { Self::Coded { source_line, .. } | Self::Bug { source_line, .. } => *source_line, _ => None } }
-    pub fn module_path(&self) -> Option<&str> { match self { Self::Coded { module_path, .. } | Self::Bug { module_path, .. } => module_path.as_deref(), _ => None } }
+    pub fn causes(&self) -> &[String] { match self { Self::Coded { meta, .. } | Self::Bug { meta, .. } => meta.causes.as_slice(), _ => &[] } }
+    pub fn run_id(&self) -> Option<&str> { match self { Self::Coded { meta, .. } | Self::Bug { meta, .. } => meta.run_id.as_deref(), _ => None } }
+    pub fn source_file(&self) -> Option<&str> { match self { Self::Coded { meta, .. } | Self::Bug { meta, .. } => meta.source_file.as_deref(), _ => None } }
+    pub fn source_line(&self) -> Option<u32> { match self { Self::Coded { meta, .. } | Self::Bug { meta, .. } => meta.source_line, _ => None } }
+    pub fn module_path(&self) -> Option<&str> { match self { Self::Coded { meta, .. } | Self::Bug { meta, .. } => meta.module_path.as_deref(), _ => None } }
 
     pub fn to_payload(&self) -> AppErrorPayload {
         AppErrorPayload {

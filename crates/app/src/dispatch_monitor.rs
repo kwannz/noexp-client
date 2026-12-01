@@ -16,6 +16,7 @@ const MAX_FEEDBACK_TRACE_EVENTS: usize = 25;
 const MAX_FEEDBACK_LOG_LINES: usize = 20;
 
 impl AppContext {
+    #[allow(clippy::result_large_err)]
     pub async fn try_dispatch_monitor(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
         match cmd {
             Command::SubmitFeedback {

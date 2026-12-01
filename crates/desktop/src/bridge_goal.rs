@@ -26,6 +26,11 @@ pub fn submit_feedback(
     conversation_id: Option<String>,
     tags: Option<Vec<String>>,
 ) -> AppResult<FeedbackReport> {
+    #[allow(clippy::manual_unwrap_or_default)]
+    let normalized_tags = match tags {
+        Some(list) => list,
+        None => Vec::new(),
+    };
     state.submit_feedback(
         title,
         description,
@@ -35,7 +40,7 @@ pub fn submit_feedback(
         module_path,
         run_id,
         conversation_id,
-        tags.unwrap_or_else(Vec::new),
+        normalized_tags,
     )
 }
 

@@ -19,7 +19,7 @@ mod tests_dispatch;
 
 pub use background_tracker::BackgroundTaskTracker;
 pub use logging::{enforce_log_retention, init_logging, TracingLogSink};
-pub use net::report::sanitize_log_line;
+pub use net::report::{process_reporter_token, sanitize_log_line, REPORTER_TOKEN_HEADER};
 pub use preview::{PREVIEW_SANDBOX_CSP, PREVIEW_SANDBOX_HTML};
 pub use scheduler::{spawn_scheduler_loop, SchedulerHandle, DEFAULT_SCHEDULER_POLL_SECS};
 pub use store::{InstanceLock, DEFAULT_DB_FILE_NAME};

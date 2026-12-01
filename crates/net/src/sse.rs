@@ -142,7 +142,7 @@ pub fn effective_first_byte_timeout(base: Duration, payload_bytes: usize) -> Dur
 
 fn format_retry_after_tag(retry_after: Duration) -> String {
     let ms = retry_after.as_millis();
-    if ms > 0 && ms % 1000 == 0 {
+    if ms > 0 && ms.is_multiple_of(1000) {
         format!(" (retry-after: {}s)", ms / 1000)
     } else {
         format!(" (retry-after: {ms}ms)")
@@ -202,6 +202,7 @@ fn collect_non_sse_line(trimmed: &str, saw_sse_data: &mut bool, non_sse_body: &m
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_protocol_line(
     protocol: StreamProtocol,
     trimmed: &str,

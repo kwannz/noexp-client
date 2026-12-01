@@ -710,10 +710,8 @@ pub async fn rollback_checkpoint(cwd: &str, snapshot_ref: &str) -> AppResult<Str
         }
         let target = dir.join(&rel);
         if let Ok(meta) = fs::symlink_metadata(&target) {
-            if meta.is_file() || meta.file_type().is_symlink() {
-                if fs::remove_file(&target).is_ok() {
-                    removed_extra = removed_extra.saturating_add(1);
-                }
+            if (meta.is_file() || meta.file_type().is_symlink()) && fs::remove_file(&target).is_ok() {
+                removed_extra = removed_extra.saturating_add(1);
             }
         }
     }

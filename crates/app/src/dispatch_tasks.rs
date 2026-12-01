@@ -12,6 +12,7 @@ use kernel::{
 use crate::wiring::AppContext;
 
 impl AppContext {
+    #[allow(clippy::result_large_err)]
     pub async fn try_dispatch_tasks(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
         match cmd {
             Command::ListTodos { include_done, tag } => Ok(self

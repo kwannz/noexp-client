@@ -138,6 +138,29 @@ impl BackgroundTaskTracker {
         info
     }
 
+    /// Mirrors an externally emitted `BackgroundTaskInfo` (e.g. from `core::tools::workspace_tools`
+    /// `workspace_terminal_exec`) into the tracker registry without re-emitting a duplicate event.
+    pub fn record_external_task(&self, mut info: BackgroundTaskInfo, target_id: Option<String>) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.entries.get(&info.task_id) {
+            info.started_at = existing.info.started_at.clone();
+        }
+        info.cancellable = info.cancellable && is_active_status(info.status);
+        let id = info.task_id.clone();
+        guard.entries.insert(
+            id,
+            TrackedEntry {
+                info,
+                target_id,
+                cancel_fn: None,
+            },
+        );
+        prune_finished_locked(&mut guard);
+    }
+
     /// Updates status, progress, stage, run_id, or log summary of an existing task and broadcasts.
     #[allow(clippy::too_many_arguments)]
     pub fn update_task(
@@ -715,6 +738,16 @@ impl EventSink for AgentRunTrackingSink {
                 if !is_root {
                     return;
                 }
+            }
+            HarnessEvent::BackgroundTaskUpdated(info) => {
+                let target_id = if info.kind == BackgroundTaskKind::Terminal {
+                    info.task_id
+                        .strip_prefix("term:")
+                        .map(ToString::to_string)
+                } else {
+                    info.run_id.clone()
+                };
+                self.tracker.record_external_task(info.clone(), target_id);
             }
             HarnessEvent::Done(d) => {
                 self.tracker.finish_task(

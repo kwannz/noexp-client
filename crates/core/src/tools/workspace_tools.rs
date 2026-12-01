@@ -18,10 +18,13 @@ use crate::guard::{
     WorkspaceAction,
 };
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, ErrorClass, EventSink, GlobalConfig,
-    HarnessEvent, OffloadedRef, PermissionMode, RunTraceEvent, Store, TerminalExecRequest,
-    TerminalExecResult, TerminalStreamChunkPayload, WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
+    AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, BackgroundTaskKind,
+    BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, HarnessEvent, OffloadedRef,
+    PermissionMode, RunTraceEvent, Store, TerminalExecRequest, TerminalExecResult,
+    TerminalStreamChunkPayload, WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
+
+type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
 pub const WORKSPACE_READ_TOOL_NAME: &str = "workspace_read_file";
 pub const WORKSPACE_WRITE_TOOL_NAME: &str = "workspace_write_file";
@@ -294,8 +297,7 @@ pub async fn execute_workspace_terminal_exec(
     let sink_for_chunk = Arc::clone(&ctx.sink);
     let exec_id_for_chunk = exec_id.clone();
     let conv_for_chunk = ctx.conversation_id.to_string();
-    let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
-        Arc::new(move |stream, chunk| {
+    let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
         sink_for_chunk.emit(HarnessEvent::TerminalStreamChunk(
             TerminalStreamChunkPayload {
                 exec_id: exec_id_for_chunk.clone(),
@@ -312,6 +314,38 @@ pub async fn execute_workspace_terminal_exec(
             "Terminal command cancelled before start (exec_id={exec_id})"
         )));
     }
+
+    let bg_task_id = format!("term:{exec_id}");
+    let started_at = Utc::now().to_rfc3339();
+    let cmd_title: String = format!("$ {}", cmd.chars().take(70).collect::<String>());
+    let emit_bg = |status: BackgroundTaskStatus, stage: &str, log_summary: String, progress: Option<u8>| {
+        let cancellable = matches!(
+            status,
+            BackgroundTaskStatus::Queued
+                | BackgroundTaskStatus::Running
+                | BackgroundTaskStatus::AwaitingApproval
+        );
+        ctx.sink.emit(HarnessEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
+            task_id: bg_task_id.clone(),
+            kind: BackgroundTaskKind::Terminal,
+            title: cmd_title.clone(),
+            status,
+            conversation_id: Some(ctx.conversation_id.to_string()),
+            run_id: Some(ctx.run_id.to_string()),
+            progress_pct: progress,
+            stage: Some(stage.to_string()),
+            log_summary,
+            started_at: started_at.clone(),
+            updated_at: Utc::now().to_rfc3339(),
+            cancellable,
+        }));
+    };
+    emit_bg(
+        BackgroundTaskStatus::Running,
+        "running",
+        format!("Running in {}", ctx.workspace_root.display()),
+        None,
+    );
 
     let exec_fut = host.exec_terminal(&req, Some(on_chunk));
     let mut result = tokio::select! {
@@ -332,11 +366,35 @@ pub async fn execute_workspace_terminal_exec(
                     "Failed to signal host terminal cancellation"
                 );
             }
+            emit_bg(
+                BackgroundTaskStatus::Cancelled,
+                "cancelled",
+                "Cancelled by run cancellation".to_string(),
+                None,
+            );
             return Err(AppError::Cancelled(format!(
                 "Terminal command cancelled (exec_id={exec_id})"
             )));
         }
-        outcome = exec_fut => outcome?,
+        outcome = exec_fut => match outcome {
+            Ok(res) => {
+                let (st, stage, pct) = if res.exit_code == 0 {
+                    (BackgroundTaskStatus::Completed, "completed", Some(100))
+                } else {
+                    (BackgroundTaskStatus::Failed, "failed", None)
+                };
+                emit_bg(st, stage, format!("exit={} ({}ms)", res.exit_code, res.duration_ms), pct);
+                res
+            }
+            Err(err) => {
+                let (st, stage) = match err {
+                    AppError::Cancelled(_) => (BackgroundTaskStatus::Cancelled, "cancelled"),
+                    _ => (BackgroundTaskStatus::Failed, "failed"),
+                };
+                emit_bg(st, stage, err.to_string(), None);
+                return Err(err);
+            }
+        },
     };
 
     // Offload oversized combined output into StoredOutput if driver did not already offload it.

@@ -309,6 +309,7 @@ impl McpStdioPluginHost {
     /// 2. Transitions `record.status` to `PluginStatus::Tampered`;
     /// 3. Clears EVERY tool's `auto_approve = false`;
     /// 4. Records the exact tamper reason in `record.last_error`.
+    ///
     /// Returns `Ok(true)` if tampering was detected and enforced, `Ok(false)` if valid.
     pub async fn verify_and_enforce_record(&self, record: &mut PluginRecord) -> AppResult<bool> {
         match verify_manifest_integrity(&record.manifest)? {

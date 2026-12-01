@@ -93,6 +93,7 @@ fn covered_message_ids(
     covered
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_effective_budget(
     fixed_system_prompt: &str,
     rolling_summary: Option<&str>,

@@ -224,7 +224,7 @@ impl RoutedMemoryStore {
         let embedding: Option<Vec<f32>> = if !cfg.keyword_only {
             let mut vecs = self
                 .embedder
-                .embed_with_model(&cfg.embedding_model, &[sanitized.clone()])
+                .embed_with_model(&cfg.embedding_model, std::slice::from_ref(&sanitized))
                 .await?;
             vecs.pop()
         } else {
@@ -295,7 +295,7 @@ impl RoutedMemoryStore {
             )));
         }
         let mut count = 0usize;
-        for (entry, vec) in normalized.into_iter().zip(vectors.into_iter()) {
+        for (entry, vec) in normalized.into_iter().zip(vectors) {
             let _saved = self.save(&entry, Some(&vec)).await?;
             count += 1;
         }

@@ -231,6 +231,7 @@ impl SqliteStore {
     }
 
     pub fn get_config(&self) -> AppResult<GlobalConfig> {
+        #[allow(clippy::manual_unwrap_or_default)]
         let stored_key = match self.secrets.get_api_key()? {
             Some(key) => key,
             None => String::new(),

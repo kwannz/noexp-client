@@ -69,7 +69,7 @@ pub fn build_project_context_block_with_limit(
             .worktree_path
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| status.root_path.as_str());
+            .unwrap_or(status.root_path.as_str());
         if !active_dir.trim().is_empty() {
             meta_lines.push(format!("Workspace Path: {active_dir}"));
         }

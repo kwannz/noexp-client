@@ -246,7 +246,7 @@ pub async fn auto_distill_pure_user_memories(
     };
 
     let mut saved_entries = Vec::with_capacity(candidates.len());
-    for (cand, vec_opt) in candidates.into_iter().zip(embeddings.into_iter()) {
+    for (cand, vec_opt) in candidates.into_iter().zip(embeddings) {
         let entry = MemoryEntry {
             id: Uuid::new_v4().to_string(),
             palace_id: writable_palace_id.to_string(),

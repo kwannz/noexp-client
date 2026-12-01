@@ -230,7 +230,22 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
             "delete_conversation must clear session allowed prefixes"
         );
 
-        // 5. Unbound terminal AllowSessionPrefix reads/writes consistent "terminal" session key
+        // 5. Unbound terminal rejects arbitrary cwd (GRD-034) and shares "terminal" session key
+        let rejected_cwd = ctx
+            .execute_terminal_command(
+                TerminalExecRequest {
+                    exec_id: None,
+                    conversation_id: None,
+                    cwd: Some(dir.path().to_string_lossy().to_string()),
+                    command: "echo should-reject".to_string(),
+                    timeout_secs: Some(10),
+                },
+                Arc::clone(&noop_sink),
+            )
+            .await
+            .expect_err("unbound terminal with arbitrary cwd must be rejected");
+        assert_eq!(rejected_cwd.code(), "GRD-034");
+
         let unbound_asks = Arc::new(AtomicUsize::new(0));
         let unbound_asks_c = Arc::clone(&unbound_asks);
         let ctx_u = Arc::clone(&ctx);
@@ -257,7 +272,7 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
                 TerminalExecRequest {
                     exec_id: None,
                     conversation_id: None,
-                    cwd: Some(dir.path().to_string_lossy().to_string()),
+                    cwd: None,
                     command: "echo unbound-1 first".to_string(),
                     timeout_secs: Some(10),
                 },
@@ -274,7 +289,7 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
                 TerminalExecRequest {
                     exec_id: None,
                     conversation_id: None,
-                    cwd: Some(dir.path().to_string_lossy().to_string()),
+                    cwd: None,
                     command: "echo unbound-1 second".to_string(),
                     timeout_secs: Some(10),
                 },
