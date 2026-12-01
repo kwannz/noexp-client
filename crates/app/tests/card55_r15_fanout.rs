@@ -700,20 +700,30 @@ fn r15_macos_r1_sandbox_isolates_sibling_fanout_worktrees() {
         .expect("create conv");
     let repo_str = repo_dir.path().to_string_lossy().into_owned();
     ctx.bind_workspace(&conv.id, Some(&repo_str)).expect("bind repo");
-    ctx.create_git_worktree(&conv.id, "yolo-sandbox-wt")
+    // Use Collaborate + approved AskGate so the probe command reaches the real OS Seatbelt sandbox
+    // (YOLO's M5 pre-flight GRD-030 would otherwise deny outside-workspace paths before spawning).
+    ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
         .await
-        .expect("create yolo worktree");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::Yolo)
-        .await
-        .expect("set yolo mode");
+        .expect("set collaborate mode");
+    ctx.store
+        .grant_conversation_file_edit(&conv.id)
+        .expect("grant file edit");
     let sink = Arc::new(RecordingSink::new());
+    let gate_for_sink = Arc::clone(&ctx.approval_gate);
+    let rec_for_sink = Arc::clone(&sink);
+    let approving_sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+        if let RunEvent::AskRequired(ref req) = ev {
+            let _ = gate_for_sink.resolve_approval(&req.request_id, true, None);
+        }
+        rec_for_sink.emit(ev);
+    });
 
     let session = ctx
         .start_prompt_fanout(
             &conv.id,
             "Test sandbox isolation",
             &["model-writer".to_string(), "model-probe".to_string()],
-            sink.clone(),
+            approving_sink,
         )
         .await
         .expect("start sandbox fanout");
