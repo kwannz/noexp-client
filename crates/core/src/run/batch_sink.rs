@@ -52,6 +52,7 @@ impl EventSink for SequencingSink {
             RunEvent::Reasoning(p) => p.seq = Some(self.next_seq(&p.run_id)),
             RunEvent::Delta(p) => p.seq = Some(self.next_seq(&p.run_id)),
             RunEvent::AttemptReset(p) => p.seq = Some(self.next_seq(&p.run_id)),
+            RunEvent::UsageUpdate(p) => p.seq = Some(self.next_seq(&p.run_id)),
             RunEvent::AskRequired(_)
             | RunEvent::AskResolved(_)
             | RunEvent::BrowserSpaceUpdated(_)
@@ -115,7 +116,8 @@ impl PendingStreamEvent {
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
-                | RunEvent::QueueUpdated(_) => false,
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::UsageUpdate(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
                 RunEvent::Reasoning(inc)
@@ -139,7 +141,8 @@ impl PendingStreamEvent {
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
-                | RunEvent::QueueUpdated(_) => false,
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::UsageUpdate(_) => false,
             },
             Self::Terminal(buf) => match incoming {
                 RunEvent::TerminalStreamChunk(inc)
@@ -163,7 +166,8 @@ impl PendingStreamEvent {
                 | RunEvent::SshStatusUpdated(_)
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
-                | RunEvent::QueueUpdated(_) => false,
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::UsageUpdate(_) => false,
             },
         }
     }
@@ -325,7 +329,8 @@ impl CoalescingEventSink {
             | RunEvent::SshStatusUpdated(_)
             | RunEvent::MemoryRemembered(_)
             | RunEvent::BackgroundTaskUpdated(_)
-            | RunEvent::QueueUpdated(_)) => Err(other),
+            | RunEvent::QueueUpdated(_)
+            | RunEvent::UsageUpdate(_)) => Err(other),
         }
     }
 }

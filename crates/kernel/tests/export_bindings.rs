@@ -16,7 +16,7 @@ use kernel::{
     PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
     QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
-    RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    RunStartedResponse, RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
     SshExecResult, SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
@@ -133,6 +133,7 @@ fn export_all_to_dir(dir: &Path) {
     RunAttemptResetPayload::export_all_to(dir).expect("export RunAttemptResetPayload");
     RunDonePayload::export_all_to(dir).expect("export RunDonePayload");
     RunErrorPayload::export_all_to(dir).expect("export RunErrorPayload");
+    RunUsagePayload::export_all_to(dir).expect("export RunUsagePayload");
     AskResolvedPayload::export_all_to(dir).expect("export AskResolvedPayload");
     MemoryRememberedPayload::export_all_to(dir).expect("export MemoryRememberedPayload");
     RunEvent::export_all_to(dir).expect("export RunEvent");

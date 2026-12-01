@@ -525,4 +525,17 @@ export const enExt = {
   "queue.saveEditAria": "Save edit",
   "queue.cancelEditAria": "Cancel edit",
   "queue.dispatchedBadge": "Running",
+
+  // R7 Gateway-Only Token Usage Meter (usage.*)
+  "usage.unknown": "Unknown",
+  "usage.meterAria": "Context usage and conversation token totals",
+  "usage.popoverTitle": "Token Usage",
+  "usage.gatewaySourceTag": "Gateway",
+  "usage.contextOccupied": "Context Occupancy",
+  "usage.lastInput": "Last Turn Input",
+  "usage.lastOutput": "Last Turn Output",
+  "usage.conversationTotalsTitle": "Conversation Cumulative",
+  "usage.totalInput": "Total Input",
+  "usage.totalOutput": "Total Output",
+  "usage.thresholdLegend": "Compaction thresholds",
 } as const;

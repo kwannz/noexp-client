@@ -77,6 +77,7 @@ export type { RunPhase } from "./RunPhase";
 export type { RunPhasePayload } from "./RunPhasePayload";
 export type { RunStartedResponse } from "./RunStartedResponse";
 export type { RunTraceEvent } from "./RunTraceEvent";
+export type { RunUsagePayload } from "./RunUsagePayload";
 export type { ScheduleJob } from "./ScheduleJob";
 export type { ScheduleRunRecord } from "./ScheduleRunRecord";
 export type { ScheduleTrigger } from "./ScheduleTrigger";

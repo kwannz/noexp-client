@@ -494,4 +494,16 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "queue.saveEditAria": "保存编辑",
   "queue.cancelEditAria": "取消编辑",
   "queue.dispatchedBadge": "已发出",
+
+  "usage.unknown": "未知",
+  "usage.meterAria": "查看上下文占用与对话累计用量",
+  "usage.popoverTitle": "上下文与用量",
+  "usage.gatewaySourceTag": "网关实测",
+  "usage.contextOccupied": "当前上下文占用",
+  "usage.lastInput": "本轮输入",
+  "usage.lastOutput": "本轮输出",
+  "usage.conversationTotalsTitle": "本次对话累计",
+  "usage.totalInput": "累计输入",
+  "usage.totalOutput": "累计输出",
+  "usage.thresholdLegend": "压缩阈值",
 };

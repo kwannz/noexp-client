@@ -27,6 +27,7 @@ import { useRunEvents } from "@/app/useRunEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useQueueState } from "@/app/useQueueState";
+import { useUsageState } from "@/app/useUsageState";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
@@ -35,6 +36,7 @@ import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
 import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
+import { UsageMeter } from "@/features/chat/UsageMeter";
 import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -516,6 +518,8 @@ export function App() {
     showToast,
   });
 
+  const activeUsage = useUsageState(activeConvId);
+
   // Derived objects
   const activePreset = useMemo(
     () => presets.find((p) => p.id === selectedPresetId) ?? null,
@@ -713,6 +717,7 @@ export function App() {
                 onClear={handleClearQueue}
               />
             }
+            usageSlot={<UsageMeter usage={activeUsage} />}
             onCancel={() => void handleCancel()}
             permissionMode={activePermissionMode}
             onChangePermissionMode={(mode) =>

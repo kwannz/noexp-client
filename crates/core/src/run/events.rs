@@ -469,6 +469,16 @@ impl EventSink for TerminalTrackingSink {
                         true
                     }
                 }
+                RunEvent::UsageUpdate(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    if state.phase.is_terminal() {
+                        false
+                    } else {
+                        state.next_seq = state.next_seq.saturating_add(1);
+                        payload.seq = Some(state.next_seq);
+                        true
+                    }
+                }
                 RunEvent::AskRequired(_)
                 | RunEvent::AskResolved(_)
                 | RunEvent::BrowserSpaceUpdated(_)

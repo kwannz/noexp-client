@@ -494,4 +494,16 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "queue.saveEditAria": "儲存編輯",
   "queue.cancelEditAria": "取消編輯",
   "queue.dispatchedBadge": "已發出",
+
+  "usage.unknown": "未知",
+  "usage.meterAria": "檢視上下文占用與對話累計用量",
+  "usage.popoverTitle": "上下文與用量",
+  "usage.gatewaySourceTag": "閘道實測",
+  "usage.contextOccupied": "目前上下文占用",
+  "usage.lastInput": "本輪輸入",
+  "usage.lastOutput": "本輪輸出",
+  "usage.conversationTotalsTitle": "本次對話累計",
+  "usage.totalInput": "累計輸入",
+  "usage.totalOutput": "累計輸出",
+  "usage.thresholdLegend": "壓縮閾值",
 };

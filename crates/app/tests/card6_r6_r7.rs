@@ -718,3 +718,220 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
     assert_eq!(snap.items[0].status, QueuedMessageStatus::Pending);
     assert_eq!(snap.items[0].dispatched_run_id, None);
 }
+
+fn sse_text_reply_with_usage(content: &str, prompt_tokens: u64, completion_tokens: u64) -> String {
+    let chunk1 = json!({
+        "choices": [{
+            "delta": { "content": content }
+        }]
+    });
+    let chunk2 = json!({
+        "choices": [],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+    });
+    format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
+}
+
+#[test]
+fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation() {
+    run_async(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let call_num = Arc::new(AtomicUsize::new(0));
+        let call_srv = Arc::clone(&call_num);
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let ctr = Arc::clone(&call_srv);
+                tokio::spawn(async move {
+                    let _raw = read_http_req(&mut socket).await;
+                    let idx = ctr.fetch_add(1, Ordering::SeqCst);
+                    let sse = if idx == 0 {
+                        sse_text_reply_with_usage("first reply", 420, 85)
+                    } else {
+                        sse_text_reply_with_usage("second reply", 610, 90)
+                    };
+                    let resp = sse_resp(&sse);
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        let ctx = AppContext::open_in_memory().expect("open ctx");
+        configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+        let conv = ctx
+            .create_conversation(Some("R7 Exact Usage".into()), Some("gpt-4.1".into()), None)
+            .expect("create conv");
+
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let evs_sink = Arc::clone(&events);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            evs_sink.lock().expect("lock events").push(ev);
+        });
+
+        // Call 1
+        let started1 = ctx
+            .send_message(
+                SendMessageRequest {
+                    conversation_id: conv.id.clone(),
+                    parent_id: None,
+                    content: "turn 1".to_string(),
+                    model: Some("gpt-4.1".to_string()),
+                    skill_id: None,
+                    attachments: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                    reasoning_effort: None,
+                },
+                Arc::clone(&sink),
+            )
+            .expect("send 1");
+        let done1 = wait_until(Duration::from_secs(5), || {
+            events
+                .lock()
+                .expect("lock")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started1.run_id))
+        })
+        .await;
+        assert!(done1, "run 1 must complete");
+
+        // Call 2 in same conversation
+        let started2 = ctx
+            .send_message(
+                SendMessageRequest {
+                    conversation_id: conv.id.clone(),
+                    parent_id: Some(started1.assistant_message_id.clone()),
+                    content: "turn 2".to_string(),
+                    model: Some("gpt-4.1".to_string()),
+                    skill_id: None,
+                    attachments: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                    reasoning_effort: None,
+                },
+                Arc::clone(&sink),
+            )
+            .expect("send 2");
+        let done2 = wait_until(Duration::from_secs(5), || {
+            events
+                .lock()
+                .expect("lock")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started2.run_id))
+        })
+        .await;
+        assert!(done2, "run 2 must complete");
+
+        let usage_events: Vec<kernel::RunUsagePayload> = events
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::UsageUpdate(u) => Some(u.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(usage_events.len(), 2, "Expected 1 UsageUpdate per model call");
+
+        assert_eq!(usage_events[0].input_tokens, Some(420));
+        assert_eq!(usage_events[0].output_tokens, Some(85));
+        assert_eq!(usage_events[0].context_tokens, Some(420));
+        assert!(usage_events[0].context_window.is_some_and(|w| w > 0));
+        assert_eq!(usage_events[0].conversation_input_tokens, Some(420));
+        assert_eq!(usage_events[0].conversation_output_tokens, Some(85));
+
+        assert_eq!(usage_events[1].input_tokens, Some(610));
+        assert_eq!(usage_events[1].output_tokens, Some(90));
+        assert_eq!(usage_events[1].context_tokens, Some(610));
+        assert_eq!(usage_events[1].conversation_input_tokens, Some(1030));
+        assert_eq!(usage_events[1].conversation_output_tokens, Some(175));
+    });
+}
+
+#[test]
+fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
+    run_async(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let _raw = read_http_req(&mut socket).await;
+                let resp = sse_resp(&sse_text_reply("reply without any gateway usage field"));
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let ctx = AppContext::open_in_memory().expect("open ctx");
+        configure_local_gateway(&ctx, &format!("http://{addr}/v1"));
+        let conv = ctx
+            .create_conversation(Some("R7 Null Usage".into()), Some("gpt-4.1".into()), None)
+            .expect("create conv");
+
+        let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let evs_sink = Arc::clone(&events);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            evs_sink.lock().expect("lock events").push(ev);
+        });
+
+        let started = ctx
+            .send_message(
+                SendMessageRequest {
+                    conversation_id: conv.id.clone(),
+                    parent_id: None,
+                    content: "tell me something long enough that an estimator would produce > 0 tokens".to_string(),
+                    model: Some("gpt-4.1".to_string()),
+                    skill_id: None,
+                    attachments: Vec::new(),
+                    enable_thinking: false,
+                    enable_browser: false,
+                    reasoning_effort: None,
+                },
+                Arc::clone(&sink),
+            )
+            .expect("send");
+        let done = wait_until(Duration::from_secs(5), || {
+            events
+                .lock()
+                .expect("lock")
+                .iter()
+                .any(|e| matches!(e, RunEvent::Done(d) if d.run_id == started.run_id))
+        })
+        .await;
+        assert!(done, "run must complete");
+
+        let usage_events: Vec<kernel::RunUsagePayload> = events
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::UsageUpdate(u) => Some(u.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(usage_events.len(), 1, "UsageUpdate must still fire when gateway omits usage");
+        let u = &usage_events[0];
+        assert_eq!(u.input_tokens, None, "ZERO estimation fallback for input_tokens");
+        assert_eq!(u.output_tokens, None, "ZERO estimation fallback for output_tokens");
+        assert_eq!(u.context_tokens, None, "ZERO estimation fallback for context_tokens");
+        assert_eq!(u.conversation_input_tokens, None);
+        assert_eq!(u.conversation_output_tokens, None);
+
+        let serialized = serde_json::to_value(u).expect("serialize RunUsagePayload");
+        assert!(serialized["inputTokens"].is_null());
+        assert!(serialized["outputTokens"].is_null());
+        assert!(serialized["contextTokens"].is_null());
+        assert!(serialized["conversationInputTokens"].is_null());
+        assert!(serialized["conversationOutputTokens"].is_null());
+    });
+}

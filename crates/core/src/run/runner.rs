@@ -53,6 +53,7 @@ use crate::run::memory_recall::{
     UntrustedCorpusRegistry,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
+use crate::run::usage_tracker::ConversationUsageTracker;
 use crate::run::workspace_hooks::{
     append_plan_markdown, build_provider_tool_lists, build_runtime_info_for_run,
     finish_or_retry_grounding, maybe_run_post_turn_hooks, refresh_provider_tool_lists,
@@ -135,6 +136,7 @@ pub struct RunEngine {
     pub(crate) untrusted_corpus: UntrustedCorpusRegistry,
     pub(crate) compacting_conversations: CompactionInFlightRegistry,
     pub(crate) injections: Arc<InjectRegistry>,
+    pub(crate) usage_tracker: Arc<ConversationUsageTracker>,
     pub(crate) background_cmds: Arc<BackgroundCommandManager>,
     pub(crate) wakeup_sink: Option<Arc<dyn EventSink>>,
     pub(crate) retry_base_backoff: Duration,
@@ -174,6 +176,7 @@ impl RunEngine {
             untrusted_corpus: Arc::new(Mutex::new(HashMap::new())),
             compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
             injections: Arc::new(InjectRegistry::new()),
+            usage_tracker: Arc::new(ConversationUsageTracker::new()),
             background_cmds: Arc::new(BackgroundCommandManager::new()),
             wakeup_sink: None,
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
@@ -223,7 +226,7 @@ impl RunEngine {
     pub fn is_conversation_active(&self, conversation_id: &str) -> bool { self.injections.active_run_for_conversation(conversation_id).is_some() }
     pub fn resources(&self) -> &RunResourceRegistry { &self.resources }
     pub fn resource_locks(&self) -> &Arc<KeyedResourceLocks> { &self.resource_locks }
-    pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); }
+    pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); self.usage_tracker.clear_conversation(conversation_id); }
 
     /// Signals immediate cancellation for an in-flight run.
     pub fn cancel_run(&self, run_id: &str) -> bool {

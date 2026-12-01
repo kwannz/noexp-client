@@ -590,7 +590,8 @@ impl AppContext {
                         | RunEvent::AskResolved(_)
                         | RunEvent::Done(_)
                         | RunEvent::Error(_)
-                        | RunEvent::QueueUpdated(_)) => sink.emit(ev),
+                        | RunEvent::QueueUpdated(_)
+                        | RunEvent::UsageUpdate(_)) => sink.emit(ev),
                         RunEvent::Phase(_)
                         | RunEvent::Reasoning(_)
                         | RunEvent::Delta(_)
