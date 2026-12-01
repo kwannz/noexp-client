@@ -332,19 +332,18 @@ export const enExt = {
 
   // Permission Modes (perm.*)
   "perm.mode.plan": "Plan",
-  "perm.mode.supervised": "Supervised",
-  "perm.mode.auto_edit": "Auto Edit",
-  "perm.mode.auto": "Auto",
+  "perm.mode.collaborate": "Collaborate",
+  "perm.mode.yolo": "YOLO",
   "perm.desc.plan": "Read-only planning. Blocks all file writes and mutating commands.",
-  "perm.desc.supervised": "Ask before every file write or terminal command.",
-  "perm.desc.auto_edit": "Auto-approve workspace file edits; still ask before terminal commands.",
-  "perm.desc.auto": "Auto-run sandboxed edits & allowed commands; fixed safety redlines still require confirmation.",
+  "perm.desc.collaborate": "Ask before workspace file edits or non-readonly commands; allows conversation-scoped file-edit grants.",
+  "perm.desc.yolo": "Auto-run sandboxed edits & commands inside a dedicated Git worktree; outside-workspace writes are denied and fixed safety rules still ask.",
   "perm.cycleTooltip": "Permission mode: {mode} (Shift+Tab to cycle)",
   "perm.selectorTitle": "Permission Mode",
   "perm.shiftTabHint": "Shift+Tab",
 
-  // Ask Session Prefix (ask.*)
+  // Ask Session Prefix & Conversation File-Edit Grant (ask.*)
   "ask.allowSessionPrefix": "Allow prefix for session ({prefix})",
+  "ask.allowConversationFileEdits": "Allow file edits in this conversation",
 
   // Managed Local Terminal (terminal.*)
   "terminal.title": "Local Terminal",
@@ -626,4 +625,33 @@ export const enExt = {
   "layout.dragHeaderHint": "Drag panel header across center line to swap sides",
   "layout.resizeSplitAria": "Resize split workspace",
   "layout.resizeSplitHint": "Drag to resize · Double-click to reset",
+
+  // M6 @ Mention Groups & 8 Localized Role Cards (composer.mentionGroup.*, m6.role.*)
+  "composer.mentionGroup.roles": "Roles",
+  "composer.mentionGroup.skills": "Skills",
+  "composer.mentionGroup.tools": "Tools",
+  "m6.role.researcher.name": "Researcher",
+  "m6.role.researcher.desc": "Browse online sources and deliver cited conclusions.",
+  "m6.role.researcher.caps": "Browser, Memory",
+  "m6.role.research_scientist.name": "Research Scientist",
+  "m6.role.research_scientist.desc": "Synthesize literature and propose testable hypotheses.",
+  "m6.role.research_scientist.caps": "Browser, Memory",
+  "m6.role.software_engineer.name": "Software Engineer",
+  "m6.role.software_engineer.desc": "Read code, make minimal changes, and run tests.",
+  "m6.role.software_engineer.caps": "Workspace, Terminal",
+  "m6.role.builder.name": "Builder",
+  "m6.role.builder.desc": "Produce pages, charts, and runnable examples.",
+  "m6.role.builder.caps": "Preview",
+  "m6.role.operator.name": "Operator",
+  "m6.role.operator.desc": "Inspect remote hosts and run operational commands.",
+  "m6.role.operator.caps": "SSH",
+  "m6.role.operations_specialist.name": "Operations Specialist",
+  "m6.role.operations_specialist.desc": "Analyze metrics and logs to pinpoint anomalies.",
+  "m6.role.operations_specialist.caps": "SSH, Memory",
+  "m6.role.verifier.name": "Verifier",
+  "m6.role.verifier.desc": "Check results item by item against acceptance criteria.",
+  "m6.role.verifier.caps": "Read-only",
+  "m6.role.general.name": "General Assistant",
+  "m6.role.general.desc": "Handle tasks outside specialized roles.",
+  "m6.role.general.caps": "Read-only",
 } as const;

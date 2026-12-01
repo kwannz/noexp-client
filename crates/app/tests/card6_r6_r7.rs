@@ -200,6 +200,7 @@ fn r6_queue_crud_ordering_and_completion_dispatch() {
                 enable_thinking: false,
                 enable_browser: false,
                 reasoning_effort: None,
+                direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             Arc::clone(&sink),
         )
@@ -416,6 +417,7 @@ fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
                 enable_thinking: false,
                 enable_browser: false,
                 reasoning_effort: None,
+                direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             Arc::clone(&sink),
         )
@@ -493,6 +495,7 @@ fn r6_failed_and_cancelled_runs_pause_queue_and_resume_dispatches() {
                 enable_thinking: false,
                 enable_browser: false,
                 reasoning_effort: None,
+                direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             Arc::clone(&sink),
         )
@@ -588,7 +591,8 @@ fn r6_inject_delivers_mid_run_between_tool_calls() {
         .expect("create conv");
     ctx.bind_workspace(&conv.id, Some(&ws.path().to_string_lossy()))
         .expect("bind ws");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
+    ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
+        .await
         .expect("set perm");
 
     let events: Arc<Mutex<Vec<RunEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -609,6 +613,7 @@ fn r6_inject_delivers_mid_run_between_tool_calls() {
                 enable_thinking: false,
                 enable_browser: false,
                 reasoning_effort: None,
+                direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             Arc::clone(&sink),
         )
@@ -826,6 +831,7 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
                     enable_thinking: false,
                     enable_browser: false,
                     reasoning_effort: None,
+                    direct_delegations: Vec::new(), preload_skills: Vec::new(),
                 },
                 Arc::clone(&sink),
             )
@@ -853,6 +859,7 @@ fn r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation
                     enable_thinking: false,
                     enable_browser: false,
                     reasoning_effort: None,
+                    direct_delegations: Vec::new(), preload_skills: Vec::new(),
                 },
                 Arc::clone(&sink),
             )
@@ -932,6 +939,7 @@ fn r7_gateway_omitted_usage_emits_null_with_zero_estimation() {
                     enable_thinking: false,
                     enable_browser: false,
                     reasoning_effort: None,
+                    direct_delegations: Vec::new(), preload_skills: Vec::new(),
                 },
                 Arc::clone(&sink),
             )

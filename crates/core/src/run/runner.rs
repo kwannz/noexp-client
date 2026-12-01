@@ -19,7 +19,7 @@ use kernel::{
 
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::AskGate;
-use crate::prompt::compiler::{build_base_system_prompt, compile_prompt_with_base_system};
+use crate::prompt::compiler::compile_prompt_with_base_system;
 use crate::run::concurrency::{
     AdaptiveConcurrency, KeyedResourceLocks, DEFAULT_SUB_RUN_CONCURRENCY,
 };
@@ -75,6 +75,9 @@ pub struct PreparedRun {
     pub enable_thinking: bool,
     pub reasoning_effort: ReasoningEffort,
     pub enable_browser: bool,
+    pub direct_delegations: Vec<kernel::DirectDelegation>,
+    pub preload_skills: Vec<String>,
+    pub(crate) should_refine_title: bool,
     pub(crate) cancel_rx: watch::Receiver<bool>,
     pub(crate) enqueued_at: Instant,
 }
@@ -373,10 +376,16 @@ impl RunEngine {
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunOutcome> {
         let is_root = prepared.is_root_run();
+        let should_refine_title = prepared.should_refine_title;
+        let title_sink = Arc::clone(&sink);
         let (result, tracked_sink, identity, guard) =
             self.run_guarded_inner(prepared, Arc::clone(&sink)).await;
         if let Err(ref err) = result {
             emit_terminal_failure_if_missing(&tracked_sink, &identity, err);
+        } else if let Ok(ref outcome) = result {
+            if !outcome.cancelled && should_refine_title {
+                self.maybe_spawn_title_refinement(&outcome.conversation_id, title_sink);
+            }
         }
         drop(guard);
         if is_root {
@@ -487,10 +496,24 @@ impl RunEngine {
         let active_plan = self.store.get_workflow_state(&prepared.conversation_id)?;
         let runtime_info =
             build_runtime_info_for_run(&prepared.model_id, prepared.reasoning_effort, Some(&conversation));
+        if prepared.is_root_run() && !prepared.direct_delegations.is_empty() {
+            let is_claude_dd = should_use_native_claude_api(
+                &config.gateway_base_url, Some(&model_spec), &prepared.model_id,
+            );
+            return self
+                .execute_direct_delegations_run(
+                    &mut prepared, &config, &model_spec, is_claude_dd, context_window,
+                    calibration_factor, window_is_estimated, &trace, Arc::clone(&sink),
+                )
+                .await;
+        }
+        let preloaded_skills = crate::run::workspace_hooks::preload_run_skills_if_any(
+            self, &conversation, &prepared, Arc::clone(&sink),
+        ).await?;
         let t_compile_base = Instant::now();
-        let base_system = build_base_system_prompt(
-            &config, preset.as_ref(), prepared.enable_thinking, prepared.enable_browser,
-            conversation.permission_mode, &runtime_info, active_plan.as_ref(),
+        let base_system = crate::run::workspace_hooks::build_base_system_prompt_for_run(
+            self, &config, preset.as_ref(), &conversation, prepared.enable_thinking,
+            prepared.enable_browser, &runtime_info, active_plan.as_ref(), &preloaded_skills,
         );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile_base);
 
@@ -568,6 +591,10 @@ impl RunEngine {
         let (mut untrusted_sources, mut tainted_by_untrusted) = init_run_untrusted_state(
             self.store.as_ref(), &self.untrusted_corpus, &prepared.conversation_id,
             project_context_block.as_deref(), &history_nodes,
+        );
+        crate::run::workspace_hooks::apply_workspace_skill_taint(
+            &self.untrusted_corpus, &prepared.conversation_id, &preloaded_skills,
+            &mut untrusted_sources, &mut tainted_by_untrusted,
         );
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile);
 
@@ -813,17 +840,7 @@ impl RunEngine {
                             total_content.push_str(&info.instructions);
                         }
                         let dur = reasoning_timer.finish();
-                        return self.finalize_completed(
-                            &prepared,
-                            &compiled,
-                            Some(&model_spec),
-                            total_content,
-                            total_reasoning,
-                            dur,
-                            total_reported_usage,
-                            &trace,
-                            sink.as_ref(),
-                        );
+                        return self.finalize_completed(&prepared, &compiled, Some(&model_spec), total_content, total_reasoning, dur, total_reported_usage, &trace, sink.as_ref());
                     }
                     Ok(ToolExecOutcome::PlanSubmitted(plan_md)) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
@@ -832,126 +849,47 @@ impl RunEngine {
                         let dur = reasoning_timer.finish();
                         return self.finalize_completed(&prepared, &compiled, Some(&model_spec), total_content, total_reasoning, dur, total_reported_usage, &trace, sink.as_ref());
                     }
-                    Ok(ToolExecOutcome::CapabilityGranted {
-                        capability,
-                        reason,
-                        payload,
-                    }) => {
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "capability_requested",
-                            None,
-                            format!("capability={capability:?} granted=true reason={reason}"),
-                        );
+                    Ok(ToolExecOutcome::CapabilityGranted { capability, reason, payload }) => {
+                        trace.record(RunPhase::ExecutingTool, turn, 0, step, "capability_requested", None, format!("capability={capability:?} granted=true reason={reason}"));
                         need_tool_refresh = true;
                         payload
                     }
                     Ok(ToolExecOutcome::Output(raw)) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
                         record_tool_untrusted_if_needed(&self.untrusted_corpus, &prepared.conversation_id, &tc.name, &raw, &mut untrusted_sources);
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "tool_done",
-                            None,
-                            format!("tool={} duration_ms={tool_elapsed_ms}", tc.name),
-                        );
+                        trace.record(RunPhase::ExecutingTool, turn, 0, step, "tool_done", None, format!("tool={} duration_ms={tool_elapsed_ms}", tc.name));
                         raw
                     }
                     Err(err @ AppError::ApprovalRejected(_)) => {
-                        self.persist_partial_output(
-                            &prepared.run_id,
-                            &prepared.assistant_message_id,
-                            &total_content,
-                            &total_reasoning,
-                            "approval_rejected",
-                        );
-                        trace.record(
-                            RunPhase::Failed,
-                            turn,
-                            0,
-                            step,
-                            "approval_rejected",
-                            Some(err.code()),
-                            err.to_string(),
-                        );
+                        self.persist_partial_output(&prepared.run_id, &prepared.assistant_message_id, &total_content, &total_reasoning, "approval_rejected");
+                        trace.record(RunPhase::Failed, turn, 0, step, "approval_rejected", Some(err.code()), err.to_string());
                         emit_error(sink.as_ref(), &prepared, &err.to_string(), None, true);
-                        emit_phase(
-                            sink.as_ref(),
-                            &prepared,
-                            RunPhase::Failed,
-                            Some(err.to_string()),
-                        );
+                        emit_phase(sink.as_ref(), &prepared, RunPhase::Failed, Some(err.to_string()));
                         return Err(err);
                     }
                     Err(err) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "failed");
-                        trace.record(
-                            RunPhase::ExecutingTool,
-                            turn,
-                            0,
-                            step,
-                            "tool_error",
-                            Some(err.code()),
-                            format!("tool={} error={}", tc.name, err.detail()),
-                        );
-                        log_app_error(
-                            &prepared.run_id,
-                            &prepared.conversation_id,
-                            "tool_exec_error",
-                            &err,
-                        );
+                        trace.record(RunPhase::ExecutingTool, turn, 0, step, "tool_error", Some(err.code()), format!("tool={} error={}", tc.name, err.detail()));
+                        log_app_error(&prepared.run_id, &prepared.conversation_id, "tool_exec_error", &err);
                         format!("Tool '{}' failed: {}", tc.name, err)
                     }
                 };
 
                 if is_claude {
-                    claude_tool_results.push(json!({
-                        "type": "tool_result",
-                        "tool_use_id": tc.id,
-                        "content": tool_text,
-                    }));
+                    claude_tool_results.push(json!({ "type": "tool_result", "tool_use_id": tc.id, "content": tool_text }));
                 } else {
-                    openai_messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": tool_text,
-                    }));
+                    openai_messages.push(json!({ "role": "tool", "tool_call_id": tc.id, "content": tool_text }));
                 }
             }
 
             if let Some((loop_err, exceeded_idx)) = loop_limit_tail {
-                return self
-                    .run_loop_limit_wrap_up(
-                        loop_err,
-                        turn,
-                        loop_guard.step,
-                        is_claude,
-                        &config,
-                        &compiled,
-                        &model_spec,
-                        &mut openai_messages,
-                        &claude_system,
-                        &mut claude_messages,
-                        &mut claude_tool_results,
-                        &output.tool_calls[exceeded_idx..],
-                        total_content,
-                        total_reasoning,
-                        total_reported_usage,
-                        &mut prepared,
-                        &mut reasoning_timer,
-                        &partial_buf,
-                        has_bound_workspace,
-                        &grounding_ledger,
-                        &trace,
-                        sink.as_ref(),
-                    )
-                    .await;
+                return self.run_loop_limit_wrap_up(
+                    loop_err, turn, loop_guard.step, is_claude, &config, &compiled, &model_spec,
+                    &mut openai_messages, &claude_system, &mut claude_messages, &mut claude_tool_results,
+                    &output.tool_calls[exceeded_idx..], total_content, total_reasoning, total_reported_usage,
+                    &mut prepared, &mut reasoning_timer, &partial_buf, has_bound_workspace,
+                    &grounding_ledger, &trace, sink.as_ref(),
+                ).await;
             }
 
             if need_tool_refresh {

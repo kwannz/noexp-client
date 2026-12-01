@@ -2,6 +2,7 @@ pub mod compiler;
 pub mod custom_roles;
 pub mod project_context;
 pub mod skill_and_role;
+pub mod skill_loader;
 pub mod templates;
 pub mod text_gen;
 

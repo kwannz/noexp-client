@@ -288,7 +288,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep1");
         ctx.runner.execute_run(p1, Arc::clone(&sink)).await.expect("run1");
@@ -311,7 +311,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep2");
         ctx.runner.execute_run(p2, Arc::clone(&sink)).await.expect("run2");
@@ -334,7 +334,7 @@ fn m14_space_persists_across_replies_and_closes_only_on_explicit_finish_or_delet
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: true,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .expect("prep3");
         ctx.runner.execute_run(p3, Arc::clone(&sink)).await.expect("run3");

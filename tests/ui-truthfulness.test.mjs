@@ -63,7 +63,7 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
     defaultModel: "gpt-5.4",
     globalUserRules: "",
     maxSelfHealRetries: 3,
-    defaultPermissionMode: "supervised",
+    defaultPermissionMode: "collaborate",
     strictGrounding: false,
     commandAllowPrefixes: [],
     commandDenyPrefixes: [],

@@ -156,6 +156,8 @@ pub trait Store: Send + Sync {
     fn enqueue_message(&self, _conversation_id: &str, _content: &str, _attachments: &[Attachment]) -> AppResult<QueuedMessage> { Err(AppError::Internal("message queue unsupported".to_string())) } fn update_queued_message(&self, _message_id: &str, _content: &str) -> AppResult<QueuedMessage> { Err(AppError::Internal("message queue unsupported".to_string())) }
     fn delete_queued_message(&self, _message_id: &str) -> AppResult<Option<String>> { Ok(None) } fn dequeue_next_queued_message(&self, _conversation_id: &str, _dispatched_run_id: &str) -> AppResult<Option<QueuedMessage>> { Ok(None) }
     fn set_message_queue_paused(&self, conversation_id: &str, paused: bool, reason: Option<&str>) -> AppResult<MessageQueueSnapshot> { Ok(MessageQueueSnapshot { conversation_id: conversation_id.to_string(), paused, pause_reason: reason.map(ToString::to_string), items: Vec::new() }) } fn complete_dispatched_queued_message(&self, _run_id: &str) -> AppResult<Option<String>> { Ok(None) } fn recover_orphaned_dispatched_messages(&self) -> AppResult<Vec<QueuedMessage>> { Ok(Vec::new()) }
+    fn has_conversation_file_edit_grant(&self, _conversation_id: &str) -> AppResult<bool> { Ok(false) } fn grant_conversation_file_edit(&self, _conversation_id: &str) -> AppResult<()> { Ok(()) }
+    fn get_skill_approval(&self, _workspace_root: &str, _skill_name: &str) -> AppResult<Option<String>> { Ok(None) } fn save_skill_approval(&self, _workspace_root: &str, _skill_name: &str, _skill_sha256: &str) -> AppResult<()> { Ok(()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).

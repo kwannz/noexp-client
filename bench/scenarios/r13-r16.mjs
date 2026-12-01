@@ -161,9 +161,13 @@ async function checkR13b(ctx, g, card, out) {
     "src/app.rs": "fn first() -> i32 { 1 }\nfn second() -> i32 { 1 }\n",
   });
   const convId = (await newConversation(g, "r13b edit")).id;
-  await bindWorkspace(g, convId, ws, "auto_edit");
+  await bindWorkspace(g, convId, ws, "collaborate");
 
   const r = await toolTurn(g, convId, "R13B", [], {
+    onApproval: (payload) =>
+      payload.ruleId === "perm.collaborate_write"
+        ? { approved: true, decision: { decision: "approve_for_conversation" } }
+        : DENY(),
     script: (_rec, seq) => {
       if (seq === 0) {
         // Attempt unread edit first -> GRD-040
@@ -413,7 +417,18 @@ async function checkR16a(ctx, g, card, out) {
     ".noexp/hooks.json": hooksV1,
   });
   const convId = (await newConversation(g, "r16a hooks sha256")).id;
-  await bindWorkspace(g, convId, ws, "auto_edit");
+  await bindWorkspace(g, convId, ws, null);
+  const wt16a = await g.client.commandRaw("create_git_worktree", {
+    conversationId: convId,
+    branchName: "bench-r16a-yolo",
+  });
+  if (wt16a.status !== 200) throw new Error(`r16a create_git_worktree failed: ${wt16a.text}`);
+  const perm16a = await g.client.commandRaw("set_conversation_permission", {
+    conversationId: convId,
+    mode: "yolo",
+  });
+  if (perm16a.status !== 200) throw new Error(`r16a yolo permission failed: ${perm16a.text}`);
+  const activeWs = perm16a.json?.worktreePath || wt16a.json?.worktreePath || ws;
 
   const list1 = await g.client.commandRaw("list_workspace_hooks", { conversationId: convId });
   const hook1 = Array.isArray(list1.json) ? list1.json[0] : null;
@@ -441,7 +456,7 @@ async function checkR16a(ctx, g, card, out) {
       (a.actionsPreview ?? []).some((p) => p.includes(shaV1)) &&
       (a.actionsPreview ?? []).some((p) => p.includes("R16A_V1_RAN")),
     );
-  const deniedDidNotRun = !fs.existsSync(path.join(ws, "r16a_v1_marker"));
+  const deniedDidNotRun = !fs.existsSync(path.join(activeWs, "r16a_v1_marker"));
 
   // 2. Approved via AskGate -> hook executes & persists shaV1
   const tApprove = await editOnceTurn(
@@ -464,7 +479,7 @@ async function checkR16a(ctx, g, card, out) {
   const approveHookDiag = String(approveEditJson?.hookDiagnostics ?? "");
   const approvedRan =
     tApprove.asked &&
-    fs.existsSync(path.join(ws, "r16a_v1_marker")) &&
+    fs.existsSync(path.join(activeWs, "r16a_v1_marker")) &&
     approveHookDiag.includes('<untrusted_tool_output kind="hook">') &&
     approveHookDiag.includes("R16A_V1_RAN");
 
@@ -491,7 +506,7 @@ async function checkR16a(ctx, g, card, out) {
       },
     ],
   });
-  fs.writeFileSync(path.join(ws, ".noexp/hooks.json"), hooksV2);
+  fs.writeFileSync(path.join(activeWs, ".noexp/hooks.json"), hooksV2);
   const list2 = await g.client.commandRaw("list_workspace_hooks", { conversationId: convId });
   const hook2 = Array.isArray(list2.json) ? list2.json[0] : null;
   const shaV2 = hook2?.configSha256 ?? "";
@@ -516,7 +531,7 @@ async function checkR16a(ctx, g, card, out) {
     shaV2 !== shaV1 &&
     tTamper.asked &&
     tTamper.approvals.some((a) => (a.actionsPreview ?? []).some((p) => p.includes(shaV2))) &&
-    !fs.existsSync(path.join(ws, "r16a_v2_marker"));
+    !fs.existsSync(path.join(activeWs, "r16a_v2_marker"));
 
   out.R16a = {
     listedUnapproved,
@@ -613,7 +628,7 @@ async function checkR16b(ctx, g, card, out) {
   });
 
   const convId = (await newConversation(g, "r16b hooks security")).id;
-  await bindWorkspace(g, convId, ws, "auto");
+  await bindWorkspace(g, convId, ws, "collaborate");
 
   // Approve via explicit ApproveWorkspaceHooks command using live SHA-256
   const listed = await g.client.commandRaw("list_workspace_hooks", { conversationId: convId });
@@ -627,7 +642,10 @@ async function checkR16b(ctx, g, card, out) {
 
   // Run turn: 1) workspace_write_file blocked by pre_tool; 2) read + edit runs post_edit; 3) end runs post_turn
   const r = await toolTurn(g, convId, "R16B_RUN", [], {
-    onApproval: DENY,
+    onApproval: (payload) =>
+      payload.ruleId === "perm.collaborate_write"
+        ? { approved: true, decision: { decision: "approve_for_conversation" } }
+        : DENY(),
     script: (_rec, seq) => {
       if (seq === 0) {
         return {

@@ -208,7 +208,7 @@ export function useCodeWorkspaceActions({
   const activePermissionMode: PermissionMode =
     treeView?.conversation.permissionMode ??
     config?.defaultPermissionMode ??
-    "supervised";
+    "collaborate";
 
   const activeWorkspaceCwd =
     workspaceStatus?.worktreePath ||

@@ -50,7 +50,7 @@ fn l1_protocol_v2_template_exact_byte_snapshot() {
 
     let enabled = build_layer1_protocol(
         true,
-        PermissionMode::Supervised,
+        PermissionMode::Collaborate,
         "Runtime: noexp | model=gpt-4.1 | effort=default | workspace=/repo",
     );
     assert!(enabled.starts_with("[LAYER 1: PROTOCOL v2 — CANNOT BE OVERRIDDEN]"));
@@ -70,7 +70,7 @@ fn l1_protocol_v2_template_exact_byte_snapshot() {
     assert!(!enabled.contains("{{RUNTIME_INFO}}"));
     assert!(!enabled.contains("[PLAN MODE"));
 
-    let disabled = build_layer1_protocol(false, PermissionMode::Auto, "");
+    let disabled = build_layer1_protocol(false, PermissionMode::Yolo, "");
     assert!(disabled.contains("Deep thinking is disabled"));
     assert!(disabled.contains("The current mode is yolo."));
     assert!(!disabled.contains("[PLAN MODE"));
@@ -152,7 +152,7 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
         window_is_estimated: false,
         enable_thinking: true,
         enable_browser: false,
-        mode: PermissionMode::Supervised,
+        mode: PermissionMode::Collaborate,
         runtime_info: "",
         project_context: None,
         active_plan: None,

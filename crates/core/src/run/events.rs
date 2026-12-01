@@ -486,7 +486,8 @@ impl EventSink for TerminalTrackingSink {
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::TerminalStreamChunk(_)
-                | RunEvent::QueueUpdated(_) => true,
+                | RunEvent::QueueUpdated(_)
+                | RunEvent::ConversationTitleUpdated(_) => true,
             };
             (emit_ok, action)
         };

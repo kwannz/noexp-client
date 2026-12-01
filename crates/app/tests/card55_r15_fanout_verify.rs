@@ -222,8 +222,12 @@ fn r15_real_verification_status_from_grounding_ledger_and_m8_v2_json_parsing() {
                 .expect("conv");
             let repo_str = repo_dir.path().to_string_lossy().into_owned();
             ctx.bind_workspace(&conv.id, Some(&repo_str)).expect("bind");
-            ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
-                .expect("auto mode");
+            ctx.create_git_worktree(&conv.id, "yolo-verify-wt")
+                .await
+                .expect("create yolo worktree");
+            ctx.set_conversation_permission(&conv.id, PermissionMode::Yolo)
+                .await
+                .expect("yolo mode");
 
             let sink = Arc::new(NoopSink);
             let session = ctx

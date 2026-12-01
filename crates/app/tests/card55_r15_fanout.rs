@@ -382,8 +382,12 @@ fn r15_parallel_three_models_edit_same_file_merge_with_checkpoint_and_zero_lefto
     let repo_str = repo_dir.path().to_string_lossy().into_owned();
     ctx.bind_workspace(&conv.id, Some(&repo_str))
         .expect("bind repo");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::AutoEdit)
-        .expect("set auto edit");
+    ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
+        .await
+        .expect("set collaborate");
+    ctx.store
+        .grant_conversation_file_edit(&conv.id)
+        .expect("grant file edit");
 
     let head_before = run_git_sync(repo_dir.path(), &["rev-parse", "HEAD"]).trim().to_string();
     let sink = Arc::new(RecordingSink::new());
@@ -508,8 +512,12 @@ fn r15_merge_conflict_returns_conflict_without_overwriting_and_discard_cleans_al
         .expect("create conv");
     let repo_str = repo_dir.path().to_string_lossy().into_owned();
     ctx.bind_workspace(&conv.id, Some(&repo_str)).expect("bind repo");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::AutoEdit)
-        .expect("set auto edit");
+    ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
+        .await
+        .expect("set collaborate");
+    ctx.store
+        .grant_conversation_file_edit(&conv.id)
+        .expect("grant file edit");
     let sink = Arc::new(RecordingSink::new());
 
     let session = ctx
@@ -692,8 +700,12 @@ fn r15_macos_r1_sandbox_isolates_sibling_fanout_worktrees() {
         .expect("create conv");
     let repo_str = repo_dir.path().to_string_lossy().into_owned();
     ctx.bind_workspace(&conv.id, Some(&repo_str)).expect("bind repo");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
-        .expect("set auto mode");
+    ctx.create_git_worktree(&conv.id, "yolo-sandbox-wt")
+        .await
+        .expect("create yolo worktree");
+    ctx.set_conversation_permission(&conv.id, PermissionMode::Yolo)
+        .await
+        .expect("set yolo mode");
     let sink = Arc::new(RecordingSink::new());
 
     let session = ctx
@@ -876,8 +888,12 @@ fn r15_discard_cancels_running_fanout_and_leaves_zero_worktrees_or_branches() {
             .expect("create conv");
         let repo_str = repo_dir.path().to_string_lossy().into_owned();
         ctx.bind_workspace(&conv.id, Some(&repo_str)).expect("bind repo");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::AutoEdit)
-            .expect("set auto edit");
+        ctx.set_conversation_permission(&conv.id, PermissionMode::Collaborate)
+            .await
+            .expect("set collaborate");
+        ctx.store
+            .grant_conversation_file_edit(&conv.id)
+            .expect("grant file edit");
         let sink = Arc::new(RecordingSink::new());
 
         let ctx_start = ctx.clone();

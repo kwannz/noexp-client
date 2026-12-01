@@ -57,20 +57,6 @@ fn fixed_violation(
     }
 }
 
-fn deny_verdict(
-    code: &'static str,
-    reason: impl Into<String>,
-    rule_layer: RuleLayer,
-    rule_id: impl Into<String>,
-) -> PermissionVerdict {
-    PermissionVerdict::Deny {
-        code,
-        reason: reason.into(),
-        rule_layer,
-        rule_id: rule_id.into(),
-    }
-}
-
 /// Validates terminal `cwd` against the conversation's bound workspace.
 /// When no workspace is bound, rejects arbitrary user/model-supplied `req.cwd` (`GRD-034`).
 pub fn resolve_terminal_cwd(
@@ -888,19 +874,7 @@ fn is_safe_plan_git_command(args: &[String]) -> bool {
     }
 }
 
-fn static_sandbox_error_code(code: &str) -> &'static str {
-    match code {
-        "GRD-030" => "GRD-030",
-        "GRD-031" => "GRD-031",
-        "GRD-032" => "GRD-032",
-        "GRD-034" => "GRD-034",
-        "PRM-001" => "PRM-001",
-        "PRM-002" => "PRM-002",
-        "PRM-010" => "PRM-010",
-        _ => "GRD-030",
-    }
-}
-
+/// Evaluates a workspace action through the single centralized M5 decision table (`mode_policy.rs`).
 pub fn evaluate_workspace_action(
     workspace_root: &Path,
     mode: PermissionMode,
@@ -908,85 +882,37 @@ pub fn evaluate_workspace_action(
     session_allowed_prefixes: &[String],
     action: WorkspaceAction<'_>,
 ) -> PermissionVerdict {
-    match action {
-        WorkspaceAction::ReadFile { path } => match resolve_sandboxed_path(workspace_root, path, false) {
-            Ok(_) => PermissionVerdict::Allow,
-            Err(err) => deny_verdict(
-                static_sandbox_error_code(err.code()),
-                err.to_string(),
-                RuleLayer::Fixed,
-                "fixed.path_sandbox",
-            ),
-        },
+    evaluate_workspace_action_with_grants(
+        workspace_root,
+        mode,
+        config,
+        session_allowed_prefixes,
+        false,
+        action,
+    )
+}
 
-        WorkspaceAction::WriteFile { path } => {
-            if let Err(err) = resolve_sandboxed_path(workspace_root, path, true) {
-                return deny_verdict(
-                    static_sandbox_error_code(err.code()),
-                    err.to_string(),
-                    RuleLayer::Fixed,
-                    "fixed.path_sandbox",
-                );
-            }
-            match mode {
-                PermissionMode::Plan => deny_verdict(
-                    "PRM-010",
-                    "Plan mode is read-only and blocks all file writes. Switch to Supervised, AutoEdit, or Auto to modify files.",
-                    RuleLayer::Default,
-                    "perm.plan_readonly",
-                ),
-                PermissionMode::Supervised => PermissionVerdict::Ask {
-                    reason: format!("Supervised mode requires confirmation before writing '{}'", path.display()),
-                    suggested_prefix: None,
-                    category: RiskCategory::DeleteData,
-                    rule_layer: RuleLayer::Default,
-                    rule_id: "perm.supervised_write".to_string(),
-                },
-                PermissionMode::AutoEdit | PermissionMode::Auto => PermissionVerdict::Allow,
-            }
-        }
-
-        WorkspaceAction::ExecCommand { command } => {
-            let trimmed = command.trim();
-            if trimmed.is_empty() {
-                return deny_verdict("PRM-011", "Terminal command cannot be empty", RuleLayer::Default, "perm.empty_command");
-            }
-            if matches_any_command_prefix(trimmed, &config.command_deny_prefixes, false) {
-                return deny_verdict(
-                    "GRD-032",
-                    format!("Command blocked by configured deny prefix rule: {trimmed}"),
-                    RuleLayer::Custom,
-                    "custom.command_deny_prefix",
-                );
-            }
-            if let Some(violation) = check_fixed_command_baseline(trimmed) {
-                return deny_verdict("GRD-033", violation.reason, RuleLayer::Fixed, violation.rule_id);
-            }
-            match mode {
-                PermissionMode::Plan if is_read_only_inspection_command(trimmed) => PermissionVerdict::Allow,
-                PermissionMode::Plan => deny_verdict(
-                    "PRM-012",
-                    format!("Plan mode is read-only and blocks mutating or arbitrary shell command: {trimmed}"),
-                    RuleLayer::Default,
-                    "perm.plan_readonly_cmd",
-                ),
-                PermissionMode::Supervised | PermissionMode::AutoEdit => {
-                    if matches_any_command_prefix(trimmed, session_allowed_prefixes, true)
-                        || matches_any_command_prefix(trimmed, &config.command_allow_prefixes, true)
-                    {
-                        PermissionVerdict::Allow
-                    } else {
-                        PermissionVerdict::Ask {
-                            reason: format!("{mode:?} mode requires confirmation before executing: {trimmed}"),
-                            suggested_prefix: suggest_command_prefix(trimmed),
-                            category: RiskCategory::HighRiskSsh,
-                            rule_layer: RuleLayer::Default,
-                            rule_id: "perm.command_confirm".to_string(),
-                        }
-                    }
-                }
-                PermissionMode::Auto => PermissionVerdict::Allow,
-            }
-        }
-    }
+/// Evaluates a workspace action through `mode_policy::evaluate_mode_policy` with conversation-scoped
+/// file-edit grant awareness (M5 Collaborate mode).
+pub fn evaluate_workspace_action_with_grants(
+    workspace_root: &Path,
+    mode: PermissionMode,
+    config: &GlobalConfig,
+    session_allowed_prefixes: &[String],
+    conversation_file_edits_granted: bool,
+    action: WorkspaceAction<'_>,
+) -> PermissionVerdict {
+    let ctx = crate::guard::mode_policy::ModePolicyContext {
+        workspace_root,
+        mode,
+        config,
+        session_allowed_prefixes,
+        conversation_file_edits_granted,
+    };
+    let m5_action = match action {
+        WorkspaceAction::ReadFile { path } => crate::guard::mode_policy::M5Action::ReadWorkspace { path },
+        WorkspaceAction::WriteFile { path } => crate::guard::mode_policy::M5Action::WriteWorkspace { path },
+        WorkspaceAction::ExecCommand { command } => crate::guard::mode_policy::M5Action::ExecCommand { command },
+    };
+    crate::guard::mode_policy::evaluate_mode_policy(&ctx, m5_action)
 }

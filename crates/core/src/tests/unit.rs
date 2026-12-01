@@ -94,7 +94,7 @@ fn spawn_outside_tokio_runtime_returns_internal_error_without_panicking() {
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             Arc::clone(&sink),
         )
@@ -206,6 +206,9 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         enable_thinking: false,
         reasoning_effort: kernel::ReasoningEffort::Default,
         enable_browser: true,
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
+        should_refine_title: false,
         cancel_rx,
         enqueued_at: std::time::Instant::now(),
     };
@@ -273,7 +276,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
     store.delete_conversation(&conv.id).expect("delete conv");
@@ -333,7 +336,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare2");
 
@@ -408,7 +411,7 @@ async fn early_return_error_paths_always_emit_terminal_error_and_failed_phase() 
             attachments: Vec::new(),
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare3");
     let events3 = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
@@ -475,7 +478,7 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             sink,
         )
@@ -778,7 +781,7 @@ async fn r11_runner_records_ordered_run_trace_events_with_error_codes() {
             attachments: vec![],
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 

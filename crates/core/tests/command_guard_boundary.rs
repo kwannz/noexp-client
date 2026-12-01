@@ -58,14 +58,32 @@ fn find_delete_cannot_bypass_the_fixed_command_floor() {
     ] {
         let verdict = evaluate_workspace_action(
             Path::new("."),
-            PermissionMode::Auto,
+            PermissionMode::Yolo,
             &GlobalConfig::default(),
             &[],
             WorkspaceAction::ExecCommand { command },
         );
         assert!(
-            matches!(verdict, PermissionVerdict::Deny { code: "GRD-033", .. }),
-            "I2: destructive find was allowed: {command}: {verdict:?}"
+            matches!(
+                verdict,
+                PermissionVerdict::Ask {
+                    rule_layer: kernel::RuleLayer::Fixed,
+                    suggested_prefix: None,
+                    ..
+                }
+            ),
+            "I2 / U8: destructive find must require Fixed Ask in YOLO: {command}: {verdict:?}"
+        );
+        let plan_verdict = evaluate_workspace_action(
+            Path::new("."),
+            PermissionMode::Plan,
+            &GlobalConfig::default(),
+            &[],
+            WorkspaceAction::ExecCommand { command },
+        );
+        assert!(
+            matches!(plan_verdict, PermissionVerdict::Deny { code: "GRD-033", .. }),
+            "I2 / U8: destructive find must be denied in Plan: {command}: {plan_verdict:?}"
         );
     }
 }

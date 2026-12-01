@@ -566,6 +566,9 @@ impl RunEngine {
             enable_thinking: spec.enable_thinking,
             reasoning_effort: sub_effort,
             enable_browser: spec.enable_browser,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
+            should_refine_title: false,
             cancel_rx: spec.cancel_rx.clone(),
             enqueued_at: Instant::now(),
         };

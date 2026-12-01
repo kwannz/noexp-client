@@ -12,18 +12,24 @@ use kernel::{AppError, AppResult, Conversation, GitCheckpoint, PermissionMode, T
 pub(crate) fn permission_mode_str(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Plan => "plan",
-        PermissionMode::Supervised => "supervised",
-        PermissionMode::AutoEdit => "auto_edit",
-        PermissionMode::Auto => "auto",
+        PermissionMode::Collaborate => "collaborate",
+        PermissionMode::Yolo => "yolo",
     }
 }
 
 pub(crate) fn parse_permission_mode(raw: &str) -> PermissionMode {
     match raw.trim().to_ascii_lowercase().as_str() {
         "plan" => PermissionMode::Plan,
-        "auto_edit" | "autoedit" => PermissionMode::AutoEdit,
-        "auto" => PermissionMode::Auto,
-        _ => PermissionMode::Supervised,
+        "yolo" | "auto" => PermissionMode::Yolo,
+        "collaborate" | "supervised" | "auto_edit" | "autoedit" | "" => PermissionMode::Collaborate,
+        other => {
+            tracing::warn!(
+                code = "STO-040",
+                raw_mode = other,
+                "Unknown persisted permission_mode; defaulting to Collaborate"
+            );
+            PermissionMode::Collaborate
+        }
     }
 }
 
@@ -262,6 +268,91 @@ impl SqliteStore {
                 config_sha256 = excluded.config_sha256,
                 approved_at = excluded.approved_at",
             params![key, sha, now],
+        )
+        .db()?;
+        Ok(())
+    }
+
+    pub fn has_conversation_file_edit_grant(&self, conversation_id: &str) -> AppResult<bool> {
+        let cid = conversation_id.trim();
+        if cid.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT 1 FROM conversation_file_edit_grants WHERE conversation_id = ?1")
+            .db()?;
+        let mut rows = stmt.query(params![cid]).db()?;
+        Ok(rows.next().db()?.is_some())
+    }
+
+    pub fn grant_conversation_file_edit(&self, conversation_id: &str) -> AppResult<()> {
+        let cid = conversation_id.trim();
+        if cid.is_empty() {
+            return Err(AppError::InvalidInput(
+                "conversation_id cannot be empty for file-edit grant".to_string(),
+            ));
+        }
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO conversation_file_edit_grants (conversation_id, granted_at)
+             VALUES (?1, ?2)
+             ON CONFLICT(conversation_id) DO UPDATE SET granted_at = excluded.granted_at",
+            params![cid, now],
+        )
+        .db()?;
+        Ok(())
+    }
+
+    pub fn get_skill_approval(
+        &self,
+        workspace_root: &str,
+        skill_name: &str,
+    ) -> AppResult<Option<String>> {
+        let root = workspace_root.trim();
+        let name = skill_name.trim().to_ascii_lowercase();
+        if root.is_empty() || name.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT skill_sha256 FROM workspace_skill_approvals
+                 WHERE workspace_root = ?1 AND skill_name = ?2",
+            )
+            .db()?;
+        let mut rows = stmt.query(params![root, name]).db()?;
+        match rows.next().db()? {
+            Some(row) => Ok(Some(row.get(0).db()?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_skill_approval(
+        &self,
+        workspace_root: &str,
+        skill_name: &str,
+        skill_sha256: &str,
+    ) -> AppResult<()> {
+        let root = workspace_root.trim();
+        let name = skill_name.trim().to_ascii_lowercase();
+        let sha = skill_sha256.trim();
+        if root.is_empty() || name.is_empty() || sha.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Skill approval workspace_root, skill_name, and skill_sha256 cannot be empty"
+                    .to_string(),
+            ));
+        }
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO workspace_skill_approvals (workspace_root, skill_name, skill_sha256, approved_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(workspace_root, skill_name) DO UPDATE SET
+                skill_sha256 = excluded.skill_sha256,
+                approved_at = excluded.approved_at",
+            params![root, name, sha, now],
         )
         .db()?;
         Ok(())

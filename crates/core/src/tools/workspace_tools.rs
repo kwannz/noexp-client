@@ -14,8 +14,8 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::guard::{
-    evaluate_workspace_action, resolve_sandboxed_path, AskGate, AskOutcome, PermissionVerdict,
-    WorkspaceAction,
+    evaluate_workspace_action_with_grants, resolve_sandboxed_path, AskGate, AskOutcome,
+    PermissionVerdict, WorkspaceAction, RULE_COLLABORATE_WRITE,
 };
 use crate::guard::rules::evaluate_user_rules;
 use crate::guard::user_rules::load_guard_policy_for_target;
@@ -227,6 +227,27 @@ pub fn execute_workspace_read_file(
     })
 }
 
+pub(crate) fn conversation_has_file_edit_grant(ctx: &WorkspaceToolContext<'_>) -> bool {
+    if ctx
+        .ask_gate
+        .has_conversation_rule_grant(ctx.conversation_id, RULE_COLLABORATE_WRITE)
+    {
+        return true;
+    }
+    match ctx.store.has_conversation_file_edit_grant(ctx.conversation_id) {
+        Ok(granted) => granted,
+        Err(err) => {
+            tracing::warn!(
+                code = "STO-041",
+                conversation_id = %ctx.conversation_id,
+                error = %err,
+                "Failed to read conversation file-edit grant; defaulting to Ask"
+            );
+            false
+        }
+    }
+}
+
 pub async fn execute_workspace_write_file(
     ctx: &WorkspaceToolContext<'_>,
     args: WorkspaceWriteArgs,
@@ -237,11 +258,13 @@ pub async fn execute_workspace_write_file(
     }
     let raw = PathBuf::from(trimmed);
     let session_prefixes = ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id);
-    let verdict = evaluate_workspace_action(
+    let file_edits_granted = conversation_has_file_edit_grant(ctx);
+    let verdict = evaluate_workspace_action_with_grants(
         ctx.workspace_root,
         ctx.permission_mode,
         ctx.config,
         &session_prefixes,
+        file_edits_granted,
         WorkspaceAction::WriteFile { path: &raw },
     );
 
@@ -286,11 +309,12 @@ pub(crate) async fn guard_and_build_terminal_policy(
     }
 
     let session_prefixes = ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id);
-    let verdict = evaluate_workspace_action(
+    let verdict = evaluate_workspace_action_with_grants(
         ctx.workspace_root,
         ctx.permission_mode,
         ctx.config,
         &session_prefixes,
+        false,
         WorkspaceAction::ExecCommand { command: cmd },
     );
 
@@ -568,6 +592,7 @@ pub(crate) async fn enforce_verdict(
             if let Some(ref prefix) = suggested_prefix {
                 actions_preview.push(format!("session_prefix:{prefix}"));
             }
+            let is_collaborate_write = rule_id == RULE_COLLABORATE_WRITE && rule_layer != RuleLayer::Fixed;
             let req = AskRequest {
                 request_id: Uuid::new_v4().to_string(),
                 conversation_id: ctx.conversation_id.to_string(),
@@ -590,7 +615,24 @@ pub(crate) async fn enforce_verdict(
                 .ask_and_wait(Some(ctx.run_id), req, Some(&mut cancel_rx), ctx.sink.as_ref())
                 .await
             {
-                AskOutcome::Approved { .. } => Ok(()),
+                AskOutcome::Approved { decision, .. } => {
+                    if is_collaborate_write
+                        && matches!(decision, kernel::AskDecision::ApproveForConversation)
+                    {
+                        if let Err(err) = ctx
+                            .store
+                            .grant_conversation_file_edit(ctx.conversation_id)
+                        {
+                            tracing::warn!(
+                                code = "STO-042",
+                                conversation_id = %ctx.conversation_id,
+                                error = %err,
+                                "Failed to persist conversation file-edit grant"
+                            );
+                        }
+                    }
+                    Ok(())
+                }
                 AskOutcome::Denied { error, .. } => Err(error),
                 AskOutcome::Cancelled => Err(AppError::Cancelled(
                     "Workspace action cancelled while awaiting approval".to_string(),

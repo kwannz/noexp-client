@@ -12,6 +12,11 @@ use kernel::{
 };
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
+use crate::prompt::skill_loader::{
+    format_preloaded_skills_for_prompt, format_skill_index_for_prompt,
+    format_workspace_preloaded_skills_for_prompt, format_workspace_skill_index_for_prompt,
+    PreloadedSkill, SkillSummary,
+};
 use crate::prompt::templates::{
     escape_untrusted_boundary, render_layer1_protocol, sanitize_single_line_metadata,
     wrap_untrusted_block,
@@ -144,11 +149,14 @@ fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option<Str
     Some(lines.join("\n"))
 }
 
-/// Builds Layer 3 (Scenario Preset, Active Approved Plan & On-Demand Tool Disclosure).
+/// Builds Layer 3 (Scenario Preset, Active Approved Plan, R9 Skill Index & On-Demand Tool Disclosure).
+/// R9 invariant: `available_skills` injects ONLY `name` + `description`; full bodies are NEVER inlined here.
 fn build_layer3_preset_and_tools(
     preset: Option<&Skill>,
     enable_browser: bool,
     active_plan: Option<&WorkflowState>,
+    available_skills: &[SkillSummary],
+    preloaded_skills: &[PreloadedSkill],
 ) -> Option<String> {
     let mut sections: Vec<String> = Vec::new();
 
@@ -164,6 +172,14 @@ fn build_layer3_preset_and_tools(
 
     if let Some(plan_section) = format_active_plan_section(active_plan) {
         sections.push(plan_section);
+    }
+
+    if let Some(skill_index) = format_skill_index_for_prompt(available_skills) {
+        sections.push(skill_index);
+    }
+
+    if let Some(preloaded_block) = format_preloaded_skills_for_prompt(preloaded_skills) {
+        sections.push(preloaded_block);
     }
 
     let mut active_tools: Vec<String> = Vec::new();
@@ -358,11 +374,15 @@ pub(crate) struct BaseSystemPrompt {
     pub(crate) layer2: Option<String>,
     pub(crate) layer3: Option<String>,
     pub(crate) system_prompt: String,
+    /// Untrusted workspace `.noexp/skills` index + preloaded bodies, emitted strictly inside a
+    /// `role: "user"` message alongside `<untrusted_project_context>` (NEVER in `system_prompt`, S2).
+    pub(crate) untrusted_workspace_skills: Option<String>,
 }
 
 /// Builds the static L1 + L2 + L3 system prompt layers once per turn so compaction assessment
-/// and final prompt compilation never render L1/L2/L3 twice (Card 3.4 / M13 #7 / M20 §1-2).
-pub(crate) fn build_base_system_prompt(
+/// and final prompt compilation never render L1/L2/L3 twice (Card 3.4 / M13 #7 / M20 §1-2 / R9).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_base_system_prompt_with_skills(
     config: &GlobalConfig,
     preset: Option<&Skill>,
     enable_thinking: bool,
@@ -370,10 +390,31 @@ pub(crate) fn build_base_system_prompt(
     mode: PermissionMode,
     runtime_info: &str,
     active_plan: Option<&WorkflowState>,
+    available_skills: &[SkillSummary],
+    preloaded_skills: &[PreloadedSkill],
 ) -> BaseSystemPrompt {
     let layer1 = build_layer1_protocol(enable_thinking, mode, runtime_info);
     let layer2 = build_layer2_global_rules(&config.global_user_rules);
-    let layer3 = build_layer3_preset_and_tools(preset, enable_browser, active_plan);
+    let layer3 = build_layer3_preset_and_tools(
+        preset,
+        enable_browser,
+        active_plan,
+        available_skills,
+        preloaded_skills,
+    );
+
+    let mut untrusted_parts: Vec<String> = Vec::new();
+    if let Some(ws_idx) = format_workspace_skill_index_for_prompt(available_skills) {
+        untrusted_parts.push(ws_idx);
+    }
+    if let Some(ws_preloaded) = format_workspace_preloaded_skills_for_prompt(preloaded_skills) {
+        untrusted_parts.push(ws_preloaded);
+    }
+    let untrusted_workspace_skills = if untrusted_parts.is_empty() {
+        None
+    } else {
+        Some(untrusted_parts.join("\n\n"))
+    };
 
     let mut system_sections = Vec::with_capacity(3);
     system_sections.push(layer1.as_str());
@@ -389,14 +430,18 @@ pub(crate) fn build_base_system_prompt(
         layer2,
         layer3,
         system_prompt,
+        untrusted_workspace_skills,
     }
 }
 
-/// Single-pass prompt & layered `TokenBudget` compiler taking [`PromptCompileInput`] (M20 §1-2).
-/// Guarantees `<untrusted_project_context>` NEVER enters `system_prompt`, appears strictly as a
-/// `role: "user"` message after L4/L5 blocks and before history, and is counted in `TokenBudget`.
-pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledPrompt {
-    let base = build_base_system_prompt(
+/// Compiles prompt with R9 skill summaries (name + description ONLY, NEVER full bodies)
+/// and optional turn-scoped `@skill` preloaded bodies.
+pub fn compile_prompt_with_skills(
+    input: &PromptCompileInput<'_>,
+    available_skills: &[SkillSummary],
+    preloaded_skills: &[PreloadedSkill],
+) -> CompiledPrompt {
+    let base = build_base_system_prompt_with_skills(
         input.config,
         input.preset,
         input.enable_thinking,
@@ -404,6 +449,8 @@ pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledP
         input.mode,
         input.runtime_info,
         input.active_plan,
+        available_skills,
+        preloaded_skills,
     );
     compile_prompt_with_base_system(
         &base,
@@ -417,6 +464,13 @@ pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledP
         input.calibration_factor,
         input.window_is_estimated,
     )
+}
+
+/// Single-pass prompt & layered `TokenBudget` compiler taking [`PromptCompileInput`] (M20 §1-2).
+/// Guarantees `<untrusted_project_context>` NEVER enters `system_prompt`, appears strictly as a
+/// `role: "user"` message after L4/L5 blocks and before history, and is counted in `TokenBudget`.
+pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledPrompt {
+    compile_prompt_with_skills(input, &[], &[])
 }
 
 /// Single-pass prompt & budget compilation reusing a pre-built [`BaseSystemPrompt`] (M13 #7 / M20 §1).
@@ -443,6 +497,10 @@ pub(crate) fn compile_prompt_with_base_system(
     let project_context_msg = project_context.and_then(normalize_project_context_user_block);
     let project_context_tokens = match project_context_msg.as_deref() {
         Some(pc) => estimate_tokens(pc),
+        None => 0,
+    };
+    let workspace_skills_tokens = match base.untrusted_workspace_skills.as_deref() {
+        Some(ws) => estimate_tokens(ws),
         None => 0,
     };
 
@@ -509,6 +567,9 @@ pub(crate) fn compile_prompt_with_base_system(
         stored_outputs_count,
     );
     budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+    budget.skill_tokens = budget
+        .skill_tokens
+        .saturating_add(workspace_skills_tokens);
     budget.summary_tokens = budget
         .summary_tokens
         .saturating_add(summary_segment_tokens)
@@ -562,6 +623,14 @@ pub(crate) fn compile_prompt_with_base_system(
         messages.push(CompiledMessage {
             role: "user".to_string(),
             content: pc_block,
+            attachments: Vec::new(),
+        });
+    }
+
+    if let Some(ref ws_skills_block) = base.untrusted_workspace_skills {
+        messages.push(CompiledMessage {
+            role: "user".to_string(),
+            content: ws_skills_block.clone(),
             attachments: Vec::new(),
         });
     }

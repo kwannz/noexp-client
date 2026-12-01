@@ -60,7 +60,8 @@ impl EventSink for SequencingSink {
             | RunEvent::MemoryRemembered(_)
             | RunEvent::BackgroundTaskUpdated(_)
             | RunEvent::TerminalStreamChunk(_)
-            | RunEvent::QueueUpdated(_) => {}
+            | RunEvent::QueueUpdated(_)
+            | RunEvent::ConversationTitleUpdated(_) => {}
         }
         self.inner.emit(event);
     }
@@ -117,7 +118,8 @@ impl PendingStreamEvent {
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
-                | RunEvent::UsageUpdate(_) => false,
+                | RunEvent::UsageUpdate(_)
+                | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
                 RunEvent::Reasoning(inc)
@@ -142,7 +144,8 @@ impl PendingStreamEvent {
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
-                | RunEvent::UsageUpdate(_) => false,
+                | RunEvent::UsageUpdate(_)
+                | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Terminal(buf) => match incoming {
                 RunEvent::TerminalStreamChunk(inc)
@@ -167,7 +170,8 @@ impl PendingStreamEvent {
                 | RunEvent::MemoryRemembered(_)
                 | RunEvent::BackgroundTaskUpdated(_)
                 | RunEvent::QueueUpdated(_)
-                | RunEvent::UsageUpdate(_) => false,
+                | RunEvent::UsageUpdate(_)
+                | RunEvent::ConversationTitleUpdated(_) => false,
             },
         }
     }
@@ -330,7 +334,8 @@ impl CoalescingEventSink {
             | RunEvent::MemoryRemembered(_)
             | RunEvent::BackgroundTaskUpdated(_)
             | RunEvent::QueueUpdated(_)
-            | RunEvent::UsageUpdate(_)) => Err(other),
+            | RunEvent::UsageUpdate(_)
+            | RunEvent::ConversationTitleUpdated(_)) => Err(other),
         }
     }
 }

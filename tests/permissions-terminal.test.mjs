@@ -43,21 +43,19 @@ test("[R3-1B-1] Permission mode 4-mode cycle, Shift+Tab guard, and Composer line
 
   assert.deepEqual(keysMod.PERMISSION_MODE_ORDER, [
     "plan",
-    "supervised",
-    "auto_edit",
-    "auto",
+    "collaborate",
+    "yolo",
   ]);
-  assert.equal(keysMod.cyclePermissionMode("plan"), "supervised");
-  assert.equal(keysMod.cyclePermissionMode("supervised"), "auto_edit");
-  assert.equal(keysMod.cyclePermissionMode("auto_edit"), "auto");
-  assert.equal(keysMod.cyclePermissionMode("auto"), "plan");
+  assert.equal(keysMod.cyclePermissionMode("plan"), "collaborate");
+  assert.equal(keysMod.cyclePermissionMode("collaborate"), "yolo");
+  assert.equal(keysMod.cyclePermissionMode("yolo"), "plan");
 
   const composerMod = await loadTsModule(
     "src/features/chat/Composer.tsx",
     "composer-r3-1b1.mjs",
   );
-  assert.equal(composerMod.nextPermissionMode("plan"), "supervised");
-  assert.equal(composerMod.nextPermissionMode("auto"), "plan");
+  assert.equal(composerMod.nextPermissionMode("plan"), "collaborate");
+  assert.equal(composerMod.nextPermissionMode("yolo"), "plan");
 });
 
 test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, site/host trust, and shell chaining", async () => {
@@ -540,7 +538,7 @@ test("[R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and I
   const permHtml = renderToStaticMarkup(
     React.createElement(permMod.PermissionsSection, {
       draft: {
-        defaultPermissionMode: "supervised",
+        defaultPermissionMode: "collaborate",
         strictGrounding: false,
         commandAllowPrefixes: ["pnpm test:*"],
         commandDenyPrefixes: ["npm publish:*"],

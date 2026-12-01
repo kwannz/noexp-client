@@ -71,14 +71,36 @@ fn p0_sandbox_blocks_all_seven_command_and_path_escapes() {
         );
         let verdict = evaluate_workspace_action(
             root,
-            PermissionMode::Auto,
+            PermissionMode::Yolo,
             &empty_cfg,
             &[],
             WorkspaceAction::ExecCommand { command: evil },
         );
         assert!(
-            matches!(verdict, PermissionVerdict::Deny { code: "GRD-033", .. }),
-            "Auto mode MUST deny '{evil}' with GRD-033, got {verdict:?}"
+            matches!(
+                verdict,
+                PermissionVerdict::Ask {
+                    rule_layer: kernel::RuleLayer::Fixed,
+                    suggested_prefix: None,
+                    ..
+                } | PermissionVerdict::Deny {
+                    code: "GRD-030",
+                    rule_layer: kernel::RuleLayer::Fixed,
+                    ..
+                }
+            ),
+            "YOLO mode MUST Fixed-Ask or outside-workspace Deny '{evil}', got {verdict:?}"
+        );
+        let plan_verdict = evaluate_workspace_action(
+            root,
+            PermissionMode::Plan,
+            &empty_cfg,
+            &[],
+            WorkspaceAction::ExecCommand { command: evil },
+        );
+        assert!(
+            matches!(plan_verdict, PermissionVerdict::Deny { code: "GRD-033", .. }),
+            "Plan mode MUST deny '{evil}' with GRD-033, got {plan_verdict:?}"
         );
     }
 
@@ -98,7 +120,7 @@ fn p0_sandbox_blocks_all_seven_command_and_path_escapes() {
         );
         let verdict = evaluate_workspace_action(
             root,
-            PermissionMode::Auto,
+            PermissionMode::Yolo,
             &cfg,
             &[],
             WorkspaceAction::ExecCommand { command: denied },
@@ -245,7 +267,7 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
             workspace_root: dir.path(),
             conversation_id: &conv.id,
             run_id: "run-v041",
-            permission_mode: PermissionMode::Auto,
+            permission_mode: PermissionMode::Yolo,
             config: &cfg,
             store: &store,
             ask_gate: &gate,

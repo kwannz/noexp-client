@@ -82,14 +82,24 @@ fn background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel()
         .expect("bind workspace");
 
         ctx.dispatch(
-            Command::SetConversationPermission {
+            Command::CreateGitWorktree {
                 conversation_id: conv.id.clone(),
-                mode: PermissionMode::Auto,
+                branch_name: "wf-bg-yolo".to_string(),
             },
             Arc::clone(&sink),
         )
         .await
-        .expect("set Auto mode");
+        .expect("create worktree for YOLO");
+
+        ctx.dispatch(
+            Command::SetConversationPermission {
+                conversation_id: conv.id.clone(),
+                mode: PermissionMode::Yolo,
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("set YOLO mode");
 
         // Register all 7 kinds (some completed, some active) to verify sorting & cancel hooks
         let ssh_cancelled = Arc::new(AtomicBool::new(false));
@@ -308,15 +318,16 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
         let ctx = AppContext::open_in_memory().expect("open AppContext");
         let sink = ctx.broadcast_sink();
 
-        // Allow `echo:*` in global config and set default_permission_mode = AutoEdit
+        // Allow `echo:*` in global config and set default_permission_mode = Collaborate
         let mut cfg: GlobalConfig = serde_json::from_value(
             ctx.dispatch(Command::GetConfig, Arc::clone(&sink))
                 .await
                 .expect("get cfg"),
         )
         .expect("parse cfg");
-        cfg.default_permission_mode = PermissionMode::AutoEdit;
+        cfg.default_permission_mode = PermissionMode::Collaborate;
         cfg.command_allow_prefixes = vec!["echo:*".to_string()];
+        cfg.command_deny_prefixes = vec!["rm -rf /tmp/forbidden".to_string()];
         ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
             .await
             .expect("save cfg");
@@ -425,7 +436,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
                 .get_conversation(&conv.id)
                 .expect("conv after approve")
                 .permission_mode,
-            PermissionMode::AutoEdit,
+            PermissionMode::Collaborate,
             "ApproveWorkflowPlan must upgrade read-only Plan mode back to user execution mode"
         );
         let ws_status: WorkspaceStatus = serde_json::from_value(

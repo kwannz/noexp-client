@@ -90,6 +90,8 @@ pub fn dispatch_next_queued_if_ready(
         enable_thinking: conv.reasoning_effort != ReasoningEffort::Default,
         enable_browser: false,
         reasoning_effort: Some(conv.reasoning_effort),
+        direct_delegations: Vec::new(),
+        preload_skills: Vec::new(),
     };
 
     let (started, start_gate) =

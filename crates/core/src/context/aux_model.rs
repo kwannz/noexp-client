@@ -13,10 +13,11 @@ pub enum AuxTaskKind {
     ContextCompaction,
     CommitMessage,
     BranchName,
+    ConversationTitle,
 }
 
 /// Resolves the target model ID for an auxiliary task:
-/// - `PromptEnhance | ContextCompaction`: `config.auxiliary_model` -> `conversation_active_model` -> `config.default_model` -> `DEFAULT_MODEL_ID`
+/// - `PromptEnhance | ContextCompaction | ConversationTitle`: `config.auxiliary_model` -> `conversation_active_model` -> `config.default_model` -> `DEFAULT_MODEL_ID`
 /// - `CommitMessage | BranchName`: `config.commit_model` -> `config.auxiliary_model` -> `config.default_model` -> `DEFAULT_MODEL_ID`
 pub fn resolve_auxiliary_model(
     config: &GlobalConfig,
@@ -30,11 +31,11 @@ pub fn resolve_auxiliary_model(
             .map(ToString::to_string)
     };
     let resolved = match task_kind {
-        AuxTaskKind::PromptEnhance | AuxTaskKind::ContextCompaction => {
-            pick(config.auxiliary_model.as_deref())
-                .or_else(|| pick(conversation_active_model))
-                .or_else(|| pick(Some(config.default_model.as_str())))
-        }
+        AuxTaskKind::PromptEnhance
+        | AuxTaskKind::ContextCompaction
+        | AuxTaskKind::ConversationTitle => pick(config.auxiliary_model.as_deref())
+            .or_else(|| pick(conversation_active_model))
+            .or_else(|| pick(Some(config.default_model.as_str()))),
         AuxTaskKind::CommitMessage | AuxTaskKind::BranchName => {
             pick(config.commit_model.as_deref())
                 .or_else(|| pick(config.auxiliary_model.as_deref()))

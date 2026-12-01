@@ -211,7 +211,7 @@ fn r14b_openai_thinking_compat_sends_medium_reasoning_effort() {
                 attachments: Vec::new(),
                 enable_thinking: true,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             sink,
         )
@@ -335,7 +335,7 @@ fn r14b_auxiliary_model_routes_enhance_and_compaction_and_notifies_user_on_400_d
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: Some(ReasoningEffort::High),
+                reasoning_effort: Some(ReasoningEffort::High), direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             sink1,
         )
@@ -380,7 +380,7 @@ fn r14b_auxiliary_model_routes_enhance_and_compaction_and_notifies_user_on_400_d
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: Some(ReasoningEffort::Default),
+                reasoning_effort: Some(ReasoningEffort::Default), direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             sink2,
         )

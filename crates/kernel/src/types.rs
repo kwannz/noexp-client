@@ -49,7 +49,7 @@ pub struct MessageNode {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum PermissionMode { Plan, #[default] Supervised, AutoEdit, Auto }
+pub enum PermissionMode { Plan, #[default] #[serde(alias = "supervised", alias = "auto_edit")] Collaborate, #[serde(alias = "auto")] Yolo }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum ReasoningEffort { #[default] Default, Low, Medium, High, Max }
 
@@ -113,7 +113,7 @@ impl Default for GlobalConfig {
             gateway_base_url: DEFAULT_GATEWAY_URL.to_string(), api_key: String::new(), has_api_key: false,
             api_key_hint: None, keychain_degraded: false, global_user_rules: String::new(), balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(), max_self_heal_retries: 2,
-            default_permission_mode: PermissionMode::Supervised, command_allow_prefixes: Vec::new(),
+            default_permission_mode: PermissionMode::Collaborate, command_allow_prefixes: Vec::new(),
             command_deny_prefixes: Vec::new(), strict_grounding: false, auxiliary_model: None, commit_model: None,
             default_reasoning_effort: ReasoningEffort::Default, commit_style: default_commit_style(),
         }
@@ -178,7 +178,7 @@ pub enum RuleLayer { Fixed, Default, Custom }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum AskDecision {
-    ApproveOnce, ApproveForRun, AllowSessionPrefix { prefix: String },
+    ApproveOnce, ApproveForRun, ApproveForConversation, AllowSessionPrefix { prefix: String },
     Deny { #[serde(default)] #[ts(optional = nullable)] note: Option<String> },
 }
 
@@ -219,6 +219,8 @@ pub struct BrowserExecRequest {
     pub conversation_id: Option<String>, pub space_id: String,
     pub actions: Vec<BrowserAction>, #[serde(default)] pub task_done_cleanup: bool,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct DirectDelegation { pub role_id: String, pub task: String }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
     pub conversation_id: String, pub parent_id: Option<String>, pub content: String,
@@ -226,6 +228,7 @@ pub struct SendMessageRequest {
     #[serde(default)] pub attachments: Vec<Attachment>,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
     #[serde(default)] #[ts(optional = nullable)] pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default)] pub direct_delegations: Vec<DirectDelegation>, #[serde(default)] pub preload_skills: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RetryMessageRequest {

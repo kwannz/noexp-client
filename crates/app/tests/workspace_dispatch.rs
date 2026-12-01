@@ -307,7 +307,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         ctx.dispatch(
             Command::SetConversationPermission {
                 conversation_id: conv.id.clone(),
-                mode: PermissionMode::Supervised,
+                mode: PermissionMode::Collaborate,
             },
             Arc::clone(&sink),
         )

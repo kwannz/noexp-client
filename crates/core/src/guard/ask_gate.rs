@@ -77,6 +77,7 @@ struct PendingAsk {
 struct AskGateState {
     pending: HashMap<String, PendingAsk>,
     approved_for_run: HashSet<(String, &'static str, String)>,
+    approved_for_conversation: HashSet<(String, String)>,
     allowed_session_prefixes: HashMap<String, Vec<String>>,
     next_waiter_id: u64,
 }
@@ -441,6 +442,16 @@ impl AskGate {
                         ));
                     }
                 }
+                if matches!(decision, KernelDecision::ApproveForConversation)
+                    && pending.request.rule_layer != Some(RuleLayer::Fixed)
+                {
+                    if let Some(ref rule_id) = pending.request.rule_id {
+                        state.approved_for_conversation.insert((
+                            pending.request.conversation_id.clone(),
+                            rule_id.clone(),
+                        ));
+                    }
+                }
                 if let KernelDecision::AllowSessionPrefix { ref prefix } = decision {
                     let clean = prefix.trim();
                     if pending.request.rule_layer != Some(RuleLayer::Fixed)
@@ -466,6 +477,7 @@ impl AskGate {
         let (approved, note) = match &decision {
             KernelDecision::ApproveOnce
             | KernelDecision::ApproveForRun
+            | KernelDecision::ApproveForConversation
             | KernelDecision::AllowSessionPrefix { .. } => (true, None),
             KernelDecision::Deny { note } => (false, note.clone()),
         };
@@ -498,6 +510,18 @@ impl AskGate {
             .get(conversation_id)
             .cloned()
             .unwrap_or_else(Vec::new)
+    }
+
+    /// Returns whether a non-Fixed conversation-scoped grant (e.g. `perm.collaborate_write`)
+    /// has been approved for this conversation in the current session.
+    pub fn has_conversation_rule_grant(&self, conversation_id: &str, rule_id: &str) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .approved_for_conversation
+            .contains(&(conversation_id.to_string(), rule_id.to_string()))
     }
 
     /// Clears session-level `AllowSessionPrefix` approvals for a conversation.

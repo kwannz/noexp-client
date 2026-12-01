@@ -62,8 +62,8 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 .expect("get config"),
         )
         .expect("parse config");
-        assert_eq!(cfg.default_permission_mode, PermissionMode::Supervised);
-        cfg.default_permission_mode = PermissionMode::AutoEdit;
+        assert_eq!(cfg.default_permission_mode, PermissionMode::Collaborate);
+        cfg.default_permission_mode = PermissionMode::Plan;
         cfg.command_allow_prefixes = vec!["pnpm test:*".to_string()];
         cfg.command_deny_prefixes = vec!["git push --force:*".to_string()];
         cfg.strict_grounding = true;
@@ -73,7 +73,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 .expect("save config"),
         )
         .expect("parse saved config");
-        assert_eq!(saved_cfg.default_permission_mode, PermissionMode::AutoEdit);
+        assert_eq!(saved_cfg.default_permission_mode, PermissionMode::Plan);
         assert!(saved_cfg.strict_grounding);
 
         // 2. Conversation inherits default permission mode & supports workspace binding + permission switch
@@ -90,7 +90,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
             .expect("create conversation"),
         )
         .expect("parse conv");
-        assert_eq!(conv.permission_mode, PermissionMode::AutoEdit);
+        assert_eq!(conv.permission_mode, PermissionMode::Plan);
 
         let bound: Conversation = serde_json::from_value(
             ctx.dispatch(

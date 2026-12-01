@@ -212,7 +212,7 @@ pub fn inject(
         attachments: Vec::new(),
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: Some(conv.reasoning_effort),
+        reasoning_effort: Some(conv.reasoning_effort), direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (started, start_gate) = engine.spawn_send_message_gated(req, sink)?;
     start_gate.release();

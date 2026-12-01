@@ -322,6 +322,22 @@ export function useRunEvents({
             return copy;
           });
         }),
+
+        ipc.listen("conversation:title_updated", (ev) => {
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === ev.conversationId ? { ...c, title: ev.title } : c,
+            ),
+          );
+          setTreeView((prev) =>
+            prev && prev.conversation.id === ev.conversationId
+              ? {
+                  ...prev,
+                  conversation: { ...prev.conversation, title: ev.title },
+                }
+              : prev,
+          );
+        }),
       ]);
 
       if (cancelled) {

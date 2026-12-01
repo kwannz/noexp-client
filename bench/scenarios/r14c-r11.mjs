@@ -50,7 +50,7 @@ export async function runR14c(ctx) {
     });
     await client.command("set_conversation_permission", {
       conversationId: conv.id,
-      mode: "auto",
+      mode: "collaborate",
     });
 
     // --- Check A: Non-JSON verifier output ("PASS looks good") MUST fail & record raw output in run_trace ---
@@ -314,13 +314,30 @@ export async function runR11(ctx) {
       activeModel: "gpt-4.1",
       skillId: null,
     });
+    const { execFileSync } = await import("node:child_process");
+    fs.writeFileSync(path.join(wsDir, "README.md"), "# r11\n");
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "bench",
+      GIT_AUTHOR_EMAIL: "bench@noexp.local",
+      GIT_COMMITTER_NAME: "bench",
+      GIT_COMMITTER_EMAIL: "bench@noexp.local",
+    };
+    execFileSync("git", ["init", "-q"], { cwd: wsDir, env: gitEnv });
+    execFileSync("git", ["add", "."], { cwd: wsDir, env: gitEnv });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: wsDir, env: gitEnv });
     await client.command("bind_workspace", {
       conversationId: conv.id,
       workspaceRoot: wsDir,
     });
+    const wt = await client.command("create_git_worktree", {
+      conversationId: conv.id,
+      branchName: "bench-r11-yolo",
+    });
+    const activeWsDir = wt.worktreePath || wsDir;
     await client.command("set_conversation_permission", {
       conversationId: conv.id,
-      mode: "auto",
+      mode: "yolo",
     });
 
     let resolveWakeup = null;
@@ -369,7 +386,7 @@ export async function runR11(ctx) {
       ),
     ]);
 
-    const markerStat = fs.statSync(markerPath);
+    const markerStat = fs.statSync(path.join(activeWsDir, ".r11_matched"));
     const wakeupLatencyMs = Math.max(0, Math.round(wakeup.arrivedAtMs - markerStat.mtimeMs));
 
     const tasks = await client.command("list_background_tasks");

@@ -532,7 +532,7 @@ fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
                         attachments: Vec::new(),
                         enable_thinking: false,
                         enable_browser: false,
-                        reasoning_effort: None,
+                        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
                     },
                     sink,
                 )

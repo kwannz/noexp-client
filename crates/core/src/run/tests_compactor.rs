@@ -192,7 +192,7 @@ async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
     runner
@@ -229,7 +229,7 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -296,7 +296,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare A");
     let out_a = runner_a
@@ -422,7 +422,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -474,7 +474,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
-        mode: kernel::PermissionMode::Supervised,
+        mode: kernel::PermissionMode::Collaborate,
         runtime_info: "",
         project_context: None,
         active_plan: None,
@@ -540,7 +540,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -693,7 +693,7 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare");
 
@@ -731,7 +731,7 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
-            reasoning_effort: None,
+            reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         })
         .expect("prepare 2");
     let outcome_2 = runner

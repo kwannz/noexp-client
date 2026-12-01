@@ -176,7 +176,7 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard & renders S-04
     defaultModel: "gpt-5.4",
     globalUserRules: "",
     maxSelfHealRetries: 3,
-    defaultPermissionMode: "supervised",
+    defaultPermissionMode: "collaborate",
     strictGrounding: false,
     commandAllowPrefixes: [],
     commandDenyPrefixes: [],

@@ -496,7 +496,8 @@ impl EventSink for SubRunForwardingSink {
             | RunEvent::Done(_)
             | RunEvent::Error(_)
             | RunEvent::TerminalStreamChunk(_)
-            | RunEvent::UsageUpdate(_) => {}
+            | RunEvent::UsageUpdate(_)
+            | RunEvent::ConversationTitleUpdated(_) => {}
         }
     }
 }

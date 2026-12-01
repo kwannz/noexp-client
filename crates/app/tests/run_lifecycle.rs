@@ -51,7 +51,7 @@ fn failed_or_cancelled_empty_reply_is_removed_from_the_message_tree() {
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
-                    reasoning_effort: None,
+                    reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
                 })
                 .unwrap();
             assert!(ctx
@@ -165,7 +165,7 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .unwrap();
 
@@ -299,7 +299,7 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
                 attachments: Vec::new(),
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             })
             .unwrap();
         // Simulate partial streamed output flushed before SIGKILL and an in-progress run_trace

@@ -345,7 +345,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             )
             .expect("bind workspace");
         ctx.store
-            .update_conversation_permission(&conv.id, PermissionMode::Auto)
+            .update_conversation_permission(&conv.id, PermissionMode::Yolo)
             .expect("set Auto");
 
         // 1. Launch two parallel Builder sub-runs editing `shared.txt` simultaneously.
@@ -487,7 +487,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             )
             .expect("bind nongit workspace");
         ctx.store
-            .update_conversation_permission(&conv_ng.id, PermissionMode::Auto)
+            .update_conversation_permission(&conv_ng.id, PermissionMode::Yolo)
             .expect("set Auto");
         let sink_ng = Arc::new(RecordingSink::new());
         let spec_ng = SubRunSpec {
@@ -644,7 +644,7 @@ fn r2_verifier_rejection_discards_worktree_without_touching_parent_head_and_veri
             )
             .expect("bind workspace");
         ctx.store
-            .update_conversation_permission(&conv.id, PermissionMode::Auto)
+            .update_conversation_permission(&conv.id, PermissionMode::Yolo)
             .expect("set Auto");
 
         let delegate_exec = core::orchestrate::DefaultDelegateExecutor::new(ctx.runner.clone());

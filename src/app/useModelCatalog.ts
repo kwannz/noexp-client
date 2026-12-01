@@ -258,7 +258,7 @@ export function useModelCatalog({
         balanceUsd: config?.balanceUsd ?? 0,
         defaultModel: config?.defaultModel ?? selectedModelIdRef.current,
         maxSelfHealRetries: config?.maxSelfHealRetries ?? 2,
-        defaultPermissionMode: config?.defaultPermissionMode ?? "supervised",
+        defaultPermissionMode: config?.defaultPermissionMode ?? "collaborate",
         commandAllowPrefixes: config?.commandAllowPrefixes ?? [],
         commandDenyPrefixes: config?.commandDenyPrefixes ?? [],
         strictGrounding: config?.strictGrounding ?? false,

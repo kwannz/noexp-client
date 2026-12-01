@@ -6,6 +6,9 @@ import {
 import type {
   Attachment, BrowserSpaceState, RunPhase, ModelSpec, PermissionMode, ReasoningEffort, Skill,
 } from "@/core/bindings";
+import {
+  formatAtomicRoleToken, M6_ROLE_CARDS, removeAtomicRoleTokenBeforeCursor,
+} from "@/core/atMentions";
 import { useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
@@ -13,6 +16,7 @@ import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";
 import { cn, estimateTokens, formatTokens, formatUsd } from "@/ui/utils";
 import { Badge, Tooltip } from "@/ui/primitives";
+import { AtMentionMenu, type MentionItem } from "@/features/chat/AtMentionMenu";
 import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkillPicker";
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
 import { useChatStore } from "@/features/chat/store";
@@ -58,16 +62,6 @@ interface ComposerProps {
   onCancel: () => void;
 }
 
-interface MentionItem {
-  id: string;
-  kind: "preset" | "space" | "tool";
-  label: string;
-  subtitle: string;
-  preset?: Skill;
-  spaceId?: string;
-  tool?: "browser";
-}
-
 interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
@@ -105,7 +99,7 @@ export function Composer({
   onClearPreset,
   onOpenSkillsDrawer,
   onSelectSpace,
-  permissionMode = "supervised",
+  permissionMode = "collaborate",
   onChangePermissionMode,
   reasoningEffort = "default",
   onChangeReasoningEffort,
@@ -197,33 +191,53 @@ export function Composer({
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
     const list: MentionItem[] = [
+      ...M6_ROLE_CARDS.map((card) => {
+        const name = t(card.nameKey);
+        return {
+          id: `role:${card.roleId}`,
+          group: "roles" as const,
+          kind: "role" as const,
+          label: name,
+          subtitle: t(card.descKey),
+          badge: t(card.capsKey),
+          roleToken: formatAtomicRoleToken(name),
+        };
+      }),
       ...presets.map((p) => ({
         id: `preset:${p.id}`,
+        group: "skills" as const,
         kind: "preset" as const,
         label: p.title,
         subtitle: p.subtitle,
+        badge: t("composer.mentionGroup.skills"),
         preset: p,
       })),
       ...spaces.map((s, i) => ({
         id: `space:${s.spaceId}`,
+        group: "tools" as const,
         kind: "space" as const,
         label: t("browser.spaceNumber", { index: i + 1 }),
         subtitle: s.title || s.url,
+        badge: t("composer.mentionGroup.tools"),
         spaceId: s.spaceId,
       })),
       {
         id: "tool:browser",
+        group: "tools",
         kind: "tool",
         label: "ego lite",
         subtitle: enableBrowser
           ? t("composer.browserEnabled")
           : t("composer.browserEnable"),
+        badge: t("composer.mentionGroup.tools"),
         tool: "browser",
       },
     ];
     if (!q) return list;
     return list.filter((item) =>
-      `${item.label} ${item.subtitle}`.toLowerCase().includes(q),
+      `${item.id} ${item.label} ${item.subtitle} ${item.badge}`
+        .toLowerCase()
+        .includes(q),
     );
   }, [mentionQuery, presets, spaces, enableBrowser, t]);
 
@@ -260,12 +274,33 @@ export function Composer({
     const before = value.slice(0, pos);
     const after = value.slice(pos);
     const strippedBefore = before.replace(/(^|\s)@[^\s@]*$/, "$1");
-    onChange(`${strippedBefore}${after}`);
-    setMentionQuery(null);
+
+    if (item.kind === "role" && item.roleToken) {
+      const inserted = `${strippedBefore}${item.roleToken} `;
+      onChange(`${inserted}${after}`);
+      setMentionQuery(null);
+      requestAnimationFrame(() => {
+        el?.focus();
+        el?.setSelectionRange(inserted.length, inserted.length);
+      });
+      return;
+    }
 
     if (item.kind === "preset" && item.preset) {
+      const inserted = `${strippedBefore}@${item.preset.id} `;
+      onChange(`${inserted}${after}`);
       onSelectPreset(item.preset);
-    } else if (item.kind === "space" && item.spaceId) {
+      setMentionQuery(null);
+      requestAnimationFrame(() => {
+        el?.focus();
+        el?.setSelectionRange(inserted.length, inserted.length);
+      });
+      return;
+    }
+
+    onChange(`${strippedBefore}${after}`);
+    setMentionQuery(null);
+    if (item.kind === "space" && item.spaceId) {
       if (!enableBrowser) onToggleBrowser();
       onSelectSpace?.(item.spaceId);
     } else if (item.kind === "tool") {
@@ -385,6 +420,21 @@ export function Composer({
       }
     }
 
+    if (e.key === "Backspace" && mentionQuery === null) {
+      const el = resolvedRef.current;
+      if (el && el.selectionStart === el.selectionEnd) {
+        const removed = removeAtomicRoleTokenBeforeCursor(value, el.selectionStart);
+        if (removed) {
+          e.preventDefault();
+          onChange(removed.nextValue);
+          requestAnimationFrame(() => {
+            el.setSelectionRange(removed.nextCursor, removed.nextCursor);
+          });
+          return;
+        }
+      }
+    }
+
     if (e.key === "Tab" && e.shiftKey) {
       e.preventDefault();
       onChangePermissionMode?.(nextPermissionMode(permissionMode));
@@ -411,50 +461,14 @@ export function Composer({
   return (
     <div className="shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
       <div className="mx-auto w-full max-w-[780px] relative">
-        {/* @ Mention Quick-Popover (CREAO-style) */}
+        {/* M6 3-Section @ Mention Popover: Roles / Skills / Tools */}
         {mentionQuery !== null && mentionItems.length > 0 && (
-          <div className="absolute bottom-full left-0 mb-2 z-40 w-[300px] max-w-full rounded-xl bg-surface border border-strong shadow-popover p-1.5 space-y-0.5 animate-surface-enter">
-            <div className="px-2 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-ink-muted">
-              <span>{t("composer.mentionHeader")}</span>
-              <span className="font-mono">↑↓ · ↵</span>
-            </div>
-            {mentionItems.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                onMouseEnter={() => setMentionIndex(idx)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  applyMentionItem(item);
-                }}
-                className={cn(
-                  "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors",
-                  idx === mentionIndex ? "bg-elevated" : "hover:bg-subtle",
-                )}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  {item.kind === "preset" ? (
-                    <Sparkles className="h-3.5 w-3.5 text-accent-warm shrink-0" />
-                  ) : item.kind === "space" ? (
-                    <Globe className="h-3.5 w-3.5 text-accent-cool shrink-0" />
-                  ) : (
-                    <Globe className="h-3.5 w-3.5 text-accent-emerald shrink-0" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-[12.5px] font-medium text-ink-primary truncate">
-                      {item.label}
-                    </div>
-                    <div className="text-[11px] text-ink-muted truncate">
-                      {item.subtitle}
-                    </div>
-                  </div>
-                </div>
-                <Badge variant="neutral" className="uppercase text-[9.5px] shrink-0">
-                  {item.kind}
-                </Badge>
-              </button>
-            ))}
-          </div>
+          <AtMentionMenu
+            items={mentionItems}
+            activeIndex={mentionIndex}
+            onHoverIndex={setMentionIndex}
+            onSelect={applyMentionItem}
+          />
         )}
 
         {/* Attachment Validation / Read Error Banner (D-13) */}

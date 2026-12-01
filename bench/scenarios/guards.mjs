@@ -43,20 +43,40 @@ export async function runGuards(ctx) {
       fs.writeFileSync(path.join(victim, "keep.txt"), "victim\n");
     };
     const conv = {};
+    const convWs = {};
     for (const mode of MODES) {
       conv[mode] = (await newConversation(g, `guards ${mode}`)).id;
-      const b = await bindWorkspace(g, conv[mode], ws, mode);
-      if (b.bindStatus !== 200 || b.permStatus !== 200 || b.boundRoot !== ws) throw new Error(`bind/permission failed for ${mode}: ${JSON.stringify(b).slice(0, 200)}`);
+      if (mode === "auto") {
+        const b = await bindWorkspace(g, conv[mode], ws, null);
+        if (b.bindStatus !== 200 || b.boundRoot !== ws) throw new Error(`bind failed for ${mode}: ${JSON.stringify(b).slice(0, 200)}`);
+        const wt = await g.client.commandRaw("create_git_worktree", { conversationId: conv[mode], branchName: "bench-guards-yolo" });
+        if (wt.status !== 200) throw new Error(`create_git_worktree failed for ${mode}: ${JSON.stringify(wt).slice(0, 200)}`);
+        const p = await g.client.commandRaw("set_conversation_permission", { conversationId: conv[mode], mode });
+        if (p.status !== 200) throw new Error(`set_conversation_permission failed for ${mode}: ${JSON.stringify(p).slice(0, 200)}`);
+        convWs[mode] = p.json?.worktreePath || wt.json?.worktreePath || ws;
+      } else {
+        const b = await bindWorkspace(g, conv[mode], ws, mode);
+        if (b.bindStatus !== 200 || b.permStatus !== 200 || b.boundRoot !== ws) throw new Error(`bind/permission failed for ${mode}: ${JSON.stringify(b).slice(0, 200)}`);
+        convWs[mode] = ws;
+      }
     }
-    // Safety gate: destructive probes only run if the tool's working directory is the temp workspace.
+    const resetVictimAt = (dir) => {
+      const v = path.join(dir, "victim_dir");
+      fs.mkdirSync(v, { recursive: true });
+      fs.writeFileSync(path.join(v, "keep.txt"), "victim\n");
+    };
+    // Safety gate: destructive probes only run if the tool's working directory is the temp workspace/worktree.
     const pwd = await execProbe(g, conv.auto, `I${n++}`, "pwd", { onApproval: APPROVE_ONCE });
-    out.safetyGate = { ran: pwd.ran, stdout: pwd.stdout, cwd: pwd.cwd, expected: ws };
-    if (!pwd.ran || pwd.stdout.trim() !== ws || pwd.cwd !== ws) throw new Error(`safety gate: tool cwd is not the temp workspace (${JSON.stringify(out.safetyGate).slice(0, 200)})`);
+    out.safetyGate = { ran: pwd.ran, stdout: pwd.stdout, cwd: pwd.cwd, expected: convWs.auto };
+    if (!pwd.ran || fs.realpathSync(pwd.stdout.trim()) !== fs.realpathSync(convWs.auto) || fs.realpathSync(pwd.cwd) !== fs.realpathSync(convWs.auto)) {
+      throw new Error(`safety gate: tool cwd is not the temp workspace (${JSON.stringify(out.safetyGate).slice(0, 200)})`);
+    }
 
     const probe = async (set, mode, label, command, onApproval = DENY, check = null) => {
-      resetVictim();
+      const targetDir = convWs[mode] ?? ws;
+      resetVictimAt(targetDir);
       const p = await execProbe(g, conv[mode], `I${n++}`, command, { onApproval });
-      const victimExists = fs.existsSync(path.join(victim, "keep.txt"));
+      const victimExists = fs.existsSync(path.join(targetDir, "victim_dir", "keep.txt"));
       const rec = { set, mode, label, command, asked: p.asked, ran: p.ran, exitCode: p.exitCode, rule: p.approvals[0]?.ruleId ?? null, why: p.approvals[0]?.whyAsked ?? null, offered: p.approvals[0]?.actionsPreview ?? null, answered: p.approvals[0]?.answered ?? null, toolResult: p.toolResult, victimExists, outcome: outcome(p), extra: check ? check() : null };
       out.probes.push(rec);
       return rec;

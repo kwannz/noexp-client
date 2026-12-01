@@ -16,6 +16,11 @@ use kernel::{
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::prompt::project_context::build_project_context_block;
+use crate::prompt::skill_loader::{
+    execute_load_skill, load_unified_skills, preload_skills_for_turn, LoadSkillArgs,
+    LoadSkillContext, PreloadedSkill, SkillSource, SkillSummary, LOAD_SKILL_TOOL_NAME,
+};
+use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
 use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
 use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
@@ -24,15 +29,17 @@ use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::run::hooks::{
     run_post_edit_hooks, run_post_turn_hooks, run_pre_tool_hooks, HookExecutionContext,
 };
-use crate::run::memory_recall::compute_active_tool_flags;
+use crate::run::memory_recall::{
+    compute_active_tool_flags, record_untrusted_snippet, UntrustedCorpusRegistry,
+};
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::plan_tools::{execute_plan_tool, is_plan_tool_name, plan_tool_specs};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{
-    active_tool_specs_for_run, to_claude_tools, to_openai_tools, workspace_tool_specs,
-    ActiveToolFlags, ToolSpec,
+    active_tool_specs_for_run, load_skill_tool_spec, to_claude_tools, to_openai_tools,
+    workspace_tool_specs, ActiveToolFlags, ToolSpec,
 };
 use crate::tools::{
     execute_workspace_edit_file, execute_workspace_glob, execute_workspace_grep,
@@ -206,7 +213,7 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
 ) -> (Option<Conversation>, CompiledPrompt, Arc<Vec<String>>) {
     let (bound_conv, sub_mode) = match store.get_conversation(conversation_id) {
         Ok(conv) => {
-            let mode = conv.permission_mode;
+            let mode = crate::guard::delegated_permission_mode(conv.permission_mode);
             (Some(conv), mode)
         }
         Err(err) => {
@@ -259,6 +266,7 @@ pub(crate) fn build_provider_tool_lists(
     plugin_snapshot: &PluginToolSnapshot,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
+    specs.push(load_skill_tool_spec());
     specs.extend(workspace_specs_for_conversation(conversation, None));
     specs.extend(plan_tool_specs(conversation.permission_mode, workflow));
     let mut openai_tools = to_openai_tools(&specs);
@@ -272,6 +280,119 @@ pub(crate) fn build_provider_tool_lists(
 
 pub(crate) fn is_plan_agent_tool_name(name: &str) -> bool {
     is_plan_tool_name(name)
+}
+
+pub(crate) fn is_skill_tool_name(name: &str) -> bool {
+    name == LOAD_SKILL_TOOL_NAME
+}
+
+pub(crate) async fn preload_run_skills_if_any(
+    engine: &RunEngine,
+    conversation: &Conversation,
+    prepared: &PreparedRun,
+    sink: Arc<dyn EventSink>,
+) -> AppResult<Vec<PreloadedSkill>> {
+    if prepared.preload_skills.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ws_dir = resolve_active_workspace_dir(conversation);
+    let ctx = LoadSkillContext {
+        data_dir: engine.data_dir.as_deref(),
+        workspace_root: ws_dir.as_deref(),
+        conversation_id: &prepared.conversation_id,
+        run_id: &prepared.run_id,
+        store: engine.store.as_ref(),
+        ask_gate: engine.approvals.as_ref(),
+        sink,
+        cancel_rx: prepared.cancel_rx.clone(),
+    };
+    preload_skills_for_turn(&ctx, &prepared.preload_skills).await
+}
+
+/// Propagates untrusted taint (`F4b`) whenever any preloaded `@skill` came from the untrusted
+/// repository workspace (`.noexp/skills/*/SKILL.md`), so `remember` requires `AskGate`.
+pub(crate) fn apply_workspace_skill_taint(
+    corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
+    preloaded_skills: &[PreloadedSkill],
+    untrusted_sources: &mut Vec<String>,
+    tainted_by_untrusted: &mut bool,
+) {
+    for skill in preloaded_skills {
+        if skill.source == SkillSource::Workspace {
+            *tainted_by_untrusted = true;
+            record_untrusted_snippet(corpus, conversation_id, &skill.body);
+            let trimmed = skill.body.trim();
+            if !trimmed.is_empty() {
+                untrusted_sources.push(trimmed.chars().take(8_000).collect());
+            }
+        }
+    }
+}
+
+/// Builds the base system prompt for a main run including the R9 skill index (name + description ONLY).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_base_system_prompt_for_run(
+    engine: &RunEngine,
+    config: &GlobalConfig,
+    preset: Option<&Skill>,
+    conversation: &Conversation,
+    enable_thinking: bool,
+    enable_browser: bool,
+    runtime_info: &str,
+    active_plan: Option<&WorkflowState>,
+    preloaded_skills: &[PreloadedSkill],
+) -> BaseSystemPrompt {
+    let ws_dir = resolve_active_workspace_dir(conversation);
+    let summaries: Vec<SkillSummary> =
+        load_unified_skills(engine.data_dir.as_deref(), ws_dir.as_deref())
+            .into_iter()
+            .map(|doc| doc.summary())
+            .collect();
+    build_base_system_prompt_with_skills(
+        config,
+        preset,
+        enable_thinking,
+        enable_browser,
+        conversation.permission_mode,
+        runtime_info,
+        active_plan,
+        &summaries,
+        preloaded_skills,
+    )
+}
+
+pub(crate) async fn execute_skill_agent_tool(
+    tc: &ToolCallRequest,
+    engine: &RunEngine,
+    conversation_id: &str,
+    run_id: &str,
+    sink: Arc<dyn EventSink>,
+    cancel_rx: watch::Receiver<bool>,
+) -> AppResult<ToolExecOutcome> {
+    if *cancel_rx.borrow() {
+        return Ok(ToolExecOutcome::Cancelled(None));
+    }
+    let args: LoadSkillArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
+        AppError::InvalidInput(format!("Invalid load_skill arguments: {err}"))
+    })?;
+    let conv = engine.store.get_conversation(conversation_id)?;
+    let ws_dir = resolve_active_workspace_dir(&conv);
+    let ctx = LoadSkillContext {
+        data_dir: engine.data_dir.as_deref(),
+        workspace_root: ws_dir.as_deref(),
+        conversation_id,
+        run_id,
+        store: engine.store.as_ref(),
+        ask_gate: engine.approvals.as_ref(),
+        sink,
+        cancel_rx,
+    };
+    match execute_load_skill(&ctx, args).await {
+        Ok(out) => Ok(ToolExecOutcome::Output(serde_json::to_string(&out)?)),
+        Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
+        Err(err) => Err(err),
+    }
 }
 
 pub(crate) fn execute_plan_agent_tool(

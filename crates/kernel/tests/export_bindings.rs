@@ -7,8 +7,8 @@ use kernel::{
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CodeMetricsSnapshot, Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
-    ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
-    DiagnoseReport, DiffFile, DiffHunk, DiffLine, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
+    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationTreeView, CustomRoleConfig,
+    DiagnoseReport, DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
@@ -112,6 +112,7 @@ fn export_all_to_dir(dir: &Path) {
     CodeMetricsSnapshot::export_all_to(dir).expect("export CodeMetricsSnapshot");
 
     PermissionMode::export_all_to(dir).expect("export PermissionMode");
+    DirectDelegation::export_all_to(dir).expect("export DirectDelegation");
     ReasoningEffort::export_all_to(dir).expect("export ReasoningEffort");
     GitCheckpoint::export_all_to(dir).expect("export GitCheckpoint");
     DiffLine::export_all_to(dir).expect("export DiffLine");
@@ -136,6 +137,7 @@ fn export_all_to_dir(dir: &Path) {
     QueuedMessage::export_all_to(dir).expect("export QueuedMessage");
     MessageQueueSnapshot::export_all_to(dir).expect("export MessageQueueSnapshot");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
+    ConversationTitleUpdatedPayload::export_all_to(dir).expect("export ConversationTitleUpdatedPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");
     RunDeltaPayload::export_all_to(dir).expect("export RunDeltaPayload");

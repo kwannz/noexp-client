@@ -19,6 +19,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
+import { parseAtMentions } from "@/core/atMentions";
 import type {
   AskDecision,
   AskRequest,
@@ -589,6 +590,7 @@ export function useWorkspaceActions({
 
       setScrollSignal((n) => n + 1);
 
+      const parsedMentions = parseAtMentions(content, presets);
       const started = await ipc.sendMessage({
         conversationId: convId,
         parentId,
@@ -599,6 +601,8 @@ export function useWorkspaceActions({
         enableThinking,
         enableBrowser,
         reasoningEffort,
+        directDelegations: parsedMentions.directDelegations,
+        preloadSkills: parsedMentions.preloadSkills,
       });
 
       // Only clear the user's draft & attachments AFTER IPC send succeeds (D-02)

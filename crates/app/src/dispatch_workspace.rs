@@ -207,11 +207,106 @@ impl AppContext {
             .await
     }
 
-    pub fn set_conversation_permission(
+    pub async fn set_conversation_permission(
         &self,
         conversation_id: &str,
         mode: PermissionMode,
     ) -> AppResult<Conversation> {
+        if mode == PermissionMode::Yolo {
+            let conv = self.store.get_conversation(conversation_id)?;
+            let mut missing: Vec<String> = Vec::new();
+
+            let bound_root = conv
+                .workspace_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let wt_path = conv
+                .worktree_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            let mut is_git_repo = false;
+            match bound_root {
+                None => {
+                    missing.push("workspace not bound".to_string());
+                    missing.push("workspace is not a git repository".to_string());
+                }
+                Some(root) => {
+                    if let Some(host) = &self.workspace_host {
+                        match host.inspect_workspace(root, wt_path).await {
+                            Ok(status) => {
+                                is_git_repo = status.is_git_repo;
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    module = "PRM",
+                                    code = "PRM-020",
+                                    conversation_id,
+                                    error = %err,
+                                    "Workspace inspection failed while checking YOLO preconditions"
+                                );
+                            }
+                        }
+                    } else {
+                        is_git_repo = Path::new(root).join(".git").exists();
+                    }
+                    if !is_git_repo {
+                        missing.push("workspace is not a git repository".to_string());
+                    }
+                }
+            }
+
+            let has_dedicated_worktree = match (bound_root, wt_path) {
+                (Some(root), Some(wt)) => {
+                    let root_p = Path::new(root);
+                    let wt_p = Path::new(wt);
+                    wt_p.exists() && wt_p != root_p
+                }
+                (None, None) | (None, Some(_)) | (Some(_), None) => false,
+            };
+            if !has_dedicated_worktree {
+                missing.push("not switched to a dedicated git worktree".to_string());
+            }
+
+            if !missing.is_empty() {
+                return Err(AppError::coded(
+                    "PRM-020",
+                    ErrorClass::UserFixable,
+                    format!(
+                        "Cannot enter YOLO mode: missing preconditions: {}",
+                        missing.join("; ")
+                    ),
+                ));
+            }
+
+            let Some(host) = &self.workspace_host else {
+                return Err(AppError::coded(
+                    "PRM-020",
+                    ErrorClass::UserFixable,
+                    "Cannot enter YOLO mode: missing precondition: checkpoint creation failed (workspace host unavailable)",
+                ));
+            };
+            let active_cwd = Self::active_workspace_dir(&conv)?;
+            let cp = match host
+                .create_checkpoint(conversation_id, &active_cwd, "yolo:enter")
+                .await
+            {
+                Ok(cp) => cp,
+                Err(err) => {
+                    return Err(AppError::coded(
+                        "PRM-020",
+                        ErrorClass::UserFixable,
+                        format!(
+                            "Cannot enter YOLO mode: missing precondition: checkpoint creation failed: {err}"
+                        ),
+                    ));
+                }
+            };
+            let _saved_cp = self.store.save_git_checkpoint(&cp)?;
+        }
+
         let updated = self
             .store
             .update_conversation_permission(conversation_id, mode)?;
@@ -645,13 +740,33 @@ impl AppContext {
         if conv.permission_mode == PermissionMode::Plan {
             let cfg = self.store.get_config()?;
             let target_mode = if cfg.default_permission_mode == PermissionMode::Plan {
-                PermissionMode::Supervised
+                PermissionMode::Collaborate
             } else {
                 cfg.default_permission_mode
             };
-            let _updated_conv = self
-                .store
-                .update_conversation_permission(conversation_id, target_mode)?;
+            match target_mode {
+                PermissionMode::Yolo => {
+                    if let Err(err) = self
+                        .set_conversation_permission(conversation_id, PermissionMode::Yolo)
+                        .await
+                    {
+                        tracing::warn!(
+                            code = "PRM-020",
+                            conversation_id,
+                            error = %err,
+                            "YOLO preconditions unmet during plan approval; activating Collaborate mode instead"
+                        );
+                        let _updated_conv = self
+                            .store
+                            .update_conversation_permission(conversation_id, PermissionMode::Collaborate)?;
+                    }
+                }
+                PermissionMode::Collaborate | PermissionMode::Plan => {
+                    let _updated_conv = self
+                        .store
+                        .update_conversation_permission(conversation_id, PermissionMode::Collaborate)?;
+                }
+            }
         }
 
         state.stage = WorkflowStage::Execute;

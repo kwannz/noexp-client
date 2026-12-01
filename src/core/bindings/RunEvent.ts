@@ -3,6 +3,7 @@ import type { AskRequest } from "./AskRequest";
 import type { AskResolvedPayload } from "./AskResolvedPayload";
 import type { BackgroundTaskInfo } from "./BackgroundTaskInfo";
 import type { BrowserSpaceState } from "./BrowserSpaceState";
+import type { ConversationTitleUpdatedPayload } from "./ConversationTitleUpdatedPayload";
 import type { MemoryRememberedPayload } from "./MemoryRememberedPayload";
 import type { MessageQueueSnapshot } from "./MessageQueueSnapshot";
 import type { RunAttemptResetPayload } from "./RunAttemptResetPayload";
@@ -14,4 +15,4 @@ import type { RunUsagePayload } from "./RunUsagePayload";
 import type { SshHostSummary } from "./SshHostSummary";
 import type { TerminalStreamChunkPayload } from "./TerminalStreamChunkPayload";
 
-export type RunEvent = { "event": "run:phase", "payload": RunPhasePayload } | { "event": "run:reasoning", "payload": RunDeltaPayload } | { "event": "run:delta", "payload": RunDeltaPayload } | { "event": "run:attempt_reset", "payload": RunAttemptResetPayload } | { "event": "run:done", "payload": RunDonePayload } | { "event": "run:error", "payload": RunErrorPayload } | { "event": "ask:required", "payload": AskRequest } | { "event": "ask:resolved", "payload": AskResolvedPayload } | { "event": "browser:space_updated", "payload": BrowserSpaceState } | { "event": "ssh:status_updated", "payload": SshHostSummary } | { "event": "memory:remembered", "payload": MemoryRememberedPayload } | { "event": "background:task_updated", "payload": BackgroundTaskInfo } | { "event": "terminal:stream_chunk", "payload": TerminalStreamChunkPayload } | { "event": "queue:updated", "payload": MessageQueueSnapshot } | { "event": "run:usage", "payload": RunUsagePayload };
+export type RunEvent = { "event": "run:phase", "payload": RunPhasePayload } | { "event": "run:reasoning", "payload": RunDeltaPayload } | { "event": "run:delta", "payload": RunDeltaPayload } | { "event": "run:attempt_reset", "payload": RunAttemptResetPayload } | { "event": "run:done", "payload": RunDonePayload } | { "event": "run:error", "payload": RunErrorPayload } | { "event": "ask:required", "payload": AskRequest } | { "event": "ask:resolved", "payload": AskResolvedPayload } | { "event": "browser:space_updated", "payload": BrowserSpaceState } | { "event": "ssh:status_updated", "payload": SshHostSummary } | { "event": "memory:remembered", "payload": MemoryRememberedPayload } | { "event": "background:task_updated", "payload": BackgroundTaskInfo } | { "event": "terminal:stream_chunk", "payload": TerminalStreamChunkPayload } | { "event": "queue:updated", "payload": MessageQueueSnapshot } | { "event": "run:usage", "payload": RunUsagePayload } | { "event": "conversation:title_updated", "payload": ConversationTitleUpdatedPayload };

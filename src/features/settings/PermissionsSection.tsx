@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   Check,
   Compass,
-  FileEdit,
   Plus,
   ShieldAlert,
   ShieldCheck,
@@ -91,15 +90,11 @@ const MODE_META: Record<
     icon: Compass,
     accentClass: "border-accent-cool/45 bg-[var(--accent-cool-soft)]/70",
   },
-  supervised: {
+  collaborate: {
     icon: ShieldCheck,
     accentClass: "border-accent-warm/45 bg-[var(--accent-warm-soft)]/70",
   },
-  auto_edit: {
-    icon: FileEdit,
-    accentClass: "border-accent-emerald/45 bg-[var(--accent-emerald-soft)]/70",
-  },
-  auto: {
+  yolo: {
     icon: Zap,
     accentClass: "border-accent-rose/45 bg-[var(--accent-rose-soft)]/70",
   },

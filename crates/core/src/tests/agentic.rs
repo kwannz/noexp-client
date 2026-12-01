@@ -129,7 +129,7 @@ async fn openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading() {
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("tool loop ok");
@@ -225,7 +225,7 @@ async fn claude_agentic_browser_tool_hitl_rejection_halts_before_execution() {
         attachments: vec![],
         enable_thinking: false,
         enable_browser: true,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let err = runner
@@ -298,7 +298,7 @@ async fn normal_chat_omits_tools_and_routes_claude_through_openai_aggregation_ga
         attachments: vec![],
         enable_thinking: false,
         enable_browser: false,
-        reasoning_effort: None,
+        reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
     };
     let (_started, prepared) = runner.prepare_send_message(&req).expect("prepare");
     let outcome = runner.execute_run(prepared, sink).await.expect("ok");
@@ -464,7 +464,7 @@ async fn live_gateway_e2e_from_env() {
                 attachments: vec![],
                 enable_thinking: false,
                 enable_browser: false,
-                reasoning_effort: None,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
             },
             sink1,
         )

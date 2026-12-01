@@ -266,8 +266,8 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
         .expect_err("plan mode must reject edit");
         assert_eq!(err_plan.code(), "PRM-010");
 
-        // 2. Unread file in AutoEdit mode fails unconditionally with GRD-040
-        let auto_ctx = make_ctx(root, &conv.id, PermissionMode::AutoEdit, &cfg, &store, &gate, Arc::clone(&sink), rx.clone());
+        // 2. Unread file in YOLO mode fails unconditionally with GRD-040
+        let auto_ctx = make_ctx(root, &conv.id, PermissionMode::Yolo, &cfg, &store, &gate, Arc::clone(&sink), rx.clone());
         let err_unread = execute_workspace_edit_file(
             &auto_ctx,
             &ledger,
@@ -384,7 +384,7 @@ fn r13b_edit_file_enforces_read_before_edit_uniqueness_atomic_write_and_ledger()
                 let _ = sup_gate_bg.resolve_with_decision(&req.request_id, AskDecision::ApproveOnce);
             }
         });
-        let sup_ctx = make_ctx(root, &conv.id, PermissionMode::Supervised, &cfg, &store, &sup_gate, sup_sink, rx);
+        let sup_ctx = make_ctx(root, &conv.id, PermissionMode::Collaborate, &cfg, &store, &sup_gate, sup_sink, rx);
         let replaced_all = execute_workspace_edit_file(
             &sup_ctx,
             &ledger,

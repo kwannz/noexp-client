@@ -37,7 +37,7 @@ const baseConfig = () => ({
   balanceUsd: 10,
   defaultModel: "claude-sonnet-4",
   maxSelfHealRetries: 2,
-  defaultPermissionMode: "supervised",
+  defaultPermissionMode: "collaborate",
   commandAllowPrefixes: [],
   commandDenyPrefixes: [],
   strictGrounding: false,

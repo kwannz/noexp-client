@@ -472,6 +472,7 @@ impl AppContext {
         let (eff_approved, eff_note) = match &effective_decision {
             AskDecision::ApproveOnce
             | AskDecision::ApproveForRun
+            | AskDecision::ApproveForConversation
             | AskDecision::AllowSessionPrefix { .. } => (true, note),
             AskDecision::Deny { note: deny_note } => (false, deny_note.clone().or(note)),
         };
