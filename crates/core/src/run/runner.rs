@@ -38,7 +38,8 @@ use crate::run::limits::{
 };
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
-    build_initial_claude_messages, build_initial_openai_messages, slice_history_before_assistant,
+    append_assistant_tool_calls, build_initial_claude_messages, build_initial_openai_messages,
+    slice_history_before_assistant,
 };
 use crate::run::background_cmd::BackgroundCommandManager;
 use crate::run::browser_lifecycle::{
@@ -698,54 +699,13 @@ impl RunEngine {
             reasoning_timer.on_content_or_tool_after_reasoning();
 
             // Record assistant tool-call turn in provider message history.
-            if is_claude {
-                let mut assistant_blocks: Vec<Value> = Vec::new();
-                if !output.content.is_empty() {
-                    assistant_blocks.push(json!({
-                        "type": "text",
-                        "text": output.content,
-                    }));
-                }
-                for tc in &output.tool_calls {
-                    let input_val: Value =
-                        serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
-                    assistant_blocks.push(json!({
-                        "type": "tool_use",
-                        "id": tc.id,
-                        "name": tc.name,
-                        "input": input_val,
-                    }));
-                }
-                claude_messages.push(json!({
-                    "role": "assistant",
-                    "content": assistant_blocks,
-                }));
-            } else {
-                let tc_json: Vec<Value> = output
-                    .tool_calls
-                    .iter()
-                    .map(|tc| {
-                        json!({
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": tc.arguments,
-                            }
-                        })
-                    })
-                    .collect();
-                let content_val = if output.content.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(output.content.clone())
-                };
-                openai_messages.push(json!({
-                    "role": "assistant",
-                    "content": content_val,
-                    "tool_calls": tc_json,
-                }));
-            }
+            append_assistant_tool_calls(
+                is_claude,
+                &output.content,
+                &output.tool_calls,
+                &mut openai_messages,
+                &mut claude_messages,
+            );
 
             let mut claude_tool_results: Vec<Value> = Vec::new();
             if *prepared.cancel_rx.borrow() {

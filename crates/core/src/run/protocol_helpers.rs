@@ -141,6 +141,56 @@ pub(crate) fn slice_history_before_assistant(
     }
 }
 
+/// Appends the assistant's tool-call turn to either Claude or OpenAI message history (shared by `runner.rs` & `sub_run.rs`).
+pub(crate) fn append_assistant_tool_calls(
+    is_claude: bool,
+    content: &str,
+    tool_calls: &[kernel::ToolCallRequest],
+    openai_messages: &mut Vec<Value>,
+    claude_messages: &mut Vec<Value>,
+) {
+    if is_claude {
+        let mut assistant_blocks: Vec<Value> = Vec::new();
+        if !content.is_empty() {
+            assistant_blocks.push(json!({ "type": "text", "text": content }));
+        }
+        for tc in tool_calls {
+            let input_val: Value = match serde_json::from_str(&tc.arguments) {
+                Ok(v) => v,
+                Err(_) => json!({}),
+            };
+            assistant_blocks.push(json!({
+                "type": "tool_use",
+                "id": tc.id,
+                "name": tc.name,
+                "input": input_val,
+            }));
+        }
+        claude_messages.push(json!({ "role": "assistant", "content": assistant_blocks }));
+    } else {
+        let tc_json: Vec<Value> = tool_calls
+            .iter()
+            .map(|tc| {
+                json!({
+                    "id": tc.id,
+                    "type": "function",
+                    "function": { "name": tc.name, "arguments": tc.arguments }
+                })
+            })
+            .collect();
+        let content_val = if content.is_empty() {
+            Value::Null
+        } else {
+            Value::String(content.to_string())
+        };
+        openai_messages.push(json!({
+            "role": "assistant",
+            "content": content_val,
+            "tool_calls": tc_json,
+        }));
+    }
+}
+
 
 const FALLBACK_INPUT_PRICE_PER_1K: f64 = 0.002;
 const FALLBACK_OUTPUT_PRICE_PER_1K: f64 = 0.008;
