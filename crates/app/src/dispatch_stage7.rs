@@ -180,13 +180,48 @@ impl AppContext {
                 }),
             ));
         }
+        let bg_sink = self.broadcast_sink();
+        let bg_id = format!("plugin:{plugin_id}");
+        self.background_tracker.upsert_task(
+            bg_id.clone(),
+            kernel::BackgroundTaskKind::Plugin,
+            format!("Plugin: {}", record.manifest.name),
+            kernel::BackgroundTaskStatus::Running,
+            None,
+            None,
+            Some(30),
+            Some("discovering".to_string()),
+            "Starting MCP plugin & discovering tools",
+            false,
+            Some(plugin_id.to_string()),
+            None,
+            bg_sink.as_ref(),
+        );
         if let Some(ref host) = self.plugin_host {
-            let discovered = host.start_and_discover(&record.manifest).await?;
+            let discovered = match host.start_and_discover(&record.manifest).await {
+                Ok(tools) => tools,
+                Err(err) => {
+                    self.background_tracker.finish_task(
+                        &bg_id,
+                        kernel::BackgroundTaskStatus::Failed,
+                        err.to_string(),
+                        bg_sink.as_ref(),
+                    );
+                    return Err(err);
+                }
+            };
             record.tools = discovered;
         }
         record.status = PluginStatus::ToolsPending;
         record.last_error = None;
-        self.store.upsert_plugin(&record)
+        let saved = self.store.upsert_plugin(&record)?;
+        self.background_tracker.finish_task(
+            &bg_id,
+            kernel::BackgroundTaskStatus::Completed,
+            format!("Discovered {} tools", saved.tools.len()),
+            bg_sink.as_ref(),
+        );
+        Ok(saved)
     }
 
     pub fn enable_plugin_tools(&self, plugin_id: &str) -> AppResult<PluginRecord> {
@@ -226,7 +261,15 @@ impl AppContext {
         }
         let mut record = self.store.get_plugin(plugin_id)?;
         record.status = PluginStatus::Disabled;
-        self.store.upsert_plugin(&record)
+        let saved = self.store.upsert_plugin(&record)?;
+        let bg_sink = self.broadcast_sink();
+        self.background_tracker.finish_task(
+            &format!("plugin:{plugin_id}"),
+            kernel::BackgroundTaskStatus::Cancelled,
+            "Plugin disabled",
+            bg_sink.as_ref(),
+        );
+        Ok(saved)
     }
 
     pub async fn delete_plugin(&self, plugin_id: &str) -> AppResult<bool> {

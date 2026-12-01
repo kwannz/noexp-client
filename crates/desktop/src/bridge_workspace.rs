@@ -123,12 +123,16 @@ pub async fn approve_workflow_plan(
 }
 
 #[tauri::command]
-pub fn advance_workflow_stage(
+pub async fn advance_workflow_stage(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     stage: WorkflowStage,
 ) -> AppResult<WorkflowState> {
-    state.advance_workflow_stage(&conversation_id, stage)
+    let sink = crate::bridge::make_tauri_event_sink(app);
+    state
+        .advance_workflow_stage_async(&conversation_id, stage, sink)
+        .await
 }
 
 #[tauri::command]

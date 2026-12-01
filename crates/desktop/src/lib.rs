@@ -32,6 +32,9 @@ pub fn run() {
             let ctx = AppContext::open(db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
+                ctx.spawn_background_event_forwarder(bridge::make_tauri_event_sink(
+                    app_handle.handle().clone(),
+                ));
                 ctx.start_scheduler(std::time::Duration::from_secs(DEFAULT_SCHEDULER_POLL_SECS))
             });
             app_handle.manage(instance_lock);

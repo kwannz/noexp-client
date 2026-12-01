@@ -6,12 +6,14 @@
 //! model emission order (`0..tool_calls.len()`).
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tracing::Instrument;
 
 use kernel::{tool_span, AppError, AppResult, EventSink, HarnessPhase, ToolCallRequest};
+
+use crate::guard::grounding::RunGroundingLedger;
 
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::delegate_port::DelegateExecutionRequest;
@@ -55,6 +57,7 @@ impl HarnessRunner {
         mounted_palace_ids: &[String],
         keyword_only_palaces: &HashSet<String>,
         plugin_snapshot: Arc<PluginToolSnapshot>,
+        grounding_ledger: Arc<Mutex<RunGroundingLedger>>,
         tainted_by_untrusted: bool,
         trace: &RunTraceRecorder<'_>,
         sink: Arc<dyn EventSink>,
@@ -139,6 +142,7 @@ impl HarnessRunner {
                 let mounted = Arc::clone(&mounted_arc);
                 let kw = Arc::clone(&kw_arc);
                 let plugin_snap = Arc::clone(&plugin_snapshot);
+                let ledger_ref = Arc::clone(&grounding_ledger);
                 let run_id = Arc::clone(&run_id_arc);
                 let conv_id = Arc::clone(&conv_id_arc);
                 let msg_id = Arc::clone(&msg_id_arc);
@@ -182,6 +186,7 @@ impl HarnessRunner {
                             runner.store.as_ref(),
                             runner.approvals.as_ref(),
                             runner.workspace_host.as_deref(),
+                            Some(&ledger_ref),
                             &conv_id,
                             &run_id,
                             Arc::clone(&sink_ref),

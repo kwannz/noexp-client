@@ -235,7 +235,7 @@ impl AppContext {
         req: SendMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunStartedResponse> {
-        self.runner.spawn_send_message(req, sink)
+        self.send_message_tracked(req, sink)
     }
 
     pub fn retry_message_with_model(
@@ -243,11 +243,11 @@ impl AppContext {
         req: RetryMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunStartedResponse> {
-        self.runner.spawn_retry_message(req, sink)
+        self.retry_message_tracked(req, sink)
     }
 
     pub fn cancel_run(&self, run_id: &str) -> bool {
-        self.runner.cancel_run(run_id)
+        self.cancel_run_tracked(run_id)
     }
 
     pub async fn list_browser_spaces(&self) -> AppResult<Vec<BrowserSpaceState>> {
@@ -582,6 +582,13 @@ impl AppContext {
             }
         }
 
+        let ssh_task_id = self.track_ssh_start(
+            &req.profile_id,
+            &profile.alias,
+            &req.command,
+            req.conversation_id.clone(),
+            sink,
+        );
         let exec_res = self
             .ssh
             .execute_command_for_conversation(
@@ -593,7 +600,7 @@ impl AppContext {
             )
             .await;
 
-        match exec_res {
+        let final_res = match exec_res {
             Ok(res) => Ok(res),
             Err(err) if drivers::ssh::is_unknown_host_key_error(&err.to_string()) => {
                 match self
@@ -618,7 +625,9 @@ impl AppContext {
                 }
             }
             Err(err) => Err(err),
-        }
+        };
+        self.track_ssh_finish(&ssh_task_id, &final_res, sink);
+        final_res
     }
 
     pub fn get_run_trace(

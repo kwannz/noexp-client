@@ -845,17 +845,4 @@ impl AppContext {
         self.sync_workflow_background_task(&saved, sink.as_ref());
         Ok(saved)
     }
-
-    pub fn advance_workflow_stage(
-        &self,
-        conversation_id: &str,
-        stage: WorkflowStage,
-    ) -> AppResult<WorkflowState> {
-        let mut state = self.get_workflow_state(conversation_id)?;
-        state.stage = stage;
-        let saved = self.store.save_workflow_state(&state)?;
-        let sink = self.broadcast_sink();
-        self.sync_workflow_background_task(&saved, sink.as_ref());
-        Ok(saved)
-    }
 }

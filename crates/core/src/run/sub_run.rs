@@ -597,6 +597,7 @@ impl HarnessRunner {
                                 runner.store.as_ref(),
                                 runner.approvals.as_ref(),
                                 runner.workspace_host.as_deref(),
+                                None,
                                 &conv_id,
                                 &run_id,
                                 Arc::clone(&sink_ref) as Arc<dyn EventSink>,

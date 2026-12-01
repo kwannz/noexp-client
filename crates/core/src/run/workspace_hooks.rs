@@ -1,16 +1,20 @@
-//! Workspace tool mounting & execution hooks for `HarnessRunner` and delegated sub-runs.
-//! Keeps `runner.rs` well under the 1,000-line ceiling (Rule 10).
+//! Workspace tool mounting, execution, and Grounding Trio hooks for `HarnessRunner`
+//! and delegated sub-runs. Keeps `runner.rs` well under the 1,000-line ceiling (Rule 10).
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, Conversation, EventSink, Store, ToolCallRequest, WorkspaceHost,
+    AppError, AppResult, Conversation, EventSink, PermissionMode, Store, ToolCallRequest,
+    WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
+use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::ApprovalGate;
+use crate::prompt::project_context::build_project_context_block;
+use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::spec::{workspace_tool_specs, ToolSpec};
@@ -41,6 +45,29 @@ pub(crate) fn resolve_active_workspace_dir(conv: &Conversation) -> Option<PathBu
                 .filter(|s| !s.is_empty())
         })?;
     Some(PathBuf::from(raw))
+}
+
+/// Loads sandboxed `CLAUDE.md` / `AGENTS.md` + Git workspace metadata wrapped in
+/// `<untrusted_project_context>` for conversations bound to a local workspace.
+pub(crate) async fn load_project_context_for_conversation(
+    conv: &Conversation,
+    workspace_host: Option<&dyn WorkspaceHost>,
+) -> Option<String> {
+    let active_dir = resolve_active_workspace_dir(conv)?;
+    let status = if let Some(host) = workspace_host {
+        let base_root = conv
+            .workspace_root
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| active_dir.to_str().unwrap_or(""));
+        host.inspect_workspace(base_root, conv.worktree_path.as_deref())
+            .await
+            .ok()
+    } else {
+        None
+    };
+    build_project_context_block(status.as_ref(), &active_dir)
 }
 
 /// Enforces role-level workspace tool eligibility for delegated sub-agents.
@@ -90,6 +117,7 @@ pub(crate) async fn execute_workspace_agent_tool(
     store: &dyn Store,
     ask_gate: &ApprovalGate,
     workspace_host: Option<&dyn WorkspaceHost>,
+    grounding_ledger: Option<&Arc<Mutex<RunGroundingLedger>>>,
     conversation_id: &str,
     run_id: &str,
     sink: Arc<dyn EventSink>,
@@ -124,14 +152,51 @@ pub(crate) async fn execute_workspace_agent_tool(
             let args: WorkspaceReadArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
                 AppError::InvalidInput(format!("Invalid workspace_read_file arguments: {err}"))
             })?;
+            let path_copy = args.path.clone();
             let out = execute_workspace_read_file(&ctx, args)?;
+            if let Some(ledger_arc) = grounding_ledger {
+                let mut guard = ledger_arc
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Err(err) = guard.record_read_file(&workspace_root, Path::new(&path_copy)) {
+                    tracing::warn!(
+                        code = "GRD-041",
+                        path = %path_copy,
+                        error = %err,
+                        "Failed to record read_file in RunGroundingLedger"
+                    );
+                }
+            }
             serde_json::to_string(&out).map_err(AppError::from)
         }
         "workspace_write_file" => {
             let args: WorkspaceWriteArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
                 AppError::InvalidInput(format!("Invalid workspace_write_file arguments: {err}"))
             })?;
+            let path_copy = args.path.clone();
+            // Code-level Read-Before-Edit gate (skip only in Plan mode so Plan still surfaces PRM-010).
+            if conv.permission_mode != PermissionMode::Plan {
+                if let Some(ledger_arc) = grounding_ledger {
+                    let guard = ledger_arc
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    check_read_before_edit(&guard, &workspace_root, Path::new(&path_copy))?;
+                }
+            }
             let out = execute_workspace_write_file(&ctx, args).await?;
+            if let Some(ledger_arc) = grounding_ledger {
+                let mut guard = ledger_arc
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Err(err) = guard.record_edited_file(&workspace_root, Path::new(&path_copy)) {
+                    tracing::warn!(
+                        code = "GRD-042",
+                        path = %path_copy,
+                        error = %err,
+                        "Failed to record edited_file in RunGroundingLedger"
+                    );
+                }
+            }
             serde_json::to_string(&out).map_err(AppError::from)
         }
         "workspace_terminal_exec" => {
@@ -141,7 +206,18 @@ pub(crate) async fn execute_workspace_agent_tool(
                         "Invalid workspace_terminal_exec arguments: {err}"
                     ))
                 })?;
+            let cmd_copy = args.command.clone();
             let out = execute_workspace_terminal_exec(&ctx, args).await?;
+            if let Some(ledger_arc) = grounding_ledger {
+                let mut guard = ledger_arc
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.record_command_result(
+                    &cmd_copy,
+                    out.exit_code,
+                    &format!("exit={} ms={}", out.exit_code, out.duration_ms),
+                );
+            }
             serde_json::to_string(&out).map_err(AppError::from)
         }
         other => Err(AppError::InvalidInput(format!(
@@ -153,5 +229,157 @@ pub(crate) async fn execute_workspace_agent_tool(
         Ok(json_out) => Ok(ToolExecOutcome::Output(json_out)),
         Err(AppError::Cancelled(msg)) => Ok(ToolExecOutcome::Cancelled(Some(msg))),
         Err(err) => Err(err),
+    }
+}
+
+/// Audits the assistant's reply against `RunGroundingLedger`.
+/// Returns `(grounding_warnings, optional_strict_follow_up_prompt)` enforcing at most one
+/// strict verification retry per run.
+pub(crate) fn evaluate_run_grounding(
+    reply_text: &str,
+    ledger: &Arc<Mutex<RunGroundingLedger>>,
+    strict_grounding: bool,
+    already_retried: bool,
+) -> (Vec<String>, Option<String>) {
+    let guard = ledger
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let audit = audit_completion_claims_with_mode(
+        reply_text,
+        &guard,
+        strict_grounding && !already_retried,
+    );
+    (audit.grounding_warnings, audit.strict_follow_up_prompt)
+}
+
+/// Loads `<untrusted_project_context>` into `system_prompt` when bound to a workspace.
+/// Returns `true` if a local workspace directory is active for this conversation.
+pub(crate) async fn attach_project_context(
+    conv: &Conversation,
+    workspace_host: Option<&dyn WorkspaceHost>,
+    system_prompt: &mut String,
+) -> bool {
+    let has_ws = resolve_active_workspace_dir(conv).is_some();
+    if let Some(block) = load_project_context_for_conversation(conv, workspace_host).await {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&block);
+    }
+    has_ws
+}
+
+/// Evaluates the reply against `RunGroundingLedger`. If `strict_grounding` requests a
+/// single verification follow-up pass, appends the follow-up turn, records trace, and
+/// returns `None` (caller should `continue`). Otherwise syncs ledger into `WorkflowState`
+/// and returns `Some(grounding_warnings)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_or_retry_grounding(
+    store: &dyn Store,
+    conversation_id: &str,
+    has_workspace: bool,
+    turn: u32,
+    reply_text: &str,
+    ledger: &Arc<Mutex<RunGroundingLedger>>,
+    strict_grounding: bool,
+    already_retried: &mut bool,
+    is_claude: bool,
+    openai_messages: &mut Vec<serde_json::Value>,
+    claude_messages: &mut Vec<serde_json::Value>,
+    total_content: &mut String,
+    trace: &crate::run::events::RunTraceRecorder<'_>,
+) -> Option<Vec<String>> {
+    let (warnings, follow_up) =
+        evaluate_run_grounding(reply_text, ledger, strict_grounding, *already_retried);
+    if let Some(prompt) = follow_up {
+        *already_retried = true;
+        trace.record(
+            kernel::HarnessPhase::SelfHealing,
+            turn,
+            0,
+            0,
+            "grounding_strict_retry",
+            None,
+            format!("warnings={}", warnings.len()),
+        );
+        if is_claude {
+            claude_messages.push(serde_json::json!({ "role": "assistant", "content": reply_text }));
+            claude_messages.push(serde_json::json!({ "role": "user", "content": prompt }));
+        } else {
+            openai_messages.push(serde_json::json!({ "role": "assistant", "content": reply_text }));
+            openai_messages.push(serde_json::json!({ "role": "user", "content": prompt }));
+        }
+        total_content.clear();
+        return None;
+    }
+    sync_ledger_to_workflow_state(store, conversation_id, has_workspace, ledger, &warnings);
+    Some(warnings)
+}
+
+/// Persists real `read_files`, `verified_commands`, and `grounding_warnings` from this run
+/// back into the conversation's `WorkflowState` when a workflow or bound workspace exists.
+pub(crate) fn sync_ledger_to_workflow_state(
+    store: &dyn Store,
+    conversation_id: &str,
+    has_workspace: bool,
+    ledger: &Arc<Mutex<RunGroundingLedger>>,
+    warnings: &[String],
+) {
+    let (read_files, verified_cmds) = {
+        let guard = ledger
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            guard.read_files().to_vec(),
+            guard.verified_command_strings(),
+        )
+    };
+    if read_files.is_empty() && verified_cmds.is_empty() && warnings.is_empty() {
+        return;
+    }
+    let existing = match store.get_workflow_state(conversation_id) {
+        Ok(opt) => opt,
+        Err(err) => {
+            tracing::warn!(
+                code = "WFL-010",
+                conversation_id,
+                error = %err,
+                "Failed to load WorkflowState for grounding sync"
+            );
+            return;
+        }
+    };
+    let mut wf = match existing {
+        Some(state) => state,
+        None if has_workspace => WorkflowState {
+            conversation_id: conversation_id.to_string(),
+            stage: WorkflowStage::Plan,
+            summary: String::new(),
+            steps: Vec::new(),
+            grounding_warnings: Vec::new(),
+            read_files: Vec::new(),
+            verified_commands: Vec::new(),
+            updated_at: String::new(),
+        },
+        None => return,
+    };
+
+    for f in read_files {
+        if !wf.read_files.iter().any(|existing| existing == &f) {
+            wf.read_files.push(f);
+        }
+    }
+    for cmd in verified_cmds {
+        if !wf.verified_commands.iter().any(|existing| existing == &cmd) {
+            wf.verified_commands.push(cmd);
+        }
+    }
+    wf.grounding_warnings = warnings.to_vec();
+
+    if let Err(err) = store.save_workflow_state(&wf) {
+        tracing::warn!(
+            code = "WFL-011",
+            conversation_id,
+            error = %err,
+            "Failed to persist grounding evidence into WorkflowState"
+        );
     }
 }

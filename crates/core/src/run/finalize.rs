@@ -186,6 +186,34 @@ impl HarnessRunner {
         trace: &RunTraceRecorder<'_>,
         sink: &dyn EventSink,
     ) -> AppResult<RunOutcome> {
+        self.finalize_completed_with_grounding(
+            prepared,
+            compiled,
+            model_spec,
+            content,
+            reasoning,
+            reasoning_duration_ms,
+            reported_usage,
+            Vec::new(),
+            trace,
+            sink,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finalize_completed_with_grounding(
+        &self,
+        prepared: &PreparedRun,
+        compiled: &CompiledPrompt,
+        model_spec: Option<&ModelSpec>,
+        content: String,
+        reasoning: String,
+        reasoning_duration_ms: Option<u64>,
+        reported_usage: GatewayReportedUsage,
+        grounding_warnings: Vec<String>,
+        trace: &RunTraceRecorder<'_>,
+        sink: &dyn EventSink,
+    ) -> AppResult<RunOutcome> {
         let usage = compute_token_usage(
             compiled.budget.total_context_tokens,
             &content,
@@ -237,7 +265,7 @@ impl HarnessRunner {
             balance_usd,
             budget,
             reasoning_duration_ms,
-            grounding_warnings: Vec::new(),
+            grounding_warnings,
         }));
 
         Ok(RunOutcome {

@@ -14,7 +14,8 @@ use chrono::Utc;
 
 use kernel::{
     AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, EventSink,
-    HarnessEvent, WorkflowStage, WorkflowState,
+    HarnessEvent, HarnessPhase, RetryMessageRequest, RunStartedResponse, SendMessageRequest,
+    SshExecResult, WorkflowStage, WorkflowState,
 };
 
 use crate::wiring::AppContext;
@@ -465,5 +466,249 @@ impl AppContext {
             );
         }
         Ok(cancelled)
+    }
+
+    /// Spawns a lightweight background loop forwarding `BackgroundTaskUpdated` broadcasts
+    /// from `AppContext::subscribe_events()` into `sink` (used by Desktop Tauri shell).
+    pub fn spawn_background_event_forwarder(&self, sink: Arc<dyn EventSink>) {
+        let mut rx = self.subscribe_events();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ev @ HarnessEvent::BackgroundTaskUpdated(_)) => sink.emit(ev),
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    /// Wraps an `EventSink` so `AgentRun` and delegated `SubAgent` phases/completions
+    /// are automatically reflected in `BackgroundTaskTracker` and broadcast live.
+    pub(crate) fn wrap_run_tracking_sink(
+        &self,
+        inner: Arc<dyn EventSink>,
+        title: String,
+    ) -> (Arc<dyn EventSink>, Arc<Mutex<Option<String>>>) {
+        let root_run_id = Arc::new(Mutex::new(None));
+        let wrapped: Arc<dyn EventSink> = Arc::new(AgentRunTrackingSink {
+            tracker: Arc::clone(&self.background_tracker),
+            inner,
+            root_run_id: Arc::clone(&root_run_id),
+            title,
+        });
+        (wrapped, root_run_id)
+    }
+
+    pub(crate) fn send_message_tracked(
+        &self,
+        req: SendMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        let title: String = req.content.trim().chars().take(60).collect();
+        let label = if title.is_empty() {
+            "Agent Run".to_string()
+        } else {
+            title
+        };
+        let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
+        let started = self.runner.spawn_send_message(req, tracked_sink)?;
+        let mut guard = root_slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some(started.run_id.clone());
+        Ok(started)
+    }
+
+    pub(crate) fn retry_message_tracked(
+        &self,
+        req: RetryMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        let label = format!("Retry ({})", req.model);
+        let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
+        let started = self.runner.spawn_retry_message(req, tracked_sink)?;
+        let mut guard = root_slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some(started.run_id.clone());
+        Ok(started)
+    }
+
+    pub(crate) fn cancel_run_tracked(&self, run_id: &str) -> bool {
+        let ok = self.runner.cancel_run(run_id);
+        if ok {
+            let sink = self.broadcast_sink();
+            self.background_tracker.finish_task(
+                &format!("run:{run_id}"),
+                BackgroundTaskStatus::Cancelled,
+                "Cancelled by user",
+                sink.as_ref(),
+            );
+        }
+        ok
+    }
+
+    pub(crate) fn track_ssh_start(
+        &self,
+        profile_id: &str,
+        alias: &str,
+        command: &str,
+        conversation_id: Option<String>,
+        sink: &dyn EventSink,
+    ) -> String {
+        let ssh_task_id = format!("ssh:{}", uuid::Uuid::new_v4().simple());
+        let cmd_preview: String = command.trim().chars().take(60).collect();
+        self.background_tracker.upsert_task(
+            ssh_task_id.clone(),
+            BackgroundTaskKind::Ssh,
+            format!("SSH {alias}: {cmd_preview}"),
+            BackgroundTaskStatus::Running,
+            conversation_id,
+            None,
+            None,
+            Some("running".to_string()),
+            format!("Executing on {alias}"),
+            false,
+            Some(profile_id.to_string()),
+            None,
+            sink,
+        );
+        ssh_task_id
+    }
+
+    pub(crate) fn track_ssh_finish(
+        &self,
+        ssh_task_id: &str,
+        result: &AppResult<SshExecResult>,
+        sink: &dyn EventSink,
+    ) {
+        match result {
+            Ok(res) => {
+                let st = if res.exit_code == 0 {
+                    BackgroundTaskStatus::Completed
+                } else {
+                    BackgroundTaskStatus::Failed
+                };
+                self.background_tracker.finish_task(
+                    ssh_task_id,
+                    st,
+                    format!("exit={}", res.exit_code),
+                    sink,
+                );
+            }
+            Err(err) => {
+                let st = match err {
+                    kernel::AppError::Cancelled(_) => BackgroundTaskStatus::Cancelled,
+                    _ => BackgroundTaskStatus::Failed,
+                };
+                self.background_tracker
+                    .finish_task(ssh_task_id, st, err.to_string(), sink);
+            }
+        }
+    }
+}
+
+struct AgentRunTrackingSink {
+    tracker: Arc<BackgroundTaskTracker>,
+    inner: Arc<dyn EventSink>,
+    root_run_id: Arc<Mutex<Option<String>>>,
+    title: String,
+}
+
+impl EventSink for AgentRunTrackingSink {
+    fn emit(&self, event: HarnessEvent) {
+        match &event {
+            HarnessEvent::Phase(p) => {
+                let is_root = {
+                    let mut guard = self
+                        .root_run_id
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if guard.is_none() {
+                        *guard = Some(p.run_id.clone());
+                    }
+                    guard.as_deref() == Some(p.run_id.as_str())
+                };
+                let (kind, task_id, title) = if is_root {
+                    (
+                        BackgroundTaskKind::AgentRun,
+                        format!("run:{}", p.run_id),
+                        self.title.clone(),
+                    )
+                } else {
+                    (
+                        BackgroundTaskKind::SubAgent,
+                        format!("sub:{}", p.run_id),
+                        format!("Sub-agent ({})", p.run_id.chars().take(12).collect::<String>()),
+                    )
+                };
+                let (status, stage, pct) = match p.phase {
+                    HarnessPhase::Idle => (BackgroundTaskStatus::Queued, "idle", Some(0)),
+                    HarnessPhase::CompilingPrompt => {
+                        (BackgroundTaskStatus::Running, "compiling", Some(15))
+                    }
+                    HarnessPhase::Streaming => {
+                        (BackgroundTaskStatus::Running, "streaming", Some(55))
+                    }
+                    HarnessPhase::ExecutingTool => {
+                        (BackgroundTaskStatus::Running, "executing_tool", Some(70))
+                    }
+                    HarnessPhase::AwaitingApproval => (
+                        BackgroundTaskStatus::AwaitingApproval,
+                        "awaiting_approval",
+                        Some(75),
+                    ),
+                    HarnessPhase::SelfHealing => {
+                        (BackgroundTaskStatus::Running, "self_healing", Some(65))
+                    }
+                    HarnessPhase::Completed => {
+                        (BackgroundTaskStatus::Completed, "completed", Some(100))
+                    }
+                    HarnessPhase::Cancelled => {
+                        (BackgroundTaskStatus::Cancelled, "cancelled", None)
+                    }
+                    HarnessPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
+                };
+                let summary = p
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| format!("Phase: {stage}"));
+                self.tracker.upsert_task(
+                    task_id,
+                    kind,
+                    title,
+                    status,
+                    Some(p.conversation_id.clone()),
+                    Some(p.run_id.clone()),
+                    pct,
+                    Some(stage.to_string()),
+                    summary,
+                    true,
+                    Some(p.run_id.clone()),
+                    None,
+                    self.inner.as_ref(),
+                );
+            }
+            HarnessEvent::Done(d) => {
+                self.tracker.finish_task(
+                    &format!("run:{}", d.run_id),
+                    BackgroundTaskStatus::Completed,
+                    format!("{} tokens", d.usage.total_tokens),
+                    self.inner.as_ref(),
+                );
+            }
+            HarnessEvent::Error(e) if e.terminal => {
+                self.tracker.finish_task(
+                    &format!("run:{}", e.run_id),
+                    BackgroundTaskStatus::Failed,
+                    e.message.clone(),
+                    self.inner.as_ref(),
+                );
+            }
+            _ => {}
+        }
+        self.inner.emit(event);
     }
 }

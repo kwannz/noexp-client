@@ -13,6 +13,7 @@ use kernel::{
 };
 
 use crate::context::maybe_compact_context;
+use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::ApprovalGate;
 use crate::prompt::compiler::is_loopback_gateway_url;
 use crate::prompt::compile_prompt_with_segments;
@@ -37,7 +38,9 @@ use crate::run::stage5_hooks::{
     recall_l5_memories_for_turn, resume_handed_off_browser_if_needed,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
-use crate::run::workspace_hooks::workspace_specs_for_conversation;
+use crate::run::workspace_hooks::{
+    attach_project_context, finish_or_retry_grounding, workspace_specs_for_conversation,
+};
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
@@ -504,7 +507,7 @@ impl HarnessRunner {
         let segments = self
             .store
             .list_compaction_segments(&prepared.conversation_id)?;
-        let compiled = compile_prompt_with_segments(
+        let mut compiled = compile_prompt_with_segments(
             &config,
             preset.as_ref(),
             conversation.rolling_summary.as_deref(),
@@ -518,6 +521,12 @@ impl HarnessRunner {
             prepared.enable_thinking,
             prepared.enable_browser,
         );
+        let has_bound_workspace = attach_project_context(
+            &conversation,
+            self.workspace_host.as_deref(),
+            &mut compiled.system_prompt,
+        )
+        .await;
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let is_claude = should_use_native_claude_api(
@@ -563,6 +572,8 @@ impl HarnessRunner {
         let mut reasoning_timer = ReasoningTimer::default();
         let mut turn: u32 = 0;
         let mut tainted_by_untrusted = false;
+        let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
+        let mut strict_grounding_retried = false;
 
         loop {
             turn = turn.saturating_add(1);
@@ -630,6 +641,12 @@ impl HarnessRunner {
             }
 
             if output.tool_calls.is_empty() {
+                let Some(grounding_warnings) = finish_or_retry_grounding(
+                    self.store.as_ref(), &prepared.conversation_id, has_bound_workspace, turn,
+                    &output.content, &grounding_ledger, config.strict_grounding,
+                    &mut strict_grounding_retried, is_claude, &mut openai_messages,
+                    &mut claude_messages, &mut total_content, &trace,
+                ) else { continue; };
                 if prepared.is_root_run() {
                     finish_conversation_browser_spaces_on_normal_end(
                         self.store.as_ref(),
@@ -640,7 +657,7 @@ impl HarnessRunner {
                     .await;
                 }
                 let dur = reasoning_timer.finish();
-                return self.finalize_completed(
+                return self.finalize_completed_with_grounding(
                     &prepared,
                     &compiled,
                     Some(&model_spec),
@@ -648,6 +665,7 @@ impl HarnessRunner {
                     total_reasoning,
                     dur,
                     total_reported_usage,
+                    grounding_warnings,
                     &trace,
                     sink.as_ref(),
                 );
@@ -728,6 +746,7 @@ impl HarnessRunner {
                     &mounted_palace_ids,
                     &keyword_only_palaces,
                     Arc::clone(&plugin_snapshot),
+                    Arc::clone(&grounding_ledger),
                     tainted_by_untrusted,
                     &trace,
                     Arc::clone(&sink),
