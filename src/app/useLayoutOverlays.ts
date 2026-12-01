@@ -1,4 +1,3 @@
-import type { SplitPaneTab } from "@/core/layoutModel";
 import {
   useCallback,
   useEffect,
@@ -22,14 +21,13 @@ import { useDiagnosticsStore } from "@/features/diagnostics/store";
 
 export interface UseLayoutOverlaysOptions {
   activeConvIdRef: RefObject<string | null>;
-  sideVisible: RefObject<boolean>;
 }
 
-export function useLayoutOverlays({ activeConvIdRef, sideVisible }: UseLayoutOverlaysOptions) {
-  const [splitOpen, setSplitOpenState] = useState(false);
-  const [splitTab, setSplitTab] = useState<SplitPaneTab>(
-    "browser",
-  );
+export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions) {
+  const splitOpen = useLayoutStore((s) => s.splitOpen);
+  const setSplitOpen = useLayoutStore((s) => s.setSplitOpen);
+  const splitTab = useLayoutStore((s) => s.splitTab);
+  const setSplitTab = useLayoutStore((s) => s.setSplitTab);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [dragSwapTargetRegion, setDragSwapTargetRegion] =
     useState<RegionId | null>(null);
@@ -67,25 +65,9 @@ export function useLayoutOverlays({ activeConvIdRef, sideVisible }: UseLayoutOve
     [setLayoutSidebarOpen],
   );
 
-  const setSplitOpen: Dispatch<SetStateAction<boolean>> = useCallback(
-    (next) => {
-      setSplitOpenState((prev) => {
-        const resolved = typeof next === "function" ? next(prev) : next;
-        if (useLayoutStore.getState().viewportTier === "narrow") {
-          setNarrowActivePane(resolved ? "workspace" : "chat");
-        }
-        return resolved;
-      });
-    },
-    [setNarrowActivePane],
-  );
-
   const collapseCompactChrome = useCallback(() => {
-    if (isCompactViewport) {
-      setSidebarOpen(false);
-      setSplitOpen(false);
-    }
-  }, [isCompactViewport, setSidebarOpen, setSplitOpen]);
+    if (isCompactViewport) setSidebarOpen(false);
+  }, [isCompactViewport, setSidebarOpen]);
 
   const handleCloseDrawer = useCallback(() => {
     if (useLayoutStore.getState().activeDrawer === "settings") {
@@ -136,30 +118,21 @@ export function useLayoutOverlays({ activeConvIdRef, sideVisible }: UseLayoutOve
     const prev = useLayoutStore.getState().layout.sidebar.open;
     const next = !prev;
     if (next && isCompactViewport) {
-      setSplitOpen(false);
       closeAllOverlays();
     }
     setLayoutSidebarOpen(next);
-  }, [closeAllOverlays, isCompactViewport, setLayoutSidebarOpen, setSplitOpen]);
+  }, [closeAllOverlays, isCompactViewport, setLayoutSidebarOpen]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onResize = () => {
-      const prevCompact = useLayoutStore.getState().viewportTier === "narrow";
-      setViewportWidth(window.innerWidth);
-      const nowCompact = useLayoutStore.getState().viewportTier === "narrow";
-      if (!prevCompact && nowCompact) {
-        if (sideVisible.current) setNarrowActivePane("workspace");
-        else setSplitOpenState(false);
-      }
-    };
+    const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [setNarrowActivePane, setViewportWidth, sideVisible]);
+  }, [setViewportWidth]);
 
   // Smooth resizer adjusting `regions[0].width` & `regions[1].width` regardless of placement.
   const startSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (isCompactViewport || !splitOpen) return;
+    if (isCompactViewport) return;
     const container = regionsContainerRef.current;
     if (!container) return;
     e.preventDefault();
@@ -208,7 +181,7 @@ export function useLayoutOverlays({ activeConvIdRef, sideVisible }: UseLayoutOve
     panelRegion: RegionId,
     e: ReactPointerEvent<HTMLElement>,
   ) => {
-    if (!canSwapPanels(viewportTier) || !splitOpen) return;
+    if (!canSwapPanels(viewportTier)) return;
     // Ignore clicks on buttons/inputs inside the header
     if ((e.target as HTMLElement | null)?.closest("button, input, a, [role='button']")) {
       return;

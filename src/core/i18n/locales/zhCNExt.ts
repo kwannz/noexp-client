@@ -30,6 +30,8 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "files.unsaved": "未保存",
   "files.reload": "重新载入文件",
   "files.reference": "引用到对话",
+  "files.referenceMain": "引用到主任务草稿",
+  "files.referenceSide": "引用到侧聊草稿",
   "error.fileConflict.summary": "文件已被修改，或目标名称已存在。",
   "error.fileConflict.next": "草稿已保留，请重新载入文件后再保存。",
   "error.folderBinding.summary": "所选文件夹已无法从原位置访问。",

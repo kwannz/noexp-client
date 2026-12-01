@@ -77,7 +77,8 @@ interface SplitWorkspaceProps {
   workspaceBranch?: string | null;
   permissionMode?: PermissionMode;
   onOpenFolder: () => void;
-  onFileReference?: (reference: string) => void;
+  sideConversationId?: string | null;
+  onFileReference?: (reference: string, owner: string) => void;
   onSendReviewAnnotations?: (formattedMessage: string) => void;
   onReviewWorkspaceMutated?: () => void;
   // ego lite Browser View props
@@ -129,6 +130,7 @@ export function SplitWorkspace({
   workspaceBranch = null,
   permissionMode = "collaborate",
   onOpenFolder,
+  sideConversationId,
   onFileReference,
   onSendReviewAnnotations,
   onReviewWorkspaceMutated,
@@ -261,8 +263,7 @@ export function SplitWorkspace({
       >
         <SegmentedControl
           size="xs"
-          iconOnly={measuredWidth < 600}
-          className="w-max"
+          className="workspace-tool-tabs"
           value={tab}
           onChange={onTabChange}
           options={[
@@ -321,7 +322,7 @@ export function SplitWorkspace({
           className={cn("absolute inset-0 transition-opacity duration-[var(--dur-base)]", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
           <FilesPane key={JSON.stringify([activeConvId, workspaceCwd])} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
             permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
-            onReference={onFileReference} onWorkspaceChanged={() => {
+            sideConversationId={sideConversationId} onReference={onFileReference} onWorkspaceChanged={() => {
               if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
               onReviewWorkspaceMutated?.();
             }} />

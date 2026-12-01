@@ -16,7 +16,7 @@ Persisted diagnostic timelines use one atomic SQLite sequence per run; legacy tr
 
 The user approved the concrete UI design after the implementation hold. Integration now follows that recorded design while retaining existing code, project data and the single chat/backend contracts. Approval does not replace live acceptance. See [ADR-010](docs/architecture-governance.md#adr-010).
 
-The sidebar presents conversation history and compact utility actions without the former skill preset cards.
+The sidebar presents conversation history and compact utility actions without the former skill preset cards. The approved workspace uses one right tool area above its related side chat; narrow screens switch between the main task, tools and side chat. File selections can be quoted into either open chat without changing the other draft. Preview selection stays with its conversation and owner when new versions arrive. Unsent draft persistence across full reload is still being implemented.
 
 Related side chats reuse the chat renderer, message database, model entry point and workspace binding. The parent and reference cutoff are persisted, and inherited messages are supplied as reference rather than instructions to execute. Stored system rows also pass through the shared untrusted-history boundary without changing saved messages. This feature is still undergoing independent UI and live acceptance; its remaining checks are tracked under SIDE-01 in the current status table.
 

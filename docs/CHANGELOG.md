@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **UX-APPROVED-01 / SIDE-01.** Integrated the approved single right tool/side-chat layout, narrow three-view navigation, file selection references, distinct empty states and newer-preview prompt. Existing chat and preview owners are reused. Root preview regression passes 20/20; real Web/NOEXP/file/terminal observations are partial. Whole-page reload loses unsent drafts; persistence remains an explicit development item. [Evidence](integration-progress.md#current-status)
+
 - **PROMPT-HISTORY-01.** Stored system messages are now wrapped as untrusted historical reference through the existing prompt boundary helper. Historic content and the current user input are retained; compiler and real Responses enhancement regressions pass 10/10.
 
 - **GATE-REAL-02.** Workspace, scheduler, Git-hook and parallel-worker tests now reuse real Responses peers, authenticated HTTP and temporary SQLite/Git processes. Root app tests pass 7/7; server tests pass 5 with the unchanged kernel size gate failing. Core still has separately tracked failures. [Exact evidence](fix-ledger.md)

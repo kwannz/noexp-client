@@ -28,6 +28,8 @@ export const enExt = {
   "files.unsaved": "Unsaved",
   "files.reload": "Reload file",
   "files.reference": "Reference in chat",
+  "files.referenceMain": "Add to main draft",
+  "files.referenceSide": "Add to side chat draft",
   "error.fileConflict.summary": "The file changed or the destination already exists.",
   "error.fileConflict.next": "Your draft is kept. Reload the file before saving again.",
   "error.folderBinding.summary": "The selected folder is no longer available at its bound location.",

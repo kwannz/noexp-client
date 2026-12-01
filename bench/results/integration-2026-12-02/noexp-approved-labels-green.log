@@ -1,0 +1,32 @@
+(node:96168) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ [UI-Audit-10] unbound, loading and failed workspace reads never claim an empty successful diff (4.963625ms)
+✔ [B-Files-1] the workspace renders a labelled Files view and unbound-folder action (4.080292ms)
+✔ [UI-Nav-1] workspace tabs have one owner and the global bar only toggles workspace visibility (2.766209ms)
+✔ [UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one line and the budget button names its visible usage (1ms)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at SettingsDrawer (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:16181:3)
+    at DesktopUpdateProvider (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:15664:34)
+    at AppDrawers (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:20690:24)
+    at I18nProvider (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:4616:25)
+Warning: useLayoutEffect does nothing on the server, because its effect cannot be encoded into the server renderer's output format. This will lead to a mismatch between the initial, non-hydrated UI and the intended UI. To avoid this, useLayoutEffect should only be used in components that render exclusively on the client. See https://reactjs.org/link/uselayouteffect-ssr for common fixes.
+    at SettingsDrawer (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:16181:3)
+    at DesktopUpdateProvider (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:15664:34)
+    at AppDrawers (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:20690:24)
+    at I18nProvider (file:///Users/leon/.codex/worktrees/noexp-integration/client/.test-cache/ui-audit-KS9y5l/audit.mjs?t=1796160038799-0.317607028434303:4616:25)
+✔ [UI-Audit-2] a bound Git workspace renders wrapping actions and a refresh button at least 24px square (36.857458ms)
+✔ [UI-Audit-3] process output and terminal background events reconcile completion, failure and cancellation (0.59ms)
+✔ [UI-Audit-4] local approvals render their command and localized reason while keeping session prefix metadata out of previews (1.136208ms)
+✔ [UI-Audit-5] drawer errors use a centered toast, locking suppresses it, and approval feedback is localized (6.444542ms)
+✔ [UI-Audit-6] the skill trigger localizes built-ins, sidebars are inert only while closed, and favicon assets carry the cursor artwork (1.468417ms)
+✔ [UI-Audit-7] overlays preserve access to approvals and live drag respects sidebar width on either side (0.1215ms)
+✔ [UI-Audit-8] Browser, Preview and split containers exclude inactive content from focus (4.002167ms)
+✔ [UI-Audit-9] the System budget command selects its real drawer, pending approval wins over running, and web and desktop icons agree (1.1615ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 734.525125

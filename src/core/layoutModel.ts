@@ -25,7 +25,7 @@ export function shouldAutoCollapsePeerPane(viewportWidth: number): boolean {
 export type ViewportTier = "wide" | "medium" | "narrow";
 export type PersistableTier = "wide" | "medium";
 export type RegionId = "a" | "b";
-export type PanelKind = "chat" | "workspace";
+export type PanelKind = "chat" | "workspace" | "side";
 export type SidebarSide = "left" | "right";
 
 export interface LayoutRegion {

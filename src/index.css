@@ -440,6 +440,30 @@ html[data-theme-preset="orchid"].dark {
   background: transparent;
 }
 
+/* Workspace tool navigation shares actions and labels with the segmented control.
+ * Its header provides horizontal scrolling when the pane narrows. */
+.workspace-tool-tabs {
+  display: inline-flex;
+  width: max-content;
+  gap: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.workspace-tool-tabs > span[aria-hidden] { display: none; }
+.workspace-tool-tabs > button {
+  height: 38px;
+  padding-inline: 8px;
+  border-radius: 0;
+  border-block-end: 2px solid transparent;
+  font-size: 12px;
+}
+.workspace-tool-tabs > button[aria-pressed="true"] {
+  border-block-end-color: var(--accent-emerald);
+  color: var(--text-primary);
+}
+
 /* Full reduced-motion accessibility support */
 @media (prefers-reduced-motion: reduce) {
   *,

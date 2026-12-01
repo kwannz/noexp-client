@@ -1,4 +1,5 @@
 main[data-workspace-home] {
+  --workspace-home-width: min(calc(100% - 36px), 754px);
   overflow-y: auto;
   background: var(--bg-canvas);
   color: var(--text-primary);
@@ -9,7 +10,9 @@ main[data-workspace-home] {
   z-index: 5;
   align-self: center;
   max-width: 100%;
-  margin: clamp(24px, 9vh, 100px) 0 0;
+  flex: none;
+  margin-block-start: auto;
+  padding-block-start: 24px;
 }
 .workspace-home-scope summary {
   display: flex;
@@ -18,8 +21,9 @@ main[data-workspace-home] {
   padding: 6px 13px;
   border: 1px solid var(--border-hairline);
   border-radius: 99px;
-  background: var(--bg-surface);
-  font-size: 12px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
   cursor: pointer;
   list-style: none;
 }
@@ -36,21 +40,21 @@ main[data-workspace-home] {
 }
 .workspace-home-title {
   flex: none;
-  margin: clamp(22px, 5vh, 48px) 16px 26px;
+  margin: 24px 16px 36px;
   text-align: center;
-  font: 500 clamp(30px, 4.4vw, 56px)/1.16 "Songti SC", "STSong", Georgia, serif;
+  font: 550 clamp(37px, 4.4vw, 72px)/1.2 "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
   letter-spacing: -.045em;
   text-wrap: balance;
 }
 main[data-workspace-home] > .workspace-composer {
-  width: min(100%, 820px);
+  width: var(--workspace-home-width);
   margin-inline: auto;
-  padding-block: 0;
+  padding: 0;
   background: transparent;
 }
-main[data-workspace-home] .workspace-composer-card { border-radius: 19px; }
+main[data-workspace-home] .workspace-composer-card { border-radius: 15px; }
 main[data-workspace-home] .workspace-composer-card:focus-within {
-  outline: 2px solid var(--text-secondary);
+  outline: 2px solid var(--accent-emerald);
   outline-offset: 2px;
 }
 main[data-workspace-home] .workspace-composer textarea:focus {
@@ -60,24 +64,25 @@ main[data-workspace-home] .workspace-composer textarea:focus {
 @supports selector(:has(textarea:focus-visible)) {
   main[data-workspace-home] .workspace-composer-card:focus-within:not(:has(textarea:focus-visible)) { outline: none; }
 }
-main[data-workspace-home] .workspace-composer textarea { min-height: 89px; padding-top: 17px; }
-.workspace-home-shortcuts { width: min(100%, 820px); margin: 18px auto 32px; padding: 0 24px; }
+main[data-workspace-home] .workspace-composer textarea { min-height: 89px; padding: 17px 18px 8px; font-size: 17px; }
+.workspace-home-shortcuts { flex: none; width: var(--workspace-home-width); margin: 13px auto auto; padding-bottom: clamp(26px, 9vh, 90px); }
 .workspace-home-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .workspace-home-cards button {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
-  min-height: 83px;
+  min-height: 79px;
   padding: 15px 17px;
   text-align: start;
   border: 1px solid var(--border-hairline);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--bg-surface);
   transition: border-color var(--dur-fast);
 }
 .workspace-home-cards button:hover { border-color: var(--border-strong); }
 .workspace-home-cards svg { width: 17px; height: 17px; flex: none; stroke-width: 1.6; color: var(--text-secondary); }
+.workspace-home-cards button > svg:first-child { width: 20px; height: 20px; color: var(--accent-emerald); }
 .workspace-home-cards svg:last-child { margin-inline-start: auto; width: 14px; }
 .workspace-home-cards strong, .workspace-home-cards small { display: block; }
 .workspace-home-cards strong { font-size: 14px; font-weight: 590; }
@@ -88,12 +93,14 @@ main[data-workspace-home] .workspace-composer textarea { min-height: 89px; paddi
 .workspace-home-secondary > details[open] { width: 100%; }
 .workspace-home-secondary > details[open] > div { padding: 12px 0; }
 @media (max-width: 600px) {
-  .workspace-home-scope { margin-top: clamp(12px, 5vh, 40px); }
-  .workspace-home-shortcuts { padding-inline: 12px; margin-top: 12px; }
-  .workspace-home-cards { grid-template-columns: 1fr; gap: 7px; }
-  .workspace-home-cards button { min-height: 55px; padding: 9px 14px; }
-  .workspace-home-cards small { margin-top: 0; }
-  .workspace-home-title { margin: 20px 12px; }
+  .workspace-home-title { margin: 20px 12px 25px; font-size: 34px; }
+  main[data-workspace-home] .workspace-composer textarea { font-size: 16px; }
+  .workspace-home-cards { grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr)); gap: 7px; }
+  .workspace-home-cards button { min-height: 63px; padding: 8px 10px; gap: 7px; }
+  .workspace-home-cards button > svg:first-child { width: 16px; height: 16px; }
+  .workspace-home-cards svg:last-child { display: none; }
+  .workspace-home-cards strong { font-size: 13px; }
+  .workspace-home-cards small { margin-top: 2px; font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-home-cards button { transition: none; }

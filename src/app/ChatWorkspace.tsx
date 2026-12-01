@@ -61,7 +61,10 @@ export function ChatWorkspace({
   const send = (text?: string, clearDraftOnSuccess = false) => actions.handleSend(text, { conversationId, clearDraftOnSuccess });
 
   const { t } = useI18n();
-  const stream = <ChatStream conversationId={conversationId} activePath={tree?.activePath ?? []} nodes={tree?.nodes ?? {}}
+  const ownerApprovals = approvals.filter((item) => item.conversationId === conversationId);
+  const quiet = tree && run.harnessPhase === "idle" && !ownerApprovals.length && !tree.interruptedRuns.length && !workflowPlanSlot;
+  const emptyView = welcomeActions ? "examples" : quiet ? (tree.conversation.parentConversationId ? "side" : "main") : null;
+  const stream = <ChatStream emptyView={emptyView} conversationId={conversationId} activePath={tree?.activePath ?? []} nodes={tree?.nodes ?? {}}
       activePreset={activePreset} streamingMessageId={run.streamingMessageId} harnessPhase={run.harnessPhase}
       hasApiKey={gatewayConnected} gatewayLabel={gatewayHostLabel} scrollSignal={draft.scrollSignal}
       interruptedRuns={tree?.interruptedRuns} groundingWarningsByMessage={groundingWarningsByMessage}
@@ -77,7 +80,7 @@ export function ChatWorkspace({
       }} />;
   return <>
     {welcomeActions ? <h1 className="workspace-home-title">{t("home.question")}</h1> : stream}
-    <AskBanner approvals={approvals.filter((item) => item.conversationId === conversationId)} docked
+    <AskBanner approvals={ownerApprovals} docked
       onResolve={(id, approved, decision) => void actions.handleResolveApproval(id, approved, decision)} />
     <Composer conversationId={conversationId} value={draft.text} onChange={setText} inputRef={inputRef} autoFocus={autoFocus}
       dismissPopovers={dismissPopovers} attachments={draft.attachments}

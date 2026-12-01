@@ -298,3 +298,11 @@
 ### PROMPT-HISTORY-01（GW-01）：历史系统行只作参考
 
 正规会话中的持久 System 行原先被降成裸 user 文本，未明确参考边界。编译器复用 wrap_untrusted_block 将其包为 untrusted_history；历史 Tool 回执继续包为 L7 引用，不重放缺失 call_id 的工具调用，当前用户输入原样保留。真实编译/Responses 增强回归 9过1败→10/10。仅编译当前输入，不改历史数据库。[红灯](../bench/results/integration-2026-12-02/noexp-prompt08-root-red.log) · [绿灯](../bench/results/integration-2026-12-02/noexp-prompt08-root-green.log)。
+
+### UX-APPROVED-01（UX-01 / SIDE-01）：批准布局与预览归属
+
+统一上工具/下侧聊及窄屏三视图，删除旧并排区域切换的重复状态；文件选区引用复用同一聊天草稿入口。空侧聊不重复首页示例，新预览只提示，不抢用户所选版本。真实 iframe/SQLite 回归 20/20，布局/文件联合 17/17，检查与构建通过。真实 Web NOEXP 回复、目录引用和 pwd 已操作，最终双端验收未完成。[定向回归](../bench/results/integration-2026-12-02/noexp-approved-side20-root.log) · [部分 Web 记录](../bench/results/integration-2026-12-02/approved-root-web-partial.json)。
+
+### SIDE-DRAFT-01（SIDE-01）：未发送正文跨刷新丢失
+
+根真实同源整页刷新确认主/侧正文均变空，侧聊关系与已收回复仍保留。原 updateDraft 只更新内存，不能把同页切换保留称为重启恢复。沿既有聊天存储补正文与修订持久化，禁止恢复待发请求或自动发送；目前开发中。证据见 UX-APPROVED-01 的部分 Web 记录。

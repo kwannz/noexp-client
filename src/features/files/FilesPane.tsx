@@ -17,11 +17,12 @@ interface FilesPaneProps {
   visible: boolean;
   onOpenFolder: () => void;
   onWorkspaceChanged?: () => void;
-  onReference?: (reference: string) => void;
+  sideConversationId?: string | null;
+  onReference?: (reference: string, owner: string) => void;
 }
 
 export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visible,
-  onOpenFolder, onWorkspaceChanged, onReference }: FilesPaneProps) {
+  onOpenFolder, onWorkspaceChanged, sideConversationId, onReference }: FilesPaneProps) {
   const { t } = useI18n();
   const scope = useMemo(() => ({ key: JSON.stringify([conversationId, cwd]), conversationId: conversationId ?? "" }), [conversationId, cwd]);
   const session = useFilesStore((state) => state.sessions[scope.key] ?? EMPTY_FILE_SESSION);
@@ -150,8 +151,20 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
             {dirtyPaths.includes(selected) && <span className="text-[11px] text-accent-warm">{t("files.unsaved")}</span>}
             <Button size="icon" variant="ghost" aria-label={t("files.reload")} title={t("files.reload")} disabled={Boolean(session.saving)}
               onClick={() => { if (dirtyPaths.includes(selected)) setReloadConfirm(true); else void openFile(scope, selected, true); }}><RefreshCw className="h-3.5 w-3.5" /></Button>
-            {onReference && <Button size="icon" variant="ghost" aria-label={t("files.reference")} title={t(dirtyPaths.includes(selected) ? "files.saveBeforeReference" : "files.reference")} disabled={document.saved.isBinary || document.saved.truncated || dirtyPaths.includes(selected)}
-              onClick={() => { const editor = editorRef.current; onReference(formatFileReference(selected, document.draft, editor?.selectionStart ?? 0, editor?.selectionEnd ?? 0)); }}><Quote className="h-3.5 w-3.5" /></Button>}
+            {onReference && ([
+              [conversationId, sideConversationId ? "files.referenceMain" : "files.reference"],
+              [sideConversationId, "files.referenceSide"],
+            ] as const).map(([owner, label]) => owner && (
+              <Button key={owner} size="xs" variant="ghost" aria-label={t(label)}
+                title={t(dirtyPaths.includes(selected) ? "files.saveBeforeReference" : label)}
+                disabled={document.saved.isBinary || document.saved.truncated || dirtyPaths.includes(selected)}
+                onClick={() => {
+                  const editor = editorRef.current;
+                  onReference(formatFileReference(selected, document.draft, editor?.selectionStart ?? 0, editor?.selectionEnd ?? 0), owner);
+                }}>
+                <Quote className="h-3.5 w-3.5" />{t(label)}
+              </Button>
+            ))}
             <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
               {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("files.save")}</Button>
           </div>

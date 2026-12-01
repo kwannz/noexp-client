@@ -22,6 +22,36 @@ async function until(check, description, timeout = 15000) {
   assert.fail(description);
 }
 
+// The sandbox has an opaque origin. Read its rendered document through the real frame's CDP target.
+async function previewBody(page) {
+  const { root } = await page.call("DOM.getDocument");
+  const { nodeId } = await page.call("DOM.querySelector", { nodeId: root.nodeId, selector: 'iframe[src$="/__preview_sandbox"]' });
+  if (!nodeId) return null;
+  const { node: { frameId } } = await page.call("DOM.describeNode", { nodeId });
+  const params = { expression: "document.body?.innerText", returnByValue: true };
+  const { targetInfos } = await page.call("Target.getTargets");
+  if (!targetInfos.some((target) => target.targetId === frameId)) {
+    const { executionContextId } = await page.call("Page.createIsolatedWorld", { frameId });
+    return (await page.call("Runtime.evaluate", { ...params, contextId: executionContextId })).result.value;
+  }
+  const { sessionId } = await page.call("Target.attachToTarget", { targetId: frameId, flatten: false });
+  const reply = Promise.withResolvers();
+  const stop = page.on("Target.receivedMessageFromTarget", (event) => {
+    if (event.sessionId !== sessionId) return;
+    const response = JSON.parse(event.message);
+    if (response.id === 1) reply.resolve(response);
+  });
+  try {
+    await page.call("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id: 1, method: "Runtime.evaluate", params }) });
+    const response = await Promise.race([reply.promise, delay(1500, null, { ref: false })]);
+    assert.ok(response && !response.error, "The preview sandbox must answer the CDP body query");
+    return response.result.result.value;
+  } finally {
+    stop();
+    await page.call("Target.detachFromTarget", { sessionId });
+  }
+}
+
 test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit return, and restore a persisted side chat", async (t) => {
   const executable = chromiumExecutable();
   if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
@@ -148,6 +178,20 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     await fill(wide, "Parent draft");
     await click(wide, "Open a side chat");
     await fill(side, "Side draft");
+    const tools = '[data-workspace-region="tools"]';
+    const switcher = '[data-testid="narrow-pane-switcher"]';
+    await t.test("wide tools and the selected side composer can be used at the same time", async () => {
+      const stack = await page.evaluate(`(() => {
+        const tool = document.querySelector(${JSON.stringify(tools)});
+        const child = document.querySelector(${JSON.stringify(side)});
+        if (!tool?.checkVisibility() || !child?.checkVisibility()) return null;
+        const a = tool.getBoundingClientRect(), b = child.getBoundingClientRect();
+        return { above: a.bottom <= b.top + 1, aligned: Math.abs(a.x - b.x) < 2, fits: a.height > 100 && b.height > 160 };
+      })()`);
+      assert.deepEqual(stack, { above: true, aligned: true, fits: true });
+      await click(tools, "Terminal");
+      assert.equal(await textIn(side), "Side draft");
+    });
     const list = () => client.command("list_conversations", { query: null });
     const child = (await list()).find((c) => c.parentConversationId === parent.id);
     assert.ok(child);
@@ -158,7 +202,15 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     assert.deepEqual(await permission(wide), ["plan", false]);
     assert.deepEqual(await permission(side), ["plan", true]);
     await page.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-    await click('[data-testid="narrow-pane-switcher"]', "Side chat");
+    await t.test("narrow main, tools and side select independently and keep the drafts", async () => {
+      await click(switcher, "Tools");
+      await click(tools, "Terminal");
+      assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility() ?? false`), false);
+      await click(switcher, "Main task");
+      assert.equal(await textIn(wide), "Parent draft");
+      await click(switcher, "Side chat");
+      assert.equal(await textIn(side), "Side draft");
+    });
     assert.equal(await textIn(side), "Side draft");
     await click(side, "Close side chat");
     await t.test("closing a side chat at 390px moves keyboard focus to the main draft", async () => {
@@ -171,7 +223,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       assert.equal(await textIn(side), "Side draft after reopen");
     });
     await until(async () => (await textIn(side))?.startsWith("Side draft"), "Opening at 390px must reveal the side composer directly");
-    await click('[data-testid="narrow-pane-switcher"]', "Main chat");
+    await click('[data-testid="narrow-pane-switcher"]', "Main task");
     assert.equal(await textIn(wide), "Parent draft");
     await t.test("closing Settings on the narrow main pane restores input to the main draft", async () => {
       await fill(wide, "Parent draft");
@@ -289,7 +341,8 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     await fill(side, "[[side-artifact]]");
     await click(side, "Send message");
     await click(side, "Open Preview");
-    await until(() => page.evaluate(`!document.querySelector(${JSON.stringify(side)})`), "Explicitly opening a side artifact should show the workspace");
+    await until(() => page.evaluate(`!!document.querySelector(${JSON.stringify(tools)}).querySelector("iframe[title]") && document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`),
+      "Opening a side artifact must show its workspace preview above the still-open side composer");
     await click("body", "Fix with AI");
     await until(async () => (await textIn(side))?.includes("Scoped preview failure"), "The preview's fix draft should return to the originating side");
     assert.equal(await textIn(wide), "Parent draft after restart");
@@ -396,6 +449,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
     });
 
     await t.test("each chat preview uses its own versions while a main response finishes", async (t) => {
+      const peer = await client.command("create_conversation", { title: "Other version history", activeModel: BENCH_MODEL });
       const owner = await client.command("create_conversation", { title: "Version isolation", activeModel: BENCH_MODEL });
       await page.call("Page.reload", { ignoreCache: true });
       await ready();
@@ -403,7 +457,7 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
       await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(owner.title)})`), "Select the new version history");
       await click(wide, "Open a side chat");
       await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`), "The side should fork before the main creates an artifact");
-      const markdown = (...titles) => titles.map((title) => "```html\n<h1>" + title + "</h1>\n```").join("\n\n");
+      const markdown = (...titles) => titles.map((title) => "```html\n<h1>" + title + "</h1><p>Rendered content for " + title + "</p>\n```").join("\n\n");
       gateway.on("versions-main", { chunks: [markdown("Main one", "Main two")] });
       gateway.on("versions-side", { chunks: [markdown("Side one", "Side two")] });
       gateway.on("versions-followup", { chunks: [markdown("Main four")] });
@@ -413,8 +467,17 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         pauseBeforeChunk: { index: 1, resume: new Promise((resolve) => { resume = resolve; }) },
       });
       const versionSelect = 'select[aria-label="Select artifact version"]';
-      const versions = () => page.evaluate(`[...document.querySelector(${JSON.stringify(versionSelect)}).options].map((o) => o.textContent.split(" · ")[1])`);
+      const versions = () => page.evaluate(`[...(document.querySelector(${JSON.stringify(versionSelect)})?.options ?? [])].map((o) => o.textContent.split(" · ")[1])`);
       const visiblePreview = () => page.evaluate('[...document.querySelectorAll("iframe[title]")].find((frame) => frame.checkVisibility({visibilityProperty:true}))?.title');
+      const expectPreview = async (selected, expected) => {
+        await until(async () => (await versions()).includes(expected.at(-1)) && await visiblePreview() === selected,
+          "The preview should show " + selected + " from the expected history");
+        assert.deepEqual(await versions(), expected);
+        const selectedLabel = await page.evaluate(`document.querySelector(${JSON.stringify(versionSelect)}).selectedOptions[0].textContent`);
+        assert.equal(selectedLabel, `v${expected.indexOf(selected) + 1} · ${selected}`);
+        await until(async () => await previewBody(page) === selected + "\n\nRendered content for " + selected,
+          "The isolated iframe must render the actual body of " + selected);
+      };
       const submit = async (scope, tag) => { await fill(scope, "[[" + tag + "]]"); await click(scope, "Send message"); };
       await submit(wide, "versions-main");
       await until(() => page.evaluate('document.querySelector("main")?.textContent.includes("Main two")'), "Both main artifacts should stream into the main transcript");
@@ -448,6 +511,32 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         await until(() => page.evaluate('[...document.querySelectorAll("main button")].every((b) => b.getAttribute("aria-label") !== "Stop response") && document.querySelector("main")?.textContent.includes("Main four")'), "A later main run should finish with another main artifact");
         assert.equal(await visiblePreview(), "Side two");
         assert.deepEqual(await versions(), ["Side one", "Side two"]);
+        await t.test("a later artifact from the same side keeps its explicitly selected version", async () => {
+          const child = (await list()).find((chat) => chat.parentConversationId === owner.id);
+          gateway.on("versions-side-later", { chunks: [markdown("Side three")] });
+          const { started } = await client.send(child.id, "[[versions-side-later]]");
+          assert.ok(started && await client.waitFor((e) => e.event === "run:done" && e.payload.runId === started.runId, 10000));
+          await expectPreview("Side two", ["Side one", "Side two", "Side three"]);
+        });
+        await t.test("returning from a different main chat restores the selected side owner and version", async (t) => {
+          await selectHistory(peer.title);
+          gateway.on("versions-peer", { chunks: [markdown("Peer draft", "Peer latest")] });
+          await submit(wide, "versions-peer");
+          await expectPreview("Peer latest", ["Peer draft", "Peer latest"]);
+          await t.test("retrying a branch removes its previously selected artifact from both the picker and iframe", async () => {
+            await click(wide, "Open Preview");
+            await expectPreview("Peer draft", ["Peer draft", "Peer latest"]);
+            const last = (await tree(peer.id)).activePath.at(-1);
+            assert.equal(last.role, "assistant");
+            gateway.on("versions-peer", { chunks: [markdown("Peer revised", "Peer final")] });
+            await client.command("retry_message_with_model", {
+              req: { conversationId: peer.id, targetAssistantId: last.id, model: BENCH_MODEL, enableThinking: false, enableBrowser: false },
+            });
+            await expectPreview("Peer final", ["Peer revised", "Peer final"]);
+          });
+          await selectHistory(owner.title);
+          await expectPreview("Side two", ["Side one", "Side two", "Side three"]);
+        });
         await click(wide, "Open a side chat");
         await until(async () => await textIn(side) === "Side draft beside its preview", "Reopening after the later stream must restore the side draft");
         await click(side, "Close side chat");
@@ -455,6 +544,11 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
         await until(async () => await visiblePreview() === "Main one", "The main preview should open when explicitly selected");
         assert.deepEqual(await versions(), ["Main one", "Main two", "Main three", "Main four"]);
 
+        await t.test("an older selection offers a direct jump to its latest version", async () => {
+          await click("body", "View v4");
+          await until(async () => await visiblePreview() === "Main four", "The latest version should appear after the explicit click");
+          assert.equal(await page.evaluate('[...document.querySelectorAll("[role=status]")].some((el) => el.checkVisibility() && el.textContent.includes("A newer version is available"))'), false);
+        });
         await t.test("unlocking an empty workspace clears a preview owned by the previous session", async () => {
           await click(wide, "Open a side chat");
           await click(side, "Open Preview");
@@ -472,6 +566,10 @@ test("[SIDE-01] two chat panes keep their drafts and runs, queue an explicit ret
           const replacement = await until(async () => (await list())[0], "The unlocked server should create a replacement root");
           assert.notEqual(replacement.id, owner.id);
           await until(() => page.evaluate(`document.querySelector("main")?.textContent.includes(${JSON.stringify(replacement.title)})`), "The replacement chat must be selected before checking its preview");
+          await until(() => page.evaluate('[...document.querySelectorAll("div")].some((el) => !el.childElementCount && el.checkVisibility({visibilityProperty:true}) && el.textContent === "Interactive Preview")'),
+            "The replacement owner should display the real empty preview");
+          assert.deepEqual(await versions(), []);
+          assert.equal(await previewBody(page), null, "There must be no previous sandbox document after deletion");
           assert.equal(await visiblePreview(), undefined, "Deleted session content must leave the preview along with its owner");
         });
       } finally {

@@ -90,6 +90,16 @@ test("[B-Files-2] real file drafts survive scope switches, save through HTTP and
     }));
     assert.match(draftView.match(/<button[^>]*aria-label="Reference in chat"[^>]*>/)?.[0] ?? "", /disabled=""/,
       "References must use saved line positions, so a dirty file asks to save first");
+    assert.doesNotMatch(draftView, /Add to side chat draft/, "A closed side chat is not a file-reference target");
+    const side = await ipc.forkConversation({ conversationId: first.id });
+    const sideDraftView = renderToStaticMarkup(React.createElement(FilesPane, {
+      conversationId: first.id, sideConversationId: side.id, cwd: workspace, isGitRepo: false,
+      permissionMode: "collaborate", visible: true, onOpenFolder() {}, onReference() {},
+    }));
+    for (const name of ["Add to main draft", "Add to side chat draft"]) {
+      const button = sideDraftView.match(new RegExp(`<button[^>]*aria-label="${name}"[^>]*>`))?.[0] ?? "";
+      assert.match(button, /disabled=""/, `An open side chat must expose both destinations and block a dirty reference to ${name}`);
+    }
     await store.openFile(b, "note.txt");
     assert.equal(useFilesStore.getState().sessions[b.key].documents["note.txt"].draft, "one\ntwo\nthree\n");
     await store.openFile(a, "note.txt");

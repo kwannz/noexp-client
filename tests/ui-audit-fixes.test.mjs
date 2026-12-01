@@ -76,14 +76,14 @@ function chatPixels(layout, available) {
   return available * layout.regions.find((region) => region.id === layout.placement.chat).width / 100;
 }
 
-test("[B-Files-1] the workspace provides a Files view with a real unbound-folder action", () => {
+test("[B-Files-1] the workspace renders a labelled Files view and unbound-folder action", () => {
   const html = render(ui.SplitWorkspace, {
     open: true, isOverlay: false, isDragging: false, resolvedTheme: "dark", tab: "files",
     onTabChange: noop, onClose: noop, spaces: [], activeSpaceId: null,
     lastExecResult: null, artifact: null, pendingApprovals: [], onResolveApproval: noop,
     onOpenFolder: noop,
   });
-  assert.match(html, /title="Files"/);
+  assert.ok(html.includes(`>${en("files.tab")}<`), "The Files tab must expose its visible label");
   assert.match(html, /data-testid="files-open-folder"/);
 });
 
@@ -106,7 +106,8 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
     lastExecResult: null, artifact: null, pendingApprovals: [], onResolveApproval: noop,
   });
   for (const key of ["nav.diffTab", "studio.title", "nav.terminalShort", "review.tabTitle"]) {
-    assert.equal(split.split(`title="${en(key)}"`).length - 1, 1, key);
+    const buttons = split.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    assert.equal(buttons.filter((button) => button.includes(`>${en(key)}<`)).length, 1, key);
   }
 });
 

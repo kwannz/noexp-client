@@ -50,6 +50,7 @@ import {
 import { createAutoFollowScrollController } from "@/features/chat/autoFollowScroll";
 
 interface ChatStreamProps {
+  emptyView: "examples" | "main" | "side" | null;
   conversationId: string | null;
   activePath: MessageNode[];
   nodes: Record<string, MessageNode>;
@@ -84,6 +85,7 @@ const STARTER_CARDS: Array<{
 ];
 
 export function ChatStream({
+  emptyView,
   conversationId,
   activePath,
   nodes,
@@ -505,7 +507,7 @@ export function ChatStream({
     }
   }, [streamSignature, streamingMessageId, autoFollow, measureVersion]);
 
-  if (activePath.length === 0) {
+  if (activePath.length === 0 && emptyView === "examples") {
     return (
       <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-10 flex items-center justify-center">
         <div className="w-full max-w-[700px] text-center space-y-6 animate-surface-enter">
@@ -668,6 +670,16 @@ export function ChatStream({
         className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6 pb-8"
       >
         <div className="mx-auto w-full max-w-[780px]">
+          {activePath.length === 0 && (emptyView === "main" || emptyView === "side") && (
+            <div className="space-y-1 text-left text-[13px] leading-relaxed text-ink-secondary">
+              <p>{t(emptyView === "side" ? "side.emptyHint" : "chat.emptyHint")}</p>
+              {emptyView === "side" && !contextEndMessageId && <p>{t("side.noSharedMessages")}</p>}
+              <button type="button" onClick={onOpenSettings}
+                className="rounded text-xs text-ink-secondary underline underline-offset-2 hover:text-ink-primary">
+                {hasApiKey ? t("chat.gatewayBadge", { label: gatewayLabel || t("chat.connected") }) : t("chat.configureGatewayTitle")}
+              </button>
+            </div>
+          )}
           {virtualWindow.topSpacerPx > 0 && (
             <div
               aria-hidden="true"

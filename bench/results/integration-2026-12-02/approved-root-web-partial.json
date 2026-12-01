@@ -1,0 +1,50 @@
+{
+  "status": "partial; final acceptance open",
+  "sourceHead": "307bde0",
+  "sourceChanges": "approved dock, references, presentation, empty states, preview label and persistent preview regression; uncommitted at observation",
+  "backendSha256": "8053cbe808f368740af067b62992aa65a038a9c93e5c205775e625d185d52681",
+  "environment": "macOS; real ego Chromium, Rust HTTP, isolated existing SQLite/files/Git; saved NOEXP configuration",
+  "observed": [
+    "Existing folder bound directly; file read and selection cited to side draft without changing main draft",
+    "Live gpt-6.1-terra side reply received: 2277 input + 10 output tokens",
+    "Real terminal pwd exit 0 in associated directory",
+    "390px and 1440px tools/side switching retains separate in-memory drafts; no horizontal overflow",
+    "Same-origin whole page reload restores side relationship and reply, but loses both unsent drafts"
+  ],
+  "limitations": [
+    "Not Tauri desktop or final immutable snapshot acceptance",
+    "Four-state, LAN, all locales/themes and remote SSH still incomplete",
+    "Draft persistence is an open product defect; switching-only observations do not prove restart persistence"
+  ],
+  "screenshots": [
+    "approved-root-home.png",
+    "approved-root-side-live.png",
+    "approved-root-side-390.png",
+    "approved-root-terminal-1440.png"
+  ],
+  "390": {
+    "width": 390,
+    "height": 844,
+    "overflow": false,
+    "mainDraft": "主任务草稿保留 · 批准布局验收",
+    "sideDraft": "侧聊草稿保留 · 窄屏验收",
+    "focusSide": true,
+    "sideReply": true
+  },
+  "1440": {
+    "width": 1440,
+    "height": 900,
+    "overflow": false,
+    "mainDraft": "主任务草稿保留 · 批准布局验收",
+    "sideDraft": "侧聊草稿保留 · 窄屏验收",
+    "terminal": "文件\n变更\n预览\nego lite\n终端\n改动审查\n受管本地终端\n/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-integration-ui-g9wsv342/folder-qa\nmain\n清空\n$\npwd\n11ms\n退出码 0\n/private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/noexp-integration-ui-g9wsv342/folder-qa\n\n$\n执行"
+  },
+  "reload": {
+    "mainDraft": "",
+    "sideDraft": "",
+    "reply": true,
+    "assets": [
+      "http://127.0.0.1:59741/assets/index-Bsrbjazd.js"
+    ]
+  }
+}

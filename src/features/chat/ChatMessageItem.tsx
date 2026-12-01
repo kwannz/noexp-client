@@ -239,7 +239,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <div className="flex justify-end">
           <div
             className={cn(
-              "max-w-[88%] sm:max-w-[85%] rounded-lg px-4 py-3 bg-surface border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap",
+              "max-w-[88%] sm:max-w-[85%] rounded-xl rounded-br-sm px-4 py-3 bg-subtle border text-[14px] leading-[1.6] text-ink-primary whitespace-pre-wrap",
               msg.mutedFromContext
                 ? "border-dashed border-strong"
                 : "border-hairline",

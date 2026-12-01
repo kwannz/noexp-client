@@ -98,7 +98,7 @@ export function App() {
     () => selectRunningConversationIds(runStoreRuns),
     [runStoreRuns],
   );
-  const sideVisible = useRef(false);
+  const sideInputRef = useRef<HTMLTextAreaElement | null>(null);
   const {
     viewportTier,
     layout,
@@ -133,7 +133,7 @@ export function App() {
     toggleDiagnosticsDrawer,
     toggleModelPalette,
     toggleSidebar,
-  } = useLayoutOverlays({ activeConvIdRef, sideVisible });
+  } = useLayoutOverlays({ activeConvIdRef });
 
   // Right split pane & SSH data
   const { spaces, setSpaces, activeSpaceId, setActiveSpaceId, lastExecResult, setLastExecResult } = useBrowserWorkspaceState(
@@ -179,9 +179,12 @@ export function App() {
     forget: forgetPreview, reconcile: reconcilePreviews } = usePreviewSelection(activeConvId, showPreviewError);
   const autoPreviewOwnerRef = useRef(autoOwner);
   autoPreviewOwnerRef.current = autoOwner;
-  const side = useSideChat(activeConvId, splitOpen, setSplitOpen, showToast);
+  const side = useSideChat(activeConvId, showToast);
   const sideId = side.current?.id ?? null;
-  sideVisible.current = sideId !== null && splitOpen;
+  const sideAvailable = !!sideId || side.isOpening;
+  const pane = narrowActivePane === "side" && !sideAvailable ? "chat" : narrowActivePane;
+  const dockOpen = splitOpen || sideAvailable;
+  const overlaysCoverChat = anyDrawerOpen || modelPaletteOpen || (isCompactViewport && sidebarOpen);
   useEffect(() => {
     useChatStore.getState().retainTrees([activeConvId, sideId, previewOwnerId, ...runningConversationIds]);
   }, [activeConvId, sideId, previewOwnerId, runningConversationIds]);
@@ -284,7 +287,7 @@ export function App() {
     if (!skillsOwnerIsCurrent) return;
     void handleSelectPreset(skill, skillsOwner);
     handleCloseDrawer();
-    if (skillsOwner && skillsOwner === sideId && isCompactViewport) setSplitOpen(true);
+    if (skillsOwner && skillsOwner === sideId && isCompactViewport) setNarrowActivePane("side");
   };
 
   const handleUpdateConversationTags = useCallback(
@@ -412,8 +415,8 @@ export function App() {
     activeDrawer,
     onCloseDrawer: handleCloseDrawer,
     isCompactViewport,
-    splitOpen,
-    setSplitOpen,
+    splitOpen: isCompactViewport ? pane !== "chat" && !sidebarOpen : dockOpen,
+    setSplitOpen: () => { setNarrowActivePane("chat"); focusComposer(); },
     sidebarOpen,
     setSidebarOpen,
     toggleModelPalette,
@@ -446,7 +449,7 @@ export function App() {
     config,
     anyDrawerOpen,
     isCompactViewport,
-    splitOpen: splitOpen && !side.current,
+    splitOpen: splitOpen && (!isCompactViewport || pane === "workspace"),
     splitTab,
     spacesCount: spaces.length,
     setSplitTab,
@@ -484,10 +487,10 @@ export function App() {
     () => new Set(pendingApprovals.map((req) => req.conversationId).filter(Boolean)),
     [pendingApprovals],
   );
-  const centerApprovalCovered = isCenterApprovalCovered(anyDrawerOpen || modelPaletteOpen, isCompactViewport, splitOpen && narrowActivePane === "workspace" && !side.current, sidebarOpen);
+  const centerApprovalCovered = isCenterApprovalCovered(anyDrawerOpen || modelPaletteOpen, isCompactViewport, pane === "workspace", sidebarOpen);
 
-  const visibleApprovals = new Set(isCompactViewport && splitOpen
-    ? [narrowActivePane === "chat" ? activeConvId : sideId] : [activeConvId, sideId]);
+  const visibleApprovals = new Set(isCompactViewport
+    ? [pane === "chat" ? activeConvId : pane === "side" ? sideId : null] : [activeConvId, sideId]);
   const floatingApprovals = pendingApprovals.filter((ask) => centerApprovalCovered || !visibleApprovals.has(ask.conversationId));
 
   return (
@@ -522,9 +525,9 @@ export function App() {
         activeSshProfile={activeSshProfile}
         sshOpen={activeDrawer === "ssh"}
         onToggleSshDrawer={() => toggleDrawerExclusive("ssh")}
-        splitOpen={splitOpen && !side.current}
+        splitOpen={splitOpen && (!isCompactViewport || pane === "workspace")}
         hasReadyArtifact={artifact !== null}
-        onToggleSplit={() => { if (side.current) side.close(); handleToggleSplit(); }}
+        onToggleSplit={() => handleToggleSplit()}
         config={config}
         gatewayConnected={gatewayConnected}
         settingsOpen={activeDrawer === "settings"}
@@ -565,12 +568,12 @@ export function App() {
               onOpenSkillsDrawer={() => openSkillsFor(activeConvId)}
             />
           );
-          const allowSwap = canSwapPanels(viewportTier) && splitOpen;
+          const allowSwap = canSwapPanels(viewportTier) && dockOpen;
           const commonChat = {
             actions, config, presets, spaces, gatewayConnected, gatewayHostLabel, groundingWarningsByMessage, showToast,
             dismissPopovers: anyDrawerOpen || modelPaletteOpen,
             approvals: centerApprovalCovered ? [] : pendingApprovals,
-            onPreviewArtifact: (artifact: ArtifactPreview) => { if (side.current) side.close(); setLocalPreviewUrl(null); actions.handlePreviewArtifact(artifact); },
+            onPreviewArtifact: (artifact: ArtifactPreview) => { setLocalPreviewUrl(null); actions.handlePreviewArtifact(artifact); },
             onOpenSettings: () => openDrawerExclusive("settings"),
             onOpenSkillsDrawer: openSkillsFor,
           };
@@ -578,7 +581,7 @@ export function App() {
             tree: treeView, owner: activeConvId, ready: mainSelection.phase === "ready",
             running: activeConvId !== null && runningConversationIds.has(activeConvId),
             approval: pendingApprovals.length > 0 || activeWorkflow?.stage === "awaiting_approval",
-            toolsOpen: splitOpen || Boolean(side.current) || side.isOpening,
+            toolsOpen: dockOpen,
           });
           const chatPane = (
             <main
@@ -592,7 +595,7 @@ export function App() {
                     <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId || side.isOpening} onClick={() => void side.open()}
                       className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>
                   }
-                  onPointerDown={(e) => startPanelHeaderDrag(layout.placement.chat, e)}>
+                  onPointerDown={allowSwap ? (e) => startPanelHeaderDrag(layout.placement.chat, e) : undefined}>
                   <span className="text-[11.5px] font-medium text-ink-secondary truncate">
                     {treeView?.conversation.title || t("layout.chatPaneTitle")}
                   </span>
@@ -603,7 +606,7 @@ export function App() {
                 onFolderPickerChange={setFolderPickerOpen}
                 onRequireConversation={async (forceNew = false) => forceNew ? await handleNewChat(null, true) : activeConvId || await handleNewChat()}
                 onWorkspaceChanged={(id) => { void loadConversationTree(id, false); }}
-                onOpenPane={(tab) => { side.close(); setSplitTab(tab); setSplitOpen(true); }}
+                onOpenPane={(tab) => { setSplitTab(tab); setSplitOpen(true); }}
                 onOpenFanout={() => setFanoutLauncherOpen(true)}
               />
               {!splitOpen && (
@@ -637,9 +640,10 @@ export function App() {
                     openDrawerExclusive("tasks");
                   }} /> : undefined}
                 selectedPresetId={selectedPresetId} inputRef={composerInputRef}
+                autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
                 usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}
                 onForkFromMessage={(messageId) => void side.open({ messageId })}
-                onSelectSpace={(id) => { side.close(); setActiveSpaceId(id); setSplitTab("browser"); setSplitOpen(true); }}
+                onSelectSpace={(id) => { setActiveSpaceId(id); setSplitTab("browser"); setSplitOpen(true); }}
                 onChangePermissionMode={(mode) => void handleChangePermissionMode(mode)}
                 workflowPlanSlot={
                   activeWorkflow?.stage === "awaiting_approval" ? (
@@ -658,7 +662,7 @@ export function App() {
           const workspacePane = (
             <SplitWorkspace
               key="panel-workspace"
-              open={splitOpen}
+              open={splitOpen && (!isCompactViewport || pane === "workspace")}
               isOverlay={isCompactViewport}
               region={layout.placement.workspace}
               canSwap={allowSwap}
@@ -682,7 +686,14 @@ export function App() {
               workspaceBranch={activeWorkspaceBranch}
               permissionMode={activePermissionMode}
               onOpenFolder={() => setFolderPickerOpen(true)}
-              onFileReference={(reference) => { setPrompt((text) => `${text}${text ? "\n" : ""}${reference}`); if (isCompactViewport) setSplitOpen(false); focusComposer(); }}
+              sideConversationId={side.isOpening ? null : sideId}
+              onFileReference={(reference, owner) => {
+                const toSide = owner === sideId;
+                updateDraft(owner, (draft) => ({ text: draft.text ? `${draft.text}\n${reference}` : reference }));
+                if (isCompactViewport) setNarrowActivePane(toSide ? "side" : "chat");
+                const input = toSide ? sideInputRef : composerInputRef;
+                requestAnimationFrame(() => input.current?.focus());
+              }}
               onSendReviewAnnotations={(formatted) => {
                 void handleSend(formatted);
                 focusComposer();
@@ -711,6 +722,7 @@ export function App() {
                 const owner = artifact?.conversationId ?? activeConvId;
                 handleAskFixError(error, owner);
                 if (owner && owner !== activeConvId) void side.open({ childId: owner });
+                else if (isCompactViewport) setNarrowActivePane("chat");
               }}
               localPreviewUrl={localPreviewUrl}
               onCloseLocalPreview={() => setLocalPreviewUrl(null)}
@@ -736,18 +748,24 @@ export function App() {
                 layout={layout}
                 splitOpen={splitOpen}
                 isCompactViewport={isCompactViewport}
-                narrowActivePane={narrowActivePane}
-                onNarrowPaneChange={setNarrowActivePane}
+                narrowActivePane={pane}
+                showPaneSwitcher={mainSelection.phase === "ready"}
+                onNarrowPaneChange={(next) => {
+                  if (next === "side" && !side.current) { void side.open(); return; }
+                  setNarrowActivePane(next);
+                  if (next === "chat") focusComposer();
+                  if (next === "side") requestAnimationFrame(() => sideInputRef.current?.focus());
+                }}
                 regionsContainerRef={regionsContainerRef}
                 isDraggingSplit={isDraggingSplit}
                 dragSwapTargetRegion={dragSwapTargetRegion}
                 onStartSplitDrag={startSplitDrag}
                 onResetSplitWidth={resetSplitWidth}
                 chatPane={chatPane}
-                sideChat={!!side.current}
-                workspacePane={<>
-                  <div className={side.current ? "hidden" : "flex min-w-0 w-full h-full"}>{workspacePane}</div>
-                  {side.current && <section aria-label={t("side.title")} className="flex h-full w-full min-w-0 flex-col bg-canvas">
+                workspacePane={workspacePane}
+                openSideAction={activeConvId && mainSelection.phase === "ready" &&
+                  <button type="button" onClick={() => void side.open()} className="shrink-0 border-t border-hairline bg-surface px-3 py-2 text-left text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>}
+                sidePane={side.current ? <section aria-label={t("side.title")} className="flex h-full w-full min-w-0 flex-col bg-canvas">
                     <div className="flex h-10 shrink-0 items-center gap-2 border-b border-hairline px-2 text-xs">
                       <strong className="shrink-0">{t("side.title")}</strong>
                       <select aria-label={t("side.history")} value={side.current.id} disabled={side.isOpening}
@@ -758,14 +776,13 @@ export function App() {
                       </select>
                       <button type="button" disabled={side.isOpening} className="shrink-0 hover:text-ink-primary"
                         onClick={() => void side.open({ create: true })}>{t("side.new")}</button>
-                      <button type="button" aria-label={t("side.close")} className="shrink-0 px-1 text-base" onClick={() => { side.close(); setNarrowActivePane("chat"); if (isCompactViewport) focusComposer(); }}>×</button>
+                      <button type="button" aria-label={t("side.close")} className="shrink-0 px-1 text-base" onClick={() => { side.close(); setNarrowActivePane("chat"); focusComposer(); }}>×</button>
                     </div>
                     <ChatWorkspace key={side.current.id} {...commonChat} conversationId={side.current.id}
-                      autoFocus={isCompactViewport && splitOpen && narrowActivePane === "workspace" && !anyDrawerOpen && !modelPaletteOpen}
+                      inputRef={sideInputRef} autoFocus={isCompactViewport && pane === "side" && !overlaysCoverChat}
                       usage={usageByConversation[side.current.id] ?? null}
                       onReturnToParent={(text) => void actions.handleSend(text, { conversationId: activeConvId, returnToParent: true })} />
-                  </section>}
-                </>}
+                  </section> : side.isOpening && <div role="status" className="m-auto p-4 text-xs text-ink-secondary">{t("common.loading")}</div>}
               />
               {sidebarSide === "right" && sidebarNode}
             </>
@@ -814,7 +831,6 @@ export function App() {
             return;
           }
           setLocalPreviewUrl(`http://127.0.0.1:${localPort}`);
-          if (side.current) side.close();
           setSplitTab("preview");
           setSplitOpen(true);
           handleCloseDrawer();
@@ -854,7 +870,6 @@ export function App() {
         hasGitWorkspace={Boolean(activeWorkspaceCwd && activeWorkspaceBranch)}
         onClose={() => setFanoutLauncherOpen(false)}
         onStarted={() => {
-          if (side.current) side.close();
           setSplitTab(FANOUT_LAUNCH_TAB);
           setSplitOpen(true);
         }}

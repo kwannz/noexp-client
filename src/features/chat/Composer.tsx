@@ -645,14 +645,14 @@ export function Composer({
             void handleFiles(files);
           }}
           className={cn(
-            "workspace-composer-card relative rounded-[8px] bg-surface border shadow-composer transition-colors duration-[150ms]",
+            "workspace-composer-card relative rounded-xl bg-surface border shadow-composer transition-colors duration-[150ms]",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
               : "border-hairline focus-within:border-strong",
           )}
         >
           {isDragOver && (
-            <div className="pointer-events-none absolute inset-0 z-20 rounded-[8px] bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
+            <div className="pointer-events-none absolute inset-0 z-20 rounded-xl bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
               <Upload className="h-4 w-4" strokeWidth={1.5} />
               <span>{t("composer.dropFiles")}</span>
             </div>

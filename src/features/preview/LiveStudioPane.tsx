@@ -93,6 +93,10 @@ export function LiveStudioPane({
     lastDeliveredKeyRef.current = "";
   }, [artifact?.id, reloadNonce]);
 
+  const selectedIndex = artifact ? artifacts.findIndex((item) => item.id === artifact.id) : -1;
+  const newerArtifact = selectedIndex >= 0 && selectedIndex < artifacts.length - 1
+    ? artifacts[artifacts.length - 1] : null;
+
   const errorCount = consoleLogs.filter((l) => l.level === "error").length;
 
   useEffect(() => {
@@ -417,6 +421,15 @@ export function LiveStudioPane({
           </div>
         )}
       </div>
+
+      {!validatedLocalPreviewUrl && newerArtifact && onSelectArtifact && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-hairline bg-surface px-3 py-1 text-xs">
+          <span role="status" className="text-ink-secondary">{t("studio.newerVersion")}</span>
+          <Button type="button" variant="ghost" size="xs" onClick={() => onSelectArtifact(newerArtifact)}>
+            {t("studio.viewVersion", { version: artifacts.length })}
+          </Button>
+        </div>
+      )}
 
       {/* Stage + Code Container (iframe stays mounted when toggling Code view!) */}
       <div className="relative flex-1 min-h-0 bg-canvas overflow-hidden">

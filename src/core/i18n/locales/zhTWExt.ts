@@ -30,6 +30,8 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "files.unsaved": "未儲存",
   "files.reload": "重新載入檔案",
   "files.reference": "引用到對話",
+  "files.referenceMain": "引用到主任務草稿",
+  "files.referenceSide": "引用到側聊草稿",
   "error.fileConflict.summary": "檔案已被修改，或目標名稱已存在。",
   "error.fileConflict.next": "草稿已保留，請重新載入檔案後再儲存。",
   "error.folderBinding.summary": "所選資料夾已無法從原位置存取。",

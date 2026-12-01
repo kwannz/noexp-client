@@ -18,6 +18,7 @@ import {
   swapLayoutPanels,
   writePersistedLayout,
   type PanelKind,
+  type SplitPaneTab,
   type ViewportTier,
   type WorkspaceLayout,
 } from "@/core/layoutModel";
@@ -46,6 +47,10 @@ interface LayoutStoreState {
   viewportTier: ViewportTier;
   layout: WorkspaceLayout;
   narrowActivePane: PanelKind;
+  splitOpen: boolean;
+  splitTab: SplitPaneTab;
+  setSplitOpen: (open: boolean | ((previous: boolean) => boolean)) => void;
+  setSplitTab: (tab: SplitPaneTab | ((previous: SplitPaneTab) => SplitPaneTab)) => void;
   openDrawer: (id: DrawerId) => void;
   toggleDrawer: (id: DrawerId) => void;
   closeDrawer: () => void;
@@ -80,6 +85,16 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
   viewportTier: initialTier,
   layout: readPersistedLayout(initialTier),
   narrowActivePane: "chat",
+  splitOpen: false,
+  splitTab: "files",
+
+  setSplitOpen: (next) => set((state) => {
+    const open = typeof next === "function" ? next(state.splitOpen) : next;
+    const pane = state.narrowActivePane;
+    return { splitOpen: open, narrowActivePane: state.viewportTier !== "narrow" ? pane
+      : open ? "workspace" : pane === "workspace" ? "chat" : pane };
+  }),
+  setSplitTab: (next) => set((state) => ({ splitTab: typeof next === "function" ? next(state.splitTab) : next })),
 
   openDrawer: (id) => set({ activeDrawer: id, modelPaletteOpen: false }),
 
@@ -136,7 +151,7 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
     set({
       viewportTier: nextTier,
       layout: nextLayout,
-      narrowActivePane: nextTier === "narrow" ? "chat" : get().narrowActivePane,
+
     });
   },
 
@@ -189,5 +204,7 @@ export const useLayoutStore = create<LayoutStoreState>((set, get) => ({
     set({ layout: def });
   },
 
-  setNarrowActivePane: (pane) => set({ narrowActivePane: pane }),
+  setNarrowActivePane: (pane) => set((state) => ({
+    narrowActivePane: pane, splitOpen: pane === "workspace" || state.splitOpen,
+  })),
 }));
