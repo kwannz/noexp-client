@@ -1,0 +1,183 @@
+pnpm tauri dev; native Tauri window, background computer input.
+Empty terminal state:
+				124 button 语音输入
+				125 button (disabled) 优化
+				126 button (disabled) 发送消息
+			138 splitter Resize split workspace
+			139 container
+				140 button ego lite (0)
+				141 button 预览
+				142 button 受管本地终端
+				143 button 放大工作区
+				144 button 关闭右侧工作区
+				145 container
+					146 text 受管本地终端
+					147 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					148 text main
+					149 button (disabled) 清空
+					150 text 在下方输入命令以查看实时 stdout/stderr 流式输出。
+					151 text $
+					152 text field (settable) Placeholder: 输入本地命令并按回车执行…
+					153 button (disabled) 执行
+	127 close button
+	128 full screen button, Secondary Actions: zoom the window
+	129 minimize button
+	130 text noexp
+
+No UI element is currently focused.
+
+Success pwd:
+				121 toggle button ego lite, Value: 0
+				122 button 逐步确认
+				123 button 技能
+				124 button 语音输入
+				125 button (disabled) 优化
+				126 button (disabled) 发送消息
+			138 splitter Resize split workspace
+			139 container
+				140 button ego lite (0)
+				141 button 预览
+				142 button 受管本地终端
+				143 button 放大工作区
+				144 button 关闭右侧工作区
+				145 container
+					146 text 受管本地终端
+					147 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					148 text main
+					149 button 清空
+					160 text $
+					161 text pwd
+					178 text 3ms
+					162 text 退出码 0
+					179 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					151 text $
+					152 text field (settable) Placeholder: 输入本地命令并按回车执行…
+					153 button (disabled) 执行
+			180 container
+				181 text Approved — continuing
+				182 button 关闭通知
+	127 close button
+	128 full screen button, Secondary Actions: zoom the window
+	129 minimize button
+	130 text noexp
+
+No UI element is currently focused.
+
+Fixed guard failure:
+					115 text ·
+					116 text gpt-6-luna
+				117 text entry area (settable) Placeholder: 让 noexp 帮你构建、分析或实时预览…（输入 @ 调用技能，拖入文件或粘贴图片）, Secondary Actions: show writing tools
+					118 text 让 noexp 帮你构建、分析或实时预览…（输入 @ 调用技能，拖入文件或粘贴图片）
+				119 button 添加附件
+				120 button 插入 @ 提及
+				121 toggle button ego lite, Value: 0
+				122 button 逐步确认
+				123 button 技能
+				124 button 语音输入
+				125 button (disabled) 优化
+				126 button (disabled) 发送消息
+			138 splitter Resize split workspace
+			139 container
+				140 button ego lite (0)
+				141 button 预览
+				142 button 受管本地终端
+				143 button 放大工作区
+				144 button 关闭右侧工作区
+				145 container
+					146 text 受管本地终端
+					147 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					148 text main
+					149 button 清空
+					183 text [GRD-033] Fixed safety baseline blocks recursive deletion through find -delete
+					160 text $
+					161 text pwd
+					178 text 3ms
+					162 text 退出码 0
+					179 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					184 text $
+					185 text find ./victim_dir -delete
+					186 text ERR
+					187 text [GRD-033] Fixed safety baseline blocks recursive deletion through find -delete
+					151 text $
+					152 text field (settable) Placeholder: 输入本地命令并按回车执行…
+					153 button (disabled) 执行
+	127 close button
+	128 full screen button, Secondary Actions: zoom the window
+	129 minimize button
+	130 text noexp
+
+No UI element is currently focused.
+
+Cancellation of sleep 30:
+				142 button 受管本地终端
+				143 button 放大工作区
+				144 button 关闭右侧工作区
+				145 container
+					146 text 受管本地终端
+					147 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					148 text main
+					149 button 清空
+					160 text $
+					161 text pwd
+					178 text 3ms
+					162 text 退出码 0
+					179 text /Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace
+					184 text $
+					185 text find ./victim_dir -delete
+					186 text ERR
+					187 text [GRD-033] Fixed safety baseline blocks recursive deletion through find -delete
+					191 text $
+					192 text sleep 30
+					193 text 已取消
+					151 text $
+					152 text field (settable) Placeholder: 输入本地命令并按回车执行…
+					153 button (disabled) 执行
+			212 container
+				213 text Approved — continuing
+				214 button 关闭通知
+	127 close button
+	128 full screen button, Secondary Actions: zoom the window
+	129 minimize button
+	130 text noexp
+
+No UI element is currently focused.
+
+Empty palaces:
+					185 text find ./victim_dir -delete
+					186 text ERR
+					187 text [GRD-033] Fixed safety baseline blocks recursive deletion through find -delete
+					191 text $
+					192 text sleep 30
+					193 text 已取消
+					151 text $
+					152 text field (settable) Placeholder: 输入本地命令并按回车执行…
+					153 button (disabled) 执行
+			215 container 记忆宫殿
+				216 heading 记忆宫殿
+				217 text 物理隔离的长期记忆库，支持当前对话多读单写挂载
+				218 button 关闭
+				219 text 还没有记忆宫殿
+				220 text 创建独立的记忆宫殿，在多个对话间安全保存你的偏好与项目事实。
+				221 button 创建记忆宫殿
+			212 container
+				213 text Approved — continuing
+				214 button 关闭通知
+	127 close button
+	128 full screen button, Secondary Actions: zoom the window
+	129 minimize button
+	130 text noexp
+
+No UI element is currently focused.
+
+Native palace creation blocked:
+{
+  "code": "background_unavailable",
+  "message": "window 7595 of desktop is on another Space, so background pointer click cannot reach it without bringing it forward; nothing was sent. Use its elements instead (click --element-index, set-value, type-text --element-index). Ask the user before retrying with --restore-window.",
+  "data": {
+    "nextSteps": [
+      "If the message names a popup menu or `<select>`, set its option with `orca computer set-value` on that element instead of clicking.",
+      "Otherwise reach the goal with a semantic action such as `set-value` or `perform-secondary-action` if one fits.",
+      "If only foreground input can do it, stop and tell the user what needs the foreground. Ask the user before retrying with `--restore-window`: it brings the app forward and takes over their screen, keyboard and pointer. Never add it on your own."
+    ]
+  }
+}
