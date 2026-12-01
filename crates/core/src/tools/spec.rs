@@ -60,22 +60,30 @@ pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
     if flags.enable_browser {
         specs.push(ToolSpec {
             name: "ego_browser_run",
-            description: "Execute a compound batch of structured browser actions (navigate, wait, fill, click, snapshot) inside an isolated browser session.",
+            description: "Execute a compound batch of structured browser actions (navigate, wait, fill, click, snapshot, screenshot) inside the conversation's persistent browsing space. Screenshots are off by default unless requested.",
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "space_id": {
                         "type": "string",
-                        "description": "Optional existing browser session ID; allocated automatically if omitted."
+                        "description": "Optional existing browser session ID; reuses the conversation space or allocates one automatically if omitted."
                     },
                     "actions": {
                         "type": "array",
                         "items": { "type": "object" },
-                        "description": "Ordered BrowserAction pipeline (navigate, wait, fill, click, snapshot)."
+                        "description": "Ordered BrowserAction pipeline (navigate, wait, fill, click, snapshot, screenshot)."
+                    },
+                    "capture_screenshot": {
+                        "type": "boolean",
+                        "description": "Set true ONLY when visual confirmation via screenshot is explicitly needed (default false)."
                     },
                     "task_done_cleanup": {
                         "type": "boolean",
-                        "description": "Set true on the final step to release cached snapshot and screenshot state."
+                        "description": "Set true to clear cached snapshot/screenshot state without closing the space."
+                    },
+                    "finish_space": {
+                        "type": "boolean",
+                        "description": "Set true ONLY when the user explicitly states this browsing goal is finished and the space should be closed."
                     }
                 },
                 "required": ["actions"],

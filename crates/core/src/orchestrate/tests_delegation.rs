@@ -523,6 +523,7 @@ impl BrowserDriver for TrackingBrowser {
             status: BrowserSpaceStatus::Idle,
             last_snapshot_summary: None,
             screenshot_base64: None,
+            notice: None,
             updated_at: String::new(),
         };
         self.spaces.lock().expect("lock").push(sp.clone());

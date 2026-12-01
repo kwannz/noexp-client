@@ -40,9 +40,7 @@ use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
     build_initial_claude_messages, build_initial_openai_messages, slice_history_before_assistant,
 };
-use crate::run::browser_lifecycle::{
-    finish_conversation_browser_spaces_on_normal_end, resume_handed_off_browser_if_needed,
-};
+use crate::run::browser_lifecycle::resume_handed_off_browser_if_needed;
 use crate::run::memory_recall::{
     clear_untrusted_snippets, init_run_untrusted_state, load_mounted_palace_context,
     maybe_auto_distill_level4_after_compaction, record_tool_untrusted_if_needed,
@@ -644,13 +642,7 @@ impl RunEngine {
                     &total_reasoning, &partial_buf, &trace, sink.as_ref(),
                 ) else { continue; };
                 if prepared.is_root_run() {
-                    finish_conversation_browser_spaces_on_normal_end(
-                        self.store.as_ref(),
-                        self.browser.as_ref(),
-                        &prepared.conversation_id,
-                        &trace,
-                    )
-                    .await;
+                    // M14 (Card 4.1): browsing space persists across replies; do NOT close on normal end.
                     maybe_run_post_turn_hooks(self, &conversation, &config, &prepared, has_bound_workspace, &sink).await;
                 }
                 let dur = reasoning_timer.finish();

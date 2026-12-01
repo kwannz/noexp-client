@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ego::ego_lite::compute_step_timeout_ms;
 use kernel::{AppError, BrowserAction, BrowserProfileInfo};
 
 pub const DEFAULT_MAX_SNAPSHOT_CHARS: usize = 4_000;
@@ -17,6 +18,7 @@ struct CompoundScriptInput<'a> {
     preferred_page_label: &'a str,
     actions: &'a [BrowserAction],
     capture_screenshot: bool,
+    probe_state_first: bool,
     default_wait_ms: u64,
     timeout_ms: u64,
 }
@@ -84,7 +86,7 @@ pub fn build_compound_script(
     )
 }
 
-/// Builds a compound ESM script supporting optional `profileId` isolation (Section 6.7).
+/// Builds a compound ESM script supporting optional `profileId` isolation (Section 6.7 / M14).
 pub fn build_compound_script_with_profile(
     target_space_id: Option<i64>,
     space_name: &str,
@@ -94,7 +96,33 @@ pub fn build_compound_script_with_profile(
     capture_screenshot: bool,
     timeout_ms: u64,
 ) -> Result<String, AppError> {
-    let effective_timeout_ms = timeout_ms.max(100);
+    build_compound_script_for_page(
+        target_space_id,
+        space_name,
+        profile_id,
+        preferred_page_label,
+        actions,
+        capture_screenshot,
+        false,
+        timeout_ms,
+    )
+}
+
+/// Builds a compound ESM script with merged preamble (`page.info()`, single `task.tabs()`),
+/// inner step timeout strictly less than process timeout, explicit-only screenshot capture,
+/// and optional post-timeout state probe (M14).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_compound_script_for_page(
+    target_space_id: Option<i64>,
+    space_name: &str,
+    profile_id: Option<&str>,
+    preferred_page_label: &str,
+    actions: &[BrowserAction],
+    capture_screenshot: bool,
+    probe_state_first: bool,
+    process_timeout_ms: u64,
+) -> Result<String, AppError> {
+    let step_timeout_ms = compute_step_timeout_ms(process_timeout_ms);
     let input = CompoundScriptInput {
         target_space_id,
         space_name,
@@ -102,8 +130,9 @@ pub fn build_compound_script_with_profile(
         preferred_page_label,
         actions,
         capture_screenshot,
-        default_wait_ms: DEFAULT_WAIT_MS.min(effective_timeout_ms),
-        timeout_ms: effective_timeout_ms,
+        probe_state_first,
+        default_wait_ms: DEFAULT_WAIT_MS.min(step_timeout_ms),
+        timeout_ms: step_timeout_ms,
     };
     let input_json = serde_json::to_string(&input)?;
 
@@ -155,9 +184,17 @@ const task = !existing
   : await taskSpace(INPUT.targetSpaceId);
 
 const managedPages = await task.pages();
+let cachedTabs = null;
+const readTabsOnce = async () => {{
+  if (cachedTabs === null) {{
+    cachedTabs = await task.tabs();
+  }}
+  return cachedTabs;
+}};
+
 let page = managedPages.find((p) => p.label === INPUT.preferredPageLabel) ?? managedPages[0];
 if (!page) {{
-  const tabs = await task.tabs();
+  const tabs = await readTabsOnce();
   if (tabs.length > 0) {{
     page = await task.adopt(tabs[0].page);
   }} else {{
@@ -166,8 +203,18 @@ if (!page) {{
 }}
 
 const stepLogs = [];
+if (INPUT.probeStateFirst) {{
+  try {{
+    const preInfo = await page.info();
+    stepLogs.push(`recovery: pre_state_read url=${{String(preInfo?.url ?? "")}} title=${{String(preInfo?.title ?? "")}}`);
+  }} catch (probeErr) {{
+    stepLogs.push(`recovery: pre_state_read_failed (${{probeErr?.message ?? String(probeErr)}})`);
+  }}
+}}
+
 let snapshotText = "";
 let explicitSnapshot = false;
+let explicitScreenshot = false;
 let requestedMaxChars = null;
 
 for (const action of INPUT.actions) {{
@@ -193,11 +240,11 @@ for (const action of INPUT.actions) {{
       }}
       break;
     case "fill":
-      await page.fill(action.selector, action.value);
+      await page.fill(action.selector, action.value, {{ timeout: INPUT.timeoutMs }});
       stepLogs.push(`fill: ${{action.selector}}`);
       break;
     case "click":
-      await page.click(action.selector);
+      await page.click(action.selector, {{ timeout: INPUT.timeoutMs }});
       stepLogs.push(`click: ${{action.selector}}`);
       break;
     case "snapshot":
@@ -207,6 +254,10 @@ for (const action of INPUT.actions) {{
         requestedMaxChars = action.max_chars;
       }}
       stepLogs.push("snapshot: captured");
+      break;
+    case "screenshot":
+      explicitScreenshot = true;
+      stepLogs.push("screenshot: requested");
       break;
     default:
       throw new Error(`Unsupported browser action: ${{action.type}}`);
@@ -218,20 +269,24 @@ if (!explicitSnapshot) {{
   stepLogs.push("snapshot: auto");
 }}
 
-const url = String(await page.url());
-const title = String(await page.title());
+const info = await page.info();
+const url = String(info?.url ?? "");
+const title = String(info?.title ?? "");
 const tabUrls = [];
 try {{
-  const currentTabs = await task.tabs();
+  const currentTabs = await readTabsOnce();
   for (const t of currentTabs) {{
     if (t && typeof t.url === "string" && t.url.trim()) {{
       tabUrls.push(t.url.trim());
     }}
   }}
 }} catch (_) {{}}
+if (url && !tabUrls.includes(url)) {{
+  tabUrls.push(url);
+}}
 
 let screenshotBase64 = null;
-if (INPUT.captureScreenshot) {{
+if (INPUT.captureScreenshot || explicitScreenshot) {{
   try {{
     const shotPath = await page.screenshot();
     const fs = await import("node:fs/promises");
@@ -271,7 +326,8 @@ let currentUrl = "";
 try {{
   const pages = await task.pages();
   if (pages.length > 0) {{
-    currentUrl = String(await pages[0].url());
+    const info = await pages[0].info();
+    currentUrl = String(info?.url ?? "");
   }}
 }} catch (_) {{}}
 await task.handOff();
@@ -299,8 +355,9 @@ let currentTitle = "";
 try {{
   const pages = await task.pages();
   if (pages.length > 0) {{
-    currentUrl = String(await pages[0].url());
-    currentTitle = String(await pages[0].title());
+    const info = await pages[0].info();
+    currentUrl = String(info?.url ?? "");
+    currentTitle = String(info?.title ?? "");
   }}
 }} catch (_) {{}}
 console.log("{RESULT_SENTINEL}" + JSON.stringify({{

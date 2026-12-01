@@ -23,6 +23,44 @@ use kernel::{
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
 
+/// Derives an inner ego-browser step timeout strictly smaller than the outer process timeout
+/// so in-page operations finish or report structured timeout errors before the process is killed (M14).
+pub(super) fn compute_step_timeout_ms(process_timeout_ms: u64) -> u64 {
+    let proc_ms = process_timeout_ms.max(100);
+    if proc_ms > 5_000 {
+        proc_ms - 5_000
+    } else {
+        ((proc_ms * 3) / 4).max(50).min(proc_ms - 1)
+    }
+}
+
+/// Output captured from a single `ego-browser nodejs` process invocation, including any
+/// `[ego-browser:notice]` lines surfaced on stdout or stderr (M14).
+pub(super) struct ScriptRunOutput {
+    pub(super) stdout: String,
+    pub(super) notices: Vec<String>,
+}
+
+pub(super) fn extract_ego_notices(stdout: &str, stderr: &str) -> Vec<String> {
+    let mut notices = Vec::new();
+    for line in stdout.lines().chain(stderr.lines()) {
+        let trimmed = line.trim();
+        if let Some(pos) = trimmed.find("[ego-browser:notice]") {
+            let notice = trimmed[pos..].trim().to_string();
+            if !notice.is_empty() && !notices.iter().any(|existing| existing == &notice) {
+                tracing::info!(
+                    module = "BRW",
+                    code = "BRW-040",
+                    notice = %notice,
+                    "Detected ego-browser runtime notice"
+                );
+                notices.push(notice);
+            }
+        }
+    }
+    notices
+}
+
 #[derive(Debug, Clone)]
 pub struct EgoLiteConfig {
     pub binary_path: Option<PathBuf>,
@@ -55,7 +93,7 @@ impl Default for EgoLiteConfig {
             max_spaces: 8,
             timeout_ms: DEFAULT_SCRIPT_TIMEOUT_MS,
             default_max_snapshot_chars: DEFAULT_MAX_SNAPSHOT_CHARS,
-            capture_screenshot: true,
+            capture_screenshot: false,
             disable_auto_discovery: false,
         }
     }
@@ -72,6 +110,7 @@ pub(super) struct ManagedSpace {
     pub(super) last_activity: Instant,
     pub(super) exec_lock: Arc<Mutex<()>>,
     pub(super) active_cancel_tx: Option<watch::Sender<bool>>,
+    pub(super) needs_state_probe_after_timeout: bool,
 }
 
 /// Ensures any noexp-created ego lite TaskSpaces still alive when the app exits are closed
@@ -369,6 +408,9 @@ impl EgoLiteDriver {
                         matches!(
                             s.state.status,
                             BrowserSpaceStatus::Idle | BrowserSpaceStatus::Closed
+                        ) && !matches!(
+                            s.control_state,
+                            BrowserControlState::HandedOff | BrowserControlState::User
                         )
                     })
                     .min_by_key(|(_, s)| s.last_activity)
@@ -400,6 +442,7 @@ impl EgoLiteDriver {
                 status: BrowserSpaceStatus::Idle,
                 last_snapshot_summary: None,
                 screenshot_base64: None,
+                notice: None,
                 updated_at: now_rfc3339,
             };
 
@@ -416,6 +459,7 @@ impl EgoLiteDriver {
                     last_activity: Instant::now(),
                     exec_lock: Arc::new(Mutex::new(())),
                     active_cancel_tx: None,
+                    needs_state_probe_after_timeout: false,
                 },
             );
 
@@ -480,6 +524,9 @@ impl EgoLiteDriver {
                 let reclaimable = matches!(
                     space.state.status,
                     BrowserSpaceStatus::Idle | BrowserSpaceStatus::Closed
+                ) && !matches!(
+                    space.control_state,
+                    BrowserControlState::HandedOff | BrowserControlState::User
                 );
                 if reclaimable && now.duration_since(space.last_activity) >= self.config.stale_ttl {
                     stale_ids.push(id.clone());
@@ -587,7 +634,7 @@ impl EgoLiteDriver {
         &self,
         script: &str,
         mut cancel_rx: Option<watch::Receiver<bool>>,
-    ) -> Result<String, AppError> {
+    ) -> Result<ScriptRunOutput, AppError> {
         let bin = self.resolve_binary_path()?;
         let mut cmd = Command::new(&bin);
         if let Some(server_name) = &self.config.server_name {
@@ -661,6 +708,7 @@ impl EgoLiteDriver {
 
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let notices = extract_ego_notices(&stdout, &stderr);
 
         if !output.status.success() {
             let detail = if !stderr.trim().is_empty() {
@@ -675,7 +723,7 @@ impl EgoLiteDriver {
             )));
         }
 
-        Ok(stdout)
+        Ok(ScriptRunOutput { stdout, notices })
     }
 }
 

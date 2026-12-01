@@ -67,7 +67,9 @@ pub fn split_actions_around_navigation(actions: &[BrowserAction]) -> Vec<Vec<Bro
                 seen_interactive = true;
                 current.push(action.clone());
             }
-            BrowserAction::Wait { .. } | BrowserAction::Snapshot { .. } => {
+            BrowserAction::Wait { .. }
+            | BrowserAction::Snapshot { .. }
+            | BrowserAction::Screenshot => {
                 current.push(action.clone());
             }
         }
@@ -260,6 +262,49 @@ pub async fn run_guarded_browser_actions(
     cancel_rx: &mut watch::Receiver<bool>,
     sink: &dyn EventSink,
 ) -> AppResult<BrowserGuardOutcome> {
+    let explicit_shot = actions.iter().any(|a| matches!(a, BrowserAction::Screenshot));
+    run_guarded_browser_actions_on_page(
+        store,
+        browser,
+        approvals,
+        run_id,
+        conversation_id,
+        message_id,
+        space_id,
+        None,
+        current_url,
+        current_snapshot,
+        actions,
+        task_done_cleanup,
+        explicit_shot,
+        require_site_access_ask,
+        cancel_rx,
+        sink,
+    )
+    .await
+}
+
+/// Full Section 6.7 / M14 guarded browser execution pipeline with explicit per-page targeting
+/// and explicit-only screenshot capture.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_guarded_browser_actions_on_page(
+    store: &dyn Store,
+    browser: &dyn BrowserDriver,
+    approvals: &AskGate,
+    run_id: &str,
+    conversation_id: &str,
+    message_id: &str,
+    space_id: &str,
+    page_label: Option<&str>,
+    current_url: Option<&str>,
+    current_snapshot: Option<&str>,
+    actions: &[BrowserAction],
+    task_done_cleanup: bool,
+    capture_screenshot: bool,
+    require_site_access_ask: bool,
+    cancel_rx: &mut watch::Receiver<bool>,
+    sink: &dyn EventSink,
+) -> AppResult<BrowserGuardOutcome> {
     if *cancel_rx.borrow() {
         return Ok(BrowserGuardOutcome::Cancelled(None));
     }
@@ -428,7 +473,13 @@ pub async fn run_guarded_browser_actions(
                     emit_space_snapshot(browser, space_id, sink).await;
                     return Ok(BrowserGuardOutcome::Cancelled(None));
                 }
-                res = browser.execute_compound_actions(space_id, batch, batch_cleanup) => {
+                res = browser.execute_compound_actions_on_page(
+                    space_id,
+                    page_label,
+                    batch,
+                    batch_cleanup,
+                    !has_more_batches && capture_screenshot,
+                ) => {
                     match res {
                         Ok(out) => out,
                         Err(AppError::Cancelled(msg)) => {
@@ -515,6 +566,7 @@ pub async fn run_guarded_browser_actions(
                 conversation_id,
                 None,
                 Some(BrowserControlState::HandedOff),
+                Some(Some(space_id)),
             ) {
                 tracing::warn!(
                     module = "BRW",

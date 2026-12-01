@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use crate::ego::ego_lite::EgoLiteDriver;
 use crate::ego::script::{
-    build_compound_script_with_profile, build_hand_off_script, build_list_profiles_script,
+    build_compound_script_for_page, build_hand_off_script, build_list_profiles_script,
     build_take_over_script, clean_and_truncate_snapshot, last_requested_snapshot_limit,
     parse_ego_script_output, parse_sentinel_json, summarize_snapshot, EgoHandOffOutput,
     EgoProfilesOutput, EgoTakeOverOutput, DEFAULT_SUMMARY_CHARS, TAB_URL_STEP_LOG_PREFIX,
@@ -108,8 +108,8 @@ impl BrowserDriver for EgoLiteDriver {
 
     async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> {
         let script = build_list_profiles_script();
-        let stdout = self.run_node_script(&script, None).await?;
-        let parsed: EgoProfilesOutput = parse_sentinel_json(&stdout)?;
+        let run_out = self.run_node_script(&script, None).await?;
+        let parsed: EgoProfilesOutput = parse_sentinel_json(&run_out.stdout)?;
         Ok(parsed.profiles)
     }
 
@@ -124,8 +124,8 @@ impl BrowserDriver for EgoLiteDriver {
 
         let final_url = if let Some(ego_id) = ego_id_opt {
             let script = build_hand_off_script(ego_id);
-            let stdout = self.run_node_script(&script, None).await?;
-            let parsed: EgoHandOffOutput = parse_sentinel_json(&stdout)?;
+            let run_out = self.run_node_script(&script, None).await?;
+            let parsed: EgoHandOffOutput = parse_sentinel_json(&run_out.stdout)?;
             if parsed.url.trim().is_empty() {
                 current_url
             } else {
@@ -170,8 +170,8 @@ impl BrowserDriver for EgoLiteDriver {
 
         let updated_meta = if let Some(ego_id) = ego_id_opt {
             let script = build_take_over_script(ego_id);
-            let stdout = self.run_node_script(&script, None).await?;
-            let parsed: EgoTakeOverOutput = parse_sentinel_json(&stdout)?;
+            let run_out = self.run_node_script(&script, None).await?;
+            let parsed: EgoTakeOverOutput = parse_sentinel_json(&run_out.stdout)?;
             Some((parsed.url, parsed.title))
         } else {
             None
@@ -235,6 +235,24 @@ impl BrowserDriver for EgoLiteDriver {
         actions: &[BrowserAction],
         task_done_cleanup: bool,
     ) -> Result<BrowserExecResult, AppError> {
+        self.execute_compound_actions_on_page(
+            space_id,
+            None,
+            actions,
+            task_done_cleanup,
+            self.config.capture_screenshot,
+        )
+        .await
+    }
+
+    async fn execute_compound_actions_on_page(
+        &self,
+        space_id: &str,
+        page_label_override: Option<&str>,
+        actions: &[BrowserAction],
+        task_done_cleanup: bool,
+        capture_screenshot: bool,
+    ) -> Result<BrowserExecResult, AppError> {
         if actions.is_empty() {
             return Err(AppError::InvalidInput(
                 "Browser action list cannot be empty".to_string(),
@@ -264,7 +282,7 @@ impl BrowserDriver for EgoLiteDriver {
         let _space_guard = exec_lock.lock().await;
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (target_space_id, space_name, profile_id, page_label) = {
+        let (target_space_id, space_name, profile_id, page_label, probe_state_first) = {
             let mut guard = self.spaces.write().await;
             let space = guard
                 .get_mut(space_id)
@@ -280,33 +298,61 @@ impl BrowserDriver for EgoLiteDriver {
             space.state.updated_at = Utc::now().to_rfc3339();
             space.last_activity = Instant::now();
             space.active_cancel_tx = Some(cancel_tx);
+            let effective_label = match page_label_override
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(label) => label.to_string(),
+                None => space.page_label.clone(),
+            };
             (
                 space.ego_task_space_id,
                 space.ego_space_name.clone(),
                 space.profile_id.clone(),
-                space.page_label.clone(),
+                effective_label,
+                space.needs_state_probe_after_timeout,
             )
         };
 
-        let script = build_compound_script_with_profile(
+        let script = build_compound_script_for_page(
             target_space_id,
             &space_name,
             profile_id.as_deref(),
             &page_label,
             actions,
-            self.config.capture_screenshot,
+            capture_screenshot,
+            probe_state_first,
             self.config.timeout_ms,
         )?;
 
         let run_outcome = self.run_node_script(&script, Some(cancel_rx)).await;
-        let parsed = match run_outcome.and_then(|stdout| parse_ego_script_output(&stdout)) {
-            Ok(out) => out,
+        let (parsed, notices) = match run_outcome {
+            Ok(out) => match parse_ego_script_output(&out.stdout) {
+                Ok(parsed) => (parsed, out.notices),
+                Err(err) => {
+                    let mut guard = self.spaces.write().await;
+                    if let Some(space) = guard.get_mut(space_id) {
+                        space.active_cancel_tx = None;
+                        if space.state.status == BrowserSpaceStatus::Busy {
+                            space.state.status = BrowserSpaceStatus::Idle;
+                        }
+                        space.state.updated_at = Utc::now().to_rfc3339();
+                        space.last_activity = Instant::now();
+                    }
+                    return Err(err);
+                }
+            },
             Err(err) => {
                 // Restore Idle status & clear active cancel handle on failure/cancellation
-                // WITHOUT calling `finish()` (Section 6.7).
+                // WITHOUT calling `finish()` (Section 6.7 / M14).
+                // On timeout, mark space so the very next call reads page state first (M14).
+                let timed_out = matches!(&err, AppError::Browser(msg) if msg.contains("timed out"));
                 let mut guard = self.spaces.write().await;
                 if let Some(space) = guard.get_mut(space_id) {
                     space.active_cancel_tx = None;
+                    if timed_out {
+                        space.needs_state_probe_after_timeout = true;
+                    }
                     if space.state.status == BrowserSpaceStatus::Busy {
                         space.state.status = BrowserSpaceStatus::Idle;
                     }
@@ -322,6 +368,7 @@ impl BrowserDriver for EgoLiteDriver {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
                 space.active_cancel_tx = None;
+                space.needs_state_probe_after_timeout = false;
                 space.control_state = BrowserControlState::User;
                 space.state.status = BrowserSpaceStatus::Idle;
                 space.state.updated_at = Utc::now().to_rfc3339();
@@ -339,6 +386,7 @@ impl BrowserDriver for EgoLiteDriver {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
                 space.active_cancel_tx = None;
+                space.needs_state_probe_after_timeout = false;
                 space.control_state = BrowserControlState::HandedOff;
                 space.state.status = BrowserSpaceStatus::AwaitingApproval;
                 space.state.updated_at = Utc::now().to_rfc3339();
@@ -351,11 +399,13 @@ impl BrowserDriver for EgoLiteDriver {
             ));
         }
 
-        let max_chars = parsed
+        let max_chars = match parsed
             .requested_max_chars
             .or_else(|| last_requested_snapshot_limit(actions))
-            .unwrap_or(self.config.default_max_snapshot_chars)
-            .max(64);
+        {
+            Some(v) => v.max(64),
+            None => self.config.default_max_snapshot_chars.max(64),
+        };
 
         let combined_snapshot = clean_and_truncate_snapshot(&parsed.snapshot, max_chars);
 
@@ -363,29 +413,39 @@ impl BrowserDriver for EgoLiteDriver {
         for tab_url in &parsed.tab_urls {
             step_logs.push(format!("{TAB_URL_STEP_LOG_PREFIX}{tab_url}"));
         }
+        for notice in &notices {
+            step_logs.push(format!("notice: {notice}"));
+        }
         if task_done_cleanup {
             step_logs.push("cleanup: burn-after-reading snapshot state cleared".to_string());
         }
 
+        let latest_notice = notices.last().cloned();
         {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
                 space.active_cancel_tx = None;
+                space.needs_state_probe_after_timeout = false;
                 if let Some(ego_id) = parsed.task_space_id {
                     space.ego_task_space_id = Some(ego_id);
                     if space.created_by_noexp {
                         self.cleanup.track(ego_id);
                     }
                 }
-                if let Some(label) = parsed.page_label {
-                    if !label.is_empty() {
-                        space.page_label = label;
+                if page_label_override.is_none() {
+                    if let Some(label) = parsed.page_label {
+                        if !label.is_empty() {
+                            space.page_label = label;
+                        }
                     }
                 }
                 space.control_state = BrowserControlState::Agent;
                 space.state.url = parsed.url.clone();
                 space.state.title = parsed.title.clone();
                 space.state.status = BrowserSpaceStatus::Idle;
+                if latest_notice.is_some() {
+                    space.state.notice = latest_notice;
+                }
                 space.state.updated_at = Utc::now().to_rfc3339();
                 space.last_activity = Instant::now();
 

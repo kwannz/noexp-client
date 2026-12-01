@@ -353,6 +353,7 @@ impl BrowserDriver for HandOffTrackingBrowser {
             status: BrowserSpaceStatus::Idle,
             last_snapshot_summary: None,
             screenshot_base64: None,
+            notice: None,
             updated_at: String::new(),
         };
         self.spaces.lock().expect("lock").push(space.clone());
@@ -502,7 +503,8 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
         BrowserControlState::HandedOff
     );
 
-    // Next turn: runner automatically calls take_over_space, then finishes space on normal completion!
+    // Next turn: runner automatically calls take_over_space, and per M14 (Card 4.1)
+    // normal root-run completion KEEPS the persistent browsing space open across replies.
     let (_, prep2) = runner
         .prepare_send_message(&SendMessageRequest {
             conversation_id: conv.id.clone(),
@@ -522,16 +524,12 @@ async fn stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
         browser.take_over_calls.lock().expect("lock").as_slice(),
         &["space-ho-1".to_string()]
     );
-    assert_eq!(
-        browser.finish_calls.lock().expect("lock").as_slice(),
-        &["space-ho-1".to_string()]
+    assert!(
+        browser.finish_calls.lock().expect("lock").is_empty(),
+        "M14: normal root run completion MUST NOT close the conversation's persistent browsing space"
     );
-    assert_eq!(
-        store
-            .get_conversation(&conv.id)
-            .expect("conv")
-            .browser_control_state,
-        BrowserControlState::Idle
-    );
+    let conv_after = store.get_conversation(&conv.id).expect("conv");
+    assert_eq!(conv_after.browser_control_state, BrowserControlState::Agent);
+    assert_eq!(conv_after.browser_space_id.as_deref(), Some("space-ho-1"));
     server.await.expect("join");
 }

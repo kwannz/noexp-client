@@ -109,11 +109,14 @@ export function BrowserPane({
         | "installRetry"
         | "installChecking"
         | "cancelFailed"
-        | "actionError",
+        | "actionError"
+        | "updateNoticeTitle"
+        | "updateNoticeDismiss",
       params?: TranslationParams,
     ) => t(`browser.ego.${key}` as TranslationKey, params),
     [t],
   );
+  const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const activeSpace = useMemo(
     () => spaces.find((s) => s.spaceId === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],
@@ -573,6 +576,28 @@ export function BrowserPane({
               onClick={() => setActionError(null)}
               className="opacity-75 hover:opacity-100 shrink-0"
               aria-label="Dismiss"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {activeSpace?.notice && activeSpace.notice !== dismissedNotice && (
+          <div className="rounded-xl bg-[var(--accent-cool-soft)] border border-accent-cool/30 px-3 py-2 text-[11px] text-ink-secondary flex items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-medium text-ink-primary">
+                {t5("updateNoticeTitle")}
+              </div>
+              <p className="font-mono text-[10.5px] text-ink-secondary break-words">
+                {activeSpace.notice}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedNotice(activeSpace.notice ?? null)}
+              className="opacity-70 hover:opacity-100 shrink-0 text-ink-muted"
+              title={t5("updateNoticeDismiss")}
+              aria-label={t5("updateNoticeDismiss")}
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -99,7 +99,7 @@ pub trait Store: Send + Sync {
     fn list_conversation_capabilities(&self, _conversation_id: &str) -> AppResult<Vec<ConversationCapability>> { Ok(Vec::new()) }
     fn grant_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<ConversationCapability> { Ok(ConversationCapability { conversation_id: conversation_id.to_string(), capability, granted_at: String::new() }) }
     fn revoke_conversation_capability(&self, _conversation_id: &str, _capability: CapabilityKind) -> AppResult<bool> { Ok(false) }
-    fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
+    fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>, _space_id: Option<Option<&str>>) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
     // Stage 7 persistence ports
     fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> { Ok(Vec::new()) }
     fn get_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> { Err(AppError::NotFound(format!("Plugin not found: {plugin_id}"))) }
@@ -191,6 +191,7 @@ pub trait BrowserDriver: Send + Sync {
     async fn release_space(&self, space_id: &str) -> Result<bool, AppError>;
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
     async fn execute_compound_actions(&self, space_id: &str, actions: &[BrowserAction], task_done_cleanup: bool) -> Result<BrowserExecResult, AppError>;
+    async fn execute_compound_actions_on_page(&self, space_id: &str, _page_label: Option<&str>, actions: &[BrowserAction], task_done_cleanup: bool, _capture_screenshot: bool) -> Result<BrowserExecResult, AppError> { self.execute_compound_actions(space_id, actions, task_done_cleanup).await }
     async fn set_space_status(&self, _space_id: &str, _status: BrowserSpaceStatus) -> Result<(), AppError> { Ok(()) }
     async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> { Ok(Vec::new()) }
     async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> { Ok(BrowserHandOffInfo { space_id: space_id.to_string(), reason: reason.to_string(), url: String::new(), instructions: String::new() }) }

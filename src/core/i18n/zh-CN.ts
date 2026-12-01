@@ -608,6 +608,8 @@ export const zhCN: Dictionary = {
   "browser.ego.handOffDescription":
     "请在 ego lite 窗口中完成登录或验证（或处理待确认卡片），完成后在对话中回复以继续。",
   "browser.ego.installTitle": "未检测到 ego lite 或未启动",
+  "browser.ego.updateNoticeTitle": "ego lite 更新提示",
+  "browser.ego.updateNoticeDismiss": "关闭提示",
   "browser.ego.installDescription":
     "noexp 通过本地 ego lite 浏览器安全访问网页。请先安装 ego lite，并确保 ego-browser 位于 PATH 或 ~/.local/bin。",
   "browser.ego.installCommandHint": "终端验证命令：ego-browser --version",

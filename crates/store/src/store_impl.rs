@@ -432,8 +432,9 @@ impl Store for SqliteStore {
         conversation_id: &str,
         profile_id: Option<Option<&str>>,
         state: Option<kernel::BrowserControlState>,
+        space_id: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
-        SqliteStore::update_conversation_browser_state(self, conversation_id, profile_id, state)
+        SqliteStore::update_conversation_browser_state(self, conversation_id, profile_id, state, space_id)
     }
 
     fn list_plugins(&self) -> AppResult<Vec<kernel::PluginRecord>> {

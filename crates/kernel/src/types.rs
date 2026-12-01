@@ -59,7 +59,7 @@ pub struct Conversation {
     #[serde(alias = "presetId")] pub skill_id: Option<String>,
     pub root_message_id: Option<String>, pub rolling_summary: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub browser_profile_id: Option<String>,
-    #[serde(default)] pub browser_control_state: BrowserControlState,
+    #[serde(default)] pub browser_control_state: BrowserControlState, #[serde(default)] #[ts(optional = nullable)] pub browser_space_id: Option<String>,
     #[serde(default)] pub tags: Vec<String>,
     #[serde(default)] pub permission_mode: PermissionMode,
     #[serde(default)] pub reasoning_effort: ReasoningEffort,
@@ -215,7 +215,7 @@ pub enum BrowserAction {
     Navigate { url: String },
     Wait { #[ts(optional = nullable)] selector: Option<String>, #[ts(optional = nullable, type = "number | null")] ms: Option<u64> },
     Fill { selector: String, value: String }, Click { selector: String },
-    Snapshot { #[serde(alias = "maxChars")] #[ts(optional = nullable, type = "number | null")] max_chars: Option<usize> },
+    Snapshot { #[serde(alias = "maxChars")] #[ts(optional = nullable, type = "number | null")] max_chars: Option<usize> }, Screenshot,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum BrowserSpaceStatus { Idle, Busy, AwaitingApproval, Closed }
@@ -223,7 +223,7 @@ pub enum BrowserSpaceStatus { Idle, Busy, AwaitingApproval, Closed }
 pub struct BrowserSpaceState {
     pub space_id: String, pub conversation_id: Option<String>, pub url: String, pub title: String,
     pub status: BrowserSpaceStatus, pub last_snapshot_summary: Option<String>,
-    pub screenshot_base64: Option<String>, pub updated_at: String,
+    pub screenshot_base64: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub notice: Option<String>, pub updated_at: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BrowserExecResult {

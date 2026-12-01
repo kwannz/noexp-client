@@ -381,6 +381,7 @@ impl SqliteStore {
         conversation_id: &str,
         profile_id: Option<Option<&str>>,
         state: Option<BrowserControlState>,
+        space_id: Option<Option<&str>>,
     ) -> AppResult<Conversation> {
         let mut conv = self.get_conversation(conversation_id)?;
         if let Some(pid) = profile_id {
@@ -392,15 +393,22 @@ impl SqliteStore {
         if let Some(st) = state {
             conv.browser_control_state = st;
         }
+        if let Some(sid) = space_id {
+            conv.browser_space_id = sid
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+        }
         conv.updated_at = Utc::now().to_rfc3339();
         let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE conversations
-             SET browser_profile_id = ?1, browser_control_state = ?2, updated_at = ?3
-             WHERE id = ?4",
+             SET browser_profile_id = ?1, browser_control_state = ?2, browser_space_id = ?3, updated_at = ?4
+             WHERE id = ?5",
             params![
                 conv.browser_profile_id,
                 control_state_to_str(conv.browser_control_state),
+                conv.browser_space_id,
                 conv.updated_at,
                 conv.id,
             ],

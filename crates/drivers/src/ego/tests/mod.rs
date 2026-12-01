@@ -235,9 +235,9 @@ mod ego_unit_tests {
     }
 
     #[test]
-    fn default_config_enables_screenshots_and_bounded_timeout() {
+    fn default_config_disables_screenshots_and_uses_strictly_bounded_step_timeout() {
         let cfg = EgoLiteConfig::default();
-        assert!(cfg.capture_screenshot);
+        assert!(!cfg.capture_screenshot);
         assert_eq!(cfg.timeout_ms, DEFAULT_SCRIPT_TIMEOUT_MS);
         assert_eq!(cfg.timeout_ms, 30_000);
 
@@ -257,8 +257,8 @@ mod ego_unit_tests {
             cfg.timeout_ms,
         )
         .expect("build script");
-        assert!(script.contains("\"captureScreenshot\":true"));
-        assert!(script.contains("\"timeoutMs\":30000"));
+        assert!(script.contains("\"captureScreenshot\":false"));
+        assert!(script.contains("\"timeoutMs\":25000"));
         assert!(!script.contains("withEvalTimeout"));
         assert!(!script.contains("eval_js"));
     }
