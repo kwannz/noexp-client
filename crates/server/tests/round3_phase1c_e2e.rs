@@ -325,6 +325,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         db_path,
         dist_dir,
         port: 0,
+        ..ServerConfig::default()
     };
     let srv = start_server_with_context(ctx, srv_cfg.dist_dir, srv_cfg.port, None)
         .await

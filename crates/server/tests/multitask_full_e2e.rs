@@ -210,7 +210,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     let ctx = AppContext::open(db_path.clone()).expect("open AppContext");
     let store_ref = Arc::clone(&ctx.store);
 
-    let srv_cfg = ServerConfig { db_path, dist_dir, port: 0 };
+    let srv_cfg = ServerConfig { db_path, dist_dir, port: 0, ..ServerConfig::default() };
     let srv = start_server_with_context(ctx, srv_cfg.dist_dir, srv_cfg.port, None)
         .await
         .expect("start HTTP shell");
@@ -374,7 +374,7 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     let server_ctx = AppContext::open(db_path.clone()).expect("open server AppContext");
     let desktop_ctx = AppContext::open(db_path.clone()).expect("open desktop AppContext");
 
-    let srv_cfg = ServerConfig { db_path, dist_dir, port: 0 };
+    let srv_cfg = ServerConfig { db_path, dist_dir, port: 0, ..ServerConfig::default() };
     let srv = start_server_with_context(server_ctx, srv_cfg.dist_dir, srv_cfg.port, None)
         .await
         .expect("start HTTP shell");

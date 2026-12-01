@@ -320,6 +320,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         db_path,
         dist_dir,
         port: 0,
+        ..ServerConfig::default()
     };
     let srv = start_server_with_context(ctx, srv_cfg.dist_dir, srv_cfg.port, None)
         .await

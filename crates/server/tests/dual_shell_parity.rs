@@ -188,6 +188,7 @@ impl ShellDriver {
             db_path: dir.path().join("http-parity.db"),
             dist_dir,
             port: 0,
+            ..ServerConfig::default()
         })
         .await
         .expect("start HTTP shell");

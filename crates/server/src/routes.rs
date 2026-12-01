@@ -21,14 +21,14 @@ use tokio::sync::watch;
 
 use app::AppContext;
 
-use crate::auth::{exchange_handler, session_handler, AuthManager};
+use crate::auth::{exchange_handler, logout_handler, session_handler, AuthManager};
 use crate::middleware::{host_and_origin_guard, HostOriginPolicy};
 use crate::preview::preview_sandbox_handler;
 use crate::routes_monitor::{
     feedback_ingest_handler, monitor_summary_handler, telemetry_ingest_handler,
 };
 
-const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
 
 #[derive(Clone)]
@@ -43,6 +43,7 @@ pub fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
     Router::new()
         .route("/api/auth/exchange", post(exchange_handler))
         .route("/api/auth/session", get(session_handler))
+        .route("/api/auth/logout", post(logout_handler))
         .route("/api/command", post(command_handler))
         .route("/api/events", get(events_handler))
         .route("/api/telemetry/ingest", post(telemetry_ingest_handler))

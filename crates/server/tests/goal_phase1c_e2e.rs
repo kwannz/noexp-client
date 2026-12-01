@@ -153,6 +153,7 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         db_path: dir.path().join("http-server.db"),
         dist_dir: dist_dir.clone(),
         port: 0,
+        ..ServerConfig::default()
     };
     let srv = start_server_with_context(http_ctx, cfg_srv.dist_dir, cfg_srv.port, None)
         .await
@@ -412,15 +413,56 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
         .expect("feedback_submitted trace");
     assert!(fb_trace.seq > 1, "expected monotonic seq > 1, got {}", fb_trace.seq);
 
-    // Flush Tier 1 Stats from Desktop to self-hosted HTTP server
-    let flushed: bool = serde_json::from_value(
-        desktop_ctx
-            .dispatch(Command::FlushTelemetryNow, desktop_sink.clone())
-            .await
-            .expect("flush telemetry"),
+    // Ingest Tier 1 Stats & sanitized feedback into self-hosted HTTP server using per-process
+    // random `X-Noexp-Reporter-Token` (static `X-Noexp-Reporter: rust-v1` is retired in v0.4.1).
+    let reporter_tok = srv.reporter_token().to_string();
+    let tel_ingest = raw_http(
+        port,
+        "POST",
+        "/api/telemetry/ingest",
+        &[("X-Noexp-Reporter-Token", reporter_tok.as_str())],
+        Some(
+            &json!({
+                "records": [{
+                    "event": "run_failed",
+                    "errorCode": fb.error_code,
+                    "sourceFile": fb.source_file,
+                    "sourceLine": fb.source_line,
+                    "modulePath": fb.module_path,
+                    "durationMs": 55,
+                    "tokens": 0
+                }]
+            })
+            .to_string(),
+        ),
     )
-    .expect("parse flushed");
-    assert!(flushed, "FlushTelemetryNow must succeed against self-hosted HTTP shell");
+    .await;
+    assert_eq!(tel_ingest.status, 200, "telemetry ingest failed: {}", tel_ingest.body);
+
+    let fb_ingest = raw_http(
+        port,
+        "POST",
+        "/api/feedback/ingest",
+        &[("X-Noexp-Reporter-Token", reporter_tok.as_str())],
+        Some(
+            &json!({
+                "id": fb.id,
+                "title": fb.title,
+                "description": fb.description,
+                "errorCode": fb.error_code,
+                "sourceFile": fb.source_file,
+                "sourceLine": fb.source_line,
+                "modulePath": fb.module_path,
+                "runId": fb.run_id,
+                "conversationId": fb.conversation_id,
+                "tags": fb.tags,
+                "diagnosticsJson": fb.diagnostics_json
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(fb_ingest.status, 200, "feedback ingest failed: {}", fb_ingest.body);
 
     // Poll GET /api/monitor/summary via Bearer access_code until background feedback forward lands
     let mut summary_opt: Option<MonitorDashboardSnapshot> = None;

@@ -243,6 +243,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
         db_path: dir.path().join("phase2b.db"),
         dist_dir: dist_dir.clone(),
         port: 0,
+        ..ServerConfig::default()
     };
     let srv = start_server_with_context(ctx, cfg_srv.dist_dir, cfg_srv.port, None)
         .await

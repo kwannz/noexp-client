@@ -4,9 +4,7 @@ use std::fs;
 use std::time::Duration;
 
 use app::AppContext;
-use kernel::{
-    HarnessEvent, HarnessPhase, HarnessPhasePayload, RunTraceEvent, TelemetryConfig, TelemetryMode,
-};
+use kernel::{HarnessEvent, HarnessPhase, HarnessPhasePayload};
 use serde_json::{json, Value};
 use server::{resolve_dist_dir_with, start_server, start_server_with_context, ServerConfig};
 use tempfile::tempdir;
@@ -109,6 +107,7 @@ async fn goal_p1_ipv6_origin_null_preview_access_code_unlock_and_spa_fallback() 
         db_path: tmp.path().join("noexp.db"),
         dist_dir: dist_dir.clone(),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("start server");
@@ -231,6 +230,7 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
         db_path: tmp.path().join("monitor.db"),
         dist_dir: tmp.path().join("dist"),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("start server");
@@ -350,7 +350,8 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
     assert!(!ingest_fb.body.contains("secret-abc-123"));
     assert!(ingest_fb.body.contains("[REDACTED]"));
 
-    // 2b. Browser request carrying `Origin` + `X-Noexp-Reporter: rust-v1` WITHOUT session/CSRF MUST still be rejected!
+    // 2b. Legacy static `X-Noexp-Reporter: rust-v1` header MUST be rejected (401) for BOTH
+    //     browser requests (with Origin) AND non-browser requests (no Origin).
     let spoofed_browser_ingest = send_raw_http(
         port,
         "POST",
@@ -362,37 +363,44 @@ async fn goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregat
     .await;
     assert_eq!(spoofed_browser_ingest.status, 401);
 
-    // 2c. Real backend `flush_telemetry_now()` (`net::report::flush_telemetry` via reqwest) posts
-    //     directly to self-hosted `/api/telemetry/ingest` with `X-Noexp-Reporter: rust-v1` and succeeds!
-    let client_ctx = AppContext::open_in_memory().expect("client ctx");
-    client_ctx
-        .store
-        .append_run_trace(&RunTraceEvent {
-            run_id: "run-self-host".to_string(),
-            parent_run_id: None,
-            conversation_id: "conv-self-host".to_string(),
-            seq: 1,
-            ts: "2026-12-01T00:00:00Z".to_string(),
-            phase: "failed".to_string(),
-            turn: 1,
-            attempt: 1,
-            step: 1,
-            role: None,
-            event: "attempt_failed".to_string(),
-            error_code: Some("NET-009".to_string()),
-            summary: "SSE stream dropped [crates/net/src/sse.rs:142] duration_ms=77".to_string(),
-        })
-        .expect("record trace");
-    client_ctx
-        .save_telemetry_config(TelemetryConfig {
-            mode: TelemetryMode::Stats,
-            endpoint: format!("http://{host}/api/telemetry/ingest"),
-            updated_at: String::new(),
-        })
-        .expect("save telemetry cfg");
-    assert!(
-        client_ctx.flush_telemetry_now().await.expect("flush_telemetry_now"),
-        "backend flush_telemetry_now must succeed directly against self-hosted /api/telemetry/ingest"
+    let legacy_static_ingest = send_raw_http(
+        port,
+        "POST",
+        "/api/telemetry/ingest",
+        Some(&host),
+        &[("X-Noexp-Reporter", "rust-v1")],
+        Some(&json!({ "event": "run_failed" }).to_string()),
+    )
+    .await;
+    assert_eq!(legacy_static_ingest.status, 401);
+
+    // 2c. Per-process random `X-Noexp-Reporter-Token` (no Origin) succeeds against `/api/telemetry/ingest`
+    let reporter_ingest = send_raw_http(
+        port,
+        "POST",
+        "/api/telemetry/ingest",
+        Some(&host),
+        &[("X-Noexp-Reporter-Token", srv.reporter_token())],
+        Some(
+            &json!({
+                "records": [{
+                    "event": "attempt_failed",
+                    "errorCode": "NET-009",
+                    "sourceFile": "crates/net/src/sse.rs",
+                    "sourceLine": 142,
+                    "modulePath": "net::sse",
+                    "durationMs": 77,
+                    "tokens": 0
+                }]
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        reporter_ingest.status, 200,
+        "per-process X-Noexp-Reporter-Token ingest failed: {}",
+        reporter_ingest.body
     );
 
     // 3. Query `GET /api/monitor/summary?windowHours=24` using Bearer access_code AND assert both hotspots!

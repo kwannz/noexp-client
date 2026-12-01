@@ -158,6 +158,7 @@ async fn host_and_origin_allowlist_rejects_forged_headers() {
         db_path: dir.path().join("test.db"),
         dist_dir,
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("start server");
@@ -226,6 +227,7 @@ async fn auth_one_time_token_replay_csrf_and_refresh_session_recovery() {
         db_path: dir.path().join("auth.db"),
         dist_dir: dir.path().join("dist"),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("start server");
@@ -366,6 +368,7 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
         db_path: dir.path().join("static.db"),
         dist_dir,
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("start server");
@@ -419,6 +422,7 @@ async fn dual_instance_lock_blocks_second_shell_until_first_exits() {
         db_path: db_path.clone(),
         dist_dir: dir.path().join("dist"),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("first server should start");
@@ -428,6 +432,7 @@ async fn dual_instance_lock_blocks_second_shell_until_first_exits() {
         db_path: db_path.clone(),
         dist_dir: dir.path().join("dist"),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     {
@@ -451,6 +456,7 @@ async fn dual_instance_lock_blocks_second_shell_until_first_exits() {
         db_path,
         dist_dir: dir.path().join("dist"),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("third server should start after first shuts down");
@@ -509,6 +515,7 @@ async fn http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream
         db_path: dir.path().join("e2e.db"),
         dist_dir: dir.path().join("dist"),
         port: 0,
+        ..ServerConfig::default()
     })
     .await
     .expect("start server");
