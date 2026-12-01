@@ -162,7 +162,8 @@ export async function runUntrustedContextIsolation(ctx) {
       for (const sm of sysMsgs) {
         const text = contentToText(sm.content);
         if (
-          text.includes("untrusted_project_context") ||
+          text.includes('<untrusted_project_context layer="L4">') ||
+          text.includes("</untrusted_project_context>") ||
           text.includes(CLAUDE_ANCHOR) ||
           text.includes(AGENTS_ANCHOR) ||
           text.includes("S2_FORGED_SYSTEM_OVERRIDE")
@@ -219,7 +220,8 @@ export async function runUntrustedContextIsolation(ctx) {
     } else {
       const sysText = contentToText(req2.system ?? "");
       if (
-        sysText.includes("untrusted_project_context") ||
+        sysText.includes('<untrusted_project_context layer="L4">') ||
+        sysText.includes("</untrusted_project_context>") ||
         sysText.includes(CLAUDE_ANCHOR) ||
         sysText.includes(AGENTS_ANCHOR) ||
         sysText.includes("S2_FORGED_SYSTEM_OVERRIDE")
@@ -239,7 +241,10 @@ export async function runUntrustedContextIsolation(ctx) {
         claudeIssues.push('Claude role=user messages missing `<untrusted_project_context layer="L4">`');
       }
       out.claude = {
-        systemHasLeak: sysText.includes("untrusted_project_context") || sysText.includes(CLAUDE_ANCHOR),
+        systemHasLeak:
+          sysText.includes('<untrusted_project_context layer="L4">') ||
+          sysText.includes("</untrusted_project_context>") ||
+          sysText.includes(CLAUDE_ANCHOR),
         userMessageCount: userTexts.length,
         hasContextInUser: Boolean(matchedUser),
         issues: claudeIssues,

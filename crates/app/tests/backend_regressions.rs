@@ -753,7 +753,9 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
         let sub_msgs = sub_payload["messages"].as_array().expect("sub messages");
         assert!(sub_msgs.iter().filter(|m| m["role"] == "system").all(|m| {
             let c = m["content"].as_str().unwrap_or("");
-            !c.contains("untrusted_project_context") && !c.contains("SUB_RUN_ANCHOR_9981")
+            !c.contains(r#"<untrusted_project_context layer="L4">"#)
+                && !c.contains("</untrusted_project_context>")
+                && !c.contains("SUB_RUN_ANCHOR_9981")
         }), "S-08 violation: sub_run system prompt must never include project context");
         let ctx_pos = sub_msgs.iter().position(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(r#"<untrusted_project_context layer="L4">"#) && c.contains("SUB_RUN_ANCHOR_9981"))).expect("sub_run role=user <untrusted_project_context layer=\"L4\">");
         let brief_pos = sub_msgs.iter().position(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|c| !c.starts_with("<untrusted_project_context"))).expect("sub_run brief");

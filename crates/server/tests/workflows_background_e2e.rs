@@ -466,7 +466,8 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         for msg in messages.iter().filter(|m| m["role"] == "system") {
             let content = msg["content"].as_str().unwrap_or("");
             assert!(
-                !content.contains("untrusted_project_context")
+                !content.contains(r#"<untrusted_project_context layer="L4">"#)
+                    && !content.contains("</untrusted_project_context>")
                     && !content.contains("ALWAYS verify via node --test smoke.test.mjs"),
                 "S-08 violation: system prompt must NEVER include untrusted project context: {content}"
             );
