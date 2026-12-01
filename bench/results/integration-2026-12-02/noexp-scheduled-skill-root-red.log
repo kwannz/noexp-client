@@ -1,0 +1,58 @@
+▶ [GW-01] scheduled skills use Terra and keep saved skill metadata and workspace bindings
+  ✖ new skill (1.365208ms)
+  ✖ imported skill (0.727208ms)
+  ✖ skill and schedule restored after restart (0.611042ms)
+  ✔ a task bound to a conversation keeps that workspace and its related chat (35.621833ms)
+✖ [GW-01] scheduled skills use Terra and keep saved skill metadata and workspace bindings (419.1045ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 1
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 570.936875
+
+✖ failing tests:
+
+test at tests/scheduled-skill-real.test.mjs:53:13
+✖ new skill (1.365208ms)
+  Error: command run_schedule_job_now failed: HTTP 400 {"code":"APP-400","class":"user_fixable","message":"Invalid input: Only gpt-6.1-terra is supported","detail":"Only gpt-6.1-terra is supported","causes":[],"runId":null,"sourceFile":null,"sourceLine":null,"modulePath":null}
+      at ShellClient.command (file:///Users/leon/.codex/worktrees/noexp-integration/client/bench/lib/client.mjs:100:54)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/leon/.codex/worktrees/noexp-integration/client/tests/scheduled-skill-real.test.mjs:57:23)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async TestContext.<anonymous> (file:///Users/leon/.codex/worktrees/noexp-integration/client/tests/scheduled-skill-real.test.mjs:53:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    status: 400,
+    body: { code: 'APP-400', class: 'user_fixable', message: 'Invalid input: Only gpt-6.1-terra is supported', detail: 'Only gpt-6.1-terra is supported', causes: [], runId: null, sourceFile: null, sourceLine: null, modulePath: null }
+  }
+
+test at tests/scheduled-skill-real.test.mjs:53:13
+✖ imported skill (0.727208ms)
+  Error: command run_schedule_job_now failed: HTTP 400 {"code":"APP-400","class":"user_fixable","message":"Invalid input: Only gpt-6.1-terra is supported","detail":"Only gpt-6.1-terra is supported","causes":[],"runId":null,"sourceFile":null,"sourceLine":null,"modulePath":null}
+      at ShellClient.command (file:///Users/leon/.codex/worktrees/noexp-integration/client/bench/lib/client.mjs:100:54)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/leon/.codex/worktrees/noexp-integration/client/tests/scheduled-skill-real.test.mjs:57:23)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async TestContext.<anonymous> (file:///Users/leon/.codex/worktrees/noexp-integration/client/tests/scheduled-skill-real.test.mjs:53:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    status: 400,
+    body: { code: 'APP-400', class: 'user_fixable', message: 'Invalid input: Only gpt-6.1-terra is supported', detail: 'Only gpt-6.1-terra is supported', causes: [], runId: null, sourceFile: null, sourceLine: null, modulePath: null }
+  }
+
+test at tests/scheduled-skill-real.test.mjs:53:13
+✖ skill and schedule restored after restart (0.611042ms)
+  Error: command run_schedule_job_now failed: HTTP 400 {"code":"APP-400","class":"user_fixable","message":"Invalid input: Only gpt-6.1-terra is supported","detail":"Only gpt-6.1-terra is supported","causes":[],"runId":null,"sourceFile":null,"sourceLine":null,"modulePath":null}
+      at ShellClient.command (file:///Users/leon/.codex/worktrees/noexp-integration/client/bench/lib/client.mjs:100:54)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/leon/.codex/worktrees/noexp-integration/client/tests/scheduled-skill-real.test.mjs:57:23)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async TestContext.<anonymous> (file:///Users/leon/.codex/worktrees/noexp-integration/client/tests/scheduled-skill-real.test.mjs:53:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    status: 400,
+    body: { code: 'APP-400', class: 'user_fixable', message: 'Invalid input: Only gpt-6.1-terra is supported', detail: 'Only gpt-6.1-terra is supported', causes: [], runId: null, sourceFile: null, sourceLine: null, modulePath: null }
+  }

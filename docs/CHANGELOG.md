@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **GW-SCHEDULE-01.** Scheduled tasks now use the canonical Terra default instead of an empty or historical skill model label. New, imported and reopened skills retain their metadata; existing conversation/workspace bindings remain intact. Real HTTP regressions pass 5/5, including the parent test.
+
 - **RUN-TRACE-01.** SQLite now assigns each persisted diagnostic sequence atomically. Migration v026 preserves trace content and insertion order while correcting duplicated legacy sequences; startup recovery shares the same insert. Real migration, concurrent-writer and lifecycle regressions pass. [Evidence](fix-ledger.md)
 
 - **RUN-RECOVERY-01.** Flush buffered stream events before recording terminal delivery, so a subscriber failure still produces the recovery error and preserves received output. Targeted real-protocol tests pass; final application acceptance remains open.

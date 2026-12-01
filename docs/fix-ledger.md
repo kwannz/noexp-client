@@ -286,3 +286,7 @@
 ### RUN-TRACE-01（GATE-01）：诊断序号由存储唯一分配
 
 旧生产者分别用局部计数、时间戳、0 或查询末条后加一，导致同一运行重复/倒序。append_run_trace 在 SQLite 单次写入中分配序号，恢复和普通写入共用实现，删除调用方计数。v026 仅按原插入顺序校正旧 seq 并加唯一索引，保留所有记录及其余字段。真实 v025 红灯→迁移/并发/重开通过；v019 用户数据迁移及应用恢复亦通过。证据：[旧库红灯](../bench/results/integration-2026-12-02/noexp-trace-order-root-red.log)、[迁移与并发](../bench/results/integration-2026-12-02/noexp-trace-order-root-green2.log)、[生命周期](../bench/results/integration-2026-12-02/noexp-trace-lifecycle-root.log)、[独立字段核对](../bench/results/integration-2026-12-02/v026-independent.json)。首次联合编译缺测试 import 的失败记录也保留。最终应用与全量门禁待验。
+
+### GW-SCHEDULE-01（GW-01）：定时任务遵循唯一模型入口
+
+新建技能的空 defaultModel 或导入技能的旧模型标记被当作新会话模型，真实 HTTP 返回 400。定时任务创建会话不再继承技能模型字段，显式任务模型仍由 Store 校验，省略时沿统一 Terra 默认值。根复现新建/导入/重启三个场景失败、已有绑定通过；修复后 5/5（含父测试）通过，技能元数据、主侧目录与会话绑定保留。[红灯](../bench/results/integration-2026-12-02/noexp-scheduled-skill-root-red.log) · [绿灯](../bench/results/integration-2026-12-02/noexp-scheduled-skill-root-green.log)。真实 NOEXP 定时运行与桌面 UI 待验。

@@ -199,9 +199,9 @@ pub async fn execute_schedule_job_with_timeout(
     {
         Some(cid) => match ctx.store.get_conversation(cid) {
             Ok(conv) => conv.id,
-            Err(_) => create_scheduled_conversation(ctx, &job, skill.as_ref())?,
+            Err(_) => create_scheduled_conversation(ctx, &job)?,
         },
-        None => create_scheduled_conversation(ctx, &job, skill.as_ref())?,
+        None => create_scheduled_conversation(ctx, &job)?,
     };
     if job.conversation_id.as_deref() != Some(conversation_id.as_str()) {
         job.conversation_id = Some(conversation_id.clone());
@@ -499,15 +499,10 @@ pub async fn execute_schedule_job_with_timeout(
 fn create_scheduled_conversation(
     ctx: &AppContext,
     job: &ScheduleJob,
-    skill: Option<&kernel::Skill>,
 ) -> AppResult<String> {
-    let model = job
-        .model
-        .clone()
-        .or_else(|| skill.map(|s| s.default_model.clone()));
     let conv = ctx.store.create_conversation(
         Some(format!("[Scheduled] {}", job.name)),
-        model,
+        job.model.clone(),
         job.skill_id.clone(),
     )?;
     let mut tags = job.tags.clone();

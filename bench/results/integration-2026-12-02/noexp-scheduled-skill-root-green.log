@@ -1,0 +1,14 @@
+▶ [GW-01] scheduled skills use Terra and keep saved skill metadata and workspace bindings
+  ✔ new skill (20.073083ms)
+  ✔ imported skill (8.202292ms)
+  ✔ skill and schedule restored after restart (7.987084ms)
+  ✔ a task bound to a conversation keeps that workspace and its related chat (27.745042ms)
+✔ [GW-01] scheduled skills use Terra and keep saved skill metadata and workspace bindings (2175.7695ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2325.092292
