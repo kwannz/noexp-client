@@ -24,14 +24,13 @@ pub const RESEARCH_SCIENTIST_ALLOWED_TOOLS: &[&str] = &[
     "workspace_grep",
 ];
 
-/// Software engineering toolset: browser + SSH + stored refs + memory + full workspace tools.
-/// Strictly excludes recursive `delegate` and `request_capability`.
+/// Software engineering toolset: browser + SSH + stored refs + memory recall + full workspace tools.
+/// Strictly excludes `remember`, recursive `delegate`, and `request_capability`.
 pub const SOFTWARE_ENGINEER_ALLOWED_TOOLS: &[&str] = &[
     "ego_browser_run",
     "ssh_exec",
     "fetch_ref",
     "retrieve",
-    "remember",
     "workspace_read_file",
     "workspace_glob",
     "workspace_grep",
@@ -40,14 +39,13 @@ pub const SOFTWARE_ENGINEER_ALLOWED_TOOLS: &[&str] = &[
     "workspace_terminal_exec",
 ];
 
-/// Operations toolset: browser + SSH + stored refs + memory + read-only workspace & terminal tools.
-/// Strictly excludes `workspace_edit_file`, `workspace_write_file`, recursive `delegate`, and `request_capability`.
+/// Operations toolset: browser + SSH + stored refs + memory recall + read-only workspace & terminal tools.
+/// Strictly excludes `remember`, `workspace_edit_file`, `workspace_write_file`, recursive `delegate`, and `request_capability`.
 pub const OPERATIONS_SPECIALIST_ALLOWED_TOOLS: &[&str] = &[
     "ego_browser_run",
     "ssh_exec",
     "fetch_ref",
     "retrieve",
-    "remember",
     "workspace_read_file",
     "workspace_glob",
     "workspace_grep",

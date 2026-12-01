@@ -598,6 +598,10 @@ export const zhTW: Dictionary = {
   "ssh.portForwards.empty": "此主機目前沒有啟用的連接埠轉發。",
   "ssh.portForwards.openPreview": "在預覽開啟",
   "ssh.portForwards.cancel": "取消轉發",
+  "ssh.portForwards.forwardedToast":
+    "已轉發 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "ssh.portForwards.cancelledToast":
+    "已取消轉發 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "studio.localPreviewBadge": "轉發連接埠",
   "studio.closeLocalPreview": "返回產物檢視",
   "ssh.directAvailableHint":

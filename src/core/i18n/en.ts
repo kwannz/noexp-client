@@ -599,6 +599,10 @@ export const en = {
   "ssh.portForwards.empty": "No active port forwards on this host.",
   "ssh.portForwards.openPreview": "Open in Preview",
   "ssh.portForwards.cancel": "Cancel forward",
+  "ssh.portForwards.forwardedToast":
+    "Forwarded 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "ssh.portForwards.cancelledToast":
+    "Cancelled forward 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "studio.localPreviewBadge": "Forwarded Port",
   "studio.closeLocalPreview": "Return to artifact",
   "ssh.directAvailableHint":

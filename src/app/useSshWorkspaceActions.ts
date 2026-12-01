@@ -6,6 +6,7 @@ import type {
   SshHostConfig,
   SshHostSummary,
 } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/ui/utils";
 
@@ -30,6 +31,7 @@ export function useSshWorkspaceActions({
   setActiveSshProfileId,
   showToast,
 }: UseSshWorkspaceActionsParams) {
+  const { t } = useI18n();
   const handleListSshConfigAliases = useCallback(async (): Promise<
     SshConfigAlias[]
   > => {
@@ -121,7 +123,10 @@ export function useSshWorkspaceActions({
         showToast(matched.notice);
       } else {
         showToast(
-          `Forwarded 127.0.0.1:${matched?.localPort ?? localPort} -> localhost:${remotePort}`,
+          t("ssh.portForwards.forwardedToast", {
+            localPort: matched?.localPort ?? localPort,
+            remotePort,
+          }),
         );
       }
     } catch (err) {
@@ -143,7 +148,9 @@ export function useSshWorkspaceActions({
       setSshProfiles((prev) =>
         prev.map((p) => (p.id === updated.id ? updated : p)),
       );
-      showToast(`Cancelled forward 127.0.0.1:${localPort} -> localhost:${remotePort}`);
+      showToast(
+        t("ssh.portForwards.cancelledToast", { localPort, remotePort }),
+      );
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     }

@@ -514,23 +514,41 @@ impl SshManager {
             }
         }
 
-        let raw = self
+        let raw = match self
             .executor
             .run_command(&host, clean_cmd, self.command_timeout, cancel_rx)
             .await
-            .map_err(|err| match err {
-                AppError::Cancelled(msg) => {
-                    if msg.contains("远端命令可能仍在运行") || msg.contains("may still be running") {
-                        AppError::Cancelled(msg)
-                    } else {
-                        AppError::Cancelled(format!(
-                            "{SSH_CANCELLED_REMOTE_NOTICE} [host: {}]",
-                            host.alias
-                        ))
+        {
+            Ok(out) => out,
+            Err(AppError::Cancelled(msg)) => {
+                return Err(if msg.contains("远端命令可能仍在运行")
+                    || msg.contains("may still be running")
+                {
+                    AppError::Cancelled(msg)
+                } else {
+                    AppError::Cancelled(format!(
+                        "{SSH_CANCELLED_REMOTE_NOTICE} [host: {}]",
+                        host.alias
+                    ))
+                });
+            }
+            Err(err) => {
+                if snap.state == SshConnectionState::Connected {
+                    if let Ok(SshHostState::Disconnected) = self.executor.check_state(&host).await {
+                        self.trigger_reconnect(host.clone());
+                        return Err(AppError::coded(
+                            "SSH-024",
+                            ErrorClass::Transient,
+                            format!(
+                                "{SSH_RECONNECTING_ERROR_MESSAGE} (host={}): {err}",
+                                host.alias
+                            ),
+                        ));
                     }
                 }
-                other => other,
-            })?;
+                return Err(err);
+            }
+        };
 
         let limit = if max_inline_chars > 0 {
             max_inline_chars
@@ -684,6 +702,7 @@ mod tests {
 
     struct FlakyReconnectDriver {
         master_alive: Arc<std::sync::atomic::AtomicBool>,
+        drop_on_exec: Arc<std::sync::atomic::AtomicBool>,
         connect_failures_remaining: Arc<AtomicUsize>,
         restored_forwards: Arc<Mutex<Vec<(u16, u16)>>>,
     }
@@ -717,6 +736,10 @@ mod tests {
             _timeout: Duration,
             _cancel: Option<watch::Receiver<bool>>,
         ) -> AppResult<SshRawOutput> {
+            if self.drop_on_exec.swap(false, Ordering::SeqCst) {
+                self.master_alive.store(false, Ordering::SeqCst);
+                return Err(AppError::Ssh("mux client broken pipe".to_string()));
+            }
             Ok(SshRawOutput {
                 exit_code: 0,
                 stdout: format!("ok:{command}"),
@@ -755,10 +778,12 @@ mod tests {
     async fn r12_dead_master_returns_reconnecting_error_and_restores_forwards_after_backoff() {
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
         let master_alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let drop_on_exec = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let connect_failures = Arc::new(AtomicUsize::new(0));
         let forwards_log = Arc::new(Mutex::new(Vec::<(u16, u16)>::new()));
         let driver: Arc<dyn SshDriver> = Arc::new(FlakyReconnectDriver {
             master_alive: Arc::clone(&master_alive),
+            drop_on_exec: Arc::clone(&drop_on_exec),
             connect_failures_remaining: Arc::clone(&connect_failures),
             restored_forwards: Arc::clone(&forwards_log),
         });
@@ -838,6 +863,32 @@ mod tests {
         let logged = forwards_log.lock().expect("lock").clone();
         assert_eq!(logged, vec![(18080, 3000), (18080, 3000)]);
 
+        // Mid-command ControlMaster drop: check_state passes before exec, master dies during run_command.
+        // SshManager MUST immediately enter Reconnecting and restore forwards after backoff!
+        drop_on_exec.store(true, Ordering::SeqCst);
+        connect_failures.store(1, Ordering::SeqCst);
+        let mid_err = mgr
+            .execute_command_for_conversation(None, "r12-host", "df -h", 4096, None)
+            .await
+            .expect_err("mid-command drop must fail");
+        assert!(mid_err.to_string().contains("连接中断，正在重连"));
+        let mid_snap = mgr.runtime.snapshot("r12-host");
+        assert!(
+            matches!(mid_snap.state, SshConnectionState::Reconnecting { .. }),
+            "mid-command drop must immediately transition host into Reconnecting, got: {:?}",
+            mid_snap.state
+        );
+        let mid_deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let summary = mgr.get_profile("r12-host").await.expect("poll mid");
+            if summary.state == SshHostState::Connected {
+                break;
+            }
+            assert!(Instant::now() < mid_deadline, "mid-command reconnect timed out");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(forwards_log.lock().expect("lock").len(), 3);
+
         let states = emitted_states.lock().expect("lock").clone();
         assert!(states.contains(&SshHostState::Reconnecting));
         assert!(states.contains(&SshHostState::Connected));
@@ -847,6 +898,7 @@ mod tests {
             Arc::clone(&store),
             Arc::new(FlakyReconnectDriver {
                 master_alive: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                drop_on_exec: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 connect_failures_remaining: Arc::new(AtomicUsize::new(999)),
                 restored_forwards: Arc::new(Mutex::new(Vec::new())),
             }),

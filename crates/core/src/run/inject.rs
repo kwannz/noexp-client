@@ -16,6 +16,9 @@ use serde_json::{json, Value};
 use kernel::{AppError, AppResult, EventSink, RunPhase, SendMessageRequest};
 
 use crate::run::events::RunTraceRecorder;
+use crate::run::memory_recall::{
+    is_untrusted_user_node, record_untrusted_snippet, UntrustedCorpusRegistry,
+};
 use crate::run::runner::RunEngine;
 
 /// Message injected into an active run or used to wake an idle conversation.
@@ -235,12 +238,16 @@ pub fn inject(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_injected_into_messages(
     registry: &InjectRegistry,
+    untrusted_corpus: &UntrustedCorpusRegistry,
+    conversation_id: &str,
     run_id: &str,
     turn: u32,
     is_claude: bool,
     assistant_reply: Option<&str>,
     openai_messages: &mut Vec<Value>,
     claude_messages: &mut Vec<Value>,
+    tainted_by_untrusted: &mut bool,
+    untrusted_sources: &mut Vec<String>,
     trace: &RunTraceRecorder<'_>,
 ) -> bool {
     let drained = registry.drain_for_run(run_id);
@@ -256,6 +263,14 @@ pub(crate) fn drain_injected_into_messages(
     }
     for msg in &drained {
         let formatted = msg.format_for_turn();
+        if msg.source.starts_with("system:") || is_untrusted_user_node(&formatted) {
+            *tainted_by_untrusted = true;
+            record_untrusted_snippet(untrusted_corpus, conversation_id, &formatted);
+            let clipped: String = formatted.trim().chars().take(8_000).collect();
+            if !clipped.is_empty() {
+                untrusted_sources.push(clipped);
+            }
+        }
         if is_claude {
             claude_messages.push(json!({
                 "role": "user",

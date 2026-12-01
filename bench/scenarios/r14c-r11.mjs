@@ -336,7 +336,7 @@ export async function runR11(ctx) {
               id: "tc_r11_bg",
               name: "workspace_terminal_exec",
               arguments: JSON.stringify({
-                command: "sleep 0.3 && touch .r11_matched && echo '[[R11_WAKEUP]] BENCH_WAKEUP_MATCH' && sleep 15",
+                command: "sleep 0.3 && touch .r11_matched && echo '[[@R11_WAKEUP]] BENCH_WAKEUP_MATCH' && sleep 15",
                 background: true,
                 watch_regex: "BENCH_WAKEUP_MATCH",
               }),
@@ -384,7 +384,8 @@ export async function runR11(ctx) {
     const payloadOk =
       wakeup.userText.includes("BENCH_WAKEUP_MATCH") &&
       wakeup.userText.includes("ref_bgcmd_") &&
-      wakeup.userText.includes("system:background_cmd");
+      wakeup.userText.includes("system:background_cmd") &&
+      wakeup.userText.includes('<untrusted_tool_output tool="workspace_terminal_exec">');
     const passed = wakeupLatencyMs <= 1000 && payloadOk && listedRunning && stopped === true;
 
     out.details = {

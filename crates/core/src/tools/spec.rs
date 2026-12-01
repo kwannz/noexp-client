@@ -495,7 +495,7 @@ mod tests {
         );
 
         // Specialist roles: ResearchScientist is read-only; SoftwareEngineer & OperationsSpecialist
-        // have SSH + memory without recursive delegate or request_capability.
+        // have SSH + memory recall without `remember`, recursive delegate, or request_capability (M8 v2).
         let scientist_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::ResearchScientist))
             .iter()
             .map(|s| s.name)
@@ -508,7 +508,7 @@ mod tests {
             .collect();
         assert_eq!(
             engineer_names,
-            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember"]
+            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"]
         );
 
         let ops_names: Vec<&str> = active_tool_specs_for_run(all_flags, true, Some(BuiltInRole::OperationsSpecialist))
@@ -517,7 +517,7 @@ mod tests {
             .collect();
         assert_eq!(
             ops_names,
-            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve", "remember"]
+            vec!["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"]
         );
     }
 }

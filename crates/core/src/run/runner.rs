@@ -657,8 +657,10 @@ impl RunEngine {
 
             if output.tool_calls.is_empty() {
                 if drain_injected_into_messages(
-                    &self.injections, &prepared.run_id, turn, is_claude, Some(&output.content),
-                    &mut openai_messages, &mut claude_messages, &trace,
+                    &self.injections, &self.untrusted_corpus, &prepared.conversation_id,
+                    &prepared.run_id, turn, is_claude, Some(&output.content),
+                    &mut openai_messages, &mut claude_messages,
+                    &mut tainted_by_untrusted, &mut untrusted_sources, &trace,
                 ) { continue; }
                 let Some(grounding_warnings) = finish_or_retry_grounding(
                     self.store.as_ref(), &prepared, has_bound_workspace, turn,
@@ -946,8 +948,10 @@ impl RunEngine {
                 claude_messages.push(json!({ "role": "user", "content": claude_tool_results }));
             }
             let _injected = drain_injected_into_messages(
-                &self.injections, &prepared.run_id, turn, is_claude, None,
-                &mut openai_messages, &mut claude_messages, &trace,
+                &self.injections, &self.untrusted_corpus, &prepared.conversation_id,
+                &prepared.run_id, turn, is_claude, None,
+                &mut openai_messages, &mut claude_messages,
+                &mut tainted_by_untrusted, &mut untrusted_sources, &trace,
             );
         }
     }

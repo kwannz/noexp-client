@@ -70,7 +70,6 @@ const BUILDER_ALLOWED_TOOLS: &[&str] = &[
     "ssh_exec",
     "fetch_ref",
     "retrieve",
-    "remember",
     "workspace_read_file",
     "workspace_glob",
     "workspace_grep",
@@ -92,7 +91,6 @@ const GENERAL_ALLOWED_TOOLS: &[&str] = &[
     "ssh_exec",
     "fetch_ref",
     "retrieve",
-    "remember",
     "workspace_read_file",
     "workspace_glob",
     "workspace_grep",
@@ -615,6 +613,11 @@ mod tests {
             assert!(
                 !role.allows_tool("request_capability"),
                 "role {:?} must not allow request_capability",
+                role
+            );
+            assert!(
+                !role.allows_tool("remember"),
+                "role {:?} must not allow long-term memory write (remember) per M8 v2",
                 role
             );
             assert!(

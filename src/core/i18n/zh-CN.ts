@@ -598,6 +598,10 @@ export const zhCN: Dictionary = {
   "ssh.portForwards.empty": "该主机暂无活动端口转发。",
   "ssh.portForwards.openPreview": "在预览打开",
   "ssh.portForwards.cancel": "取消转发",
+  "ssh.portForwards.forwardedToast":
+    "已转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "ssh.portForwards.cancelledToast":
+    "已取消转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "studio.localPreviewBadge": "转发端口",
   "studio.closeLocalPreview": "返回产物视图",
   "ssh.directAvailableHint":

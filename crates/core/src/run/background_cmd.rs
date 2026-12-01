@@ -24,7 +24,9 @@ use kernel::{
     TerminalStreamChunkPayload, WorkspaceHost, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
+use crate::prompt::templates::{escape_untrusted_boundary, wrap_untrusted_block};
 use crate::run::inject::{inject, InjectedMessage};
+use crate::run::memory_recall::record_untrusted_snippet;
 use crate::run::runner::RunEngine;
 
 /// Maximum concurrent background commands allowed per conversation (M18 R11).
@@ -414,6 +416,16 @@ impl BackgroundCommandManager {
                 }
 
                 if let Some((matched_line, snapshot)) = matched_to_wake {
+                    record_untrusted_snippet(
+                        &on_chunk_engine.untrusted_corpus,
+                        &on_chunk_conv,
+                        &matched_line,
+                    );
+                    record_untrusted_snippet(
+                        &on_chunk_engine.untrusted_corpus,
+                        &on_chunk_conv,
+                        &snapshot,
+                    );
                     let stored_id = persist_bg_output_snapshot(
                         on_chunk_engine.store.as_ref(),
                         &on_chunk_conv,
@@ -598,6 +610,8 @@ impl BackgroundCommandManager {
             );
 
             if let Some((matched_line, _)) = final_regex_match {
+                record_untrusted_snippet(&engine_c.untrusted_corpus, &conv_id_owned, &matched_line);
+                record_untrusted_snippet(&engine_c.untrusted_corpus, &conv_id_owned, &full_output);
                 let pat_label = match watch_pattern_owned.as_deref() {
                     Some(p) => p,
                     None => "",
@@ -626,6 +640,8 @@ impl BackgroundCommandManager {
                     );
                 }
             } else if allow_exit_wakeup && task_status != BackgroundTaskStatus::Cancelled {
+                record_untrusted_snippet(&engine_c.untrusted_corpus, &conv_id_owned, &summary_line);
+                record_untrusted_snippet(&engine_c.untrusted_corpus, &conv_id_owned, &full_output);
                 let msg = format_exit_wakeup_message(
                     &job_id_owned,
                     &cmd_owned,
@@ -735,8 +751,15 @@ fn format_match_wakeup_message(
         Some(ref_id) => format!("Call fetch_ref(ref_id=\"{ref_id}\") to inspect the full output."),
         None => "Full output snapshot was unavailable.".to_string(),
     };
+    let safe_command = escape_untrusted_boundary(command, "untrusted_tool_output");
+    let safe_pattern = escape_untrusted_boundary(pattern, "untrusted_tool_output");
+    let wrapped_line = wrap_untrusted_block(
+        "untrusted_tool_output",
+        "tool=\"workspace_terminal_exec\"",
+        matched_line,
+    );
     format!(
-        "Background command `{command}` (job_id={job_id}) matched watch_regex `/{pattern}/`.\nMatched line: {matched_line}\nFull output: {read_hint}"
+        "Background command `{safe_command}` (job_id={job_id}) matched watch_regex `/{safe_pattern}/`.\nMatched line:\n{wrapped_line}\nFull output: {read_hint}"
     )
 }
 
@@ -748,15 +771,21 @@ fn format_exit_wakeup_message(
     stored_output_id: Option<&str>,
 ) -> String {
     let exit_desc = match exit_code {
-        Some(code) => format!("exit_code={code} ({summary})"),
-        None => format!("terminated ({summary})"),
+        Some(code) => format!("exit_code={code}"),
+        None => "terminated".to_string(),
     };
     let read_hint = match stored_output_id {
         Some(ref_id) => format!("Call fetch_ref(ref_id=\"{ref_id}\") to inspect the full output."),
         None => "Full output snapshot was unavailable.".to_string(),
     };
+    let safe_command = escape_untrusted_boundary(command, "untrusted_tool_output");
+    let wrapped_summary = wrap_untrusted_block(
+        "untrusted_tool_output",
+        "tool=\"workspace_terminal_exec\"",
+        summary,
+    );
     format!(
-        "Background command `{command}` (job_id={job_id}) finished with {exit_desc}.\nFull output: {read_hint}"
+        "Background command `{safe_command}` (job_id={job_id}) finished with {exit_desc}.\nOutput summary:\n{wrapped_summary}\nFull output: {read_hint}"
     )
 }
 

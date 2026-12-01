@@ -790,6 +790,9 @@ export function App() {
         onAddSshPortForward={handleAddSshPortForward}
         onCancelSshPortForward={handleCancelSshPortForward}
         onOpenForwardInPreview={(localPort) => {
+          if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
+            return;
+          }
           setLocalPreviewUrl(`http://127.0.0.1:${localPort}`);
           setSplitTab("preview");
           setSplitOpen(true);

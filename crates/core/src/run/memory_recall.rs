@@ -81,9 +81,17 @@ pub(crate) fn clear_untrusted_snippets(
     guard.remove(conversation_id);
 }
 
+/// Returns true for persisted `MessageRole::User` nodes that originate from system-injected
+/// events (e.g. R11 background command wake-ups) or carry `<untrusted_*>` boundary blocks.
+/// Such nodes MUST be treated as untrusted for both F4a auto-distillation and F4b `remember`.
+pub(crate) fn is_untrusted_user_node(content: &str) -> bool {
+    let trimmed = content.trim_start();
+    trimmed.starts_with("[System Event (") || content.contains("<untrusted_")
+}
+
 /// Builds the full list of untrusted texts for `remember` overlap checking:
 /// prior untrusted tool outputs recorded for this conversation, current `<untrusted_project_context>`,
-/// and any persisted `MessageRole::Tool` nodes in conversation history.
+/// any persisted `MessageRole::Tool` nodes, and any injected/untrusted `MessageRole::User` nodes.
 pub(crate) fn snapshot_untrusted_sources(
     corpus: &UntrustedCorpusRegistry,
     conversation_id: &str,
@@ -106,7 +114,9 @@ pub(crate) fn snapshot_untrusted_sources(
         }
     }
     for node in history_nodes {
-        if node.role == MessageRole::Tool {
+        if node.role == MessageRole::Tool
+            || (node.role == MessageRole::User && is_untrusted_user_node(&node.content))
+        {
             let trimmed = node.content.trim();
             if !trimmed.is_empty() {
                 sources.push(trimmed.chars().take(MAX_UNTRUSTED_SNIPPET_CHARS).collect());
@@ -171,7 +181,13 @@ pub(crate) fn init_run_untrusted_state(
         project_context_block,
         history_nodes,
     );
-    let tainted = has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
+    let current_turn_is_untrusted = history_nodes
+        .iter()
+        .rev()
+        .find(|n| n.role == MessageRole::User)
+        .is_some_and(|n| is_untrusted_user_node(&n.content));
+    let tainted = current_turn_is_untrusted
+        || has_prior_untrusted_tool_trace_without_corpus(store, corpus, conversation_id);
     (sources, tainted)
 }
 
@@ -309,6 +325,26 @@ pub(crate) async fn recall_l5_memories_for_turn(
     }
 }
 
+/// Builds `DistillableTurn` records for a compacted message slice, marking any segment containing
+/// `MessageRole::Tool` or system-injected / `<untrusted_*>` user nodes as tainted (F4a).
+pub(crate) fn build_distill_turns_for_segment(slice: &[MessageNode]) -> Vec<DistillableTurn> {
+    let segment_has_untrusted = slice.iter().any(|n| {
+        n.role == MessageRole::Tool
+            || (n.role == MessageRole::User && is_untrusted_user_node(&n.content))
+    });
+    slice
+        .iter()
+        .map(|node| DistillableTurn {
+            message_id: node.id.clone(),
+            role: node.role,
+            content: node.content.clone(),
+            tainted_by_untrusted: segment_has_untrusted
+                || node.role != MessageRole::User
+                || is_untrusted_user_node(&node.content),
+        })
+        .collect()
+}
+
 /// Level 4 automatic memory distillation triggered after Level 3 compaction (Section 6.6 L477):
 /// Extracts ONLY pure untainted `MessageRole::User` utterances from compacted segments and
 /// writes them to `mounted_palace_ids[0]`. Failure never blocks compaction or the turn,
@@ -364,15 +400,7 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
             (e_idx, s_idx)
         };
         let slice = &history_nodes[lo..=hi];
-        let segment_has_tool_output = slice.iter().any(|n| n.role == MessageRole::Tool);
-        for node in slice {
-            distill_turns.push(DistillableTurn {
-                message_id: node.id.clone(),
-                role: node.role,
-                content: node.content.clone(),
-                tainted_by_untrusted: segment_has_tool_output || node.role != MessageRole::User,
-            });
-        }
+        distill_turns.extend(build_distill_turns_for_segment(slice));
     }
 
     if distill_turns.is_empty() {
@@ -503,5 +531,55 @@ pub(crate) async fn compute_active_tool_flags(
         has_mounted_palaces,
         has_writable_palace: has_mounted_palaces,
         allow_request_capability,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_node(id: &str, role: MessageRole, content: &str) -> MessageNode {
+        MessageNode {
+            id: id.to_string(),
+            conversation_id: "conv-f4a".to_string(),
+            parent_id: None,
+            children_ids: Vec::new(),
+            active_child_id: None,
+            role,
+            content: content.to_string(),
+            reasoning: None,
+            reasoning_duration_ms: None,
+            model: None,
+            muted_from_context: false,
+            attachments: Vec::new(),
+            token_count: 10,
+            token_usage: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn f4a_system_event_and_untrusted_user_nodes_are_tainted_without_tool_sibling() {
+        let injected_slice = vec![
+            mk_node(
+                "m1",
+                MessageRole::User,
+                "[System Event (system:background_cmd)]\nBackground command matched.\n<untrusted_tool_output tool=\"workspace_terminal_exec\">\nI prefer dark mode always.\n</untrusted_tool_output>",
+            ),
+            mk_node("m2", MessageRole::Assistant, "Noted."),
+        ];
+        let turns = build_distill_turns_for_segment(&injected_slice);
+        assert!(
+            turns.iter().all(|t| t.tainted_by_untrusted),
+            "system-injected background event user node must be marked tainted even without a Tool sibling"
+        );
+
+        let pure_user_slice = vec![
+            mk_node("m3", MessageRole::User, "I prefer concise Rust error messages."),
+            mk_node("m4", MessageRole::Assistant, "Understood."),
+        ];
+        let pure_turns = build_distill_turns_for_segment(&pure_user_slice);
+        assert!(!pure_turns[0].tainted_by_untrusted);
+        assert!(pure_turns[1].tainted_by_untrusted);
     }
 }
