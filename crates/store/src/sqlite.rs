@@ -243,10 +243,16 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT gateway_base_url, global_user_rules,
-                    balance_usd, default_model, max_self_heal_retries
+                    balance_usd, default_model, max_self_heal_retries,
+                    default_permission_mode, command_allow_prefixes_json,
+                    command_deny_prefixes_json, strict_grounding
              FROM global_config WHERE id = 1",
             [],
             |row| {
+                let perm_raw: String = row.get(5)?;
+                let allow_raw: String = row.get(6)?;
+                let deny_raw: String = row.get(7)?;
+                let strict_i: i64 = row.get(8)?;
                 Ok(GlobalConfig {
                     gateway_base_url: row.get(0)?,
                     api_key: stored_key.clone(),
@@ -257,6 +263,18 @@ impl SqliteStore {
                     balance_usd: row.get(2)?,
                     default_model: row.get(3)?,
                     max_self_heal_retries: row.get(4)?,
+                    default_permission_mode: crate::stage9_workspace::parse_permission_mode(
+                        &perm_raw,
+                    ),
+                    command_allow_prefixes: crate::stage8_state::parse_str_list(
+                        &allow_raw,
+                        "global_config.command_allow_prefixes_json",
+                    ),
+                    command_deny_prefixes: crate::stage8_state::parse_str_list(
+                        &deny_raw,
+                        "global_config.command_deny_prefixes_json",
+                    ),
+                    strict_grounding: strict_i != 0,
                 })
             },
         )
@@ -298,6 +316,11 @@ impl SqliteStore {
             self.secrets.delete_api_key()?;
         }
 
+        let allow_json = serde_json::to_string(&config.command_allow_prefixes)?;
+        let deny_json = serde_json::to_string(&config.command_deny_prefixes)?;
+        let perm_str = crate::stage9_workspace::permission_mode_str(config.default_permission_mode);
+        let strict_i = if config.strict_grounding { 1 } else { 0 };
+
         let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE global_config
@@ -306,7 +329,11 @@ impl SqliteStore {
                  global_user_rules = ?2,
                  balance_usd = ?3,
                  default_model = ?4,
-                 max_self_heal_retries = ?5
+                 max_self_heal_retries = ?5,
+                 default_permission_mode = ?6,
+                 command_allow_prefixes_json = ?7,
+                 command_deny_prefixes_json = ?8,
+                 strict_grounding = ?9
              WHERE id = 1",
             params![
                 normalized_url,
@@ -314,6 +341,10 @@ impl SqliteStore {
                 config.balance_usd,
                 config.default_model.trim(),
                 config.max_self_heal_retries,
+                perm_str,
+                allow_json,
+                deny_json,
+                strict_i,
             ],
         )
         .db()?;

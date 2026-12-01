@@ -350,7 +350,9 @@ impl AskGate {
         };
 
         let (approved, note) = match &decision {
-            KernelDecision::ApproveOnce | KernelDecision::ApproveForRun => (true, None),
+            KernelDecision::ApproveOnce
+            | KernelDecision::ApproveForRun
+            | KernelDecision::AllowSessionPrefix { .. } => (true, None),
             KernelDecision::Deny { note } => (false, note.clone()),
         };
 

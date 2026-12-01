@@ -5,6 +5,7 @@ use uuid::Uuid;
 use kernel::{AppError, AppResult, BrowserControlState, Conversation};
 use crate::sqlite::SqliteStore;
 use crate::stage5_state::parse_control_state;
+use crate::stage9_workspace::{parse_permission_mode, permission_mode_str};
 use crate::DbResultExt;
 
 impl SqliteStore {
@@ -37,6 +38,7 @@ impl SqliteStore {
             .unwrap_or(config.default_model);
 
         let now = Utc::now().to_rfc3339();
+        let default_perm = config.default_permission_mode;
         let conversation = Conversation {
             id: Uuid::new_v4().to_string(),
             title: resolved_title,
@@ -47,6 +49,10 @@ impl SqliteStore {
             browser_profile_id: None,
             browser_control_state: BrowserControlState::Idle,
             tags: Vec::new(),
+            permission_mode: default_perm,
+            workspace_root: None,
+            worktree_path: None,
+            worktree_branch: None,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -56,8 +62,9 @@ impl SqliteStore {
             "INSERT INTO conversations (
                 id, title, active_model, preset_id, root_message_id,
                 rolling_summary, browser_profile_id, browser_control_state,
-                tags_json, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                tags_json, permission_mode, workspace_root, worktree_path, worktree_branch,
+                created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 conversation.id,
                 conversation.title,
@@ -68,6 +75,10 @@ impl SqliteStore {
                 conversation.browser_profile_id,
                 "idle",
                 "[]",
+                permission_mode_str(conversation.permission_mode),
+                conversation.workspace_root,
+                conversation.worktree_path,
+                conversation.worktree_branch,
                 conversation.created_at,
                 conversation.updated_at,
             ],
@@ -86,7 +97,8 @@ impl SqliteStore {
                 "SELECT DISTINCT c.id, c.title, c.active_model, c.preset_id,
                         c.root_message_id, c.rolling_summary,
                         c.browser_profile_id, c.browser_control_state,
-                        c.tags_json, c.created_at, c.updated_at
+                        c.tags_json, c.permission_mode, c.workspace_root,
+                        c.worktree_path, c.worktree_branch, c.created_at, c.updated_at
                  FROM conversations c
                  LEFT JOIN message_nodes m ON m.conversation_id = c.id
                  WHERE LOWER(c.title) LIKE ?1
@@ -103,7 +115,8 @@ impl SqliteStore {
                 "SELECT id, title, active_model, preset_id,
                         root_message_id, rolling_summary,
                         browser_profile_id, browser_control_state,
-                        tags_json, created_at, updated_at
+                        tags_json, permission_mode, workspace_root,
+                        worktree_path, worktree_branch, created_at, updated_at
                  FROM conversations
                  ORDER BY updated_at DESC, created_at DESC",
             ).db()?;
@@ -121,7 +134,8 @@ impl SqliteStore {
             "SELECT id, title, active_model, preset_id,
                     root_message_id, rolling_summary,
                     browser_profile_id, browser_control_state,
-                    tags_json, created_at, updated_at
+                    tags_json, permission_mode, workspace_root,
+                    worktree_path, worktree_branch, created_at, updated_at
              FROM conversations WHERE id = ?1",
             params![conversation_id],
             row_to_conversation,
@@ -244,6 +258,21 @@ impl SqliteStore {
             params![conversation_id],
         )
         .db()?;
+        tx.execute(
+            "DELETE FROM git_checkpoints WHERE conversation_id = ?1",
+            params![conversation_id],
+        )
+        .db()?;
+        tx.execute(
+            "DELETE FROM workflow_states WHERE conversation_id = ?1",
+            params![conversation_id],
+        )
+        .db()?;
+        tx.execute(
+            "DELETE FROM terminal_history WHERE conversation_id = ?1",
+            params![conversation_id],
+        )
+        .db()?;
         let affected = tx
             .execute(
                 "DELETE FROM conversations WHERE id = ?1",
@@ -258,6 +287,7 @@ impl SqliteStore {
 fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let state_raw: String = row.get(7)?;
     let tags_raw: String = row.get(8)?;
+    let perm_raw: String = row.get(9)?;
     let tags: Vec<String> = match serde_json::from_str(&tags_raw) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -275,7 +305,11 @@ fn row_to_conversation(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         browser_profile_id: row.get(6)?,
         browser_control_state: parse_control_state(&state_raw),
         tags,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
+        permission_mode: parse_permission_mode(&perm_raw),
+        workspace_root: row.get(10)?,
+        worktree_path: row.get(11)?,
+        worktree_branch: row.get(12)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
     })
 }

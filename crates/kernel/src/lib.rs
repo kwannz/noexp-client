@@ -11,14 +11,15 @@ pub use events::{
     Command, EventSink, GatewayReportedUsage, HarnessAttemptResetPayload, HarnessDeltaPayload,
     HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhasePayload,
     HitlApprovalResolvedPayload, MemoryRememberedPayload, ModelStreamRequest, SshRawOutput,
-    StreamAttemptError, StreamAttemptOutput, ToolCallRequest, EVENT_BROWSER_SPACE_UPDATED,
-    EVENT_HARNESS_ATTEMPT_RESET, EVENT_HARNESS_DELTA, EVENT_HARNESS_DONE, EVENT_HARNESS_ERROR,
-    EVENT_HARNESS_PHASE, EVENT_HARNESS_REASONING, EVENT_HITL_APPROVAL_REQUIRED,
-    EVENT_HITL_APPROVAL_RESOLVED, EVENT_MEMORY_REMEMBERED, EVENT_SSH_STATUS_UPDATED,
+    StreamAttemptError, StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest,
+    EVENT_BACKGROUND_TASK_UPDATED, EVENT_BROWSER_SPACE_UPDATED, EVENT_HARNESS_ATTEMPT_RESET,
+    EVENT_HARNESS_DELTA, EVENT_HARNESS_DONE, EVENT_HARNESS_ERROR, EVENT_HARNESS_PHASE,
+    EVENT_HARNESS_REASONING, EVENT_HITL_APPROVAL_REQUIRED, EVENT_HITL_APPROVAL_RESOLVED,
+    EVENT_MEMORY_REMEMBERED, EVENT_SSH_STATUS_UPDATED, EVENT_TERMINAL_STREAM_CHUNK,
 };
 pub use ports::{
     BrowserDriver, Embedder, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost, SshDriver,
-    Store,
+    Store, WorkspaceHost,
 };
 pub use secret::Secret;
 pub use text::{

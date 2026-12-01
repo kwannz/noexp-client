@@ -52,6 +52,7 @@ import {
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
 import { createGoalTransport } from "@/core/transport/goalCommands";
+import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
 
 export type { HarnessEventName, HarnessEventPayload };
 
@@ -759,6 +760,7 @@ export const ipc = {
   },
 
   ...createGoalTransport(callCommand),
+  ...createWorkspaceTransport(callCommand),
 
   async listen<K extends HarnessEventName>(
     event: K,

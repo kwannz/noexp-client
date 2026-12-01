@@ -5,6 +5,7 @@ pub mod dispatch_monitor;
 pub mod dispatch_schedule;
 pub mod dispatch_stage7;
 pub mod dispatch_tasks;
+pub mod dispatch_workspace;
 pub mod logging;
 pub mod memory_router;
 pub mod preview;

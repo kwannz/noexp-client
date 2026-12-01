@@ -216,6 +216,10 @@ export function useModelCatalog({
         balanceUsd: config?.balanceUsd ?? 0,
         defaultModel: config?.defaultModel ?? selectedModelIdRef.current,
         maxSelfHealRetries: config?.maxSelfHealRetries ?? 2,
+        defaultPermissionMode: config?.defaultPermissionMode ?? "supervised",
+        commandAllowPrefixes: config?.commandAllowPrefixes ?? [],
+        commandDenyPrefixes: config?.commandDenyPrefixes ?? [],
+        strictGrounding: config?.strictGrounding ?? false,
       };
       const res = await ipc.testGatewayConnection(cfgToTest);
       if (res.ok && res.models.length > 0) {

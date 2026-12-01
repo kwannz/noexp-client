@@ -3,23 +3,26 @@ use std::path::{Path, PathBuf};
 
 use kernel::{
     AgentRoleInfo, AppErrorPayload, ApprovalDecision, ApprovalRequest, AskKind, Attachment,
-    BrowserAction, BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
+    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
+    BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
-    DiagnoseReport, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus, GlobalConfig,
-    GuardRuleException, GuardRuleSummary, GuardRulesSnapshot, HarnessAttemptResetPayload,
-    HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload, HarnessEvent, HarnessPhase,
-    HarnessPhasePayload, HealthCheckItem, HealthCheckStatus, HitlApprovalResolvedPayload,
-    MemoryBackendKind, MemoryEntry, MemoryRememberedPayload, MemorySearchHit, MemorySource,
-    MessageNode, MessageRole, MetricBucket, ModelCalibration, ModelSpec, MonitorDashboardSnapshot,
-    OffloadedRef, PalaceConfig, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
-    PromptEnhanceResult, RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer,
-    RunStartedResponse, RunTraceEvent, ScenarioPreset, ScheduleJob, ScheduleRunRecord,
-    ScheduleTrigger, SendMessageRequest, SitePermission, SkillCategory, SshConfigAlias,
-    SshExecRequest, SshExecResult, SshHostConfig, SshHostState, SshHostSummary, TelemetryConfig,
-    TelemetryMode, TelemetryPreview, TodoItem, TodoPriority, TokenBudget, TokenUsage,
-    UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    DiagnoseReport, ErrorClass, ErrorHotspot, ExternalCliTool, FeedbackReport, FeedbackStatus,
+    GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
+    HarnessAttemptResetPayload, HarnessDeltaPayload, HarnessDonePayload, HarnessErrorPayload,
+    HarnessEvent, HarnessPhase, HarnessPhasePayload, HealthCheckItem, HealthCheckStatus,
+    HitlApprovalResolvedPayload, MemoryBackendKind, MemoryEntry, MemoryRememberedPayload,
+    MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket, ModelCalibration,
+    ModelSpec, MonitorDashboardSnapshot, OffloadedRef, PalaceConfig, PermissionMode,
+    PluginManifest, PluginRecord, PluginStatus, PluginToolInfo, PromptEnhanceResult,
+    RetryMessageRequest, ReuseMetric, RiskCategory, RuleLayer, RunStartedResponse, RunTraceEvent,
+    ScenarioPreset, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
+    SitePermission, SkillCategory, SshConfigAlias, SshExecRequest, SshExecResult, SshHostConfig,
+    SshHostState, SshHostSummary, TelemetryConfig, TelemetryMode, TelemetryPreview,
+    TerminalExecRequest, TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority,
+    TokenBudget, TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem,
+    WorkTaskStatus, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use ts_rs::TS;
 
@@ -108,6 +111,20 @@ fn export_all_to_dir(dir: &Path) {
     WorkTaskItem::export_all_to(dir).expect("export WorkTaskItem");
     ReuseMetric::export_all_to(dir).expect("export ReuseMetric");
     CodeMetricsSnapshot::export_all_to(dir).expect("export CodeMetricsSnapshot");
+
+    PermissionMode::export_all_to(dir).expect("export PermissionMode");
+    GitCheckpoint::export_all_to(dir).expect("export GitCheckpoint");
+    WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
+    ExternalCliTool::export_all_to(dir).expect("export ExternalCliTool");
+    TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
+    TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");
+    WorkflowStage::export_all_to(dir).expect("export WorkflowStage");
+    WorkflowPlanStep::export_all_to(dir).expect("export WorkflowPlanStep");
+    WorkflowState::export_all_to(dir).expect("export WorkflowState");
+    BackgroundTaskKind::export_all_to(dir).expect("export BackgroundTaskKind");
+    BackgroundTaskStatus::export_all_to(dir).expect("export BackgroundTaskStatus");
+    BackgroundTaskInfo::export_all_to(dir).expect("export BackgroundTaskInfo");
+    TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
 
     HarnessPhasePayload::export_all_to(dir).expect("export HarnessPhasePayload");
     HarnessDeltaPayload::export_all_to(dir).expect("export HarnessDeltaPayload");

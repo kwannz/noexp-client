@@ -557,4 +557,53 @@ impl Store for SqliteStore {
     ) -> AppResult<kernel::VersionMilestone> {
         SqliteStore::save_version_milestone(self, milestone)
     }
+
+    fn update_conversation_workspace(
+        &self,
+        conversation_id: &str,
+        workspace_root: Option<&str>,
+        worktree_path: Option<&str>,
+        worktree_branch: Option<&str>,
+    ) -> AppResult<kernel::Conversation> {
+        SqliteStore::update_conversation_workspace(
+            self,
+            conversation_id,
+            workspace_root,
+            worktree_path,
+            worktree_branch,
+        )
+    }
+    fn update_conversation_permission(
+        &self,
+        conversation_id: &str,
+        mode: kernel::PermissionMode,
+    ) -> AppResult<kernel::Conversation> {
+        SqliteStore::update_conversation_permission(self, conversation_id, mode)
+    }
+    fn list_git_checkpoints(&self, conversation_id: &str) -> AppResult<Vec<kernel::GitCheckpoint>> {
+        SqliteStore::list_git_checkpoints(self, conversation_id)
+    }
+    fn save_git_checkpoint(&self, cp: &kernel::GitCheckpoint) -> AppResult<kernel::GitCheckpoint> {
+        SqliteStore::save_git_checkpoint(self, cp)
+    }
+    fn get_workflow_state(&self, conversation_id: &str) -> AppResult<Option<kernel::WorkflowState>> {
+        SqliteStore::get_workflow_state(self, conversation_id)
+    }
+    fn save_workflow_state(&self, state: &kernel::WorkflowState) -> AppResult<kernel::WorkflowState> {
+        SqliteStore::save_workflow_state(self, state)
+    }
+    fn save_terminal_history(
+        &self,
+        conversation_id: Option<&str>,
+        res: &kernel::TerminalExecResult,
+    ) -> AppResult<()> {
+        SqliteStore::save_terminal_history(self, conversation_id, res)
+    }
+    fn list_terminal_history(
+        &self,
+        conversation_id: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<kernel::TerminalExecResult>> {
+        SqliteStore::list_terminal_history(self, conversation_id, limit)
+    }
 }

@@ -13,6 +13,7 @@ mod stage5_state;
 mod stage7_state;
 mod stage8_state;
 mod stage8_work;
+mod stage9_workspace;
 mod store_impl;
 pub mod tree;
 

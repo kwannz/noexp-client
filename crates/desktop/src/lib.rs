@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod bridge_goal;
+pub mod bridge_workspace;
 pub mod preview;
 
 use tauri::Manager;
@@ -140,6 +141,22 @@ pub fn run() {
             bridge_goal::list_work_tasks,
             bridge_goal::save_work_task,
             bridge_goal::delete_work_task,
+            bridge_workspace::bind_workspace,
+            bridge_workspace::get_workspace_status,
+            bridge_workspace::create_git_worktree,
+            bridge_workspace::get_git_diff,
+            bridge_workspace::create_checkpoint,
+            bridge_workspace::rollback_checkpoint,
+            bridge_workspace::set_conversation_permission,
+            bridge_workspace::execute_terminal_command,
+            bridge_workspace::cancel_terminal_command,
+            bridge_workspace::probe_external_clis,
+            bridge_workspace::get_workflow_state,
+            bridge_workspace::save_workflow_plan,
+            bridge_workspace::approve_workflow_plan,
+            bridge_workspace::advance_workflow_stage,
+            bridge_workspace::list_background_tasks,
+            bridge_workspace::cancel_background_task,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

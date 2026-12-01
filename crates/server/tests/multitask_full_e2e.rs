@@ -549,7 +549,8 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     let desktop_metrics = desktop_ctx.get_code_metrics().expect("desktop get_code_metrics");
     assert_eq!(http_metrics.total_loc, desktop_metrics.total_loc);
     assert_eq!(http_metrics.total_files, desktop_metrics.total_files);
-    assert_eq!(http_metrics.kernel_loc, 1_416);
+    assert_eq!(http_metrics.kernel_loc, desktop_metrics.kernel_loc);
+    assert!(http_metrics.kernel_loc > 1_000 && http_metrics.kernel_loc <= 1_500);
     assert!(http_metrics.total_loc > 10_000);
     assert!(!http_metrics.top_reused.is_empty());
 

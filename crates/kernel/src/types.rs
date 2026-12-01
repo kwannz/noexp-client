@@ -1,9 +1,7 @@
 use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
-
 use crate::error::AppError;
 
 pub const DEFAULT_MODEL_ID: &str = "claude-sonnet-4";
@@ -16,10 +14,8 @@ and use fenced code blocks with explicit language tags when outputting code or p
 fn default_true() -> bool { true }
 fn default_calibration_factor() -> f64 { 1.0 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "lowercase")]
 pub enum MessageRole { System, User, Assistant, Tool }
-
 impl MessageRole {
     pub fn as_str(self) -> &'static str {
         match self { Self::System => "system", Self::User => "user", Self::Assistant => "assistant", Self::Tool => "tool" }
@@ -33,54 +29,52 @@ impl MessageRole {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub id: String, pub kind: String, pub name: String, pub mime_type: String,
     pub data_url_or_path: String, #[ts(type = "number")] pub size_bytes: u64,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct TokenUsage { pub prompt_tokens: u32, pub completion_tokens: u32, pub total_tokens: u32, pub cost_usd: f64 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MessageNode {
     pub id: String, pub conversation_id: String, pub parent_id: Option<String>,
     pub children_ids: Vec<String>, pub active_child_id: Option<String>,
-    pub role: MessageRole, pub model: Option<String>, pub content: String,
-    pub reasoning: Option<String>,
+    pub role: MessageRole, pub model: Option<String>, pub content: String, pub reasoning: Option<String>,
     #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub reasoning_duration_ms: Option<u64>,
     pub muted_from_context: bool, #[serde(default)] pub token_count: u32,
     pub attachments: Vec<Attachment>, pub token_usage: Option<TokenUsage>, pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
+pub enum PermissionMode { Plan, #[default] Supervised, AutoEdit, Auto }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String, pub title: String, pub active_model: String, pub preset_id: Option<String>,
     pub root_message_id: Option<String>, pub rolling_summary: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub browser_profile_id: Option<String>,
     #[serde(default)] pub browser_control_state: BrowserControlState,
     #[serde(default)] pub tags: Vec<String>,
+    #[serde(default)] pub permission_mode: PermissionMode,
+    #[serde(default)] #[ts(optional = nullable)] pub workspace_root: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub worktree_path: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub worktree_branch: Option<String>,
     pub created_at: String, pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
     pub id: String, pub name: String, pub provider: String, pub tags: Vec<String>,
     pub billing_multiplier: f64, pub context_window: u32, pub input_price_per_1k: f64,
     pub output_price_per_1k: f64, #[serde(default)] pub is_estimated: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum SkillCategory { #[default] General, Research, Development, Operations, Analysis, Custom }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ScenarioPreset {
     pub id: String, pub title: String, pub subtitle: String, pub icon: String,
     pub system_prompt: String, pub enabled_tools: Vec<String>, pub default_model: String,
@@ -91,16 +85,18 @@ pub struct ScenarioPreset {
     #[serde(default)] pub usage_count: u32, #[serde(default)] pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct GlobalConfig {
     pub gateway_base_url: String, #[serde(default)] pub api_key: String,
     #[serde(default)] pub has_api_key: bool,
     #[serde(default)] #[ts(optional = nullable)] pub api_key_hint: Option<String>,
     #[serde(default)] pub keychain_degraded: bool, pub global_user_rules: String,
     pub balance_usd: f64, pub default_model: String, pub max_self_heal_retries: u32,
+    #[serde(default)] pub default_permission_mode: PermissionMode,
+    #[serde(default)] pub command_allow_prefixes: Vec<String>,
+    #[serde(default)] pub command_deny_prefixes: Vec<String>,
+    #[serde(default)] pub strict_grounding: bool,
 }
-
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
@@ -108,12 +104,14 @@ impl Default for GlobalConfig {
             has_api_key: false, api_key_hint: None, keychain_degraded: false,
             global_user_rules: String::new(), balance_usd: 0.0,
             default_model: DEFAULT_MODEL_ID.to_string(), max_self_heal_retries: 2,
+            default_permission_mode: PermissionMode::Supervised,
+            command_allow_prefixes: Vec::new(), command_deny_prefixes: Vec::new(),
+            strict_grounding: false,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct TokenBudget {
     pub system_protocol_tokens: u32, pub global_rules_tokens: u32, pub preset_tokens: u32,
     pub history_tokens: u32, pub muted_saved_tokens: u32,
@@ -126,12 +124,10 @@ pub struct TokenBudget {
     #[serde(default)] pub window_is_estimated: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum CompactionLevel { ToolOutputTrim, SegmentSummary, DeepSummary }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct CompactionSegment {
     pub id: String, pub conversation_id: String, pub level: CompactionLevel,
     pub start_message_id: String, pub end_message_id: String, pub message_count: u32,
@@ -139,12 +135,10 @@ pub struct CompactionSegment {
     pub summary_text: String, #[serde(default)] pub restored: bool, pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ModelCalibration { pub model_id: String, pub factor: f64, pub sample_count: u32, pub updated_at: String }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationTreeView {
     pub conversation: Conversation,
     #[ts(type = "Record<string, MessageNode>")] pub nodes: HashMap<String, MessageNode>,
@@ -152,32 +146,22 @@ pub struct ConversationTreeView {
 }
 
 // --- Sprint 2 & Sprint 3 shared DTOs ---
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum HarnessPhase { Idle, CompilingPrompt, Streaming, ExecutingTool, AwaitingApproval, SelfHealing, Completed, Cancelled, Failed }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum AskKind { #[default] GuardAction, SiteAccess, EnableCapability, TrustHost }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum RuleLayer { Fixed, Default, Custom }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "decision", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum ApprovalDecision {
-    ApproveOnce, ApproveForRun,
+    ApproveOnce, ApproveForRun, AllowSessionPrefix { prefix: String },
     Deny { #[serde(default)] #[ts(optional = nullable)] note: Option<String> },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
     pub request_id: String, pub conversation_id: String, pub space_id: Option<String>,
     #[serde(default)] pub kind: AskKind, pub category: RiskCategory, pub summary: String,
@@ -189,102 +173,68 @@ pub struct ApprovalRequest {
     pub actions_preview: Vec<String>, pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BrowserAction {
     Navigate { url: String },
     Wait { #[ts(optional = nullable)] selector: Option<String>, #[ts(optional = nullable, type = "number | null")] ms: Option<u64> },
-    Fill { selector: String, value: String },
-    Click { selector: String },
+    Fill { selector: String, value: String }, Click { selector: String },
     Snapshot { #[serde(alias = "maxChars")] #[ts(optional = nullable, type = "number | null")] max_chars: Option<usize> },
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum BrowserSpaceStatus { Idle, Busy, AwaitingApproval, Closed }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BrowserSpaceState {
     pub space_id: String, pub conversation_id: Option<String>, pub url: String, pub title: String,
     pub status: BrowserSpaceStatus, pub last_snapshot_summary: Option<String>,
     pub screenshot_base64: Option<String>, pub updated_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BrowserExecResult {
     pub space_id: String, pub url: String, pub title: String, pub semantic_snapshot: String,
     pub screenshot_base64: Option<String>, pub cleaned_up: bool, pub step_logs: Vec<String>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BrowserExecRequest {
     pub conversation_id: Option<String>, pub space_id: String,
     pub actions: Vec<BrowserAction>, #[serde(default)] pub task_done_cleanup: bool,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
     pub conversation_id: String, pub parent_id: Option<String>, pub content: String,
     pub model: Option<String>, pub preset_id: Option<String>,
     #[serde(default)] pub attachments: Vec<Attachment>,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RetryMessageRequest {
     pub conversation_id: String, pub target_assistant_id: String, pub model: String,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RunStartedResponse {
     pub run_id: String,
     #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional = nullable)] pub user_message_id: Option<String>,
     pub assistant_message_id: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct PromptEnhanceResult { pub enhanced_prompt: String, pub model: String }
 
 // --- Stage 5 Contracts: 6.4 Capabilities, 6.6 Memory Palace, 6.7 Browser ---
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum CapabilityKind { Browser, Ssh }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationCapability { pub conversation_id: String, pub capability: CapabilityKind, pub granted_at: String }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum BrowserControlState { #[default] Idle, Agent, HandedOff, User }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BrowserProfileInfo { pub id: String, pub name: String, pub is_default: bool }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SitePermission { pub conversation_id: String, pub origin: String, pub granted_at: String }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BrowserHandOffInfo { pub space_id: String, pub reason: String, pub url: String, pub instructions: String }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum MemoryBackendKind { #[default] EmbeddedSqlite, Qdrant }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct PalaceConfig {
     pub id: String, pub name: String, #[serde(default)] pub backend: MemoryBackendKind,
     #[serde(default)] #[ts(optional = nullable)] pub external_url: Option<String>,
@@ -293,67 +243,44 @@ pub struct PalaceConfig {
     pub embedding_dim: u32, pub chunk_size: u32, pub chunk_overlap: u32,
     #[serde(default)] pub keyword_only: bool, #[serde(default)] pub updated_at: String,
 }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum MemorySource { AutoDistill, #[default] ExplicitUser, ExplicitModel, ToolArtifact }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MemoryEntry {
     pub id: String, pub palace_id: String, pub room: String, pub content: String,
     #[serde(default)] pub source: MemorySource,
     #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub message_id: Option<String>,
-    pub created_at: String,
+    #[serde(default)] #[ts(optional = nullable)] pub message_id: Option<String>, pub created_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MemorySearchHit {
     pub entry: MemoryEntry, #[serde(default)] pub score: f32,
     #[ts(type = "number")] pub tokens: usize, #[serde(default)] pub vec: Vec<f32>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationPalaceMount { pub conversation_id: String, pub palace_id: String, pub mounted_at: String }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct OffloadedRef {
     pub ref_id: String, pub source: String, pub preview: String, pub content: String,
     #[ts(type = "number")] pub total_chars: usize, pub created_at: String,
 }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum SshHostState { #[default] Disconnected, Connected, DirectAvailable }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshHostConfig {
     pub id: String, pub alias: String, pub label: String,
     #[serde(default = "default_true")] pub read_only_mode: bool, #[serde(default)] pub updated_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshHostSummary {
     pub id: String, pub alias: String, pub label: String, pub read_only_mode: bool,
     pub state: SshHostState, pub last_error: Option<String>, pub updated_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshConfigAlias { pub alias: String, pub host_name: Option<String>, pub user: Option<String>, pub port: Option<u16> }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshExecRequest { pub conversation_id: Option<String>, pub profile_id: String, pub command: String }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshExecResult {
     pub profile_id: String, pub host: String, pub command: String, pub exit_code: i32,
     pub stdout: String, pub stderr: String, pub offloaded_ref_id: Option<String>,
@@ -361,126 +288,80 @@ pub struct SshExecResult {
 }
 
 // --- Stage 7 Contracts: 6.9 MCP Plugins, 6.10 Rules/Roles, 7.3 Telemetry, 7.6 Diagnose ---
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum PluginStatus { #[default] ManifestPending, ToolsPending, Enabled, Disabled, Tampered }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct PluginManifest {
     pub id: String, pub name: String, pub version: String, pub description: String,
     pub command: String, #[serde(default)] pub args: Vec<String>, pub entry_path: String,
     #[serde(default)] pub env_allowlist: Vec<String>,
     #[serde(default)] pub manifest_hash: String, #[serde(default)] pub entry_hash: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct PluginToolInfo {
     pub plugin_id: String, pub name: String, pub description: String,
-    #[ts(type = "Record<string, unknown>")] pub input_schema: Value,
-    #[serde(default)] pub auto_approve: bool,
+    #[ts(type = "Record<string, unknown>")] pub input_schema: Value, #[serde(default)] pub auto_approve: bool,
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct PluginRecord {
-    pub manifest: PluginManifest, pub status: PluginStatus,
-    #[serde(default)] pub tools: Vec<PluginToolInfo>,
-    #[serde(default)] #[ts(optional = nullable)] pub last_error: Option<String>,
-    #[serde(default)] pub updated_at: String,
+    pub manifest: PluginManifest, pub status: PluginStatus, #[serde(default)] pub tools: Vec<PluginToolInfo>,
+    #[serde(default)] #[ts(optional = nullable)] pub last_error: Option<String>, #[serde(default)] pub updated_at: String,
 }
-
 /// Compiler-enforced user rule action (Section 6.10): NO `Allow` variant exists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum UserRuleAction { Ask, Deny }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct GuardRuleSummary {
-    pub id: String, pub layer: RuleLayer, pub category: RiskCategory,
-    pub description: String, pub editable: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct GuardRuleSummary { pub id: String, pub layer: RuleLayer, pub category: RiskCategory, pub description: String, pub editable: bool }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct UserGuardRule {
     pub id: String, pub name: String, pub target: String, pub pattern: String,
-    pub action: UserRuleAction, #[serde(default = "default_true")] pub enabled: bool,
-    #[serde(default)] pub updated_at: String,
+    pub action: UserRuleAction, #[serde(default = "default_true")] pub enabled: bool, #[serde(default)] pub updated_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct GuardRuleException {
     pub id: String, pub rule_id: String, pub scope: String,
     #[serde(default)] pub note: String, #[serde(default)] pub created_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct GuardRulesSnapshot {
     pub fixed_rules: Vec<GuardRuleSummary>, pub default_rules: Vec<GuardRuleSummary>,
     pub exceptions: Vec<GuardRuleException>, pub user_rules: Vec<UserGuardRule>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct CustomRoleConfig {
     pub id: String, pub name: String, pub description: String, pub system_prompt: String,
     pub allowed_tools: Vec<String>, pub max_tool_steps: u32,
     #[ts(type = "number")] pub max_duration_secs: u64, #[serde(default)] pub updated_at: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct AgentRoleInfo {
     pub id: String, pub name: String, pub description: String, pub system_prompt: String,
     pub allowed_tools: Vec<String>, pub max_tool_steps: u32,
     #[ts(type = "number")] pub max_duration_secs: u64, pub is_builtin: bool,
     #[serde(default)] #[ts(optional = nullable)] pub template_version: Option<String>,
 }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum TelemetryMode { #[default] Off, Stats, FullLogs }
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct TelemetryConfig {
-    #[serde(default)] pub mode: TelemetryMode,
-    #[serde(default)] pub endpoint: String,
-    #[serde(default)] pub updated_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct TelemetryConfig { #[serde(default)] pub mode: TelemetryMode, #[serde(default)] pub endpoint: String, #[serde(default)] pub updated_at: String }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct TelemetryPreview {
     pub mode: TelemetryMode, pub endpoint: String, pub record_count: u32,
     pub payload_json: String, #[serde(default)] #[ts(optional = nullable)] pub warning: Option<String>,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum HealthCheckStatus { Ok, Warn, Error }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct HealthCheckItem {
     pub subsystem: String, pub status: HealthCheckStatus, pub message: String,
     #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct DiagnoseReport { pub checked_at: String, pub overall: HealthCheckStatus, pub items: Vec<HealthCheckItem> }
 
-// --- Goal Phase 1-3 Contracts: Feedback, Monitor, Schedules, Todos, Tasks, Code Metrics, Versions ---
+// --- Goal v0.3.0 Contracts: Feedback, Monitor, Schedules, Todos, Tasks, Code Metrics, Versions ---
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum FeedbackStatus { #[default] Open, Triaged, Resolved }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct FeedbackReport {
     pub id: String, pub title: String, pub description: String,
@@ -494,7 +375,6 @@ pub struct FeedbackReport {
     #[serde(default)] pub platform: String, #[serde(default)] pub app_version: String,
     #[serde(default)] pub diagnostics_json: String, pub created_at: String, pub updated_at: String,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ErrorHotspot {
     pub error_code: String, #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
@@ -502,24 +382,19 @@ pub struct ErrorHotspot {
     #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
     pub count: u32, pub last_seen_at: String,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MetricBucket { pub label: String, pub run_count: u32, pub error_count: u32, pub total_tokens: u32, pub avg_duration_ms: u32 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct MonitorDashboardSnapshot {
     pub total_runs: u32, pub failed_runs: u32, pub open_feedback: u32, pub total_tokens: u32, pub avg_run_ms: u32,
     pub hotspots: Vec<ErrorHotspot>, pub buckets: Vec<MetricBucket>, pub recent_feedback: Vec<FeedbackReport>, pub generated_at: String,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct VersionMilestone {
     pub version: String, pub tag: String, pub title: String, pub summary: String, pub released_at: String, #[serde(default)] pub changes: Vec<String>,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScheduleTrigger { Interval { secs: u32 }, Cron { expr: String }, Once { #[serde(rename = "runAt")] run_at: String } }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ScheduleJob {
     pub id: String, pub name: String, pub prompt: String,
@@ -533,17 +408,14 @@ pub struct ScheduleJob {
     #[serde(default)] #[ts(optional = nullable)] pub last_status: Option<String>,
     #[serde(default)] pub run_count: u32, #[serde(default)] pub updated_at: String,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ScheduleRunRecord {
     pub id: String, pub job_id: String, #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
     pub status: String, #[serde(default)] pub summary: String, #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
     pub started_at: String, #[serde(default)] #[ts(optional = nullable)] pub finished_at: Option<String>, #[serde(default)] pub duration_ms: u32,
 }
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum TodoPriority { Low, #[default] Medium, High, Urgent }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct TodoItem {
     pub id: String, pub title: String, #[serde(default)] pub done: bool, #[serde(default)] pub priority: TodoPriority, #[serde(default)] pub tags: Vec<String>,
@@ -551,10 +423,8 @@ pub struct TodoItem {
     #[serde(default)] #[ts(optional = nullable)] pub linked_task_id: Option<String>,
     #[serde(default)] pub created_at: String, #[serde(default)] pub updated_at: String,
 }
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum WorkTaskStatus { #[default] Todo, InProgress, Review, Done, Blocked }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct WorkTaskItem {
     pub id: String, #[serde(default)] #[ts(optional = nullable)] pub parent_id: Option<String>,
@@ -564,13 +434,70 @@ pub struct WorkTaskItem {
     #[serde(default)] #[ts(optional = nullable)] pub linked_run_id: Option<String>,
     #[serde(default)] pub progress_pct: u8, #[serde(default)] pub created_at: String, #[serde(default)] pub updated_at: String,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ReuseMetric { pub module_path: String, pub import_count: u32, pub lines: u32 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct CodeMetricsSnapshot {
     pub total_files: u32, pub total_loc: u32, pub rust_loc: u32, pub ts_loc: u32, pub test_loc: u32,
     pub kernel_loc: u32, pub max_file_loc: u32, pub max_file_path: String, pub completeness_pct: u8,
     pub top_reused: Vec<ReuseMetric>, pub generated_at: String,
+}
+
+// --- Round 3 v0.4.0 Contracts: Workspace/Git/CLI, Managed Terminal, Plan-First Workflow, Background Tasks ---
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct GitCheckpoint {
+    pub id: String, pub conversation_id: String, pub label: String, pub snapshot_ref: String,
+    pub files_changed: u32, pub created_at: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct WorkspaceStatus {
+    pub root_path: String, #[serde(default)] #[ts(optional = nullable)] pub worktree_path: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub branch: Option<String>, pub is_git_repo: bool,
+    pub dirty_count: u32, #[serde(default)] pub changed_files: Vec<String>,
+    #[serde(default)] pub context_files: Vec<String>, #[serde(default)] pub checkpoints: Vec<GitCheckpoint>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct ExternalCliTool {
+    pub name: String, #[serde(default)] #[ts(optional = nullable)] pub binary_path: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub version: Option<String>, pub available: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct TerminalExecRequest {
+    #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub cwd: Option<String>,
+    pub command: String, #[serde(default)] #[ts(optional = nullable)] pub timeout_secs: Option<u32>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct TerminalExecResult {
+    pub exec_id: String, pub cwd: String, pub command: String, pub exit_code: i32,
+    pub stdout: String, pub stderr: String,
+    #[serde(default)] #[ts(optional = nullable)] pub offloaded_ref_id: Option<String>, pub duration_ms: u32,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
+pub enum WorkflowStage { #[default] Plan, AwaitingApproval, Execute, Verify, Completed, Cancelled }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct WorkflowPlanStep {
+    pub id: String, pub title: String, #[serde(default)] pub done: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub verify_cmd: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct WorkflowState {
+    pub conversation_id: String, #[serde(default)] pub stage: WorkflowStage,
+    #[serde(default)] pub summary: String, #[serde(default)] pub steps: Vec<WorkflowPlanStep>,
+    #[serde(default)] pub grounding_warnings: Vec<String>, #[serde(default)] pub read_files: Vec<String>,
+    #[serde(default)] pub verified_commands: Vec<String>, #[serde(default)] pub updated_at: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
+pub enum BackgroundTaskKind { AgentRun, SubAgent, Schedule, Terminal, Ssh, Plugin, Workflow }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
+pub enum BackgroundTaskStatus { Queued, Running, AwaitingApproval, Completed, Cancelled, Failed }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct BackgroundTaskInfo {
+    pub task_id: String, pub kind: BackgroundTaskKind, pub title: String, pub status: BackgroundTaskStatus,
+    #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub progress_pct: Option<u8>,
+    #[serde(default)] #[ts(optional = nullable)] pub stage: Option<String>,
+    #[serde(default)] pub log_summary: String, pub started_at: String, pub updated_at: String,
+    #[serde(default)] pub cancellable: bool,
 }

@@ -12,6 +12,7 @@ mod v005_stage4_loop_context_ssh;
 mod v006_stage5_palaces_browser_caps;
 mod v007_stage7_plugins_rules_roles_telemetry;
 mod v008_goal_feedback_skills_schedules_tasks;
+mod v009_workspace_permissions_workflows;
 
 pub struct Migration {
     pub version: u32,
@@ -60,9 +61,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "goal_feedback_skills_schedules_tasks",
         apply: v008_goal_feedback_skills_schedules_tasks::apply,
     },
+    Migration {
+        version: 9,
+        name: "workspace_permissions_workflows",
+        apply: v009_workspace_permissions_workflows::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 8;
+pub const LATEST_SCHEMA_VERSION: u32 = 9;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -497,5 +503,97 @@ mod tests {
             .expect("save work task");
         assert_eq!(reopened.list_work_tasks(None, Some("software_engineer"), None).expect("list tasks").len(), 1);
         assert!(reopened.delete_work_task(&task.id).expect("delete task"));
+
+        // Verify v009 Round 3 tables & GlobalConfig / Conversation extensions
+        let mut cfg = reopened.get_config().expect("get v009 config");
+        cfg.default_permission_mode = kernel::PermissionMode::AutoEdit;
+        cfg.command_allow_prefixes = vec!["cargo test:*".to_string()];
+        cfg.command_deny_prefixes = vec!["git push --force:*".to_string()];
+        cfg.strict_grounding = true;
+        let saved_cfg = reopened.save_config(&cfg).expect("save v009 config");
+        assert_eq!(saved_cfg.default_permission_mode, kernel::PermissionMode::AutoEdit);
+        assert_eq!(saved_cfg.command_allow_prefixes, vec!["cargo test:*".to_string()]);
+        assert_eq!(saved_cfg.command_deny_prefixes, vec!["git push --force:*".to_string()]);
+        assert!(saved_cfg.strict_grounding);
+
+        let bound = reopened
+            .update_conversation_workspace(
+                &conv.id,
+                Some("/tmp/demo-repo"),
+                Some("/tmp/demo-repo/.worktrees/feat-a"),
+                Some("feat-a"),
+            )
+            .expect("bind workspace");
+        assert_eq!(bound.workspace_root.as_deref(), Some("/tmp/demo-repo"));
+        assert_eq!(bound.worktree_branch.as_deref(), Some("feat-a"));
+
+        let perm_conv = reopened
+            .update_conversation_permission(&conv.id, kernel::PermissionMode::Plan)
+            .expect("set permission");
+        assert_eq!(perm_conv.permission_mode, kernel::PermissionMode::Plan);
+
+        let cp = reopened
+            .save_git_checkpoint(&kernel::GitCheckpoint {
+                id: String::new(),
+                conversation_id: conv.id.clone(),
+                label: "Before execute".to_string(),
+                snapshot_ref: "stash@{0}".to_string(),
+                files_changed: 3,
+                created_at: String::new(),
+            })
+            .expect("save checkpoint");
+        assert_eq!(reopened.list_git_checkpoints(&conv.id).expect("list cp").len(), 1);
+        assert_eq!(cp.files_changed, 3);
+
+        let wf = reopened
+            .save_workflow_state(&kernel::WorkflowState {
+                conversation_id: conv.id.clone(),
+                stage: kernel::WorkflowStage::AwaitingApproval,
+                summary: "Refactor parser".to_string(),
+                steps: vec![kernel::WorkflowPlanStep {
+                    id: "s1".to_string(),
+                    title: "Update lexer".to_string(),
+                    done: false,
+                    verify_cmd: Some("cargo test".to_string()),
+                }],
+                grounding_warnings: vec![],
+                read_files: vec!["src/lib.rs".to_string()],
+                verified_commands: vec![],
+                updated_at: String::new(),
+            })
+            .expect("save workflow");
+        assert_eq!(wf.stage, kernel::WorkflowStage::AwaitingApproval);
+        assert_eq!(
+            reopened
+                .get_workflow_state(&conv.id)
+                .expect("get workflow")
+                .expect("workflow exists")
+                .steps
+                .len(),
+            1
+        );
+
+        reopened
+            .save_terminal_history(
+                Some(&conv.id),
+                &kernel::TerminalExecResult {
+                    exec_id: "term-v9-1".to_string(),
+                    cwd: "/tmp/demo-repo".to_string(),
+                    command: "cargo test".to_string(),
+                    exit_code: 0,
+                    stdout: "ok".to_string(),
+                    stderr: String::new(),
+                    offloaded_ref_id: None,
+                    duration_ms: 145,
+                },
+            )
+            .expect("save terminal history");
+        assert_eq!(
+            reopened
+                .list_terminal_history(Some(&conv.id), 10)
+                .expect("list terminal history")
+                .len(),
+            1
+        );
     }
 }
