@@ -8,8 +8,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use kernel::{
-    AppResult, GitCheckpoint, SandboxAvailability, TerminalExecRequest, TerminalExecResult,
-    TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus, WorktreeMergeOutcome,
+    AppResult, GitCheckpoint, SandboxAvailability, StructuredDiff, TerminalExecRequest,
+    TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus,
+    WorktreeMergeOutcome,
 };
 
 use crate::terminal::{probe_sandbox_availability, ManagedTerminal};
@@ -93,6 +94,16 @@ impl WorkspaceHost for LocalWorkspaceHost {
 
     async fn git_diff(&self, cwd: &str) -> AppResult<String> {
         workspace_git::git_diff(cwd).await
+    }
+
+    async fn structured_diff(
+        &self,
+        cwd: &str,
+        from_ref: Option<&str>,
+        to_ref: Option<&str>,
+        scope: &str,
+    ) -> AppResult<StructuredDiff> {
+        workspace_git::structured_diff(cwd, from_ref, to_ref, scope).await
     }
 
     async fn create_checkpoint(

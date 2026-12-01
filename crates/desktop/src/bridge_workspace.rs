@@ -63,6 +63,26 @@ pub async fn get_git_diff(
 }
 
 #[tauri::command]
+pub async fn get_structured_diff(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    scope: Option<String>,
+    checkpoint_id: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GetStructuredDiff {
+            conversation_id,
+            scope,
+            checkpoint_id,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn create_checkpoint(
     app: AppHandle,
     state: State<'_, AppContext>,

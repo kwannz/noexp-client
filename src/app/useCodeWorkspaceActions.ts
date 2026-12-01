@@ -14,7 +14,7 @@ import { isImeComposing } from "@/ui/ime";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 
-export type SplitPaneTab = "browser" | "preview" | "terminal";
+export type SplitPaneTab = "browser" | "preview" | "terminal" | "review";
 
 export const GROUNDING_WARNINGS_STORAGE_KEY = "noexp-grounding-warnings-v1";
 const MAX_PERSISTED_GROUNDING_MESSAGES = 200;

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use kernel::{
     AppError, AppResult, Conversation, ErrorClass, EventSink, MessageNode, MessageRole,
-    RunErrorPayload, RunEvent,
+    RunErrorPayload, RunEvent, StructuredDiff,
 };
 
 use crate::wiring::AppContext;
@@ -244,6 +244,78 @@ impl AppContext {
         }
         host.revert_file_to_checkpoint(&active_cwd, &cp.snapshot_ref, file_path)
             .await
+    }
+
+    /// R4: Computes a structured diff from Git for `"this_turn"` (checkpoint N..N+1/working tree)
+    /// or `"conversation"` (first checkpoint..working tree). Frontend only renders the returned DTO.
+    pub async fn get_structured_diff(
+        &self,
+        conversation_id: &str,
+        scope: Option<&str>,
+        checkpoint_id: Option<&str>,
+        sink: Option<&dyn EventSink>,
+    ) -> AppResult<StructuredDiff> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        self.maybe_migrate_legacy_checkpoints_for_conv(conversation_id, &active_cwd, sink)
+            .await;
+
+        let effective_scope = match scope.map(str::trim) {
+            Some("conversation") => "conversation",
+            Some("this_turn") | Some("") | None => "this_turn",
+            Some(other) => {
+                return Err(AppError::InvalidInput(format!(
+                    "Unsupported structured diff scope '{other}'; expected 'this_turn' or 'conversation'"
+                )));
+            }
+        };
+
+        let mut checkpoints = self.store.list_git_checkpoints(conversation_id)?;
+        // Sort oldest -> newest chronologically.
+        checkpoints.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+
+        let (from_ref, to_ref): (Option<String>, Option<String>) =
+            if effective_scope == "conversation" {
+                let first = checkpoints.first().map(|c| c.snapshot_ref.clone());
+                (first, None)
+            } else if let Some(req_cp_id) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
+                let idx = checkpoints
+                    .iter()
+                    .position(|c| c.id == req_cp_id)
+                    .ok_or_else(|| {
+                        AppError::NotFound(format!("Checkpoint not found: {req_cp_id}"))
+                    })?;
+                let from = Some(checkpoints[idx].snapshot_ref.clone());
+                let next = checkpoints
+                    .iter()
+                    .skip(idx + 1)
+                    .find(|c| !c.label.starts_with("pre-rollback:"))
+                    .map(|c| c.snapshot_ref.clone());
+                (from, next)
+            } else {
+                let latest = checkpoints
+                    .iter()
+                    .rev()
+                    .find(|c| !c.label.starts_with("pre-rollback:"))
+                    .or_else(|| checkpoints.last())
+                    .map(|c| c.snapshot_ref.clone());
+                (latest, None)
+            };
+
+        let host = self.workspace_host.as_ref().ok_or_else(|| {
+            AppError::coded(
+                "WKS-010",
+                ErrorClass::UserFixable,
+                "WorkspaceHost driver is not attached to this runtime",
+            )
+        })?;
+        host.structured_diff(
+            &active_cwd,
+            from_ref.as_deref(),
+            to_ref.as_deref(),
+            effective_scope,
+        )
+        .await
     }
 
     fn truncate_conversation_for_checkpoint(

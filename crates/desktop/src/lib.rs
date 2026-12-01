@@ -154,6 +154,7 @@ pub fn run() {
             bridge_workspace::get_workspace_status,
             bridge_workspace::create_git_worktree,
             bridge_workspace::get_git_diff,
+            bridge_workspace::get_structured_diff,
             bridge_workspace::create_checkpoint,
             bridge_workspace::rollback_checkpoint,
             bridge_workspace::revert_checkpoint_file,

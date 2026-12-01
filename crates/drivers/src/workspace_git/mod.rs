@@ -6,6 +6,7 @@
 //! `\\?\` verbatim path prefix stripping.
 
 pub mod checkpoint;
+pub mod diff;
 pub mod host;
 pub mod worktree_ops;
 
@@ -25,6 +26,7 @@ pub use checkpoint::{
     migrate_legacy_checkpoints, parse_turn_index_from_label, revert_file_to_checkpoint,
     rollback_checkpoint, CHECKPOINT_REF_ROOT, LEGACY_CHECKPOINT_REF_PREFIX,
 };
+pub use diff::structured_diff;
 pub use host::LocalWorkspaceHost;
 pub use worktree_ops::{
     cleanup_orphaned_worktrees_sync, create_worktree_in, merge_worktree_branch, remove_worktree,

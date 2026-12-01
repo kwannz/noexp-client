@@ -52,7 +52,7 @@ export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions)
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
   const [splitOpen, setSplitOpen] = useState(false);
-  const [splitTab, setSplitTab] = useState<"browser" | "preview" | "terminal">(
+  const [splitTab, setSplitTab] = useState<"browser" | "preview" | "terminal" | "review">(
     "browser",
   );
   const [splitWidth, setSplitWidth] = useState<number>(() =>

@@ -254,6 +254,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] GetWorkspaceStatus { conversation_id: String },
     #[serde(rename_all = "camelCase")] CreateGitWorktree { conversation_id: String, branch_name: String },
     #[serde(rename_all = "camelCase")] GetGitDiff { conversation_id: String },
+    #[serde(rename_all = "camelCase")] GetStructuredDiff { conversation_id: String, #[serde(default)] #[ts(optional = nullable)] scope: Option<String>, #[serde(default)] #[ts(optional = nullable)] checkpoint_id: Option<String> },
     #[serde(rename_all = "camelCase")] CreateCheckpoint { conversation_id: String, label: String },
     #[serde(rename_all = "camelCase")] RollbackCheckpoint { conversation_id: String, checkpoint_id: String, #[serde(default)] #[ts(optional = nullable)] truncate_conversation: Option<bool> },
     #[serde(rename_all = "camelCase")] RevertCheckpointFile { conversation_id: String, checkpoint_id: String, file_path: String },

@@ -720,6 +720,16 @@ export function App() {
           activeConvId={activeConvId}
           workspaceCwd={activeWorkspaceCwd}
           workspaceBranch={activeWorkspaceBranch}
+          onSendReviewAnnotations={(formatted) => {
+            void handleSend(formatted);
+            focusComposer();
+          }}
+          onReviewWorkspaceMutated={() => {
+            if (activeConvId) {
+              void loadConversationTree(activeConvId);
+              handleWorkflowChanged();
+            }
+          }}
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={setActiveSpaceId}

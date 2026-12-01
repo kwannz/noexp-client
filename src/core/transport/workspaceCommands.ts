@@ -3,6 +3,7 @@ import type {
   Conversation,
   GitCheckpoint,
   PermissionMode,
+  StructuredDiff,
   TerminalExecRequest,
   TerminalExecResult,
   WorkflowStage,
@@ -45,6 +46,21 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       return callCommand<string>({
         cmd: "get_git_diff",
         args: { conversationId },
+      });
+    },
+
+    async getStructuredDiff(
+      conversationId: string,
+      scope?: "this_turn" | "conversation" | null,
+      checkpointId?: string | null,
+    ): Promise<StructuredDiff> {
+      return callCommand<StructuredDiff>({
+        cmd: "get_structured_diff",
+        args: {
+          conversationId,
+          scope: scope ?? null,
+          checkpointId: checkpointId ?? null,
+        },
       });
     },
 

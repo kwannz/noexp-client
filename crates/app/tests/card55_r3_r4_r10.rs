@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tempfile::tempdir;
 
 use app::AppContext;
-use kernel::{sha256_hex, Command, Conversation, EventSink, GitCheckpoint};
+use kernel::{sha256_hex, Command, Conversation, EventSink, GitCheckpoint, StructuredDiff};
 
 fn run_git_sync(dir: &Path, args: &[&str]) -> String {
     let out = StdCommand::new("git")
@@ -404,6 +404,185 @@ fn card55_r3_safety_checkpoint_failure_aborts_rollback() {
         assert_eq!(fs::read_to_string(dir.path().join("app.txt")).expect("read app"), "unsaved work\n");
 
         fs::write(&head_file, orig_head).expect("restore HEAD");
+    });
+}
+
+#[test]
+fn card55_r4_structured_diff_scopes_untracked_staged_empty_and_non_git() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let dir = tempdir().expect("repo dir");
+        init_real_git_repo(dir.path());
+        let repo_str = dir.path().to_string_lossy().to_string();
+
+        let ctx = AppContext::open_in_memory().expect("open");
+        let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
+
+        let conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation {
+                    title: Some("R4 Diff".to_string()),
+                    active_model: None,
+                    skill_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create conv"),
+        )
+        .expect("conv");
+        ctx.dispatch(
+            Command::BindWorkspace {
+                conversation_id: conv.id.clone(),
+                workspace_root: Some(repo_str.clone()),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("bind");
+
+        // Turn 1 checkpoint -> edit app.txt + stage a file
+        let cp1: GitCheckpoint = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    label: "Turn 1".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cp1"),
+        )
+        .expect("parse cp1");
+        fs::write(dir.path().join("app.txt"), "initial line\nturn 1 added\n").expect("edit app");
+        fs::write(dir.path().join("staged_file.txt"), "staged content\n").expect("write staged");
+        run_git_sync(dir.path(), &["add", "staged_file.txt"]);
+
+        // Turn 2 checkpoint -> add untracked file
+        let _cp2: GitCheckpoint = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    label: "Turn 2".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cp2"),
+        )
+        .expect("parse cp2");
+        fs::write(dir.path().join("untracked_t2.txt"), "hello turn 2\nline 2\n").expect("write untracked");
+        let idx_before = index_sha256(dir.path());
+
+        // Scope "this_turn" (latest cp2..working tree) -> ONLY untracked_t2.txt
+        let this_turn: StructuredDiff = serde_json::from_value(
+            ctx.dispatch(
+                Command::GetStructuredDiff {
+                    conversation_id: conv.id.clone(),
+                    scope: Some("this_turn".to_string()),
+                    checkpoint_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("this_turn structured diff"),
+        )
+        .expect("parse this_turn");
+        assert!(this_turn.is_git_repo);
+        assert_eq!(this_turn.scope, "this_turn");
+        assert_eq!(this_turn.files.len(), 1);
+        assert_eq!(this_turn.files[0].path, "untracked_t2.txt");
+        assert_eq!(this_turn.files[0].status, "added");
+        assert_eq!(this_turn.files[0].additions, 2);
+        assert!(!this_turn.files[0].hunks.is_empty());
+
+        // Scope "this_turn" anchored to cp1 -> cp1..cp2 (app.txt + staged_file.txt, NOT untracked_t2.txt)
+        let turn1_diff: StructuredDiff = serde_json::from_value(
+            ctx.dispatch(
+                Command::GetStructuredDiff {
+                    conversation_id: conv.id.clone(),
+                    scope: Some("this_turn".to_string()),
+                    checkpoint_id: Some(cp1.id.clone()),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cp1 structured diff"),
+        )
+        .expect("parse cp1 diff");
+        let t1_paths: Vec<&str> = turn1_diff.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(t1_paths.contains(&"app.txt"), "expected app.txt in turn 1 diff: {t1_paths:?}");
+        assert!(t1_paths.contains(&"staged_file.txt"), "expected staged_file.txt in turn 1 diff: {t1_paths:?}");
+        assert!(!t1_paths.contains(&"untracked_t2.txt"));
+
+        // Scope "conversation" (cp1..working tree) -> all 3 files
+        let conv_diff: StructuredDiff = serde_json::from_value(
+            ctx.dispatch(
+                Command::GetStructuredDiff {
+                    conversation_id: conv.id.clone(),
+                    scope: Some("conversation".to_string()),
+                    checkpoint_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("conversation diff"),
+        )
+        .expect("parse conversation diff");
+        let conv_paths: Vec<&str> = conv_diff.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(conv_paths.len(), 3, "expected 3 files in conversation diff: {conv_paths:?}");
+        // Structured diff must NEVER touch user .git/index!
+        assert_eq!(index_sha256(dir.path()), idx_before);
+
+        // Non-git directory -> is_git_repo=false with truthful notice
+        let non_git = tempdir().expect("non-git");
+        let ng_conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation { title: Some("NG".to_string()), active_model: None, skill_id: None },
+                Arc::clone(&sink),
+            ).await.expect("ng conv")
+        ).expect("parse");
+        ctx.dispatch(
+            Command::BindWorkspace { conversation_id: ng_conv.id.clone(), workspace_root: Some(non_git.path().to_string_lossy().to_string()) },
+            Arc::clone(&sink),
+        ).await.expect("bind ng");
+        let ng_diff: StructuredDiff = serde_json::from_value(
+            ctx.dispatch(
+                Command::GetStructuredDiff { conversation_id: ng_conv.id.clone(), scope: None, checkpoint_id: None },
+                Arc::clone(&sink),
+            ).await.expect("ng diff")
+        ).expect("parse ng diff");
+        assert!(!ng_diff.is_git_repo);
+        assert!(ng_diff.notice.is_some());
+
+        // Empty (unborn) git repo with untracked file -> truthful notice + file shown
+        let empty_repo = tempdir().expect("empty repo");
+        run_git_sync(empty_repo.path(), &["init"]);
+        fs::write(empty_repo.path().join("first.txt"), "brand new\n").expect("write first");
+        let er_conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation { title: Some("ER".to_string()), active_model: None, skill_id: None },
+                Arc::clone(&sink),
+            ).await.expect("er conv")
+        ).expect("parse");
+        ctx.dispatch(
+            Command::BindWorkspace { conversation_id: er_conv.id.clone(), workspace_root: Some(empty_repo.path().to_string_lossy().to_string()) },
+            Arc::clone(&sink),
+        ).await.expect("bind er");
+        let er_diff: StructuredDiff = serde_json::from_value(
+            ctx.dispatch(
+                Command::GetStructuredDiff { conversation_id: er_conv.id.clone(), scope: None, checkpoint_id: None },
+                Arc::clone(&sink),
+            ).await.expect("er diff")
+        ).expect("parse er diff");
+        assert!(er_diff.is_git_repo);
+        assert!(er_diff.notice.is_some());
+        assert_eq!(er_diff.files.len(), 1);
+        assert_eq!(er_diff.files[0].path, "first.txt");
     });
 }
 
