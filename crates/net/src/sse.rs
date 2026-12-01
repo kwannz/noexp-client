@@ -347,6 +347,7 @@ impl HttpModelClient {
         }
     }
 
+    // integration-test-hook: crates/net/tests/retry_and_timeout.rs
     pub fn with_default_client_timeouts(
         first_byte_timeout: Duration,
         chunk_idle_timeout: Duration,

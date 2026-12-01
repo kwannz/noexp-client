@@ -471,7 +471,8 @@ impl AskGate {
     }
 
     /// Removes a pending request without resolving it.
-    pub fn cancel_pending(&self, request_id: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn cancel_pending(&self, request_id: &str) -> bool {
         let mut state = self
             .state
             .lock()

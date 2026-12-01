@@ -15,6 +15,8 @@ import {
   checkProdMocks,
   checkUiInternalTerms,
   checkGlossaryCodeTerms,
+  checkTestOnlyPublicExports,
+  stripRustTestModules,
   runAllChecks,
 } from "../scripts/check.mjs";
 
@@ -289,6 +291,38 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     assert.ok(
       glossary.findings.length >= 4,
       `expected >= 4 glossary code violations, got ${glossary.findings.length}`,
+    );
+
+    // 10. Unused / test-only public exports (Item 2.5 / M12 #5)
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "dead_export.rs"),
+      [
+        `pub fn dead_test_only_helper() -> usize { 42 }`,
+        `#[cfg(test)]`,
+        `mod tests { #[test] fn t() { assert_eq!(super::dead_test_only_helper(), 42); } }`,
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(tmp, "src", "deadExports.ts"),
+      [
+        `export function deadHelper() { return 1; }`,
+        `export const SINGLE_FILE_ONLY = 2;`,
+        `export function realCaller() { return SINGLE_FILE_ONLY; }`,
+      ].join("\n"),
+    );
+    const exportsReport = await checkTestOnlyPublicExports(tmp, stripRustTestModules);
+    assert.equal(exportsReport.severity, "error");
+    assert.ok(
+      exportsReport.findings.some((f) => f.message.includes("dead_test_only_helper")),
+      "should flag Rust pub fn with 0 production callers",
+    );
+    assert.ok(
+      exportsReport.findings.some((f) => f.message.includes("deadHelper")),
+      "should flag TS export with 0 production callers",
+    );
+    assert.ok(
+      exportsReport.findings.some((f) => f.message.includes("SINGLE_FILE_ONLY")),
+      "should flag single-file-only TS export",
     );
 
     const full = await runAllChecks(tmp);

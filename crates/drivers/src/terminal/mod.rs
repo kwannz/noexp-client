@@ -150,6 +150,7 @@ impl ManagedTerminal {
     }
 
     /// Returns the number of currently active terminal commands (for diagnostics & tests).
+    // integration-test-hook: crates/drivers/tests/workspace_host_tests.rs
     pub fn active_count(&self) -> usize {
         match self.active.lock() {
             Ok(g) => g.len(),

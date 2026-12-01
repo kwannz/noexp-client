@@ -231,6 +231,7 @@ impl AuthManager {
         Ok(target.and_then(|k| guard.sessions.remove(&k)).is_some())
     }
 
+    // integration-test-hook: crates/server/tests/http_shell.rs
     pub fn active_session_count(&self) -> usize {
         let now = Instant::now();
         let ttl = self.session_ttl;

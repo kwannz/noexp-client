@@ -28,14 +28,14 @@ export function createEmptyManifestDraft(): PluginManifestDraft {
   };
 }
 
-export function parseLineList(raw: string): string[] {
+function parseLineList(raw: string): string[] {
   return raw
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 }
 
-export function parseEnvAllowlist(raw: string): string[] {
+function parseEnvAllowlist(raw: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const part of raw.split(/[\r\n,]+/)) {
@@ -148,10 +148,6 @@ export function formatQualifiedPluginToolName(
   toolName: string,
 ): string {
   return `plugin__${sanitizePluginToolSegment(pluginId)}__${sanitizePluginToolSegment(toolName)}`;
-}
-
-export function countAutoApprovedTools(record: PluginRecord): number {
-  return record.tools.filter((tool) => tool.autoApprove).length;
 }
 
 export function isPluginTampered(record: PluginRecord): boolean {

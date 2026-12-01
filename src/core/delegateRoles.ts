@@ -29,13 +29,6 @@ export type DelegateRoleBadgeVariant =
   | "emerald"
   | "danger";
 
-export function isBuiltInDelegateRole(
-  role: string | null | undefined,
-): role is BuiltInDelegateRole {
-  if (!role) return false;
-  return (BUILTIN_DELEGATE_ROLES as readonly string[]).includes(role);
-}
-
 /**
  * Normalize role strings such as "builder", "builder:rework1", "role:verifier",
  * or Chinese labels into canonical role identifiers while preserving unknown custom roles.

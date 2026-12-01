@@ -38,7 +38,6 @@ test("[6.9] pluginLogic validates manifests, parses JSON drafts, and drives two-
     parseManifestJsonToDraft,
     resolvePluginPrimaryStep,
     formatQualifiedPluginToolName,
-    countAutoApprovedTools,
     isPluginTampered,
   } = await loadTsModule(
     "src/features/plugins/pluginLogic.ts",
@@ -81,31 +80,6 @@ test("[6.9] pluginLogic validates manifests, parses JSON drafts, and drives two-
   assert.equal(
     formatQualifiedPluginToolName("mcp-demo", "echo_text"),
     "plugin__mcp-demo__echo_text",
-  );
-  assert.equal(
-    countAutoApprovedTools({
-      manifest: built.manifest,
-      status: "enabled",
-      tools: [
-        {
-          pluginId: "mcp-demo",
-          name: "echo_text",
-          description: "echo",
-          inputSchema: {},
-          autoApprove: true,
-        },
-        {
-          pluginId: "mcp-demo",
-          name: "sum_numbers",
-          description: "sum",
-          inputSchema: {},
-          autoApprove: false,
-        },
-      ],
-      lastError: null,
-      updatedAt: "",
-    }),
-    1,
   );
   assert.equal(
     isPluginTampered({

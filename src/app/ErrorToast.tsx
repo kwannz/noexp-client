@@ -13,7 +13,7 @@ import type { ThreePartErrorView } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { cn, copyToClipboard } from "@/ui/utils";
 
-export const TOAST_INFO_DURATION_MS = 2200;
+const TOAST_INFO_DURATION_MS = 2200;
 export const TOAST_ERROR_DURATION_MS = 6500;
 export const TOAST_EXIT_DURATION_MS = 180;
 export const TOAST_COPIED_RESET_MS = 1800;

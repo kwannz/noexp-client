@@ -93,7 +93,7 @@ const globalResyncListeners = new Set<
 >();
 let activeDefaultClient: HttpShellClient | null = null;
 
-export function subscribeHttpAuthRequired(
+function subscribeHttpAuthRequired(
   handler: (notice: AuthRequiredNotice) => void,
 ): () => void {
   globalAuthListeners.add(handler);
@@ -119,10 +119,6 @@ export function subscribeTransportResync(
   return () => {
     globalResyncListeners.delete(handler);
   };
-}
-
-export function getActiveHttpShellClient(): HttpShellClient | null {
-  return activeDefaultClient;
 }
 
 interface BootstrapTokenResult {
@@ -216,7 +212,7 @@ function parseAppErrorRecord(
   };
 }
 
-export async function readStructuredHttpError(
+async function readStructuredHttpError(
   resp: Response,
   fallback: string,
 ): Promise<HttpShellAppError> {

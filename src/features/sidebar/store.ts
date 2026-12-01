@@ -5,7 +5,7 @@
  */
 import { create } from "zustand";
 
-export const UNDO_DELETE_DELAY_MS = 5000;
+const UNDO_DELETE_DELAY_MS = 5000;
 
 export type PostDeleteAction =
   | { type: "keep-active" }

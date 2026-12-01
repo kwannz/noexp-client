@@ -12,7 +12,7 @@ import type { Skill, SshHostState } from "@/core/bindings";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
-export const LOCALE_STORAGE_KEY = "noexp-locale";
+const LOCALE_STORAGE_KEY = "noexp-locale";
 const LEGACY_LOCALE_STORAGE_KEY = "prism-locale";
 
 export interface LocaleOption {
@@ -44,7 +44,7 @@ function isLocale(value: unknown): value is Locale {
   return value === "en" || value === "zh-CN" || value === "zh-TW";
 }
 
-export function normalizeBrowserLocale(lang: string | undefined | null): Locale {
+function normalizeBrowserLocale(lang: string | undefined | null): Locale {
   if (!lang) return "en";
   const normalized = lang.trim().toLowerCase().replace(/_/g, "-");
   if (!normalized) return "en";

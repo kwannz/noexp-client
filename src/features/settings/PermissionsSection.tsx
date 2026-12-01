@@ -16,7 +16,7 @@ import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Switch } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 
-export const QUICK_ALLOW_PREFIXES: readonly string[] = [
+const QUICK_ALLOW_PREFIXES: readonly string[] = [
   "pnpm test:*",
   "cargo test:*",
   "git status:*",

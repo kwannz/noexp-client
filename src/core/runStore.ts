@@ -36,7 +36,7 @@ export interface RunRuntimeState {
   updatedAt: number;
 }
 
-export function isTerminalHarnessPhase(phase: RunPhase): boolean {
+function isTerminalRunPhase(phase: RunPhase): boolean {
   switch (phase) {
     case "completed":
     case "cancelled":
@@ -142,7 +142,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (!seqCheck.ok) {
       return { applied: false, gap: seqCheck.gap };
     }
-    const incomingTerminal = Boolean(ev.terminal) || isTerminalHarnessPhase(ev.phase);
+    const incomingTerminal = Boolean(ev.terminal) || isTerminalRunPhase(ev.phase);
     if (existing?.terminal && !incomingTerminal) {
       console.error(
         `[RUN-050] Rejected non-terminal phase '${ev.phase}' after terminal phase '${existing.phase}' for run ${ev.runId}`,

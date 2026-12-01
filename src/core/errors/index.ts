@@ -1,7 +1,7 @@
 import type { AppErrorPayload, ErrorClass } from "@/core/bindings";
 import type { TranslateFn } from "@/core/i18n";
 
-export const FRONTEND_UNEXPECTED_ERROR_CODE = "UI-001";
+const FRONTEND_UNEXPECTED_ERROR_CODE = "UI-001";
 
 const BACKEND_CODE_RE = /\b([A-Z]{2,6}-\d{3,4})\b/;
 
@@ -77,7 +77,7 @@ function isErrorClass(val: unknown): val is ErrorClass {
   return val === "user_fixable" || val === "transient" || val === "bug";
 }
 
-export function normalizeSourceFile(file: unknown): string | null {
+function normalizeSourceFile(file: unknown): string | null {
   if (typeof file !== "string") return null;
   const trimmed = file.trim().replace(/\\/g, "/");
   return trimmed.length > 0 ? trimmed : null;
@@ -94,7 +94,7 @@ function normalizeSourceLine(line: unknown): number | null {
   return null;
 }
 
-export function formatSourceLocation(
+function formatSourceLocation(
   sourceFile: string | null,
   sourceLine: number | null,
 ): string | null {
@@ -308,7 +308,7 @@ export function extractErrorMessage(err: unknown): string {
   return parseAppError(err).message;
 }
 
-export function formatDiagnosticText(parsed: ParsedAppError): string {
+function formatDiagnosticText(parsed: ParsedAppError): string {
   const lines = [
     `code: ${parsed.code}`,
     `class: ${parsed.class}`,
@@ -329,7 +329,7 @@ export function formatDiagnosticText(parsed: ParsedAppError): string {
   return lines.join("\n");
 }
 
-export function formatDiagnosticJson(parsed: ParsedAppError): string {
+function formatDiagnosticJson(parsed: ParsedAppError): string {
   return JSON.stringify(
     {
       code: parsed.code,
@@ -390,7 +390,7 @@ export function isUserApprovalDecline(err: unknown): boolean {
   );
 }
 
-export function isAuthUnauthorizedError(
+function isAuthUnauthorizedError(
   parsed: Pick<ParsedAppError, "code" | "message" | "detail">,
   rawErr?: unknown,
 ): boolean {
@@ -414,7 +414,7 @@ export function isAuthUnauthorizedError(
   );
 }
 
-export function isGatewayCredentialError(
+function isGatewayCredentialError(
   parsed: Pick<ParsedAppError, "code" | "hasBackendCode" | "message" | "detail" | "causes">,
   rawErr?: unknown,
 ): boolean {

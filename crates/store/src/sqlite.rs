@@ -16,8 +16,14 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> AppResult<Self> {
-        let mode = SecretBackendMode::from_non_entrypoint_env()?;
-        Self::open_with_secret_mode(path, mode)
+        let path_ref = path.as_ref();
+        if let Some(parent) = path_ref.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::for_db_path(path_ref)?);
+        Self::open_with_secret_backend(path_ref, secrets)
     }
 
     pub fn open_with_secret_mode(

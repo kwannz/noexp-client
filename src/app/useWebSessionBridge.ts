@@ -12,7 +12,11 @@ import type {
   ConversationTreeView,
   ErrorHotspot,
 } from "@/core/bindings";
-import { parseAppError, type ThreePartErrorView } from "@/core/errors";
+import {
+  buildFeedbackPrefill,
+  parseAppError,
+  type ThreePartErrorView,
+} from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
 import { getActiveRunIdForConversation } from "@/core/runStore";
 import { ipc, isTauriRuntime } from "@/core/transport";
@@ -198,15 +202,11 @@ export function useWebSessionBridge({
   const handleReportErrorView = useCallback(
     (view: ThreePartErrorView) => {
       useLayoutStore.getState().openDiagnosticsTab("feedback");
-      void useFeedbackStore.getState().prepareFromError({
-        title: `[${view.code}]${view.sourceLocation ? ` (${view.sourceLocation})` : ""}`,
-        errorCode: view.code,
-        sourceFile: view.sourceFile,
-        sourceLine: view.sourceLine,
-        modulePath: view.modulePath,
-        runId: view.runId,
-        conversationId: activeConvIdRef.current,
-      });
+      void useFeedbackStore
+        .getState()
+        .prepareFromError(
+          buildFeedbackPrefill(view, view.runId, activeConvIdRef.current),
+        );
     },
     [activeConvIdRef],
   );

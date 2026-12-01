@@ -2,7 +2,7 @@ import type { MessageNode } from "@/core/bindings";
 
 export const DEFAULT_OVERSCAN_ITEMS = 4;
 export const DEFAULT_MESSAGE_GAP_PX = 24;
-export const DEFAULT_MIN_MESSAGE_HEIGHT_PX = 84;
+const DEFAULT_MIN_MESSAGE_HEIGHT_PX = 84;
 
 /**
  * Estimates initial pixel height of an unmeasured message so scrollbar sizing

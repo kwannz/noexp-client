@@ -17,7 +17,7 @@ import { useWorkflowStore } from "@/features/workflows/store";
 export type SplitPaneTab = "browser" | "preview" | "terminal";
 
 export const GROUNDING_WARNINGS_STORAGE_KEY = "noexp-grounding-warnings-v1";
-export const MAX_PERSISTED_GROUNDING_MESSAGES = 200;
+const MAX_PERSISTED_GROUNDING_MESSAGES = 200;
 
 interface StorageLike {
   getItem(key: string): string | null;

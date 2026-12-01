@@ -35,6 +35,7 @@ impl LocalWorkspaceHost {
         }
     }
 
+    // integration-test-hook: crates/drivers/tests/workspace_host_tests.rs
     pub fn with_terminal_limits(default_timeout: Duration, max_capture_bytes: usize) -> Self {
         Self {
             terminal: ManagedTerminal::with_limits(default_timeout, max_capture_bytes),

@@ -173,10 +173,12 @@ impl RunEngine {
         self
     }
 
+    // integration-test-hook: crates/core/tests/concurrency_recovery.rs
     pub fn current_tool_concurrency(&self) -> usize {
         self.concurrency.current_cap()
     }
 
+    // integration-test-hook: crates/core/tests/concurrency_recovery.rs
     pub fn with_retry_base_backoff(mut self, base: Duration) -> Self {
         self.retry_base_backoff = base;
         self
@@ -305,10 +307,8 @@ impl RunEngine {
     /// fast-fail error emits terminal events on another Tokio worker thread.
     pub(crate) async fn run_spawned(self, prepared: PreparedRun, sink: Arc<dyn EventSink>) {
         tokio::time::sleep(Duration::from_millis(SPAWN_START_DEFER_MS)).await;
-        let (result, tracked_sink, identity, _guard) =
-            self.run_guarded_inner(prepared, sink).await;
-        if let Err(err) = result {
-            emit_terminal_failure_if_missing(&tracked_sink, &identity, &err);
+        if let Err(err) = self.execute_run(prepared, sink).await {
+            tracing::debug!(error = %err, "Spawned run terminated with error (terminal event emitted)");
         }
     }
 

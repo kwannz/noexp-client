@@ -265,6 +265,7 @@ pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
 }
 
 /// Starts the HTTP shell in loopback-only mode with an externally constructed `AppContext`.
+// integration-test-hook: crates/server/tests/*
 pub async fn start_server_with_context(
     ctx: AppContext,
     dist_dir: PathBuf,

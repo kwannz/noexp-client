@@ -16,7 +16,7 @@ import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
 
-export const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
+const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
 export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
   const width =

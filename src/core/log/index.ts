@@ -8,7 +8,7 @@ export function reportClientLog(entry: ClientLogEntry): void {
   });
 }
 
-export function logUiError(
+function logUiError(
   moduleName: string,
   event: string,
   err: unknown,
