@@ -225,6 +225,43 @@ pub fn compile_prompt_with_rag(
     )
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct BaseSystemPrompt {
+    pub(crate) layer1: String,
+    pub(crate) layer2: Option<String>,
+    pub(crate) layer3: Option<String>,
+    pub(crate) system_prompt: String,
+}
+
+/// Builds the static L1 + L2 + L3 system prompt layers once per turn so compaction assessment
+/// and final prompt compilation never render L1/L2/L3 twice (Card 3.4 / M13 #7).
+pub(crate) fn build_base_system_prompt(
+    config: &GlobalConfig,
+    preset: Option<&Skill>,
+    enable_thinking: bool,
+    enable_browser: bool,
+) -> BaseSystemPrompt {
+    let layer1 = build_layer1_protocol(enable_thinking);
+    let layer2 = build_layer2_global_rules(&config.global_user_rules);
+    let layer3 = build_layer3_preset_and_tools(preset, enable_browser);
+
+    let mut system_sections = Vec::with_capacity(3);
+    system_sections.push(layer1.as_str());
+    if let Some(ref l2) = layer2 {
+        system_sections.push(l2.as_str());
+    }
+    if let Some(ref l3) = layer3 {
+        system_sections.push(l3.as_str());
+    }
+    let system_prompt = system_sections.join("\n\n");
+    BaseSystemPrompt {
+        layer1,
+        layer2,
+        layer3,
+        system_prompt,
+    }
+}
+
 /// Compiles the final prompt payload and layered `TokenBudget` respecting active
 /// (non-restored) `CompactionSegment`s and per-model token calibration (Section 6.5 / T-07 / C-02).
 /// Uses stored `MessageNode.token_count` for O(N) turn-time compilation without re-scanning history.
@@ -243,18 +280,39 @@ pub fn compile_prompt_with_segments(
     enable_thinking: bool,
     enable_browser: bool,
 ) -> CompiledPrompt {
-    let layer1 = build_layer1_protocol(enable_thinking);
-    let layer2 = build_layer2_global_rules(&config.global_user_rules);
-    let layer3 = build_layer3_preset_and_tools(preset, enable_browser);
+    let base = build_base_system_prompt(config, preset, enable_thinking, enable_browser);
+    compile_prompt_with_base_system(
+        &base,
+        rolling_summary,
+        active_path,
+        segments,
+        rag_docs,
+        stored_outputs_count,
+        context_window,
+        calibration_factor,
+        window_is_estimated,
+    )
+}
 
-    let mut system_sections = vec![layer1.clone()];
-    if let Some(ref l2) = layer2 {
-        system_sections.push(l2.clone());
-    }
-    if let Some(ref l3) = layer3 {
-        system_sections.push(l3.clone());
-    }
-    let system_prompt = system_sections.join("\n\n");
+/// Single-pass prompt & budget compilation reusing a pre-built [`BaseSystemPrompt`] (M13 #7).
+/// Computes `calculate_token_budget_with_extras` exactly once per turn.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_prompt_with_base_system(
+    base: &BaseSystemPrompt,
+    rolling_summary: Option<&str>,
+    active_path: &[MessageNode],
+    segments: &[CompactionSegment],
+    rag_docs: &[MemorySearchHit],
+    stored_outputs_count: usize,
+    context_window: u32,
+    calibration_factor: f64,
+    window_is_estimated: bool,
+) -> CompiledPrompt {
+    let system_prompt = base.system_prompt.clone();
+    let layer2_str = match base.layer2.as_deref() {
+        Some(s) => s,
+        None => "",
+    };
 
     let clean_summary = rolling_summary.map(str::trim).filter(|s| !s.is_empty());
 
@@ -310,20 +368,29 @@ pub fn compile_prompt_with_segments(
         .cloned()
         .collect();
 
-    let base_budget = calculate_token_budget_with_extras(
-        &layer1,
-        layer2.as_deref().unwrap_or(""),
-        layer3.as_deref(),
+    let mut budget = calculate_token_budget_with_extras(
+        &base.layer1,
+        layer2_str,
+        base.layer3.as_deref(),
         clean_summary,
         &effective_nodes,
         context_window,
         0,
         stored_outputs_count,
     );
-    let base_total_with_segments = base_budget
-        .total_context_tokens
-        .saturating_sub(trim_saved_tokens)
-        .saturating_add(summary_segment_tokens);
+    budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
+    budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
+    budget.compacted_saved_tokens = compacted_saved_tokens;
+    budget.active_compactions_count = active_segments.len() as u32;
+    budget.calibration_factor = calibration_factor;
+    budget.window_is_estimated = window_is_estimated;
+
+    let base_total_with_segments = budget
+        .system_protocol_tokens
+        .saturating_add(budget.global_rules_tokens)
+        .saturating_add(budget.skill_tokens)
+        .saturating_add(budget.summary_tokens)
+        .saturating_add(budget.history_tokens);
 
     let remaining_window = context_window.saturating_sub(base_total_with_segments);
     let rag_budget_tokens = if context_window > RAG_GENERATION_RESERVE_TOKENS * 2 {
@@ -414,30 +481,12 @@ pub fn compile_prompt_with_segments(
         });
     }
 
-    let mut budget = calculate_token_budget_with_extras(
-        &layer1,
-        layer2.as_deref().unwrap_or(""),
-        layer3.as_deref(),
-        clean_summary,
-        &effective_nodes,
-        context_window,
-        rag_tokens,
-        stored_outputs_count,
-    );
-    budget.history_tokens = budget.history_tokens.saturating_sub(trim_saved_tokens);
-    budget.summary_tokens = budget.summary_tokens.saturating_add(summary_segment_tokens);
-    budget.compacted_saved_tokens = compacted_saved_tokens;
-    budget.active_compactions_count = active_segments.len() as u32;
-    budget.calibration_factor = calibration_factor;
-    budget.window_is_estimated = window_is_estimated;
-
-    let raw_total = budget
-        .system_protocol_tokens
-        .saturating_add(budget.global_rules_tokens)
-        .saturating_add(budget.skill_tokens)
-        .saturating_add(budget.summary_tokens)
-        .saturating_add(budget.history_tokens)
-        .saturating_add(u32::try_from(budget.rag_tokens).unwrap_or(u32::MAX));
+    budget.rag_tokens = rag_tokens;
+    let rag_tokens_u32 = match u32::try_from(budget.rag_tokens) {
+        Ok(v) => v,
+        Err(_) => u32::MAX,
+    };
+    let raw_total = base_total_with_segments.saturating_add(rag_tokens_u32);
     let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
         ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
     } else {

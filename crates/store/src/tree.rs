@@ -47,8 +47,7 @@ impl TreeEngine {
     }
 
     pub fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
-        let view = self.get_tree_view(conversation_id)?;
-        Ok(view.active_path)
+        self.store.get_active_path_nodes(conversation_id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -187,8 +186,9 @@ impl TreeEngine {
     }
 
     pub fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget> {
-        let view = self.get_tree_view(conversation_id)?;
-        Ok(view.budget)
+        let conversation = self.store.get_conversation(conversation_id)?;
+        let active_path = self.store.get_active_path_nodes(conversation_id)?;
+        self.compute_budget_for(&conversation, &active_path)
     }
 
     fn compute_budget_for(

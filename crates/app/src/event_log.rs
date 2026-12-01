@@ -8,9 +8,10 @@ use kernel::RunEvent;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
-/// Live broadcast channel capacity kept at 512 so slow live subscribers still observe
-/// `RecvError::Lagged` and trigger client resync while the replay buffer holds deeper history.
-pub const EVENT_BROADCAST_CAPACITY: usize = 512;
+/// Live broadcast channel capacity expanded to 4096 (Card 3.5) to eliminate transient
+/// `RecvError::Lagged` flashes under concurrent sub-runs and high-frequency terminal streams,
+/// while still bounding memory and falling back to replay/resync on extreme slow subscribers.
+pub const EVENT_BROADCAST_CAPACITY: usize = 4096;
 
 /// Bounded ring-buffer capacity for reconnect and sequence-gap replay.
 pub const EVENT_REPLAY_BUFFER_CAPACITY: usize = 8192;

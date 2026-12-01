@@ -9,6 +9,7 @@ use kernel::{
     RunErrorPayload, RunEvent, RunPhase, RunPhasePayload, RunTraceEvent, Store,
 };
 
+use crate::run::batch_sink::{CoalescingEventSink, SequencingSink};
 use crate::run::runner::PreparedRun;
 
 const INCREMENTAL_FLUSH_FIRST_N_DELTAS: u64 = 16;
@@ -157,7 +158,7 @@ enum PendingStoreAction {
 }
 
 pub(crate) struct TerminalTrackingSink {
-    inner: Arc<dyn EventSink>,
+    inner: CoalescingEventSink,
     root_run_id: String,
     persistence: Option<RunPersistenceContext>,
     runs: Mutex<HashMap<String, RunEventState>>,
@@ -167,7 +168,7 @@ impl TerminalTrackingSink {
     #[cfg(test)]
     pub(crate) fn new(inner: Arc<dyn EventSink>, root_run_id: impl Into<String>) -> Self {
         Self {
-            inner,
+            inner: CoalescingEventSink::new(Arc::new(SequencingSink::new(inner))),
             root_run_id: root_run_id.into(),
             persistence: None,
             runs: Mutex::new(HashMap::new()),
@@ -195,7 +196,7 @@ impl TerminalTrackingSink {
             );
         }
         Self {
-            inner,
+            inner: CoalescingEventSink::new(Arc::new(SequencingSink::new(inner))),
             root_run_id: prepared.run_id.clone(),
             persistence: Some(RunPersistenceContext {
                 store,
@@ -206,6 +207,10 @@ impl TerminalTrackingSink {
             }),
             runs: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn flush(&self) {
+        self.inner.flush();
     }
 
     fn lock_runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunEventState>> {

@@ -339,7 +339,8 @@ async fn phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_
             break;
         }
     }
-    for idx in 0..2_000_u32 {
+    let overflow_count = (app::event_log::EVENT_BROADCAST_CAPACITY + 512) as u32;
+    for idx in 0..overflow_count {
         broadcast_for_lag.emit(RunEvent::Phase(RunPhasePayload {
             run_id: format!("lag-run-{idx}"),
             conversation_id: "lag-conv".to_string(),

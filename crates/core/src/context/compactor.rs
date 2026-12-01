@@ -26,6 +26,73 @@ pub struct CompactionReport {
     pub cancelled: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CompactionDecision {
+    NoneNeeded,
+    /// Utilization exceeded soft threshold (>60% / >80%) but still fits in `context_window`:
+    /// send this turn immediately and compact asynchronously after the turn completes (M13 #4).
+    DeferAfterTurn {
+        utilization_pct: f64,
+        total_context_tokens: u32,
+    },
+    /// Prompt literally cannot fit (`total_context_tokens >= context_window`):
+    /// must compact synchronously before sending and display "正在整理上下文" (M13 #4).
+    SyncRequiredOverflow {
+        utilization_pct: f64,
+        total_context_tokens: u32,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CompactionAssessment {
+    pub(crate) segments: Vec<CompactionSegment>,
+    pub(crate) decision: CompactionDecision,
+}
+
+/// Evaluates compaction necessity once using stored `MessageNode.token_count` and returns
+/// already-loaded compaction segments so the caller does not reload or re-budget them (M13 #4/#7).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assess_compaction_need(
+    store: &dyn Store,
+    fixed_system_prompt: &str,
+    conversation_id: &str,
+    rolling_summary: Option<&str>,
+    active_path: &[MessageNode],
+    stored_outputs_count: usize,
+    context_window: u32,
+    calibration_factor: f64,
+    window_is_estimated: bool,
+) -> AppResult<CompactionAssessment> {
+    let segments = store.list_compaction_segments(conversation_id)?;
+    let budget = compute_effective_budget(
+        fixed_system_prompt,
+        rolling_summary,
+        active_path,
+        &segments,
+        stored_outputs_count,
+        context_window,
+        calibration_factor,
+        window_is_estimated,
+    );
+    validate_single_message_fits(active_path, budget.system_protocol_tokens, context_window)?;
+
+    let decision = if context_window > 0 && budget.total_context_tokens >= context_window {
+        CompactionDecision::SyncRequiredOverflow {
+            utilization_pct: budget.utilization_pct,
+            total_context_tokens: budget.total_context_tokens,
+        }
+    } else if budget.utilization_pct > LEVEL2_TRIM_THRESHOLD_PCT {
+        CompactionDecision::DeferAfterTurn {
+            utilization_pct: budget.utilization_pct,
+            total_context_tokens: budget.total_context_tokens,
+        }
+    } else {
+        CompactionDecision::NoneNeeded
+    };
+
+    Ok(CompactionAssessment { segments, decision })
+}
+
 fn node_tokens(node: &MessageNode) -> u32 {
     if node.token_count > 0 {
         node.token_count

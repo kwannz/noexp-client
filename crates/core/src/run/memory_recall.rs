@@ -309,7 +309,7 @@ pub(crate) async fn compute_active_tool_flags(
     let enable_browser = browser_available
         && (is_browser_tool_enabled(preset, composer_enable_browser) || browser_granted);
 
-    let (has_any_ssh_profiles, has_connected_ssh) = match ssh.list_profiles().await {
+    let (has_any_ssh_profiles, has_connected_ssh) = match ssh.probe_profiles_cached().await {
         Ok(profiles) => {
             let any = !profiles.is_empty();
             let connected = profiles.iter().any(|p| {
