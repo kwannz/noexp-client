@@ -301,10 +301,10 @@ fn phase3a_version_milestones_idempotent_seeding_and_semver_validation() {
     }
 
     // Valid SemVer tags accepted (including prerelease)
-    let v04 = ctx
+    let v05 = ctx
         .save_version_milestone(VersionMilestone {
-            version: "0.4.0".to_string(),
-            tag: "v0.4.0-rc.1".to_string(),
+            version: "0.5.0".to_string(),
+            tag: "v0.5.0-rc.1".to_string(),
             title: "Next Iteration Candidate".to_string(),
             summary: "Extended analytics and mobile responsive polish".to_string(),
             released_at: String::new(),
@@ -313,10 +313,10 @@ fn phase3a_version_milestones_idempotent_seeding_and_semver_validation() {
                 "Add mobile compact layout".to_string(), // deduped
             ],
         })
-        .expect("save v0.4.0-rc.1");
-    assert_eq!(v04.tag, "v0.4.0-rc.1");
-    assert_eq!(v04.changes.len(), 1);
-    assert!(!v04.released_at.is_empty());
+        .expect("save v0.5.0-rc.1");
+    assert_eq!(v05.tag, "v0.5.0-rc.1");
+    assert_eq!(v05.changes.len(), 1);
+    assert!(!v05.released_at.is_empty());
 
     let after = ctx.list_seeded_version_milestones().expect("list after save");
     assert_eq!(after.len(), 5);
