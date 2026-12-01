@@ -223,7 +223,7 @@ async fn r07_first_byte_timeout_triggers_promptly_when_gateway_hangs() {
 }
 
 #[tokio::test]
-async fn r07_chunk_idle_timeout_triggers_after_partial_stream_stalls() {
+async fn r07_chunk_idle_timeout_stops_retries_and_preserves_partial_stream() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
 
@@ -270,7 +270,7 @@ async fn r07_chunk_idle_timeout_triggers_after_partial_stream_stalls() {
         .expect_err("stalled SSE stream should hit idle timeout");
 
     let elapsed = start.elapsed();
-    assert!(err.retryable, "stream idle timeout must be retryable");
+    assert!(!err.retryable, "B8: the idle wait budget must not restart through retries");
     assert_eq!(err.partial_content, "partial");
     assert!(
         err.error.to_string().contains("stream idle timeout"),

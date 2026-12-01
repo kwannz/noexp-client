@@ -447,7 +447,9 @@ impl HttpModelClient {
                             protocol.label(),
                             wait_limit.as_millis()
                         )),
-                        retryable: true,
+                        // The stream wait budget is exhausted. Restarting the attempt would
+                        // multiply the idle deadline and discard the partial reply (B8).
+                        retryable: false,
                         partial_content: content_buf,
                         partial_reasoning: reasoning_buf,
                     });

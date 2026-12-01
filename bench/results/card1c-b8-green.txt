@@ -1,0 +1,8 @@
+   Compiling net v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-c/crates/net)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.27s
+     Running tests/stage4_retry_timeout.rs (target/debug/build/net/83d381abd5020cb5/out/stage4_retry_timeout-83d381abd5020cb5)
+
+running 1 test
+test r07_chunk_idle_timeout_stops_retries_and_preserves_partial_stream ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
