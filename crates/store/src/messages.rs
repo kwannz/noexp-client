@@ -283,6 +283,84 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Deletes a leaf message node (e.g. an empty failed/cancelled assistant placeholder)
+    /// and detaches it cleanly from its parent's `children_ids` and `active_child_id`.
+    pub fn delete_message_node(&self, message_id: &str) -> AppResult<bool> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().db()?;
+
+        let existing: Option<(String, Option<String>, String)> = tx
+            .query_row(
+                "SELECT conversation_id, parent_id, children_ids_json
+                 FROM message_nodes WHERE id = ?1",
+                params![message_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .db()?;
+        let Some((conversation_id, parent_id, children_json)) = existing else {
+            return Ok(false);
+        };
+        let own_children: Vec<String> = serde_json::from_str(&children_json)?;
+        if !own_children.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "Cannot delete non-leaf message node {message_id} with {} child(ren)",
+                own_children.len()
+            )));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        if let Some(pid) = parent_id {
+            let parent_row: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT children_ids_json, active_child_id
+                     FROM message_nodes WHERE id = ?1",
+                    params![pid],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .db()?;
+            if let Some((parent_children_json, active_child)) = parent_row {
+                let mut children: Vec<String> = serde_json::from_str(&parent_children_json)?;
+                children.retain(|cid| cid != message_id);
+                let next_active = if active_child.as_deref() == Some(message_id) {
+                    children.last().cloned()
+                } else {
+                    active_child
+                };
+                let updated_children_json = serde_json::to_string(&children)?;
+                tx.execute(
+                    "UPDATE message_nodes
+                     SET children_ids_json = ?1, active_child_id = ?2
+                     WHERE id = ?3",
+                    params![updated_children_json, next_active, pid],
+                )
+                .db()?;
+            }
+        } else {
+            tx.execute(
+                "UPDATE conversations
+                 SET root_message_id = NULL
+                 WHERE id = ?1 AND root_message_id = ?2",
+                params![conversation_id, message_id],
+            )
+            .db()?;
+        }
+
+        tx.execute(
+            "DELETE FROM message_nodes WHERE id = ?1",
+            params![message_id],
+        )
+        .db()?;
+        tx.execute(
+            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+            params![now, conversation_id],
+        )
+        .db()?;
+        tx.commit().db()?;
+        Ok(true)
+    }
+
     pub fn set_message_muted(
         &self,
         conversation_id: &str,

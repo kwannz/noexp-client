@@ -42,6 +42,7 @@ pub trait Store: Send + Sync {
     fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode>;
     fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     fn set_active_child(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<()>;
+    fn delete_message_node(&self, message_id: &str) -> AppResult<bool>;
     fn set_message_muted(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<MessageNode>;
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;

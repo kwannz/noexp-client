@@ -286,6 +286,14 @@ impl HarnessRunner {
         };
         span.record("duration_ms", started_at.elapsed().as_millis() as u64);
         if let Err(ref err) = result {
+            let (saved_content, saved_reasoning) = partial_buf.snapshot();
+            self.cleanup_empty_assistant_if_needed(
+                &identity.run_id,
+                &identity.assistant_message_id,
+                &saved_content,
+                &saved_reasoning,
+                "run_failed",
+            );
             span.record("error_code", err.code());
             log_app_error(&identity.run_id, &identity.conversation_id, "run_failed", err);
         }

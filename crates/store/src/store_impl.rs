@@ -140,6 +140,10 @@ impl Store for SqliteStore {
         SqliteStore::set_active_child(self, conversation_id, parent_id, child_id)
     }
 
+    fn delete_message_node(&self, message_id: &str) -> AppResult<bool> {
+        SqliteStore::delete_message_node(self, message_id)
+    }
+
     fn set_message_muted(
         &self,
         conversation_id: &str,

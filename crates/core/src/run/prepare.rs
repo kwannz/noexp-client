@@ -57,9 +57,31 @@ impl HarnessRunner {
             )?;
         }
 
-        let effective_parent_id = match &req.parent_id {
-            Some(pid) if !pid.trim().is_empty() => Some(pid.clone()),
-            _ => {
+        let requested_parent_id = req
+            .parent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|pid| !pid.is_empty());
+        let effective_parent_id = match requested_parent_id {
+            Some(pid) => match self.store.get_message_node(pid) {
+                Ok(_) => Some(pid.to_string()),
+                Err(AppError::NotFound(_)) => {
+                    tracing::info!(
+                        code = "RUN-018",
+                        conversation_id = %req.conversation_id,
+                        stale_parent_id = %pid,
+                        "Requested parent_id no longer exists (cleaned up empty placeholder); attaching to active path tip"
+                    );
+                    if conv.root_message_id.is_some() {
+                        let active_path = self.store.get_active_path(&req.conversation_id)?;
+                        active_path.last().map(|node| node.id.clone())
+                    } else {
+                        None
+                    }
+                }
+                Err(err) => return Err(err),
+            },
+            None => {
                 if conv.root_message_id.is_some() {
                     let active_path = self.store.get_active_path(&req.conversation_id)?;
                     active_path.last().map(|node| node.id.clone())

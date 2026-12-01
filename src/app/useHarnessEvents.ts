@@ -160,6 +160,57 @@ export function useHarnessEvents({
             if (ev.messageId) {
               attemptTracker.clear(ev.messageId);
             }
+            if (ev.phase === "failed" || ev.phase === "cancelled") {
+              if (ev.messageId) {
+                const targetId = ev.messageId;
+                setTreeView((prev) => {
+                  if (!prev || prev.conversation.id !== ev.conversationId) {
+                    return prev;
+                  }
+                  const target = prev.nodes[targetId];
+                  if (
+                    !target ||
+                    target.role !== "assistant" ||
+                    target.content.trim().length > 0 ||
+                    (target.reasoning && target.reasoning.trim().length > 0)
+                  ) {
+                    return prev;
+                  }
+                  const nextNodes = { ...prev.nodes };
+                  delete nextNodes[targetId];
+                  if (target.parentId && nextNodes[target.parentId]) {
+                    const parent = nextNodes[target.parentId];
+                    const nextChildren = parent.childrenIds.filter(
+                      (cid) => cid !== targetId,
+                    );
+                    nextNodes[target.parentId] = {
+                      ...parent,
+                      childrenIds: nextChildren,
+                      activeChildId:
+                        parent.activeChildId === targetId
+                          ? (nextChildren[nextChildren.length - 1] ?? null)
+                          : parent.activeChildId,
+                    };
+                  }
+                  return {
+                    ...prev,
+                    nodes: nextNodes,
+                    activePath: prev.activePath.filter((n) => n.id !== targetId),
+                  };
+                });
+              }
+              if (activeConvIdRef.current === ev.conversationId) {
+                void ipc
+                  .getConversationTree(ev.conversationId)
+                  .then(setTreeView)
+                  .catch((err) => {
+                    console.warn(
+                      "[noexp/chat] failed to refresh conversation tree after failed/cancelled run:",
+                      err,
+                    );
+                  });
+              }
+            }
           }
         }),
 
