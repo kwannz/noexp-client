@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Code2, Copy, Download, Play, Sparkles } from "lucide-react";
@@ -12,6 +12,8 @@ import {
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { copyToClipboard } from "@/ui/utils";
 import { Button, Tooltip } from "@/ui/primitives";
+
+const CODE_COPY_RESET_MS = 1800;
 
 function CodeBlockView({
   language,
@@ -28,6 +30,16 @@ function CodeBlockView({
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const previewable = isPreviewableLanguage(language);
   const lineCount = useMemo(() => code.split("\n").length, [code]);
   // Collapse long previewable artifacts (>24 lines) by default into a CREAO-style Interactive Artifact Card
@@ -42,7 +54,13 @@ function CodeBlockView({
   const handleCopy = async () => {
     if (await copyToClipboard(code)) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, CODE_COPY_RESET_MS);
     }
   };
 

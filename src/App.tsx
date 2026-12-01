@@ -555,7 +555,10 @@ export function App() {
         />
 
         {/* Center Chat Canvas */}
-        <main className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative">
+        <main
+          style={{ contain: "layout style" }}
+          className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
+        >
           <WorkspaceBar
             conversationId={activeConvId}
             onWorkspaceChanged={() => {

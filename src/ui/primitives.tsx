@@ -16,7 +16,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-all duration-[140ms] ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+          "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
           {
             "bg-elevated text-ink-primary border border-hairline hover:border-strong":
               variant === "default",
@@ -99,7 +99,7 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-[180ms] ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:opacity-40",
+        "relative inline-flex h-[18px] w-[32px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-[var(--dur-base)] ease-spring active:scale-[0.96] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:opacity-40",
         checked
           ? "bg-accent-warm border-accent-warm"
           : "bg-elevated border-strong",
@@ -107,7 +107,7 @@ export function Switch({
     >
       <span
         className={cn(
-          "pointer-events-none block h-3 w-3 rounded-full shadow-sm transition-transform duration-[180ms] ease-spring",
+          "pointer-events-none block h-3 w-3 rounded-full shadow-sm transition-transform duration-[var(--dur-base)] ease-spring",
           checked
             ? "translate-x-[15px] bg-accent-warm-ink"
             : "translate-x-[2px] bg-ink-secondary",
@@ -158,7 +158,7 @@ export function SegmentedControl<T extends string>({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-[200ms] ease-spring",
+          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-[var(--dur-base)] ease-spring",
           active ? "opacity-100" : "opacity-0",
         )}
         style={{
@@ -175,7 +175,7 @@ export function SegmentedControl<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-[150ms] active:scale-[0.97] whitespace-nowrap",
+              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-[var(--dur-fast)] active:scale-[0.97] whitespace-nowrap",
               size === "xs" ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[12px]",
               isSelected
                 ? "text-ink-primary"
@@ -305,27 +305,75 @@ export function Tooltip({
   );
 }
 
-// --- Animated Mount Hook (interruptible enter/exit with clean nested rAF cleanup) ---
+// --- Reduced-Motion Detection & Animated Mount Hook ---
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+export interface AnimatedMountTransitionParams {
+  open: boolean;
+  exitMs: number;
+  reducedMotion: boolean;
+  setMounted: (mounted: boolean) => void;
+  setVisible: (visible: boolean) => void;
+  scheduleFrame?: (cb: () => void) => number;
+  cancelFrame?: (id: number) => void;
+  scheduleTimeout?: (cb: () => void, ms: number) => number;
+  cancelTimeout?: (id: number) => void;
+}
+
+export function runAnimatedMountEffect({
+  open,
+  exitMs,
+  reducedMotion,
+  setMounted,
+  setVisible,
+  scheduleFrame = (cb) => requestAnimationFrame(cb),
+  cancelFrame = (id) => cancelAnimationFrame(id),
+  scheduleTimeout = (cb, ms) => window.setTimeout(cb, ms),
+  cancelTimeout = (id) => window.clearTimeout(id),
+}: AnimatedMountTransitionParams): () => void {
+  if (open) {
+    setMounted(true);
+    if (reducedMotion) {
+      setVisible(true);
+      return () => {};
+    }
+    let raf2 = 0;
+    const raf1 = scheduleFrame(() => {
+      raf2 = scheduleFrame(() => setVisible(true));
+    });
+    return () => {
+      cancelFrame(raf1);
+      cancelFrame(raf2);
+    };
+  }
+
+  setVisible(false);
+  if (reducedMotion || exitMs <= 0) {
+    setMounted(false);
+    return () => {};
+  }
+  const timer = scheduleTimeout(() => setMounted(false), exitMs);
+  return () => cancelTimeout(timer);
+}
+
 function useAnimatedMount(open: boolean, exitMs: number) {
   const [mounted, setMounted] = useState(open);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(() => open && prefersReducedMotion());
 
   useEffect(() => {
-    if (open) {
-      setMounted(true);
-      let raf2 = 0;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setVisible(true));
-      });
-      return () => {
-        cancelAnimationFrame(raf1);
-        cancelAnimationFrame(raf2);
-      };
-    } else {
-      setVisible(false);
-      const timer = window.setTimeout(() => setMounted(false), exitMs);
-      return () => window.clearTimeout(timer);
-    }
+    return runAnimatedMountEffect({
+      open,
+      exitMs,
+      reducedMotion: prefersReducedMotion(),
+      setMounted,
+      setVisible,
+    });
   }, [open, exitMs]);
 
   return { mounted, visible };
@@ -424,7 +472,7 @@ export function Dialog({
   return (
     <div
       className={cn(
-        "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-[180ms] ease-apple-out",
+        "fixed inset-0 z-[60] flex items-start justify-center bg-[var(--bg-backdrop)] backdrop-blur-[3px] pt-[11vh] px-4 transition-opacity duration-[var(--dur-base)] ease-apple-out",
         visible ? "opacity-100" : "opacity-0 pointer-events-none",
       )}
       onMouseDown={(e) => {
@@ -438,7 +486,7 @@ export function Dialog({
         aria-modal="true"
         aria-label={ariaLabel}
         className={cn(
-          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-[220ms] ease-spring focus:outline-none",
+          "w-full max-w-[560px] overflow-hidden rounded-xl bg-surface border border-hairline shadow-popover transition-[transform,opacity] duration-[var(--dur-panel)] ease-spring focus:outline-none",
           visible
             ? "opacity-100 translate-y-0 scale-100"
             : "opacity-0 translate-y-1.5 scale-[0.97]",
@@ -468,7 +516,7 @@ export function DrawerBackdrop({
       aria-hidden="true"
       onMouseDown={onClose}
       className={cn(
-        "fixed top-[52px] inset-x-0 bottom-0 z-[39] bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-[200ms] ease-apple-out",
+        "fixed top-[52px] inset-x-0 bottom-0 z-[39] bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-[var(--dur-base)] ease-apple-out",
         visible ? "opacity-100" : "opacity-0 pointer-events-none",
       )}
     />
@@ -501,7 +549,7 @@ export function Drawer({
   return (
     <div
       className={cn(
-        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end pointer-events-none transition-opacity duration-[200ms] ease-apple-out",
+        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end pointer-events-none transition-opacity duration-[var(--dur-base)] ease-apple-out",
         visible ? "opacity-100" : "opacity-0",
       )}
     >
@@ -512,7 +560,7 @@ export function Drawer({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "pointer-events-auto flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[240ms] ease-spring focus:outline-none",
+          "pointer-events-auto flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[var(--dur-panel)] ease-spring focus:outline-none",
           visible ? "translate-x-0" : "translate-x-full",
           widthClass,
         )}

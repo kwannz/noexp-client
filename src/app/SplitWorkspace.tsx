@@ -222,7 +222,7 @@ export function SplitWorkspace({
         <div
           aria-hidden={tab !== "terminal"}
           className={cn(
-            "absolute inset-0 transition-opacity duration-[160ms]",
+            "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
             tab === "terminal"
               ? "opacity-100 pointer-events-auto z-10"
               : "opacity-0 pointer-events-none z-0",
@@ -249,7 +249,7 @@ export function SplitWorkspace({
     return (
       <div
         className={cn(
-          "fixed inset-x-0 top-[52px] bottom-0 z-40 flex justify-end transition-opacity duration-[200ms] ease-apple-out",
+          "fixed inset-x-0 top-[52px] bottom-0 z-40 flex justify-end transition-opacity duration-[var(--dur-base)] ease-apple-out",
           open
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none",
@@ -261,8 +261,9 @@ export function SplitWorkspace({
           onMouseDown={onClose}
         />
         <aside
+          style={{ contain: "layout style" }}
           className={cn(
-            "relative z-10 h-full w-full sm:w-[460px] sm:max-w-[88vw] shadow-popover transition-transform duration-[240ms] ease-spring",
+            "relative z-10 h-full w-full sm:w-[460px] sm:max-w-[88vw] shadow-popover transition-transform duration-[var(--dur-panel)] ease-spring",
             open ? "translate-x-0" : "translate-x-full",
           )}
         >
@@ -276,20 +277,33 @@ export function SplitWorkspace({
     ? Math.max(widthPx, Math.round(viewportWidth * 0.66))
     : widthPx;
 
-  // Wide Desktop (>=1024px): 1:1 draggable width (transition-none while dragging)
+  // Wide Desktop (>=1024px): Reserve slot width discretely (NO per-frame width transition
+  // that would reflow <main> across 50+ chat turns) and glide the panel purely on the
+  // compositor via transform + opacity with CSS layout/style containment.
   return (
     <aside
       aria-hidden={!open}
-      style={{ width: open ? `${effectiveWidth}px` : "0px" }}
-      className={cn(
-        "shrink-0 h-full overflow-hidden",
-        isDragging
-          ? "transition-none"
-          : "transition-[width,opacity] duration-[240ms] ease-spring",
-        open ? "opacity-100" : "opacity-0 pointer-events-none",
-      )}
+      style={{
+        width: open ? `${effectiveWidth}px` : "0px",
+        contain: "layout style",
+      }}
+      className="relative shrink-0 h-full overflow-visible"
     >
-      <div style={{ width: `${effectiveWidth}px` }} className="h-full">
+      <div
+        style={{
+          width: `${effectiveWidth}px`,
+          contain: "layout style",
+        }}
+        className={cn(
+          "absolute top-0 right-0 bottom-0 h-full will-change-transform",
+          isDragging
+            ? "transition-none"
+            : "transition-[transform,opacity] duration-[var(--dur-panel)] ease-spring",
+          open
+            ? "translate-x-0 opacity-100 pointer-events-auto"
+            : "translate-x-full opacity-0 pointer-events-none",
+        )}
+      >
         {panelBody}
       </div>
     </aside>

@@ -622,7 +622,7 @@ export function ChatStream({
                   key={card.titleKey}
                   type="button"
                   onClick={() => handleStarterCardClick({ title, prompt })}
-                  className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-all duration-[160ms] ease-spring active:scale-[0.985] space-y-2 shadow-sm"
+                  className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-base)] ease-spring active:scale-[0.985] space-y-2 shadow-sm"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
@@ -847,7 +847,7 @@ export function ChatStream({
                 });
               }
             }}
-            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-all duration-[150ms] active:scale-[0.97] animate-surface-enter"
+            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] active:scale-[0.97] animate-surface-enter"
           >
             <ArrowDown className="h-3 w-3 text-accent-warm" />
             <span>{t("chat.jumpToLatest")}</span>

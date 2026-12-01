@@ -209,7 +209,7 @@ export function TopNav({
           type="button"
           onClick={onToggleModelPalette}
           className={cn(
-            "group flex items-center gap-1.5 sm:gap-2 h-8 px-2 sm:px-2.5 rounded-lg bg-elevated/90 hover:bg-elevated border transition-all duration-[150ms] ease-spring active:scale-[0.98] min-w-0",
+            "group flex items-center gap-1.5 sm:gap-2 h-8 px-2 sm:px-2.5 rounded-lg bg-elevated/90 hover:bg-elevated border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.98] min-w-0",
             modelPaletteOpen
               ? "border-strong"
               : "border-hairline hover:border-strong",
@@ -269,7 +269,7 @@ export function TopNav({
           </span>
           <ChevronDown
             className={cn(
-              "h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-[180ms] ease-spring",
+              "h-3.5 w-3.5 text-ink-muted group-hover:text-ink-primary shrink-0 transition-transform duration-[var(--dur-base)] ease-spring",
               modelPaletteOpen && "rotate-180",
             )}
           />
@@ -294,7 +294,7 @@ export function TopNav({
             onClick={onToggleSshDrawer}
             aria-label={t("nav.toggleSshAria")}
             className={cn(
-              "hidden sm:flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+              "hidden sm:flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
               sshActive ? "px-2 sm:px-2.5" : "w-8",
               sshOpen
                 ? "bg-elevated border-strong text-ink-primary"
@@ -326,7 +326,7 @@ export function TopNav({
               onClick={onToggleBudgetDrawer}
               aria-label={t("nav.toggleBudgetAria")}
               className={cn(
-                "flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                "flex items-center justify-center gap-1.5 h-8 rounded-lg border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
                 totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
                 budgetOpen
                   ? "bg-elevated border-strong text-ink-primary"
@@ -506,7 +506,7 @@ export function TopNav({
               type="button"
               onClick={onToggleSettings}
               className={cn(
-                "hidden md:flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                "hidden md:flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
                 !gatewayConnected
                   ? "bg-[var(--accent-warm-soft)] border-accent-warm/45 text-accent-warm"
                   : "bg-surface hover:bg-elevated border-hairline text-ink-primary",
@@ -546,7 +546,7 @@ export function TopNav({
               aria-expanded={langMenuOpen}
               aria-label={t("lang.switchAria")}
               className={cn(
-                "inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border text-[11.5px] font-medium transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                "inline-flex items-center justify-center gap-1 h-8 px-2 rounded-lg border text-[11.5px] font-medium transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] ease-spring active:scale-[0.97]",
                 langMenuOpen
                   ? "bg-elevated border-strong text-ink-primary"
                   : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
