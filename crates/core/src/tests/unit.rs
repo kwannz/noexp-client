@@ -550,7 +550,7 @@ fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
 // --- Migrated core unit tests (token estimator, RAG, SSH manager) ---
 use crate::context::calculate_token_budget;
 use kernel::{estimate_tokens, BrowserAction, RiskCategory};
-use net::default_models;
+use net::find_model;
 
 #[test]
 fn token_estimator_and_shared_dto_serialization() {
@@ -563,8 +563,9 @@ fn token_estimator_and_shared_dto_serialization() {
     assert_eq!(budget.context_window, 1000);
     assert!(budget.utilization_pct > 0.0);
 
-    // Verify camelCase & snake_case DTO contracts
-    assert_eq!(default_models().len(), 5);
+    // Verify camelCase & snake_case DTO contracts and known metadata lookup
+    assert!(find_model("claude-sonnet-4").is_some_and(|m| !m.is_estimated));
+    assert!(find_model("unknown-live-model").is_none());
     let risk_json = serde_json::to_string(&RiskCategory::CaptchaOr2fa).expect("serialize risk");
     assert_eq!(risk_json, "\"captcha_or_2fa\"");
 

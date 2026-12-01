@@ -224,11 +224,11 @@ export function useWorkspaceActions({
             models.some((m) => m.id === preset.defaultModel) ||
             customModelsRef.current.some((m) => m.id === preset.defaultModel));
         const model =
-          (presetModelAvailable ? preset.defaultModel : null) ??
-          selectedModelId ??
-          config?.defaultModel ??
-          models[0]?.id ??
-          "claude-sonnet-4";
+          (presetModelAvailable ? preset.defaultModel : null) ||
+          selectedModelId ||
+          config?.defaultModel ||
+          models[0]?.id ||
+          "";
         const created = await ipc.createConversation({
           title: preset ? `${preset.title} Session` : t("chat.newChatTitle"),
           model,

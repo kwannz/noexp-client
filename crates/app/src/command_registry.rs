@@ -215,7 +215,7 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     // --- Core Config, Models, Conversations & Runs ---
     sync_cmd!("get_config", Command::GetConfig => |ctx| ctx.get_config()?),
     sync_cmd!("save_config", Command::SaveConfig { config } => |ctx| ctx.save_config(&config)?),
-    sync_cmd!("list_models", Command::ListModels => |ctx| ctx.list_models()?),
+    async_cmd!("list_models", Command::ListModels => |ctx| ctx.list_models().await?),
     async_cmd!("sync_gateway_models", Command::SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?),
     async_cmd!("test_gateway_connection", Command::TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?),
     sync_cmd!("list_skills", Command::ListSkills => |ctx| ctx.list_skills()?),

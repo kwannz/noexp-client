@@ -8,8 +8,10 @@ use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec};
 const FALLBACK_INPUT_PRICE_PER_1K: f64 = 0.002;
 const FALLBACK_OUTPUT_PRICE_PER_1K: f64 = 0.008;
 
-/// Single curated model catalog (Rule 5 / A-08).
-pub fn default_models() -> Vec<ModelSpec> {
+/// Private pricing/metadata lookup table used ONLY to enrich real model IDs
+/// returned by a live gateway `/v1/models` response or an active conversation.
+/// Never exposed as a fallback list when the gateway is unconfigured or unreachable.
+fn known_model_metadata() -> Vec<ModelSpec> {
     vec![
         ModelSpec {
             id: "claude-sonnet-4".to_string(),
@@ -83,33 +85,42 @@ pub fn default_models() -> Vec<ModelSpec> {
 }
 
 pub fn find_model(model_id: &str) -> Option<ModelSpec> {
-    default_models().into_iter().find(|m| m.id == model_id)
+    known_model_metadata().into_iter().find(|m| m.id == model_id)
 }
 
-/// Discovers live models from an OpenAI-compatible gateway (`GET {base}/v1/models`),
-/// merging curated metadata from `default_models()` and synthesizing clean `ModelSpec`
-/// entries for dynamic models (e.g. `gpt-6-luna`, `gpt-6.1-terra`, `gpt-4o`).
+/// Discovers live models strictly from the configured gateway (`GET {base}/v1/models`),
+/// enriching known model IDs with pricing metadata via `find_model()` and synthesizing
+/// `is_estimated = true` metadata for unrecognized gateway-returned IDs.
 pub async fn sync_gateway_models(
     client: &reqwest::Client,
     config: &GlobalConfig,
 ) -> AppResult<Vec<ModelSpec>> {
-    if config.gateway_base_url.trim().is_empty() {
-        return Err(AppError::InvalidInput(
-            "gatewayBaseUrl cannot be empty".to_string(),
+    let base_url = config.gateway_base_url.trim();
+    if base_url.is_empty() {
+        return Err(AppError::coded(
+            "NET-010",
+            ErrorClass::UserFixable,
+            "Gateway URL is not configured",
         ));
     }
-    if config.api_key.trim().is_empty() {
-        return Err(AppError::InvalidInput(
-            "apiKey must be configured before syncing gateway models".to_string(),
+    let api_key = config.api_key.trim();
+    if api_key.is_empty() && !crate::enhancer::is_loopback_gateway_url(base_url) {
+        return Err(AppError::coded(
+            "NET-010",
+            ErrorClass::UserFixable,
+            "API key must be configured before syncing gateway models",
         ));
     }
 
-    let url = resolve_models_url(&config.gateway_base_url);
-    let response = client
+    let url = resolve_models_url(base_url);
+    let mut req = client
         .get(&url)
         .timeout(Duration::from_secs(15))
-        .bearer_auth(config.api_key.trim())
-        .header("Accept", "application/json")
+        .header("Accept", "application/json");
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+    let response = req
         .send()
         .await
         .map_err(|e| AppError::Gateway(format!("Failed to query gateway models at {url}: {e}")))?;

@@ -9,7 +9,7 @@ use tokio::sync::{oneshot, watch};
 
 use kernel::{GlobalConfig, ModelClient, ModelStreamRequest};
 use net::{
-    default_models, normalize_claude_messages, resolve_claude_messages_url, resolve_models_url,
+    find_model, normalize_claude_messages, resolve_claude_messages_url, resolve_models_url,
     resolve_openai_chat_url, should_use_native_claude_api, synthesize_model_spec, HttpModelClient,
     ThinkStreamParser,
 };
@@ -691,16 +691,25 @@ async fn gateway_http_200_error_payloads_and_claude_role_alternation() {
 
 #[tokio::test]
 async fn t09_curated_models_are_exact_and_synthesized_models_mark_is_estimated() {
-    // 1. All curated default models must be marked non-estimated.
-    let curated = default_models();
-    assert!(!curated.is_empty());
-    for model in &curated {
+    // 1. Known model metadata lookup helper returns exact pricing metadata only for known IDs.
+    for known_id in [
+        "claude-sonnet-4",
+        "gpt-4.1",
+        "o3-mini",
+        "deepseek-r1",
+        "gemini-2.5-pro",
+    ] {
+        let model = find_model(known_id).expect("known metadata entry must exist");
         assert!(
             !model.is_estimated,
-            "curated model `{}` must have is_estimated=false",
+            "known metadata entry `{}` must have is_estimated=false",
             model.id
         );
     }
+    assert!(
+        find_model("unknown-gateway-model").is_none(),
+        "unknown model ID must not match known pricing metadata"
+    );
 
     // 2. Synthesized models must always mark is_estimated=true even when explicit context is supplied.
     let synth_no_ctx = synthesize_model_spec("custom-llama-4", None, Some("meta"), None);

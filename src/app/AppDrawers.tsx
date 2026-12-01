@@ -13,6 +13,7 @@ import type {
 } from "@/core/bindings";
 import type { ThreePartErrorView } from "@/core/errors";
 import { useLayoutStore } from "@/core/layoutStore";
+import type { ModelCatalogStatus } from "@/core/models";
 import type { ThemePreference } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
 import type { AuthRequiredNotice } from "@/core/transport/httpShell";
@@ -44,6 +45,9 @@ export interface AppDrawersProps {
   customModelIds: string[];
   gatewayBaseUrl?: string;
   isLiveSynced: boolean;
+  modelCatalogStatus: ModelCatalogStatus;
+  modelCatalogError: string | null;
+  onOpenSettings: () => void;
   onSelectModel: (modelId: string) => void;
   onTogglePinModel: (modelId: string) => void;
   onAddCustomModel: (model: ModelSpec) => void;
@@ -124,6 +128,9 @@ export function AppDrawers(props: AppDrawersProps) {
         customModelIds={props.customModelIds}
         gatewayBaseUrl={props.gatewayBaseUrl}
         isLiveSynced={props.isLiveSynced}
+        catalogStatus={props.modelCatalogStatus}
+        catalogError={props.modelCatalogError}
+        onOpenSettings={props.onOpenSettings}
         onSelectModel={props.onSelectModel}
         onTogglePinModel={props.onTogglePinModel}
         onAddCustomModel={props.onAddCustomModel}
@@ -174,6 +181,8 @@ export function AppDrawers(props: AppDrawersProps) {
         showGatewaySendGuide={props.showGatewaySendGuide}
         config={props.config}
         models={props.catalogModels}
+        modelCatalogStatus={props.modelCatalogStatus}
+        modelCatalogError={props.modelCatalogError}
         theme={props.theme}
         onThemeChange={props.onThemeChange}
         onSaveConfig={props.onSaveConfig}

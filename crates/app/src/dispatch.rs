@@ -46,8 +46,19 @@ impl AppContext {
             .map(sanitize_config_for_client)
     }
 
-    pub fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
-        Ok(net::default_models())
+    /// Returns live models from the configured gateway (`/v1/models`).
+    /// When the gateway is unconfigured, returns an empty list rather than static defaults.
+    /// When configured but unreachable/failing, surfaces the explicit gateway error.
+    pub async fn list_models(&self) -> AppResult<Vec<ModelSpec>> {
+        let config = self.store.get_config()?;
+        let base_url = config.gateway_base_url.trim();
+        if base_url.is_empty()
+            || (config.api_key.trim().is_empty()
+                && !net::enhancer::is_loopback_gateway_url(base_url))
+        {
+            return Ok(Vec::new());
+        }
+        self.model_client.sync_gateway_models(&config).await
     }
 
     pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {

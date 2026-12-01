@@ -29,7 +29,7 @@ import {
   translateSshStatus,
   useI18n,
 } from "@/core/i18n";
-import { extractGatewayHost } from "@/core/models";
+import { extractGatewayHost, type ModelCatalogStatus } from "@/core/models";
 import {
   cn,
   formatContextWindow,
@@ -49,6 +49,7 @@ interface TopNavProps {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   activeModel: ModelSpec | null;
+  modelCatalogStatus?: ModelCatalogStatus;
   modelPaletteOpen: boolean;
   onToggleModelPalette: () => void;
   budget: TokenBudget | null;
@@ -85,6 +86,7 @@ export function TopNav({
   sidebarOpen,
   onToggleSidebar,
   activeModel,
+  modelCatalogStatus = "idle",
   modelPaletteOpen,
   onToggleModelPalette,
   budget,
@@ -213,9 +215,23 @@ export function TopNav({
               : "border-hairline hover:border-strong",
           )}
         >
-          <span className="h-2 w-2 rounded-full bg-accent-warm shrink-0" />
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full shrink-0",
+              activeModel
+                ? "bg-accent-warm"
+                : modelCatalogStatus === "error"
+                  ? "bg-accent-rose"
+                  : "bg-ink-muted",
+            )}
+          />
           <span className="text-[12.5px] sm:text-[13px] font-medium text-ink-primary truncate max-w-[120px] sm:max-w-[155px]">
-            {activeModel?.name ?? t("nav.selectModel")}
+            {activeModel?.name ??
+              (modelCatalogStatus === "unconfigured"
+                ? t("models.unconfiguredShort")
+                : modelCatalogStatus === "error"
+                  ? t("models.unavailableShort")
+                  : t("nav.selectModel"))}
           </span>
 
           {activeModel && (
