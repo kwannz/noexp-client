@@ -253,7 +253,11 @@ pub trait WorkspaceHost: Send + Sync {
     async fn merge_worktree_branch(&self, _root_path: &str, _branch_name: &str) -> AppResult<WorktreeMergeOutcome> { Ok(WorktreeMergeOutcome::Failed { reason: "worktree merge unsupported".to_string() }) }
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
+    async fn create_turn_checkpoint(&self, conversation_id: &str, cwd: &str, _turn_idx: u32, label: &str) -> AppResult<GitCheckpoint> { self.create_checkpoint(conversation_id, cwd, label).await }
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
+    async fn revert_file_to_checkpoint(&self, _cwd: &str, _snapshot_ref: &str, _file_path: &str) -> AppResult<String> { Err(AppError::InvalidInput("Single-file revert unsupported".to_string())) }
+    async fn delete_conversation_checkpoints(&self, _cwd: &str, _conversation_id: &str) -> AppResult<u32> { Ok(0) }
+    async fn migrate_legacy_checkpoints(&self, _cwd: &str, _checkpoints: &[GitCheckpoint]) -> AppResult<u32> { Ok(0) }
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
     async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> { self.exec_terminal(req, on_chunk).await }

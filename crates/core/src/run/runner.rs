@@ -55,8 +55,8 @@ use crate::run::memory_recall::{
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
     append_plan_markdown, build_provider_tool_lists, build_runtime_info_for_run,
-    finish_or_retry_grounding, maybe_run_post_turn_hooks, refresh_provider_tool_lists,
-    register_run_ledger, RunLedgerRegistry,
+    finish_or_retry_grounding, maybe_create_turn_checkpoint, maybe_run_post_turn_hooks,
+    refresh_provider_tool_lists, register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginSnapshotCache;
@@ -595,6 +595,16 @@ impl RunEngine {
             self.injections.register_active_run(&prepared.conversation_id, &prepared.run_id)
         });
         let mut strict_grounding_retried = false;
+
+        maybe_create_turn_checkpoint(
+            self,
+            &conversation,
+            &active_path,
+            &prepared,
+            has_bound_workspace,
+            &trace,
+        )
+        .await;
 
         loop {
             turn = turn.saturating_add(1);

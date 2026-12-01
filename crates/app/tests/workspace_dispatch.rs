@@ -265,6 +265,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                 Command::RollbackCheckpoint {
                     conversation_id: conv.id.clone(),
                     checkpoint_id: cp.id.clone(),
+                    truncate_conversation: None,
                 },
                 Arc::clone(&sink),
             )

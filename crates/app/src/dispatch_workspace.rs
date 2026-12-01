@@ -93,6 +93,14 @@ impl AppContext {
         };
 
         if let Some(host) = &self.workspace_host {
+            let active_dir = conv.worktree_path.as_deref().unwrap_or(&root_path);
+            let sink = self.broadcast_sink();
+            self.maybe_migrate_legacy_checkpoints_for_conv(
+                conversation_id,
+                active_dir,
+                Some(sink.as_ref()),
+            )
+            .await;
             let mut status = host
                 .inspect_workspace(&root_path, conv.worktree_path.as_deref())
                 .await?;
@@ -192,20 +200,8 @@ impl AppContext {
         conversation_id: &str,
         checkpoint_id: &str,
     ) -> AppResult<String> {
-        let conv = self.store.get_conversation(conversation_id)?;
-        let active_cwd = Self::active_workspace_dir(&conv)?;
-        let checkpoints = self.store.list_git_checkpoints(conversation_id)?;
-        let cp = checkpoints
-            .into_iter()
-            .find(|c| c.id == checkpoint_id)
-            .ok_or_else(|| AppError::NotFound(format!("Checkpoint not found: {checkpoint_id}")))?;
-        if let Some(host) = &self.workspace_host {
-            return host.rollback_checkpoint(&active_cwd, &cp.snapshot_ref).await;
-        }
-        Ok(format!(
-            "Checkpoint '{}' ({}) verified (WorkspaceHost driver not attached)",
-            cp.label, cp.snapshot_ref
-        ))
+        self.rollback_checkpoint_with_options(conversation_id, checkpoint_id, false, None)
+            .await
     }
 
     pub fn set_conversation_permission(

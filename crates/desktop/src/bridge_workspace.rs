@@ -86,6 +86,7 @@ pub async fn rollback_checkpoint(
     state: State<'_, AppContext>,
     conversation_id: String,
     checkpoint_id: String,
+    truncate_conversation: Option<bool>,
 ) -> AppResult<Value> {
     dispatch_tauri(
         app,
@@ -93,6 +94,27 @@ pub async fn rollback_checkpoint(
         Command::RollbackCheckpoint {
             conversation_id,
             checkpoint_id,
+            truncate_conversation,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn revert_checkpoint_file(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    checkpoint_id: String,
+    file_path: String,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::RevertCheckpointFile {
+            conversation_id,
+            checkpoint_id,
+            file_path,
         },
     )
     .await

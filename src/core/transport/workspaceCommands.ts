@@ -61,10 +61,26 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
     async rollbackCheckpoint(
       conversationId: string,
       checkpointId: string,
+      truncateConversation?: boolean,
     ): Promise<string> {
       return callCommand<string>({
         cmd: "rollback_checkpoint",
-        args: { conversationId, checkpointId },
+        args: {
+          conversationId,
+          checkpointId,
+          truncateConversation: truncateConversation ?? null,
+        },
+      });
+    },
+
+    async revertCheckpointFile(
+      conversationId: string,
+      checkpointId: string,
+      filePath: string,
+    ): Promise<string> {
+      return callCommand<string>({
+        cmd: "revert_checkpoint_file",
+        args: { conversationId, checkpointId, filePath },
       });
     },
 

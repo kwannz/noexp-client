@@ -156,6 +156,7 @@ pub fn run() {
             bridge_workspace::get_git_diff,
             bridge_workspace::create_checkpoint,
             bridge_workspace::rollback_checkpoint,
+            bridge_workspace::revert_checkpoint_file,
             bridge_workspace::set_conversation_permission,
             bridge_workspace::execute_terminal_command,
             bridge_workspace::cancel_terminal_command,

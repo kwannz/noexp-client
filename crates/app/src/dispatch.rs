@@ -170,6 +170,7 @@ impl AppContext {
         }
         self.approval_gate.clear_session_prefixes(conversation_id);
         self.runner.clear_untrusted_corpus(conversation_id);
+        self.cleanup_conversation_checkpoints(conversation_id).await;
         let _stopped_bg = self
             .runner
             .background_commands()

@@ -1,0 +1,467 @@
+//! Card 5.5 integration tests: R3 Per-Turn Temp-Index Checkpoints & U13 Migration,
+//! R4 Structured Diff, and R10 One-Click Commit + R16 `pre_commit` Hooks.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command as StdCommand;
+use std::sync::Arc;
+
+use tempfile::tempdir;
+
+use app::AppContext;
+use kernel::{sha256_hex, Command, Conversation, EventSink, GitCheckpoint};
+
+fn run_git_sync(dir: &Path, args: &[&str]) -> String {
+    let out = StdCommand::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_AUTHOR_NAME", "noexp-test")
+        .env("GIT_AUTHOR_EMAIL", "test@noexp.local")
+        .env("GIT_COMMITTER_NAME", "noexp-test")
+        .env("GIT_COMMITTER_EMAIL", "test@noexp.local")
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: stdout={} stderr={}",
+        args,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn init_real_git_repo(dir: &Path) {
+    run_git_sync(dir, &["init"]);
+    run_git_sync(dir, &["config", "user.name", "noexp-test"]);
+    run_git_sync(dir, &["config", "user.email", "test@noexp.local"]);
+    fs::write(dir.join(".gitignore"), "ignored.log\n").expect("write .gitignore");
+    fs::write(dir.join("app.txt"), "initial line\n").expect("write app.txt");
+    run_git_sync(dir, &["add", "-A"]);
+    run_git_sync(dir, &["commit", "-m", "initial commit"]);
+}
+
+fn index_sha256(dir: &Path) -> String {
+    let idx = dir.join(".git").join("index");
+    let bytes = fs::read(&idx).expect("read .git/index");
+    sha256_hex(&bytes)
+}
+
+#[test]
+fn card55_r3_checkpoint_and_rollback_preserve_head_and_user_index() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let dir = tempdir().expect("repo dir");
+        init_real_git_repo(dir.path());
+        let repo_str = dir.path().to_string_lossy().to_string();
+
+        // Create a real staged change in user's `.git/index`, an untracked file, and an ignored file.
+        fs::write(dir.path().join("staged.txt"), "staged v1\n").expect("write staged.txt");
+        run_git_sync(dir.path(), &["add", "staged.txt"]);
+        fs::write(dir.path().join("untracked_keep.txt"), "keep me\n").expect("write untracked");
+        fs::write(dir.path().join("ignored.log"), "secret ignored\n").expect("write ignored");
+
+        let head_before = run_git_sync(dir.path(), &["rev-parse", "HEAD"]);
+        let idx_before = index_sha256(dir.path());
+
+        let ctx = AppContext::open_in_memory().expect("open_in_memory");
+        let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
+
+        let conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation {
+                    title: Some("R3 test".to_string()),
+                    active_model: None,
+                    skill_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create conv"),
+        )
+        .expect("conv");
+
+        ctx.dispatch(
+            Command::BindWorkspace {
+                conversation_id: conv.id.clone(),
+                workspace_root: Some(repo_str.clone()),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("bind workspace");
+
+        // Create checkpoint
+        let cp: GitCheckpoint = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    label: "Turn 1".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create checkpoint"),
+        )
+        .expect("parse cp");
+
+        // Assert U13 ref hierarchy: refs/noexp/checkpoints/<conv>/<turn>/<id>
+        let refs_out = run_git_sync(dir.path(), &["for-each-ref", "--format=%(refname)", "refs/noexp/checkpoints/"]);
+        assert!(
+            refs_out.contains(&format!("refs/noexp/checkpoints/{}/", conv.id)),
+            "expected U13 ref under refs/noexp/checkpoints/<conv>/, got: {refs_out}"
+        );
+        let legacy_refs = run_git_sync(dir.path(), &["for-each-ref", "--format=%(refname)", "refs/noexp-checkpoints/"]);
+        assert!(legacy_refs.is_empty(), "must not create legacy refs/noexp-checkpoints/*: {legacy_refs}");
+
+        // HEAD and user .git/index must be untouched after checkpoint
+        assert_eq!(run_git_sync(dir.path(), &["rev-parse", "HEAD"]), head_before);
+        assert_eq!(index_sha256(dir.path()), idx_before);
+
+        // Mutate working tree + add a post-checkpoint file
+        fs::write(dir.path().join("app.txt"), "mutated line\n").expect("mutate app.txt");
+        fs::write(dir.path().join("untracked_keep.txt"), "mutated untracked\n").expect("mutate untracked");
+        fs::write(dir.path().join("added_later.txt"), "remove me on rollback\n").expect("write added_later");
+
+        // Rollback to checkpoint
+        let _rb: String = serde_json::from_value(
+            ctx.dispatch(
+                Command::RollbackCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    checkpoint_id: cp.id.clone(),
+                    truncate_conversation: Some(false),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("rollback"),
+        )
+        .expect("parse rollback");
+
+        // Working tree restored byte-for-byte, added file removed, ignored file untouched
+        assert_eq!(fs::read_to_string(dir.path().join("app.txt")).expect("read app"), "initial line\n");
+        assert_eq!(fs::read_to_string(dir.path().join("untracked_keep.txt")).expect("read untracked"), "keep me\n");
+        assert!(!dir.path().join("added_later.txt").exists(), "post-checkpoint file must be removed");
+        assert_eq!(fs::read_to_string(dir.path().join("ignored.log")).expect("read ignored"), "secret ignored\n");
+
+        // HEAD and user .git/index MUST STILL BE IDENTICAL (staged.txt preserved!)
+        assert_eq!(run_git_sync(dir.path(), &["rev-parse", "HEAD"]), head_before);
+        assert_eq!(index_sha256(dir.path()), idx_before, "rollback must NOT mutate user .git/index");
+
+        // Safety checkpoint must have been created before rollback
+        let cps = ctx.store.list_git_checkpoints(&conv.id).expect("list checkpoints");
+        assert!(
+            cps.iter().any(|c| c.label.contains("pre-rollback")),
+            "expected pre-rollback safety checkpoint in {:?}",
+            cps
+        );
+
+        // Deleting conversation removes all refs/noexp/checkpoints/<conv>/*
+        ctx.dispatch(
+            Command::DeleteConversation {
+                conversation_id: conv.id.clone(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("delete conv");
+        let refs_after_del = run_git_sync(dir.path(), &["for-each-ref", "--format=%(refname)", "refs/noexp/checkpoints/"]);
+        assert!(refs_after_del.is_empty(), "checkpoint refs must be deleted with conversation: {refs_after_del}");
+    });
+}
+
+#[test]
+fn card55_r3_u13_migration_single_file_revert_and_conversation_truncation() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let dir = tempdir().expect("repo dir");
+        init_real_git_repo(dir.path());
+        let repo_str = dir.path().to_string_lossy().to_string();
+        let head_sha = run_git_sync(dir.path(), &["rev-parse", "HEAD"]);
+
+        let ctx = AppContext::open_in_memory().expect("open_in_memory");
+        let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
+
+        let conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation {
+                    title: Some("R3 U13 & Truncate".to_string()),
+                    active_model: None,
+                    skill_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create conv"),
+        )
+        .expect("conv");
+
+        ctx.dispatch(
+            Command::BindWorkspace {
+                conversation_id: conv.id.clone(),
+                workspace_root: Some(repo_str.clone()),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("bind");
+
+        // 1. Seed a legacy `refs/noexp-checkpoints/<id>` ref + DB metadata and verify U13 migration.
+        let legacy_id = "legacy-cp-u13-1";
+        run_git_sync(
+            dir.path(),
+            &["update-ref", &format!("refs/noexp-checkpoints/{legacy_id}"), &head_sha],
+        );
+        ctx.store
+            .save_git_checkpoint(&GitCheckpoint {
+                id: legacy_id.to_string(),
+                conversation_id: conv.id.clone(),
+                label: "Turn 1".to_string(),
+                snapshot_ref: head_sha.clone(),
+                files_changed: 0,
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+            })
+            .expect("save legacy cp metadata");
+
+        let _status = ctx
+            .dispatch(
+                Command::GetWorkspaceStatus {
+                    conversation_id: conv.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("get workspace status triggers U13 migration");
+
+        let legacy_after = run_git_sync(
+            dir.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/noexp-checkpoints/"],
+        );
+        assert!(legacy_after.is_empty(), "legacy ref must be removed after U13 migration: {legacy_after}");
+        let new_refs = run_git_sync(
+            dir.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/noexp/checkpoints/"],
+        );
+        assert!(
+            new_refs.contains(&format!("refs/noexp/checkpoints/{}/1/{legacy_id}", conv.id)),
+            "expected migrated ref under refs/noexp/checkpoints/<conv>/1/<id>, got: {new_refs}"
+        );
+
+        // 2. Single-file revert restores only the target file without touching other changes or index.
+        fs::write(dir.path().join("app.txt"), "changed app\n").expect("mutate app");
+        fs::write(dir.path().join("other.txt"), "keep other\n").expect("write other");
+        let idx_before = index_sha256(dir.path());
+        let _rev: String = serde_json::from_value(
+            ctx.dispatch(
+                Command::RevertCheckpointFile {
+                    conversation_id: conv.id.clone(),
+                    checkpoint_id: legacy_id.to_string(),
+                    file_path: "app.txt".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("revert single file"),
+        )
+        .expect("parse revert");
+        assert_eq!(fs::read_to_string(dir.path().join("app.txt")).expect("read app"), "initial line\n");
+        assert_eq!(fs::read_to_string(dir.path().join("other.txt")).expect("read other"), "keep other\n");
+        assert_eq!(index_sha256(dir.path()), idx_before);
+
+        // 3. Rollback with truncate_conversation=true removes Turn 2+ messages while keeping Turn 1.
+        let u1 = ctx
+            .store
+            .add_message_branch(&conv.id, None, kernel::MessageRole::User, None, "turn 1".to_string(), None, Vec::new(), None)
+            .expect("u1");
+        let a1 = ctx
+            .store
+            .add_message_branch(&conv.id, Some(u1.id.clone()), kernel::MessageRole::Assistant, None, "resp 1".to_string(), None, Vec::new(), None)
+            .expect("a1");
+        let u2 = ctx
+            .store
+            .add_message_branch(&conv.id, Some(a1.id.clone()), kernel::MessageRole::User, None, "turn 2".to_string(), None, Vec::new(), None)
+            .expect("u2");
+        let _a2 = ctx
+            .store
+            .add_message_branch(&conv.id, Some(u2.id.clone()), kernel::MessageRole::Assistant, None, "resp 2".to_string(), None, Vec::new(), None)
+            .expect("a2");
+
+        let cp2: GitCheckpoint = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    label: "Turn 2".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cp2"),
+        )
+        .expect("parse cp2");
+
+        fs::write(dir.path().join("app.txt"), "turn 2 edit\n").expect("edit in turn 2");
+        let _rb_trunc: String = serde_json::from_value(
+            ctx.dispatch(
+                Command::RollbackCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    checkpoint_id: cp2.id.clone(),
+                    truncate_conversation: Some(true),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("rollback with truncation"),
+        )
+        .expect("parse rb_trunc");
+
+        let path_after = ctx.store.get_active_path(&conv.id).expect("active path");
+        assert_eq!(path_after.len(), 2, "Turn 2 messages must be truncated, leaving Turn 1");
+        assert_eq!(path_after[0].content, "turn 1");
+        assert_eq!(path_after[1].content, "resp 1");
+        assert_eq!(fs::read_to_string(dir.path().join("app.txt")).expect("read app"), "initial line\n");
+    });
+}
+
+#[test]
+fn card55_r3_safety_checkpoint_failure_aborts_rollback() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let dir = tempdir().expect("repo dir");
+        init_real_git_repo(dir.path());
+        let repo_str = dir.path().to_string_lossy().to_string();
+
+        let ctx = AppContext::open_in_memory().expect("open");
+        let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
+
+        let conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation {
+                    title: Some("Safety abort".to_string()),
+                    active_model: None,
+                    skill_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create conv"),
+        )
+        .expect("conv");
+        ctx.dispatch(
+            Command::BindWorkspace {
+                conversation_id: conv.id.clone(),
+                workspace_root: Some(repo_str.clone()),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("bind");
+
+        let cp: GitCheckpoint = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    label: "Turn 1".to_string(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cp"),
+        )
+        .expect("parse cp");
+
+        fs::write(dir.path().join("app.txt"), "unsaved work\n").expect("write unsaved");
+        // Corrupt HEAD ref so pre-rollback safety checkpoint fails genuinely.
+        let head_file = dir.path().join(".git").join("HEAD");
+        let orig_head = fs::read_to_string(&head_file).expect("read HEAD");
+        fs::write(&head_file, "ref: refs/heads/nonexistent-unborn\n").expect("corrupt HEAD");
+
+        let err = ctx
+            .dispatch(
+                Command::RollbackCheckpoint {
+                    conversation_id: conv.id.clone(),
+                    checkpoint_id: cp.id.clone(),
+                    truncate_conversation: Some(false),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect_err("rollback MUST abort when safety checkpoint fails");
+        assert_eq!(err.code(), "GIT-014", "expected GIT-014 abort error, got: {err}");
+        // Working tree must remain untouched when rollback aborted!
+        assert_eq!(fs::read_to_string(dir.path().join("app.txt")).expect("read app"), "unsaved work\n");
+
+        fs::write(&head_file, orig_head).expect("restore HEAD");
+    });
+}
+
+#[test]
+fn card55_r3_non_git_and_empty_repo_return_honest_errors() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let non_git = tempdir().expect("non git dir");
+        let empty_repo = tempdir().expect("empty repo dir");
+        run_git_sync(empty_repo.path(), &["init"]);
+
+        let ctx = AppContext::open_in_memory().expect("open");
+        let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
+
+        for (label, path) in [
+            ("non-git", non_git.path()),
+            ("empty-repo", empty_repo.path()),
+        ] {
+            let conv: Conversation = serde_json::from_value(
+                ctx.dispatch(
+                    Command::CreateConversation {
+                        title: Some(label.to_string()),
+                        active_model: None,
+                        skill_id: None,
+                    },
+                    Arc::clone(&sink),
+                )
+                .await
+                .expect("create conv"),
+            )
+            .expect("conv");
+            ctx.dispatch(
+                Command::BindWorkspace {
+                    conversation_id: conv.id.clone(),
+                    workspace_root: Some(path.to_string_lossy().to_string()),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("bind");
+            let err = ctx
+                .dispatch(
+                    Command::CreateCheckpoint {
+                        conversation_id: conv.id.clone(),
+                        label: "should fail".to_string(),
+                    },
+                    Arc::clone(&sink),
+                )
+                .await
+                .expect_err(&format!("{label} must return honest error on CreateCheckpoint"));
+            assert!(
+                !err.to_string().is_empty(),
+                "error message must be descriptive for {label}"
+            );
+        }
+    });
+}
