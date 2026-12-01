@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod dns;
 pub mod embeddings;
 pub mod enhancer;
 pub mod protocol;
@@ -7,6 +8,7 @@ pub mod sse;
 pub mod think_tags;
 
 pub use catalog::{default_models, find_model, sync_gateway_models, synthesize_model_spec};
+pub use dns::resolve_host_ips;
 pub use embeddings::{resolve_embeddings_url, HttpEmbedder};
 pub use qdrant::{
     qdrant_collection_name, PalaceEndpointResolver, PalaceIdLister, QdrantMemoryStore,

@@ -62,12 +62,14 @@ impl AppContext {
     /// When the draft leaves `api_key` empty and `has_api_key` is true, reuses the stored secret.
     pub async fn test_gateway_connection(&self, draft: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         let stored = self.store.get_config()?;
-        core::guard::site_policy::validate_outbound_url(
+        core::guard::site_policy::validate_outbound_url_with_resolver(
             &draft.gateway_base_url,
             Some(&stored.gateway_base_url),
             "NET-040",
             "NET-041",
-        )?;
+            |host, port| async move { net::resolve_host_ips(&host, port).await },
+        )
+        .await?;
         let mut effective = draft.clone();
         if effective.api_key.trim().is_empty() && effective.has_api_key {
             effective.api_key = stored.api_key;
