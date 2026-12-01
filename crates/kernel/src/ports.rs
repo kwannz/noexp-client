@@ -214,7 +214,7 @@ pub trait WorkspaceHost: Send + Sync {
     async fn git_diff(&self, cwd: &str) -> AppResult<String>;
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
-    async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
+    async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
     async fn probe_cli_agents(&self) -> AppResult<Vec<ExternalCliTool>>;
 }
