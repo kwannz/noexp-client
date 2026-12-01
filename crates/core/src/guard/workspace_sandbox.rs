@@ -587,6 +587,14 @@ fn check_segment_fixed_baseline(segment: &str) -> Option<FixedBaselineViolation>
     let tokens = tokenize_shell_segment(segment);
     let (head, args) = strip_command_wrappers(&tokens)?;
 
+    if head == "find" && args.iter().any(|arg| arg == "-delete") {
+        return Some(fixed_violation(
+            "fixed.destructive_rm",
+            RiskCategory::DeleteData,
+            "Fixed safety baseline blocks recursive deletion through find -delete",
+        ));
+    }
+
     if head == "rm" {
         let (mut has_r, mut has_f, mut targets_root, mut after_dd) = (false, false, false, false);
         for arg in args {
