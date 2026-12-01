@@ -168,6 +168,16 @@ export function WorkflowDrawer({
   const handleApprove = async () => {
     if (!conversationId || mutating) return;
     setNotice(null);
+    if (isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft)) {
+      const payload = buildWorkflowPlanPayload(
+        activeWorkflow,
+        conversationId,
+        summaryDraft,
+        stepsDraft,
+      );
+      const saved = await saveWorkflowPlan(payload);
+      if (!saved) return;
+    }
     const updated = await approveWorkflowPlan(conversationId);
     if (updated) {
       setNotice(tr("wf.planApprovedNotice"));

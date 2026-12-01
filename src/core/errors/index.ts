@@ -299,10 +299,14 @@ export function buildFeedbackPrefill(
 /**
  * Detects when an error represents the user's own confirmation decline (`U-09`),
  * which should be shown as a neutral notice rather than a red error.
+ * Strictly matches `GRD-001` (user rejection) — never sandbox/read-before-edit
+ * security blocks (`GRD-030`..`GRD-040`).
  */
 export function isUserApprovalDecline(err: unknown): boolean {
   const parsed = parseAppError(err);
-  if (parsed.code.startsWith("GRD-")) return true;
+  const code = parsed.code.toUpperCase();
+  if (code === "GRD-001") return true;
+  if (code.startsWith("GRD-")) return false;
   const lower = `${parsed.message} ${parsed.detail}`.toLowerCase();
   return (
     lower.includes("approval rejected") ||
@@ -310,6 +314,37 @@ export function isUserApprovalDecline(err: unknown): boolean {
     lower.includes("rejected by user") ||
     (lower.includes("approval request") && lower.includes("rejected"))
   );
+}
+
+export function isAuthUnauthorizedError(
+  parsed: Pick<ParsedAppError, "code" | "message" | "detail">,
+  rawErr?: unknown,
+): boolean {
+  const code = parsed.code.toUpperCase();
+  if (code === "SRV-401" || code === "SRV-403" || code === "AUTH-401") return true;
+  if (
+    rawErr &&
+    typeof rawErr === "object" &&
+    (rawErr as Record<string, unknown>).httpStatus === 401
+  ) {
+    return true;
+  }
+  const lower = `${parsed.message} ${parsed.detail}`.toLowerCase();
+  return (
+    /\b401\b/.test(lower) ||
+    lower.includes("unauthorized") ||
+    lower.includes("unauthenticated") ||
+    lower.includes("invalid session") ||
+    lower.includes("session expired") ||
+    lower.includes("invalid access code")
+  );
+}
+
+function sanitizePolicySummary(raw: string, fallback: string): string {
+  const stripped = raw
+    .replace(/\s*(?:at\s+|\[)(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+\.(?:rs|ts|tsx|mjs|js):\d+\]?/g, "")
+    .trim();
+  return stripped || fallback;
 }
 
 /**
@@ -349,9 +384,20 @@ export function describeAppError(
   } else if (code.startsWith("SSH-")) {
     summary = t("error.ssh.summary");
     nextStep = t("error.ssh.next");
-  } else if (code.startsWith("GRD-") || isUserApprovalDecline(err)) {
+  } else if (isUserApprovalDecline(err)) {
     summary = t("error.grd.summary");
     nextStep = t("error.grd.next");
+  } else if (code.startsWith("GRD-")) {
+    summary = sanitizePolicySummary(
+      normalized.message,
+      t("error.generic.summary"),
+    );
+    nextStep = t("error.grd.next");
+  } else if (isAuthUnauthorizedError(normalized, err)) {
+    summary = t("auth.sessionExpiredNote", {
+      code: normalized.code || "SRV-401",
+    });
+    nextStep = t("auth.unlockSubtitle");
   } else if (code === "RUN-499") {
     summary = t("error.runCancel.summary");
     nextStep = t("error.runCancel.next");
