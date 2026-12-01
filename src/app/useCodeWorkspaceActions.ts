@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ConversationTreeView,
   GlobalConfig,
   PermissionMode,
+  WorkflowState,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
@@ -11,6 +12,7 @@ import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { useWorkspaceStore } from "@/features/workspace/store";
+import { useWorkflowStore } from "@/features/workflows/store";
 
 export type SplitPaneTab = "browser" | "preview" | "terminal";
 
@@ -56,6 +58,72 @@ export function useCodeWorkspaceActions({
 }: UseCodeWorkspaceActionsParams) {
   const { t } = useI18n();
   const workspaceStatus = useWorkspaceStore((s) => s.status);
+  const refreshWorkspaceStatus = useWorkspaceStore((s) => s.refreshStatus);
+  const workflowByConversation = useWorkflowStore(
+    (s) => s.workflowByConversation,
+  );
+  const workflowMutating = useWorkflowStore((s) => s.mutating);
+  const refreshWorkflow = useWorkflowStore((s) => s.refreshWorkflow);
+  const approveWorkflowPlan = useWorkflowStore((s) => s.approveWorkflowPlan);
+  const advanceWorkflowStage = useWorkflowStore((s) => s.advanceWorkflowStage);
+
+  const [groundingWarningsByMessage, setGroundingWarningsByMessage] = useState<
+    Record<string, string[]>
+  >({});
+
+  const activeWorkflow: WorkflowState | null = activeConvId
+    ? (workflowByConversation[activeConvId] ?? null)
+    : null;
+
+  useEffect(() => {
+    if (!activeConvId) return;
+    void refreshWorkflow(activeConvId);
+  }, [activeConvId, refreshWorkflow]);
+
+  const handleGroundingWarnings = useCallback(
+    (messageId: string, warnings: string[]) => {
+      if (!messageId || warnings.length === 0) return;
+      setGroundingWarningsByMessage((prev) => ({
+        ...prev,
+        [messageId]: warnings,
+      }));
+    },
+    [],
+  );
+
+  const handleRunFinishedForConv = useCallback(
+    (conversationId: string) => {
+      void refreshWorkflow(conversationId);
+      void refreshWorkspaceStatus(conversationId);
+    },
+    [refreshWorkflow, refreshWorkspaceStatus],
+  );
+
+  const handleWorkflowChanged = useCallback(
+    (_workflow?: WorkflowState) => {
+      if (!activeConvId) return;
+      void onRefreshConversation(activeConvId);
+      void refreshWorkspaceStatus(activeConvId);
+    },
+    [activeConvId, onRefreshConversation, refreshWorkspaceStatus],
+  );
+
+  const handleApproveInlinePlan = useCallback(async () => {
+    if (!activeConvId) return;
+    const updated = await approveWorkflowPlan(activeConvId);
+    if (updated) {
+      handleWorkflowChanged(updated);
+      showToast(t("wf.planApprovedNotice"));
+    }
+  }, [activeConvId, approveWorkflowPlan, handleWorkflowChanged, showToast, t]);
+
+  const handleCancelInlinePlan = useCallback(async () => {
+    if (!activeConvId) return;
+    const updated = await advanceWorkflowStage(activeConvId, "cancelled");
+    if (updated) {
+      handleWorkflowChanged(updated);
+    }
+  }, [activeConvId, advanceWorkflowStage, handleWorkflowChanged]);
 
   const activePermissionMode: PermissionMode =
     treeView?.conversation.permissionMode ??
@@ -187,10 +255,18 @@ export function useCodeWorkspaceActions({
     activePermissionMode,
     activeWorkspaceCwd,
     activeWorkspaceBranch,
+    activeWorkflow,
+    workflowMutating,
+    groundingWarningsByMessage,
     gatewayConnected,
     gatewayHostLabel,
     conversationArtifacts,
     handleChangePermissionMode,
     handleToggleSplit,
+    handleGroundingWarnings,
+    handleRunFinishedForConv,
+    handleWorkflowChanged,
+    handleApproveInlinePlan,
+    handleCancelInlinePlan,
   };
 }

@@ -23,7 +23,6 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
@@ -121,7 +120,7 @@ export function ChatStream({
   workflowPlanSlot,
 }: ChatStreamProps) {
   const { t } = useI18n();
-  const { tr } = useRound3P2I18n();
+  const tr = t;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [autoFollow, setAutoFollow] = useState(true);

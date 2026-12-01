@@ -51,6 +51,8 @@ interface UseHarnessEventsParams {
     meta?: { err?: unknown; runId?: string | null },
   ) => void;
   approvalDeclinedText: string;
+  onGroundingWarnings?: (messageId: string, warnings: string[]) => void;
+  onRunFinishedForConv?: (conversationId: string) => void;
 }
 
 // Real-time IPC event subscriptions for runs, confirmations, browser sessions, and SSH
@@ -73,6 +75,8 @@ export function useHarnessEvents({
   setSshProfiles,
   showToast,
   approvalDeclinedText,
+  onGroundingWarnings,
+  onRunFinishedForConv,
 }: UseHarnessEventsParams) {
   const { t } = useI18n();
   const attemptTrackerRef = useRef(createAttemptRollbackTracker());
@@ -250,7 +254,11 @@ export function useHarnessEvents({
               };
             });
           }
+          if (ev.groundingWarnings && ev.groundingWarnings.length > 0) {
+            onGroundingWarnings?.(ev.messageId, ev.groundingWarnings);
+          }
           if (activeConvIdRef.current === ev.conversationId) {
+            onRunFinishedForConv?.(ev.conversationId);
             void ipc.getConversationTree(ev.conversationId).then((view) => {
               setTreeView(view);
               const finished = view.nodes[ev.messageId];
@@ -363,6 +371,8 @@ export function useHarnessEvents({
     activeConvIdRef,
     activeRunIdRef,
     approvalDeclinedText,
+    onGroundingWarnings,
+    onRunFinishedForConv,
     searchQueryRef,
     setActiveRunId,
     setArtifact,

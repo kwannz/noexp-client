@@ -47,6 +47,7 @@ import {
   SegmentedControl,
   Tooltip,
 } from "@/ui/primitives";
+import { BackgroundTasksPill } from "@/features/workflows/BackgroundTasksPill";
 
 interface TopNavProps {
   sidebarOpen: boolean;
@@ -74,6 +75,8 @@ interface TopNavProps {
   onToggleMonitor?: () => void;
   feedbackOpen?: boolean;
   onToggleFeedback?: () => void;
+  workflowsOpen?: boolean;
+  onToggleWorkflows?: () => void;
   activeSshProfile: SshHostSummary | null;
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
@@ -116,6 +119,8 @@ export function TopNav({
   onToggleMonitor,
   feedbackOpen = false,
   onToggleFeedback,
+  workflowsOpen = false,
+  onToggleWorkflows,
   activeSshProfile,
   sshOpen,
   onToggleSshDrawer,
@@ -467,6 +472,14 @@ export function TopNav({
               <Bug className="h-4 w-4 text-accent-rose" />
             </Button>
           </Tooltip>
+        )}
+
+        {/* Real-Time Background Tasks & Plan-First Workflow Pill (v0.4.0) */}
+        {onToggleWorkflows && (
+          <BackgroundTasksPill
+            onClick={onToggleWorkflows}
+            active={workflowsOpen}
+          />
         )}
 
         {/* Split Workspace: Mobile compact toggle (<640px) + Sliding SegmentedControl (>=640px) */}

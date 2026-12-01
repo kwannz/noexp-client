@@ -29,7 +29,7 @@ import type {
   WorkflowPlanStep,
   WorkflowState,
 } from "@/core/bindings";
-import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -73,7 +73,7 @@ export function WorkflowDrawer({
   onSelectConversation,
   onWorkflowChanged,
 }: WorkflowDrawerProps) {
-  const { tr } = useRound3P2I18n();
+  const { t: tr } = useI18n();
   const tasks = useWorkflowStore((s) => s.tasks);
   const workflowByConversation = useWorkflowStore(
     (s) => s.workflowByConversation,
@@ -698,7 +698,7 @@ function BackgroundTaskCard({
   onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
   onSelectConversation?: (conversationId: string) => void;
 }) {
-  const { tr } = useRound3P2I18n();
+  const { t: tr } = useI18n();
   const Icon = TASK_KIND_ICON[task.kind] ?? Activity;
   const active = isTaskActive(task.status);
   const statusVariant =

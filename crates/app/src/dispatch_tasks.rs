@@ -320,6 +320,20 @@ fn default_version_milestones() -> Vec<VersionMilestone> {
                 "TodoList, hierarchical TaskList with bottom-up progress rollup, and real-time LOC/reuse/completeness scanner".to_string(),
             ],
         },
+        VersionMilestone {
+            version: "0.4.0".to_string(),
+            tag: "v0.4.0".to_string(),
+            title: "Local Code Workspace, 4-Tier Permissions, Anti-Hallucination Grounding & Plan-First Workflows".to_string(),
+            summary: "T3 Code-inspired Git Worktree/Diff/non-destructive Checkpoint workspace, managed streaming local terminal (<1s cancel), 4-tier permission sandbox + Shift+Tab + AllowSessionPrefix, code-level Read-Before-Edit & Completion Gate Grounding, Plan-First workflow state machine, and unified 7-kind real-time background task center.".to_string(),
+            released_at: "2026-12-01T09:30:00Z".to_string(),
+            changes: vec![
+                "Local project workspace with isolated Git Worktree, unified Diff, non-destructive Git Checkpoint/Rollback, and claude/codex CLI probing".to_string(),
+                "Managed local terminal with real-time dual-shell streaming, <1s process-group cancel, and oversized output offloading".to_string(),
+                "4-tier permission sandbox (Plan/Supervised/AutoEdit/Auto), token-level Fixed redlines, Shift+Tab toggle, and AllowSessionPrefix memory".to_string(),
+                "Code-level Grounding Trio (RunGroundingLedger, Read-Before-Edit GRD-040, Grounded Completion Gate + CLAUDE.md/AGENTS.md anchoring)".to_string(),
+                "Plan-First staged workflow with auto Turn Checkpoint, governed Verify step execution, and unified 7-kind real-time Background Tasks center".to_string(),
+            ],
+        },
     ]
 }
 

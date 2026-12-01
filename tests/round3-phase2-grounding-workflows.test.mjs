@@ -243,25 +243,33 @@ test("[R3-2A-3] ChatStream supports groundingWarningsByMessage & workflowPlanSlo
   assert.doesNotMatch(chatStreamSrc, /@\/features\/workflows\//);
 });
 
-test("[R3-2A-4] Trilingual round3P2Keys parity, zero forbidden terms, v0.4.0 docs, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
-  const keysMod = await loadTsModule(
-    "src/core/i18n/locales/round3P2Keys.ts",
-    "round3P2Keys.mjs",
-  );
+test("[R3-2A-4] Trilingual merged Phase 2 keys parity, round3P2Keys deleted, zero forbidden terms, v0.4.0 docs, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+  const [enExtMod, zhCNExtMod, zhTWExtMod, i18nMod] = await Promise.all([
+    loadTsModule("src/core/i18n/locales/enExt.ts", "enExt-p2.mjs"),
+    loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt-p2.mjs"),
+    loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt-p2.mjs"),
+    loadTsModule("src/core/i18n/index.ts", "i18n-p2.mjs"),
+  ]);
 
-  const locales = ["en", "zh-CN", "zh-TW"];
-  const baseKeys = Object.keys(keysMod.ROUND3_P2_I18N.en).sort();
+  const dicts = {
+    en: enExtMod.enExt,
+    "zh-CN": zhCNExtMod.zhCNExt,
+    "zh-TW": zhTWExtMod.zhTWExt,
+  };
+  const p2Prefixes = ["bg.", "wf.", "grounding."];
+  const baseKeys = Object.keys(dicts.en)
+    .filter((k) => p2Prefixes.some((p) => k.startsWith(p)))
+    .sort();
   assert.ok(baseKeys.length >= 45, "Expected complete Phase 2A i18n keys");
 
   const forbidden = /\b(harness|hitl|offload|prism|rag|rolling summary)\b/i;
-  for (const loc of locales) {
-    const dict = keysMod.ROUND3_P2_I18N[loc];
-    assert.deepEqual(
-      Object.keys(dict).sort(),
-      baseKeys,
-      `Locale ${loc} keys must match en`,
-    );
-    for (const [k, v] of Object.entries(dict)) {
+  for (const [loc, dict] of Object.entries(dicts)) {
+    const locKeys = Object.keys(dict)
+      .filter((k) => p2Prefixes.some((p) => k.startsWith(p)))
+      .sort();
+    assert.deepEqual(locKeys, baseKeys, `Locale ${loc} keys must match en`);
+    for (const k of locKeys) {
+      const v = dict[k];
       assert.ok(v.trim().length > 0, `Empty translation ${loc}.${k}`);
       assert.ok(
         !forbidden.test(v),
@@ -270,15 +278,16 @@ test("[R3-2A-4] Trilingual round3P2Keys parity, zero forbidden terms, v0.4.0 doc
     }
   }
 
+  const tEn = i18nMod.createTranslator("en");
+  const tZhCN = i18nMod.createTranslator("zh-CN");
+  assert.equal(tEn("bg.pillRunning", { count: 2 }), "2 active");
   assert.equal(
-    keysMod.translateRound3P2("en", "bg.pillRunning", { count: 2 }),
-    "2 active",
-  );
-  assert.equal(
-    keysMod.translateRound3P2("zh-CN", "grounding.chatWarningBadge", {
-      count: 1,
-    }),
+    tZhCN("grounding.chatWarningBadge", { count: 1 }),
     "证据核验提醒：检测到 1 条未核验宣称",
+  );
+  await assert.rejects(
+    () => readFile(path.resolve("src/core/i18n/locales/round3P2Keys.ts"), "utf8"),
+    "temporary round3P2Keys.ts must be physically deleted after Phase 2B merge",
   );
 
   const [changelogSrc, readmeSrc, wfStoreSrc, wfPillSrc, wfCardSrc, wfDrawerSrc] =

@@ -33,6 +33,7 @@ import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { useWorkspaceStore } from "@/features/workspace/store";
+import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { useFeedbackStore } from "@/features/feedback/store";
 import { useMonitorStore } from "@/features/monitor/store";
@@ -129,6 +130,8 @@ export function App() {
     setRolesDrawerOpen,
     pluginsDrawerOpen,
     setPluginsDrawerOpen,
+    workflowsDrawerOpen,
+    setWorkflowsDrawerOpen,
     anyDrawerOpen,
     closeAllOverlays,
     openRulesDrawer,
@@ -149,6 +152,7 @@ export function App() {
     toggleSettingsDrawer,
     togglePluginsDrawer,
     toggleWorkspaceDrawer,
+    toggleWorkflowsDrawer,
   } = useLayoutOverlays({
     diagnosticsOpen,
     openDiagnosticsForRun,
@@ -529,6 +533,8 @@ export function App() {
     },
     workspaceDrawerOpen,
     setWorkspaceDrawerOpen,
+    workflowsDrawerOpen,
+    setWorkflowsDrawerOpen,
     isCompactViewport,
     splitOpen,
     setSplitOpen,
@@ -538,6 +544,41 @@ export function App() {
     toggleSidebar,
     toggleSettingsDrawer,
     onNewChat: handleShortcutNewChat,
+  });
+
+  const {
+    activePermissionMode,
+    activeWorkspaceCwd,
+    activeWorkspaceBranch,
+    activeWorkflow,
+    workflowMutating,
+    groundingWarningsByMessage,
+    gatewayConnected,
+    gatewayHostLabel,
+    conversationArtifacts,
+    handleChangePermissionMode,
+    handleToggleSplit,
+    handleGroundingWarnings,
+    handleRunFinishedForConv,
+    handleWorkflowChanged,
+    handleApproveInlinePlan,
+    handleCancelInlinePlan,
+  } = useCodeWorkspaceActions({
+    activeConvId,
+    treeView,
+    config,
+    anyDrawerOpen,
+    isCompactViewport,
+    splitOpen,
+    splitTab,
+    spacesCount: spaces.length,
+    setSplitTab,
+    setSplitOpen,
+    setSidebarOpen,
+    closeAllOverlays,
+    handleAllocateSpace,
+    onRefreshConversation: loadConversationTree,
+    showToast,
   });
 
   useHarnessEvents({
@@ -559,6 +600,8 @@ export function App() {
     setSshProfiles,
     showToast,
     approvalDeclinedText: t("toast.approvalRejected"),
+    onGroundingWarnings: handleGroundingWarnings,
+    onRunFinishedForConv: handleRunFinishedForConv,
   });
 
   // Derived objects
@@ -574,33 +617,6 @@ export function App() {
     [sshProfiles, activeSshProfileId],
   );
   const isStreaming = activeRunId !== null;
-
-  const {
-    activePermissionMode,
-    activeWorkspaceCwd,
-    activeWorkspaceBranch,
-    gatewayConnected,
-    gatewayHostLabel,
-    conversationArtifacts,
-    handleChangePermissionMode,
-    handleToggleSplit,
-  } = useCodeWorkspaceActions({
-    activeConvId,
-    treeView,
-    config,
-    anyDrawerOpen,
-    isCompactViewport,
-    splitOpen,
-    splitTab,
-    spacesCount: spaces.length,
-    setSplitTab,
-    setSplitOpen,
-    setSidebarOpen,
-    closeAllOverlays,
-    handleAllocateSpace,
-    onRefreshConversation: loadConversationTree,
-    showToast,
-  });
 
   return (
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
@@ -631,6 +647,8 @@ export function App() {
         onToggleMonitor={toggleMonitorDrawer}
         feedbackOpen={feedbackOpen}
         onToggleFeedback={toggleFeedbackDrawer}
+        workflowsOpen={workflowsDrawerOpen}
+        onToggleWorkflows={toggleWorkflowsDrawer}
         activeSshProfile={activeSshProfile}
         sshOpen={sshDrawerOpen}
         onToggleSshDrawer={toggleSshDrawer}
@@ -697,6 +715,17 @@ export function App() {
             hasApiKey={gatewayConnected}
             gatewayLabel={gatewayHostLabel}
             scrollSignal={scrollSignal}
+            groundingWarningsByMessage={groundingWarningsByMessage}
+            workflowPlanSlot={
+              activeWorkflow?.stage === "awaiting_approval" ? (
+                <PlanApprovalCard
+                  workflow={activeWorkflow}
+                  busy={workflowMutating}
+                  onApprove={() => void handleApproveInlinePlan()}
+                  onCancel={() => void handleCancelInlinePlan()}
+                />
+              ) : undefined
+            }
             onOpenSettings={() => {
               closeAllOverlays();
               setSettingsDrawerOpen(true);
@@ -887,6 +916,10 @@ export function App() {
         onClosePluginsDrawer={() => setPluginsDrawerOpen(false)}
         workspaceDrawerOpen={workspaceDrawerOpen}
         onCloseWorkspaceDrawer={() => setWorkspaceDrawerOpen(false)}
+        workflowsDrawerOpen={workflowsDrawerOpen}
+        onCloseWorkflowsDrawer={() => setWorkflowsDrawerOpen(false)}
+        onSelectConversation={(id) => void loadConversationTree(id)}
+        onWorkflowChanged={() => handleWorkflowChanged()}
         selectedPresetId={selectedPresetId}
         onApplySkill={handleApplySkillFromDrawer}
         onSkillsChanged={handleSkillsChanged}

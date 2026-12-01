@@ -108,6 +108,7 @@ export function useLayoutOverlays({
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
   const [rolesDrawerOpen, setRolesDrawerOpen] = useState(false);
   const [pluginsDrawerOpen, setPluginsDrawerOpen] = useState(false);
+  const [workflowsDrawerOpen, setWorkflowsDrawerOpen] = useState(false);
 
   const closeAllOverlays = useCallback(() => {
     setModelPaletteOpen(false);
@@ -118,6 +119,7 @@ export function useLayoutOverlays({
     setRulesDrawerOpen(false);
     setRolesDrawerOpen(false);
     setPluginsDrawerOpen(false);
+    setWorkflowsDrawerOpen(false);
     closeDiagnostics();
     closeFeedback();
     closeMonitor();
@@ -301,6 +303,10 @@ export function useLayoutOverlays({
     () => makeExclusiveToggle(workspaceDrawerOpen, setWorkspaceDrawerOpen, true),
     [makeExclusiveToggle, setWorkspaceDrawerOpen, workspaceDrawerOpen],
   );
+  const toggleWorkflowsDrawer = useCallback(
+    () => makeExclusiveToggle(workflowsDrawerOpen, setWorkflowsDrawerOpen, true),
+    [makeExclusiveToggle, workflowsDrawerOpen],
+  );
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
@@ -387,7 +393,8 @@ export function useLayoutOverlays({
     skillsOpen ||
     schedulesOpen ||
     tasksOpen ||
-    workspaceDrawerOpen;
+    workspaceDrawerOpen ||
+    workflowsDrawerOpen;
 
   return {
     isCompactViewport,
@@ -417,6 +424,8 @@ export function useLayoutOverlays({
     setRolesDrawerOpen,
     pluginsDrawerOpen,
     setPluginsDrawerOpen,
+    workflowsDrawerOpen,
+    setWorkflowsDrawerOpen,
     anyDrawerOpen,
     closeAllOverlays,
     openRulesDrawer,
@@ -437,5 +446,6 @@ export function useLayoutOverlays({
     toggleSettingsDrawer,
     togglePluginsDrawer,
     toggleWorkspaceDrawer,
+    toggleWorkflowsDrawer,
   };
 }

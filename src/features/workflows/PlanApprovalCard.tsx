@@ -8,7 +8,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { WorkflowState } from "@/core/bindings";
-import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
+import { useI18n } from "@/core/i18n";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 
@@ -27,7 +27,7 @@ export function PlanApprovalCard({
   onCancel,
   className,
 }: PlanApprovalCardProps) {
-  const { tr } = useRound3P2I18n();
+  const { t: tr } = useI18n();
   const stageLabel = tr(`wf.stage.${workflow.stage}`);
 
   return (

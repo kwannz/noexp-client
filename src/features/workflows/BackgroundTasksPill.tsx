@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Activity, Loader2 } from "lucide-react";
-import { useRound3P2I18n } from "@/core/i18n/locales/round3P2Keys";
+import { useI18n } from "@/core/i18n";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import {
@@ -19,7 +19,7 @@ export function BackgroundTasksPill({
   active = false,
   className,
 }: BackgroundTasksPillProps) {
-  const { tr } = useRound3P2I18n();
+  const { t: tr } = useI18n();
   const tasks = useWorkflowStore((s) => s.tasks);
   const refreshTasks = useWorkflowStore((s) => s.refreshTasks);
   const subscribeBackgroundTasks = useWorkflowStore(

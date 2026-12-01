@@ -31,6 +31,7 @@ import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
 import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
 import { TasksDrawer } from "@/features/tasks/TasksDrawer";
 import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";
+import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
 import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
@@ -103,6 +104,11 @@ export interface AppDrawersProps {
 
   workspaceDrawerOpen: boolean;
   onCloseWorkspaceDrawer: () => void;
+
+  workflowsDrawerOpen: boolean;
+  onCloseWorkflowsDrawer: () => void;
+  onSelectConversation?: (conversationId: string) => void;
+  onWorkflowChanged?: () => void;
 
   selectedPresetId: string | null;
   onApplySkill: (skill: ScenarioPreset) => void;
@@ -242,6 +248,17 @@ export function AppDrawers(props: AppDrawersProps) {
         open={props.workspaceDrawerOpen}
         onClose={props.onCloseWorkspaceDrawer}
         conversationId={props.activeConvId}
+      />
+
+      <WorkflowDrawer
+        open={props.workflowsDrawerOpen}
+        onClose={props.onCloseWorkflowsDrawer}
+        conversationId={props.activeConvId}
+        onOpenTrace={(runId) => {
+          if (runId) props.onInspectRun(runId);
+        }}
+        onSelectConversation={props.onSelectConversation}
+        onWorkflowChanged={() => props.onWorkflowChanged?.()}
       />
 
       <WebUnlockScreen
