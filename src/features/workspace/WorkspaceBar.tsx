@@ -13,7 +13,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { useRound3P1I18n } from "@/core/i18n/locales/round3P1Keys";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -27,15 +27,19 @@ import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer"
 export interface WorkspaceBarProps {
   conversationId: string | null;
   onWorkspaceChanged?: () => void;
+  onOpenDiffDrawer?: () => void;
+  onOpenTerminal?: () => void;
   className?: string;
 }
 
 export function WorkspaceBar({
   conversationId,
   onWorkspaceChanged,
+  onOpenDiffDrawer,
+  onOpenTerminal,
   className,
 }: WorkspaceBarProps) {
-  const { tr } = useRound3P1I18n();
+  const { t: tr } = useI18n();
   const status = useWorkspaceStore((s) => s.status);
   const externalClis = useWorkspaceStore((s) => s.externalClis);
   const loadingStatus = useWorkspaceStore((s) => s.loadingStatus);
@@ -234,12 +238,27 @@ export function WorkspaceBar({
                 variant="outline"
                 size="xs"
                 data-testid="workspace-diff-button"
-                onClick={() => setDrawerOpen(true)}
+                onClick={() =>
+                  onOpenDiffDrawer ? onOpenDiffDrawer() : setDrawerOpen(true)
+                }
               >
                 <FileDiff className="h-3 w-3" />
                 <span>{tr("workspace.diffButton")}</span>
               </Button>
             </>
+          )}
+
+          {onOpenTerminal && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="workspace-terminal-button"
+              onClick={onOpenTerminal}
+            >
+              <Terminal className="h-3 w-3" />
+              <span>{tr("terminal.title")}</span>
+            </Button>
           )}
 
           {isBound && (
@@ -351,11 +370,13 @@ export function WorkspaceBar({
         </div>
       )}
 
-      <DiffCheckpointDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        conversationId={conversationId}
-      />
+      {!onOpenDiffDrawer && (
+        <DiffCheckpointDrawer
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          conversationId={conversationId}
+        />
+      )}
     </div>
   );
 }

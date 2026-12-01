@@ -12,6 +12,7 @@ export type EscapeSurfaceId =
   | "skills"
   | "schedules"
   | "tasks"
+  | "workspace"
   | "settings"
   | "ssh"
   | "budget"
@@ -30,6 +31,7 @@ export interface EscapeStackState {
   skillsDrawerOpen?: boolean;
   schedulesDrawerOpen?: boolean;
   tasksDrawerOpen?: boolean;
+  workspaceDrawerOpen?: boolean;
   settingsDrawerOpen: boolean;
   sshDrawerOpen: boolean;
   budgetDrawerOpen: boolean;
@@ -56,6 +58,7 @@ export function resolveTopEscapeSurface(
   if (state.skillsDrawerOpen) return "skills";
   if (state.schedulesDrawerOpen) return "schedules";
   if (state.tasksDrawerOpen) return "tasks";
+  if (state.workspaceDrawerOpen) return "workspace";
   if (state.settingsDrawerOpen) return "settings";
   if (state.sshDrawerOpen) return "ssh";
   if (state.budgetDrawerOpen) return "budget";
@@ -79,6 +82,7 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
   setSkillsDrawerOpen?: (open: boolean) => void;
   setSchedulesDrawerOpen?: (open: boolean) => void;
   setTasksDrawerOpen?: (open: boolean) => void;
+  setWorkspaceDrawerOpen?: (open: boolean) => void;
   setSplitOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleModelPalette: () => void;
@@ -118,6 +122,8 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     setSchedulesDrawerOpen,
     tasksDrawerOpen,
     setTasksDrawerOpen,
+    workspaceDrawerOpen,
+    setWorkspaceDrawerOpen,
     isCompactViewport,
     splitOpen,
     setSplitOpen,
@@ -165,6 +171,7 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
           skillsDrawerOpen,
           schedulesDrawerOpen,
           tasksDrawerOpen,
+          workspaceDrawerOpen,
           settingsDrawerOpen,
           sshDrawerOpen,
           budgetDrawerOpen,
@@ -200,6 +207,9 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
             ? () => setSchedulesDrawerOpen(false)
             : undefined,
           tasks: setTasksDrawerOpen ? () => setTasksDrawerOpen(false) : undefined,
+          workspace: setWorkspaceDrawerOpen
+            ? () => setWorkspaceDrawerOpen(false)
+            : undefined,
           settings: () => setSettingsDrawerOpen(false),
           ssh: () => setSshDrawerOpen(false),
           budget: () => setBudgetDrawerOpen(false),
@@ -245,12 +255,14 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     setSplitOpen,
     setSshDrawerOpen,
     setTasksDrawerOpen,
+    setWorkspaceDrawerOpen,
     settingsDrawerOpen,
     sidebarOpen,
     skillsDrawerOpen,
     splitOpen,
     sshDrawerOpen,
     tasksDrawerOpen,
+    workspaceDrawerOpen,
     toggleModelPalette,
     toggleSettingsDrawer,
     toggleSidebar,

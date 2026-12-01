@@ -30,6 +30,7 @@ import { MonitorDrawer } from "@/features/monitor/MonitorDrawer";
 import { SkillsDrawer } from "@/features/skills/SkillsDrawer";
 import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
 import { TasksDrawer } from "@/features/tasks/TasksDrawer";
+import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";
 import { WebUnlockScreen } from "@/features/auth/WebUnlockScreen";
 
 export interface AppDrawersProps {
@@ -99,6 +100,9 @@ export interface AppDrawersProps {
   pluginsDrawerOpen: boolean;
   onOpenPluginsDrawer: () => void;
   onClosePluginsDrawer: () => void;
+
+  workspaceDrawerOpen: boolean;
+  onCloseWorkspaceDrawer: () => void;
 
   selectedPresetId: string | null;
   onApplySkill: (skill: ScenarioPreset) => void;
@@ -233,6 +237,12 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <TasksDrawer onInspectRun={props.onInspectRun} />
+
+      <DiffCheckpointDrawer
+        open={props.workspaceDrawerOpen}
+        onClose={props.onCloseWorkspaceDrawer}
+        conversationId={props.activeConvId}
+      />
 
       <WebUnlockScreen
         open={props.webAuthNotice !== null}

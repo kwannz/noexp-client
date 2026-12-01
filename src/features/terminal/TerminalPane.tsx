@@ -11,7 +11,7 @@ import {
   Terminal as TerminalIcon,
   Trash2,
 } from "lucide-react";
-import { useRound3P1I18n } from "@/core/i18n/locales/round3P1Keys";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -34,7 +34,7 @@ export function TerminalPane({
   branch = null,
   className,
 }: TerminalPaneProps) {
-  const { tr } = useRound3P1I18n();
+  const { t: tr } = useI18n();
   const entries = useTerminalStore((s) => s.entries);
   const runningExecId = useTerminalStore((s) => s.runningExecId);
   const cancellingExecId = useTerminalStore((s) => s.cancellingExecId);
@@ -251,7 +251,7 @@ function TerminalEntryCard({
   };
   onToggleFullOutput: () => void;
 }) {
-  const { tr } = useRound3P1I18n();
+  const { t: tr } = useI18n();
   const exitVariant =
     entry.status === "running"
       ? "warm"

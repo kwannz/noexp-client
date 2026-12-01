@@ -11,7 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
-import { useRound3P1I18n } from "@/core/i18n/locales/round3P1Keys";
+import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -33,7 +33,7 @@ export function DiffCheckpointDrawer({
   onClose,
   conversationId,
 }: DiffCheckpointDrawerProps) {
-  const { tr } = useRound3P1I18n();
+  const { t: tr } = useI18n();
   const status = useWorkspaceStore((s) => s.status);
   const diffText = useWorkspaceStore((s) => s.diffText);
   const loadingDiff = useWorkspaceStore((s) => s.loadingDiff);

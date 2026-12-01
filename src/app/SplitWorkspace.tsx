@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Globe, Maximize2, Minimize2, Sparkles, X } from "lucide-react";
+import { Globe, Maximize2, Minimize2, Sparkles, Terminal, X } from "lucide-react";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -19,6 +19,9 @@ import {
 } from "@/features/browser/BrowserPane";
 import { HitlApprovalBanner } from "@/features/ask/HitlApprovalBanner";
 import { LiveStudioPane } from "@/features/preview/LiveStudioPane";
+import { TerminalPane } from "@/features/terminal/TerminalPane";
+
+export type SplitWorkspaceTab = "browser" | "preview" | "terminal";
 
 export {
   HitlApprovalBanner,
@@ -32,9 +35,13 @@ interface SplitWorkspaceProps {
   widthPx: number;
   isDragging: boolean;
   resolvedTheme: ResolvedTheme;
-  tab: "browser" | "preview";
-  onTabChange: (tab: "browser" | "preview") => void;
+  tab: SplitWorkspaceTab;
+  onTabChange: (tab: SplitWorkspaceTab) => void;
   onClose: () => void;
+  // Managed Local Terminal props
+  activeConvId?: string | null;
+  workspaceCwd?: string | null;
+  workspaceBranch?: string | null;
   // ego lite Browser View props
   spaces: BrowserSpaceState[];
   activeSpaceId: string | null;
@@ -70,6 +77,9 @@ export function SplitWorkspace({
   tab,
   onTabChange,
   onClose,
+  activeConvId = null,
+  workspaceCwd = null,
+  workspaceBranch = null,
   spaces,
   activeSpaceId,
   onSelectSpace,
@@ -128,6 +138,11 @@ export function SplitWorkspace({
                   : artifact
                     ? "bg-accent-emerald"
                     : undefined,
+            },
+            {
+              value: "terminal",
+              label: t("terminal.title"),
+              icon: <Terminal className="h-3.5 w-3.5 text-accent-emerald" />,
             },
           ]}
         />
@@ -203,6 +218,22 @@ export function SplitWorkspace({
           onAskFixError={onAskFixError}
           onErrorCountChange={setErrorCount}
         />
+
+        <div
+          aria-hidden={tab !== "terminal"}
+          className={cn(
+            "absolute inset-0 transition-opacity duration-[160ms]",
+            tab === "terminal"
+              ? "opacity-100 pointer-events-auto z-10"
+              : "opacity-0 pointer-events-none z-0",
+          )}
+        >
+          <TerminalPane
+            conversationId={activeConvId}
+            cwd={workspaceCwd}
+            branch={workspaceBranch}
+          />
+        </div>
       </div>
 
       {/* Bottom Approval Banner */}

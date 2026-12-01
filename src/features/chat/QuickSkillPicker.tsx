@@ -2,10 +2,7 @@ import { useMemo, useState } from "react";
 import { Shield, Sparkles } from "lucide-react";
 import type { PermissionMode, ScenarioPreset } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import {
-  PERMISSION_MODE_ORDER,
-  useRound3P1I18n,
-} from "@/core/i18n/locales/round3P1Keys";
+import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -19,7 +16,7 @@ export function PermissionModePill({
   mode,
   onChange,
 }: PermissionModePillProps) {
-  const { tr } = useRound3P1I18n();
+  const { t: tr } = useI18n();
   const [open, setOpen] = useState(false);
 
   return (

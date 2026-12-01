@@ -78,9 +78,9 @@ interface TopNavProps {
   sshOpen: boolean;
   onToggleSshDrawer: () => void;
   splitOpen: boolean;
-  splitTab: "browser" | "preview";
+  splitTab: "browser" | "preview" | "terminal";
   hasReadyArtifact: boolean;
-  onToggleSplit: (tab?: "browser" | "preview") => void;
+  onToggleSplit: (tab?: "browser" | "preview" | "terminal") => void;
   config: GlobalConfig | null;
   settingsOpen: boolean;
   onToggleSettings: () => void;
@@ -484,6 +484,8 @@ export function TopNav({
             >
               {splitTab === "preview" ? (
                 <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
+              ) : splitTab === "terminal" ? (
+                <Terminal className="h-3.5 w-3.5 text-accent-emerald" />
               ) : (
                 <Globe className="h-3.5 w-3.5 text-accent-cool" />
               )}
@@ -523,6 +525,11 @@ export function TopNav({
                   hasReadyArtifact && !(splitOpen && splitTab === "preview")
                     ? "bg-accent-warm"
                     : undefined,
+              },
+              {
+                value: "terminal",
+                label: t("terminal.title"),
+                icon: <Terminal className="h-3.5 w-3.5 text-accent-emerald" />,
               },
             ]}
           />

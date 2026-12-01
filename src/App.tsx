@@ -15,10 +15,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
-import {
-  extractLatestPreviewableArtifact,
-  extractPreviewableArtifacts,
-} from "@/core/markdown";
+import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { useTheme } from "@/core/theme";
 import { cn, extractErrorMessage } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
@@ -28,11 +25,14 @@ import { useHarnessEvents } from "@/app/useHarnessEvents";
 import { useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
+import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
+import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
+import { useWorkspaceStore } from "@/features/workspace/store";
 import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { useFeedbackStore } from "@/features/feedback/store";
 import { useMonitorStore } from "@/features/monitor/store";
@@ -67,6 +67,8 @@ export function App() {
   const tasksOpen = useTasksStore((s) => s.open);
   const openTasksDrawer = useTasksStore((s) => s.openDrawer);
   const closeTasks = useTasksStore((s) => s.close);
+  const workspaceDrawerOpen = useWorkspaceStore((s) => s.drawerOpen);
+  const setWorkspaceDrawerOpen = useWorkspaceStore((s) => s.setDrawerOpen);
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -146,6 +148,7 @@ export function App() {
     toggleSshDrawer,
     toggleSettingsDrawer,
     togglePluginsDrawer,
+    toggleWorkspaceDrawer,
   } = useLayoutOverlays({
     diagnosticsOpen,
     openDiagnosticsForRun,
@@ -165,6 +168,8 @@ export function App() {
     tasksOpen,
     openTasksDrawer,
     closeTasks,
+    workspaceDrawerOpen,
+    setWorkspaceDrawerOpen,
     activeRunIdRef,
     activeConvIdRef,
   });
@@ -522,6 +527,8 @@ export function App() {
     setTasksDrawerOpen: (open) => {
       if (!open) closeTasks();
     },
+    workspaceDrawerOpen,
+    setWorkspaceDrawerOpen,
     isCompactViewport,
     splitOpen,
     setSplitOpen,
@@ -568,70 +575,32 @@ export function App() {
   );
   const isStreaming = activeRunId !== null;
 
-  const gatewayConnected = useMemo(() => {
-    if (!config) return false;
-    return (
-      Boolean(config.hasApiKey || config.apiKey.trim()) ||
-      isLocalGatewayUrl(config.gatewayBaseUrl)
-    );
-  }, [config]);
-
-  const gatewayHostLabel = useMemo(() => {
-    if (!config?.gatewayBaseUrl) return "";
-    try {
-      return new URL(config.gatewayBaseUrl).host;
-    } catch {
-      return config.gatewayBaseUrl;
-    }
-  }, [config?.gatewayBaseUrl]);
-
-  const conversationArtifacts = useMemo(() => {
-    const out: ArtifactPreview[] = [];
-    for (const node of treeView?.activePath ?? []) {
-      if (node.role === "assistant") {
-        out.push(...extractPreviewableArtifacts(node.content, node.id));
-      }
-    }
-    return out;
-  }, [treeView?.activePath]);
-
-  const handleToggleSplit = useCallback(
-    (requestedTab?: "browser" | "preview") => {
-      const openSplit = (tabToOpen: "browser" | "preview") => {
-        setSplitTab(tabToOpen);
-        setSplitOpen(true);
-        if (isCompactViewport) {
-          setSidebarOpen(false);
-          closeAllOverlays();
-        }
-        if (tabToOpen === "browser" && spaces.length === 0) {
-          void handleAllocateSpace();
-        }
-      };
-
-      if (!requestedTab) {
-        if (splitOpen) {
-          setSplitOpen(false);
-        } else {
-          openSplit(splitTab);
-        }
-        return;
-      }
-      if (splitOpen && splitTab === requestedTab) {
-        setSplitOpen(false);
-      } else {
-        openSplit(requestedTab);
-      }
-    },
-    [
-      closeAllOverlays,
-      handleAllocateSpace,
-      isCompactViewport,
-      spaces.length,
-      splitOpen,
-      splitTab,
-    ],
-  );
+  const {
+    activePermissionMode,
+    activeWorkspaceCwd,
+    activeWorkspaceBranch,
+    gatewayConnected,
+    gatewayHostLabel,
+    conversationArtifacts,
+    handleChangePermissionMode,
+    handleToggleSplit,
+  } = useCodeWorkspaceActions({
+    activeConvId,
+    treeView,
+    config,
+    anyDrawerOpen,
+    isCompactViewport,
+    splitOpen,
+    splitTab,
+    spacesCount: spaces.length,
+    setSplitTab,
+    setSplitOpen,
+    setSidebarOpen,
+    closeAllOverlays,
+    handleAllocateSpace,
+    onRefreshConversation: loadConversationTree,
+    showToast,
+  });
 
   return (
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
@@ -706,6 +675,17 @@ export function App() {
 
         {/* Center Chat Canvas */}
         <main className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative">
+          <WorkspaceBar
+            conversationId={activeConvId}
+            onWorkspaceChanged={() => {
+              if (activeConvId) void loadConversationTree(activeConvId);
+            }}
+            onOpenDiffDrawer={toggleWorkspaceDrawer}
+            onOpenTerminal={() => {
+              setSplitTab("terminal");
+              setSplitOpen(true);
+            }}
+          />
           <ChatStream
             conversationId={activeConvId}
             activePath={treeView?.activePath ?? []}
@@ -775,6 +755,10 @@ export function App() {
             onEnhancePrompt={() => void handleEnhancePrompt()}
             onSend={() => void handleSend()}
             onCancel={() => void handleCancel()}
+            permissionMode={activePermissionMode}
+            onChangePermissionMode={(mode) =>
+              void handleChangePermissionMode(mode)
+            }
           />
         </main>
 
@@ -815,6 +799,9 @@ export function App() {
             }
           }}
           onClose={() => setSplitOpen(false)}
+          activeConvId={activeConvId}
+          workspaceCwd={activeWorkspaceCwd}
+          workspaceBranch={activeWorkspaceBranch}
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           onSelectSpace={setActiveSpaceId}
@@ -898,6 +885,8 @@ export function App() {
         pluginsDrawerOpen={pluginsDrawerOpen}
         onOpenPluginsDrawer={openPluginsDrawer}
         onClosePluginsDrawer={() => setPluginsDrawerOpen(false)}
+        workspaceDrawerOpen={workspaceDrawerOpen}
+        onCloseWorkspaceDrawer={() => setWorkspaceDrawerOpen(false)}
         selectedPresetId={selectedPresetId}
         onApplySkill={handleApplySkillFromDrawer}
         onSkillsChanged={handleSkillsChanged}

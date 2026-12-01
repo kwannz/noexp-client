@@ -32,6 +32,7 @@ import {
   SegmentedControl,
 } from "@/ui/primitives";
 import { TelemetrySection } from "@/features/settings/TelemetrySection";
+import { PermissionsSection } from "@/features/settings/PermissionsSection";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -67,7 +68,13 @@ export function isSettingsDraftDirty(
     draft.hasApiKey !== config.hasApiKey ||
     draft.defaultModel !== config.defaultModel ||
     draft.globalUserRules !== config.globalUserRules ||
-    draft.maxSelfHealRetries !== config.maxSelfHealRetries
+    draft.maxSelfHealRetries !== config.maxSelfHealRetries ||
+    draft.defaultPermissionMode !== config.defaultPermissionMode ||
+    draft.strictGrounding !== config.strictGrounding ||
+    JSON.stringify(draft.commandAllowPrefixes) !==
+      JSON.stringify(config.commandAllowPrefixes) ||
+    JSON.stringify(draft.commandDenyPrefixes) !==
+      JSON.stringify(config.commandDenyPrefixes)
   );
 }
 
@@ -562,6 +569,14 @@ export function SettingsDrawer({
             </div>
           </div>
         )}
+
+        {/* Permissions Mode & Command Sandbox (Round 3 v0.4.0) */}
+        <PermissionsSection
+          draft={draft}
+          onChange={(patch) =>
+            setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+          }
+        />
 
         {/* Two-Tier Remote Telemetry (Section 7.3) */}
         <TelemetrySection open={open} />

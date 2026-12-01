@@ -7,7 +7,7 @@ import type {
   Attachment, BrowserSpaceState, HarnessPhase, ModelSpec, PermissionMode, ScenarioPreset,
 } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { cyclePermissionMode } from "@/core/i18n/locales/round3P1Keys";
+import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { getRunPhaseLabel, shouldShowComposerPhaseChip } from "@/ui/phase";

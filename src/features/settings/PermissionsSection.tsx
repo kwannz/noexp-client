@@ -10,10 +10,8 @@ import {
   Zap,
 } from "lucide-react";
 import type { GlobalConfig, PermissionMode } from "@/core/bindings";
-import {
-  PERMISSION_MODE_ORDER,
-  useRound3P1I18n,
-} from "@/core/i18n/locales/round3P1Keys";
+import { useI18n } from "@/core/i18n";
+import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Switch } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -112,7 +110,7 @@ export function PermissionsSection({
   onChange,
   className,
 }: PermissionsSectionProps) {
-  const { tr } = useRound3P1I18n();
+  const { t: tr } = useI18n();
   const [allowInput, setAllowInput] = useState("");
   const [denyInput, setDenyInput] = useState("");
 

@@ -39,7 +39,7 @@ interface UseHarnessEventsParams {
   setStreamingMessageId: Dispatch<SetStateAction<string | null>>;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview">>;
+  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;

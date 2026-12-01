@@ -33,8 +33,8 @@ test.after(async () => {
 
 test("[R3-1B-1] Permission mode 4-mode cycle, Shift+Tab guard, and Composer line-count cap", async () => {
   const keysMod = await loadTsModule(
-    "src/core/i18n/locales/round3P1Keys.ts",
-    "round3P1Keys.mjs",
+    "src/core/permissionHelpers.ts",
+    "permissionHelpers.mjs",
   );
 
   assert.deepEqual(keysMod.PERMISSION_MODE_ORDER, [
@@ -65,8 +65,8 @@ test("[R3-1B-1] Permission mode 4-mode cycle, Shift+Tab guard, and Composer line
 
 test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, site/host trust, and shell chaining", async () => {
   const keysMod = await loadTsModule(
-    "src/core/i18n/locales/round3P1Keys.ts",
-    "round3P1Keys-prefix.mjs",
+    "src/core/permissionHelpers.ts",
+    "permissionHelpers-prefix.mjs",
   );
 
   const safeReq = {
@@ -456,24 +456,38 @@ test("[R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and I
 });
 
 test("[R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolation, and scripts/check.mjs 8/8 ENFORCED", async () => {
-  const keysMod = await loadTsModule(
-    "src/core/i18n/locales/round3P1Keys.ts",
-    "round3P1Keys-i18n.mjs",
-  );
+  const [enExtMod, zhCNExtMod, zhTWExtMod, i18nMod] = await Promise.all([
+    loadTsModule("src/core/i18n/locales/enExt.ts", "enExt-r3.mjs"),
+    loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt-r3.mjs"),
+    loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt-r3.mjs"),
+    loadTsModule("src/core/i18n/index.ts", "i18n-r3.mjs"),
+  ]);
 
-  const locales = ["en", "zh-CN", "zh-TW"];
-  const baseKeys = Object.keys(keysMod.ROUND3_P1_I18N.en).sort();
+  const dicts = {
+    en: enExtMod.enExt,
+    "zh-CN": zhCNExtMod.zhCNExt,
+    "zh-TW": zhTWExtMod.zhTWExt,
+  };
+  const r3Prefixes = [
+    "perm.",
+    "ask.allowSessionPrefix",
+    "terminal.",
+    "workspace.",
+    "permSettings.",
+  ];
+  const baseKeys = Object.keys(dicts.en)
+    .filter((k) => r3Prefixes.some((p) => k.startsWith(p)))
+    .sort();
   assert.ok(baseKeys.length >= 45, "Expected full Round 3 Phase 1B i18n keys");
 
   const forbidden = /\b(harness|hitl|offload|prism)\b/i;
-  for (const loc of locales) {
-    const dict = keysMod.ROUND3_P1_I18N[loc];
-    assert.deepEqual(
-      Object.keys(dict).sort(),
-      baseKeys,
-      `Locale ${loc} keys must match en`,
-    );
-    for (const [k, v] of Object.entries(dict)) {
+  for (const [loc, dict] of Object.entries(dicts)) {
+    const locKeys = Object.keys(dict)
+      .filter((k) => r3Prefixes.some((p) => k.startsWith(p)))
+      .sort();
+    assert.deepEqual(locKeys, baseKeys, `Locale ${loc} keys must match en`);
+    for (const k of locKeys) {
+      const v = dict[k];
       assert.ok(v.trim().length > 0, `Empty translation ${loc}.${k}`);
       assert.ok(
         !forbidden.test(v),
@@ -482,15 +496,16 @@ test("[R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolatio
     }
   }
 
+  const tEn = i18nMod.createTranslator("en");
+  const tZhCN = i18nMod.createTranslator("zh-CN");
   assert.equal(
-    keysMod.translateRound3P1("en", "ask.allowSessionPrefix", {
-      prefix: "pnpm test:*",
-    }),
+    tEn("ask.allowSessionPrefix", { prefix: "pnpm test:*" }),
     "Allow prefix for session (pnpm test:*)",
   );
-  assert.equal(
-    keysMod.translateRound3P1("zh-CN", "workspace.dirtyCount", { count: 3 }),
-    "3 处变更",
+  assert.equal(tZhCN("workspace.dirtyCount", { count: 3 }), "3 处变更");
+  await assert.rejects(
+    () => readFile(path.resolve("src/core/i18n/locales/round3P1Keys.ts"), "utf8"),
+    "temporary round3P1Keys.ts must be deleted after merging into locales/*Ext.ts",
   );
 
   // Rule 4 feature-isolation assertions across all Round 3 Phase 1B feature files

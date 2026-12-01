@@ -55,6 +55,8 @@ export interface UseLayoutOverlaysOptions {
   tasksOpen: boolean;
   openTasksDrawer: () => Promise<void>;
   closeTasks: () => void;
+  workspaceDrawerOpen: boolean;
+  setWorkspaceDrawerOpen: (open: boolean) => void;
   activeRunIdRef: RefObject<string | null>;
   activeConvIdRef: RefObject<string | null>;
 }
@@ -78,6 +80,8 @@ export function useLayoutOverlays({
   tasksOpen,
   openTasksDrawer,
   closeTasks,
+  workspaceDrawerOpen,
+  setWorkspaceDrawerOpen,
   activeRunIdRef,
   activeConvIdRef,
 }: UseLayoutOverlaysOptions) {
@@ -88,7 +92,9 @@ export function useLayoutOverlays({
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
   const [splitOpen, setSplitOpen] = useState(false);
-  const [splitTab, setSplitTab] = useState<"browser" | "preview">("browser");
+  const [splitTab, setSplitTab] = useState<"browser" | "preview" | "terminal">(
+    "browser",
+  );
   const [splitWidth, setSplitWidth] = useState<number>(() =>
     readStoredSplitWidth(),
   );
@@ -118,6 +124,7 @@ export function useLayoutOverlays({
     closeSkills();
     closeSchedules();
     closeTasks();
+    setWorkspaceDrawerOpen(false);
   }, [
     closeDiagnostics,
     closeFeedback,
@@ -125,6 +132,7 @@ export function useLayoutOverlays({
     closeSchedules,
     closeSkills,
     closeTasks,
+    setWorkspaceDrawerOpen,
   ]);
 
   const collapseCompactChrome = useCallback(() => {
@@ -289,6 +297,10 @@ export function useLayoutOverlays({
     () => makeExclusiveToggle(pluginsDrawerOpen, setPluginsDrawerOpen, true),
     [makeExclusiveToggle, pluginsDrawerOpen],
   );
+  const toggleWorkspaceDrawer = useCallback(
+    () => makeExclusiveToggle(workspaceDrawerOpen, setWorkspaceDrawerOpen, true),
+    [makeExclusiveToggle, setWorkspaceDrawerOpen, workspaceDrawerOpen],
+  );
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
@@ -374,7 +386,8 @@ export function useLayoutOverlays({
     monitorOpen ||
     skillsOpen ||
     schedulesOpen ||
-    tasksOpen;
+    tasksOpen ||
+    workspaceDrawerOpen;
 
   return {
     isCompactViewport,
@@ -423,5 +436,6 @@ export function useLayoutOverlays({
     toggleSshDrawer,
     toggleSettingsDrawer,
     togglePluginsDrawer,
+    toggleWorkspaceDrawer,
   };
 }

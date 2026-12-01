@@ -14,10 +14,7 @@ import type {
   RiskCategory,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
-import {
-  deriveCommandPrefixCandidate,
-  useRound3P1I18n,
-} from "@/core/i18n/locales/round3P1Keys";
+import { deriveCommandPrefixCandidate } from "@/core/permissionHelpers";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
 import { buildAskCardViewModel } from "@/features/ask/askModel";
@@ -59,7 +56,7 @@ export function HitlApprovalBanner({
   floating?: boolean;
 }) {
   const { t } = useI18n();
-  const { tr } = useRound3P1I18n();
+  const tr = t;
   if (approvals.length === 0) return null;
 
   const active = approvals[0];
