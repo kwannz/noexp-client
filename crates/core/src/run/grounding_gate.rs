@@ -6,7 +6,10 @@
 //! surfaced as `grounding_warnings`, and optionally routed into a single strict verification
 //! follow-up pass when `strict_grounding == true`.
 
-use crate::guard::grounding::{normalize_rel_string, RunGroundingLedger};
+use crate::guard::grounding::{
+    contains_bounded_pattern, contains_left_bounded_pattern, normalize_rel_string,
+    RunGroundingLedger,
+};
 
 /// Category of an ungrounded assertion detected in a model reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,12 +297,12 @@ fn find_unnegated_claim(
             let lower = clean.to_ascii_lowercase();
             if negation_patterns
                 .iter()
-                .any(|neg| lower.contains(&neg.to_ascii_lowercase()))
+                .any(|neg| contains_left_bounded_pattern(&lower, &neg.to_ascii_lowercase()))
             {
                 continue;
             }
             for pat in positive_patterns {
-                if lower.contains(&pat.to_ascii_lowercase()) {
+                if contains_bounded_pattern(&lower, &pat.to_ascii_lowercase()) {
                     return Some((*pat).to_string());
                 }
             }
