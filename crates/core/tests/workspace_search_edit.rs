@@ -454,7 +454,9 @@ fn r13c_binary_oversize_skip_stored_output_offload_and_bounded_nfa_regex() {
     assert!(out.matches.iter().all(|m| m.path == "data/normal.txt"));
     assert!(out.truncated, "oversized grep output must truncate inline");
     let ref_id = out.stored_output_id.expect("oversized grep must store StoredOutput ref");
-    let stored = store.get_stored_output(&ref_id).expect("stored output exists");
+    let stored = store
+        .get_stored_output_for_conversation(&conv.id, &ref_id)
+        .expect("conversation-scoped stored output exists");
     assert!(stored.content.contains("line_080: NEEDLE_NORMAL"));
 
     // Bounded NFA rejects giant compiled regex promptly without hanging
