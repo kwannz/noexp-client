@@ -19,17 +19,33 @@ const LOG_FILE_SUFFIX: &str = ".log";
 
 static LOGGING_INIT: Once = Once::new();
 
+struct DailyWriterState {
+    open_date: NaiveDate,
+    file: File,
+    bytes_since_retention: u64,
+}
+
 /// Daily-rolling file writer under `<data_dir>/logs/noexp-YYYY-MM-DD.log`.
+/// Enforces age & total-size log retention on every runtime daily rotation and
+/// whenever cumulative written bytes reach `max_total_bytes`.
 #[derive(Clone)]
 pub struct DailyFileWriter {
     logs_dir: PathBuf,
-    state: Arc<Mutex<Option<(NaiveDate, File)>>>,
+    max_days: i64,
+    max_total_bytes: u64,
+    state: Arc<Mutex<Option<DailyWriterState>>>,
 }
 
 impl DailyFileWriter {
     pub fn new(logs_dir: PathBuf) -> Self {
+        Self::with_retention(logs_dir, LOG_RETENTION_DAYS, LOG_MAX_TOTAL_BYTES)
+    }
+
+    pub fn with_retention(logs_dir: PathBuf, max_days: i64, max_total_bytes: u64) -> Self {
         Self {
             logs_dir,
+            max_days,
+            max_total_bytes: max_total_bytes.max(1),
             state: Arc::new(Mutex::new(None)),
         }
     }
@@ -40,27 +56,60 @@ impl DailyFileWriter {
     }
 
     fn write_bytes(&self, buf: &[u8]) -> io::Result<usize> {
-        let today = Utc::now().date_naive();
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let needs_open = match guard.as_ref() {
-            Some((open_date, _)) => *open_date != today,
-            None => true,
+        self.write_bytes_at(Utc::now().date_naive(), buf)
+    }
+
+    fn write_bytes_at(&self, today: NaiveDate, buf: &[u8]) -> io::Result<usize> {
+        let should_enforce = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let rotated = match guard.as_ref() {
+                Some(st) => st.open_date != today,
+                None => true,
+            };
+            if rotated {
+                // Close previous day's file handle before opening the new day's file and pruning.
+                *guard = None;
+                fs::create_dir_all(&self.logs_dir)?;
+                let path = self.current_log_path(today);
+                let file = OpenOptions::new().create(true).append(true).open(&path)?;
+                *guard = Some(DailyWriterState {
+                    open_date: today,
+                    file,
+                    bytes_since_retention: 0,
+                });
+            }
+            if let Some(st) = guard.as_mut() {
+                st.file.write_all(buf)?;
+                st.bytes_since_retention =
+                    st.bytes_since_retention.saturating_add(buf.len() as u64);
+                let hit_byte_cap = st.bytes_since_retention >= self.max_total_bytes;
+                if hit_byte_cap {
+                    st.bytes_since_retention = 0;
+                }
+                rotated || hit_byte_cap
+            } else {
+                return Err(io::Error::other("daily log file state unavailable"));
+            }
         };
-        if needs_open {
-            fs::create_dir_all(&self.logs_dir)?;
-            let path = self.current_log_path(today);
-            let file = OpenOptions::new().create(true).append(true).open(&path)?;
-            *guard = Some((today, file));
+
+        if should_enforce {
+            // Mutex is dropped before pruning; `emit_tracing = false` avoids re-entrant logging.
+            if let Err(err) = enforce_log_retention_for_date(
+                &self.logs_dir,
+                today,
+                self.max_days,
+                self.max_total_bytes,
+                Some(today),
+                false,
+            ) {
+                let _ignored_stderr =
+                    writeln!(io::stderr(), "[noexp-logging] runtime log retention error: {err}");
+            }
         }
-        if let Some((_, file)) = guard.as_mut() {
-            file.write_all(buf)?;
-            Ok(buf.len())
-        } else {
-            Err(io::Error::other("daily log file state unavailable"))
-        }
+        Ok(buf.len())
     }
 
     fn flush_inner(&self) -> io::Result<()> {
@@ -68,8 +117,8 @@ impl DailyFileWriter {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((_, file)) = guard.as_mut() {
-            file.flush()?;
+        if let Some(st) = guard.as_mut() {
+            st.file.flush()?;
         }
         Ok(())
     }
@@ -129,11 +178,29 @@ pub fn enforce_log_retention(
     max_days: i64,
     max_total_bytes: u64,
 ) -> AppResult<usize> {
+    enforce_log_retention_for_date(
+        logs_dir,
+        now.date_naive(),
+        max_days,
+        max_total_bytes,
+        None,
+        true,
+    )
+}
+
+fn enforce_log_retention_for_date(
+    logs_dir: &Path,
+    today: NaiveDate,
+    max_days: i64,
+    max_total_bytes: u64,
+    preserve_active_date: Option<NaiveDate>,
+    emit_tracing: bool,
+) -> AppResult<usize> {
     if !logs_dir.exists() {
         return Ok(0);
     }
 
-    let cutoff_date = (now - Duration::days(max_days.max(0))).date_naive();
+    let cutoff_date = today - Duration::days(max_days.max(0));
     let mut entries: Vec<(NaiveDate, PathBuf, u64)> = Vec::new();
     let mut pruned = 0usize;
 
@@ -150,7 +217,9 @@ pub fn enforce_log_retention(
         let entry = match item {
             Ok(e) => e,
             Err(err) => {
-                tracing::warn!(code = "APP-010", error = %err, "Failed to read log directory entry");
+                if emit_tracing {
+                    tracing::warn!(code = "APP-010", error = %err, "Failed to read log directory entry");
+                }
                 continue;
             }
         };
@@ -167,26 +236,30 @@ pub fn enforce_log_retention(
         let size = match entry.metadata() {
             Ok(meta) => meta.len(),
             Err(err) => {
-                tracing::warn!(
-                    code = "APP-010",
-                    file = %path.display(),
-                    error = %err,
-                    "Failed to stat log file during retention check"
-                );
+                if emit_tracing {
+                    tracing::warn!(
+                        code = "APP-010",
+                        file = %path.display(),
+                        error = %err,
+                        "Failed to stat log file during retention check"
+                    );
+                }
                 0
             }
         };
 
-        if file_date < cutoff_date {
+        if file_date < cutoff_date && preserve_active_date != Some(file_date) {
             match fs::remove_file(&path) {
                 Ok(()) => pruned += 1,
                 Err(err) => {
-                    tracing::warn!(
-                        code = "APP-011",
-                        file = %path.display(),
-                        error = %err,
-                        "Failed to remove expired log file"
-                    );
+                    if emit_tracing {
+                        tracing::warn!(
+                            code = "APP-011",
+                            file = %path.display(),
+                            error = %err,
+                            "Failed to remove expired log file"
+                        );
+                    }
                 }
             }
         } else {
@@ -198,9 +271,12 @@ pub fn enforce_log_retention(
     entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let mut total_bytes: u64 = entries.iter().map(|(_, _, sz)| *sz).sum();
 
-    for (_, path, size) in entries {
+    for (file_date, path, size) in entries {
         if total_bytes <= max_total_bytes {
             break;
+        }
+        if preserve_active_date == Some(file_date) {
+            continue;
         }
         match fs::remove_file(&path) {
             Ok(()) => {
@@ -208,17 +284,37 @@ pub fn enforce_log_retention(
                 pruned += 1;
             }
             Err(err) => {
-                tracing::warn!(
-                    code = "APP-011",
-                    file = %path.display(),
-                    error = %err,
-                    "Failed to evict log file exceeding total retention cap"
-                );
+                if emit_tracing {
+                    tracing::warn!(
+                        code = "APP-011",
+                        file = %path.display(),
+                        error = %err,
+                        "Failed to evict log file exceeding total retention cap"
+                    );
+                }
             }
         }
     }
 
     Ok(pruned)
+}
+
+fn resolve_log_retention_config() -> (i64, u64) {
+    let max_days = match std::env::var("NOEXP_LOG_RETENTION_DAYS") {
+        Ok(raw) => match raw.trim().parse::<i64>() {
+            Ok(days) if days >= 0 => days,
+            Ok(_) | Err(_) => LOG_RETENTION_DAYS,
+        },
+        Err(_) => LOG_RETENTION_DAYS,
+    };
+    let max_bytes = match std::env::var("NOEXP_LOG_MAX_BYTES") {
+        Ok(raw) => match raw.trim().parse::<u64>() {
+            Ok(bytes) if bytes > 0 => bytes,
+            Ok(_) | Err(_) => LOG_MAX_TOTAL_BYTES,
+        },
+        Err(_) => LOG_MAX_TOTAL_BYTES,
+    };
+    (max_days, max_bytes)
 }
 
 /// Initializes process-wide `tracing` logging writing structured JSON lines to
@@ -234,7 +330,8 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
         .with_cause(err.to_string())
     })?;
 
-    let pruned = enforce_log_retention(&logs_dir, Utc::now(), LOG_RETENTION_DAYS, LOG_MAX_TOTAL_BYTES)?;
+    let (max_days, max_total_bytes) = resolve_log_retention_config();
+    let pruned = enforce_log_retention(&logs_dir, Utc::now(), max_days, max_total_bytes)?;
 
     let logs_dir_clone = logs_dir.clone();
     LOGGING_INIT.call_once(move || {
@@ -242,7 +339,8 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
             .or_else(|_| EnvFilter::try_from_default_env())
             .unwrap_or_else(|_| EnvFilter::new("info"));
 
-        let file_writer = DailyFileWriter::new(logs_dir_clone);
+        let file_writer =
+            DailyFileWriter::with_retention(logs_dir_clone, max_days, max_total_bytes);
         let file_layer = tracing_subscriber::fmt::layer()
             .json()
             .with_ansi(false)
@@ -478,5 +576,42 @@ mod tests {
         assert!(today_path.exists(), "daily log file must be created");
         let content = fs::read_to_string(&today_path).expect("read log");
         assert!(content.contains("test_log"));
+    }
+
+    #[test]
+    fn daily_file_writer_enforces_retention_on_runtime_day_rollover() {
+        let dir = tempdir().expect("tempdir");
+        let logs_dir = dir.path().join("logs");
+        fs::create_dir_all(&logs_dir).expect("create logs dir");
+
+        let d1 = NaiveDate::from_ymd_opt(2026, 11, 28).expect("d1");
+        let d2 = NaiveDate::from_ymd_opt(2026, 11, 29).expect("d2");
+        let d3 = NaiveDate::from_ymd_opt(2026, 11, 30).expect("d3");
+
+        let p1 = logs_dir.join("noexp-2026-11-28.log");
+        let p2 = logs_dir.join("noexp-2026-11-29.log");
+        let p3 = logs_dir.join("noexp-2026-11-30.log");
+
+        // Runtime cap: 250 bytes across daily files.
+        let writer = DailyFileWriter::with_retention(logs_dir.clone(), LOG_RETENTION_DAYS, 250);
+        let chunk = vec![b'x'; 120];
+
+        // Day 1 (120B <= 250B): kept
+        writer.write_bytes_at(d1, &chunk).expect("write d1");
+        assert!(p1.exists());
+
+        // Day 2 (240B <= 250B): both d1 and d2 kept
+        writer.write_bytes_at(d2, &chunk).expect("write d2");
+        assert!(p1.exists());
+        assert!(p2.exists());
+
+        // Day 3 rollover (360B > 250B): runtime rollover must immediately delete oldest (d1)
+        writer.write_bytes_at(d3, &chunk).expect("write d3");
+        assert!(
+            !p1.exists(),
+            "oldest log file noexp-2026-11-28.log must be deleted on runtime day rollover"
+        );
+        assert!(p2.exists(), "newer d2 log within 250B cap must remain");
+        assert!(p3.exists(), "active d3 log must remain");
     }
 }

@@ -265,3 +265,178 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
         );
     });
 }
+
+fn spawn_local_dns_server(
+    records: Vec<(&'static str, std::net::IpAddr)>,
+) -> (
+    std::net::SocketAddr,
+    Arc<AtomicUsize>,
+    Arc<std::sync::atomic::AtomicBool>,
+    thread::JoinHandle<()>,
+) {
+    use std::net::UdpSocket;
+
+    let socket = UdpSocket::bind("127.0.0.1:0").expect("bind local DNS udp");
+    socket
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .expect("set read timeout");
+    let addr = socket.local_addr().expect("dns addr");
+    let queries = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let queries_c = Arc::clone(&queries);
+    let stop_c = Arc::clone(&stop);
+
+    let handle = thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        while !stop_c.load(Ordering::SeqCst) {
+            let Ok((len, peer)) = socket.recv_from(&mut buf) else {
+                continue;
+            };
+            if len < 12 {
+                continue;
+            }
+            queries_c.fetch_add(1, Ordering::SeqCst);
+            // Parse single DNS question name
+            let mut pos = 12usize;
+            let mut labels = Vec::new();
+            while pos < len && buf[pos] != 0 {
+                let l = buf[pos] as usize;
+                pos += 1;
+                if pos + l > len {
+                    break;
+                }
+                labels.push(String::from_utf8_lossy(&buf[pos..pos + l]).to_ascii_lowercase());
+                pos += l;
+            }
+            if pos + 5 > len {
+                continue;
+            }
+            let qend = pos + 5;
+            let qtype = u16::from_be_bytes([buf[pos + 1], buf[pos + 2]]);
+            let qname = labels.join(".");
+
+            let mut matching: Vec<std::net::IpAddr> = Vec::new();
+            for (name, ip) in &records {
+                if *name == qname {
+                    match (qtype, ip) {
+                        (1, std::net::IpAddr::V4(_)) | (28, std::net::IpAddr::V6(_)) => {
+                            matching.push(*ip);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            let mut resp = Vec::with_capacity(128);
+            resp.extend_from_slice(&buf[0..2]); // ID
+            resp.extend_from_slice(&[0x81, 0x80]); // Standard response, no error
+            resp.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
+            resp.extend_from_slice(&(matching.len() as u16).to_be_bytes()); // ANCOUNT
+            resp.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT
+            resp.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT
+            resp.extend_from_slice(&buf[12..qend]); // Question section
+
+            for ip in matching {
+                resp.extend_from_slice(&[0xc0, 0x0c]); // Name pointer to offset 12
+                match ip {
+                    std::net::IpAddr::V4(v4) => {
+                        resp.extend_from_slice(&1u16.to_be_bytes()); // TYPE A
+                        resp.extend_from_slice(&1u16.to_be_bytes()); // CLASS IN
+                        resp.extend_from_slice(&60u32.to_be_bytes()); // TTL
+                        resp.extend_from_slice(&4u16.to_be_bytes()); // RDLENGTH
+                        resp.extend_from_slice(&v4.octets());
+                    }
+                    std::net::IpAddr::V6(v6) => {
+                        resp.extend_from_slice(&28u16.to_be_bytes()); // TYPE AAAA
+                        resp.extend_from_slice(&1u16.to_be_bytes()); // CLASS IN
+                        resp.extend_from_slice(&60u32.to_be_bytes()); // TTL
+                        resp.extend_from_slice(&16u16.to_be_bytes()); // RDLENGTH
+                        resp.extend_from_slice(&v6.octets());
+                    }
+                }
+            }
+            let _ = socket.send_to(&resp, peer);
+        }
+    });
+
+    (addr, queries, stop, handle)
+}
+
+#[test]
+fn dns_resolved_blocked_ips_return_net041_without_connecting_canary() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    struct EnvGuard {
+        prev: Option<String>,
+    }
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("NOEXP_DNS_SERVER", v),
+                None => std::env::remove_var("NOEXP_DNS_SERVER"),
+            }
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let (dns_addr, dns_queries, dns_stop, dns_handle) = spawn_local_dns_server(vec![
+            ("loopback.policy.test", IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
+            ("private.policy.test", IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
+            ("lan.policy.test", IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))),
+            ("linklocal.policy.test", IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))),
+            ("ipv6loop.policy.test", IpAddr::V6(Ipv6Addr::LOCALHOST)),
+        ]);
+
+        let _env = EnvGuard {
+            prev: std::env::var("NOEXP_DNS_SERVER").ok(),
+        };
+        std::env::set_var("NOEXP_DNS_SERVER", dns_addr.to_string());
+
+        let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+        let (canary_port, canary_hits, _canary_handle) =
+            spawn_canary_server("127.0.0.1:0").expect("bind canary");
+
+        let mut draft = ctx.get_config().expect("get config");
+        draft.api_key = "sk-test-dns-policy".to_string();
+        draft.has_api_key = false;
+
+        for target in [
+            format!("http://loopback.policy.test:{canary_port}/v1"),
+            "http://private.policy.test/v1".to_string(),
+            "http://lan.policy.test/v1".to_string(),
+            "http://linklocal.policy.test/latest/meta-data/".to_string(),
+            format!("http://ipv6loop.policy.test:{canary_port}/v1"),
+        ] {
+            let mut d = draft.clone();
+            d.gateway_base_url = target.clone();
+            let err = ctx
+                .dispatch(Command::TestGatewayConnection { config: d }, Arc::clone(&sink))
+                .await
+                .expect_err(&format!("DNS-resolved blocked target {target} must be rejected"));
+            assert_eq!(
+                err.code(),
+                "NET-041",
+                "DNS-resolved blocked target {target} must return NET-041, got: {err}"
+            );
+        }
+
+        assert_eq!(
+            canary_hits.load(Ordering::SeqCst),
+            0,
+            "canary server must receive 0 connections for DNS-blocked domain"
+        );
+        assert!(
+            dns_queries.load(Ordering::SeqCst) >= 5,
+            "local DNS server must have been queried for all test domains"
+        );
+
+        dns_stop.store(true, Ordering::SeqCst);
+        let _ = dns_handle.join();
+    });
+}

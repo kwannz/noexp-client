@@ -12,9 +12,10 @@ use uuid::Uuid;
 use crate::context::store_large_output;
 use crate::context::recall::DEFAULT_RECALL_BUDGET_TOKENS;
 use kernel::{
-    AppError, AppResult, BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind,
-    Embedder, EventSink, RunEvent, RunPhase, RunPhasePayload, MemoryStore,
-    StoredOutput, PluginHost, Store, ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AppError, AppResult, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus,
+    BrowserAction, BrowserDriver, BrowserHandOffInfo, CapabilityKind, Embedder, EventSink,
+    MemoryStore, PluginHost, RunEvent, RunPhase, RunPhasePayload, Store, StoredOutput,
+    ToolCallRequest, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::guard::guardrails::{assess_ssh_command_with_policy, AskGate, AskOutcome};
@@ -295,6 +296,35 @@ impl<'a> ToolExecContext<'a> {
             );
         }
 
+        let ssh_bg_id = format!("ssh:{}:{}", profile.id, Uuid::new_v4().simple());
+        let ssh_started_at = Utc::now().to_rfc3339();
+        let cmd_preview: String = args.command.trim().chars().take(60).collect();
+        let emit_ssh_bg = |status: BackgroundTaskStatus, stage: &str, summary: String| {
+            sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
+                task_id: ssh_bg_id.clone(),
+                kind: BackgroundTaskKind::Ssh,
+                title: format!("SSH {}: {cmd_preview}", profile.alias),
+                status,
+                conversation_id: Some(self.conversation_id.to_string()),
+                run_id: Some(self.run_id.to_string()),
+                progress_pct: if status == BackgroundTaskStatus::Completed {
+                    Some(100)
+                } else {
+                    None
+                },
+                stage: Some(stage.to_string()),
+                log_summary: summary,
+                started_at: ssh_started_at.clone(),
+                updated_at: Utc::now().to_rfc3339(),
+                cancellable: false,
+            }));
+        };
+        emit_ssh_bg(
+            BackgroundTaskStatus::Running,
+            "running",
+            format!("Executing on {}", profile.alias),
+        );
+
         let exec_res = match self
             .ssh
             .execute_command_for_conversation(
@@ -306,11 +336,28 @@ impl<'a> ToolExecContext<'a> {
             )
             .await
         {
-            Ok(res) => res,
+            Ok(res) => {
+                let (st, stage) = if res.exit_code == 0 {
+                    (BackgroundTaskStatus::Completed, "completed")
+                } else {
+                    (BackgroundTaskStatus::Failed, "failed")
+                };
+                emit_ssh_bg(st, stage, format!("exit={}", res.exit_code));
+                res
+            }
             Err(AppError::Cancelled(msg)) => {
+                emit_ssh_bg(
+                    BackgroundTaskStatus::MayStillBeRunning,
+                    "may_still_be_running",
+                    "SSH remote command cannot be aborted mid-flight; may still be running"
+                        .to_string(),
+                );
                 return Ok(ToolExecOutcome::Cancelled(Some(msg)));
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                emit_ssh_bg(BackgroundTaskStatus::Failed, "failed", err.to_string());
+                return Err(err);
+            }
         };
 
         let payload = json!({

@@ -253,6 +253,26 @@ impl SqliteStore {
             Some(key) => key,
             None => String::new(),
         };
+        self.load_config_row(stored_key)
+    }
+
+    /// Reads global config from SQLite using only the already-cached in-memory secret
+    /// (never triggers an OS keychain or secret-file read). Used by `diagnose`.
+    pub fn get_config_without_secret(&self) -> AppResult<GlobalConfig> {
+        let cached_key = match self.secrets.get_cached_api_key() {
+            Some(key) => key,
+            None => String::new(),
+        };
+        self.load_config_row(cached_key)
+    }
+
+    /// Returns the recorded outcome of the most recent real secret/keychain operation
+    /// without touching the OS keychain or reading a stale config flag.
+    pub fn last_secret_op(&self) -> kernel::SecretLastOp {
+        self.secrets.last_op()
+    }
+
+    fn load_config_row(&self, stored_key: String) -> AppResult<GlobalConfig> {
         let secret = kernel::Secret::new(stored_key.clone());
         let has_api_key = !secret.is_empty();
         let api_key_hint = secret.masked_hint();

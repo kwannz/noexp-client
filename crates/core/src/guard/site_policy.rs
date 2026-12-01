@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use chrono::Utc;
@@ -129,7 +130,25 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
     })
 }
 
-/// Validates a server-side outbound HTTP(S) target (gateway connection test, telemetry flush)
+fn matches_saved_gateway(
+    target: &ParsedHttpOrigin,
+    saved_gateway_url: Option<&str>,
+    invalid_code: &'static str,
+) -> bool {
+    let Some(saved_raw) = saved_gateway_url else {
+        return false;
+    };
+    let saved_trimmed = saved_raw.trim();
+    if saved_trimmed.is_empty() {
+        return false;
+    }
+    match parse_http_origin(saved_trimmed, invalid_code) {
+        Ok(saved) => target.same_origin(&saved),
+        Err(_) => false,
+    }
+}
+
+/// Validates a server-side outbound HTTP(S) target (gateway connection test)
 /// against the shared SSRF address policy (D8a). Loopback/private/link-local targets are
 /// blocked with `blocked_code` unless `(scheme, host, port)` matches `saved_gateway_url`.
 pub fn validate_outbound_url(
@@ -143,15 +162,8 @@ pub fn validate_outbound_url(
         return Ok(target);
     };
 
-    if let Some(saved_raw) = saved_gateway_url {
-        let saved_trimmed = saved_raw.trim();
-        if !saved_trimmed.is_empty() {
-            if let Ok(saved) = parse_http_origin(saved_trimmed, invalid_code) {
-                if target.same_origin(&saved) {
-                    return Ok(target);
-                }
-            }
-        }
+    if matches_saved_gateway(&target, saved_gateway_url, invalid_code) {
+        return Ok(target);
     }
 
     Err(AppError::coded(
@@ -162,6 +174,70 @@ pub fn validate_outbound_url(
             target.host, target.port
         ),
     ))
+}
+
+/// Async outbound URL policy check with DNS resolution (4.5 / D8a):
+/// runs lexical validation first, exempts exact saved-gateway origins, and resolves
+/// domain names via `resolver` so any domain resolving to a blocked IP (loopback,
+/// RFC1918 private, link-local, CGNAT, multicast/reserved) receives the exact same
+/// `blocked_code` (`NET-041`) rejection as specifying that IP directly.
+pub async fn validate_outbound_url_with_resolver<F, Fut>(
+    raw_url: &str,
+    saved_gateway_url: Option<&str>,
+    invalid_code: &'static str,
+    blocked_code: &'static str,
+    resolver: F,
+) -> AppResult<ParsedHttpOrigin>
+where
+    F: FnOnce(String, u16) -> Fut,
+    Fut: Future<Output = Result<Vec<IpAddr>, String>>,
+{
+    let target = validate_outbound_url(raw_url, saved_gateway_url, invalid_code, blocked_code)?;
+    if matches_saved_gateway(&target, saved_gateway_url, invalid_code) {
+        return Ok(target);
+    }
+    // Literal IP addresses were already validated by `validate_outbound_url`.
+    if target.host.parse::<IpAddr>().is_ok() || parse_non_canonical_ipv4(&target.host).is_some() {
+        return Ok(target);
+    }
+
+    let resolved_ips = resolver(target.host.clone(), target.port)
+        .await
+        .map_err(|reason| {
+            AppError::coded(
+                invalid_code,
+                ErrorClass::Transient,
+                format!(
+                    "DNS resolution failed for outbound host '{}' (port {}): {reason}",
+                    target.host, target.port
+                ),
+            )
+        })?;
+    if resolved_ips.is_empty() {
+        return Err(AppError::coded(
+            invalid_code,
+            ErrorClass::Transient,
+            format!(
+                "DNS resolution returned no addresses for outbound host '{}'",
+                target.host
+            ),
+        ));
+    }
+
+    for ip in resolved_ips {
+        if let Some(reason) = check_blocked_ip(ip) {
+            return Err(AppError::coded(
+                blocked_code,
+                ErrorClass::UserFixable,
+                format!(
+                    "Blocked outbound request to internal/private destination '{}' (port {}): DNS resolved to {ip} ({reason})",
+                    target.host, target.port
+                ),
+            ));
+        }
+    }
+
+    Ok(target)
 }
 
 /// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
@@ -618,5 +694,56 @@ mod tests {
             &permitted,
         );
         assert!(matches!(ssrf_redirect, PostNavReview::SsrfBlocked { .. }));
+    }
+
+    #[test]
+    fn outbound_dns_policy_blocks_domains_resolving_to_internal_ips_and_allows_public_or_saved() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+
+        rt.block_on(async {
+            // Domain resolving to public + loopback must be blocked with NET-041
+            let err = validate_outbound_url_with_resolver(
+                "https://mixed.example.test/v1",
+                None,
+                "NET-040",
+                "NET-041",
+                |_host, _port| async {
+                    Ok(vec![
+                        IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+                        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+                    ])
+                },
+            )
+            .await
+            .expect_err("mixed public+loopback must be rejected");
+            assert_eq!(err.code(), "NET-041");
+
+            // Domain resolving purely to public IP is allowed
+            let ok = validate_outbound_url_with_resolver(
+                "https://api.example.test/v1",
+                None,
+                "NET-040",
+                "NET-041",
+                |_host, _port| async { Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))]) },
+            )
+            .await
+            .expect("public IP allowed");
+            assert_eq!(ok.canonical_origin, "https://api.example.test");
+
+            // Exact saved gateway origin is exempted without blocking
+            let saved_ok = validate_outbound_url_with_resolver(
+                "http://local-gw.example.test:8080/v1",
+                Some("http://local-gw.example.test:8080/v1"),
+                "NET-040",
+                "NET-041",
+                |_host, _port| async { Ok(vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))]) },
+            )
+            .await
+            .expect("exact saved gateway allowed");
+            assert_eq!(saved_ok.canonical_origin, "http://local-gw.example.test:8080");
+        });
     }
 }

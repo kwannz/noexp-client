@@ -585,3 +585,119 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
         );
     });
 }
+
+#[test]
+fn workflow_cancel_marks_non_cancellable_ssh_and_plugin_steps_may_still_be_running() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let ctx = AppContext::open_in_memory().expect("open AppContext");
+        let sink = ctx.broadcast_sink();
+
+        let conv: Conversation = serde_json::from_value(
+            ctx.dispatch(
+                Command::CreateConversation {
+                    title: Some("Non-cancellable Steps Workflow".to_string()),
+                    active_model: None,
+                    skill_id: None,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("create conv"),
+        )
+        .expect("parse conv");
+
+        ctx.dispatch(
+            Command::SaveWorkflowPlan {
+                state: WorkflowState {
+                    conversation_id: conv.id.clone(),
+                    stage: WorkflowStage::Execute,
+                    summary: "Deploy & run plugin".to_string(),
+                    steps: vec![WorkflowPlanStep {
+                        id: "s1".to_string(),
+                        title: "Remote deploy + plugin check".to_string(),
+                        done: false,
+                        verify_cmd: None,
+                    }],
+                    grounding_warnings: Vec::new(),
+                    read_files: Vec::new(),
+                    verified_commands: Vec::new(),
+                    updated_at: String::new(),
+                },
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("save workflow");
+
+        // Register a non-cancellable SSH step and a non-cancellable Plugin step on this conversation
+        ctx.background_tracker.upsert_task(
+            "ssh:remote-deploy-1",
+            BackgroundTaskKind::Ssh,
+            "SSH prod: sleep 60",
+            BackgroundTaskStatus::Running,
+            Some(conv.id.clone()),
+            None,
+            None,
+            Some("running".to_string()),
+            "Executing on prod",
+            false,
+            Some("prof-1".to_string()),
+            None,
+            sink.as_ref(),
+        );
+        ctx.background_tracker.upsert_task(
+            "plugin:slow-audit-1",
+            BackgroundTaskKind::Plugin,
+            "Plugin slow-audit: analyze",
+            BackgroundTaskStatus::Running,
+            Some(conv.id.clone()),
+            None,
+            None,
+            Some("running".to_string()),
+            "Calling plugin tool analyze",
+            false,
+            Some("slow-audit".to_string()),
+            None,
+            sink.as_ref(),
+        );
+
+        // Cancel the workflow via AdvanceWorkflowStage(Cancelled)
+        let wf_after: WorkflowState = serde_json::from_value(
+            ctx.dispatch(
+                Command::AdvanceWorkflowStage {
+                    conversation_id: conv.id.clone(),
+                    stage: WorkflowStage::Cancelled,
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("cancel workflow"),
+        )
+        .expect("parse wf");
+        assert_eq!(wf_after.stage, WorkflowStage::Cancelled);
+
+        let tasks_val = ctx
+            .dispatch(Command::ListBackgroundTasks, Arc::clone(&sink))
+            .await
+            .expect("list background tasks");
+        let tasks = tasks_val.as_array().expect("tasks array");
+
+        for id in ["ssh:remote-deploy-1", "plugin:slow-audit-1"] {
+            let task = tasks
+                .iter()
+                .find(|t| t.get("taskId").and_then(|v| v.as_str()) == Some(id))
+                .unwrap_or_else(|| panic!("missing task {id}"));
+            let status = task.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            assert_eq!(
+                status, "may_still_be_running",
+                "non-cancellable task {id} must be marked may_still_be_running, not {status}"
+            );
+            assert_ne!(status, "cancelled");
+        }
+    });
+}

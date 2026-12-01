@@ -433,6 +433,7 @@ export const enExt = {
   "bg.status.completed": "Completed",
   "bg.status.cancelled": "Cancelled",
   "bg.status.failed": "Failed",
+  "bg.status.may_still_be_running": "May still be running",
 
   // Plan-First Workflow (wf.*)
   "wf.sectionTitle": "Plan-First Workflow",

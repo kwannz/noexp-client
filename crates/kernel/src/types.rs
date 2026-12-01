@@ -419,6 +419,7 @@ pub struct ScheduleJob {
     #[serde(default)] #[ts(optional = nullable)] pub role_id: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub model: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub timeout_secs: Option<u32>,
     pub trigger: ScheduleTrigger, #[serde(default = "default_true")] pub enabled: bool, #[serde(default)] pub tags: Vec<String>,
     #[serde(default)] #[ts(optional = nullable)] pub next_run_at: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub last_run_at: Option<String>,
@@ -508,7 +509,7 @@ pub struct WorkflowState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum BackgroundTaskKind { AgentRun, SubAgent, Schedule, Terminal, Ssh, Plugin, Workflow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum BackgroundTaskStatus { Queued, Running, AwaitingApproval, Completed, Cancelled, Failed }
+pub enum BackgroundTaskStatus { Queued, Running, AwaitingApproval, Completed, Cancelled, Failed, MayStillBeRunning }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BackgroundTaskInfo {
     pub task_id: String, pub kind: BackgroundTaskKind, pub title: String, pub status: BackgroundTaskStatus,

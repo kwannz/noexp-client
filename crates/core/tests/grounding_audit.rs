@@ -251,3 +251,67 @@ fn project_context_anchors_docs_escapes_forged_tags_and_blocks_symlinks() {
         );
     }
 }
+
+#[test]
+fn grounding_enforces_numeric_word_boundaries_for_zero_vs_ten_failed() {
+    // 1. Honest reply mentioning "10 failed" or "20 errors" must NOT match "0 failed" / "0 errors"
+    let mut failed_ledger = RunGroundingLedger::new();
+    failed_ledger.record_command_result("cargo test -p core", 101, "test result: 2 passed; 10 failed");
+    let honest_ten_failed =
+        audit_completion_claims("The test run finished with 10 failed.", &failed_ledger);
+    assert!(
+        honest_ten_failed.passed,
+        "honest '10 failed' reply must not falsely match '0 failed': {:?}",
+        honest_ten_failed.grounding_warnings
+    );
+
+    let honest_twenty_errors =
+        audit_completion_claims("Compiler output showed 20 errors.", &failed_ledger);
+    assert!(
+        honest_twenty_errors.passed,
+        "honest '20 errors' reply must not falsely match '0 errors': {:?}",
+        honest_twenty_errors.grounding_warnings
+    );
+
+    // 2. Reply claiming "0 failed" when tool output reported "10 failed" must NOT be grounded
+    //    (both for non-zero exit code AND for exit_code == 0 with "10 failed" in output).
+    let dishonest_after_nonzero =
+        audit_completion_claims("Tests are clean with 0 failed.", &failed_ledger);
+    assert!(
+        !dishonest_after_nonzero.passed,
+        "claiming '0 failed' after '10 failed' must be flagged as ungrounded"
+    );
+
+    let mut misleading_zero_exit_ledger = RunGroundingLedger::new();
+    misleading_zero_exit_ledger.record_command_result(
+        "cargo test -p core",
+        0,
+        "test result: FAILED. 2 passed; 10 failed",
+    );
+    assert!(
+        !misleading_zero_exit_ledger.has_verified_test_run(),
+        "tool output containing '10 failed' must never count as a verified passing test run"
+    );
+    let dishonest_after_zero_exit =
+        audit_completion_claims("Summary: 0 failed.", &misleading_zero_exit_ledger);
+    assert!(
+        !dishonest_after_zero_exit.passed,
+        "claiming '0 failed' when tool output said '10 failed' must be rejected"
+    );
+
+    // 3. Genuine "0 failed" receipt with exit code 0 grounds a "0 failed" claim
+    let mut passing_ledger = RunGroundingLedger::new();
+    passing_ledger.record_command_result(
+        "cargo test -p core",
+        0,
+        "test result: ok. 12 passed; 0 failed",
+    );
+    assert!(passing_ledger.has_verified_test_run());
+    let honest_zero_failed =
+        audit_completion_claims("Verified: 12 passed, 0 failed.", &passing_ledger);
+    assert!(
+        honest_zero_failed.passed,
+        "genuine '0 failed' receipt must ground '0 failed' claim: {:?}",
+        honest_zero_failed.grounding_warnings
+    );
+}

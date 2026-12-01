@@ -15,8 +15,9 @@ use crate::guard::{
     GuardPolicy, RiskFinding,
 };
 use kernel::{
-    AppError, AppResult, AskRequest, AskKind, BrowserAction, ErrorClass, EventSink,
-    PluginHost, PluginRecord, PluginStatus, RiskCategory, RuleLayer, Store,
+    AppError, AppResult, AskKind, AskRequest, BackgroundTaskInfo, BackgroundTaskKind,
+    BackgroundTaskStatus, BrowserAction, ErrorClass, EventSink, PluginHost, PluginRecord,
+    PluginStatus, RiskCategory, RuleLayer, RunEvent, Store,
 };
 
 pub const PLUGIN_TOOL_PREFIX: &str = "plugin__";
@@ -476,12 +477,75 @@ pub async fn execute_plugin_tool(
         }
     }
 
-    // 3. Call the out-of-process MCP plugin host.
-    match plugin_host
-        .call_tool(&snap_tool.plugin_id, &snap_tool.tool_name, args)
-        .await
-    {
+    // 3. Call the out-of-process MCP plugin host while tracking it in BackgroundTaskTracker.
+    //    MCP stdio tool calls cannot be aborted mid-flight; if cancelled while running, report
+    //    `MayStillBeRunning` honestly instead of claiming `Cancelled`.
+    let bg_task_id = format!(
+        "plugin:{}:{}:{}",
+        snap_tool.plugin_id,
+        snap_tool.tool_name,
+        Uuid::new_v4().simple()
+    );
+    let started_at = Utc::now().to_rfc3339();
+    let emit_plugin_bg = |status: BackgroundTaskStatus, stage: &str, summary: String| {
+        sink.emit(RunEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
+            task_id: bg_task_id.clone(),
+            kind: BackgroundTaskKind::Plugin,
+            title: format!("Plugin {}: {}", snap_tool.plugin_id, snap_tool.tool_name),
+            status,
+            conversation_id: Some(conversation_id.to_string()),
+            run_id: Some(run_id.to_string()),
+            progress_pct: if status == BackgroundTaskStatus::Completed {
+                Some(100)
+            } else {
+                None
+            },
+            stage: Some(stage.to_string()),
+            log_summary: summary,
+            started_at: started_at.clone(),
+            updated_at: Utc::now().to_rfc3339(),
+            cancellable: false,
+        }));
+    };
+    emit_plugin_bg(
+        BackgroundTaskStatus::Running,
+        "running",
+        format!("Calling plugin tool '{}'", snap_tool.qualified_name),
+    );
+
+    let call_fut = plugin_host.call_tool(&snap_tool.plugin_id, &snap_tool.tool_name, args);
+    let mut local_cancel = cancel_rx.clone();
+    let call_outcome = if *local_cancel.borrow() {
+        None
+    } else {
+        tokio::select! {
+            res = call_fut => Some(res),
+            changed = local_cancel.changed() => {
+                if changed.is_ok() && *local_cancel.borrow() {
+                    None
+                } else {
+                    Some(Err(AppError::Cancelled("Plugin tool call cancelled".to_string())))
+                }
+            }
+        }
+    };
+
+    let Some(call_res) = call_outcome else {
+        emit_plugin_bg(
+            BackgroundTaskStatus::MayStillBeRunning,
+            "may_still_be_running",
+            "Plugin step cannot be aborted mid-flight; may still be running".to_string(),
+        );
+        return Ok(PluginToolOutcome::Cancelled);
+    };
+
+    match call_res {
         Ok(result) => {
+            emit_plugin_bg(
+                BackgroundTaskStatus::Completed,
+                "completed",
+                format!("Plugin tool '{}' completed", snap_tool.qualified_name),
+            );
             let payload = json!({
                 "pluginId": snap_tool.plugin_id,
                 "toolName": snap_tool.tool_name,
@@ -491,6 +555,7 @@ pub async fn execute_plugin_tool(
             Ok(PluginToolOutcome::Output(serde_json::to_string(&payload)?))
         }
         Err(err) => {
+            emit_plugin_bg(BackgroundTaskStatus::Failed, "failed", err.to_string());
             // If the host detected entry-file tampering (`PLG-010`), immediately mark the
             // persisted record Tampered and clear all auto_approve flags (Section 6.9 #2/#4).
             if err.code() == "PLG-010" {

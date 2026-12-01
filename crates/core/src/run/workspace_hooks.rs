@@ -287,11 +287,13 @@ pub(crate) async fn execute_workspace_agent_tool(
                 let mut guard = ledger_arc
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                guard.record_command_result(
-                    &cmd_copy,
-                    out.exit_code,
-                    &format!("exit={} ms={}", out.exit_code, out.duration_ms),
+                let stdout_tail: String = out.stdout.trim().chars().take(600).collect();
+                let stderr_tail: String = out.stderr.trim().chars().take(600).collect();
+                let receipt_summary = format!(
+                    "exit={} ms={} {} {}",
+                    out.exit_code, out.duration_ms, stdout_tail, stderr_tail
                 );
+                guard.record_command_result(&cmd_copy, out.exit_code, &receipt_summary);
             }
             serde_json::to_string(&out).map_err(AppError::from)
         }

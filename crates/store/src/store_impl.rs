@@ -12,6 +12,14 @@ impl Store for SqliteStore {
         SqliteStore::get_config(self)
     }
 
+    fn get_config_without_secret(&self) -> AppResult<GlobalConfig> {
+        SqliteStore::get_config_without_secret(self)
+    }
+
+    fn last_secret_op(&self) -> kernel::SecretLastOp {
+        SqliteStore::last_secret_op(self)
+    }
+
     fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
         SqliteStore::save_config(self, config)
     }

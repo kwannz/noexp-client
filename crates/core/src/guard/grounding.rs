@@ -82,7 +82,9 @@ pub struct RunGroundingLedger {
     next_seq: u64,
     last_edit_seq: u64,
     last_verified_test_seq: Option<u64>,
+    last_failed_test_seq: u64,
     last_verified_build_seq: Option<u64>,
+    last_failed_build_seq: u64,
 }
 
 impl RunGroundingLedger {
@@ -137,7 +139,8 @@ impl RunGroundingLedger {
         }
     }
 
-    /// Records a real command execution result. Only `exit_code == 0` enters `verified_commands`.
+    /// Records a real command execution result. Only `exit_code == 0` without reported
+    /// non-zero test failures or build errors enters `verified_commands`.
     pub fn record_command_result(&mut self, command: &str, exit_code: i32, summary: &str) {
         let clean_cmd = command.trim().to_string();
         if clean_cmd.is_empty() {
@@ -149,15 +152,43 @@ impl RunGroundingLedger {
             exit_code,
             summary: summary.trim().to_string(),
         };
+        let test_cmd = is_test_command(&receipt.command);
+        let build_cmd = is_build_or_check_command(&receipt.command);
+        let output_has_failures = output_reports_nonzero_failures(&receipt.summary);
+        let output_has_errors = output_reports_nonzero_errors(&receipt.summary);
+
         if exit_code == 0 {
-            if is_test_command(&receipt.command) {
-                self.last_verified_test_seq = Some(seq);
+            let mut rejected_by_output = false;
+            if test_cmd {
+                if output_has_failures {
+                    self.last_failed_test_seq = seq;
+                    rejected_by_output = true;
+                } else {
+                    self.last_verified_test_seq = Some(seq);
+                }
+            } else if output_has_failures {
+                self.last_failed_test_seq = seq;
             }
-            if is_build_or_check_command(&receipt.command) {
-                self.last_verified_build_seq = Some(seq);
+            if build_cmd {
+                if output_has_errors {
+                    self.last_failed_build_seq = seq;
+                    rejected_by_output = true;
+                } else {
+                    self.last_verified_build_seq = Some(seq);
+                }
             }
-            self.verified_commands.push(receipt);
+            if rejected_by_output {
+                self.failed_commands.push(receipt);
+            } else {
+                self.verified_commands.push(receipt);
+            }
         } else {
+            if test_cmd || output_has_failures {
+                self.last_failed_test_seq = seq;
+            }
+            if build_cmd || output_has_errors {
+                self.last_failed_build_seq = seq;
+            }
             self.failed_commands.push(receipt);
         }
     }
@@ -178,32 +209,36 @@ impl RunGroundingLedger {
             .any(|p| p == &norm || p.ends_with(&suffix))
     }
 
-    /// Returns `true` iff a genuine test command succeeded (`exit_code == 0`) AFTER the latest
-    /// file edit in this run (stale pre-edit passes are automatically invalidated).
+    /// Returns `true` iff a genuine test command succeeded (`exit_code == 0`, without
+    /// non-zero failure counts in output) AFTER the latest file edit and latest test failure.
     pub fn has_verified_test_run(&self) -> bool {
         self.last_verified_test_seq
-            .is_some_and(|seq| seq > self.last_edit_seq)
+            .is_some_and(|seq| seq > self.last_edit_seq && seq > self.last_failed_test_seq)
     }
 
     /// Returns `true` iff at least one failed test command was recorded in this run.
     pub fn has_failed_test_run(&self) -> bool {
-        self.failed_commands
-            .iter()
-            .any(|r| is_test_command(&r.command))
+        self.last_failed_test_seq > 0
+            || self
+                .failed_commands
+                .iter()
+                .any(|r| is_test_command(&r.command))
     }
 
-    /// Returns `true` iff a genuine build/check command succeeded (`exit_code == 0`) AFTER the
-    /// latest file edit in this run.
+    /// Returns `true` iff a genuine build/check command succeeded (`exit_code == 0`, without
+    /// non-zero error counts in output) AFTER the latest file edit and latest build failure.
     pub fn has_verified_build_or_check(&self) -> bool {
         self.last_verified_build_seq
-            .is_some_and(|seq| seq > self.last_edit_seq)
+            .is_some_and(|seq| seq > self.last_edit_seq && seq > self.last_failed_build_seq)
     }
 
     /// Returns `true` iff at least one failed build/check/typecheck command was recorded.
     pub fn has_failed_build_or_check(&self) -> bool {
-        self.failed_commands
-            .iter()
-            .any(|r| is_build_or_check_command(&r.command))
+        self.last_failed_build_seq > 0
+            || self
+                .failed_commands
+                .iter()
+                .any(|r| is_build_or_check_command(&r.command))
     }
 
     pub fn read_files(&self) -> &[String] {
@@ -483,6 +518,136 @@ fn matches_marker_prefix(normalized_lower: &str, marker: &str) -> bool {
         return false;
     };
     rest.is_empty() || rest.starts_with(' ')
+}
+
+fn is_ascii_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Matches `pattern_lower` in `haystack_lower` with token/digit boundary enforcement so
+/// numeric and ASCII word patterns never match partial numbers or words (e.g. `"0 failed"`
+/// never matches `"10 failed"`, `"0 errors"` never matches `"20 errors"`).
+pub(crate) fn contains_bounded_pattern(haystack_lower: &str, pattern_lower: &str) -> bool {
+    contains_pattern_with_boundaries(haystack_lower, pattern_lower, true)
+}
+
+/// Matches `pattern_lower` in `haystack_lower` with left token/digit boundary enforcement
+/// (suitable for stem negation phrases such as `"have not run test"` matching `"have not run tests"`).
+pub(crate) fn contains_left_bounded_pattern(haystack_lower: &str, pattern_lower: &str) -> bool {
+    contains_pattern_with_boundaries(haystack_lower, pattern_lower, false)
+}
+
+fn contains_pattern_with_boundaries(
+    haystack_lower: &str,
+    pattern_lower: &str,
+    enforce_right_boundary: bool,
+) -> bool {
+    let hb = haystack_lower.as_bytes();
+    let pb = pattern_lower.as_bytes();
+    if pb.is_empty() || hb.len() < pb.len() {
+        return false;
+    }
+    let need_left = is_ascii_word_byte(pb[0]);
+    let need_right = enforce_right_boundary && is_ascii_word_byte(pb[pb.len() - 1]);
+
+    let mut search_from = 0usize;
+    while search_from + pb.len() <= hb.len() {
+        let Some(rel_idx) = haystack_lower[search_from..].find(pattern_lower) else {
+            return false;
+        };
+        let start = search_from + rel_idx;
+        let end = start + pb.len();
+        let left_ok = !need_left || start == 0 || !is_ascii_word_byte(hb[start - 1]);
+        let right_ok = !need_right || end == hb.len() || !is_ascii_word_byte(hb[end]);
+        if left_ok && right_ok {
+            return true;
+        }
+        let next_step = match haystack_lower[start..].chars().next() {
+            Some(ch) => ch.len_utf8(),
+            None => break,
+        };
+        search_from = start + next_step;
+    }
+    false
+}
+
+const FAILURE_COUNT_LABELS: &[&str] = &[
+    "failed",
+    "failing",
+    "failure",
+    "failures",
+    "test failed",
+    "tests failed",
+];
+
+const ERROR_COUNT_LABELS: &[&str] = &["error", "errors"];
+
+/// Returns `true` iff `output` reports a strictly positive (`> 0`) failure count
+/// such as `"10 failed"`, `"1 test failed"`, or `"failed: 3"`, while returning `false`
+/// for `"0 failed"` or `"12 passed; 0 failed"`.
+fn output_reports_nonzero_failures(output: &str) -> bool {
+    output_reports_nonzero_count(output, FAILURE_COUNT_LABELS)
+}
+
+/// Returns `true` iff `output` reports a strictly positive (`> 0`) error count
+/// such as `"20 errors"` or `"errors: 2"`, while returning `false` for `"0 errors"`.
+fn output_reports_nonzero_errors(output: &str) -> bool {
+    output_reports_nonzero_count(output, ERROR_COUNT_LABELS)
+}
+
+fn output_reports_nonzero_count(output: &str, labels: &[&str]) -> bool {
+    let lower = output.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let num_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let left_ok = num_start == 0 || !is_ascii_word_byte(bytes[num_start - 1]);
+            let right_ok = i == bytes.len() || !is_ascii_word_byte(bytes[i]);
+            if !left_ok || !right_ok {
+                continue;
+            }
+            let parsed = match lower[num_start..i].parse::<u64>() {
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            if parsed == 0 {
+                continue;
+            }
+            // Check "<N> <label>" (e.g. "10 failed", "1 test failed", "20 errors")
+            let after = lower[i..].trim_start();
+            for label in labels {
+                if let Some(rest) = after.strip_prefix(label) {
+                    if rest.is_empty() || !is_ascii_word_byte(rest.as_bytes()[0]) {
+                        return true;
+                    }
+                }
+            }
+            // Check "<label>: <N>" or "<label> = <N>" (e.g. "failed: 10", "errors = 3")
+            let before = lower[..num_start].trim_end();
+            let before_sep = before
+                .strip_suffix(':')
+                .or_else(|| before.strip_suffix('='))
+                .map(str::trim_end);
+            if let Some(head) = before_sep {
+                for label in labels {
+                    if let Some(prefix) = head.strip_suffix(label) {
+                        if prefix.is_empty()
+                            || !is_ascii_word_byte(prefix.as_bytes()[prefix.len() - 1])
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

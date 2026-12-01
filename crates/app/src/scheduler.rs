@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 use core::orchestrate::cron::compute_next_trigger_rfc3339;
 use core::prompt::skill_and_role::compose_skill_and_role_prompt;
 use kernel::{
-    AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, RunEvent,
+    AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, RunEvent,
     RunPhase, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest,
 };
@@ -24,6 +24,7 @@ use crate::wiring::AppContext;
 
 pub const DEFAULT_SCHEDULER_POLL_SECS: u64 = 15;
 const SCHEDULE_RUN_TIMEOUT_SECS: u64 = 300;
+const SCHEDULE_TIMEOUT_CANCEL_SETTLE_SECS: u64 = 2;
 const MAX_TRANSIENT_JOB_RETRIES: u32 = 1;
 
 /// Single source of truth for `ScheduleTrigger` validation & next RFC3339 fire time (Rule 5).
@@ -60,6 +61,33 @@ struct CompletionCaptureSink {
     broadcast: Arc<dyn EventSink>,
     outcome: Mutex<Option<oneshot::Sender<RunOutcome>>>,
     last_delta: Mutex<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScheduleFinalStatus {
+    Completed,
+    Cancelled,
+    TimedOut,
+    Failed,
+}
+
+impl ScheduleFinalStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed_out",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn background_status(self) -> BackgroundTaskStatus {
+        match self {
+            Self::Completed => BackgroundTaskStatus::Completed,
+            Self::Cancelled => BackgroundTaskStatus::Cancelled,
+            Self::TimedOut | Self::Failed => BackgroundTaskStatus::Failed,
+        }
+    }
 }
 
 enum RunOutcome {
@@ -119,13 +147,17 @@ pub async fn execute_schedule_job(
     job_id: &str,
     trigger_source: &str,
 ) -> AppResult<ScheduleRunRecord> {
-    execute_schedule_job_with_timeout(
-        ctx,
-        job_id,
-        trigger_source,
-        Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS),
-    )
-    .await
+    let job = ctx.store.get_schedule_job(job_id)?;
+    let timeout = match job.timeout_secs {
+        Some(0) => {
+            return Err(AppError::InvalidInput(
+                "Schedule job timeout_secs must be at least 1 second".to_string(),
+            ));
+        }
+        Some(secs) => Duration::from_secs(u64::from(secs)),
+        None => Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS),
+    };
+    execute_schedule_job_with_timeout(ctx, job_id, trigger_source, timeout).await
 }
 
 /// Executes a persisted `ScheduleJob` with an explicit per-run timeout; on timeout,
@@ -184,7 +216,7 @@ pub async fn execute_schedule_job_with_timeout(
     };
 
     let mut last_run_id: Option<String> = None;
-    let mut final_status = "failed".to_string();
+    let mut final_status = ScheduleFinalStatus::Failed;
     let mut final_summary = String::new();
     let mut final_error_code: Option<String> = None;
 
@@ -210,12 +242,12 @@ pub async fn execute_schedule_job_with_timeout(
 
     for attempt in 0..=MAX_TRANSIENT_JOB_RETRIES {
         if *sched_cancel_rx.borrow() {
-            final_status = "cancelled".to_string();
+            final_status = ScheduleFinalStatus::Cancelled;
             final_summary = format!("Scheduled job '{}' was cancelled", job.name);
             final_error_code = Some("RUN-499".to_string());
             break;
         }
-        let (tx, rx) = oneshot::channel();
+        let (tx, mut rx) = oneshot::channel();
         let capture_sink: Arc<dyn EventSink> = Arc::new(CompletionCaptureSink {
             broadcast: ctx.broadcast_sink(),
             outcome: Mutex::new(Some(tx)),
@@ -236,7 +268,7 @@ pub async fn execute_schedule_job_with_timeout(
         let started_run = match ctx.runner.spawn_send_message(req, capture_sink) {
             Ok(started) => started,
             Err(err) => {
-                final_status = "failed".to_string();
+                final_status = ScheduleFinalStatus::Failed;
                 final_summary = err.to_string();
                 final_error_code = Some(err.code().to_string());
                 tracing::error!(
@@ -264,16 +296,25 @@ pub async fn execute_schedule_job_with_timeout(
             bg_sink.as_ref(),
         );
 
-        let outcome = tokio::select! {
-            res = tokio::time::timeout(run_timeout, rx) => res,
-            _ = sched_cancel_rx.changed() => {
-                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
-                Ok(Ok(RunOutcome::Cancelled))
-            }
+        enum WaitOutcome {
+            RunFinished(Result<RunOutcome, oneshot::error::RecvError>),
+            UserCancelled,
+            TimedOut,
+        }
+
+        let timeout_sleep = tokio::time::sleep(run_timeout);
+        tokio::pin!(timeout_sleep);
+
+        let wait_outcome = tokio::select! {
+            res = &mut rx => WaitOutcome::RunFinished(res),
+            _ = sched_cancel_rx.changed() => WaitOutcome::UserCancelled,
+            _ = &mut timeout_sleep => WaitOutcome::TimedOut,
         };
-        match outcome {
-            Ok(Ok(RunOutcome::Completed(text))) => {
-                final_status = "completed".to_string();
+
+        let settle_timeout = Duration::from_secs(SCHEDULE_TIMEOUT_CANCEL_SETTLE_SECS);
+        match wait_outcome {
+            WaitOutcome::RunFinished(Ok(RunOutcome::Completed(text))) => {
+                final_status = ScheduleFinalStatus::Completed;
                 let preview: String = text.trim().chars().take(240).collect();
                 final_summary = if preview.is_empty() {
                     format!("Scheduled job '{}' completed ({trigger_source})", job.name)
@@ -283,14 +324,25 @@ pub async fn execute_schedule_job_with_timeout(
                 final_error_code = None;
                 break;
             }
-            Ok(Ok(RunOutcome::Cancelled)) => {
-                final_status = "cancelled".to_string();
+            WaitOutcome::RunFinished(Ok(RunOutcome::Cancelled)) => {
+                final_status = ScheduleFinalStatus::Cancelled;
                 final_summary = format!("Scheduled job '{}' was cancelled", job.name);
                 final_error_code = Some("RUN-499".to_string());
                 break;
             }
-            Ok(Ok(RunOutcome::Failed { message, error_code })) => {
-                final_status = "failed".to_string();
+            WaitOutcome::UserCancelled => {
+                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
+                let _settled = tokio::time::timeout(settle_timeout, &mut rx).await;
+                final_status = ScheduleFinalStatus::Cancelled;
+                final_summary = format!("Scheduled job '{}' was cancelled", job.name);
+                final_error_code = Some("RUN-499".to_string());
+                break;
+            }
+            WaitOutcome::RunFinished(Ok(RunOutcome::Failed {
+                message,
+                error_code,
+            })) => {
+                final_status = ScheduleFinalStatus::Failed;
                 final_summary = message;
                 final_error_code = error_code;
                 let is_retryable = final_error_code
@@ -302,20 +354,47 @@ pub async fn execute_schedule_job_with_timeout(
                 }
                 break;
             }
-            Ok(Err(_)) => {
+            WaitOutcome::RunFinished(Err(_)) => {
                 let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
-                final_status = "failed".to_string();
-                final_summary = "Scheduled run event channel dropped before completion".to_string();
+                final_status = ScheduleFinalStatus::Failed;
+                final_summary =
+                    "Scheduled run event channel dropped before completion".to_string();
                 final_error_code = Some("SCH-010".to_string());
                 break;
             }
-            Err(_) => {
-                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
-                final_status = "failed".to_string();
+            WaitOutcome::TimedOut => {
+                let cancel_sent = ctx.runner.cancel_run(&started_run.run_id);
+                match tokio::time::timeout(settle_timeout, &mut rx).await {
+                    Ok(Ok(_terminal_outcome)) => {}
+                    Ok(Err(_closed)) => {
+                        tracing::warn!(
+                            code = "SCH-012",
+                            job_id = %job.id,
+                            run_id = %started_run.run_id,
+                            cancel_sent,
+                            "Scheduled run channel closed while settling timeout cancellation"
+                        );
+                    }
+                    Err(_elapsed) => {
+                        tracing::error!(
+                            code = "SCH-012",
+                            job_id = %job.id,
+                            run_id = %started_run.run_id,
+                            cancel_sent,
+                            settle_secs = SCHEDULE_TIMEOUT_CANCEL_SETTLE_SECS,
+                            "Scheduled run did not emit terminal event before cancel settle deadline"
+                        );
+                    }
+                }
+                final_status = ScheduleFinalStatus::TimedOut;
+                let timeout_label = if run_timeout.subsec_millis() == 0 {
+                    format!("{}s", run_timeout.as_secs())
+                } else {
+                    format!("{}ms", run_timeout.as_millis())
+                };
                 final_summary = format!(
-                    "Scheduled job '{}' timed out after {}s",
-                    job.name,
-                    run_timeout.as_secs()
+                    "Scheduled job '{}' timed out after {timeout_label}",
+                    job.name
                 );
                 final_error_code = Some("SCH-011".to_string());
                 break;
@@ -324,16 +403,23 @@ pub async fn execute_schedule_job_with_timeout(
     }
 
     let finished_at = Utc::now();
-    let duration_ms = u32::try_from(timer.elapsed().as_millis()).unwrap_or(u32::MAX);
-    let bg_final_status = match final_status.as_str() {
-        "completed" => BackgroundTaskStatus::Completed,
-        "cancelled" => BackgroundTaskStatus::Cancelled,
-        _ => BackgroundTaskStatus::Failed,
+    let duration_ms = match u32::try_from(timer.elapsed().as_millis()) {
+        Ok(ms) => ms,
+        Err(_) => u32::MAX,
     };
-    ctx.background_tracker.finish_task(
+    let final_status_str = final_status.as_str().to_string();
+    let bg_final_status = final_status.background_status();
+    ctx.background_tracker.update_task(
         &bg_task_id,
-        bg_final_status,
-        final_summary.clone(),
+        Some(bg_final_status),
+        if bg_final_status == BackgroundTaskStatus::Completed {
+            Some(Some(100))
+        } else {
+            None
+        },
+        Some(Some(final_status_str.clone())),
+        Some(final_summary.clone()),
+        None,
         bg_sink.as_ref(),
     );
 
@@ -341,7 +427,7 @@ pub async fn execute_schedule_job_with_timeout(
         id: String::new(),
         job_id: job.id.clone(),
         run_id: last_run_id.clone(),
-        status: final_status.clone(),
+        status: final_status_str.clone(),
         summary: final_summary.clone(),
         error_code: final_error_code.clone(),
         started_at: started_iso.clone(),
@@ -351,7 +437,7 @@ pub async fn execute_schedule_job_with_timeout(
 
     // Advance job scheduling state.
     job.last_run_at = Some(finished_at.to_rfc3339());
-    job.last_status = Some(final_status.clone());
+    job.last_status = Some(final_status_str.clone());
     job.run_count = job.run_count.saturating_add(1);
     match &job.trigger {
         ScheduleTrigger::Once { .. } => {
@@ -386,11 +472,7 @@ pub async fn execute_schedule_job_with_timeout(
         conversation_id,
         seq: next_seq,
         ts: finished_at.to_rfc3339(),
-        phase: if final_status == "completed" {
-            "completed".to_string()
-        } else {
-            "failed".to_string()
-        },
+        phase: final_status_str.clone(),
         turn: 0,
         attempt: 0,
         step: 0,
@@ -399,7 +481,7 @@ pub async fn execute_schedule_job_with_timeout(
         error_code: final_error_code.clone(),
         summary: format!(
             "job={} trigger={} status={} duration_ms={duration_ms} {}",
-            job.id, trigger_source, final_status, final_summary
+            job.id, trigger_source, final_status_str, final_summary
         ),
     }) {
         tracing::warn!(
@@ -414,7 +496,7 @@ pub async fn execute_schedule_job_with_timeout(
         module = "SCH",
         job_id = %job.id,
         trigger_source,
-        status = %final_status,
+        status = %final_status_str,
         duration_ms,
         "Completed scheduled job execution"
     );

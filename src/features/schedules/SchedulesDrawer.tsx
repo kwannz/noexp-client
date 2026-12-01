@@ -558,7 +558,9 @@ export function SchedulesDrawer({
                     {job.lastStatus && (
                       <Badge
                         variant={
-                          job.lastStatus === "failed" ? "danger" : "neutral"
+                          job.lastStatus === "failed" || job.lastStatus === "timed_out"
+                            ? "danger"
+                            : "neutral"
                         }
                       >
                         {job.lastStatus}
