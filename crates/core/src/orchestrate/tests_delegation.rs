@@ -309,12 +309,17 @@ async fn scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run
         let reply = responses::completed("resp_child", responses::message("First child finished."));
         responses::serve(&listener, "200 OK", "text/event-stream", &reply).await;
         let (mut socket, _) = responses::accept(&listener).await;
-        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"streaming\"}\n\n")
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"streaming\"}\n\n")
             .await.expect("open genuine streaming request");
         socket.flush().await.expect("first delta");
         streaming.send(()).expect("notify parent");
         let mut byte = [0u8; 1];
-        assert_eq!(socket.read(&mut byte).await.expect("wait for client drop"), 0);
+        match socket.read(&mut byte).await {
+            Ok(0) => {}
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => {}
+            Ok(bytes) => panic!("received {bytes} unexpected bytes after cancellation"),
+            Err(error) => panic!("unexpected socket error awaiting cancellation: {error}"),
+        }
     });
     let (parent_cancel, active) = watch::channel(false);
     let spec = |id: &str, cancel_rx| SubRunSpec {

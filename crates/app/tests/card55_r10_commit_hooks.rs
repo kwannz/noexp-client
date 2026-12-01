@@ -1,14 +1,15 @@
 //! Card 5.5 Item 3 integration tests: R10 One-Click Commit, structured JSON commit/branch
-//! generation (`text_gen.rs` + `aux_model.rs`), R16 `pre_commit` lifecycle hooks, and Push AskGate.
+//! generation (`text_gen.rs`), R16 `pre_commit` lifecycle hooks, and Push AskGate.
 
-use std::collections::VecDeque;
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use std::fs;
 use std::path::Path;
 use std::process::Command as StdCommand;
 use std::sync::{Arc, Mutex};
 
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use app::AppContext;
@@ -48,86 +49,6 @@ fn init_real_git_repo(dir: &Path) {
     run_git_sync(dir, &["commit", "-m", "initial commit"]);
 }
 
-async fn start_scripted_openai_gateway(
-    replies: Vec<String>,
-) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
-    let addr = listener.local_addr().expect("local addr");
-    let recorded = Arc::new(Mutex::new(Vec::new()));
-    let recorded_clone = Arc::clone(&recorded);
-    let queue = Arc::new(Mutex::new(VecDeque::from(replies)));
-
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut stream, _)) = listener.accept().await else {
-                break;
-            };
-            let recorded_req = Arc::clone(&recorded_clone);
-            let queue_req = Arc::clone(&queue);
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let mut header_end = None;
-                let mut content_len = 0usize;
-                loop {
-                    let n = match stream.read(&mut chunk).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => n,
-                    };
-                    buf.extend_from_slice(&chunk[..n]);
-                    if header_end.is_none() {
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            header_end = Some(pos + 4);
-                            let head_str = String::from_utf8_lossy(&buf[..pos]);
-                            for line in head_str.lines() {
-                                if let Some((k, v)) = line.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        content_len = v.trim().parse::<usize>().unwrap_or(0);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let Some(he) = header_end {
-                        if buf.len() >= he + content_len {
-                            break;
-                        }
-                    }
-                }
-                if let Some(he) = header_end {
-                    let body = &buf[he..buf.len().min(he + content_len)];
-                    if let Ok(json_body) = serde_json::from_slice::<serde_json::Value>(body) {
-                        recorded_req.lock().expect("lock recorded").push(json_body);
-                    }
-                }
-                let content = queue_req
-                    .lock()
-                    .expect("lock queue")
-                    .pop_front()
-                    .unwrap_or_else(|| "{\"subject\":\"fallback\",\"body\":\"\"}".to_string());
-                let sse_chunk = serde_json::json!({
-                    "id": "chatcmpl-test",
-                    "object": "chat.completion.chunk",
-                    "choices": [{
-                        "index": 0,
-                        "delta": { "content": content },
-                        "finish_reason": "stop"
-                    }]
-                });
-                let body_str = format!("data: {sse_chunk}\n\ndata: [DONE]\n\n");
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body_str.len(),
-                    body_str
-                );
-                let _ = stream.write_all(resp.as_bytes()).await;
-            });
-        }
-    });
-
-    (format!("http://127.0.0.1:{}", addr.port()), recorded)
-}
-
 #[test]
 fn card55_r10_commit_message_routing_injection_and_invalid_json_error() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -144,26 +65,23 @@ fn card55_r10_commit_message_routing_injection_and_invalid_json_error() {
         )
         .expect("write injected diff");
 
-        let (gw_url, recorded) = start_scripted_openai_gateway(vec![
-            "{\"subject\":\"fix: sanitize diff input\",\"body\":\"- add real fix\"}".to_string(),
-            "not valid json at all".to_string(),
-            "{\"branch\":\"feat/review-commit-panel\"}".to_string(),
-            "{\"branch\":\"--evil-flag\"}".to_string(),
-        ])
-        .await;
-
-        let ctx = AppContext::open_in_memory().expect("open");
+        let profile = tempdir().expect("isolated application profile");
+        let peer = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::open(profile.path(), peer.local_addr().expect("address"));
+        let replies = [
+            ("resp_commit", r#"{"subject":"fix: sanitize diff input","body":"- add real fix"}"#),
+            ("resp_bad_json", "not valid json at all"),
+            ("resp_branch", r#"{"branch":"feat/review-commit-panel"}"#),
+            ("resp_bad_branch", r#"{"branch":"--evil-flag"}"#),
+        ].into_iter().map(|(id, text)| responses::completed(id, responses::message(text))).collect();
+        let (recorded, gateway) = responses::scripted(peer, replies);
         let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
-
-        let cfg = GlobalConfig {
-            gateway_base_url: gw_url,
-            default_model: "main-model".to_string(),
-            auxiliary_model: Some("aux-model".to_string()),
-            commit_model: Some("commit-fast-model".to_string()),
-            commit_style: "conventional_commits".to_string(),
-            ..Default::default()
-        };
-        ctx.store.save_config(&cfg).expect("save config");
+        ctx.save_config(&GlobalConfig {
+            gateway_transport:kernel::GatewayTransport::Http,
+            api_key:"temporary-test-value".into(),
+            default_reasoning_effort:kernel::ReasoningEffort::Max,
+            commit_style:"conventional_commits".into(), ..Default::default()
+        }).expect("save fixed gateway config");
 
         let conv: Conversation = serde_json::from_value(
             ctx.dispatch(
@@ -200,17 +118,20 @@ fn card55_r10_commit_message_routing_injection_and_invalid_json_error() {
             .expect("generate commit msg"),
         )
         .expect("parse draft");
-        assert_eq!(draft.model, "commit-fast-model");
+        assert_eq!(draft.model, kernel::DEFAULT_MODEL_ID);
         assert_eq!(draft.subject, "fix: sanitize diff input");
         assert_eq!(draft.body, "- add real fix");
 
         {
             let reqs = recorded.lock().expect("lock recorded");
             assert_eq!(reqs.len(), 1);
-            assert_eq!(reqs[0]["model"], "commit-fast-model");
-            assert!(reqs[0].get("reasoning_effort").is_none());
+            assert_eq!(reqs[0]["model"], kernel::DEFAULT_MODEL_ID);
+            assert!(reqs[0].get("reasoning").is_none());
             assert!(reqs[0].get("tools").is_none());
-            let user_msg = reqs[0]["messages"][1]["content"].as_str().expect("user msg");
+            let message = &reqs[0]["input"][0];
+            assert_eq!(message["role"], "user");
+            assert_eq!(message["content"][0]["type"], "input_text");
+            let user_msg = message["content"][0]["text"].as_str().expect("user diff");
             assert!(user_msg.starts_with("<untrusted_diff>"));
             assert!(user_msg.ends_with("</untrusted_diff>"));
             assert!(!user_msg.contains("<system>"), "injection <system> must be escaped");
@@ -256,6 +177,15 @@ fn card55_r10_commit_message_routing_injection_and_invalid_json_error() {
             .await
             .expect_err("unsafe branch name must be rejected");
         assert!(unsafe_err.to_string().contains("Invalid or unsafe Git branch name"));
+        gateway.await.expect("all four auxiliary requests served");
+        let requests = recorded.lock().expect("gateway requests");
+        assert_eq!(requests.len(), 4);
+        for req in requests.iter() {
+            assert_eq!(req["model"], kernel::DEFAULT_MODEL_ID);
+            assert!(req.get("reasoning").is_none());
+            assert!(req.get("tools").is_none());
+        }
+
     });
 }
 

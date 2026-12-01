@@ -10,16 +10,16 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use app::{AppContext, SecretBackendMode};
 use core::run::sub_run::SubRunSpec;
 use core::tools::delegate::BuiltInRole;
 use drivers::LocalWorkspaceHost;
-use kernel::{EventSink, GlobalConfig, PermissionMode, RunEvent, WorkspaceHost};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use kernel::{EventSink, PermissionMode, RunEvent, WorkspaceHost};
 use tokio::net::TcpListener;
 use tokio::sync::{watch, Barrier};
 
@@ -79,204 +79,87 @@ fn init_git_repo(dir: &Path) {
     run_git_sync(dir, &["commit", "-m", "initial"]);
 }
 
-fn build_sse_tool_call(call_id: &str, name: &str, args_json: &str) -> String {
-    let delta_chunk = serde_json::json!({
-        "id": "cmpl-wt",
-        "object": "chat.completion.chunk",
-        "choices": [{
-            "index": 0,
-            "delta": {
-                "role": "assistant",
-                "tool_calls": [{
-                    "index": 0,
-                    "id": call_id,
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "arguments": args_json
-                    }
-                }]
-            },
-            "finish_reason": null
-        }]
-    });
-    let stop_chunk = serde_json::json!({
-        "id": "cmpl-wt",
-        "object": "chat.completion.chunk",
-        "choices": [{
-            "index": 0,
-            "delta": {},
-            "finish_reason": "tool_calls"
-        }]
-    });
-    format!("data: {delta_chunk}\n\ndata: {stop_chunk}\n\ndata: [DONE]\n\n")
-}
-
-fn build_sse_text(text: &str) -> String {
-    let chunk = serde_json::json!({
-        "id": "cmpl-wt-text",
-        "object": "chat.completion.chunk",
-        "choices": [{
-            "index": 0,
-            "delta": { "role": "assistant", "content": text },
-            "finish_reason": "stop"
-        }]
-    });
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-async fn read_http_body(socket: &mut tokio::net::TcpStream) -> String {
-    let mut raw = Vec::new();
-    let mut buf = [0u8; 4096];
-    let mut header_end: Option<usize> = None;
-    let mut content_len: usize = 0;
-    loop {
-        let n = socket.read(&mut buf).await.unwrap_or(0);
-        if n == 0 {
-            break;
-        }
-        raw.extend_from_slice(&buf[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let headers = String::from_utf8_lossy(&raw[..pos]);
-                for line in headers.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
+fn serve_worker_turns(
+    listener: TcpListener,
+    edit_barrier: Arc<Barrier>,
+) -> tokio::task::JoinHandle<()> {
+    responses::routed(listener, 13, move |request, seq| {
+        let barrier = Arc::clone(&edit_barrier);
+        async move {
+            let input = request["input"].as_array().expect("worker input");
+            let tool_msgs = input
+                .iter()
+                .filter(|item| item["type"] == "function_call_output")
+                .count();
+            let full_text = request["input"].to_string();
+            let reply =
+                |text: &str| responses::completed(&format!("resp_{seq}"), responses::message(text));
+            if full_text.contains("TASK_READ_ONLY") {
+                if tool_msgs == 0 {
+                    responses::tool_call(
+                        &format!("call-ro-{seq}"),
+                        "workspace_read_file",
+                        r#"{"path":"shared.txt"}"#,
+                    )
+                } else {
+                    reply("Verified shared.txt read-only.")
+                }
+            } else if full_text.contains("TASK_NON_GIT") {
+                if tool_msgs == 0 {
+                    responses::tool_call(
+                        &format!("call-ng-r-{seq}"),
+                        "workspace_read_file",
+                        r#"{"path":"notes.txt"}"#,
+                    )
+                } else if tool_msgs == 1 {
+                    responses::tool_call(
+                        &format!("call-ng-e-{seq}"),
+                        "workspace_edit_file",
+                        r#"{"path":"notes.txt","old_string":"hello","new_string":"hello-edited"}"#,
+                    )
+                } else {
+                    reply("Edited notes.txt serially.")
+                }
+            } else {
+                let replacement = if full_text.contains("TASK_EDIT_ALPHA") {
+                    "line1=alpha-edit"
+                } else {
+                    assert!(
+                        full_text.contains("TASK_EDIT_BETA"),
+                        "unrecognized worker brief"
+                    );
+                    "line1=beta-edit"
+                };
+                if tool_msgs == 0 {
+                    responses::tool_call(
+                        &format!("call-r1-{seq}"),
+                        "workspace_read_file",
+                        r#"{"path":"dirty.txt"}"#,
+                    )
+                } else if tool_msgs == 1 {
+                    responses::tool_call(
+                        &format!("call-r2-{seq}"),
+                        "workspace_read_file",
+                        r#"{"path":"shared.txt"}"#,
+                    )
+                } else if tool_msgs == 2 {
+                    // Synchronize both parallel builders right before editing so both edit concurrently!
+                    tokio::time::timeout(Duration::from_secs(10), barrier.wait())
+                        .await
+                        .expect("both workers reached their edit before either finished");
+                    let args = serde_json::json!({
+                        "path": "shared.txt",
+                        "old_string": "line1=baseline",
+                        "new_string": replacement
+                    })
+                    .to_string();
+                    responses::tool_call(&format!("call-e-{seq}"), "workspace_edit_file", &args)
+                } else {
+                    reply(&format!("Completed edit to {replacement}"))
                 }
             }
         }
-        if let Some(end) = header_end {
-            if raw.len() >= end + content_len {
-                break;
-            }
-        }
-    }
-    match header_end {
-        Some(end) => String::from_utf8_lossy(&raw[end..]).into_owned(),
-        None => String::new(),
-    }
-}
-
-/// Spawns a local SSE model server whose response depends on the task brief and turn count:
-/// - Turn 1: `workspace_read_file` on `shared.txt` (plus `dirty.txt` when brief asks)
-/// - Turn 2 (for edit briefs): `workspace_edit_file` replacing `line1=baseline` with a brief-specific value
-/// - Turn 3 (or Turn 2 for read-only brief): final assistant text.
-async fn spawn_worktree_model_server(
-    edit_barrier: Option<Arc<Barrier>>,
-) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local_addr");
-    let call_counter = Arc::new(AtomicUsize::new(0));
-
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
-            let barrier_c = edit_barrier.clone();
-            let counter_c = Arc::clone(&call_counter);
-            tokio::spawn(async move {
-                let body = read_http_body(&mut socket).await;
-                let req_json: serde_json::Value =
-                    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
-                let messages = req_json
-                    .get("messages")
-                    .and_then(|m| m.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let tool_msgs = messages
-                    .iter()
-                    .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"))
-                    .count();
-                let full_text = body.clone();
-                let seq = counter_c.fetch_add(1, Ordering::SeqCst);
-
-                let sse = if full_text.contains("TASK_READ_ONLY") {
-                    if tool_msgs == 0 {
-                        build_sse_tool_call(
-                            &format!("call-ro-{seq}"),
-                            "workspace_read_file",
-                            r#"{"path":"shared.txt"}"#,
-                        )
-                    } else {
-                        build_sse_text("Verified shared.txt read-only.")
-                    }
-                } else if full_text.contains("TASK_NON_GIT") {
-                    if tool_msgs == 0 {
-                        build_sse_tool_call(
-                            &format!("call-ng-r-{seq}"),
-                            "workspace_read_file",
-                            r#"{"path":"notes.txt"}"#,
-                        )
-                    } else if tool_msgs == 1 {
-                        build_sse_tool_call(
-                            &format!("call-ng-e-{seq}"),
-                            "workspace_edit_file",
-                            r#"{"path":"notes.txt","old_string":"hello","new_string":"hello-edited"}"#,
-                        )
-                    } else {
-                        build_sse_text("Edited notes.txt serially.")
-                    }
-                } else {
-                    let replacement = if full_text.contains("TASK_EDIT_ALPHA") {
-                        "line1=alpha-edit"
-                    } else {
-                        "line1=beta-edit"
-                    };
-                    if tool_msgs == 0 {
-                        build_sse_tool_call(
-                            &format!("call-r1-{seq}"),
-                            "workspace_read_file",
-                            r#"{"path":"dirty.txt"}"#,
-                        )
-                    } else if tool_msgs == 1 {
-                        build_sse_tool_call(
-                            &format!("call-r2-{seq}"),
-                            "workspace_read_file",
-                            r#"{"path":"shared.txt"}"#,
-                        )
-                    } else if tool_msgs == 2 {
-                        // Synchronize both parallel builders right before editing so both edit concurrently!
-                        if let Some(b) = barrier_c {
-                            let _ = tokio::time::timeout(Duration::from_secs(10), b.wait()).await;
-                        }
-                        let args = serde_json::json!({
-                            "path": "shared.txt",
-                            "old_string": "line1=baseline",
-                            "new_string": replacement
-                        })
-                        .to_string();
-                        build_sse_tool_call(&format!("call-e-{seq}"), "workspace_edit_file", &args)
-                    } else {
-                        build_sse_text(&format!("Completed edit to {replacement}"))
-                    }
-                };
-
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{sse}"
-                );
-                let _ = socket.write_all(resp.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
-        }
-    });
-
-    format!("http://{addr}/v1")
-}
-
-fn build_app_context(data_dir: &Path, base_url: &str) -> AppContext {
-    let db_path = data_dir.join("app.sqlite");
-    let ctx = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
-        .expect("open AppContext");
-    let mut cfg = GlobalConfig::default();
-    cfg.gateway_base_url = base_url.to_string();
-    cfg.default_model = "gpt-test".to_string();
-    ctx.store.save_config(&cfg).expect("save config");
-    ctx
+    })
 }
 
 #[test]
@@ -317,8 +200,9 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             .expect("write dirty.txt");
 
         let barrier = Arc::new(Barrier::new(2));
-        let base_url = spawn_worktree_model_server(Some(barrier)).await;
-        let ctx = build_app_context(&data_dir, &base_url);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(&data_dir, listener.local_addr().expect("address"), "temporary-test-value");
+        let gateway = serve_worker_turns(listener, barrier);
 
         // Verify startup cleaned the orphaned worktree and branch!
         assert!(
@@ -360,7 +244,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             role: BuiltInRole::Builder,
             custom_role: None,
             task_brief: "TASK_EDIT_ALPHA: read dirty.txt and edit shared.txt".to_string(),
-            model_id: "gpt-test".to_string(),
+            model_id: kernel::DEFAULT_MODEL_ID.into(),
             enable_thinking: false,
             enable_browser: false,
             parent_tainted_by_untrusted: false,
@@ -375,7 +259,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             role: BuiltInRole::Builder,
             custom_role: None,
             task_brief: "TASK_EDIT_BETA: read dirty.txt and edit shared.txt".to_string(),
-            model_id: "gpt-test".to_string(),
+            model_id: kernel::DEFAULT_MODEL_ID.into(),
             enable_thinking: false,
             enable_browser: false,
             parent_tainted_by_untrusted: false,
@@ -455,7 +339,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             role: BuiltInRole::Verifier,
             custom_role: None,
             task_brief: "TASK_READ_ONLY: inspect shared.txt".to_string(),
-            model_id: "gpt-test".to_string(),
+            model_id: kernel::DEFAULT_MODEL_ID.into(),
             enable_thinking: false,
             enable_browser: false,
             parent_tainted_by_untrusted: false,
@@ -497,7 +381,7 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
             role: BuiltInRole::Builder,
             custom_role: None,
             task_brief: "TASK_NON_GIT: edit notes.txt".to_string(),
-            model_id: "gpt-test".to_string(),
+            model_id: kernel::DEFAULT_MODEL_ID.into(),
             enable_thinking: false,
             enable_browser: false,
             parent_tainted_by_untrusted: false,
@@ -520,94 +404,84 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
                 .any(|n| n.contains("not a Git repository") && n.contains("serial writes")),
             "Expected explicit non-Git serial fallback Phase notice, got: {notes_phases:?}"
         );
+        tokio::time::timeout(Duration::from_secs(5), gateway).await.expect("all expected turns").expect("gateway completed");
     });
 }
 
-async fn spawn_verifier_gate_model_server(
-    verifier_seen_contents: Arc<Mutex<Vec<String>>>,
-) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local_addr");
-    let call_counter = Arc::new(AtomicUsize::new(0));
-
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
-            let seen_c = Arc::clone(&verifier_seen_contents);
-            let counter_c = Arc::clone(&call_counter);
-            tokio::spawn(async move {
-                let body = read_http_body(&mut socket).await;
-                let req_json: serde_json::Value =
-                    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
-                let messages = req_json
-                    .get("messages")
-                    .and_then(|m| m.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let tool_msgs: Vec<String> = messages
-                    .iter()
-                    .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"))
-                    .filter_map(|m| m.get("content").and_then(|c| c.as_str()).map(ToString::to_string))
-                    .collect();
-                let seq = counter_c.fetch_add(1, Ordering::SeqCst);
-
-                let sse = if body.contains("Evaluate whether the worker output satisfies the acceptance criteria") {
-                    // Verifier sub-run: reads shared.txt from the worker's worktree first, then decides!
-                    if tool_msgs.is_empty() {
-                        build_sse_tool_call(
-                            &format!("call-ver-read-{seq}"),
-                            "workspace_read_file",
-                            r#"{"path":"shared.txt"}"#,
-                        )
-                    } else {
-                        seen_c.lock().expect("lock seen").push(tool_msgs[0].clone());
-                        let should_pass = body.contains("ACCEPT_FLOW") && tool_msgs[0].contains("line1=verified-ok");
-                        if should_pass {
-                            build_sse_text(r#"{"passed": true, "criteria": [{"text": "shared.txt contains line1=verified-ok", "result": "met", "checked": "workspace_read_file shared.txt"}], "rework": ""}"#)
-                        } else {
-                            build_sse_text(r#"{"passed": false, "criteria": [{"text": "shared.txt contains line1=verified-ok", "result": "not_met", "checked": "workspace_read_file shared.txt"}], "rework": "Rejected by verifier; do not merge."}"#)
-                        }
-                    }
-                } else if body.contains("REJECT_FLOW") || body.contains("ACCEPT_FLOW") {
-                    // Worker sub-run (software_engineer): read shared.txt, edit it, conclude.
-                    let replacement = if body.contains("ACCEPT_FLOW") {
-                        "line1=verified-ok"
-                    } else {
-                        "line1=rejected-edit"
-                    };
-                    if tool_msgs.is_empty() {
-                        build_sse_tool_call(
-                            &format!("call-wk-read-{seq}"),
-                            "workspace_read_file",
-                            r#"{"path":"shared.txt"}"#,
-                        )
-                    } else if tool_msgs.len() == 1 {
-                        let args = serde_json::json!({
-                            "path": "shared.txt",
-                            "old_string": "line1=baseline",
-                            "new_string": replacement
-                        })
-                        .to_string();
-                        build_sse_tool_call(&format!("call-wk-edit-{seq}"), "workspace_edit_file", &args)
-                    } else {
-                        build_sse_text(&format!("Edited shared.txt to {replacement}."))
-                    }
+fn serve_verification_turns(
+    listener: TcpListener,
+    observations: Arc<Mutex<Vec<String>>>,
+) -> tokio::task::JoinHandle<()> {
+    responses::routed(listener, 15, move |request, seq| {
+        let seen = Arc::clone(&observations);
+        async move {
+            let input = request["input"].as_array().expect("verification input");
+            let tool_msgs: Vec<&str> = input
+                .iter()
+                .filter(|item| item["type"] == "function_call_output")
+                .map(|item| item["output"].as_str().expect("tool output"))
+                .collect();
+            let body = request["input"].to_string();
+            let reply =
+                |text: &str| responses::completed(&format!("resp_{seq}"), responses::message(text));
+            if body.contains("Evaluate whether the worker output satisfies the acceptance criteria")
+            {
+                // Verifier sub-run: reads shared.txt from the worker's worktree first, then decides!
+                if tool_msgs.is_empty() {
+                    responses::tool_call(
+                        &format!("call-ver-read-{seq}"),
+                        "workspace_read_file",
+                        r#"{"path":"shared.txt"}"#,
+                    )
                 } else {
-                    build_sse_text("Done.")
+                    seen.lock()
+                        .expect("lock seen")
+                        .push(tool_msgs[0].to_string());
+                    let should_pass =
+                        body.contains("ACCEPT_FLOW") && tool_msgs[0].contains("line1=verified-ok");
+                    if should_pass {
+                        reply(
+                            r#"{"passed": true, "criteria": [{"text": "shared.txt contains line1=verified-ok", "result": "met", "checked": "workspace_read_file shared.txt"}], "rework": ""}"#,
+                        )
+                    } else {
+                        reply(
+                            r#"{"passed": false, "criteria": [{"text": "shared.txt contains line1=verified-ok", "result": "not_met", "checked": "workspace_read_file shared.txt"}], "rework": "Rejected by verifier; do not merge."}"#,
+                        )
+                    }
+                }
+            } else if body.contains("REJECT_FLOW") || body.contains("ACCEPT_FLOW") {
+                // Worker sub-run (software_engineer): read shared.txt, edit it, conclude.
+                let replacement = if body.contains("ACCEPT_FLOW") {
+                    "line1=verified-ok"
+                } else {
+                    "line1=rejected-edit"
                 };
-
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{sse}"
-                );
-                let _ = socket.write_all(resp.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
+                if tool_msgs.is_empty() {
+                    responses::tool_call(
+                        &format!("call-wk-read-{seq}"),
+                        "workspace_read_file",
+                        r#"{"path":"shared.txt"}"#,
+                    )
+                } else if tool_msgs.len() == 1 {
+                    let args = serde_json::json!({
+                        "path": "shared.txt",
+                        "old_string": "line1=baseline",
+                        "new_string": replacement
+                    })
+                    .to_string();
+                    responses::tool_call(
+                        &format!("call-wk-edit-{seq}"),
+                        "workspace_edit_file",
+                        &args,
+                    )
+                } else {
+                    reply(&format!("Edited shared.txt to {replacement}."))
+                }
+            } else {
+                panic!("unrecognized delegate or verifier request");
+            }
         }
-    });
-
-    format!("http://{addr}/v1")
+    })
 }
 
 #[test]
@@ -628,8 +502,9 @@ fn r2_verifier_rejection_discards_worktree_without_touching_parent_head_and_veri
 
         let initial_head = run_git_sync(&repo_dir, &["rev-parse", "HEAD"]).trim().to_string();
         let verifier_seen = Arc::new(Mutex::new(Vec::<String>::new()));
-        let base_url = spawn_verifier_gate_model_server(Arc::clone(&verifier_seen)).await;
-        let ctx = build_app_context(&data_dir, &base_url);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(&data_dir, listener.local_addr().expect("address"), "temporary-test-value");
+        let gateway = serve_verification_turns(listener, Arc::clone(&verifier_seen));
 
         let conv = ctx
             .store
@@ -665,7 +540,7 @@ fn r2_verifier_rejection_discards_worktree_without_touching_parent_head_and_veri
                 parent_run_id: "root-reject".to_string(),
                 conversation_id: conv.id.clone(),
                 message_id: "msg-reject".to_string(),
-                model_id: "gpt-test".to_string(),
+                model_id: kernel::DEFAULT_MODEL_ID.into(),
                 enable_thinking: false,
                 enable_browser: false,
                 parent_tainted_by_untrusted: false,
@@ -729,7 +604,7 @@ fn r2_verifier_rejection_discards_worktree_without_touching_parent_head_and_veri
                 parent_run_id: "root-accept".to_string(),
                 conversation_id: conv.id.clone(),
                 message_id: "msg-accept".to_string(),
-                model_id: "gpt-test".to_string(),
+                model_id: kernel::DEFAULT_MODEL_ID.into(),
                 enable_thinking: false,
                 enable_browser: false,
                 parent_tainted_by_untrusted: false,
@@ -755,5 +630,6 @@ fn r2_verifier_rejection_discards_worktree_without_touching_parent_head_and_veri
             run_git_sync(&repo_dir, &["branch", "--list", "noexp/*"]).trim().is_empty(),
             "Expected 0 leftover noexp/* branches after accepted merge"
         );
+        tokio::time::timeout(Duration::from_secs(5), gateway).await.expect("all expected turns").expect("gateway completed");
     });
 }

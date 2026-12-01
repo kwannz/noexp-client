@@ -1,12 +1,14 @@
 //! Goal Phase 2A integration tests:
 //! - 8 domain-curated Skills (Research / Development / Operations / General) + Import/Export + Tags
-//! - Background Tokio scheduler loop waking real `RunEngine` against a scripted fake gateway
+//! - Background Tokio scheduler loop waking real `RunEngine` against a loopback Responses gateway
 //! - Persisted `schedule_runs`, `run_trace`, Skill `usage_count`, pause/resume, manual trigger, and Once auto-disable
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use app::AppContext;
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
 use chrono::{Duration as ChronoDuration, Utc};
 use kernel::{
     Command, Conversation, GlobalConfig, RunEvent, Skill, ScheduleJob,
@@ -15,38 +17,6 @@ use kernel::{
 use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-
-async fn spawn_scheduler_fake_gateway() -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind fake gateway");
-    let addr = listener.local_addr().expect("gateway addr");
-    let sse_body = concat!(
-        "data: {\"choices\":[{\"delta\":{\"content\":\"Scheduled audit summary OK.\"}}]}\n\n",
-        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8}}\n\n",
-        "data: [DONE]\n\n"
-    );
-    let handle = tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 8192];
-            let Ok(n) = sock.read(&mut buf).await else {
-                continue;
-            };
-            if n == 0 {
-                continue;
-            }
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse_body.len(),
-                sse_body
-            );
-            if sock.write_all(resp.as_bytes()).await.is_err() {
-                continue;
-            }
-        }
-    });
-    (format!("http://{addr}/v1"), handle)
-}
 
 #[test]
 fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() {
@@ -57,9 +27,16 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
-        let ctx = AppContext::open(dir.path().join("phase2a.db")).expect("open AppContext");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
-        let (gw_url, gw_task) = spawn_scheduler_fake_gateway().await;
+        let replies = [
+            ("resp_automatic", "Scheduled audit summary OK."),
+            ("resp_manual", "Manual audit finished."),
+            ("resp_once", "Once-only research finished."),
+        ].into_iter().map(|(id, text)| responses::streamed(id, "", &[text],
+            Some(serde_json::json!({"input_tokens":20,"output_tokens":8})))).collect();
+        let (requests, gateway) = responses::scripted(listener, replies);
 
         // Configure local loopback gateway
         let mut cfg: GlobalConfig = serde_json::from_value(
@@ -68,7 +45,6 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                 .expect("get config"),
         )
         .expect("parse config");
-        cfg.gateway_base_url = gw_url;
         cfg.max_self_heal_retries = 0;
         ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
             .await
@@ -99,7 +75,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                         skill_id: Some("ops-health-audit".to_string()),
                         role_id: Some("operations_specialist".to_string()),
                         conversation_id: None,
-                        model: Some("gpt-4.1".to_string()),
+                        model: Some(kernel::DEFAULT_MODEL_ID.into()),
                         timeout_secs: None,
                         trigger: ScheduleTrigger::Interval { secs: 3600 },
                         enabled: true,
@@ -222,6 +198,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         )
         .expect("parse manual run");
         assert_eq!(manual_run.status, "completed");
+        assert!(manual_run.summary.contains("Manual audit finished."));
 
         // 5. Once trigger auto-disables after execution
         let future_ts = (Utc::now() + ChronoDuration::seconds(120)).to_rfc3339();
@@ -235,7 +212,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                         skill_id: Some("literature-hypothesis".to_string()),
                         role_id: Some("research_scientist".to_string()),
                         conversation_id: None,
-                        model: Some("gpt-4.1".to_string()),
+                        model: Some(kernel::DEFAULT_MODEL_ID.into()),
                         timeout_secs: None,
                         trigger: ScheduleTrigger::Once { run_at: future_ts },
                         enabled: true,
@@ -267,6 +244,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         )
         .expect("parse once rec");
         assert_eq!(once_rec.status, "completed");
+        assert!(once_rec.summary.contains("Once-only research finished."));
         let after_once = ctx
             .store
             .get_schedule_job(&once_job.id)
@@ -274,7 +252,8 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
         assert!(!after_once.enabled, "Once trigger must auto-disable after firing");
         assert!(after_once.next_run_at.is_none());
 
-        gw_task.abort();
+        gateway.await.expect("serve automatic, manual and once-only jobs");
+        assert_eq!(requests.lock().expect("captured requests").len(), 3);
     });
 }
 
@@ -287,23 +266,15 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
 
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
-        let ctx = AppContext::open(dir.path().join("sched-timeout.db")).expect("open AppContext");
-
-        // Hanging SSE gateway: accepts connection, sends headers, never finishes
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .expect("bind hanging gateway");
-        let addr = listener.local_addr().expect("addr");
-        let gw_task = tokio::spawn(async move {
-            if let Ok((mut sock, _)) = listener.accept().await {
-                let mut buf = vec![0u8; 4096];
-                let _ = sock.read(&mut buf).await;
-                let headers =
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
-                let _ = sock.write_all(headers.as_bytes()).await;
-                let _ = sock.flush().await;
-                tokio::time::sleep(Duration::from_secs(30)).await;
-            }
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let gateway = tokio::spawn(async move {
+            let (mut socket, request) = responses::accept(&listener).await;
+            assert_eq!(request.body["model"], kernel::DEFAULT_MODEL_ID);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .await.expect("open SSE stream");
+            let mut byte = [0; 1];
+            assert_eq!(socket.read(&mut byte).await.expect("client disconnect"), 0);
         });
 
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -313,7 +284,6 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
                 .expect("get config"),
         )
         .expect("parse config");
-        cfg.gateway_base_url = format!("http://{addr}/v1");
         cfg.max_self_heal_retries = 0;
         ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
             .await
@@ -330,7 +300,7 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
                 skill_id: None,
                 role_id: None,
                 conversation_id: None,
-                model: Some("gpt-4.1".to_string()),
+                model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 timeout_secs: Some(1),
                 trigger: ScheduleTrigger::Interval { secs: 60 },
                 enabled: true,
@@ -400,6 +370,7 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
             "timed-out scheduled job must emit exactly one terminal event"
         );
 
-        gw_task.abort();
+        tokio::time::timeout(Duration::from_secs(2), gateway).await
+            .expect("scheduler timeout closes upstream connection").expect("Responses peer");
     });
 }

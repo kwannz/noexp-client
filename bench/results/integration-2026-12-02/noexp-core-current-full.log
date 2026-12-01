@@ -1,0 +1,246 @@
+   Compiling core v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/core)
+warning: function `tool_call` is never used
+   --> crates/core/src/tests/../../../../tests/support/responses.rs:107:8
+    |
+107 | pub fn tool_call(call_id: &str, name: &str, arguments: &str) -> String {
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `routed` is never used
+   --> crates/core/src/tests/../../../../tests/support/responses.rs:130:8
+    |
+130 | pub fn routed<F, Fut>(listener: TcpListener, count: usize, respond: F) -> tokio::task::JoinHandle<()>
+    |        ^^^^^^
+
+warning: `core` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.97s
+     Running unittests src/lib.rs (target/debug/build/core/b766003b972f5a49/out/core-b766003b972f5a49)
+
+running 172 tests
+test context::compactor::tests::s08_compactor_escapes_forged_untrusted_tool_output_tags ... ok
+test context::recall::tests::level4_auto_distill_ignores_webpage_tool_assistant_and_tainted_turns ... ok
+test context::recall::tests::sanitize_strips_forged_boundary_tags_while_keeping_normal_text ... ok
+test guard::computer_guard::tests::blocks_sensitive_apps_independently_of_the_window_title ... ok
+test guard::computer_guard::tests::discovery_retains_only_identified_windows_that_pass_the_fixed_privacy_rules ... ok
+test guard::computer_guard::tests::blocks_traditional_chinese_apps_panes_titles_high_risk_labels_and_macos_bundle_ids ... ok
+test guard::computer_guard::tests::protected_display_names_and_application_ids_deny_access_before_action_approval ... ok
+test guard::grounding::tests::ledger_separates_verified_and_failed_command_receipts ... ok
+test guard::computer_guard::tests::intercepts_background_popups_dialogs_and_sensitive_labels ... ok
+test guard::computer_guard::tests::requires_fixed_hitl_confirmation_for_foreground_escalation ... ok
+test guard::computer_guard::tests::hard_denies_dangerous_system_shortcuts_regardless_of_case_or_modifier_order ... ok
+test guard::mode_policy::tests::m5_row2_write_workspace_plan_denies ... ok
+test guard::mode_policy::tests::m5_row2_write_workspace_collaborate_asks_and_honors_conversation_grant ... ok
+test guard::mode_policy::tests::m5_row2_write_workspace_yolo_allows ... ok
+test guard::mode_policy::tests::m5_row1_read_workspace_and_readonly_cmd_collaborate_allows ... ok
+test guard::mode_policy::tests::m5_row1_read_workspace_and_readonly_cmd_plan_allows ... ok
+test guard::mode_policy::tests::m5_row1_read_workspace_and_readonly_cmd_yolo_allows ... ok
+test guard::mode_policy::tests::m5_row3_non_readonly_cmd_collaborate_asks ... ok
+test guard::mode_policy::tests::m5_row3_non_readonly_cmd_plan_denies ... ok
+test guard::mode_policy::tests::m5_row3_non_readonly_cmd_yolo_allows ... ok
+test guard::mode_policy::tests::m5_row4_outside_workspace_collaborate_asks_even_with_file_edit_grant ... ok
+test guard::mode_policy::tests::m5_row5_fixed_baseline_collaborate_asks ... ok
+test guard::mode_policy::tests::m5_row5_fixed_baseline_plan_denies ... ok
+test guard::mode_policy::tests::m5_row4_outside_workspace_plan_denies ... ok
+test guard::mode_policy::tests::m5_row4_outside_workspace_yolo_denies ... ok
+test guard::mode_policy::tests::m5_row5_fixed_baseline_yolo_asks ... ok
+test guard::mode_policy::tests::m5_row6_arbitrary_code_collaborate_asks ... ok
+test guard::mode_policy::tests::m5_row6_arbitrary_code_plan_denies ... ok
+test guard::mode_policy::tests::m5_row7_subsystem_collaborate_defers_to_subsystem_rules ... ok
+test guard::mode_policy::tests::m5_row8_delegation_inherits_collaborate ... ok
+test guard::mode_policy::tests::m5_row8_delegation_inherits_plan ... ok
+test guard::mode_policy::tests::m5_row8_delegation_inherits_yolo ... ok
+test guard::mode_policy::tests::m5_row7_subsystem_plan_allows_readonly_and_denies_mutating ... ok
+test guard::mode_policy::tests::m5_row7_subsystem_yolo_same_as_collaborate_never_relaxed ... ok
+test guard::mode_policy::tests::m5_row6_arbitrary_code_yolo_allows_inside_and_denies_outside_target ... ok
+test guard::site_policy::tests::p1_2_blocks_ipv6_zone_ids_ipv4_compatible_nat64_and_6to4_ssrf_bypasses ... ok
+test guard::site_policy::tests::s10_blocks_loopback_private_link_local_and_non_http_ssrf_targets ... ok
+test guard::site_policy::tests::s10_merges_multiple_new_origins_and_detects_unpermitted_redirects_across_tabs ... ok
+test guard::ask_gate::tests::r08_raii_guard_cleans_up_pending_on_cancel_and_future_drop ... ok
+test orchestrate::cron::tests::cron_handles_cross_month_leap_year_feb_29_and_cross_year ... ok
+test orchestrate::cron::tests::cron_step_weekdays_and_sunday_0_7_equivalence ... ok
+test orchestrate::cron::tests::trigger_interval_once_and_invalid_cron_errors ... ok
+test guard::guardrails::tests::hitl_approval_gate_reject_and_timeout_flows ... ok
+test guard::guardrails::tests::rule_catalog_compiles_all_patterns ... ok
+test guard::rules::tests::r10_user_rules_only_support_ask_or_deny_and_enforce_scoped_policy ... ok
+test guard::guardrails::tests::risk_assessment_prioritizes_payment_over_external_submit ... ok
+test guard::rules::tests::r10_fixed_rules_reject_exceptions_while_default_rules_allow_scoped_exceptions ... ok
+test guard::rules::tests::r10_allows_dev_null_redirections_in_ssh_readonly_while_catching_real_file_writes ... ok
+test prompt::project_context::tests::truncate_chars_handles_multibyte_cjk_safely ... ok
+test prompt::custom_roles::tests::stage7_custom_role_rejects_unknown_tools_and_places_template_strictly_after_l1 ... ok
+test prompt::skill_and_role::tests::composes_l3_skill_role_and_deduplicated_checklist ... ok
+test guard::guardrails::tests::ssh_guardrails_intercept_writes_and_redirections_in_readonly_mode ... ok
+test prompt::skill_loader::tests::bundled_roles_all_load_through_unified_parser ... ok
+test guard::user_rules::tests::stage7_persisted_user_rules_inject_into_live_ssh_browser_plugin_and_log_run_trace ... ok
+test guard::rules::tests::r10_fixes_cjk_submit_substring_false_positives_while_catching_real_submits ... ok
+test prompt::tests_compiler::compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget ... ok
+test prompt::tests_compiler::on_demand_tool_disclosure_activates_for_browser_flag_or_preset ... ok
+test prompt::tests_compiler::four_layer_priority_muted_filter_summary_and_attachments ... ok
+test prompt::tests_memory_prompt::escape_untrusted_boundary_neutralizes_all_untrusted_tags ... ok
+test prompt::tests_memory_prompt::escape_untrusted_boundary_preserves_utf8_and_normal_html ... ok
+test guard::ask_gate::tests::r08_merges_concurrent_same_run_same_kind_asks_and_honors_approve_for_run ... ok
+test guard::guardrails::tests::ssh_guardrails_allow_safe_readonly_diagnostics ... ok
+test prompt::tests_memory_prompt::l1_protocol_v2_template_exact_byte_snapshot ... ok
+test prompt::text_gen::tests::build_enhance_prompt_wraps_and_escapes_untrusted_draft ... ok
+test prompt::text_gen::tests::decode_enhanced_prompt_output_supports_text_and_json_and_rejects_empty ... ok
+test prompt::text_gen::tests::extract_json_object_handles_fences_prose_and_escaped_braces ... ok
+test run::background_cmd::tests::wakeup_rate_limit_allows_at_most_once_per_10_seconds ... ok
+test guard::guardrails::tests::s11_redacts_sensitive_fill_values_in_previews_and_strips_all_fill_values_for_logs ... ok
+test run::background_cmd::tests::line_splitter_handles_partial_chunks_and_crlf ... ok
+test prompt::tests_memory_prompt::s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags ... ok
+test prompt::tests_compiler::prompt_compile_input_isolates_project_context_counts_budget_and_injects_active_plan ... ok
+test run::concurrency::tests::per_gateway_concurrency_tracks_independently_and_resets_streak_on_429 ... ok
+test run::batch_sink::tests::terminal_stream_chunks_coalesce_per_stream_and_flush_on_stream_switch ... ok
+test run::events::tests::terminal_tracking_sink_stamps_monotonic_seq_and_terminal_flag ... ok
+test prompt::skill_loader::tests::workspace_skill_overrides_user_skill_and_index_never_inlines_body ... ok
+test run::batch_sink::tests::leading_edge_zero_delay_coalesces_burst_and_flushes_on_control ... ok
+test guard::guardrails::tests::detects_all_five_risk_categories_and_ignores_benign_actions ... ok
+test run::events::tests::valid_non_terminal_transitions_succeed_and_reach_terminal ... ok
+test run::grounding_gate::tests::backtick_extractor_and_file_detector_ignore_urls_and_commands ... ok
+test run::limits::tests::r06_exponential_backoff_grows_with_bounded_jitter_and_honors_retry_after ... ok
+test run::limits::tests::r06_extract_retry_after_parses_seconds_and_ms ... ok
+test run::memory_recall::tests::f4a_system_event_and_untrusted_user_nodes_are_tainted_without_tool_sibling ... ok
+test run::hooks_config::tests::pre_commit_hook_is_parsed_and_retained ... ok
+test run::events::tests::transition_out_of_terminal_completed_panics_in_debug - should panic ... ok
+test run::events::tests::transition_out_of_terminal_failed_panics_in_debug - should panic ... ok
+test guard::guardrails::tests::ssh_guardrails_intercept_high_risk_commands_in_all_modes ... ok
+test run::tests_browser_and_memory::stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt ... FAILED
+test prompt::tests_compiler::enhancement_uses_terra_responses_and_keeps_the_draft_out_of_instructions ... ok
+test guard::guardrails::tests::hitl_approval_gate_approve_resume_flow ... ok
+test run::batch_sink::tests::mid_stream_pause_flushes_via_16ms_timer_and_preserves_stream_switches ... ok
+test prompt::tests_compiler::t08_enhance_prompt_classifies_missing_key_transport_http_status_and_empty_output ... ok
+test orchestrate::tests_delegation::evidence_collector_accepts_only_real_stored_refs ... ok
+test run::tests_browser_and_memory::stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace ... FAILED
+test run::context_gather::tests::parallel_gather_emits_explicit_omission_notices_on_timeout ... FAILED
+test run::tests_browser_and_memory::stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace ... FAILED
+test orchestrate::tests_delegation::simple_greeting_uses_one_root_request_and_no_delegated_trace ... ok
+test run::usage_tracker::tests::sub_run_accumulates_conversation_totals_without_clobbering_root_context_occupancy ... ok
+test tests::agentic::live_gateway_e2e_from_saved_acceptance_config ... ignored, manual NOEXP acceptance with an application database and local file secret storage created for this run
+test run::tests_compactor::m13_sync_compaction_emits_compacting_status_only_on_overflow ... ok
+test tests::e2e_scenarios::dedicated_browser_navigation_and_local_ssh_feed_a_single_responses_run ... ignored, manual browser acceptance requires EGO_BROWSER_BIN and dedicated NOEXP_EGO_CONTRACT_PROFILE
+test run::tests_browser_and_memory::stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over ... FAILED
+test run::tests_compactor::single_message_exceeding_window_returns_explicit_invalid_input ... ok
+test run::tests_loop_and_retry::actual_repeated_tool_results_conclude_with_a_tool_less_wrap_up ... ok
+test orchestrate::tests_delegation::scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space ... FAILED
+test orchestrate::tests_delegation::operator_reworks_with_stored_ssh_evidence_and_verbal_claims_remain_incomplete ... ok
+test run::tests_compactor::t07_model_backed_compaction_and_lossless_segment_restore ... ok
+test run::tests_loop_and_retry::declined_tool_persists_delivered_text_and_reasoning_without_creating_the_file ... ok
+test tests::agentic::plain_responses_chat_omits_unavailable_tools ... ok
+test tests::e2e_scenarios::payment_denial_ends_at_the_guard_before_the_unavailable_browser_driver ... ok
+test tests::unit::a05_production_driver_and_runner_sources_contain_no_mock_structs ... ok
+test tests::unit::a06_removed_dead_functions_are_absent_from_core_and_drivers ... ok
+test run::tests_compactor::c02_window_estimation_flag_and_prompt_tokens_calibration ... ok
+test tests::streaming::cancellation_mid_stream_persists_partial_content_and_emits_cancelled ... ok
+test tests::unit::loop_guard_breaks_on_max_steps_and_duplicate_signatures ... ok
+test tests::unit::multimodal_prompt_serializes_native_responses_image_and_text ... ok
+test tests::streaming::a_fork_after_output_persistence_keeps_the_settled_message_before_its_terminal_event ... ok
+test tests::unit::rag_rrf_mmr_and_utf8_offload ... ok
+test run::tests_loop_and_retry::cancellation_interrupts_a_real_five_second_retry_after ... ok
+test orchestrate::tests_delegation::scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_throttle ... ok
+test run::tests_compactor::benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct ... ok
+test tests::unit::token_estimator_and_shared_dto_serialization ... ok
+test run::tests_compactor::c03_compaction_failure_warns_when_fits_and_errors_when_overflows ... ok
+test tests::e2e_scenarios::ssh_approval_controls_real_loopback_write_and_stores_the_full_output ... ok
+test tests::streaming::openai_http_200_raw_json_error_returns_gateway_error ... ok
+test tests::streaming::responses_stream_preserves_usage_auto_title_reasoning_and_duration ... ok
+test tests::streaming::retry_sends_the_selected_terra_effort_and_adds_a_sibling_answer ... ok
+test tests::unit::browser_tool_declarations_and_execution_reject_eval_js ... ok
+test run::tests_loop_and_retry::terminal_panic_recovery_keeps_the_last_completed_turn_and_records_one_failure ... ok
+test tests::unit::r11_runner_records_ordered_run_trace_events_with_error_codes ... ok
+test tools::computer_tools::tests::computer_tools_expose_their_action_schema_in_responses ... ok
+test tests::unit::spawn_outside_tokio_runtime_returns_internal_error_without_panicking ... ok
+test tests::unit::spawn_send_message_defers_fast_fail_terminal_events_past_return ... ok
+test tools::computer_tools::tests::privacy_guard_blocks_bundle_id_cross_locale_spoof_and_diff_only_root_ref ... ok
+test tools::computer_tools::tests::privacy_guard_fails_closed_across_bypass_vectors_and_list_windows_errors ... ok
+test tools::delegate::tests::stage6_builtin_role_allowlists_and_parent_clamped_limits ... ok
+test tools::delegate::tests::stage6_builtin_role_templates_exact_byte_snapshots ... ok
+test tools::computer_tools::tests::foreground_escalation_routes_through_ask_gate_and_respects_deny_and_approve ... ok
+test tools::delegate::tests::stage6_parse_delegate_args_validates_strictly ... ok
+test tests::e2e_scenarios::responses_recovery_multiturn_context_and_retry_survive_sqlite_reopen ... ok
+test tests::unit::ssh_manager_crud_connect_and_auto_offload ... ok
+test tools::plugin_tool::tests::stage7_plugin_tool_snapshot_freezes_enabled_plugins_and_sanitizes_descriptions ... ok
+test tools::remember::tests::remember_routes_through_ask_gate_when_overlapping_untrusted_sources ... ok
+test tools::remember::tests::scenario_auto_distill_cascade_and_retrieve_palace_isolation ... ok
+test tools::remember::tests::scenario_tainted_remember_blocked_by_ask_gate_and_pure_remember_emits_undoable_event ... ok
+test tools::browser_ssh::review::tests::r09_fresh_page_captcha_triggers_handoff_without_finish_and_records_conversation_state ... ok
+test tools::browser_ssh::review::tests::s09_cross_turn_click_uses_current_snapshot_and_redirect_to_checkout_gates_snapshot ... ok
+test tools::browser_ssh::review::tests::s09_navigate_then_click_splits_so_fresh_payment_page_gates_before_click_executes ... ok
+test run::tests_loop_and_retry::second_turn_before_and_after_gateway_acceptance_preserves_the_correct_output ... ok
+test tools::spec::tests::a07_responses_tool_schemas_preserve_enabled_tool_parameters ... ok
+test tools::spec::tests::stage6_responses_delegate_tool_is_filtered_for_child_roles ... ok
+test tools::specialist_roles::tests::goal_p2_specialist_role_aliases_and_domain_profiles ... ok
+test tools::specialist_roles::tests::goal_p2_specialist_role_templates_exact_byte_snapshots ... ok
+test tools::browser_ssh::review::tests::s09_unpermitted_redirect_pauses_in_reviewing_and_denial_hides_snapshot ... ok
+test tools::browser_ssh::review::tests::s10_ssrf_navigation_is_rejected_before_browser_runs ... ok
+test tools::ssh_reconnect::tests::reconnect_backoff_schedule_doubles_and_caps_at_30s ... ok
+test tools::ssh_reconnect::tests::runtime_registry_tracks_state_transitions_and_forwards ... ok
+test tools::ssh_trust::tests::s07_trust_host_ask_gate_never_persists_on_deny_and_persists_only_on_approve ... ok
+test tools::browser_ssh::tests::p1_fetch_ref_rejects_cross_conversation_read_with_sto_404 ... ok
+test tools::browser_ssh::tests::r03_cancelling_in_flight_browser_tool_returns_within_one_second ... FAILED
+test tools::browser_ssh::tests::s06_ssh_tool_rejects_model_supplied_alias_or_extra_ssh_options ... ok
+test tools::computer_tools::tests::execute_computer_agent_tool_enforces_conversation_capability_grant ... ok
+test tools::delegate::tests::stage6_enforce_evidence_requirement_downgrades_verbal_only_completion_to_incomplete ... ok
+test tools::plan_tools::tests::submit_plan_persists_awaiting_approval_and_update_plan_step_requires_evidence ... ok
+test tools::plugin_tool::tests::stage7_plugin_tool_default_ask_auto_approve_guardrail_override_and_tamper_reset ... ok
+test tools::request_capability::tests::approving_capability_persists_and_reuses_in_same_conversation_without_reprompting ... ok
+test tools::request_capability::tests::headless_requests_cannot_create_or_reuse_a_computer_grant ... ok
+test tools::request_capability::tests::rejects_empty_reason_and_unknown_fields ... ok
+test tools::request_capability::tests::denying_capability_never_persists_grant ... ok
+test tools::ssh_manager::tests::ssh_probe_cache_skips_when_empty_caches_within_ttl_and_invalidates_on_save_delete ... ok
+test tests::unit::early_return_error_paths_always_emit_terminal_error_and_failed_phase ... ok
+test tools::ssh_manager::tests::r12_dead_master_returns_reconnecting_error_and_restores_forwards_after_backoff ... ok
+test tests::streaming::bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_terminal_on_exhaustion ... ok
+
+failures:
+
+---- run::tests_browser_and_memory::stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt stdout ----
+
+thread 'run::tests_browser_and_memory::stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt' (9466744) panicked at crates/core/src/run/tests_browser_and_memory.rs:94:10:
+loopback empty key must succeed: Coded { code: "NET-030", class: UserFixable, meta: CodedErrorMeta { detail: "Gateway URL and API key must be configured before enhancing prompts.", causes: [], run_id: None, source_file: Some("crates/core/src/prompt/compiler.rs"), source_line: Some(792), module_path: None } }
+
+---- run::tests_browser_and_memory::stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace stdout ----
+
+thread 'run::tests_browser_and_memory::stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace' (9466743) panicked at crates/core/src/run/tests_browser_and_memory.rs:230:10:
+cfg: InvalidInput("Only the NOEXP model gateway is supported")
+
+---- run::context_gather::tests::parallel_gather_emits_explicit_omission_notices_on_timeout stdout ----
+
+thread 'run::context_gather::tests::parallel_gather_emits_explicit_omission_notices_on_timeout' (9466732) panicked at crates/core/src/run/context_gather.rs:803:14:
+conv: InvalidInput("Only gpt-6.1-terra is supported")
+
+---- run::tests_browser_and_memory::stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace stdout ----
+
+thread 'run::tests_browser_and_memory::stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace' (9466745) panicked at crates/core/src/run/tests_browser_and_memory.rs:137:10:
+cfg: InvalidInput("Only the NOEXP model gateway is supported")
+
+---- run::tests_browser_and_memory::stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over stdout ----
+
+thread 'run::tests_browser_and_memory::stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over' (9466742) panicked at crates/core/src/run/tests_browser_and_memory.rs:457:10:
+cfg: InvalidInput("Only the NOEXP model gateway is supported")
+
+---- orchestrate::tests_delegation::scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space stdout ----
+
+thread 'orchestrate::tests_delegation::scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space' (9466706) panicked at crates/core/src/orchestrate/tests_delegation.rs:317:49:
+wait for client drop: Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" }
+
+thread 'orchestrate::tests_delegation::scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space' (9466706) panicked at crates/core/src/orchestrate/tests_delegation.rs:335:20:
+upstream saw a closed socket: JoinError::Panic(Id(111), "wait for client drop: Os { code: 54, kind: ConnectionReset, message: \"Connection reset by peer\" }", ...)
+
+---- tools::browser_ssh::tests::r03_cancelling_in_flight_browser_tool_returns_within_one_second stdout ----
+
+thread 'tools::browser_ssh::tests::r03_cancelling_in_flight_browser_tool_returns_within_one_second' (9467092) panicked at crates/core/src/tools/browser_ssh.rs:750:14:
+create conv: InvalidInput("Only gpt-6.1-terra is supported")
+
+
+failures:
+    orchestrate::tests_delegation::scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space
+    run::context_gather::tests::parallel_gather_emits_explicit_omission_notices_on_timeout
+    run::tests_browser_and_memory::stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over
+    run::tests_browser_and_memory::stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace
+    run::tests_browser_and_memory::stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt
+    run::tests_browser_and_memory::stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace
+    tools::browser_ssh::tests::r03_cancelling_in_flight_browser_tool_returns_within_one_second
+
+test result: FAILED. 163 passed; 7 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.70s
+
+error: test failed, to rerun pass `-p core --lib`

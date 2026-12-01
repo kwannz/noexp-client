@@ -475,7 +475,7 @@ fn execute_update_plan_step(
 mod tests {
     use std::sync::Mutex;
 
-    use store::SqliteStore;
+    use crate::tests::temporary_store;
 
     use super::*;
 
@@ -488,9 +488,9 @@ mod tests {
 
     #[test]
     fn submit_plan_persists_awaiting_approval_and_update_plan_step_requires_evidence() {
-        let store = SqliteStore::open_in_memory().expect("in-memory store");
+        let (dir, store) = temporary_store();
         let conv = store
-            .create_conversation(Some("Plan".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Plan".to_string()), None, None)
             .expect("conv");
         let sink = CaptureSink(Mutex::new(Vec::new()));
 
@@ -553,23 +553,29 @@ mod tests {
         assert_eq!(ev_err.code(), "WFL-022");
 
         // Done WITH evidence succeeds & persists evidence
+        let report = dir.path().join("verification.txt");
+        std::fs::write(&report, "Verified the plan fixture").expect("create verification artifact");
+        let evidence = std::fs::read_to_string(&report).expect("read evidence");
         let done_with_ev = json!({
             "id": "s1",
             "status": "done",
-            "evidence": "cargo test -p core passed (12 ok)"
+            "evidence": evidence
         })
         .to_string();
         let ok = execute_plan_tool(UPDATE_PLAN_STEP_TOOL_NAME, &done_with_ev, &store, &conv.id, &sink)
             .expect("done with evidence succeeds");
         assert!(matches!(ok, ToolExecOutcome::Output(_)));
-        let wf_after = store
+        drop(store);
+        let reopened = store::SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
+            .expect("reopen plan database");
+        let wf_after = reopened
             .get_workflow_state(&conv.id)
             .expect("get wf after")
             .expect("wf exists");
         assert!(wf_after.steps[0].done);
         assert_eq!(
             wf_after.steps[0].evidence.as_deref(),
-            Some("cargo test -p core passed (12 ok)")
+            Some(evidence.as_str())
         );
     }
 }

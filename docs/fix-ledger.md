@@ -290,3 +290,7 @@
 ### GW-SCHEDULE-01（GW-01）：定时任务遵循唯一模型入口
 
 新建技能的空 defaultModel 或导入技能的旧模型标记被当作新会话模型，真实 HTTP 返回 400。定时任务创建会话不再继承技能模型字段，显式任务模型仍由 Store 校验，省略时沿统一 Terra 默认值。根复现新建/导入/重启三个场景失败、已有绑定通过；修复后 5/5（含父测试）通过，技能元数据、主侧目录与会话绑定保留。[红灯](../bench/results/integration-2026-12-02/noexp-scheduled-skill-root-red.log) · [绿灯](../bench/results/integration-2026-12-02/noexp-scheduled-skill-root-green.log)。真实 NOEXP 定时运行与桌面 UI 待验。
+
+### GATE-REAL-02（GATE-01）：执行与工作区测试迁移到真实统一入口
+
+删除旧多模型/Chat Completions 的局部协议程序，复用 tests/support/responses.rs 及真实应用配置、HTTP 命令辅助。Git 提交钩子、并行工作树和定时任务 7/7；服务器真实工作区、5MiB 文件、终端取消、完整工作流、定时委派与多任务 5 通过/1 失败。失败为保留的 kernel 总量 1,733 > 1,500 硬门，无改阈值。core 全组本批 163 通过/7 失败/2 忽略；其中取消连接被 Darwin ECONNRESET 误判为夹具错误已修，委派组 5/5 再过，其他失败仍待收口。不得合并成全量通过。[app](../bench/results/integration-2026-12-02/noexp-app23-28-root.log) · [server](../bench/results/integration-2026-12-02/noexp-server23-26-root.log) · [core](../bench/results/integration-2026-12-02/noexp-core-current-full.log) · [取消](../bench/results/integration-2026-12-02/noexp-delegation-close-root.log)。

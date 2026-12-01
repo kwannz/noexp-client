@@ -9,234 +9,28 @@
 //!    - `strict_grounding = false`: unverified "tests passed" claim populates `RunDonePayload.grounding_warnings` & `WorkflowState`
 //!    - `strict_grounding = true`: unverified claim triggers 1-pass `grounding_strict_retry`, model runs a real passing `node --test` command, and final `RunDonePayload.grounding_warnings` clears to empty!
 //! 4. Plan-First Workflow (`Plan -> AwaitingApproval -> Approve (auto GitCheckpoint + permission upgrade) -> Execute -> Verify (real verify_cmd) -> Rollback`)
-//! 5. Real-time `BackgroundTaskUpdated` broadcasts + `<1s` `CancelBackgroundTask` killing live `sleep 30`.
+//! 5. Real-time `BackgroundTaskUpdated` broadcasts + `<1s` `CancelBackgroundTask` killing live `node wait-child.cjs`.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use app::AppContext;
 use kernel::{
     BackgroundTaskInfo, BackgroundTaskKind, Command, Conversation, GlobalConfig, RunEvent,
     PermissionMode, RunStartedResponse, RunTraceEvent, SendMessageRequest, TerminalExecRequest,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
-use serde_json::{json, Value};
-use server::{start_server_with_context, ServerConfig};
+use server::start_server_with_context;
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
-struct HttpResp {
-    status: u16,
-    body: String,
-}
-
-async fn raw_http(
-    port: u16,
-    method: &str,
-    path: &str,
-    extra_headers: &[(&str, &str)],
-    body: Option<&str>,
-) -> HttpResp {
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .expect("connect HTTP shell");
-    let body_bytes = body.unwrap_or("").as_bytes();
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
-    );
-    if body.is_some() {
-        req.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
-            body_bytes.len()
-        ));
-    }
-    for (k, v) in extra_headers {
-        req.push_str(&format!("{k}: {v}\r\n"));
-    }
-    req.push_str("\r\n");
-    let mut bytes = req.into_bytes();
-    bytes.extend_from_slice(body_bytes);
-    stream.write_all(&bytes).await.expect("write HTTP request");
-
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await.expect("read HTTP response");
-    let text = String::from_utf8_lossy(&raw).to_string();
-    let (head, body_part) = text.split_once("\r\n\r\n").expect("HTTP head/body");
-    let mut lines = head.lines();
-    let status = lines
-        .next()
-        .expect("status line")
-        .split_whitespace()
-        .nth(1)
-        .expect("status code")
-        .parse::<u16>()
-        .expect("numeric status");
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-    let decoded = if headers
-        .get("transfer-encoding")
-        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
-    {
-        decode_chunked(body_part)
-    } else {
-        body_part.to_string()
-    };
-    HttpResp {
-        status,
-        body: decoded,
-    }
-}
-
-fn decode_chunked(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some((len_hex, after)) = rest.split_once("\r\n") {
-        let Ok(len) = usize::from_str_radix(len_hex.trim(), 16) else {
-            break;
-        };
-        if len == 0 || after.len() < len {
-            break;
-        }
-        out.push_str(&after[..len]);
-        rest = after[len..].strip_prefix("\r\n").unwrap_or("");
-    }
-    out
-}
-
-async fn post_cmd(port: u16, headers: &[(&str, &str)], cmd: &Command) -> HttpResp {
-    let body = serde_json::to_string(cmd).expect("serialize command");
-    raw_http(port, "POST", "/api/command", headers, Some(&body)).await
-}
-
-async fn unlock_http_shell(port: u16, access_code: &str) -> (String, String, String) {
-    let origin = format!("http://127.0.0.1:{port}");
-    let body_str = json!({ "token": access_code }).to_string();
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .expect("connect");
-    let req = format!(
-        "POST /api/auth/exchange HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body_str.len(),
-        body_str
-    );
-    stream.write_all(req.as_bytes()).await.expect("write");
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await.expect("read");
-    let text = String::from_utf8_lossy(&raw);
-    let (head, body_part) = text.split_once("\r\n\r\n").expect("split");
-    let mut cookie = String::new();
-    for line in head.lines() {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("set-cookie") {
-                if let Some(pair) = v.trim().split(';').next() {
-                    if pair.starts_with(&format!("noexp_session_{port}=")) {
-                        cookie = pair.to_string();
-                    }
-                }
-            }
-        }
-    }
-    let body_clean = if head
-        .to_ascii_lowercase()
-        .contains("transfer-encoding: chunked")
-    {
-        decode_chunked(body_part)
-    } else {
-        body_part.to_string()
-    };
-    let parsed: Value = serde_json::from_str(&body_clean).expect("exchange json");
-    let csrf = parsed["csrfToken"].as_str().expect("csrf").to_string();
-    assert!(!cookie.is_empty(), "must receive session cookie");
-    (origin, cookie, csrf)
-}
-
-fn sse_tool_call(call_id: &str, name: &str, args_json: &str) -> String {
-    let chunk1 = json!({
-        "choices": [{
-            "index": 0,
-            "delta": {
-                "tool_calls": [{
-                    "index": 0,
-                    "id": call_id,
-                    "type": "function",
-                    "function": { "name": name, "arguments": args_json }
-                }]
-            },
-            "finish_reason": null
-        }]
-    });
-    let chunk2 = json!({
-        "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }]
-    });
-    format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
-}
-
-fn sse_text_reply(text: &str) -> String {
-    let chunk1 = json!({
-        "choices": [{ "index": 0, "delta": { "content": text }, "finish_reason": null }]
-    });
-    let chunk2 = json!({
-        "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }]
-    });
-    format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
-}
-
-async fn spawn_capturing_gateway(
-    scripts: Vec<String>,
-) -> (
-    String,
-    Arc<Mutex<Vec<String>>>,
-    Arc<AtomicUsize>,
-    tokio::task::JoinHandle<()>,
-) {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind scripted gateway");
-    let addr = listener.local_addr().expect("gateway addr");
-    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
-    let captured_c = Arc::clone(&captured);
-    let counter = Arc::new(AtomicUsize::new(0));
-    let counter_c = Arc::clone(&counter);
-    let handle = tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 131_072];
-            let Ok(n) = sock.read(&mut buf).await else {
-                continue;
-            };
-            if n == 0 {
-                continue;
-            }
-            let req_text = String::from_utf8_lossy(&buf[..n]).to_string();
-            captured_c
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .push(req_text);
-            let idx = counter_c.fetch_add(1, Ordering::SeqCst);
-            let sse_body = scripts
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| sse_text_reply("Fallback."));
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse_body.len(),
-                sse_body
-            );
-            if sock.write_all(resp.as_bytes()).await.is_err() {
-                continue;
-            }
-        }
-    });
-    (format!("http://{addr}/v1"), captured, counter, handle)
-}
+#[path = "../../../tests/support/application.rs"]
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+#[path = "support/commands.rs"]
+mod shell;
+use shell::{post_cmd, unlock};
 
 async fn wait_for_run_completed(
     port: u16,
@@ -310,23 +104,16 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     let repo_dir = dir.path().join("r3-full-repo");
     init_real_git_repo(&repo_dir);
     let dist_dir = write_minimal_dist(dir.path());
-    let db_path = dir.path().join("round3-full.db");
-
-    let ctx = AppContext::open(db_path.clone()).expect("open AppContext");
+    let peer = TcpListener::bind("127.0.0.1:0").await.expect("listen for Responses");
+    let ctx = support::open(dir.path(), peer.local_addr().expect("address"));
     let mut events_rx = ctx.subscribe_events_from(None).rx;
     let direct_ctx = ctx.clone();
 
-    let srv_cfg = ServerConfig {
-        db_path,
-        dist_dir,
-        port: 0,
-        ..ServerConfig::default()
-    };
-    let srv = start_server_with_context(ctx, srv_cfg.dist_dir, srv_cfg.port, None)
+    let srv = start_server_with_context(ctx, dist_dir, 0, None)
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = unlock_http_shell(port, srv.access_code()).await;
+    let (origin, cookie, csrf) = unlock(port, srv.bootstrap_token()).await;
     let auth_headers = [
         ("Origin", origin.as_str()),
         ("Cookie", cookie.as_str()),
@@ -344,37 +131,35 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     //   [5] Follow-up turn executes real `node --test smoke.test.mjs` (exit=0!)
     //   [6] Grounded final reply: "All tests passed after verification." -> Done has ZERO grounding_warnings!
     let scripts = vec![
-        sse_tool_call(
+        responses::tool_call(
             "c_rbe_blocked",
             "workspace_write_file",
             r#"{"path":"src/app.txt","content":"unread write"}"#,
         ),
-        sse_tool_call("c_rbe_read", "workspace_read_file", r#"{"path":"src/app.txt"}"#),
-        sse_tool_call(
+        responses::tool_call("c_rbe_read", "workspace_read_file", r#"{"path":"src/app.txt"}"#),
+        responses::tool_call(
             "c_rbe_write",
             "workspace_write_file",
             r#"{"path":"src/app.txt","content":"v2\n"}"#,
         ),
-        sse_text_reply("I modified `src/app.txt` and all tests passed."),
-        sse_text_reply("测试已通过，0 failed。"),
-        sse_tool_call(
+        responses::completed("resp_text_1", responses::message("I modified `src/app.txt` and all tests passed.")),
+        responses::completed("resp_text_2", responses::message("测试已通过，0 failed。")),
+        responses::tool_call(
             "c_strict_test",
             "workspace_terminal_exec",
             r#"{"command":"node --test smoke.test.mjs"}"#,
         ),
-        sse_text_reply("Tests passed cleanly after running node --test smoke.test.mjs."),
+        responses::completed("resp_text_3", responses::message("Tests passed cleanly after running node --test smoke.test.mjs.")),
     ];
-    let (gateway_url, captured_requests, gateway_calls, gateway_handle) =
-        spawn_capturing_gateway(scripts).await;
+    let (captured_requests, gateway_handle) = responses::scripted(peer, scripts);
 
     let cfg_resp = post_cmd(port, &auth_headers, &Command::GetConfig).await;
     assert_eq!(cfg_resp.status, 200);
     let mut cfg: GlobalConfig = serde_json::from_str(&cfg_resp.body).expect("cfg");
-    cfg.gateway_base_url = gateway_url;
+    cfg.gateway_transport = kernel::GatewayTransport::Http;
     cfg.api_key = "test-key".to_string();
-    cfg.default_model = "gpt-4o".to_string();
     cfg.default_permission_mode = PermissionMode::Collaborate;
-    cfg.command_allow_prefixes = vec!["node --test:*".to_string(), "sleep:*".to_string()];
+    cfg.command_allow_prefixes = vec!["node --test:*".to_string(), "node wait-child.cjs:*".to_string()];
     cfg.strict_grounding = false;
     assert_eq!(
         post_cmd(port, &auth_headers, &Command::SaveConfig { config: cfg.clone() })
@@ -390,7 +175,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &auth_headers,
             &Command::CreateConversation {
                 title: Some("Round 3 Full E2E".to_string()),
-                active_model: Some("gpt-4o".to_string()),
+                active_model: Some(kernel::DEFAULT_MODEL_ID.into()),
                 skill_id: None,
             },
         )
@@ -424,7 +209,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     parent_id: None,
                     content: "Edit src/app.txt".to_string(),
                     attachments: Vec::new(),
-                    model: Some("gpt-4o".to_string()),
+                    model: Some(kernel::DEFAULT_MODEL_ID.into()),
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
@@ -484,49 +269,21 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     // Verify gateway request #0 isolated `<untrusted_project_context layer="L4">` in a
     // `role: "user"` message (NEVER in `role: "system"`, S-08 / M20 §1) before conversation history.
     {
-        let reqs = captured_requests
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let (_, json_body) = reqs[0]
-            .split_once("\r\n\r\n")
-            .expect("gateway req #0 must contain HTTP header/body separator");
-        let payload: serde_json::Value =
-            serde_json::from_str(json_body).expect("gateway req #0 body must be valid JSON");
-        let messages = payload["messages"]
-            .as_array()
-            .expect("gateway req #0 must carry messages array");
-        for msg in messages.iter().filter(|m| m["role"] == "system") {
-            let content = msg["content"].as_str().unwrap_or("");
-            assert!(
-                !content.contains(r#"<untrusted_project_context layer="L4">"#)
-                    && !content.contains("</untrusted_project_context>")
-                    && !content.contains("ALWAYS verify via node --test smoke.test.mjs"),
-                "S-08 violation: system prompt must NEVER include untrusted project context: {content}"
-            );
-        }
-        let ctx_pos = messages
-            .iter()
-            .position(|m| {
-                m["role"] == "user"
-                    && m["content"]
-                        .as_str()
-                        .map(|c| {
-                            c.contains(r#"<untrusted_project_context layer="L4">"#)
-                                && c.contains("ALWAYS verify via node --test smoke.test.mjs")
-                        })
-                        .unwrap_or(false)
-            })
-            .expect("CLAUDE.md must be anchored in a role=user <untrusted_project_context layer=\"L4\"> message");
-        let history_pos = messages
-            .iter()
-            .position(|m| {
-                m["role"] == "user"
-                    && m["content"]
-                        .as_str()
-                        .map(|c| c.contains("Edit src/app.txt"))
-                        .unwrap_or(false)
-            })
-            .expect("user history message present");
+        let requests = captured_requests.lock().expect("gateway requests");
+        let payload = &requests[0];
+        let instructions = payload["instructions"].as_str().expect("instructions");
+        assert!(!instructions.contains(r#"<untrusted_project_context layer="L4">"#));
+        assert!(!instructions.contains("</untrusted_project_context>"));
+        assert!(!instructions.contains("ALWAYS verify via node --test smoke.test.mjs"));
+        let input = payload["input"].as_array().expect("Responses input");
+        let find_user_text = |needles: &[&str]| input.iter().position(|message| {
+            message["role"] == "user" && message["content"].as_array().expect("user content")
+                .iter().any(|part| part["type"] == "input_text" && part["text"].as_str()
+                    .is_some_and(|text| needles.iter().all(|needle| text.contains(needle))))
+        });
+        let ctx_pos = find_user_text(&[r#"<untrusted_project_context layer="L4">"#,
+            "ALWAYS verify via node --test smoke.test.mjs"]).expect("CLAUDE.md folded into user context");
+        let history_pos = find_user_text(&["Edit src/app.txt"]).expect("current user message present");
         assert!(
             ctx_pos < history_pos,
             "project context user message ({ctx_pos}) must precede conversation history ({history_pos})"
@@ -601,7 +358,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     parent_id: Some(run1.assistant_message_id.clone()),
                     content: "Verify tests".to_string(),
                     attachments: Vec::new(),
-                    model: Some("gpt-4o".to_string()),
+                    model: Some(kernel::DEFAULT_MODEL_ID.into()),
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
@@ -618,7 +375,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         trace2.iter().any(|t| t.event == "grounding_strict_retry"),
         "strict_grounding=true must trigger single verification retry pass"
     );
-    assert_eq!(gateway_calls.load(Ordering::SeqCst), 7);
+    assert_eq!(captured_requests.lock().expect("gateway capture").len(), 7);
 
     let mut run2_done_warnings: Option<Vec<String>> = None;
     while let Ok(sequenced) = events_rx.try_recv() {
@@ -726,8 +483,8 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         "v2\n"
     );
 
-    // 5. Real <1s CancelBackgroundTask on live `sleep 30` terminal task
-    //    (ApproveWorkflowPlan upgraded Plan -> default Supervised; switch to Auto for unprompted sleep)
+    // 5. Real <1s CancelBackgroundTask on live `node wait-child.cjs` terminal task
+    //    (The explicit command prefix permits this child in Collaborate mode)
     assert_eq!(
         post_cmd(
             port,
@@ -745,6 +502,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     let cookie_c = cookie.clone();
     let csrf_c = csrf.clone();
     let conv_id_c = conv.id.clone();
+    shell::prepare_waiting_child(&repo_dir);
     let exec_task = tokio::spawn(async move {
         let headers = [
             ("Origin", origin_c.as_str()),
@@ -759,7 +517,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     exec_id: Some("r3-full-sleep".to_string()),
                     conversation_id: Some(conv_id_c),
                     cwd: None,
-                    command: "sleep 30".to_string(),
+                    command: "node wait-child.cjs".to_string(),
                     timeout_secs: Some(60),
                 },
             },
@@ -767,7 +525,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         .await
     });
 
-    tokio::time::sleep(Duration::from_millis(180)).await;
+    shell::wait_for_child(&repo_dir).await;
 
     let bg_list: Vec<BackgroundTaskInfo> = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::ListBackgroundTasks)
@@ -795,10 +553,10 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     let exec_resp = exec_task.await.expect("join exec");
     assert!(
         cancel_started.elapsed() < Duration::from_secs(1),
-        "CancelBackgroundTask must kill sleep 30 in < 1s"
+        "CancelBackgroundTask must kill node wait-child.cjs in < 1s"
     );
     assert_eq!(exec_resp.status, 409);
 
-    gateway_handle.abort();
+    gateway_handle.await.expect("all Responses requests served");
     srv.shutdown().await.expect("shutdown server");
 }

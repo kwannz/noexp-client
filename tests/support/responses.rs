@@ -125,3 +125,24 @@ pub fn scripted(
     });
     (captured, gateway)
 }
+
+/// Independently answer concurrent turns, retaining each connection until its handler completes.
+pub fn routed<F, Fut>(listener: TcpListener, count: usize, respond: F) -> tokio::task::JoinHandle<()>
+where
+    F: Fn(Value, usize) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = String> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        for index in 0..count {
+            let (socket, request) = accept(&listener).await;
+            let response = respond(request.body, index);
+            connections.spawn(async move {
+                reply(socket, "200 OK", "text/event-stream", &response.await).await;
+            });
+        }
+        while let Some(result) = connections.join_next().await {
+            result.expect("serve concurrent Responses turn");
+        }
+    })
+}

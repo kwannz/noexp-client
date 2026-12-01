@@ -13,15 +13,12 @@
 //! 5. TodoList + parent/child `WorkTaskItem` dual-shell parity + real pure-fs `code_metrics`
 //!    workspace scanner verification (zero `std::process::Command`, zero fabricated numbers).
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use app::code_metrics;
-use app::AppContext;
 use kernel::{
     CodeMetricsSnapshot, Command, Conversation, FeedbackReport, FeedbackStatus, GlobalConfig,
     MonitorDashboardSnapshot, StoredOutput, RunStartedResponse, RunTraceEvent, ScheduleJob,
@@ -29,182 +26,17 @@ use kernel::{
     VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 use serde_json::{json, Value};
-use server::{start_server_with_context, ServerConfig};
+use server::start_server_with_context;
 use tempfile::tempdir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
-struct HttpResp {
-    status: u16,
-    headers: HashMap<String, String>,
-    body: String,
-}
-
-async fn raw_http(
-    port: u16,
-    method: &str,
-    path: &str,
-    extra_headers: &[(&str, &str)],
-    body: Option<&str>,
-) -> HttpResp {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect HTTP shell");
-    let body_bytes = body.unwrap_or("").as_bytes();
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
-    if body.is_some() {
-        req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body_bytes.len()));
-    }
-    for (k, v) in extra_headers {
-        req.push_str(&format!("{k}: {v}\r\n"));
-    }
-    req.push_str("\r\n");
-    let mut bytes = req.into_bytes();
-    bytes.extend_from_slice(body_bytes);
-    stream.write_all(&bytes).await.expect("write HTTP request");
-
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await.expect("read HTTP response");
-    let text = String::from_utf8_lossy(&raw).to_string();
-    let (head, body_part) = text.split_once("\r\n\r\n").expect("HTTP head/body");
-    let mut lines = head.lines();
-    let status = lines
-        .next()
-        .expect("status line")
-        .split_whitespace()
-        .nth(1)
-        .expect("status code")
-        .parse::<u16>()
-        .expect("numeric status");
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-    let decoded = if headers
-        .get("transfer-encoding")
-        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
-    {
-        decode_chunked(body_part)
-    } else {
-        body_part.to_string()
-    };
-    HttpResp { status, headers, body: decoded }
-}
-
-fn decode_chunked(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some((len_hex, after)) = rest.split_once("\r\n") {
-        let Ok(len) = usize::from_str_radix(len_hex.trim(), 16) else { break; };
-        if len == 0 || after.len() < len { break; }
-        out.push_str(&after[..len]);
-        rest = after[len..].strip_prefix("\r\n").unwrap_or("");
-    }
-    out
-}
-
-async fn post_cmd(port: u16, headers: &[(&str, &str)], cmd: &Command) -> HttpResp {
-    let body = serde_json::to_string(cmd).expect("serialize command");
-    raw_http(port, "POST", "/api/command", headers, Some(&body)).await
-}
-
-async fn unlock_http_shell(port: u16, access_code: &str) -> (String, String, String) {
-    let origin = format!("http://127.0.0.1:{port}");
-    let ex_resp = raw_http(
-        port,
-        "POST",
-        "/api/auth/exchange",
-        &[("Origin", origin.as_str())],
-        Some(&json!({ "token": access_code }).to_string()),
-    )
-    .await;
-    assert_eq!(ex_resp.status, 200, "unlock failed: {}", ex_resp.body);
-    let cookie = ex_resp
-        .headers
-        .get("set-cookie")
-        .expect("Set-Cookie header")
-        .split(';')
-        .next()
-        .expect("cookie pair")
-        .trim()
-        .to_string();
-    let ex_json: Value = serde_json::from_str(&ex_resp.body).expect("exchange json");
-    let csrf = ex_json["csrfToken"].as_str().expect("csrfToken").to_string();
-    (origin, cookie, csrf)
-}
-
-fn sse_tool_call(call_id: &str, name: &str, args_json: &str) -> String {
-    let chunk = json!({
-        "choices": [{ "delta": { "tool_calls": [{
-            "index": 0, "id": call_id, "type": "function",
-            "function": { "name": name, "arguments": args_json }
-        }] } }]
-    });
-    let usage = json!({ "choices": [], "usage": { "prompt_tokens": 48, "completion_tokens": 22 } });
-    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
-}
-
-fn sse_text_reply(content: &str) -> String {
-    let chunk = json!({ "choices": [{ "delta": { "content": content } }] });
-    let usage = json!({ "choices": [], "usage": { "prompt_tokens": 36, "completion_tokens": 18 } });
-    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
-}
-
-async fn spawn_scripted_gateway(
-    scripts: Vec<String>,
-) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind scripted gateway");
-    let addr = listener.local_addr().expect("gateway addr");
-    let call_counter = Arc::new(AtomicUsize::new(0));
-    let counter_clone = Arc::clone(&call_counter);
-    let handle = tokio::spawn(async move {
-        while let Ok((mut sock, _)) = listener.accept().await {
-            // Drain full HTTP/1.1 request (headers + Content-Length body) before closing
-            // so Linux loopback never sends TCP RST on unread request bytes.
-            let mut req_bytes = Vec::with_capacity(4096);
-            let mut chunk = [0u8; 4096];
-            let mut header_end: Option<usize> = None;
-            let mut content_len: usize = 0;
-            loop {
-                let Ok(n) = sock.read(&mut chunk).await else { break; };
-                if n == 0 { break; }
-                req_bytes.extend_from_slice(&chunk[..n]);
-                if header_end.is_none() {
-                    if let Some(pos) = req_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let end = pos + 4;
-                        header_end = Some(end);
-                        let hdr = String::from_utf8_lossy(&req_bytes[..pos]);
-                        for line in hdr.lines() {
-                            if let Some((k, v)) = line.split_once(':') {
-                                if k.trim().eq_ignore_ascii_case("content-length") {
-                                    content_len = v.trim().parse().unwrap_or(0);
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(end) = header_end {
-                    if req_bytes.len() >= end + content_len {
-                        break;
-                    }
-                }
-            }
-            if req_bytes.is_empty() { continue; }
-            let idx = counter_clone.fetch_add(1, Ordering::SeqCst);
-            let sse_body = scripts.get(idx).cloned().unwrap_or_else(|| sse_text_reply("Fallback."));
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                sse_body.len(),
-                sse_body
-            );
-            if sock.write_all(resp.as_bytes()).await.is_err() {
-                continue;
-            }
-            let _ = sock.shutdown().await;
-        }
-    });
-    (format!("http://{addr}/v1"), call_counter, handle)
-}
+#[path = "../../../tests/support/application.rs"]
+mod support;
+#[path = "../../../tests/support/responses.rs"]
+mod responses;
+#[path = "support/commands.rs"]
+mod shell;
+use shell::post_cmd;
 
 async fn wait_for_run_completed(port: u16, headers: &[(&str, &str)], run_id: &str) -> Vec<RunTraceEvent> {
     for _ in 0..150 {
@@ -238,54 +70,57 @@ fn write_minimal_dist(dir: &std::path::Path) -> PathBuf {
 async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     let dir = tempdir().expect("tempdir");
     let dist_dir = write_minimal_dist(dir.path());
-    let db_path = dir.path().join("multitask.db");
-    let ctx = AppContext::open(db_path.clone()).expect("open AppContext");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+    let ctx = support::open(dir.path(), listener.local_addr().expect("address"));
+    let research = format!("index.html sha256={}", kernel::sha256_hex(&fs::read(dist_dir.join("index.html")).expect("read index")));
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let build = format!("server manifest sha256={}", kernel::sha256_hex(&fs::read(manifest).expect("read server manifest")));
     let store_ref = Arc::clone(&ctx.store);
 
-    let srv_cfg = ServerConfig { db_path, dist_dir, port: 0, ..ServerConfig::default() };
-    let srv = start_server_with_context(ctx, srv_cfg.dist_dir, srv_cfg.port, None)
+    let srv = start_server_with_context(ctx, dist_dir, 0, None)
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = unlock_http_shell(port, srv.access_code()).await;
+    let (origin, cookie, csrf) = shell::unlock(port, srv.bootstrap_token()).await;
     let auth_headers = [("Origin", origin.as_str()), ("Cookie", cookie.as_str()), ("X-Noexp-CSRF", csrf.as_str())];
 
     // Deterministic 17-turn gateway script: Research(5) + Engineer-Rework(7) + Ops-Cron(5)
     let scripts = vec![
         // Scenario 1: Research Scientist -> fetch_ref -> auto-verifier pass
-        sse_tool_call("call_sc1_del", "delegate", r#"{"task":"Verify experimental claim in ref_research_paper_01.","role":"research_scientist"}"#),
-        sse_tool_call("call_sc1_ref", "fetch_ref", r#"{"ref_id":"ref_research_paper_01"}"#),
-        sse_text_reply("Verified from ref_research_paper_01: p99 error rate dropped from 1.8% to 0.2% (n=1200)."),
-        sse_text_reply(r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_research_paper_01"}],"rework":""}"#),
-        sse_text_reply("Research synthesis complete and verified with ref_research_paper_01."),
+        responses::tool_call("call_sc1_del", "delegate", r#"{"task":"Verify the local file checksum in ref_research_paper_01.","role":"research_scientist"}"#),
+        responses::tool_call("call_sc1_ref", "fetch_ref", r#"{"ref_id":"ref_research_paper_01"}"#),
+        responses::completed("resp_text_1", responses::message("The artifact checksum is recorded in ref_research_paper_01.")),
+        responses::completed("resp_text_2", responses::message(r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_research_paper_01"}],"rework":""}"#)),
+        responses::completed("resp_text_3", responses::message("Research synthesis complete and verified with ref_research_paper_01.")),
         // Scenario 2: Software Engineer -> missing evidence -> verifier reject -> rework fetch_ref -> verifier approve
-        sse_tool_call("call_sc2_del", "delegate", r#"{"task":"Verify build results in ref_build_log_01.","role":"software_engineer","acceptance_criteria":"Must fetch and cite ref_build_log_01 with exact test counts."}"#),
-        sse_text_reply("All unit tests appear green based on prior expectations."),
-        sse_text_reply(r#"{"passed":false,"criteria":[{"text":"Fetch ref_build_log_01","result":"not_met","checked":"none"}],"rework":"Missing stored evidence ref; fetch ref_build_log_01."}"#),
-        sse_tool_call("call_sc2_ref", "fetch_ref", r#"{"ref_id":"ref_build_log_01"}"#),
-        sse_text_reply("Rework verified via ref_build_log_01: 428 passed, 0 failed, 0 clippy warnings."),
-        sse_text_reply(r#"{"passed":true,"criteria":[{"text":"Fetch ref_build_log_01","result":"met","checked":"ref_build_log_01"}],"rework":""}"#),
-        sse_text_reply("Engineering sign-off completed after rework citing ref_build_log_01."),
+        responses::tool_call("call_sc2_del", "delegate", r#"{"task":"Verify build results in ref_build_log_01.","role":"software_engineer","acceptance_criteria":"Must fetch and cite ref_build_log_01 with the manifest checksum."}"#),
+        responses::completed("resp_text_4", responses::message("All unit tests appear green based on prior expectations.")),
+        responses::completed("resp_text_5", responses::message(r#"{"passed":false,"criteria":[{"text":"Fetch ref_build_log_01","result":"not_met","checked":"none"}],"rework":"Missing stored evidence ref; fetch ref_build_log_01."}"#)),
+        responses::tool_call("call_sc2_ref", "fetch_ref", r#"{"ref_id":"ref_build_log_01"}"#),
+        responses::completed("resp_text_6", responses::message("The build manifest checksum is recorded in ref_build_log_01.")),
+        responses::completed("resp_text_7", responses::message(r#"{"passed":true,"criteria":[{"text":"Fetch ref_build_log_01","result":"met","checked":"ref_build_log_01"}],"rework":""}"#)),
+        responses::completed("resp_text_8", responses::message("Engineering sign-off completed after rework citing ref_build_log_01.")),
         // Scenario 3: Operations Specialist via 5-field Cron ScheduleJob -> fetch_ref -> verifier pass
-        sse_tool_call("call_sc3_del", "delegate", r#"{"task":"Audit production SLO metrics from ref_ops_metrics_01.","role":"operations_specialist"}"#),
-        sse_tool_call("call_sc3_ref", "fetch_ref", r#"{"ref_id":"ref_ops_metrics_01"}"#),
-        sse_text_reply("Ops audit verified from ref_ops_metrics_01: availability 99.98%, queue depth 0."),
-        sse_text_reply(r#"{"passed":true,"criteria":[{"text":"Operations SLO verified","result":"met","checked":"ref_ops_metrics_01"}],"rework":""}"#),
-        sse_text_reply("Scheduled operations digest complete citing ref_ops_metrics_01."),
+        responses::tool_call("call_sc3_del", "delegate", r#"{"task":"Read local run metrics from ref_ops_metrics_01.","role":"operations_specialist"}"#),
+        responses::tool_call("call_sc3_ref", "fetch_ref", r#"{"ref_id":"ref_ops_metrics_01"}"#),
+        responses::completed("resp_text_9", responses::message("The local monitor result is recorded in ref_ops_metrics_01.")),
+        responses::completed("resp_text_10", responses::message(r#"{"passed":true,"criteria":[{"text":"Operations SLO verified","result":"met","checked":"ref_ops_metrics_01"}],"rework":""}"#)),
+        responses::completed("resp_text_11", responses::message("Scheduled operations digest complete citing ref_ops_metrics_01.")),
     ];
-    let (gw_url, gw_calls, gw_task) = spawn_scripted_gateway(scripts).await;
+    let (requests, gateway) = responses::scripted(listener, scripts);
 
     let cfg_resp = post_cmd(port, &auth_headers, &Command::GetConfig).await;
     assert_eq!(cfg_resp.status, 200);
     let mut cfg: GlobalConfig = serde_json::from_str(&cfg_resp.body).expect("parse GlobalConfig");
-    cfg.gateway_base_url = gw_url;
+    cfg.gateway_transport = kernel::GatewayTransport::Http;
+    cfg.api_key = "temporary-test-value".into();
     cfg.max_self_heal_retries = 0;
     assert_eq!(post_cmd(port, &auth_headers, &Command::SaveConfig { config: cfg }).await.status, 200);
 
     // === Scenario 1: Research Scientist ===
     let c1: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Research Audit".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
+            title: Some("Research Audit".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
         }).await.body,
     ).expect("parse conv1");
     store_ref
@@ -293,19 +128,16 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
             Some(&c1.id),
             &StoredOutput {
                 ref_id: "ref_research_paper_01".to_string(),
-                source: "arxiv_2026_study".to_string(),
-                preview: "Controlled study n=1200: p99 error rate fell from 1.8% to 0.2%.".to_string(),
-                content: "Controlled study n=1200: p99 error rate fell from 1.8% to 0.2%.".to_string(),
-                total_chars: 64,
-                created_at: "2026-12-01T00:00:00Z".to_string(),
+                source:"Local index.html digest".into(), preview:research.clone(), content:research.clone(),
+                total_chars:research.chars().count(), created_at:c1.created_at.clone(),
             },
         )
         .expect("seed c1 ref");
     let send1 = post_cmd(port, &auth_headers, &Command::SendMessage {
         req: SendMessageRequest {
             conversation_id: c1.id.clone(), parent_id: None,
-            content: "Delegate empirical paper check on ref_research_paper_01.".to_string(),
-            model: Some("gpt-4.1".to_string()), skill_id: None,
+            content: "Delegate a checksum check on ref_research_paper_01.".to_string(),
+            model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
             attachments: vec![], enable_thinking: false, enable_browser: false,
             reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         },
@@ -325,7 +157,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 2: Software Engineer (reject -> rework once -> approve) ===
     let c2: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Engineering Rework".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
+            title: Some("Engineering Rework".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
         }).await.body,
     ).expect("parse conv2");
     store_ref
@@ -333,11 +165,8 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
             Some(&c2.id),
             &StoredOutput {
                 ref_id: "ref_build_log_01".to_string(),
-                source: "cargo_test_workspace".to_string(),
-                preview: "test result: ok. 428 passed; 0 failed; 0 warnings.".to_string(),
-                content: "test result: ok. 428 passed; 0 failed; 0 warnings.".to_string(),
-                total_chars: 50,
-                created_at: "2026-12-01T00:00:00Z".to_string(),
+                source:"Local build manifest digest".into(), preview:build.clone(), content:build.clone(),
+                total_chars:build.chars().count(), created_at:c2.created_at.clone(),
             },
         )
         .expect("seed c2 ref");
@@ -345,7 +174,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         req: SendMessageRequest {
             conversation_id: c2.id.clone(), parent_id: None,
             content: "Delegate engineering verification of ref_build_log_01.".to_string(),
-            model: Some("gpt-4.1".to_string()), skill_id: None,
+            model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
             attachments: vec![], enable_thinking: false, enable_browser: false,
             reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
         },
@@ -371,28 +200,29 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     // === Scenario 3: Operations Specialist via 5-field Cron ScheduleJob ===
     let c3: Conversation = serde_json::from_str(
         &post_cmd(port, &auth_headers, &Command::CreateConversation {
-            title: Some("Ops SLO Audit".to_string()), active_model: Some("gpt-4.1".to_string()), skill_id: None,
+            title: Some("Ops SLO Audit".to_string()), active_model: Some(kernel::DEFAULT_MODEL_ID.into()), skill_id: None,
         }).await.body,
     ).expect("parse conv3");
+    let response = shell::request(port, "GET", "/api/monitor/summary", &auth_headers, "").await;
+    assert_eq!(response.status, 200);
+    let observed: MonitorDashboardSnapshot = serde_json::from_str(&response.body).expect("live monitor result");
+    let ops = format!("local monitor total_runs={} failed_runs={}", observed.total_runs, observed.failed_runs);
     store_ref
         .save_stored_output_for_conversation(
             Some(&c3.id),
             &StoredOutput {
                 ref_id: "ref_ops_metrics_01".to_string(),
-                source: "prod_slo_snapshot".to_string(),
-                preview: "availability=99.98% p95_ms=42 queue_depth=0 rollback_plan=verified".to_string(),
-                content: "availability=99.98% p95_ms=42 queue_depth=0 rollback_plan=verified".to_string(),
-                total_chars: 66,
-                created_at: "2026-12-01T00:00:00Z".to_string(),
+                source:"Local monitor observation".into(), preview:ops.clone(), content:ops.clone(),
+                total_chars:ops.chars().count(), created_at:c3.created_at.clone(),
             },
         )
         .expect("seed c3 ref");
     let save_job = post_cmd(port, &auth_headers, &Command::SaveScheduleJob {
         job: ScheduleJob {
             id: String::new(), name: "Ops SLO 5-min Audit".to_string(),
-            prompt: "Audit production SLO metrics from ref_ops_metrics_01.".to_string(),
+            prompt: "Read local run metrics from ref_ops_metrics_01.".to_string(),
             skill_id: None, role_id: Some("operations_specialist".to_string()),
-            conversation_id: Some(c3.id.clone()), model: Some("gpt-4.1".to_string()), timeout_secs: None,
+            conversation_id: Some(c3.id.clone()), model: Some(kernel::DEFAULT_MODEL_ID.into()), timeout_secs: None,
             trigger: ScheduleTrigger::Cron { expr: "*/5 * * * *".to_string() },
             enabled: true, tags: vec!["ops".to_string(), "cron".to_string()],
             next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
@@ -424,9 +254,17 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         && t.summary.contains("role=operations_specialist")
         && t.summary.contains("passed=true")
         && t.summary.contains("has_evidence=true")));
-    assert_eq!(gw_calls.load(Ordering::SeqCst), 17);
-
-    gw_task.abort();
+    gateway.await.expect("all research, rework and cron turns completed");
+    {
+        let captured = requests.lock().expect("Responses capture");
+        assert_eq!(captured.len(), 17);
+        for (call_id, observation) in [("call_sc1_ref", research), ("call_sc2_ref", build), ("call_sc3_ref", ops)] {
+            assert!(captured.iter().flat_map(|request| request["input"].as_array().expect("input"))
+                .any(|item| item["type"] == "function_call_output" && item["call_id"] == call_id
+                    && item["output"].as_str().expect("tool output").contains(&observation)),
+                "expected the stored observation in {call_id}");
+        }
+    }
     srv.shutdown().await.expect("shutdown server");
 }
 
@@ -434,16 +272,15 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
 async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     let dir = tempdir().expect("tempdir");
     let dist_dir = write_minimal_dist(dir.path());
-    let db_path = dir.path().join("dual_shell.db");
-    let server_ctx = AppContext::open(db_path.clone()).expect("open server AppContext");
-    let desktop_ctx = AppContext::open(db_path.clone()).expect("open desktop AppContext");
-
-    let srv_cfg = ServerConfig { db_path, dist_dir, port: 0, ..ServerConfig::default() };
-    let srv = start_server_with_context(server_ctx, srv_cfg.dist_dir, srv_cfg.port, None)
+    let peer = TcpListener::bind("127.0.0.1:0").await.expect("test address");
+    let address = peer.local_addr().expect("address");
+    let server_ctx = support::open(dir.path(), address);
+    let desktop_ctx = support::open(dir.path(), address);
+    let srv = start_server_with_context(server_ctx, dist_dir, 0, None)
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = unlock_http_shell(port, srv.access_code()).await;
+    let (origin, cookie, csrf) = shell::unlock(port, srv.bootstrap_token()).await;
     let auth_headers = [("Origin", origin.as_str()), ("Cookie", cookie.as_str()), ("X-Noexp-CSRF", csrf.as_str())];
 
     // === Scenario 4: Feedback + Telemetry Ingest + Monitor Hotspot Dual-Shell Parity ===
@@ -471,12 +308,12 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
             { "event": "run_completed", "durationMs": 230, "tokens": 300 }
         ]
     });
-    let ingest_resp = raw_http(port, "POST", "/api/telemetry/ingest", &auth_headers, Some(&ingest_body.to_string())).await;
+    let ingest_resp = shell::request(port, "POST", "/api/telemetry/ingest", &auth_headers, &ingest_body.to_string()).await;
     assert_eq!(ingest_resp.status, 200, "telemetry ingest failed: {}", ingest_resp.body);
     let ingest_json: Value = serde_json::from_str(&ingest_resp.body).expect("parse ingest");
     assert_eq!(ingest_json["accepted"].as_u64(), Some(3));
 
-    let http_mon_resp = raw_http(port, "GET", "/api/monitor/summary?windowHours=24", &auth_headers, None).await;
+    let http_mon_resp = shell::request(port, "GET", "/api/monitor/summary?windowHours=24", &auth_headers, "").await;
     assert_eq!(http_mon_resp.status, 200);
     let http_mon: MonitorDashboardSnapshot = serde_json::from_str(&http_mon_resp.body).expect("parse HTTP monitor");
     let desktop_mon = desktop_ctx.get_monitor_dashboard(Some(24)).expect("desktop monitor");

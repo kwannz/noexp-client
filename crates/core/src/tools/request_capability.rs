@@ -259,236 +259,118 @@ impl ToolExecContext<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
     use kernel::{AskDecision, RunEvent};
     use store::SqliteStore;
 
     use super::*;
+    use crate::tests::temporary_store;
 
-    fn setup_store() -> (SqliteStore, String) {
-        let db = SqliteStore::open_in_memory().expect("in-memory store");
-        let conv = db
-            .create_conversation(
-                Some("Capability Test".to_string()),
-                Some("gpt-4.1".to_string()),
-                None,
-            )
-            .expect("create conversation");
-        (db, conv.id)
+    fn chat(db: &SqliteStore) -> String {
+        db.create_conversation(Some("Capability test".into()), None, None)
+            .expect("create Terra conversation").id
     }
 
     #[tokio::test]
     async fn headless_requests_cannot_create_or_reuse_a_computer_grant() {
-        let (db, conv_id) = setup_store();
+        let (_dir, db) = temporary_store();
+        let id = chat(&db);
         let gate = AskGate::new();
-        let sink = |_event: RunEvent| panic!("an unavailable capability opened an approval");
-        let args = json!({ "capability": "computer", "reason": "Read a window" });
-        let web_schema = request_capability_schema(false);
-        let desktop_schema = request_capability_schema(true);
-        assert_eq!(web_schema["properties"]["capability"]["enum"], json!(["browser", "ssh"]));
-        assert_eq!(desktop_schema["properties"]["capability"]["enum"], json!(["browser", "ssh", "computer"]));
-
+        let sink = |_: RunEvent| panic!("unavailable capability reached user approval");
+        let args = json!({"capability":"computer", "reason":"Read a window"});
+        assert_eq!(request_capability_schema(false)["properties"]["capability"]["enum"], json!(["browser","ssh"]));
+        assert_eq!(request_capability_schema(true)["properties"]["capability"]["enum"], json!(["browser","ssh","computer"]));
         for persisted in [false, true] {
             if persisted {
-                db.grant_conversation_capability(&conv_id, CapabilityKind::Computer).unwrap();
+                db.grant_conversation_capability(&id, CapabilityKind::Computer).expect("existing desktop grant");
             }
-            let before = db.list_conversation_capabilities(&conv_id).unwrap();
-            let err = execute_request_capability_json(
-                false, &db, &gate, Some("headless"), &conv_id, args.clone(), None, &sink,
-            ).await.expect_err("a desktop grant cannot authorize this shell");
-            assert_eq!(err.code(), "CMP-044");
-            assert_eq!(db.list_conversation_capabilities(&conv_id).unwrap(), before);
+            let before = db.list_conversation_capabilities(&id).expect("before");
+            let error = execute_request_capability_json(false, &db, &gate, Some("web"), &id, args.clone(), None, &sink)
+                .await.expect_err("this shell cannot be authorized");
+            assert_eq!(error.code(), "CMP-044");
+            assert_eq!(db.list_conversation_capabilities(&id).expect("after"), before);
             assert!(gate.list_pending().is_empty());
         }
     }
 
     #[tokio::test]
     async fn rejects_empty_reason_and_unknown_fields() {
-        let (db, conv_id) = setup_store();
+        let (_dir, db) = temporary_store();
+        let id = chat(&db);
         let gate = AskGate::new();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
-
-        let empty_err = execute_request_capability_json(
-            false,
-            &db,
-            &gate,
-            Some("run-cap-0"),
-            &conv_id,
-            json!({ "capability": "browser", "reason": "   " }),
-            None,
-            sink.as_ref(),
-        )
-        .await
-        .expect_err("empty reason must fail");
-        assert!(matches!(empty_err, AppError::InvalidInput(_)));
-
-        let unknown_err = execute_request_capability_json(
-            false,
-            &db,
-            &gate,
-            Some("run-cap-0"),
-            &conv_id,
-            json!({ "capability": "browser", "reason": "Read docs", "extra": true }),
-            None,
-            sink.as_ref(),
-        )
-        .await
-        .expect_err("unknown field must fail");
-        assert!(matches!(unknown_err, AppError::InvalidInput(_)));
+        for args in [
+            json!({"capability":"browser", "reason":"   "}),
+            json!({"capability":"browser", "reason":"Read docs", "extra":true}),
+        ] {
+            let err = execute_request_capability_json(false, &db, &gate, Some("bad"), &id, args, None,
+                &|_: RunEvent| panic!("invalid arguments reached user approval")).await.expect_err("invalid input");
+            assert!(matches!(err, AppError::InvalidInput(_)));
+        }
+        assert!(db.list_conversation_capabilities(&id).expect("grants").is_empty());
+        assert!(gate.list_pending().is_empty());
     }
 
     #[tokio::test]
     async fn approving_capability_persists_and_reuses_in_same_conversation_without_reprompting() {
-        let (db, conv_id) = setup_store();
-        let db = Arc::new(db);
+        let (dir, db) = temporary_store();
+        let id = chat(&db);
         let gate = AskGate::new();
-        let events = Arc::new(Mutex::new(Vec::<RunEvent>::new()));
-        let events_c = Arc::clone(&events);
-        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
-            events_c.lock().expect("lock").push(ev);
-        });
+        let reason = "Read the documentation page";
+        let (allowed, payload) = execute_request_capability_json(false, &db, &gate, Some("first"), &id,
+            json!({"capability":"browser", "reason":reason}), None, &|event| {
+                if let RunEvent::AskRequired(ask) = event {
+                    assert_eq!(ask.kind, AskKind::EnableCapability);
+                    assert_eq!(ask.rule_layer, Some(RuleLayer::Default));
+                    assert_eq!(ask.conversation_id,id);
+                    assert!(ask.why_asked.contains(reason));
+                    gate.resolve_with_decision(&ask.request_id, AskDecision::ApproveOnce).expect("approve request");
+                }
+            }).await.expect("approved");
+        assert_eq!(allowed.capability, CapabilityKind::Browser);
+        assert!(allowed.granted && !allowed.already_granted);
+        assert!(payload.contains(reason));
+        drop(db);
 
-        // 1. First request prompts AskGate(AskKind::EnableCapability) with model reason.
-        let db_c = Arc::clone(&db);
-        let gate_c = gate.clone();
-        let sink_c = Arc::clone(&sink);
-        let conv_c = conv_id.clone();
-
-        let task = tokio::spawn(async move {
-            execute_request_capability_json(
-                false,
-                db_c.as_ref(),
-                &gate_c,
-                Some("run-cap-1"),
-                &conv_c,
-                json!({
-                    "capability": "browser",
-                    "reason": "Need to inspect live pricing page for comparison"
-                }),
-                None,
-                sink_c.as_ref(),
-            )
-            .await
-        });
-
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        let pending = gate.list_pending();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].kind, AskKind::EnableCapability);
-        assert_eq!(pending[0].rule_layer, Some(RuleLayer::Default));
-        assert!(pending[0]
-            .why_asked
-            .contains("Need to inspect live pricing page for comparison"));
-
-        gate.resolve_with_decision(&pending[0].request_id, AskDecision::ApproveOnce)
-            .expect("approve capability");
-
-        let (outcome, payload) = task.await.expect("join").expect("approved outcome");
-        assert!(outcome.granted);
-        assert!(!outcome.already_granted);
-        assert_eq!(outcome.capability, CapabilityKind::Browser);
-        assert!(payload.contains("Need to inspect live pricing page"));
-
-        // Persisted in conversation_capabilities
-        let caps = db
-            .list_conversation_capabilities(&conv_id)
-            .expect("list caps");
-        assert_eq!(caps.len(), 1);
-        assert_eq!(caps[0].capability, CapabilityKind::Browser);
-
-        // 2. Second request in same conversation reuses grant immediately without prompting.
-        let (reused, _) = execute_request_capability_json(
-            false,
-            db.as_ref(),
-            &gate,
-            Some("run-cap-2"),
-            &conv_id,
-            json!({
-                "capability": "browser",
-                "reason": "Open second documentation tab"
-            }),
-            None,
-            sink.as_ref(),
-        )
-        .await
-        .expect("reused grant");
-        assert!(reused.granted);
-        assert!(reused.already_granted);
-        assert!(gate.list_pending().is_empty());
-
-        // 3. Granting Browser MUST NOT implicitly grant Ssh.
-        let (cancel_tx, mut cancel_rx) = watch::channel(true);
-        let _keep_tx = cancel_tx;
-        let ssh_err = execute_request_capability_json(
-            false,
-            db.as_ref(),
-            &gate,
-            Some("run-cap-3"),
-            &conv_id,
-            json!({ "capability": "ssh", "reason": "Inspect server logs" }),
-            Some(&mut cancel_rx),
-            sink.as_ref(),
-        )
-        .await
-        .expect_err("ssh is not granted and should hit AskGate (cancelled)");
-        assert!(matches!(ssh_err, AppError::Cancelled(_)));
+        let db = SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
+            .expect("reopen persisted grant");
+        let fresh_gate = AskGate::new();
+        let grants = db.list_conversation_capabilities(&id).expect("saved grants");
+        assert_eq!(grants.len(),1);
+        assert_eq!(grants[0].capability, CapabilityKind::Browser);
+        let (reuse, _) = execute_request_capability_json(false, &db, &fresh_gate, Some("later"), &id,
+            json!({"capability":"browser", "reason":"Read another page"}), None,
+            &|_: RunEvent| panic!("same capability in the same chat prompted again")).await.expect("existing grant");
+        assert!(reuse.granted && reuse.already_granted);
+        let sibling = chat(&db);
+        for (target, capability) in [(&id, "ssh"), (&sibling, "browser")] {
+            let (_cancel, mut cancelled) = watch::channel(true);
+            let err = execute_request_capability_json(false, &db, &fresh_gate, Some("independent"), target,
+                json!({"capability":capability, "reason":"Verify distinct scope"}), Some(&mut cancelled),
+                &|_: RunEvent| {}).await.expect_err("other scope still requires an unanswered approval");
+            assert!(matches!(err, AppError::Cancelled(_)));
+        }
+        assert!(db.list_conversation_capabilities(&sibling).expect("sibling grants").is_empty());
+        assert!(fresh_gate.list_pending().is_empty());
     }
 
     #[tokio::test]
     async fn denying_capability_never_persists_grant() {
-        let (db, conv_id) = setup_store();
-        let db = Arc::new(db);
+        let (dir, db) = temporary_store();
+        let id = chat(&db);
         let gate = AskGate::new();
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
-
-        let db_c = Arc::clone(&db);
-        let gate_c = gate.clone();
-        let sink_c = Arc::clone(&sink);
-        let conv_c = conv_id.clone();
-
-        let task = tokio::spawn(async move {
-            execute_request_capability_json(
-                false,
-                db_c.as_ref(),
-                &gate_c,
-                Some("run-cap-deny"),
-                &conv_c,
-                json!({
-                    "capability": "ssh",
-                    "reason": "Check journalctl logs on prod"
-                }),
-                None,
-                sink_c.as_ref(),
-            )
-            .await
-        });
-
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        let pending = gate.list_pending();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].kind, AskKind::EnableCapability);
-        assert_eq!(pending[0].category, RiskCategory::HighRiskSsh);
-
-        gate.resolve_with_decision(
-            &pending[0].request_id,
-            AskDecision::Deny {
-                note: Some("Stay offline".to_string()),
-            },
-        )
-        .expect("deny capability");
-
-        let err = task
-            .await
-            .expect("join")
-            .expect_err("denied capability must error");
-        assert!(matches!(err, AppError::ApprovalRejected(_)));
-        assert!(
-            db.list_conversation_capabilities(&conv_id)
-                .expect("list caps")
-                .is_empty(),
-            "denied capability MUST NOT be persisted"
-        );
+        let error = execute_request_capability_json(false, &db, &gate, Some("deny"), &id,
+            json!({"capability":"ssh","reason":"Check local acceptance host"}), None, &|event| {
+                if let RunEvent::AskRequired(ask) = event {
+                    assert_eq!(ask.kind, AskKind::EnableCapability);
+                    assert_eq!(ask.category, RiskCategory::HighRiskSsh);
+                    gate.resolve_with_decision(&ask.request_id, AskDecision::Deny {note:Some("Stay offline".into())})
+                        .expect("deny request");
+                }
+            }).await.expect_err("denied");
+        assert!(matches!(error, AppError::ApprovalRejected(detail) if detail.contains("Stay offline")));
+        assert!(gate.list_pending().is_empty());
+        drop(db);
+        let db = SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
+            .expect("reopen denied grant");
+        assert!(db.list_conversation_capabilities(&id).expect("grants after restart").is_empty());
     }
 }

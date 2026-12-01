@@ -1,0 +1,113 @@
+   Compiling app v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/app)
+   Compiling server v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/server)
+warning: function `context` is never used
+  --> crates/server/tests/../../../tests/support/application.rs:21:8
+   |
+21 | pub fn context(dir: &Path, address: SocketAddr, api_key: &str) -> AppContext {
+   |        ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `has_bearer` is never read
+ --> crates/server/tests/../../../tests/support/responses.rs:9:9
+  |
+7 | pub struct Request {
+  |            ------- field in this struct
+8 |     pub body: Value,
+9 |     pub has_bearer: bool,
+  |         ^^^^^^^^^^
+
+warning: function `serve` is never used
+  --> crates/server/tests/../../../tests/support/responses.rs:63:14
+   |
+63 | pub async fn serve(listener: &TcpListener, status: &str, mime: &str, body: &str) -> Request {
+   |              ^^^^^
+
+warning: function `streamed` is never used
+  --> crates/server/tests/../../../tests/support/responses.rs:87:8
+   |
+87 | pub fn streamed(id: &str, reasoning: &str, chunks: &[&str], usage: Option<Value>) -> String {
+   |        ^^^^^^^^
+
+warning: function `routed` is never used
+   --> crates/server/tests/../../../tests/support/responses.rs:130:8
+    |
+130 | pub fn routed<F, Fut>(listener: TcpListener, count: usize, respond: F) -> tokio::task::JoinHandle<()>
+    |        ^^^^^^
+
+warning: function `prepare_waiting_child` is never used
+   --> crates/server/tests/support/commands.rs:138:8
+    |
+138 | pub fn prepare_waiting_child(dir: &std::path::Path) {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `wait_for_child` is never used
+   --> crates/server/tests/support/commands.rs:146:14
+    |
+146 | pub async fn wait_for_child(dir: &std::path::Path) {
+    |              ^^^^^^^^^^^^^^
+
+warning: `server` (test "scheduler_http_e2e") generated 7 warnings
+warning: `server` (test "workflows_background_e2e") generated 5 warnings (5 duplicates)
+warning: `server` (test "multitask_full_e2e") generated 7 warnings (7 duplicates)
+warning: `server` (test "workspace_http_e2e") generated 5 warnings (5 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.55s
+     Running tests/multitask_full_e2e.rs (target/debug/build/server/9df0671e2d62d30f/out/multitask_full_e2e-9df0671e2d62d30f)
+
+running 2 tests
+test multitask_research_engineering_rework_and_ops_cron_e2e ... ok
+test dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e ... FAILED
+
+failures:
+
+---- dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e stdout ----
+
+thread 'dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e' (9457216) panicked at crates/server/tests/multitask_full_e2e.rs:424:5:
+kernel_loc=1733
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+error: test failed, to rerun pass `-p server --test multitask_full_e2e`
+     Running tests/scheduler_http_e2e.rs (target/debug/build/server/6a66c2088575461f/out/scheduler_http_e2e-6a66c2088575461f)
+
+running 1 test
+test phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/workflows_background_e2e.rs (target/debug/build/server/297fd1fa1d41fd3e/out/workflows_background_e2e-297fd1fa1d41fd3e)
+
+running 1 test
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpezaRt2/r3-full-repo/.git/
+[main (root-commit) 3cadc7e] initial commit
+ 3 files changed, 6 insertions(+)
+ create mode 100644 CLAUDE.md
+ create mode 100644 smoke.test.mjs
+ create mode 100644 src/app.txt
+test round3_v040_full_grounding_workflow_and_background_tasks_e2e ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+
+     Running tests/workspace_http_e2e.rs (target/debug/build/server/385cb36c68ddf0fb/out/workspace_http_e2e-385cb36c68ddf0fb)
+
+running 2 tests
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpmb0Xkj/project-repo/.git/
+[main (root-commit) 21989d9] initial commit
+ 2 files changed, 3 insertions(+)
+ create mode 100644 CLAUDE.md
+ create mode 100644 notes.txt
+[feat/e2e-p1c 095d5b8] noise after checkpoint
+ 1 file changed, 1 insertion(+)
+ create mode 100644 extra_after_cp.txt
+test round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e ... ok
+test authenticated_http_folder_picker_and_escape_encoded_five_mib_save ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.57s
+
+error: 1 target failed:
+    `-p server --test multitask_full_e2e`

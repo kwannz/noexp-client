@@ -52,13 +52,20 @@ pub(crate) fn message_request(conversation_id: &str, content: &str) -> kernel::S
     }
 }
 
+pub(crate) fn temporary_store() -> (tempfile::TempDir, SqliteStore) {
+    let dir = tempfile::tempdir().expect("temporary application directory");
+    let db = SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File)
+        .expect("isolated SQLite and file credential backend");
+    (dir, db)
+}
+
 pub(super) fn setup_runner_with_gateway(
     address: std::net::SocketAddr,
     max_retries: u32,
     balance_usd: f64,
 ) -> (tempfile::TempDir, Arc<SqliteStore>, RunEngine) {
-    let dir = tempfile::tempdir().expect("temporary application directory");
-    let sqlite = Arc::new(SqliteStore::open_with_secret_mode(dir.path().join("core.db"), store::SecretBackendMode::File).expect("temporary SQLite"));
+    let (dir, db) = temporary_store();
+    let sqlite = Arc::new(db);
     let config = GlobalConfig {
         gateway_transport: kernel::GatewayTransport::Http,
         api_key: "sk-test-gateway-key".to_string(),
