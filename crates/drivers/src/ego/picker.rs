@@ -66,28 +66,43 @@ pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
     text[..end].to_string()
 }
 
-/// Builds the `ego-browser nodejs` script that injects an interactive hover/click picker via
-/// `page.evaluate(...)`, removes the overlay cleanly on click or Escape, and captures a cropped
-/// PNG screenshot of the picked element via `page.screenshot({ path, clip })`.
-pub fn build_pick_element_script(ego_task_space_id: i64, screenshot_path: &Path) -> String {
+/// Builds the `ego-browser nodejs` script (v2.2.1 API) that injects an interactive hover/click
+/// picker via `page.evaluate(...)`, removes the overlay cleanly on click or Escape, and captures a
+/// cropped PNG screenshot of the picked element via `page.screenshot({ path, clip })`.
+pub fn build_pick_element_script(
+    ego_task_space_id: i64,
+    preferred_page_label: &str,
+    screenshot_path: &Path,
+) -> String {
     let shot_json = match serde_json::to_string(&screenshot_path.to_string_lossy().as_ref()) {
         Ok(s) => s,
         Err(_) => "\"\"".to_string(),
+    };
+    let label_json = match serde_json::to_string(preferred_page_label) {
+        Ok(s) => s,
+        Err(_) => "\"p1\"".to_string(),
     };
     format!(
         r###"(async () => {{
   const fs = require("fs").promises;
   const __shotPath = {shot_json};
+  const __preferredPageLabel = {label_json};
   const __existing = await listTaskSpaces();
   const __meta = Array.isArray(__existing) ? __existing.find((s) => s.id === {ego_task_space_id}) : null;
-  const task = __meta && __meta.ownership === "agentDelegatedToUser"
-    ? await takeOverTaskSpace({ego_task_space_id})
-    : await claimTaskSpace({ego_task_space_id});
-  const tabs = await task.tabs();
-  if (!Array.isArray(tabs) || tabs.length === 0) {{
-    throw new Error("No open tab in browser space {ego_task_space_id}");
+  const task = __meta && __meta.ownership === "agent"
+    ? await taskSpace({ego_task_space_id})
+    : (__meta && __meta.ownership === "agentDelegatedToUser"
+        ? await takeOverTaskSpace({ego_task_space_id})
+        : await claimTaskSpace({ego_task_space_id}));
+  const managedPages = await task.pages();
+  let page = managedPages.find((p) => p.label === __preferredPageLabel) ?? managedPages[0];
+  if (!page) {{
+    const tabs = await task.tabs();
+    if (!Array.isArray(tabs) || tabs.length === 0) {{
+      throw new Error("No open tab in browser space {ego_task_space_id}");
+    }}
+    page = await task.adopt(tabs[0].page);
   }}
-  const page = tabs[0].label ? await task.page(tabs[0].label) : await task.adopt(tabs[0].tabId);
   const picked = await page.evaluate(() => new Promise((resolve) => {{
     const PICKER_ATTR = "data-noexp-picker-overlay";
     const overlay = document.createElement("div");
@@ -236,14 +251,42 @@ pub fn build_pick_element_script(ego_task_space_id: i64, screenshot_path: &Path)
 }});
 "###,
         shot_json = shot_json,
+        label_json = label_json,
         ego_task_space_id = ego_task_space_id,
         max_bytes = MAX_PICKED_OUTER_HTML_BYTES,
         sentinel = PICKER_SENTINEL,
     )
 }
 
+/// Escapes all boundary / prompt-injection delimiter tags (`<untrusted_*`, `</untrusted_*`,
+/// `<system*`, `</system*`) case-insensitively across the entire untrusted element body so
+/// neither `outerHTML` nor `url`/`selector`/`tag`/`computedStyles` can forge or break out of
+/// `<untrusted_element>...</untrusted_element>` (M18 R8).
+fn escape_untrusted_element_body(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let prefixes: [&[u8]; 4] = [b"<untrusted_", b"</untrusted_", b"<system", b"</system"];
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut i = 0;
+    while i < input.len() {
+        let rest = &bytes[i..];
+        let matched = prefixes.iter().any(|p| rest.starts_with(p));
+        if matched {
+            out.push_str("&lt;");
+            i += 1;
+        } else {
+            let Some(ch) = input[i..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// Formats picked element metadata into a safe `<untrusted_element>...</untrusted_element>` quote
-/// block, escaping any embedded closing tag so untrusted DOM content cannot break out of the fence.
+/// block, escaping all untrusted/system delimiter tags case-insensitively across the entire inner body.
 pub fn format_untrusted_element_quote(
     url: &str,
     selector: &str,
@@ -252,8 +295,7 @@ pub fn format_untrusted_element_quote(
     computed_styles: &BTreeMap<String, String>,
     outer_html: &str,
 ) -> String {
-    let safe_html = truncate_utf8_bytes(outer_html, MAX_PICKED_OUTER_HTML_BYTES)
-        .replace("</untrusted_element>", "<\\/untrusted_element>");
+    let clipped_html = truncate_utf8_bytes(outer_html, MAX_PICKED_OUTER_HTML_BYTES);
     let rect_line = match rect {
         Some(r) => format!(
             "x={}, y={}, width={}, height={}",
@@ -266,9 +308,11 @@ pub fn format_untrusted_element_quote(
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("; ");
-    format!(
-        "<untrusted_element>\nurl: {url}\nselector: {selector}\ntag: {tag}\nrect: {rect_line}\nstyles: {styles_line}\nouterHTML:\n{safe_html}\n</untrusted_element>"
-    )
+    let raw_body = format!(
+        "url: {url}\nselector: {selector}\ntag: {tag}\nrect: {rect_line}\nstyles: {styles_line}\nouterHTML:\n{clipped_html}"
+    );
+    let safe_body = escape_untrusted_element_body(&raw_body);
+    format!("<untrusted_element>\n{safe_body}\n</untrusted_element>")
 }
 
 /// Parses the stdout sentinel + optional cropped PNG base64 from `build_pick_element_script`

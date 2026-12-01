@@ -204,18 +204,23 @@ impl BrowserDriver for EgoLiteDriver {
     }
 
     async fn pick_element(&self, space_id: &str) -> AppResult<serde_json::Value> {
-        let (ego_id_opt, page_lock) = {
+        let (ego_id_opt, page_label, page_lock) = {
             let mut guard = self.spaces.write().await;
             let space = guard
                 .get_mut(space_id)
                 .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
+            let label = if space.page_label.trim().is_empty() {
+                "p1".to_string()
+            } else {
+                space.page_label.clone()
+            };
             let lock = Arc::clone(
                 space
                     .page_locks
-                    .entry("p1".to_string())
+                    .entry(label.clone())
                     .or_insert_with(|| Arc::new(Mutex::new(()))),
             );
-            (space.ego_task_space_id, lock)
+            (space.ego_task_space_id, label, lock)
         };
         let Some(ego_id) = ego_id_opt else {
             return Err(AppError::Browser(
@@ -252,7 +257,7 @@ impl BrowserDriver for EgoLiteDriver {
                 space.active_cancel_txs.insert("picker".to_string(), cancel_tx);
             }
         }
-        let script = crate::ego::picker::build_pick_element_script(ego_id, &shot_path);
+        let script = crate::ego::picker::build_pick_element_script(ego_id, &page_label, &shot_path);
         let run_res = self.run_node_script(&script, Some(cancel_rx)).await;
         {
             let mut guard = self.spaces.write().await;

@@ -42,6 +42,7 @@ use crate::run::sub_run_resources::{
 };
 use crate::run::sub_run_worktree::{
     apply_worktree_merge_outcome, finalize_sub_run_worktree, prepare_sub_run_worktree,
+    OwnedWorktreeHandle,
 };
 use crate::run::memory_recall::{
     compute_active_tool_flags, has_prior_untrusted_tool_trace_without_corpus, is_untrusted_tool,
@@ -77,7 +78,7 @@ pub struct SubRunSpec {
 }
 
 /// Result of an isolated sub-run returned to the Layer 3 `DelegateExecutor`.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct SubRunOutcome {
     pub run_id: String,
     pub role: BuiltInRole,
@@ -86,8 +87,15 @@ pub struct SubRunOutcome {
     /// Verifiable `StoredOutput` / stored output reference IDs produced during this sub-run.
     pub produced_refs: Vec<String>,
     pub merge_conflict_files: Vec<String>,
+    pub owned_worktree: Option<OwnedWorktreeHandle>,
     pub tool_calls_executed: u32,
     pub duration_ms: u64,
+}
+
+impl SubRunOutcome {
+    fn finished(run_id: String, role: BuiltInRole, content: String, cancelled: bool, produced_refs: Vec<String>, tool_calls_executed: u32, started: Instant) -> Self {
+        Self { run_id, role, content, cancelled, produced_refs, merge_conflict_files: Vec::new(), owned_worktree: None, tool_calls_executed, duration_ms: started.elapsed().as_millis() as u64 }
+    }
 }
 
 impl RunEngine {
@@ -95,8 +103,26 @@ impl RunEngine {
     /// parent browser lifecycle (`finish_space`) or parent assistant messages.
     pub async fn execute_sub_run(
         &self,
+        spec: SubRunSpec,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<SubRunOutcome> {
+        self.execute_sub_run_with_worktree_control(spec, sink, false, None)
+            .await
+    }
+
+    /// Executes an isolated sub-run with explicit worktree lifecycle control (R2):
+    /// - When `defer_worktree_finalize == true` (used by `DefaultDelegateExecutor`), a completed
+    ///   non-cancelled worker returns its `OwnedWorktreeHandle` on `SubRunOutcome.owned_worktree`
+    ///   without merging into the parent repo yet, allowing `Verifier` to inspect it before
+    ///   accepting/merging or discarding.
+    /// - When `external_worktree_override == Some(path)` (used by `Verifier`), tools inspect the
+    ///   worker's isolated worktree while the parent repository remains untouched.
+    pub(crate) async fn execute_sub_run_with_worktree_control(
+        &self,
         mut spec: SubRunSpec,
         sink: Arc<dyn EventSink>,
+        defer_worktree_finalize: bool,
+        external_worktree_override: Option<PathBuf>,
     ) -> AppResult<SubRunOutcome> {
         let started = Instant::now();
         let role_display: String = spec
@@ -166,37 +192,34 @@ impl RunEngine {
                     RunPhase::Cancelled,
                     Some(format!("Sub-agent ({role_display}) cancelled while waiting for slot")),
                 );
-                return Ok(SubRunOutcome {
-                    run_id,
-                    role: spec.role,
-                    content: String::new(),
-                    cancelled: true,
-                    produced_refs: Vec::new(),
-                    merge_conflict_files: Vec::new(),
-                    tool_calls_executed: 0,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(run_id, spec.role, String::new(), true, Vec::new(), 0, started));
             }
         };
 
         let custom_allow_ref: Option<Vec<String>> =
             spec.custom_role.as_ref().map(|c| c.allowed_tools.clone());
-        let owned_worktree = prepare_sub_run_worktree(
-            self.store.as_ref(),
-            self.workspace_host.as_deref(),
-            self.data_dir.as_deref(),
-            &self.resource_locks,
-            &self.resources,
-            &run_id,
-            &conversation_id,
-            spec.role,
-            custom_allow_ref.as_deref(),
-            sub_sink.as_ref(),
-        )
-        .await?;
-        let wt_override: Option<PathBuf> = owned_worktree
-            .as_ref()
-            .map(|h| h.worktree_path().to_path_buf());
+        let owned_worktree = if external_worktree_override.is_some() {
+            None
+        } else {
+            prepare_sub_run_worktree(
+                self.store.as_ref(),
+                self.workspace_host.as_deref(),
+                self.data_dir.as_deref(),
+                &self.resource_locks,
+                &self.resources,
+                &run_id,
+                &conversation_id,
+                spec.role,
+                custom_allow_ref.as_deref(),
+                sub_sink.as_ref(),
+            )
+            .await?
+        };
+        let wt_override: Option<PathBuf> = external_worktree_override.or_else(|| {
+            owned_worktree
+                .as_ref()
+                .map(|h| h.worktree_path().to_path_buf())
+        });
 
         let owned_page_slot: Arc<StdMutex<Option<OwnedPageHandle>>> = Arc::new(StdMutex::new(None));
         let span = run_span(&run_id, Some(&spec.parent_run_id), &conversation_id);
@@ -222,29 +245,7 @@ impl RunEngine {
             .with_run_id(&run_id)),
         };
 
-        // R2: Merge back worktree if accepted, then unconditionally remove worktree & branch.
-        if let Some(wt_handle) = owned_worktree {
-            let accepted = matches!(&res, Ok(out) if !out.cancelled);
-            if let Some(merge_outcome) = finalize_sub_run_worktree(
-                wt_handle,
-                accepted,
-                self.workspace_host.as_deref(),
-                &self.resource_locks,
-                &self.resources,
-            )
-            .await
-            {
-                if let Ok(ref mut out) = res {
-                    apply_worktree_merge_outcome(
-                        merge_outcome,
-                        &mut out.content,
-                        &mut out.merge_conflict_files,
-                    );
-                }
-            }
-        }
-
-        // Deterministically close the sub-run's owned browser page and verify owned_resources(run_id) == 0.
+        // Deterministically close the sub-run's owned browser page first.
         let taken_page = match owned_page_slot.lock() {
             Ok(mut g) => g.take(),
             Err(poisoned) => poisoned.into_inner().take(),
@@ -252,14 +253,48 @@ impl RunEngine {
         if let Some(handle) = taken_page {
             release_sub_run_page(handle, self.browser.as_ref(), &self.resources).await;
         }
-        let _leaked = self
-            .resources
-            .assert_and_cleanup_run_resources(
-                &run_id,
-                self.browser.as_ref(),
-                self.workspace_host.as_deref(),
-            )
-            .await;
+
+        // R2: When `defer_worktree_finalize` is set on a non-cancelled completed worker, hand
+        // ownership of the worktree to `DefaultDelegateExecutor` so Verifier inspects it before
+        // merge/discard. Otherwise finalize immediately and assert owned_resources(run_id) == 0.
+        let mut deferred_wt_handed_off = false;
+        if let Some(wt_handle) = owned_worktree {
+            if defer_worktree_finalize && matches!(&res, Ok(out) if !out.cancelled) {
+                if let Ok(ref mut out) = res {
+                    out.owned_worktree = Some(wt_handle);
+                    deferred_wt_handed_off = true;
+                }
+            } else {
+                let accepted = !defer_worktree_finalize && matches!(&res, Ok(out) if !out.cancelled);
+                if let Some(merge_outcome) = finalize_sub_run_worktree(
+                    wt_handle,
+                    accepted,
+                    self.workspace_host.as_deref(),
+                    &self.resource_locks,
+                    &self.resources,
+                )
+                .await
+                {
+                    if let Ok(ref mut out) = res {
+                        apply_worktree_merge_outcome(
+                            merge_outcome,
+                            &mut out.content,
+                            &mut out.merge_conflict_files,
+                        );
+                    }
+                }
+            }
+        }
+        if !deferred_wt_handed_off {
+            let _leaked = self
+                .resources
+                .assert_and_cleanup_run_resources(
+                    &run_id,
+                    self.browser.as_ref(),
+                    self.workspace_host.as_deref(),
+                )
+                .await;
+        }
         let held_at_exit = self.resource_locks.held_locks_count(&run_id);
         if held_at_exit > 0 {
             tracing::error!(
@@ -370,16 +405,7 @@ impl RunEngine {
                 None,
                 "Cancelled before sub-run started",
             );
-            return Ok(SubRunOutcome {
-                run_id: spec.run_id,
-                role: spec.role,
-                content: String::new(),
-                cancelled: true,
-                produced_refs: Vec::new(),
-                merge_conflict_files: Vec::new(),
-                tool_calls_executed: 0,
-                duration_ms: started.elapsed().as_millis() as u64,
-            });
+            return Ok(SubRunOutcome::finished(spec.run_id, spec.role, String::new(), true, Vec::new(), 0, started));
         }
 
         let config = self.store.get_config()?;
@@ -561,16 +587,7 @@ impl RunEngine {
                     None,
                     "Cancelled by parent run",
                 );
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: true,
-                    produced_refs,
-                    merge_conflict_files: Vec::new(),
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
             }
             if let Err(dur_err) = loop_guard.check_duration() {
                 trace.record(
@@ -634,16 +651,7 @@ impl RunEngine {
                     None,
                     "Cancelled mid-stream",
                 );
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: true,
-                    produced_refs,
-                    merge_conflict_files: Vec::new(),
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
             }
 
             if output.tool_calls.is_empty() {
@@ -662,16 +670,7 @@ impl RunEngine {
                         produced_refs.len()
                     ),
                 );
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: false,
-                    produced_refs,
-                    merge_conflict_files: Vec::new(),
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started));
             }
 
             // Record assistant tool_calls turn
@@ -745,16 +744,7 @@ impl RunEngine {
                             total_content.push_str(&final_out.content);
                         }
                     }
-                    return Ok(SubRunOutcome {
-                        run_id: spec.run_id,
-                        role: spec.role,
-                        content: total_content,
-                        cancelled: false,
-                        produced_refs,
-                        tool_calls_executed,
-                        duration_ms: started.elapsed().as_millis() as u64,
-                        merge_conflict_files: Vec::new(),
-                    });
+                    return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, false, produced_refs, tool_calls_executed, started));
                 }
                 let lock_key = extract_resource_lock_key_scoped(
                     tc,
@@ -941,16 +931,7 @@ impl RunEngine {
                 &mut claude_messages,
                 &mut openai_messages,
             ) {
-                return Ok(SubRunOutcome {
-                    run_id: spec.run_id,
-                    role: spec.role,
-                    content: total_content,
-                    cancelled: true,
-                    produced_refs,
-                    tool_calls_executed,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    merge_conflict_files: Vec::new(),
-                });
+                return Ok(SubRunOutcome::finished(spec.run_id, spec.role, total_content, true, produced_refs, tool_calls_executed, started));
             }
             // Refresh cancel receiver snapshot
             let _has_changed = spec.cancel_rx.has_changed();

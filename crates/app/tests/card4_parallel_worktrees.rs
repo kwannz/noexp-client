@@ -522,3 +522,238 @@ fn card4_r2_parallel_builders_conflict_readonly_nongit_and_startup_orphan_cleanu
         );
     });
 }
+
+async fn spawn_verifier_gate_model_server(
+    verifier_seen_contents: Arc<Mutex<Vec<String>>>,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    let call_counter = Arc::new(AtomicUsize::new(0));
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let seen_c = Arc::clone(&verifier_seen_contents);
+            let counter_c = Arc::clone(&call_counter);
+            tokio::spawn(async move {
+                let body = read_http_body(&mut socket).await;
+                let req_json: serde_json::Value =
+                    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+                let messages = req_json
+                    .get("messages")
+                    .and_then(|m| m.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let tool_msgs: Vec<String> = messages
+                    .iter()
+                    .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"))
+                    .filter_map(|m| m.get("content").and_then(|c| c.as_str()).map(ToString::to_string))
+                    .collect();
+                let seq = counter_c.fetch_add(1, Ordering::SeqCst);
+
+                let sse = if body.contains("Evaluate whether the worker output satisfies the acceptance criteria") {
+                    // Verifier sub-run: reads shared.txt from the worker's worktree first, then decides!
+                    if tool_msgs.is_empty() {
+                        build_sse_tool_call(
+                            &format!("call-ver-read-{seq}"),
+                            "workspace_read_file",
+                            r#"{"path":"shared.txt"}"#,
+                        )
+                    } else {
+                        seen_c.lock().expect("lock seen").push(tool_msgs[0].clone());
+                        let should_pass = body.contains("ACCEPT_FLOW") && tool_msgs[0].contains("line1=verified-ok");
+                        if should_pass {
+                            build_sse_text(r#"{"passed": true, "feedback": "Verified line1=verified-ok inside worker worktree."}"#)
+                        } else {
+                            build_sse_text(r#"{"passed": false, "feedback": "Rejected by verifier; do not merge."}"#)
+                        }
+                    }
+                } else if body.contains("REJECT_FLOW") || body.contains("ACCEPT_FLOW") {
+                    // Worker sub-run (software_engineer): read shared.txt, edit it, conclude.
+                    let replacement = if body.contains("ACCEPT_FLOW") {
+                        "line1=verified-ok"
+                    } else {
+                        "line1=rejected-edit"
+                    };
+                    if tool_msgs.is_empty() {
+                        build_sse_tool_call(
+                            &format!("call-wk-read-{seq}"),
+                            "workspace_read_file",
+                            r#"{"path":"shared.txt"}"#,
+                        )
+                    } else if tool_msgs.len() == 1 {
+                        let args = serde_json::json!({
+                            "path": "shared.txt",
+                            "old_string": "line1=baseline",
+                            "new_string": replacement
+                        })
+                        .to_string();
+                        build_sse_tool_call(&format!("call-wk-edit-{seq}"), "workspace_edit_file", &args)
+                    } else {
+                        build_sse_text(&format!("Edited shared.txt to {replacement}."))
+                    }
+                } else {
+                    build_sse_text("Done.")
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{sse}"
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    format!("http://{addr}/v1")
+}
+
+#[test]
+fn r2_verifier_rejection_discards_worktree_without_touching_parent_head_and_verifier_accept_merges()
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+
+    rt.block_on(async {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let data_dir = tmp.path().join("noexp-data");
+        let repo_dir = tmp.path().join("repo");
+        fs::create_dir_all(&data_dir).expect("mkdir data");
+        fs::create_dir_all(&repo_dir).expect("mkdir repo");
+        init_git_repo(&repo_dir);
+
+        let initial_head = run_git_sync(&repo_dir, &["rev-parse", "HEAD"]).trim().to_string();
+        let verifier_seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let base_url = spawn_verifier_gate_model_server(Arc::clone(&verifier_seen)).await;
+        let ctx = build_app_context(&data_dir, &base_url);
+
+        let conv = ctx
+            .store
+            .create_conversation(Some("R2 Verifier Gate Test".to_string()), None, None)
+            .expect("create conv");
+        ctx.store
+            .update_conversation_workspace(
+                &conv.id,
+                Some(&repo_dir.to_string_lossy()),
+                None,
+                None,
+            )
+            .expect("bind workspace");
+        ctx.store
+            .update_conversation_permission(&conv.id, PermissionMode::Auto)
+            .expect("set Auto");
+
+        let delegate_exec = core::orchestrate::DefaultDelegateExecutor::new(ctx.runner.clone());
+        let sink: Arc<dyn EventSink> = Arc::new(RecordingSink::new());
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+
+        // Case A: Verifier rejects initial attempt AND rework attempt -> parent HEAD & shared.txt
+        // MUST remain 100% unchanged, with 0 leftover worktrees and 0 leftover branches!
+        let reject_args = serde_json::json!({
+            "role": "software_engineer",
+            "task": "REJECT_FLOW: edit shared.txt",
+            "acceptance_criteria": "Must pass independent verification before merging."
+        })
+        .to_string();
+        let reject_raw = core::run::delegate_port::DelegateExecutor::execute_delegate(
+            &delegate_exec,
+            core::run::delegate_port::DelegateExecutionRequest {
+                parent_run_id: "root-reject".to_string(),
+                conversation_id: conv.id.clone(),
+                message_id: "msg-reject".to_string(),
+                model_id: "gpt-test".to_string(),
+                enable_thinking: false,
+                enable_browser: false,
+                parent_tainted_by_untrusted: false,
+                parent_remaining_steps: 20,
+                parent_remaining_duration: Duration::from_secs(60),
+                raw_arguments: reject_args,
+                cancel_rx: cancel_rx.clone(),
+            },
+            Arc::clone(&sink),
+        )
+        .await
+        .expect("delegate reject call returned payload");
+        assert!(
+            reject_raw.contains("\"incomplete\"") && reject_raw.contains("\"verified\":false"),
+            "Rejected delegation must report incomplete & verified=false: {reject_raw}"
+        );
+
+        // Verifier must have inspected the worker's worktree edit (`line1=rejected-edit`) while parent stayed untouched!
+        {
+            let seen = verifier_seen.lock().expect("lock seen");
+            assert!(
+                seen.len() >= 2 && seen.iter().all(|s| s.contains("line1=rejected-edit")),
+                "Verifier must inspect worker's isolated worktree on initial + rework, saw: {seen:?}"
+            );
+        }
+        assert_eq!(
+            run_git_sync(&repo_dir, &["rev-parse", "HEAD"]).trim(),
+            initial_head,
+            "Parent HEAD MUST remain 100% unchanged after Verifier rejection"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.join("shared.txt")).expect("read shared"),
+            "line1=baseline\n",
+            "Parent shared.txt MUST remain 100% unchanged after Verifier rejection"
+        );
+        let wt_parent = data_dir.join("worktrees");
+        let leftover_wt: Vec<_> = if wt_parent.exists() {
+            fs::read_dir(&wt_parent)
+                .expect("read wt_parent")
+                .filter_map(|e| e.ok())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        assert!(leftover_wt.is_empty(), "Expected 0 leftover worktrees, got: {leftover_wt:?}");
+        assert!(
+            run_git_sync(&repo_dir, &["branch", "--list", "noexp/*"]).trim().is_empty(),
+            "Expected 0 leftover noexp/* branches after rejection"
+        );
+
+        // Case B: Verifier approves after inspecting the worker's worktree -> NOW edits merge into parent!
+        let accept_args = serde_json::json!({
+            "role": "software_engineer",
+            "task": "ACCEPT_FLOW: edit shared.txt",
+            "acceptance_criteria": "Must contain line1=verified-ok."
+        })
+        .to_string();
+        let accept_raw = core::run::delegate_port::DelegateExecutor::execute_delegate(
+            &delegate_exec,
+            core::run::delegate_port::DelegateExecutionRequest {
+                parent_run_id: "root-accept".to_string(),
+                conversation_id: conv.id.clone(),
+                message_id: "msg-accept".to_string(),
+                model_id: "gpt-test".to_string(),
+                enable_thinking: false,
+                enable_browser: false,
+                parent_tainted_by_untrusted: false,
+                parent_remaining_steps: 20,
+                parent_remaining_duration: Duration::from_secs(60),
+                raw_arguments: accept_args,
+                cancel_rx,
+            },
+            sink,
+        )
+        .await
+        .expect("delegate accept call returned payload");
+        assert!(
+            accept_raw.contains("\"completed\"") && accept_raw.contains("\"verified\":true"),
+            "Accepted delegation must report completed & verified=true: {accept_raw}"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.join("shared.txt")).expect("read shared after accept"),
+            "line1=verified-ok\n",
+            "Parent shared.txt MUST receive merged edits ONLY after Verifier approves"
+        );
+        assert!(
+            run_git_sync(&repo_dir, &["branch", "--list", "noexp/*"]).trim().is_empty(),
+            "Expected 0 leftover noexp/* branches after accepted merge"
+        );
+    });
+}

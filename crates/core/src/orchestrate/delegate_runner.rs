@@ -21,6 +21,7 @@ use crate::run::events::RunTraceRecorder;
 use crate::run::runner::RunEngine;
 use crate::run::role_resolution::resolve_agent_role;
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
+use crate::run::sub_run_worktree::{apply_worktree_merge_outcome, OwnedWorktreeHandle};
 use crate::tools::delegate::{
     enforce_evidence_requirement_with_store, is_valid_evidence_ref, parse_delegate_args,
     BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus, DelegateToolPayload,
@@ -355,8 +356,9 @@ impl DefaultDelegateExecutor {
 
             let worker_outcome: SubRunOutcome = self
                 .sub_runner
-                .execute_sub_run(worker_spec, Arc::clone(&sink))
+                .execute_sub_run_with_worktree_control(worker_spec, Arc::clone(&sink), true, None)
                 .await?;
+            let mut pending_wt: Option<OwnedWorktreeHandle> = worker_outcome.owned_worktree;
             cumulative_steps_used =
                 cumulative_steps_used.saturating_add(worker_outcome.tool_calls_executed);
             last_conclusion = worker_outcome.content.trim().to_string();
@@ -374,6 +376,12 @@ impl DefaultDelegateExecutor {
             }
 
             if worker_outcome.cancelled {
+                if let Some(wt) = pending_wt.take() {
+                    let _discarded = self
+                        .sub_runner
+                        .finalize_deferred_sub_run_worktree(wt, false)
+                        .await;
+                }
                 return self.finalize_payload(
                     &parent_trace,
                     &req.conversation_id,
@@ -401,6 +409,12 @@ impl DefaultDelegateExecutor {
                     cumulative_steps_used,
                     delegate_started.elapsed(),
                 ) else {
+                    if let Some(wt) = pending_wt.take() {
+                        let _discarded = self
+                            .sub_runner
+                            .finalize_deferred_sub_run_worktree(wt, false)
+                            .await;
+                    }
                     return self.finalize_payload(
                         &parent_trace,
                         &req.conversation_id,
@@ -450,14 +464,49 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     max_duration: v_dur,
                     cancel_rx: req.cancel_rx.clone(),
                 };
-                let v_outcome = self
-                    .sub_runner
-                    .execute_sub_run(verifier_spec, Arc::clone(&sink))
-                    .await?;
+                // R2: Let Verifier inspect the worker's isolated worktree while parent HEAD stays untouched.
+                let verifier_wt_override = pending_wt
+                    .as_ref()
+                    .map(|h| h.worktree_path().to_path_buf());
+                let v_res = match verifier_wt_override {
+                    Some(wt_path) => {
+                        self.sub_runner
+                            .execute_sub_run_with_worktree_control(
+                                verifier_spec,
+                                Arc::clone(&sink),
+                                false,
+                                Some(wt_path),
+                            )
+                            .await
+                    }
+                    None => {
+                        self.sub_runner
+                            .execute_sub_run(verifier_spec, Arc::clone(&sink))
+                            .await
+                    }
+                };
+                let v_outcome = match v_res {
+                    Ok(out) => out,
+                    Err(err) => {
+                        if let Some(wt) = pending_wt.take() {
+                            let _discarded = self
+                                .sub_runner
+                                .finalize_deferred_sub_run_worktree(wt, false)
+                                .await;
+                        }
+                        return Err(err);
+                    }
+                };
                 cumulative_steps_used =
                     cumulative_steps_used.saturating_add(v_outcome.tool_calls_executed);
 
                 if v_outcome.cancelled {
+                    if let Some(wt) = pending_wt.take() {
+                        let _discarded = self
+                            .sub_runner
+                            .finalize_deferred_sub_run_worktree(wt, false)
+                            .await;
+                    }
                     return self.finalize_payload(
                         &parent_trace,
                         &req.conversation_id,
@@ -511,6 +560,20 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                 );
 
                 if verdict.passed && has_evidence {
+                    if let Some(wt) = pending_wt.take() {
+                        if let Some(merge_outcome) = self
+                            .sub_runner
+                            .finalize_deferred_sub_run_worktree(wt, true)
+                            .await
+                        {
+                            let mut conflict_files = Vec::new();
+                            apply_worktree_merge_outcome(
+                                merge_outcome,
+                                &mut last_conclusion,
+                                &mut conflict_files,
+                            );
+                        }
+                    }
                     return self.finalize_payload(
                         &parent_trace,
                         &req.conversation_id,
@@ -524,6 +587,14 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                         last_verifier_feedback,
                         cumulative_steps_used,
                     );
+                }
+
+                // Verifier rejected (or missing evidence): discard worker worktree cleanly without touching parent!
+                if let Some(wt) = pending_wt.take() {
+                    let _discarded = self
+                        .sub_runner
+                        .finalize_deferred_sub_run_worktree(wt, false)
+                        .await;
                 }
 
                 if rework_attempts < MAX_REWORK_ATTEMPTS {
@@ -595,7 +666,21 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     cumulative_steps_used,
                 );
             } else {
-                // No acceptance_criteria supplied: enforce hard store-backed evidence rule!
+                // No acceptance_criteria supplied: merge worktree ONLY when store-backed evidence exists.
+                if let Some(wt) = pending_wt.take() {
+                    if let Some(merge_outcome) = self
+                        .sub_runner
+                        .finalize_deferred_sub_run_worktree(wt, has_evidence)
+                        .await
+                    {
+                        let mut conflict_files = Vec::new();
+                        apply_worktree_merge_outcome(
+                            merge_outcome,
+                            &mut last_conclusion,
+                            &mut conflict_files,
+                        );
+                    }
+                }
                 let feedback = if has_evidence {
                     None
                 } else {

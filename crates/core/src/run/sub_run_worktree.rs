@@ -23,6 +23,10 @@ pub struct OwnedWorktreeHandle {
 }
 
 impl OwnedWorktreeHandle {
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
+
     pub fn worktree_path(&self) -> &Path {
         &self.worktree_path
     }
@@ -248,5 +252,34 @@ pub(crate) fn apply_worktree_merge_outcome(
             let note = format!("\n\n[Worktree Merge Failed] {reason}");
             content.push_str(&note);
         }
+    }
+}
+
+impl crate::run::runner::RunEngine {
+    /// Finalizes a deferred sub-run worktree (merging only when `accepted == true`, always removing
+    /// the worktree & branch) and enforces `owned_resources(run_id) == 0` (R2).
+    pub(crate) async fn finalize_deferred_sub_run_worktree(
+        &self,
+        handle: OwnedWorktreeHandle,
+        accepted: bool,
+    ) -> Option<WorktreeMergeOutcome> {
+        let run_id = handle.run_id().to_string();
+        let outcome = finalize_sub_run_worktree(
+            handle,
+            accepted,
+            self.workspace_host.as_deref(),
+            &self.resource_locks,
+            &self.resources,
+        )
+        .await;
+        let _leaked = self
+            .resources
+            .assert_and_cleanup_run_resources(
+                &run_id,
+                self.browser.as_ref(),
+                self.workspace_host.as_deref(),
+            )
+            .await;
+        outcome
     }
 }

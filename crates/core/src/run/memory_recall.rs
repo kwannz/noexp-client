@@ -158,6 +158,10 @@ pub(crate) fn has_prior_untrusted_tool_trace_without_corpus(
 
 /// Initializes a run's `(untrusted_sources, tainted_by_untrusted)` pair from the per-conversation
 /// corpus, `<untrusted_project_context>`, history tool nodes, and post-restart `run_trace` fallback.
+fn contains_untrusted_element_tag(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("<untrusted_element>")
+}
+
 pub(crate) fn init_run_untrusted_state(
     store: &dyn Store,
     corpus: &UntrustedCorpusRegistry,
@@ -173,7 +177,7 @@ pub(crate) fn init_run_untrusted_state(
     );
     let mut has_untrusted_element = false;
     for node in history_nodes {
-        if node.content.contains("<untrusted_element>") {
+        if contains_untrusted_element_tag(&node.content) {
             has_untrusted_element = true;
             let clipped: String = node
                 .content
@@ -388,7 +392,7 @@ pub(crate) async fn maybe_auto_distill_level4_after_compaction(
                 content: node.content.clone(),
                 tainted_by_untrusted: segment_has_tool_output
                     || node.role != MessageRole::User
-                    || node.content.contains("<untrusted_element>"),
+                    || contains_untrusted_element_tag(&node.content),
             });
         }
     }

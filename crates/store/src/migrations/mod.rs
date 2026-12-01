@@ -679,5 +679,29 @@ mod tests {
             .update_conversation_reasoning_effort(&inherited.id, kernel::ReasoningEffort::Low)
             .expect("update conv effort");
         assert_eq!(updated_effort.reasoning_effort, kernel::ReasoningEffort::Low);
+
+        // v015: verify persistent browser_space_id roundtrips cleanly on an upgraded database.
+        let with_space = reopened
+            .update_conversation_browser_state(
+                &inherited.id,
+                None,
+                Some(kernel::BrowserControlState::Agent),
+                Some(Some("space-v15")),
+            )
+            .expect("save v015 browser_space_id");
+        assert_eq!(with_space.browser_space_id.as_deref(), Some("space-v15"));
+        let reloaded = reopened
+            .get_conversation(&inherited.id)
+            .expect("reload v015 conversation");
+        assert_eq!(reloaded.browser_space_id.as_deref(), Some("space-v15"));
+        let cleared = reopened
+            .update_conversation_browser_state(
+                &inherited.id,
+                None,
+                Some(kernel::BrowserControlState::Idle),
+                Some(None),
+            )
+            .expect("clear v015 browser_space_id");
+        assert_eq!(cleared.browser_space_id, None);
     }
 }
