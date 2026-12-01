@@ -509,7 +509,7 @@ pub struct WorkflowState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum BackgroundTaskKind { AgentRun, SubAgent, Schedule, Terminal, Ssh, Plugin, Workflow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum BackgroundTaskStatus { Queued, Running, AwaitingApproval, Completed, Cancelled, Failed }
+pub enum BackgroundTaskStatus { Queued, Running, AwaitingApproval, Completed, Cancelled, Failed, MayStillBeRunning }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct BackgroundTaskInfo {
     pub task_id: String, pub kind: BackgroundTaskKind, pub title: String, pub status: BackgroundTaskStatus,

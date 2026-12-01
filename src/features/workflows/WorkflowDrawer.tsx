@@ -726,7 +726,9 @@ function BackgroundTaskCard({
         ? "danger"
         : task.status === "running"
           ? "cool"
-          : task.status === "awaiting_approval" || task.status === "queued"
+          : task.status === "awaiting_approval" ||
+              task.status === "queued" ||
+              task.status === "may_still_be_running"
             ? "warm"
             : "neutral";
 

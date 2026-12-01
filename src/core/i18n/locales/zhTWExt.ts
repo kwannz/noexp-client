@@ -406,6 +406,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "bg.status.completed": "已完成",
   "bg.status.cancelled": "已取消",
   "bg.status.failed": "失敗",
+  "bg.status.may_still_be_running": "可能仍在執行",
 
   "wf.sectionTitle": "Plan-First 分階段工作流",
   "wf.noConversation": "請先選擇一個對話以檢視或設定結構化工作流。",

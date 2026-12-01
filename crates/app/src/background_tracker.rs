@@ -67,9 +67,10 @@ fn status_sort_rank(status: BackgroundTaskStatus) -> u8 {
         BackgroundTaskStatus::Running => 0,
         BackgroundTaskStatus::AwaitingApproval => 1,
         BackgroundTaskStatus::Queued => 2,
-        BackgroundTaskStatus::Failed => 3,
-        BackgroundTaskStatus::Cancelled => 4,
-        BackgroundTaskStatus::Completed => 5,
+        BackgroundTaskStatus::MayStillBeRunning => 3,
+        BackgroundTaskStatus::Failed => 4,
+        BackgroundTaskStatus::Cancelled => 5,
+        BackgroundTaskStatus::Completed => 6,
     }
 }
 
@@ -396,37 +397,84 @@ impl AppContext {
             if kind == BackgroundTaskKind::Workflow {
                 continue;
             }
-            match kind {
+            let stopped = match kind {
                 BackgroundTaskKind::Terminal => {
                     if let Some(exec_id) = target_id {
-                        if let Err(err) = self.cancel_terminal_command(&exec_id).await {
-                            tracing::warn!(
-                                code = "WFL-004",
-                                exec_id = %exec_id,
-                                error = %err,
-                                "Failed to cancel terminal command during workflow cancellation"
-                            );
+                        match self.cancel_terminal_command(&exec_id).await {
+                            Ok(ok) => ok,
+                            Err(err) => {
+                                tracing::warn!(
+                                    code = "WFL-004",
+                                    exec_id = %exec_id,
+                                    error = %err,
+                                    "Failed to cancel terminal command during workflow cancellation"
+                                );
+                                false
+                            }
                         }
+                    } else {
+                        false
                     }
                 }
                 BackgroundTaskKind::AgentRun
                 | BackgroundTaskKind::SubAgent
                 | BackgroundTaskKind::Schedule => {
-                    if let Some(rid) = run_id.or(target_id) {
-                        let _cancelled = self.runner.cancel_run(&rid);
+                    let cb_ok = self
+                        .background_tracker
+                        .prepare_cancel(&task_id)
+                        .is_some_and(|route| route.callback_triggered);
+                    let run_ok = run_id
+                        .or(target_id)
+                        .is_some_and(|rid| self.runner.cancel_run(&rid));
+                    cb_ok || run_ok
+                }
+                BackgroundTaskKind::Ssh | BackgroundTaskKind::Plugin => self
+                    .background_tracker
+                    .prepare_cancel(&task_id)
+                    .is_some_and(|route| route.callback_triggered),
+                BackgroundTaskKind::Workflow => continue,
+            };
+
+            if stopped {
+                self.background_tracker.finish_task(
+                    &task_id,
+                    BackgroundTaskStatus::Cancelled,
+                    "Cancelled with parent workflow",
+                    sink,
+                );
+            } else {
+                let reason = match kind {
+                    BackgroundTaskKind::Ssh => {
+                        "SSH remote command cannot be aborted mid-flight; may still be running"
                     }
-                }
-                BackgroundTaskKind::Ssh | BackgroundTaskKind::Plugin => {
-                    let _route = self.background_tracker.prepare_cancel(&task_id);
-                }
-                BackgroundTaskKind::Workflow => {}
+                    BackgroundTaskKind::Plugin => {
+                        "Plugin step cannot be aborted mid-flight; may still be running"
+                    }
+                    BackgroundTaskKind::Terminal
+                    | BackgroundTaskKind::AgentRun
+                    | BackgroundTaskKind::SubAgent
+                    | BackgroundTaskKind::Schedule
+                    | BackgroundTaskKind::Workflow => {
+                        "Task could not be confirmed stopped; may still be running"
+                    }
+                };
+                tracing::warn!(
+                    code = "WFL-005",
+                    task_id = %task_id,
+                    kind = ?kind,
+                    conversation_id = %conversation_id,
+                    "{reason}"
+                );
+                self.background_tracker.update_task(
+                    &task_id,
+                    Some(BackgroundTaskStatus::MayStillBeRunning),
+                    None,
+                    Some(Some("may_still_be_running".to_string())),
+                    Some(reason.to_string()),
+                    None,
+                    sink,
+                );
             }
-            self.background_tracker.finish_task(
-                &task_id,
-                BackgroundTaskStatus::Cancelled,
-                "Cancelled with parent workflow",
-                sink,
-            );
         }
     }
 
@@ -649,12 +697,29 @@ impl AppContext {
                 );
             }
             Err(err) => {
-                let st = match err {
-                    kernel::AppError::Cancelled(_) => BackgroundTaskStatus::Cancelled,
-                    _ => BackgroundTaskStatus::Failed,
+                let (st, summary) = match err {
+                    kernel::AppError::Cancelled(_) => (
+                        BackgroundTaskStatus::MayStillBeRunning,
+                        "SSH remote command was detached on cancel and may still be running"
+                            .to_string(),
+                    ),
+                    other => (BackgroundTaskStatus::Failed, other.to_string()),
                 };
-                self.background_tracker
-                    .finish_task(ssh_task_id, st, err.to_string(), sink);
+                self.background_tracker.update_task(
+                    ssh_task_id,
+                    Some(st),
+                    None,
+                    Some(Some(
+                        if st == BackgroundTaskStatus::MayStillBeRunning {
+                            "may_still_be_running".to_string()
+                        } else {
+                            "failed".to_string()
+                        },
+                    )),
+                    Some(summary),
+                    None,
+                    sink,
+                );
             }
         }
     }
