@@ -20,7 +20,7 @@ use crate::run::delegate_port::DelegateExecutionRequest;
 use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{HarnessRunner, PreparedRun};
-use crate::run::stage5_hooks::is_untrusted_tool;
+use crate::run::memory_recall::is_untrusted_tool;
 use crate::run::workspace_hooks::{execute_workspace_agent_tool, is_workspace_tool_name};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::plugin_tool::PluginToolSnapshot;

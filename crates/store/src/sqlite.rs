@@ -134,7 +134,7 @@ impl SqliteStore {
             let tags_json = serde_json::to_string(&preset.tags)?;
             let allowed_json = serde_json::to_string(&preset.allowed_tools)?;
             let checklist_json = serde_json::to_string(&preset.checklist)?;
-            let cat_str = crate::stage8_state::category_str(preset.category);
+            let cat_str = crate::skills::category_str(preset.category);
             let existing: Option<(i64, i64)> = conn
                 .query_row(
                     "SELECT builtin_version, is_custom FROM scenario_presets WHERE id = ?1",
@@ -273,14 +273,12 @@ impl SqliteStore {
                     balance_usd: row.get(2)?,
                     default_model: row.get(3)?,
                     max_self_heal_retries: row.get(4)?,
-                    default_permission_mode: crate::stage9_workspace::parse_permission_mode(
-                        &perm_raw,
-                    ),
-                    command_allow_prefixes: crate::stage8_state::parse_str_list(
+                    default_permission_mode: crate::workspace::parse_permission_mode(&perm_raw),
+                    command_allow_prefixes: crate::skills::parse_str_list(
                         &allow_raw,
                         "global_config.command_allow_prefixes_json",
                     ),
-                    command_deny_prefixes: crate::stage8_state::parse_str_list(
+                    command_deny_prefixes: crate::skills::parse_str_list(
                         &deny_raw,
                         "global_config.command_deny_prefixes_json",
                     ),
@@ -328,7 +326,7 @@ impl SqliteStore {
 
         let allow_json = serde_json::to_string(&config.command_allow_prefixes)?;
         let deny_json = serde_json::to_string(&config.command_deny_prefixes)?;
-        let perm_str = crate::stage9_workspace::permission_mode_str(config.default_permission_mode);
+        let perm_str = crate::workspace::permission_mode_str(config.default_permission_mode);
         let strict_i = if config.strict_grounding { 1 } else { 0 };
 
         let conn = self.lock_conn()?;

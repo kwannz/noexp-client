@@ -19,7 +19,7 @@ use kernel::{AppResult, EventSink, HarnessPhase, Store};
 use crate::run::delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 use crate::run::events::RunTraceRecorder;
 use crate::run::runner::HarnessRunner;
-use crate::run::stage7_hooks::resolve_agent_role;
+use crate::run::role_resolution::resolve_agent_role;
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
 use crate::tools::delegate::{
     enforce_evidence_requirement_with_store, is_valid_evidence_ref, parse_delegate_args,

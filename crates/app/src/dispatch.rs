@@ -939,10 +939,12 @@ impl AppContext {
             )?,
             other => {
                 let other = match self.try_dispatch_monitor(other).await { Ok(res) => return res, Err(c) => c };
-                let other = match self.try_dispatch_schedule(other).await { Ok(res) => return res, Err(c) => c };
+                let other = match self.try_dispatch_skills(other) { Ok(res) => return res, Err(c) => c };
+                let other = match self.try_dispatch_schedules(other).await { Ok(res) => return res, Err(c) => c };
                 let other = match self.try_dispatch_tasks(other).await { Ok(res) => return res, Err(c) => c };
                 let other = match self.try_dispatch_workspace(other, Arc::clone(&sink)).await { Ok(res) => return res, Err(c) => c };
-                return self.dispatch_stage7(other).await;
+                let other = match self.try_dispatch_rules(other) { Ok(res) => return res, Err(c) => c };
+                return self.dispatch_plugins_and_system(other).await;
             }
         };
         Ok(val)

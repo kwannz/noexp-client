@@ -2,9 +2,12 @@ pub mod background_tracker;
 pub mod code_metrics;
 pub mod diagnose;
 pub mod dispatch;
+pub mod dispatch_memory;
 pub mod dispatch_monitor;
-pub mod dispatch_schedule;
-pub mod dispatch_stage7;
+pub mod dispatch_plugins;
+pub mod dispatch_rules;
+pub mod dispatch_schedules;
+pub mod dispatch_skills;
 pub mod dispatch_tasks;
 pub mod dispatch_workspace;
 pub mod event_log;
@@ -12,7 +15,6 @@ pub mod logging;
 pub mod memory_router;
 pub mod preview;
 pub mod scheduler;
-pub mod stage5_commands;
 pub mod wiring;
 
 #[cfg(test)]

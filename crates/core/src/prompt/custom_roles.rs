@@ -1,7 +1,7 @@
 //! Section 6.10 custom role validation and Layer 3 prompt formatting (`prompt`, Layer 1).
 //!
 //! Strictly obeys Rule 3 (`CORE_LAYER_ORDER`): lives in `prompt` (Layer 1) and NEVER imports
-//! `crate::tools`, `crate::run`, or `crate::orchestrate`. Layer 2 (`run::stage7_hooks`) passes
+//! `crate::tools`, `crate::run`, or `crate::orchestrate`. Layer 2 (`run::role_resolution`) passes
 //! the canonical valid tool list into `validate_custom_role`.
 
 use kernel::{AppError, AppResult, CustomRoleConfig, ErrorClass, ScenarioPreset};

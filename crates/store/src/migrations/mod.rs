@@ -8,10 +8,10 @@ mod v001_initial;
 mod v002_run_trace;
 mod v003_offloaded_refs_conversation;
 mod v004_preset_versioning;
-mod v005_stage4_loop_context_ssh;
-mod v006_stage5_palaces_browser_caps;
-mod v007_stage7_plugins_rules_roles_telemetry;
-mod v008_goal_feedback_skills_schedules_tasks;
+mod v005_loop_context_ssh;
+mod v006_palaces_browser_caps;
+mod v007_plugins_rules_roles;
+mod v008_feedback_skills_schedules_tasks;
 mod v009_workspace_permissions_workflows;
 mod v010_run_lifecycle;
 
@@ -44,23 +44,23 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 5,
-        name: "stage4_loop_context_ssh",
-        apply: v005_stage4_loop_context_ssh::apply,
+        name: "loop_context_ssh",
+        apply: v005_loop_context_ssh::apply,
     },
     Migration {
         version: 6,
-        name: "stage5_palaces_browser_caps",
-        apply: v006_stage5_palaces_browser_caps::apply,
+        name: "palaces_browser_caps",
+        apply: v006_palaces_browser_caps::apply,
     },
     Migration {
         version: 7,
-        name: "stage7_plugins_rules_roles_telemetry",
-        apply: v007_stage7_plugins_rules_roles_telemetry::apply,
+        name: "plugins_rules_roles",
+        apply: v007_plugins_rules_roles::apply,
     },
     Migration {
         version: 8,
-        name: "goal_feedback_skills_schedules_tasks",
-        apply: v008_goal_feedback_skills_schedules_tasks::apply,
+        name: "feedback_skills_schedules_tasks",
+        apply: v008_feedback_skills_schedules_tasks::apply,
     },
     Migration {
         version: 9,

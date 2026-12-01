@@ -8,7 +8,7 @@ pub mod delegate_runner;
 pub mod scheduler;
 
 #[cfg(test)]
-mod tests_stage6;
+mod tests_delegation;
 
 pub use crate::tools::delegate::{
     BuiltInRole, DelegateRequest, DelegateResult, DelegateStatus, DelegateToolPayload, RoleLimits,
