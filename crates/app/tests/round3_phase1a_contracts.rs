@@ -22,6 +22,21 @@ fn round3_phase1a_contracts_dispatch_and_events() {
     rt.block_on(async {
         let dir = tempdir().expect("tempdir");
         std::fs::write(dir.path().join("AGENTS.md"), "# Agent Rules\n").expect("write AGENTS.md");
+        // Initialize a real temporary Git repository so default-wired LocalWorkspaceHost checkpoints run cleanly.
+        for args in [
+            vec!["init"],
+            vec!["config", "user.email", "test@noexp.local"],
+            vec!["config", "user.name", "noexp-test"],
+            vec!["add", "AGENTS.md"],
+            vec!["commit", "-m", "initial"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(dir.path())
+                .status()
+                .expect("run git in tempdir");
+            assert!(status.success(), "git {args:?} failed");
+        }
         let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
         let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
 

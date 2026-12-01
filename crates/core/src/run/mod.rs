@@ -12,6 +12,7 @@ pub mod stage7_hooks;
 pub mod streaming;
 pub mod sub_run;
 pub mod tool_batch;
+pub mod workspace_hooks;
 
 pub use concurrency::{
     extract_resource_lock_key, is_rate_limit_error, run_indexed_batch, AdaptiveConcurrency,

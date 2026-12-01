@@ -15,7 +15,7 @@ use kernel::{
     TelemetryConfig, TelemetryMode, TelemetryPreview, TokenBudget, UserGuardRule,
 };
 
-fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
+pub(crate) fn make_tauri_event_sink(app: AppHandle) -> Arc<dyn EventSink> {
     Arc::new(move |event: HarnessEvent| {
         let name = event.event_name();
         match event.payload_json() {

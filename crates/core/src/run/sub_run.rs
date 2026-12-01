@@ -37,6 +37,10 @@ use crate::run::runner::{HarnessRunner, PreparedRun};
 use crate::run::stage5_hooks::{
     compute_active_tool_flags, is_untrusted_tool, load_mounted_palace_context,
 };
+use crate::run::workspace_hooks::{
+    execute_workspace_agent_tool, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
+    workspace_specs_for_conversation,
+};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -270,7 +274,7 @@ impl HarnessRunner {
             self.memory_store.is_some(),
         )
         .await;
-        let filtered_specs: Vec<_> = if custom_allowlist.is_some() {
+        let mut filtered_specs: Vec<_> = if custom_allowlist.is_some() {
             active_tool_specs_for_run(base_flags, false, None)
                 .into_iter()
                 .filter(|s| allows_tool_name(s.name))
@@ -278,6 +282,17 @@ impl HarnessRunner {
         } else {
             active_tool_specs_for_run(base_flags, false, Some(spec.role))
         };
+        if let Ok(conv) = self.store.get_conversation(&spec.conversation_id) {
+            let ws_specs = if custom_allowlist.is_some() {
+                workspace_specs_for_conversation(&conv, None)
+                    .into_iter()
+                    .filter(|s| allows_tool_name(s.name))
+                    .collect::<Vec<_>>()
+            } else {
+                workspace_specs_for_conversation(&conv, Some(spec.role))
+            };
+            filtered_specs.extend(ws_specs);
+        }
         let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
         let mut openai_tools = to_openai_tools(&filtered_specs);
         let mut claude_tools = to_claude_tools(&filtered_specs);
@@ -557,6 +572,8 @@ impl HarnessRunner {
                             false
                         } else if let Some(ref list) = *custom_allow {
                             list.iter().any(|n| n == &tc.name)
+                        } else if is_workspace_tool_name(&tc.name) {
+                            is_workspace_tool_allowed_for_role(role, &tc.name)
                         } else {
                             role.allows_tool(&tc.name)
                         };
@@ -573,28 +590,42 @@ impl HarnessRunner {
                                 None,
                             );
                         }
-                        let mut ctx = ToolExecContext {
-                            store: runner.store.as_ref(),
-                            browser: runner.browser.as_ref(),
-                            approvals: runner.approvals.as_ref(),
-                            ssh: runner.ssh.as_ref(),
-                            memory_store: runner.memory_store.as_deref(),
-                            embedder: runner.embedder.as_deref(),
-                            plugin_host: runner.plugin_host.as_deref(),
-                            plugin_snapshot: Some(plugin_snap.as_ref()),
-                            mounted_palace_ids: mounted.as_slice(),
-                            keyword_only_palaces: kw.as_ref(),
-                            tainted_by_untrusted: effective_tainted,
-                            run_id: &run_id,
-                            conversation_id: &conv_id,
-                            message_id: &msg_id,
-                            cancel_rx: &mut cancel_rx,
-                        };
                         let tl_span = tool_span(&run_id, turn, step, &tc.name);
-                        let res = ctx
-                            .execute_agent_tool(&tc, sink_ref.as_ref())
+                        let res = if is_workspace_tool_name(&tc.name) {
+                            execute_workspace_agent_tool(
+                                &tc,
+                                runner.store.as_ref(),
+                                runner.approvals.as_ref(),
+                                runner.workspace_host.as_deref(),
+                                &conv_id,
+                                &run_id,
+                                Arc::clone(&sink_ref) as Arc<dyn EventSink>,
+                                cancel_rx.clone(),
+                            )
                             .instrument(tl_span)
-                            .await;
+                            .await
+                        } else {
+                            let mut ctx = ToolExecContext {
+                                store: runner.store.as_ref(),
+                                browser: runner.browser.as_ref(),
+                                approvals: runner.approvals.as_ref(),
+                                ssh: runner.ssh.as_ref(),
+                                memory_store: runner.memory_store.as_deref(),
+                                embedder: runner.embedder.as_deref(),
+                                plugin_host: runner.plugin_host.as_deref(),
+                                plugin_snapshot: Some(plugin_snap.as_ref()),
+                                mounted_palace_ids: mounted.as_slice(),
+                                keyword_only_palaces: kw.as_ref(),
+                                tainted_by_untrusted: effective_tainted,
+                                run_id: &run_id,
+                                conversation_id: &conv_id,
+                                message_id: &msg_id,
+                                cancel_rx: &mut cancel_rx,
+                            };
+                            ctx.execute_agent_tool(&tc, sink_ref.as_ref())
+                                .instrument(tl_span)
+                                .await
+                        };
                         let stored_ref_id = if let Ok(ToolExecOutcome::Output(ref raw)) = res {
                             persist_sub_run_evidence_ref(
                                 runner.store.as_ref(),

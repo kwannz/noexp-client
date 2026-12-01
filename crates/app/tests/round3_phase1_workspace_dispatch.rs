@@ -211,7 +211,7 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
                 output_len: DEFAULT_OFFLOAD_INLINE_CHARS + 256,
             })),
         );
-        let sink: Arc<dyn EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
 
         let conv: Conversation = serde_json::from_value(
             ctx.dispatch(

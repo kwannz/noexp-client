@@ -9,7 +9,7 @@ use tracing::Instrument;
 use kernel::{
     run_span, should_use_native_claude_api, turn_span, AppError, AppResult, BrowserDriver,
     Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore, ModelClient, PluginHost,
-    Store, TokenUsage, DEFAULT_CONTEXT_WINDOW,
+    Store, TokenUsage, WorkspaceHost, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::context::maybe_compact_context;
@@ -37,6 +37,7 @@ use crate::run::stage5_hooks::{
     recall_l5_memories_for_turn, resume_handed_off_browser_if_needed,
 };
 use crate::run::tool_batch::TurnBatchSchedule;
+use crate::run::workspace_hooks::workspace_specs_for_conversation;
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{active_tool_specs_for_run, to_claude_tools, to_openai_tools};
@@ -100,6 +101,7 @@ pub struct HarnessRunner {
     pub(crate) memory_store: Option<Arc<dyn MemoryStore>>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) plugin_host: Option<Arc<dyn PluginHost>>,
+    pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
@@ -125,6 +127,7 @@ impl HarnessRunner {
             memory_store: None,
             embedder: None,
             plugin_host: None,
+            workspace_host: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
             resource_locks: Arc::new(KeyedResourceLocks::new()),
             delegate_executor: None,
@@ -146,6 +149,11 @@ impl HarnessRunner {
 
     pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self {
         self.plugin_host = Some(plugin_host);
+        self
+    }
+
+    pub fn with_workspace_host(mut self, workspace_host: Arc<dyn WorkspaceHost>) -> Self {
+        self.workspace_host = Some(workspace_host);
         self
     }
 
@@ -532,7 +540,8 @@ impl HarnessRunner {
         .await;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
         let plugin_snapshot = Arc::new(PluginToolSnapshot::from_records(&self.store.list_plugins()?));
-        let initial_specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
+        let mut initial_specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
+        initial_specs.extend(workspace_specs_for_conversation(&conversation, None));
         let mut openai_tools = to_openai_tools(&initial_specs);
         let mut claude_tools = to_claude_tools(&initial_specs);
         if self.plugin_host.is_some() && !plugin_snapshot.is_empty() {

@@ -5,7 +5,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
-use drivers::{EgoLiteDriver, McpStdioPluginHost, SystemSshExecutor};
+use drivers::{EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor};
 use kernel::{
     AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
     SshDriver, Store, WorkspaceHost,
@@ -110,6 +110,7 @@ impl AppContext {
         let mcp_plugin_host = Arc::new(McpStdioPluginHost::new());
         let plugin_host_dyn: Arc<dyn PluginHost> =
             Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
+        let workspace_host_dyn: Arc<dyn WorkspaceHost> = Arc::new(LocalWorkspaceHost::new());
         let runner = core::orchestrate::wire_orchestrator(
             HarnessRunner::new(
                 Arc::clone(&model_client),
@@ -120,7 +121,8 @@ impl AppContext {
             )
             .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
             .with_embedder(memory.embedder_arc())
-            .with_plugin_host(Arc::clone(&plugin_host_dyn)),
+            .with_plugin_host(Arc::clone(&plugin_host_dyn))
+            .with_workspace_host(Arc::clone(&workspace_host_dyn)),
         );
         let (events_tx, _) = broadcast::channel(512);
         Ok(Self {
@@ -134,7 +136,7 @@ impl AppContext {
             data_dir,
             mcp_plugin_host,
             plugin_host: Some(plugin_host_dyn),
-            workspace_host: None,
+            workspace_host: Some(workspace_host_dyn),
             events_tx,
         })
     }
@@ -146,6 +148,7 @@ impl AppContext {
     }
 
     pub fn with_workspace_host(mut self, host: Arc<dyn WorkspaceHost>) -> Self {
+        self.runner = self.runner.with_workspace_host(Arc::clone(&host));
         self.workspace_host = Some(host);
         self
     }

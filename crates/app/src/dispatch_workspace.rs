@@ -17,15 +17,20 @@ use core::guard::{
 };
 use kernel::{
     AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, Command, Conversation,
-    ErrorClass, ExternalCliTool, GitCheckpoint, HarnessEvent, OffloadedRef, PermissionMode,
-    RunTraceEvent, TerminalExecRequest, TerminalExecResult, TerminalStreamChunkPayload,
-    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
+    ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent, OffloadedRef,
+    PermissionMode, RunTraceEvent, TerminalExecRequest, TerminalExecResult,
+    TerminalStreamChunkPayload, WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,
+    DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
 
 impl AppContext {
-    pub async fn try_dispatch_workspace(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
+    pub async fn try_dispatch_workspace(
+        &self,
+        cmd: Command,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<AppResult<Value>, Command> {
         match cmd {
             Command::BindWorkspace {
                 conversation_id,
@@ -69,7 +74,7 @@ impl AppContext {
                 .set_conversation_permission(&conversation_id, mode)
                 .and_then(|v| Ok(serde_json::to_value(v)?))),
             Command::ExecuteTerminalCommand { req } => Ok(self
-                .execute_terminal_command(req)
+                .execute_terminal_command(req, sink)
                 .await
                 .and_then(|v| Ok(serde_json::to_value(v)?))),
             Command::CancelTerminalCommand { exec_id } => Ok(self
@@ -307,6 +312,7 @@ impl AppContext {
     pub async fn execute_terminal_command(
         &self,
         mut req: TerminalExecRequest,
+        sink: Arc<dyn EventSink>,
     ) -> AppResult<TerminalExecResult> {
         let cmd = req.command.trim().to_string();
         if cmd.is_empty() {
@@ -385,7 +391,6 @@ impl AppContext {
                     created_at: Utc::now().to_rfc3339(),
                 };
                 let (_tx, mut cancel_rx) = watch::channel(false);
-                let sink = self.broadcast_sink();
                 match self
                     .approval_gate
                     .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref())
@@ -414,12 +419,12 @@ impl AppContext {
         req.cwd = Some(effective_cwd.to_string_lossy().to_string());
         req.command = cmd.clone();
 
-        let sink = self.broadcast_sink();
+        let chunk_sink = Arc::clone(&sink);
         let chunk_exec_id = exec_id.clone();
         let chunk_conv_id = conv_id_opt.clone();
         let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
             Arc::new(move |stream, chunk| {
-            sink.emit(HarnessEvent::TerminalStreamChunk(
+            chunk_sink.emit(HarnessEvent::TerminalStreamChunk(
                 TerminalStreamChunkPayload {
                     exec_id: chunk_exec_id.clone(),
                     conversation_id: chunk_conv_id.clone(),

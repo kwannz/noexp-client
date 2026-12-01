@@ -19,6 +19,7 @@ use crate::run::events::{emit_phase, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{HarnessRunner, PreparedRun};
 use crate::run::stage5_hooks::is_untrusted_tool;
+use crate::run::workspace_hooks::{execute_workspace_agent_tool, is_workspace_tool_name};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
@@ -175,6 +176,19 @@ impl HarnessRunner {
                                 "delegate executor is not configured for this runner".to_string(),
                             ))
                         }
+                    } else if is_workspace_tool_name(&tc.name) {
+                        execute_workspace_agent_tool(
+                            &tc,
+                            runner.store.as_ref(),
+                            runner.approvals.as_ref(),
+                            runner.workspace_host.as_deref(),
+                            &conv_id,
+                            &run_id,
+                            Arc::clone(&sink_ref),
+                            cancel_rx.clone(),
+                        )
+                        .instrument(tl_span.clone())
+                        .await
                     } else {
                         let mut tool_ctx = ToolExecContext {
                             store: runner.store.as_ref(),

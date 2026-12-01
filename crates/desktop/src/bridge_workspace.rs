@@ -2,7 +2,7 @@
 //!
 //! 1:1 parity with the 16 Round 3 `Command` variants in `crates/kernel`.
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use app::AppContext;
 use kernel::{
@@ -75,10 +75,12 @@ pub fn set_conversation_permission(
 
 #[tauri::command]
 pub async fn execute_terminal_command(
+    app: AppHandle,
     state: State<'_, AppContext>,
     req: TerminalExecRequest,
 ) -> AppResult<TerminalExecResult> {
-    state.execute_terminal_command(req).await
+    let sink = crate::bridge::make_tauri_event_sink(app);
+    state.execute_terminal_command(req, sink).await
 }
 
 #[tauri::command]
