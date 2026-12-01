@@ -23,8 +23,6 @@ use kernel::{
     RunPhase, Skill, StoredOutput, DEFAULT_CONTEXT_WINDOW,
 };
 
-use crate::guard::user_rules::load_guard_policy_for_target;
-use crate::guard::GuardPolicy;
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
@@ -397,12 +395,7 @@ impl RunEngine {
             };
             filtered_specs.extend(ws_specs);
         }
-        let plugin_snapshot = self.plugin_snapshot_cache.get_or_load(self.store.as_ref())?;
-        let plugin_guard_policy = Arc::new(if plugin_snapshot.is_empty() {
-            GuardPolicy::default()
-        } else {
-            load_guard_policy_for_target(self.store.as_ref(), "plugin")
-        });
+        let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
         let mut openai_tools = to_openai_tools(&filtered_specs);
         let mut claude_tools = to_claude_tools(&filtered_specs);
         if self.plugin_host.is_some() && custom_allowlist.is_some() && !plugin_snapshot.is_empty() {
@@ -755,15 +748,8 @@ impl RunEngine {
                                 message_id: &msg_id,
                                 cancel_rx: &mut cancel_rx,
                             };
-                            let out = ctx
-                                .execute_agent_tool(&tc, sink_ref.as_ref())
-                                .instrument(tl_span)
-                                .await;
-                            if let Err(ref err) = out {
-                                if err.code() == "PLG-010" || err.code() == "PLG-011" {
-                                    runner.invalidate_plugin_snapshot();
-                                }
-                            }
+                            let out = ctx.execute_agent_tool(&tc, sink_ref.as_ref()).instrument(tl_span).await;
+                            runner.plugin_snapshot_cache.invalidate_if_plugin_fault(&out);
                             out
                         };
                         let stored_ref_id = if let Ok(ToolExecOutcome::Output(ref raw)) = res {

@@ -344,7 +344,7 @@ impl PluginProcess {
         rpc_id: u64,
         reason: &str,
         rx: oneshot::Receiver<AppResult<Value>>,
-    ) {
+    ) -> bool {
         if let Err(err) = self
             .send_notification(
                 "notifications/cancelled",
@@ -365,6 +365,7 @@ impl PluginProcess {
         match tokio::time::timeout(grace, rx).await {
             Ok(_ack) => {
                 // Cooperative plugin acknowledged cancellation cleanly; process stays reusable.
+                true
             }
             Err(_unresponsive) => {
                 emit_plugin_log(
@@ -392,6 +393,7 @@ impl PluginProcess {
                     )),
                 )
                 .await;
+                false
             }
         }
     }
@@ -462,11 +464,20 @@ impl PluginProcess {
         let outcome = tokio::select! {
             biased;
             () = Self::wait_for_cancel(&mut cancel_rx) => {
-                self.abort_inflight_with_cancel_notification(rpc_id, "Cancelled by user", rx).await;
-                Err(AppError::Cancelled(format!(
-                    "Plugin '{}' MCP '{method}' cancelled",
-                    self.manifest.id
-                )))
+                let confirmed = self
+                    .abort_inflight_with_cancel_notification(rpc_id, "Cancelled by user", rx)
+                    .await;
+                if confirmed {
+                    Err(AppError::Cancelled(format!(
+                        "Plugin '{}' MCP '{method}' cancelled",
+                        self.manifest.id
+                    )))
+                } else {
+                    Err(AppError::Cancelled(format!(
+                        "[unconfirmed] Plugin '{}' did not confirm cancellation for MCP '{method}'; local process terminated and external work may still be running",
+                        self.manifest.id
+                    )))
+                }
             }
             recv_res = &mut rx => {
                 match recv_res {
@@ -488,7 +499,9 @@ impl PluginProcess {
                 }
             }
             () = &mut sleep_fut => {
-                self.abort_inflight_with_cancel_notification(rpc_id, "Request timed out", rx).await;
+                let _confirmed = self
+                    .abort_inflight_with_cancel_notification(rpc_id, "Request timed out", rx)
+                    .await;
                 Err(AppError::coded(
                     "PLG-007",
                     ErrorClass::Transient,

@@ -49,6 +49,8 @@ struct HostLifecycleState {
     defect_disabled: HashMap<String, String>,
 }
 
+pub type PluginDefectListener = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 /// Production out-of-process MCP stdio plugin host implementing `kernel::PluginHost` & `HealthProbe`.
 #[derive(Clone)]
 pub struct McpStdioPluginHost {
@@ -62,6 +64,7 @@ pub struct McpStdioPluginHost {
     idle_timeout: Duration,
     env_overrides: Arc<HashMap<String, String>>,
     log_sink: Option<Arc<dyn LogSink>>,
+    defect_listener: Arc<StdMutex<Option<PluginDefectListener>>>,
 }
 
 impl Default for McpStdioPluginHost {
@@ -83,6 +86,7 @@ impl McpStdioPluginHost {
             idle_timeout: Duration::from_secs(DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS),
             env_overrides: Arc::new(HashMap::new()),
             log_sink: None,
+            defect_listener: Arc::new(StdMutex::new(None)),
         }
     }
 
@@ -90,6 +94,23 @@ impl McpStdioPluginHost {
     pub fn with_log_sink(mut self, sink: Arc<dyn LogSink>) -> Self {
         self.log_sink = Some(sink);
         self
+    }
+
+    /// Registers a listener invoked immediately whenever a plugin triggers a `PLG-011` protocol
+    /// defect (including asynchronous post-response duplicate JSON-RPC IDs), allowing the app
+    /// composition root to persist `PluginStatus::Disabled` and invalidate snapshot caches.
+    pub fn set_defect_listener(&self, listener: PluginDefectListener) {
+        let mut guard = match self.defect_listener.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = Some(listener);
+    }
+
+    /// Clears all host-side fault/restart-exhaustion/defect-disabled flags for `plugin_id`
+    /// when the user explicitly re-enables, re-registers, or deletes the plugin.
+    pub fn clear_fault_state(&self, plugin_id: &str) {
+        self.clear_all_fault_flags(plugin_id.trim());
     }
 
     // integration-test-hook: configures idle reclamation window in real-process M15 integration tests
@@ -212,15 +233,26 @@ impl McpStdioPluginHost {
         let processes_defect = Arc::clone(&self.processes);
         let cache_defect = Arc::clone(&self.tool_cache);
         let lifecycle_defect = Arc::clone(&self.lifecycle);
+        let listener_defect = Arc::clone(&self.defect_listener);
         let on_defect: DefectCallback = Arc::new(move |plugin_id, instance_id, reason| {
             {
                 let mut state = match lifecycle_defect.lock() {
                     Ok(g) => g,
                     Err(p) => p.into_inner(),
                 };
-                state.defect_disabled.insert(plugin_id.clone(), reason);
+                state.defect_disabled.insert(plugin_id.clone(), reason.clone());
                 state.crashed_plugins.remove(&plugin_id);
                 state.restart_exhausted.remove(&plugin_id);
+            }
+            let listener = {
+                let guard = match listener_defect.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.clone()
+            };
+            if let Some(cb) = listener {
+                cb(&plugin_id, &reason);
             }
             let procs = Arc::clone(&processes_defect);
             let cache = Arc::clone(&cache_defect);

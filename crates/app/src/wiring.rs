@@ -168,6 +168,39 @@ impl AppContext {
             .with_workspace_host(Arc::clone(&workspace_host_dyn))
             .with_data_dir(data_dir.clone()),
         );
+        // Persist PLG-011 protocol defects (including asynchronous post-response duplicate JSON-RPC
+        // IDs) into SQLite and immediately invalidate RunEngine's cached plugin tool snapshot.
+        {
+            let store_for_defect = Arc::clone(&store);
+            let runner_for_defect = runner.clone();
+            mcp_plugin_host.set_defect_listener(Arc::new(move |plugin_id, reason| {
+                match store_for_defect.get_plugin(plugin_id) {
+                    Ok(mut rec) => {
+                        rec.status = kernel::PluginStatus::Disabled;
+                        rec.last_error = Some(reason.to_string());
+                        if let Err(err) = store_for_defect.upsert_plugin(&rec) {
+                            tracing::warn!(
+                                module = "PLG",
+                                code = %err.code(),
+                                plugin_id = %plugin_id,
+                                error = %err,
+                                "Failed to persist Disabled status on async PLG-011 protocol defect"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            module = "PLG",
+                            code = %err.code(),
+                            plugin_id = %plugin_id,
+                            error = %err,
+                            "Failed to load plugin record on async PLG-011 protocol defect"
+                        );
+                    }
+                }
+                runner_for_defect.invalidate_plugin_snapshot();
+            }));
+        }
         let event_log = Arc::new(EventReplayLog::new());
         Ok(Self {
             store,

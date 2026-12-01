@@ -18,8 +18,7 @@ use kernel::{
 };
 
 use crate::guard::grounding::RunGroundingLedger;
-use crate::guard::user_rules::load_guard_policy_for_target;
-use crate::guard::{AskGate, GuardPolicy};
+use crate::guard::AskGate;
 use crate::prompt::compiler::{build_base_system_prompt, compile_prompt_with_base_system};
 use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
 use crate::run::context_gather::{
@@ -175,19 +174,9 @@ impl RunEngine {
         self
     }
 
-    pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self {
-        self.plugin_host = Some(plugin_host);
-        self
-    }
-
-    pub fn invalidate_plugin_snapshot(&self) {
-        self.plugin_snapshot_cache.invalidate();
-    }
-
-    pub fn with_workspace_host(mut self, workspace_host: Arc<dyn WorkspaceHost>) -> Self {
-        self.workspace_host = Some(workspace_host);
-        self
-    }
+    pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self { self.plugin_host = Some(plugin_host); self }
+    pub fn invalidate_plugin_snapshot(&self) { self.plugin_snapshot_cache.invalidate(); }
+    pub fn with_workspace_host(mut self, workspace_host: Arc<dyn WorkspaceHost>) -> Self { self.workspace_host = Some(workspace_host); self }
     pub fn with_data_dir(mut self, data_dir: std::path::PathBuf) -> Self { self.data_dir = Some(data_dir); self }
 
     pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self {
@@ -553,12 +542,7 @@ impl RunEngine {
         );
         let has_offloaded_refs = stored_outputs_count > 0;
         let allow_delegate = prepared.is_root_run() && self.delegate_executor.is_some();
-        let plugin_snapshot = self.plugin_snapshot_cache.get_or_load(self.store.as_ref())?;
-        let plugin_guard_policy = Arc::new(if plugin_snapshot.is_empty() {
-            GuardPolicy::default()
-        } else {
-            load_guard_policy_for_target(self.store.as_ref(), "plugin")
-        });
+        let (plugin_snapshot, plugin_guard_policy) = self.plugin_snapshot_cache.load_run_context(self.store.as_ref())?;
         let (mut openai_tools, mut claude_tools) = build_provider_tool_lists(
             tool_flags, allow_delegate, &conversation, active_plan.as_ref(),
             self.plugin_host.is_some(), plugin_snapshot.as_ref(),

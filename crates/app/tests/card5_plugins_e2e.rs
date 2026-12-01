@@ -364,3 +364,374 @@ fn card5_3_plugin_tool_hot_path_zero_per_call_db_lookups() {
         host.stop_plugin("hotpath-demo").await.expect("stop");
     });
 }
+
+fn m15_plugin_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/mcp-demo-plugin/m15-server.mjs")
+        .canonicalize()
+        .expect("examples/mcp-demo-plugin/m15-server.mjs must exist")
+}
+
+fn spawn_loopback_tool_gateway(tool_name: String, tool_args: String) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback gateway");
+    let port = listener.local_addr().expect("local addr").port();
+    std::thread::spawn(move || {
+        for (req_idx, stream_res) in listener.incoming().take(4).enumerate() {
+            let Ok(mut stream) = stream_res else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(200)));
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+
+            let body = if req_idx == 0 {
+                let chunk1 = serde_json::json!({
+                    "id": "chatcmpl-c5",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "gpt-4.1",
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "call_c5_slow",
+                                "type": "function",
+                                "function": {
+                                    "name": tool_name,
+                                    "arguments": tool_args,
+                                }
+                            }]
+                        },
+                        "finish_reason": null
+                    }]
+                });
+                let chunk2 = serde_json::json!({
+                    "id": "chatcmpl-c5",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "gpt-4.1",
+                    "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }]
+                });
+                format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n")
+            } else {
+                let chunk1 = serde_json::json!({
+                    "id": "chatcmpl-c5-done",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "gpt-4.1",
+                    "choices": [{ "index": 0, "delta": { "content": "done" }, "finish_reason": "stop" }]
+                });
+                format!("data: {chunk1}\n\ndata: [DONE]\n\n")
+            };
+
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    format!("http://127.0.0.1:{port}/v1")
+}
+
+/// Carbon P0 Fix #1 & #2:
+/// - `AppContext::cancel_background_task("plugin:...")` genuinely cancels the in-flight plugin
+///   call in < 1s (returns `Ok(true)`, never a no-op `false`).
+/// - Cooperative plugin (`ignoreCancel: false`) ends as `BackgroundTaskStatus::Cancelled`.
+/// - Unresponsive plugin (`ignoreCancel: true`, matching T2) ends as `BackgroundTaskStatus::MayStillBeRunning`.
+#[test]
+fn card5_carbon_p0_cancel_background_task_cancels_plugin_truthfully_under_1s() {
+    use std::sync::Mutex as StdMutex;
+    use std::time::{Duration, Instant};
+    use kernel::{BackgroundTaskKind, BackgroundTaskStatus, RunPhase, SendMessageRequest};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let tmp = tempdir().expect("tempdir");
+        let db_path = tmp.path().join("noexp-cancel.db");
+        let copied_entry = tmp.path().join("m15-server.mjs");
+        fs::copy(m15_plugin_path(), &copied_entry).expect("copy m15 plugin");
+        let entry_str = copied_entry.to_string_lossy().to_string();
+
+        let ctx =
+            AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File).expect("ctx");
+        let manifest = PluginManifest {
+            id: "cancel-e2e".to_string(),
+            name: "Cancel E2E Plugin".to_string(),
+            version: "0.1.0".to_string(),
+            description: "Real Node M15 plugin for cancel_background_task E2E".to_string(),
+            command: "node".to_string(),
+            args: vec![entry_str.clone()],
+            entry_path: entry_str,
+            env_allowlist: Vec::new(),
+            manifest_hash: String::new(),
+            entry_hash: String::new(),
+        };
+        ctx.register_plugin_manifest(manifest).expect("register");
+        ctx.approve_plugin_start("cancel-e2e")
+            .await
+            .expect("approve");
+        ctx.enable_plugin_tools("cancel-e2e").expect("enable");
+        ctx.set_plugin_tool_auto_approve("cancel-e2e", "slow_work", true)
+            .expect("auto_approve");
+
+        for (case_label, ignore_cancel, expected_status) in [
+            ("cooperative", false, BackgroundTaskStatus::Cancelled),
+            (
+                "unresponsive",
+                true,
+                BackgroundTaskStatus::MayStillBeRunning,
+            ),
+        ] {
+            let gateway_url = spawn_loopback_tool_gateway(
+                "plugin__cancel-e2e__slow_work".to_string(),
+                format!(r#"{{"delayMs": 10000, "ignoreCancel": {ignore_cancel}}}"#),
+            );
+            let mut cfg = ctx.store.get_config().expect("get_config");
+            cfg.gateway_base_url = gateway_url;
+            cfg.api_key = "test-loopback-key".to_string();
+            ctx.store.save_config(&cfg).expect("save_config");
+
+            let conv = ctx
+                .store
+                .create_conversation(
+                    Some(format!("cancel-conv-{case_label}")),
+                    Some("gpt-4.1".to_string()),
+                    None,
+                )
+                .expect("conv");
+
+            let terminal_phase = Arc::new(StdMutex::new(None::<RunPhase>));
+            let terminal_clone = Arc::clone(&terminal_phase);
+            let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+                if let RunEvent::Phase(p) = ev {
+                    if p.terminal {
+                        *terminal_clone.lock().expect("lock") = Some(p.phase);
+                    }
+                }
+            });
+
+            let started = ctx
+                .send_message(
+                    SendMessageRequest {
+                        conversation_id: conv.id.clone(),
+                        parent_id: None,
+                        content: format!("run slow plugin ({case_label})"),
+                        model: Some("gpt-4.1".to_string()),
+                        skill_id: None,
+                        attachments: Vec::new(),
+                        enable_thinking: false,
+                        enable_browser: false,
+                        reasoning_effort: None,
+                    },
+                    sink,
+                )
+                .expect("send_message");
+            let run_id = started.run_id;
+
+            // Wait until BackgroundTaskTracker records the active plugin background task.
+            let mut plugin_task_id = None;
+            for _ in 0..200 {
+                let tasks = ctx.list_background_tasks().expect("list_background_tasks");
+                if let Some(t) = tasks.iter().find(|t| {
+                    t.kind == BackgroundTaskKind::Plugin
+                        && t.run_id.as_deref() == Some(run_id.as_str())
+                        && t.status == BackgroundTaskStatus::Running
+                }) {
+                    plugin_task_id = Some(t.task_id.clone());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let task_id = plugin_task_id.expect("active plugin background task must be tracked");
+
+            let t0 = Instant::now();
+            let cancel_ok = ctx
+                .cancel_background_task(&task_id)
+                .await
+                .expect("cancel_background_task");
+            assert!(
+                cancel_ok,
+                "{case_label}: cancel_background_task on plugin task MUST return true"
+            );
+
+            // Wait until the run reaches its terminal phase.
+            while terminal_phase.lock().expect("lock").is_none() {
+                assert!(
+                    t0.elapsed() < Duration::from_secs(2),
+                    "{case_label}: run did not reach terminal phase after cancel_background_task"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let elapsed = t0.elapsed();
+            assert_eq!(
+                *terminal_phase.lock().expect("lock"),
+                Some(RunPhase::Cancelled),
+                "{case_label}: run must terminate with RunPhase::Cancelled"
+            );
+            assert!(
+                elapsed < Duration::from_secs(1),
+                "{case_label}: cancel_background_task took {:?}, must finish < 1s",
+                elapsed
+            );
+
+            let tasks_after = ctx.list_background_tasks().expect("list_background_tasks");
+            let task_after = tasks_after
+                .iter()
+                .find(|t| t.task_id == task_id)
+                .expect("plugin task still present in tracker");
+            assert_eq!(
+                task_after.status, expected_status,
+                "{case_label}: expected final status {:?}, got {:?}",
+                expected_status, task_after.status
+            );
+        }
+
+        ctx.mcp_plugin_host
+            .stop_plugin("cancel-e2e")
+            .await
+            .expect("stop");
+    });
+}
+
+/// Carbon P1 Fix #3 & #4:
+/// - Post-response asynchronous `duplicate_id` immediately persists `PluginStatus::Disabled` to
+///   SQLite and invalidates `RunEngine`'s cached snapshot WITHOUT needing `list_plugins()`.
+/// - Reopening a fresh `AppContext` on the same DB still sees `PluginStatus::Disabled`.
+/// - Explicitly calling `enable_plugin_tools` clears host fault state so `list_plugins()` keeps
+///   `PluginStatus::Enabled` and subsequent tool calls succeed.
+#[test]
+fn card5_carbon_p1_async_duplicate_id_persists_disabled_and_reenable_clears_fault_state() {
+    use std::time::Duration;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let tmp = tempdir().expect("tempdir");
+        let db_path = tmp.path().join("noexp-defect.db");
+        let copied_entry = tmp.path().join("m15-server.mjs");
+        fs::copy(m15_plugin_path(), &copied_entry).expect("copy m15 plugin");
+        let entry_str = copied_entry.to_string_lossy().to_string();
+
+        let ctx =
+            AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File).expect("ctx");
+        let manifest = PluginManifest {
+            id: "dup-e2e".to_string(),
+            name: "Duplicate ID E2E".to_string(),
+            version: "0.1.0".to_string(),
+            description: "Real Node M15 plugin for async duplicate_id defect test".to_string(),
+            command: "node".to_string(),
+            args: vec![entry_str.clone()],
+            entry_path: entry_str,
+            env_allowlist: Vec::new(),
+            manifest_hash: String::new(),
+            entry_hash: String::new(),
+        };
+        ctx.register_plugin_manifest(manifest).expect("register");
+        ctx.approve_plugin_start("dup-e2e")
+            .await
+            .expect("approve");
+        ctx.enable_plugin_tools("dup-e2e").expect("enable");
+        ctx.set_plugin_tool_auto_approve("dup-e2e", "protocol_anomaly", true)
+            .expect("auto_approve anomaly");
+        ctx.set_plugin_tool_auto_approve("dup-e2e", "echo_text", true)
+            .expect("auto_approve echo");
+
+        let conv = ctx
+            .store
+            .create_conversation(Some("dup-conv".to_string()), None, None)
+            .expect("conv");
+        let plugins = ctx.list_plugins().expect("list_plugins");
+        let snapshot = PluginToolSnapshot::from_records(&plugins);
+        let policy = GuardPolicy::default();
+        let (_tx, mut cancel_rx) = watch::channel(false);
+        let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
+
+        // Trigger post-response duplicate_id: Frame 1 resolves Ok, Frame 2 fires on_defect asynchronously!
+        let _frame1 = execute_plugin_tool(
+            ctx.store.as_ref(),
+            ctx.mcp_plugin_host.as_ref(),
+            ctx.approval_gate.as_ref(),
+            &policy,
+            &snapshot,
+            "run-dup-1",
+            &conv.id,
+            "plugin__dup-e2e__protocol_anomaly",
+            r#"{"mode": "duplicate_id"}"#,
+            &mut cancel_rx,
+            sink.as_ref(),
+        )
+        .await;
+
+        // Wait briefly for Frame 2 to be processed by background stdout reader (NO list_plugins() call!).
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        let persisted = ctx.store.get_plugin("dup-e2e").expect("get_plugin");
+        assert_eq!(
+            persisted.status,
+            PluginStatus::Disabled,
+            "async post-response duplicate_id MUST persist Disabled immediately to SQLite"
+        );
+        assert!(
+            persisted.last_error.is_some(),
+            "persisted record must record PLG-011 defect reason"
+        );
+
+        // Fresh AppContext simulating restart BEFORE list_plugins() still sees Disabled!
+        {
+            let restarted = AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File)
+                .expect("restarted ctx");
+            let rec = restarted.store.get_plugin("dup-e2e").expect("restarted get");
+            assert_eq!(rec.status, PluginStatus::Disabled);
+        }
+
+        // User explicitly re-enables plugin -> clears host fault state, list_plugins() stays Enabled,
+        // and next tool call lazily spawns & succeeds!
+        let reenabled = ctx.enable_plugin_tools("dup-e2e").expect("re-enable");
+        assert_eq!(reenabled.status, PluginStatus::Enabled);
+        let listed = ctx.list_plugins().expect("list_plugins after re-enable");
+        assert_eq!(
+            listed[0].status,
+            PluginStatus::Enabled,
+            "list_plugins must NOT flip re-enabled plugin back to Disabled"
+        );
+        let fresh_snap = PluginToolSnapshot::from_records(&listed);
+        let recovered = execute_plugin_tool(
+            ctx.store.as_ref(),
+            ctx.mcp_plugin_host.as_ref(),
+            ctx.approval_gate.as_ref(),
+            &policy,
+            &fresh_snap,
+            "run-dup-recovered",
+            &conv.id,
+            "plugin__dup-e2e__echo_text",
+            r#"{"text": "recovered-after-reenable"}"#,
+            &mut cancel_rx,
+            sink.as_ref(),
+        )
+        .await
+        .expect("re-enabled plugin must work after fault state cleared");
+        let PluginToolOutcome::Output(raw) = recovered else {
+            panic!("expected Output after re-enable");
+        };
+        assert!(raw.contains("recovered-after-reenable"));
+
+        ctx.mcp_plugin_host
+            .stop_plugin("dup-e2e")
+            .await
+            .expect("stop");
+    });
+}

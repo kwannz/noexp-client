@@ -93,6 +93,7 @@ impl AppContext {
             updated_at: String::new(),
         };
         let saved = self.store.upsert_plugin(&record)?;
+        self.mcp_plugin_host.clear_fault_state(&saved.manifest.id);
         self.runner.invalidate_plugin_snapshot();
         Ok(saved)
     }
@@ -179,6 +180,7 @@ impl AppContext {
         record.status = PluginStatus::Enabled;
         record.last_error = None;
         let saved = self.store.upsert_plugin(&record)?;
+        self.mcp_plugin_host.clear_fault_state(&saved.manifest.id);
         self.runner.invalidate_plugin_snapshot();
         Ok(saved)
     }
@@ -221,6 +223,7 @@ impl AppContext {
                 );
             }
         }
+        self.mcp_plugin_host.clear_fault_state(plugin_id);
         let deleted = self.store.delete_plugin(plugin_id)?;
         self.runner.invalidate_plugin_snapshot();
         Ok(deleted)

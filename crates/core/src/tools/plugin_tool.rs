@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::guard::{
     assess_ssh_command_with_policy, evaluate_browser_risk_with_policy, AskGate, AskOutcome,
     GuardPolicy, RiskFinding,
@@ -315,6 +316,27 @@ impl PluginSnapshotCache {
         Ok(built)
     }
 
+    pub fn load_run_context(
+        &self,
+        store: &dyn Store,
+    ) -> AppResult<(Arc<PluginToolSnapshot>, Arc<GuardPolicy>)> {
+        let snapshot = self.get_or_load(store)?;
+        let policy = Arc::new(if snapshot.is_empty() {
+            GuardPolicy::default()
+        } else {
+            load_guard_policy_for_target(store, "plugin")
+        });
+        Ok((snapshot, policy))
+    }
+
+    pub fn invalidate_if_plugin_fault<T>(&self, res: &AppResult<T>) {
+        if let Err(err) = res {
+            if err.code() == "PLG-010" || err.code() == "PLG-011" {
+                self.invalidate();
+            }
+        }
+    }
+
     pub fn invalidate(&self) {
         let mut guard = match self.cached.write() {
             Ok(g) => g,
@@ -589,12 +611,20 @@ pub async fn execute_plugin_tool(
             });
             Ok(PluginToolOutcome::Output(serde_json::to_string(&payload)?))
         }
-        Err(AppError::Cancelled(_)) => {
-            emit_plugin_bg(
-                BackgroundTaskStatus::Cancelled,
-                "cancelled",
-                format!("Plugin tool '{}' cancelled", snap_tool.qualified_name),
-            );
+        Err(AppError::Cancelled(msg)) => {
+            if msg.starts_with("[unconfirmed]") {
+                emit_plugin_bg(
+                    BackgroundTaskStatus::MayStillBeRunning,
+                    "may_still_be_running",
+                    "Plugin did not confirm cancellation; local process stopped, external work may still be running".to_string(),
+                );
+            } else {
+                emit_plugin_bg(
+                    BackgroundTaskStatus::Cancelled,
+                    "cancelled",
+                    format!("Plugin tool '{}' cancelled", snap_tool.qualified_name),
+                );
+            }
             Ok(PluginToolOutcome::Cancelled)
         }
         Err(err) => {
