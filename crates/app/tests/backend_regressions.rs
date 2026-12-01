@@ -124,7 +124,7 @@ fn configure_gateway(ctx: &AppContext, base_url: &str, strict_grounding: bool) {
     let mut cfg: GlobalConfig = ctx.store.get_config().expect("get config");
     cfg.gateway_base_url = base_url.to_string();
     cfg.api_key = String::new();
-    cfg.default_permission_mode = PermissionMode::Auto;
+    cfg.default_permission_mode = PermissionMode::Yolo;
     cfg.strict_grounding = strict_grounding;
     ctx.store.save_config(&cfg).expect("save config");
 }
@@ -145,8 +145,9 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
         let conv = ctx
             .create_conversation(Some("Plan Align".to_string()), None, None)
             .expect("create conv");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
-            .expect("set auto");
+        ctx.store
+            .update_conversation_permission(&conv.id, PermissionMode::Yolo)
+            .expect("set yolo");
         ctx.bind_workspace(&conv.id, Some(&dir.path().to_string_lossy()))
             .expect("bind workspace");
 
@@ -181,7 +182,7 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
             .expect("approve plan");
         assert_eq!(approved.stage, WorkflowStage::Execute);
         let after_approve = ctx.store.get_conversation(&conv.id).expect("after approve");
-        assert_eq!(after_approve.permission_mode, PermissionMode::Supervised);
+        assert_eq!(after_approve.permission_mode, PermissionMode::Collaborate);
 
         // 3. Verify in Supervised mode routes PermissionVerdict::Ask through AskGate
         let ask_count = Arc::new(AtomicUsize::new(0));

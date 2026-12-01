@@ -35,11 +35,9 @@ export function PermissionModePill({
             "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium border transition-colors",
             mode === "plan"
               ? "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/40"
-              : mode === "auto_edit"
-                ? "bg-[var(--accent-emerald-soft)] text-accent-emerald border-accent-emerald/40"
-                : mode === "auto"
-                  ? "bg-[var(--accent-rose-soft)] text-accent-rose border-accent-rose/40"
-                  : "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40",
+              : mode === "yolo"
+                ? "bg-[var(--accent-rose-soft)] text-accent-rose border-accent-rose/40"
+                : "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40",
           )}
         >
           <Shield className="h-3 w-3 shrink-0" />

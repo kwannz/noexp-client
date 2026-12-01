@@ -678,4 +678,10 @@ impl Store for SqliteStore {
     fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()> {
         SqliteStore::save_hook_approval(self, workspace_root, config_sha256)
     }
+    fn has_conversation_file_edit_grant(&self, conversation_id: &str) -> AppResult<bool> {
+        SqliteStore::has_conversation_file_edit_grant(self, conversation_id)
+    }
+    fn grant_conversation_file_edit(&self, conversation_id: &str) -> AppResult<()> {
+        SqliteStore::grant_conversation_file_edit(self, conversation_id)
+    }
 }

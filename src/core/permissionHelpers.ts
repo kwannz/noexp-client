@@ -2,14 +2,13 @@ import type { AskRequest, PermissionMode } from "@/core/bindings";
 
 export const PERMISSION_MODE_ORDER: readonly PermissionMode[] = [
   "plan",
-  "supervised",
-  "auto_edit",
-  "auto",
+  "collaborate",
+  "yolo",
 ];
 
 export function cyclePermissionMode(current: PermissionMode): PermissionMode {
   const idx = PERMISSION_MODE_ORDER.indexOf(current);
-  if (idx < 0) return "supervised";
+  if (idx < 0) return "collaborate";
   return PERMISSION_MODE_ORDER[(idx + 1) % PERMISSION_MODE_ORDER.length];
 }
 

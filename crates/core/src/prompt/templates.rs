@@ -47,8 +47,8 @@ const THINKING_DISABLED_LINE: &str = "Chain-of-Thought Protocol: Deep thinking i
 pub fn permission_mode_prompt_label(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Plan => "plan",
-        PermissionMode::Supervised | PermissionMode::AutoEdit => "collaborate",
-        PermissionMode::Auto => "yolo",
+        PermissionMode::Collaborate => "collaborate",
+        PermissionMode::Yolo => "yolo",
     }
 }
 

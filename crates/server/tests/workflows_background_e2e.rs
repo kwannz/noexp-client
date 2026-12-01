@@ -373,8 +373,8 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
     cfg.gateway_base_url = gateway_url;
     cfg.api_key = "test-key".to_string();
     cfg.default_model = "gpt-4o".to_string();
-    cfg.default_permission_mode = PermissionMode::AutoEdit;
-    cfg.command_allow_prefixes = vec!["node --test:*".to_string()];
+    cfg.default_permission_mode = PermissionMode::Collaborate;
+    cfg.command_allow_prefixes = vec!["node --test:*".to_string(), "sleep:*".to_string()];
     cfg.strict_grounding = false;
     assert_eq!(
         post_cmd(port, &auth_headers, &Command::SaveConfig { config: cfg.clone() })
@@ -436,7 +436,39 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         .body,
     )
     .expect("run1");
+    // Approve the Collaborate file-edit Ask with ApproveForConversation to test M5 conversation grant.
+    let origin_ask = origin.clone();
+    let cookie_ask = cookie.clone();
+    let csrf_ask = csrf.clone();
+    let ask_approver = tokio::spawn(async move {
+        let headers = [
+            ("Origin", origin_ask.as_str()),
+            ("Cookie", cookie_ask.as_str()),
+            ("X-Noexp-CSRF", csrf_ask.as_str()),
+        ];
+        for _ in 0..80 {
+            let resp = post_cmd(port, &headers, &Command::ListPendingAsks).await;
+            if let Ok(asks) = serde_json::from_str::<Vec<kernel::AskRequest>>(&resp.body) {
+                if let Some(req) = asks.into_iter().next() {
+                    let _ = post_cmd(
+                        port,
+                        &headers,
+                        &Command::ResolveAsk {
+                            request_id: req.request_id,
+                            approved: true,
+                            note: None,
+                            decision: Some(kernel::AskDecision::ApproveForConversation),
+                        },
+                    )
+                    .await;
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    });
     let trace1 = wait_for_run_completed(port, &auth_headers, &run1.run_id).await;
+    let _ = ask_approver.await;
     assert!(
         trace1
             .iter()
@@ -551,7 +583,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &auth_headers,
             &Command::SetConversationPermission {
                 conversation_id: conv.id.clone(),
-                mode: PermissionMode::Auto,
+                mode: PermissionMode::Collaborate,
             },
         )
         .await
@@ -701,7 +733,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &auth_headers,
             &Command::SetConversationPermission {
                 conversation_id: conv.id.clone(),
-                mode: PermissionMode::Auto,
+                mode: PermissionMode::Collaborate,
             },
         )
         .await

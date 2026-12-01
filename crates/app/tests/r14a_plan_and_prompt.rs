@@ -111,6 +111,7 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         ctx.bind_workspace(&conv.id, Some(&ws_str))
             .expect("bind workspace");
         ctx.set_conversation_permission(&conv.id, PermissionMode::Plan)
+            .await
             .expect("set plan mode");
         ctx.save_workflow_plan(WorkflowState {
             conversation_id: conv.id.clone(),
@@ -343,6 +344,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
         ctx.bind_workspace(&conv.id, Some(&repo.to_string_lossy()))
             .expect("bind workspace");
         ctx.set_conversation_permission(&conv.id, PermissionMode::Plan)
+            .await
             .expect("set Plan mode");
 
         // --- Run 1: Plan mode -> submit_plan ends run cleanly in 1 gateway request ---

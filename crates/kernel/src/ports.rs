@@ -149,6 +149,8 @@ pub trait Store: Send + Sync {
     fn list_terminal_history(&self, _conversation_id: Option<&str>, _limit: usize) -> AppResult<Vec<TerminalExecResult>> { Ok(Vec::new()) }
     fn get_hook_approval(&self, _workspace_root: &str) -> AppResult<Option<String>> { Ok(None) }
     fn save_hook_approval(&self, _workspace_root: &str, _config_sha256: &str) -> AppResult<()> { Ok(()) }
+    fn has_conversation_file_edit_grant(&self, _conversation_id: &str) -> AppResult<bool> { Ok(false) }
+    fn grant_conversation_file_edit(&self, _conversation_id: &str) -> AppResult<()> { Ok(()) }
 }
 
 /// 2. Model gateway HTTP/SSE streaming & catalog port (`crates/net`).

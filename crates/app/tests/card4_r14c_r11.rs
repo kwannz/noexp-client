@@ -255,7 +255,7 @@ fn r14c_plain_pass_verifier_output_fails_and_records_raw_output_in_run_trace() {
         .expect("conv");
     ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path")))
         .expect("bind");
-    ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
+    ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo)
         .expect("perm");
 
     let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -415,7 +415,7 @@ fn r14c_read_only_roles_blocked_from_write_and_edit_at_runtime_and_v2_worker_jso
             .expect("conv");
         ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path")))
             .expect("bind");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
+        ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo)
             .expect("perm");
 
         let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
@@ -511,7 +511,7 @@ fn r11_background_command_watch_regex_wakes_idle_conversation_within_1s_and_manu
             .expect("conv");
         ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path")))
             .expect("bind");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
+        ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo)
             .expect("perm");
 
         let t_run_start = std::time::Instant::now();
@@ -618,7 +618,7 @@ fn r11_inject_queues_into_active_run_between_tool_batches() {
             .expect("conv");
         ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path")))
             .expect("bind");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
+        ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo)
             .expect("perm");
 
         let sink = ctx.broadcast_sink();
@@ -731,7 +731,7 @@ fn r11_enforces_max_4_concurrent_bg_cmds_and_cleans_up_on_conversation_delete() 
             .expect("conv");
         ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws path")))
             .expect("bind");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::Auto)
+        ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo)
             .expect("perm");
 
         let sink = ctx.broadcast_sink();
@@ -843,7 +843,7 @@ fn r11_injected_background_output_is_wrapped_taints_remember_askgate_and_blocks_
         let conv = ctx.create_conversation(Some("R11 Taint Idle".into()), Some("gpt-4.1".into()), None).expect("conv");
         ctx.mount_palaces(&conv.id, &["p-r11-sec".to_string()]).expect("mount");
         ctx.bind_workspace(&conv.id, Some(ws_dir.path().to_str().expect("ws"))).expect("bind");
-        ctx.set_conversation_permission(&conv.id, PermissionMode::Auto).expect("perm");
+        ctx.store.update_conversation_permission(&conv.id, PermissionMode::Yolo).expect("perm");
 
         let mut rx = ctx.subscribe_events_from(None).rx;
         let sink = ctx.broadcast_sink();

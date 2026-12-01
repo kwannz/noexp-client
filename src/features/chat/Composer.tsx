@@ -101,7 +101,7 @@ export function Composer({
   onClearPreset,
   onOpenSkillsDrawer,
   onSelectSpace,
-  permissionMode = "supervised",
+  permissionMode = "collaborate",
   onChangePermissionMode,
   reasoningEffort = "default",
   onChangeReasoningEffort,

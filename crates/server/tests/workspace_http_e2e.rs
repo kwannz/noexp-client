@@ -362,12 +362,12 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         sse_tool_call(
             "call_sup_term1",
             "workspace_terminal_exec",
-            r#"{"command":"git status --short"}"#,
+            r#"{"command":"git cat-file -p HEAD:notes.txt"}"#,
         ),
         sse_tool_call(
             "call_sup_term2",
             "workspace_terminal_exec",
-            r#"{"command":"git status --porcelain"}"#,
+            r#"{"command":"git cat-file -t HEAD"}"#,
         ),
         sse_text_reply("All workspace steps completed."),
     ];
@@ -497,7 +497,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         &auth_headers,
         &Command::SetConversationPermission {
             conversation_id: conv.id.clone(),
-            mode: PermissionMode::Supervised,
+            mode: PermissionMode::Collaborate,
         },
     )
     .await;
@@ -529,16 +529,16 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         wait_and_resolve_pending_approval(port, &auth_headers, AskDecision::ApproveOnce).await;
     assert!(write_req.summary.contains("notes.txt"));
 
-    // Approval #2: first git status command -> AllowSessionPrefix { prefix: "git status:*" }
+    // Approval #2: first non-readonly git cat-file command -> AllowSessionPrefix { prefix: "git cat-file:*" }
     let term1_req = wait_and_resolve_pending_approval(
         port,
         &auth_headers,
         AskDecision::AllowSessionPrefix {
-            prefix: "git status:*".to_string(),
+            prefix: "git cat-file:*".to_string(),
         },
     )
     .await;
-    assert!(term1_req.summary.contains("git status --short"));
+    assert!(term1_req.summary.contains("git cat-file -p HEAD:notes.txt"));
 
     // Second git status command must pass WITHOUT a third AskGate approval!
     let trace2 = wait_for_run_completed(port, &auth_headers, &run2.run_id).await;
@@ -618,7 +618,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         &auth_headers,
         &Command::SetConversationPermission {
             conversation_id: conv.id.clone(),
-            mode: PermissionMode::Auto,
+            mode: PermissionMode::Yolo,
         },
     )
     .await;

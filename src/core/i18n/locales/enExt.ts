@@ -332,19 +332,18 @@ export const enExt = {
 
   // Permission Modes (perm.*)
   "perm.mode.plan": "Plan",
-  "perm.mode.supervised": "Supervised",
-  "perm.mode.auto_edit": "Auto Edit",
-  "perm.mode.auto": "Auto",
+  "perm.mode.collaborate": "Collaborate",
+  "perm.mode.yolo": "YOLO",
   "perm.desc.plan": "Read-only planning. Blocks all file writes and mutating commands.",
-  "perm.desc.supervised": "Ask before every file write or terminal command.",
-  "perm.desc.auto_edit": "Auto-approve workspace file edits; still ask before terminal commands.",
-  "perm.desc.auto": "Auto-run sandboxed edits & allowed commands; fixed safety redlines still require confirmation.",
+  "perm.desc.collaborate": "Ask before workspace file edits or non-readonly commands; allows conversation-scoped file-edit grants.",
+  "perm.desc.yolo": "Auto-run sandboxed edits & commands inside a dedicated Git worktree; outside-workspace writes are denied and fixed safety rules still ask.",
   "perm.cycleTooltip": "Permission mode: {mode} (Shift+Tab to cycle)",
   "perm.selectorTitle": "Permission Mode",
   "perm.shiftTabHint": "Shift+Tab",
 
-  // Ask Session Prefix (ask.*)
+  // Ask Session Prefix & Conversation File-Edit Grant (ask.*)
   "ask.allowSessionPrefix": "Allow prefix for session ({prefix})",
+  "ask.allowConversationFileEdits": "Allow file edits in this conversation",
 
   // Managed Local Terminal (terminal.*)
   "terminal.title": "Local Terminal",

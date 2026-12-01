@@ -206,7 +206,7 @@ pub(crate) async fn prepare_sub_run_prompt_and_sources(
 ) -> (Option<Conversation>, CompiledPrompt, Arc<Vec<String>>) {
     let (bound_conv, sub_mode) = match store.get_conversation(conversation_id) {
         Ok(conv) => {
-            let mode = conv.permission_mode;
+            let mode = crate::guard::delegated_permission_mode(conv.permission_mode);
             (Some(conv), mode)
         }
         Err(err) => {

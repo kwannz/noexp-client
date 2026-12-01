@@ -23,10 +23,12 @@ use uuid::Uuid;
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
 use crate::guard::{
-    evaluate_workspace_action, resolve_sandboxed_path, PermissionVerdict, WorkspaceAction,
+    evaluate_workspace_action_with_grants, resolve_sandboxed_path, PermissionVerdict,
+    WorkspaceAction,
 };
 use crate::tools::workspace_tools::{
-    enforce_verdict, record_workspace_trace, WorkspaceToolContext, MAX_WORKSPACE_READ_BYTES,
+    conversation_has_file_edit_grant, enforce_verdict, record_workspace_trace,
+    WorkspaceToolContext, MAX_WORKSPACE_READ_BYTES,
 };
 use kernel::{AppError, AppResult, ErrorClass};
 
@@ -96,11 +98,13 @@ pub async fn execute_workspace_edit_file(
     // 1. Evaluate 4-tier permission matrix + sandbox/sensitive checks FIRST so Plan mode
     //    always surfaces PRM-010 and escapes/secrets always surface GRD-030/GRD-031.
     let session_prefixes = ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id);
-    let verdict = evaluate_workspace_action(
+    let file_edits_granted = conversation_has_file_edit_grant(ctx);
+    let verdict = evaluate_workspace_action_with_grants(
         ctx.workspace_root,
         ctx.permission_mode,
         ctx.config,
         &session_prefixes,
+        file_edits_granted,
         WorkspaceAction::WriteFile { path: &raw },
     );
     if let PermissionVerdict::Deny { code, reason, .. } = &verdict {

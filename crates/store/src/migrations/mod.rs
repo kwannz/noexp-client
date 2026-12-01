@@ -19,6 +19,7 @@ mod v012_schedule_timeout;
 mod v013_hook_approvals;
 mod v014_model_routing_plan;
 mod v015_conversation_browser_space;
+mod v016_modes_and_skill_approvals;
 
 pub struct Migration {
     pub version: u32,
@@ -102,9 +103,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "conversation_browser_space",
         apply: v015_conversation_browser_space::apply,
     },
+    Migration {
+        version: 16,
+        name: "modes_and_skill_approvals",
+        apply: v016_modes_and_skill_approvals::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 15;
+pub const LATEST_SCHEMA_VERSION: u32 = 16;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -534,14 +540,14 @@ mod tests {
         assert_eq!(reopened.list_work_tasks(None, Some("software_engineer"), None).expect("list tasks").len(), 1);
         assert!(reopened.delete_work_task(&task.id).expect("delete task"));
 
-        // Verify v009 Round 3 tables & GlobalConfig / Conversation extensions
+        // Verify v009/v016 Round 3 & Card 6 tables & GlobalConfig / Conversation extensions
         let mut cfg = reopened.get_config().expect("get v009 config");
-        cfg.default_permission_mode = kernel::PermissionMode::AutoEdit;
+        cfg.default_permission_mode = kernel::PermissionMode::Collaborate;
         cfg.command_allow_prefixes = vec!["cargo test:*".to_string()];
         cfg.command_deny_prefixes = vec!["git push --force:*".to_string()];
         cfg.strict_grounding = true;
         let saved_cfg = reopened.save_config(&cfg).expect("save v009 config");
-        assert_eq!(saved_cfg.default_permission_mode, kernel::PermissionMode::AutoEdit);
+        assert_eq!(saved_cfg.default_permission_mode, kernel::PermissionMode::Collaborate);
         assert_eq!(saved_cfg.command_allow_prefixes, vec!["cargo test:*".to_string()]);
         assert_eq!(saved_cfg.command_deny_prefixes, vec!["git push --force:*".to_string()]);
         assert!(saved_cfg.strict_grounding);

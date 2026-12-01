@@ -16,6 +16,7 @@ export interface AskCardViewModel {
   isFingerprint: boolean;
   mergedItems: string[];
   allowApproveForRun: boolean;
+  allowConversationFileEdits: boolean;
 }
 
 const KIND_KEYS: Record<AskKind, TranslationKey> = {
@@ -46,6 +47,8 @@ export function buildAskCardViewModel(req: AskRequest): AskCardViewModel {
     req.ruleLayer !== "fixed" &&
     req.kind !== "trust_host" &&
     req.category !== "payment";
+  const allowConversationFileEdits =
+    req.ruleLayer !== "fixed" && req.ruleId?.trim() === "perm.collaborate_write";
 
   return {
     kind: req.kind,
@@ -60,5 +63,6 @@ export function buildAskCardViewModel(req: AskRequest): AskCardViewModel {
       ? req.mergedItems.filter((item) => Boolean(item && item.trim()))
       : [],
     allowApproveForRun,
+    allowConversationFileEdits,
   };
 }

@@ -231,7 +231,7 @@ mod tests {
             window_is_estimated: false,
             enable_thinking: false,
             enable_browser: false,
-            mode: kernel::PermissionMode::Supervised,
+            mode: kernel::PermissionMode::Collaborate,
             runtime_info: "",
             project_context: None,
             active_plan: None,

@@ -474,7 +474,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
         window_is_estimated: false,
         enable_thinking: false,
         enable_browser: false,
-        mode: kernel::PermissionMode::Supervised,
+        mode: kernel::PermissionMode::Collaborate,
         runtime_info: "",
         project_context: None,
         active_plan: None,

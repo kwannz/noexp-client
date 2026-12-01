@@ -235,6 +235,20 @@ export function AskBanner({
               {tr("ask.allowSessionPrefix", { prefix: sessionPrefix })}
             </Button>
           )}
+          {vm.allowConversationFileEdits && (
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="ask-allow-conversation-file-edits"
+              onClick={() =>
+                onResolve(active.requestId, true, {
+                  decision: "approve_for_conversation",
+                })
+              }
+            >
+              {tr("ask.allowConversationFileEdits")}
+            </Button>
+          )}
           {vm.allowApproveForRun && (
             <Button
               variant="outline"

@@ -19,6 +19,8 @@ use kernel::{
 };
 
 use crate::guard::guardrails::{assess_ssh_command_with_policy, AskGate, AskOutcome};
+use crate::guard::mode_policy::{evaluate_mode_policy, M5Action, ModePolicyContext, SubsystemAction};
+use crate::guard::workspace_sandbox::{is_read_only_inspection_command, PermissionVerdict};
 use crate::guard::rules::GuardPolicy;
 use crate::guard::user_rules::load_guard_policy_for_target;
 use crate::tools::plugin_tool::{
@@ -156,6 +158,25 @@ impl<'a> ToolExecContext<'a> {
         let args: BrowserToolArgs = serde_json::from_str(&tc.arguments).map_err(|e| {
             AppError::InvalidInput(format!("Invalid ego_browser_run arguments: {e}"))
         })?;
+        let conv_mode = match self.store.get_conversation(self.conversation_id) {
+            Ok(conv) => conv.permission_mode,
+            Err(err) => {
+                tracing::warn!(code = "BRW-038", conversation_id = %self.conversation_id, error = %err, "Failed to read conversation permission mode; defaulting to Plan");
+                kernel::PermissionMode::Plan
+            }
+        };
+        let has_browser_mutation = args
+            .actions
+            .iter()
+            .any(|a| matches!(a, BrowserAction::Click { .. } | BrowserAction::Fill { .. }));
+        let sub_act = if has_browser_mutation { SubsystemAction::BrowserMutating } else { SubsystemAction::BrowserReadOnly };
+        let empty_cfg = kernel::GlobalConfig::default();
+        if let PermissionVerdict::Deny { code, reason, .. } = evaluate_mode_policy(
+            &ModePolicyContext { workspace_root: std::path::Path::new("."), mode: conv_mode, config: &empty_cfg, session_allowed_prefixes: &[], conversation_file_edits_granted: false },
+            M5Action::Subsystem(sub_act),
+        ) {
+            return Err(AppError::coded(code, kernel::ErrorClass::UserFixable, reason));
+        }
 
         let existing_spaces = match self.browser.list_spaces().await {
             Ok(spaces) => spaces,
@@ -369,6 +390,21 @@ impl<'a> ToolExecContext<'a> {
 
         let args: SshToolArgs = serde_json::from_str(&tc.arguments)
             .map_err(|e| AppError::InvalidInput(format!("Invalid ssh_exec arguments: {e}")))?;
+        let conv_mode = match self.store.get_conversation(self.conversation_id) {
+            Ok(conv) => conv.permission_mode,
+            Err(err) => {
+                tracing::warn!(code = "BRW-038", conversation_id = %self.conversation_id, error = %err, "Failed to read conversation permission mode; defaulting to Plan");
+                kernel::PermissionMode::Plan
+            }
+        };
+        let sub_act = if is_read_only_inspection_command(&args.command) { SubsystemAction::SshReadOnly } else { SubsystemAction::SshMutating };
+        let empty_cfg = kernel::GlobalConfig::default();
+        if let PermissionVerdict::Deny { code, reason, .. } = evaluate_mode_policy(
+            &ModePolicyContext { workspace_root: std::path::Path::new("."), mode: conv_mode, config: &empty_cfg, session_allowed_prefixes: &[], conversation_file_edits_granted: false },
+            M5Action::Subsystem(sub_act),
+        ) {
+            return Err(AppError::coded(code, kernel::ErrorClass::UserFixable, reason));
+        }
 
         let profile = self.ssh.get_profile(&args.profile_id).await?;
         let live_policy = load_guard_policy_for_target(self.store, "ssh");
