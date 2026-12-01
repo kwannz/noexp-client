@@ -54,7 +54,7 @@ impl AppContext {
         let base_url = config.gateway_base_url.trim();
         if base_url.is_empty()
             || (config.api_key.trim().is_empty()
-                && !net::enhancer::is_loopback_gateway_url(base_url))
+                && !kernel::is_loopback_gateway_url(base_url))
         {
             return Ok(Vec::new());
         }
@@ -248,10 +248,7 @@ impl AppContext {
         skill_id: Option<&str>,
         model_id: Option<&str>,
     ) -> AppResult<PromptEnhanceResult> {
-        let mut config = self.store.get_config()?;
-        if let Some(mid) = model_id.map(str::trim).filter(|s| !s.is_empty()) {
-            config.default_model = mid.to_string();
-        }
+        let config = self.store.get_config()?;
         let preset = match skill_id.map(str::trim).filter(|s| !s.is_empty()) {
             Some(pid) => self.store.get_skill(pid)?,
             None => None,
@@ -261,6 +258,7 @@ impl AppContext {
             &config,
             raw_prompt,
             preset.as_ref(),
+            model_id,
         )
         .await
     }

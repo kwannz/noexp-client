@@ -7,9 +7,11 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
+  ReasoningEffort,
   Skill,
   SshHostSummary,
 } from "@/core/bindings";
+import { clampReasoningEffort, getSupportedEfforts } from "@/core/models";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -163,9 +165,26 @@ export function App() {
     showToast,
   });
 
-  // Reasoning models auto-enable deep thinking without a manual composer switch (Section 6.4).
-  const enableThinking =
-    activeModel?.tags.some((tag) => tag.toLowerCase() === "reasoning") ?? false;
+  const [reasoningEffort, setReasoningEffort] =
+    useState<ReasoningEffort>("default");
+
+  useEffect(() => {
+    const next =
+      treeView?.conversation.reasoningEffort ??
+      config?.defaultReasoningEffort ??
+      "default";
+    setReasoningEffort(next);
+  }, [
+    treeView?.conversation.id,
+    treeView?.conversation.reasoningEffort,
+    config?.defaultReasoningEffort,
+  ]);
+
+  const effectiveReasoningEffort = useMemo(
+    () => clampReasoningEffort(reasoningEffort, getSupportedEfforts(activeModel)),
+    [reasoningEffort, activeModel],
+  );
+  const enableThinking = effectiveReasoningEffort !== "default";
 
   const {
     refreshConversations,
@@ -223,6 +242,7 @@ export function App() {
     attachments,
     setAttachments,
     enableThinking,
+    reasoningEffort: effectiveReasoningEffort,
     enableBrowser,
     setEnableBrowser,
     isEnhancing,
@@ -651,6 +671,8 @@ export function App() {
             onChangePermissionMode={(mode) =>
               void handleChangePermissionMode(mode)
             }
+            reasoningEffort={effectiveReasoningEffort}
+            onChangeReasoningEffort={setReasoningEffort}
           />
         </main>
 

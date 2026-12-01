@@ -13,6 +13,7 @@ and use fenced code blocks with explicit language tags when outputting code or p
 
 fn default_true() -> bool { true }
 fn default_calibration_factor() -> f64 { 1.0 }
+fn default_commit_style() -> String { "repo_conventions".to_string() }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "lowercase")]
 pub enum MessageRole { System, User, Assistant, Tool }
@@ -49,6 +50,8 @@ pub struct MessageNode {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum PermissionMode { Plan, #[default] Supervised, AutoEdit, Auto }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
+pub enum ReasoningEffort { #[default] Default, Low, Medium, High, Max }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct Conversation {
@@ -59,6 +62,7 @@ pub struct Conversation {
     #[serde(default)] pub browser_control_state: BrowserControlState,
     #[serde(default)] pub tags: Vec<String>,
     #[serde(default)] pub permission_mode: PermissionMode,
+    #[serde(default)] pub reasoning_effort: ReasoningEffort,
     #[serde(default)] #[ts(optional = nullable)] pub workspace_root: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub worktree_path: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub worktree_branch: Option<String>,
@@ -70,6 +74,7 @@ pub struct ModelSpec {
     pub id: String, pub name: String, pub provider: String, pub tags: Vec<String>,
     pub billing_multiplier: f64, pub context_window: u32, pub input_price_per_1k: f64,
     pub output_price_per_1k: f64, #[serde(default)] pub is_estimated: bool,
+    #[serde(default)] pub supported_efforts: Vec<ReasoningEffort>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -97,6 +102,10 @@ pub struct GlobalConfig {
     #[serde(default)] pub command_allow_prefixes: Vec<String>,
     #[serde(default)] pub command_deny_prefixes: Vec<String>,
     #[serde(default)] pub strict_grounding: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub auxiliary_model: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub commit_model: Option<String>,
+    #[serde(default)] pub default_reasoning_effort: ReasoningEffort,
+    #[serde(default = "default_commit_style")] pub commit_style: String,
 }
 impl Default for GlobalConfig {
     fn default() -> Self {
@@ -107,7 +116,9 @@ impl Default for GlobalConfig {
             default_model: DEFAULT_MODEL_ID.to_string(), max_self_heal_retries: 2,
             default_permission_mode: PermissionMode::Supervised,
             command_allow_prefixes: Vec::new(), command_deny_prefixes: Vec::new(),
-            strict_grounding: false,
+            strict_grounding: false, auxiliary_model: None, commit_model: None,
+            default_reasoning_effort: ReasoningEffort::Default,
+            commit_style: default_commit_style(),
         }
     }
 }
@@ -230,11 +241,13 @@ pub struct SendMessageRequest {
     pub model: Option<String>, #[serde(alias = "presetId")] pub skill_id: Option<String>,
     #[serde(default)] pub attachments: Vec<Attachment>,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub reasoning_effort: Option<ReasoningEffort>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RetryMessageRequest {
     pub conversation_id: String, pub target_assistant_id: String, pub model: String,
     #[serde(default)] pub enable_thinking: bool, #[serde(default)] pub enable_browser: bool,
+    #[serde(default)] #[ts(optional = nullable)] pub reasoning_effort: Option<ReasoningEffort>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct RunStartedResponse {
@@ -489,15 +502,19 @@ pub struct TerminalExecResult {
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum WorkflowStage { #[default] Plan, AwaitingApproval, Execute, Verify, Completed, Cancelled }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct WorkflowPlanStep {
     pub id: String, pub title: String, #[serde(default)] pub done: bool,
     #[serde(default)] #[ts(optional = nullable)] pub verify_cmd: Option<String>,
+    #[serde(default)] pub detail: String, #[serde(default)] pub files: Vec<String>,
+    #[serde(default)] pub commands: Vec<String>, #[serde(default)] pub risk: String,
+    #[serde(default)] #[ts(optional = nullable)] pub evidence: Option<String>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct WorkflowState {
     pub conversation_id: String, #[serde(default)] pub stage: WorkflowStage,
     #[serde(default)] pub summary: String, #[serde(default)] pub steps: Vec<WorkflowPlanStep>,
+    #[serde(default)] pub verification: Vec<String>, #[serde(default)] pub open_questions: Vec<String>,
     #[serde(default)] pub grounding_warnings: Vec<String>, #[serde(default)] pub read_files: Vec<String>,
     #[serde(default)] pub verified_commands: Vec<String>, #[serde(default)] pub updated_at: String,
 }

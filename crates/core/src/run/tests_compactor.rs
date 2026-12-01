@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use drivers::{MockBrowserDriver, MockSshExecutor};
 use kernel::{
     AppError, AppResult, CompactionLevel, EventSink, GatewayReportedUsage, GlobalConfig,
-    RunEvent, MessageRole, ModelClient, ModelSpec, ModelStreamRequest, Skill,
+    RunEvent, MessageRole, ModelClient, ModelSpec, ModelStreamRequest,
     SendMessageRequest, Store, StreamAttemptError, StreamAttemptOutput,
 };
 use net::HttpModelClient;
@@ -19,7 +19,7 @@ use store::SqliteStore;
 
 use crate::context::maybe_compact_context;
 use crate::guard::AskGate;
-use crate::prompt::compile_prompt_with_segments;
+use crate::prompt::{compile_prompt_with_segments, PromptCompileInput};
 use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::RunEngine;
 use crate::tools::SshManager;
@@ -85,15 +85,6 @@ impl ModelClient for SequenceClient {
 
     async fn sync_gateway_models(&self, _config: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         Ok(vec![])
-    }
-
-    async fn enhance_prompt(
-        &self,
-        _config: &GlobalConfig,
-        _raw_prompt: &str,
-        _preset: Option<&Skill>,
-    ) -> AppResult<Option<String>> {
-        Ok(None)
     }
 
     fn find_model(&self, model_id: &str) -> Option<ModelSpec> {
@@ -167,6 +158,7 @@ async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
             total_tokens: Some(4_020),
         },
         cancelled: false,
+        warnings: Vec::new(),
     })]));
     let (_dir, store, runner, conv_id) =
         setup_store_and_runner(client, "custom-unknown-model", "http://127.0.0.1:1/v1");
@@ -200,6 +192,7 @@ async fn c02_window_estimation_flag_and_prompt_tokens_calibration() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
     runner
@@ -236,6 +229,7 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -262,6 +256,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         }),
         // Post-turn background compaction call fails
         Err(StreamAttemptError {
@@ -301,6 +296,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare A");
     let out_a = runner_a
@@ -384,6 +380,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         }),
         // Post-turn asynchronous Level 3 model summary response.
         Ok(StreamAttemptOutput {
@@ -392,6 +389,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         }),
     ]));
     let (_dir, store, runner, conv_id) =
@@ -424,6 +422,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -462,20 +461,24 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
 
     let cfg = store.get_config().expect("cfg");
     let restored_segments = store.list_compaction_segments(&conv_id).expect("segs");
-    let compiled = compile_prompt_with_segments(
-        &cfg,
-        None,
-        None,
-        &restored_view.active_path,
-        &restored_segments,
-        &[],
-        0,
-        128_000,
-        1.0,
-        false,
-        false,
-        false,
-    );
+    let compiled = compile_prompt_with_segments(&PromptCompileInput {
+        config: &cfg,
+        preset: None,
+        rolling_summary: None,
+        active_path: &restored_view.active_path,
+        segments: &restored_segments,
+        rag_docs: &[],
+        stored_outputs_count: 0,
+        context_window: 128_000,
+        calibration_factor: 1.0,
+        window_is_estimated: false,
+        enable_thinking: false,
+        enable_browser: false,
+        mode: kernel::PermissionMode::Supervised,
+        runtime_info: "",
+        project_context: None,
+        active_plan: None,
+    });
     assert!(compiled
         .messages
         .iter()
@@ -494,6 +497,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         }),
         // 2nd call: main chat turn using compacted prompt
         Ok(StreamAttemptOutput {
@@ -502,6 +506,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         }),
     ]));
     let (_dir, store, runner, conv_id) =
@@ -535,6 +540,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -687,6 +693,7 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -724,6 +731,7 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare 2");
     let outcome_2 = runner
@@ -743,7 +751,8 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         3,
         "expected Turn 1 main + post-turn compaction + Turn 2 compacted main"
     );
-    assert!(reqs[1].contains("context compactor"));
+    assert!(reqs[1].contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
+    assert!(reqs[1].contains("<untrusted_history>"));
     assert!(reqs[2].contains("COMPACTED CONTEXT SUMMARY"));
     assert!(
         !reqs[2].contains("[turn_00]"),

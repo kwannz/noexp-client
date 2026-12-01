@@ -17,6 +17,7 @@ mod v010_run_lifecycle;
 mod v011_drop_legacy_ssh_profiles;
 mod v012_schedule_timeout;
 mod v013_hook_approvals;
+mod v014_model_routing_plan;
 
 pub struct Migration {
     pub version: u32,
@@ -90,9 +91,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "hook_approvals",
         apply: v013_hook_approvals::apply,
     },
+    Migration {
+        version: 14,
+        name: "model_routing_plan",
+        apply: v014_model_routing_plan::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 13;
+pub const LATEST_SCHEMA_VERSION: u32 = 14;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -568,11 +574,10 @@ mod tests {
                     title: "Update lexer".to_string(),
                     done: false,
                     verify_cmd: Some("cargo test".to_string()),
+                    ..Default::default()
                 }],
-                grounding_warnings: vec![],
                 read_files: vec!["src/lib.rs".to_string()],
-                verified_commands: vec![],
-                updated_at: String::new(),
+                ..Default::default()
             })
             .expect("save workflow");
         assert_eq!(wf.stage, kernel::WorkflowStage::AwaitingApproval);
@@ -639,5 +644,29 @@ mod tests {
                 .expect("get saved hook approval"),
             Some("abc123".to_string())
         );
+
+        // v014: verify auxiliary/commit model routing, commit_style, and reasoning_effort CRUD.
+        let mut cfg14 = reopened.get_config().expect("get v014 config");
+        cfg14.auxiliary_model = Some("gpt-4.1-mini".to_string());
+        cfg14.commit_model = Some("claude-3-5-haiku".to_string());
+        cfg14.default_reasoning_effort = kernel::ReasoningEffort::High;
+        cfg14.commit_style = "conventional_commits".to_string();
+        let saved14 = reopened.save_config(&cfg14).expect("save v014 config");
+        assert_eq!(saved14.auxiliary_model.as_deref(), Some("gpt-4.1-mini"));
+        assert_eq!(saved14.commit_model.as_deref(), Some("claude-3-5-haiku"));
+        assert_eq!(
+            saved14.default_reasoning_effort,
+            kernel::ReasoningEffort::High
+        );
+        assert_eq!(saved14.commit_style, "conventional_commits");
+
+        let inherited = reopened
+            .create_conversation(Some("Inherited Effort".to_string()), None, None)
+            .expect("create conv inheriting effort");
+        assert_eq!(inherited.reasoning_effort, kernel::ReasoningEffort::High);
+        let updated_effort = reopened
+            .update_conversation_reasoning_effort(&inherited.id, kernel::ReasoningEffort::Low)
+            .expect("update conv effort");
+        assert_eq!(updated_effort.reasoning_effort, kernel::ReasoningEffort::Low);
     }
 }

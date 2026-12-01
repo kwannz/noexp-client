@@ -60,6 +60,7 @@ export type { PluginRecord } from "./PluginRecord";
 export type { PluginStatus } from "./PluginStatus";
 export type { PluginToolInfo } from "./PluginToolInfo";
 export type { PromptEnhanceResult } from "./PromptEnhanceResult";
+export type { ReasoningEffort } from "./ReasoningEffort";
 export type { RetryMessageRequest } from "./RetryMessageRequest";
 export type { ReuseMetric } from "./ReuseMetric";
 export type { RiskCategory } from "./RiskCategory";

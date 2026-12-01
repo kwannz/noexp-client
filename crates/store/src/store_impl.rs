@@ -638,6 +638,13 @@ impl Store for SqliteStore {
     ) -> AppResult<kernel::Conversation> {
         SqliteStore::update_conversation_permission(self, conversation_id, mode)
     }
+    fn update_conversation_reasoning_effort(
+        &self,
+        conversation_id: &str,
+        effort: kernel::ReasoningEffort,
+    ) -> AppResult<kernel::Conversation> {
+        SqliteStore::update_conversation_reasoning_effort(self, conversation_id, effort)
+    }
     fn list_git_checkpoints(&self, conversation_id: &str) -> AppResult<Vec<kernel::GitCheckpoint>> {
         SqliteStore::list_git_checkpoints(self, conversation_id)
     }

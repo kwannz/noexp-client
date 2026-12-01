@@ -32,6 +32,7 @@ import {
   SegmentedControl,
 } from "@/ui/primitives";
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
+import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -74,6 +75,12 @@ export function isSettingsDraftDirty(
     draft.maxSelfHealRetries !== config.maxSelfHealRetries ||
     draft.defaultPermissionMode !== config.defaultPermissionMode ||
     draft.strictGrounding !== config.strictGrounding ||
+    (draft.auxiliaryModel ?? null) !== (config.auxiliaryModel ?? null) ||
+    (draft.commitModel ?? null) !== (config.commitModel ?? null) ||
+    (draft.defaultReasoningEffort ?? "default") !==
+      (config.defaultReasoningEffort ?? "default") ||
+    (draft.commitStyle || "repo_conventions") !==
+      (config.commitStyle || "repo_conventions") ||
     JSON.stringify(draft.commandAllowPrefixes) !==
       JSON.stringify(config.commandAllowPrefixes) ||
     JSON.stringify(draft.commandDenyPrefixes) !==
@@ -574,6 +581,15 @@ export function SettingsDrawer({
             {t("settings.priceUnitNote")}
           </p>
         </div>
+
+        {/* Auxiliary & Commit Model Routing + Reasoning Effort + Commit Style */}
+        <ModelRoutingSection
+          draft={draft}
+          models={models}
+          onChange={(patch) =>
+            setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+          }
+        />
 
         {/* Global User Rules */}
         <div className="space-y-1.5">

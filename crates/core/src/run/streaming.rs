@@ -91,6 +91,7 @@ impl RunEngine {
                     tool_calls: Vec::new(),
                     reported_usage: GatewayReportedUsage::default(),
                     cancelled: true,
+                    warnings: Vec::new(),
                 });
             }
 
@@ -118,6 +119,7 @@ impl RunEngine {
                 config,
                 model_id: &prepared.model_id,
                 enable_thinking: prepared.enable_thinking,
+                reasoning_effort: prepared.reasoning_effort,
                 openai_messages,
                 openai_tools,
                 claude_system,
@@ -142,6 +144,21 @@ impl RunEngine {
 
             match attempt_result {
                 Ok(output) => {
+                    for warning in &output.warnings {
+                        let warn_err =
+                            AppError::coded("NET-014", ErrorClass::Transient, warning.clone())
+                                .with_module(module_path!());
+                        trace.record(
+                            RunPhase::Streaming,
+                            turn,
+                            attempt,
+                            0,
+                            "reasoning_effort_downgraded",
+                            Some("NET-014"),
+                            warning.clone(),
+                        );
+                        emit_app_error(sink, prepared, &warn_err, None, false);
+                    }
                     if !output.cancelled {
                         let (prev_cap, next_cap) = self
                             .concurrency
@@ -263,6 +280,7 @@ impl RunEngine {
                                         tool_calls: Vec::new(),
                                         reported_usage: GatewayReportedUsage::default(),
                                         cancelled: true,
+                                        warnings: Vec::new(),
                                     });
                                 }
                             }

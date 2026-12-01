@@ -309,7 +309,8 @@ impl SqliteStore {
             "SELECT gateway_base_url, global_user_rules,
                     balance_usd, default_model, max_self_heal_retries,
                     default_permission_mode, command_allow_prefixes_json,
-                    command_deny_prefixes_json, strict_grounding
+                    command_deny_prefixes_json, strict_grounding,
+                    auxiliary_model, commit_model, default_reasoning_effort, commit_style
              FROM global_config WHERE id = 1",
             [],
             |row| {
@@ -317,6 +318,24 @@ impl SqliteStore {
                 let allow_raw: String = row.get(6)?;
                 let deny_raw: String = row.get(7)?;
                 let strict_i: i64 = row.get(8)?;
+                let auxiliary_model: Option<String> = row
+                    .get::<_, Option<String>>(9)?
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let commit_model: Option<String> = row
+                    .get::<_, Option<String>>(10)?
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let effort_raw: String = row.get(11)?;
+                let commit_style_raw: String = row.get(12)?;
+                let commit_style = {
+                    let trimmed = commit_style_raw.trim();
+                    if trimmed.is_empty() {
+                        "repo_conventions".to_string()
+                    } else {
+                        trimmed.to_string()
+                    }
+                };
                 Ok(GlobalConfig {
                     gateway_base_url: row.get(0)?,
                     api_key: stored_key.clone(),
@@ -337,6 +356,12 @@ impl SqliteStore {
                         "global_config.command_deny_prefixes_json",
                     ),
                     strict_grounding: strict_i != 0,
+                    auxiliary_model,
+                    commit_model,
+                    default_reasoning_effort: crate::conversations::parse_reasoning_effort(
+                        &effort_raw,
+                    ),
+                    commit_style,
                 })
             },
         )
@@ -382,6 +407,26 @@ impl SqliteStore {
         let deny_json = serde_json::to_string(&config.command_deny_prefixes)?;
         let perm_str = crate::workspace::permission_mode_str(config.default_permission_mode);
         let strict_i = if config.strict_grounding { 1 } else { 0 };
+        let auxiliary_model = config
+            .auxiliary_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let commit_model = config
+            .commit_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let effort_str =
+            crate::conversations::reasoning_effort_str(config.default_reasoning_effort);
+        let commit_style = {
+            let trimmed = config.commit_style.trim();
+            if trimmed.is_empty() {
+                "repo_conventions"
+            } else {
+                trimmed
+            }
+        };
 
         let conn = self.lock_conn()?;
         conn.execute(
@@ -395,7 +440,11 @@ impl SqliteStore {
                  default_permission_mode = ?6,
                  command_allow_prefixes_json = ?7,
                  command_deny_prefixes_json = ?8,
-                 strict_grounding = ?9
+                 strict_grounding = ?9,
+                 auxiliary_model = ?10,
+                 commit_model = ?11,
+                 default_reasoning_effort = ?12,
+                 commit_style = ?13
              WHERE id = 1",
             params![
                 normalized_url,
@@ -407,6 +456,10 @@ impl SqliteStore {
                 allow_json,
                 deny_json,
                 strict_i,
+                auxiliary_model,
+                commit_model,
+                effort_str,
+                commit_style,
             ],
         )
         .db()?;

@@ -3,10 +3,46 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::protocol::resolve_models_url;
-use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec};
+use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec, ReasoningEffort};
 
 const FALLBACK_INPUT_PRICE_PER_1K: f64 = 0.002;
 const FALLBACK_OUTPUT_PRICE_PER_1K: f64 = 0.008;
+
+pub(crate) fn model_supports_xhigh(model_id: &str) -> bool {
+    let lower = model_id.trim().to_ascii_lowercase();
+    lower.contains("o3-pro")
+        || lower.contains("o4-pro")
+        || lower.contains("gpt-5-pro")
+        || lower.contains("gpt-5.2-pro")
+        || lower.contains("gpt-5.4")
+        || lower.contains("xhigh")
+}
+
+fn supported_efforts_for_model(
+    model_id: &str,
+    provider: &str,
+    is_reasoning: bool,
+) -> Vec<ReasoningEffort> {
+    let lower = model_id.trim().to_ascii_lowercase();
+    if provider == "claude" || lower.contains("claude") || model_supports_xhigh(model_id) {
+        return vec![
+            ReasoningEffort::Default,
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+            ReasoningEffort::Max,
+        ];
+    }
+    if is_reasoning {
+        return vec![
+            ReasoningEffort::Default,
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+        ];
+    }
+    vec![ReasoningEffort::Default]
+}
 
 /// Private pricing/metadata lookup table used ONLY to enrich real model IDs
 /// returned by a live gateway `/v1/models` response or an active conversation.
@@ -28,6 +64,7 @@ fn known_model_metadata() -> Vec<ModelSpec> {
             input_price_per_1k: 0.003,
             output_price_per_1k: 0.015,
             is_estimated: false,
+            supported_efforts: supported_efforts_for_model("claude-sonnet-4", "claude", true),
         },
         ModelSpec {
             id: "gpt-4.1".to_string(),
@@ -43,6 +80,7 @@ fn known_model_metadata() -> Vec<ModelSpec> {
             input_price_per_1k: 0.002,
             output_price_per_1k: 0.008,
             is_estimated: false,
+            supported_efforts: supported_efforts_for_model("gpt-4.1", "openai", false),
         },
         ModelSpec {
             id: "o3-mini".to_string(),
@@ -54,6 +92,7 @@ fn known_model_metadata() -> Vec<ModelSpec> {
             input_price_per_1k: 0.0011,
             output_price_per_1k: 0.0044,
             is_estimated: false,
+            supported_efforts: supported_efforts_for_model("o3-mini", "openai", true),
         },
         ModelSpec {
             id: "deepseek-r1".to_string(),
@@ -65,6 +104,7 @@ fn known_model_metadata() -> Vec<ModelSpec> {
             input_price_per_1k: 0.00055,
             output_price_per_1k: 0.00219,
             is_estimated: false,
+            supported_efforts: supported_efforts_for_model("deepseek-r1", "openai", true),
         },
         ModelSpec {
             id: "gemini-2.5-pro".to_string(),
@@ -80,6 +120,7 @@ fn known_model_metadata() -> Vec<ModelSpec> {
             input_price_per_1k: 0.00125,
             output_price_per_1k: 0.01,
             is_estimated: false,
+            supported_efforts: supported_efforts_for_model("gemini-2.5-pro", "openai", true),
         },
     ]
 }
@@ -104,7 +145,7 @@ pub async fn sync_gateway_models(
         ));
     }
     let api_key = config.api_key.trim();
-    if api_key.is_empty() && !crate::enhancer::is_loopback_gateway_url(base_url) {
+    if api_key.is_empty() && !kernel::is_loopback_gateway_url(base_url) {
         return Err(AppError::coded(
             "NET-010",
             ErrorClass::UserFixable,
@@ -311,6 +352,9 @@ pub fn synthesize_model_spec(
         _ => (FALLBACK_INPUT_PRICE_PER_1K, FALLBACK_OUTPUT_PRICE_PER_1K, 1.0),
     };
 
+    let is_reasoning = tags.iter().any(|t| t == "Reasoning");
+    let supported_efforts = supported_efforts_for_model(id, &provider, is_reasoning);
+
     ModelSpec {
         id: id.to_string(),
         name: display_name.unwrap_or(id).to_string(),
@@ -321,5 +365,6 @@ pub fn synthesize_model_spec(
         input_price_per_1k,
         output_price_per_1k,
         is_estimated: true,
+        supported_efforts,
     }
 }

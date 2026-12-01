@@ -21,7 +21,10 @@ use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{RunEngine, PreparedRun};
 use crate::run::memory_recall::is_untrusted_tool;
-use crate::run::workspace_hooks::{execute_workspace_agent_tool, is_workspace_tool_name};
+use crate::run::workspace_hooks::{
+    execute_plan_agent_tool, execute_workspace_agent_tool, is_plan_agent_tool_name,
+    is_workspace_tool_name,
+};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
@@ -202,6 +205,17 @@ impl RunEngine {
                             Err(AppError::InvalidInput(
                                 "delegate executor is not configured for this runner".to_string(),
                             ))
+                        }
+                    } else if is_plan_agent_tool_name(&tc.name) {
+                        if *cancel_rx.borrow() {
+                            Ok(ToolExecOutcome::Cancelled(None))
+                        } else {
+                            execute_plan_agent_tool(
+                                &tc,
+                                runner.store.as_ref(),
+                                &conv_id,
+                                sink_ref.as_ref(),
+                            )
                         }
                     } else if is_workspace_tool_name(&tc.name) {
                         execute_workspace_agent_tool(

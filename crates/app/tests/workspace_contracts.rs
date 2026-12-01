@@ -162,11 +162,10 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                             title: "Write path canonicalizer".to_string(),
                             done: false,
                             verify_cmd: Some("echo contract-verified".to_string()),
+                            ..Default::default()
                         }],
-                        grounding_warnings: Vec::new(),
                         read_files: vec!["crates/core/src/guard/mod.rs".to_string()],
-                        verified_commands: Vec::new(),
-                        updated_at: String::new(),
+                        ..Default::default()
                     },
                 },
                 Arc::clone(&sink),

@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use drivers::{MockBrowserDriver, MockSshExecutor};
 use kernel::{
     AppError, AppResult, EventSink, GatewayReportedUsage, GlobalConfig, RunEvent, RunPhase,
-    ModelClient, ModelSpec, ModelStreamRequest, Skill, SendMessageRequest, Store,
+    ModelClient, ModelSpec, ModelStreamRequest, SendMessageRequest, Store,
     StreamAttemptError, StreamAttemptOutput, ToolCallRequest,
 };
 use store::SqliteStore;
@@ -113,15 +113,6 @@ impl ModelClient for ScriptedModelClient {
         Ok(vec![self.synthesize_model_spec("gpt-4.1")])
     }
 
-    async fn enhance_prompt(
-        &self,
-        _config: &GlobalConfig,
-        _raw_prompt: &str,
-        _preset: Option<&Skill>,
-    ) -> AppResult<Option<String>> {
-        Ok(None)
-    }
-
     fn find_model(&self, model_id: &str) -> Option<ModelSpec> {
         net::find_model(model_id)
     }
@@ -183,6 +174,7 @@ async fn h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -242,6 +234,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             }],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         },
     ))]));
     let (_dir, store, approvals, runner, conv_id) = setup_runner(client);
@@ -257,6 +250,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -303,6 +297,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             }],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         })),
         ScriptStep::Panic("boom on turn 2".to_string()),
     ]));
@@ -317,6 +312,7 @@ async fn h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
+            reasoning_effort: None,
         })
         .expect("prepare2");
 
@@ -356,6 +352,7 @@ async fn h3_cancel_interrupts_retry_backoff_promptly() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: false,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -398,6 +395,7 @@ async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
             }],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         })),
         // Turn 2, attempt 0: streams partial text then fails transiently
         ScriptStep::StreamThenFail {
@@ -416,6 +414,7 @@ async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         })),
     ]));
     let (_dir, store, _approvals, runner, conv_id) = setup_runner(client);
@@ -431,6 +430,7 @@ async fn h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output() {
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
+            reasoning_effort: None,
         })
         .expect("prepare");
 
@@ -490,6 +490,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             tool_calls: vec![repeated_call.clone()],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         })),
         // Repeat 2 (allowed; max_repeat_signature == 2)
         ScriptStep::Return(Ok(StreamAttemptOutput {
@@ -498,6 +499,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             tool_calls: vec![repeated_call.clone()],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         })),
         // Repeat 3 (triggers LoopBroken -> tool-less wrap-up!)
         ScriptStep::Return(Ok(StreamAttemptOutput {
@@ -506,6 +508,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             tool_calls: vec![repeated_call],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         })),
         // Wrap-up turn (MUST have zero tools)
         ScriptStep::AssertToolLessAndReturn(StreamAttemptOutput {
@@ -514,6 +517,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+            warnings: Vec::new(),
         }),
     ]));
     let client_ref = client.clone();
@@ -530,6 +534,7 @@ async fn r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output() 
             skill_id: None,
             enable_thinking: false,
             enable_browser: true,
+            reasoning_effort: None,
         })
         .expect("prepare");
 

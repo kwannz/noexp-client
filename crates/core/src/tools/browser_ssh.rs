@@ -473,7 +473,7 @@ impl<'a> ToolExecContext<'a> {
             self.emit_phase(
                 sink,
                 RunPhase::AwaitingApproval,
-                Some("Confirm saving memory from a turn with external tool output".to_string()),
+                Some("Confirm saving memory from a turn with untrusted context or tool output".to_string()),
             );
         }
         let ctx = RememberToolContext {
@@ -537,6 +537,7 @@ pub(crate) enum ToolExecOutcome {
     Output(String),
     Cancelled(Option<String>),
     HandedOff(BrowserHandOffInfo),
+    PlanSubmitted(String),
     CapabilityGranted {
         capability: CapabilityKind,
         reason: String,
@@ -827,6 +828,7 @@ mod tests {
             ToolExecOutcome::Output(json_str) => assert!(json_str.contains("OWNER-A-SECRET-5512")),
             ToolExecOutcome::Cancelled(_)
             | ToolExecOutcome::HandedOff(_)
+            | ToolExecOutcome::PlanSubmitted(_)
             | ToolExecOutcome::CapabilityGranted { .. } => {
                 panic!("expected ToolExecOutcome::Output for owner fetch_ref")
             }

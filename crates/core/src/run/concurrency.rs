@@ -209,6 +209,7 @@ pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) ->
         }
         "remember" => Some(format!("memory:write:{conversation_id}")),
         "workspace_glob" | "workspace_grep" => None,
+        "submit_plan" | "update_plan_step" => Some(format!("plan:conv:{conversation_id}")),
         "workspace_read_file"
         | "workspace_edit_file"
         | "workspace_write_file"

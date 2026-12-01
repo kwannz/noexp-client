@@ -121,7 +121,7 @@ pub struct RememberToolContext<'a> {
     /// Anti-Injection Hardening #2: true when this turn observed untrusted webpage / tool output.
     pub tainted_by_untrusted: bool,
     /// Untrusted source texts observed in this run/conversation (tool outputs, browser pages,
-    /// workspace files, `<untrusted_project_context>`). Any substantive overlap forces `AskGate` (F4b).
+    /// workspace files, `<untrusted_project_context>`). Any substantive overlap forces `AskGate` (F4b / M20 §1).
     pub untrusted_sources: &'a [String],
     pub keyword_only: bool,
     pub store: &'a dyn MemoryStore,
@@ -134,8 +134,9 @@ pub struct RememberToolContext<'a> {
 /// Executes the `remember(content, palace?, room?)` tool with full anti-injection hardening:
 /// 1. Enforces multi-read / single-write (`mounted_palace_ids[0]` only).
 /// 2. Strips forged boundary tags via `sanitize_memory_content` and records full provenance.
-/// 3. If `tainted_by_untrusted == true`, unconditionally blocks on `AskGate` (`RuleLayer::Fixed`)
-///    and writes ONLY if the user explicitly approves.
+/// 3. If `tainted_by_untrusted == true` OR candidate text overlaps `untrusted_sources`
+///    (including `<untrusted_project_context>`), unconditionally blocks on `AskGate`
+///    (`RuleLayer::Fixed`) and writes ONLY if the user explicitly approves.
 /// 4. On write, emits `RunEvent::MemoryRemembered` so the UI displays a 1-click Undo banner.
 pub async fn execute_remember_tool(
     input: &RememberToolInput,

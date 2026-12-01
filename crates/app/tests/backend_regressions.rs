@@ -161,11 +161,9 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
                     title: "Run check".to_string(),
                     done: false,
                     verify_cmd: Some("echo ask-gate-verified".to_string()),
+                    ..Default::default()
                 }],
-                grounding_warnings: Vec::new(),
-                read_files: Vec::new(),
-                verified_commands: Vec::new(),
-                updated_at: String::new(),
+                ..Default::default()
             })
             .expect("save plan");
         assert_eq!(saved.stage, WorkflowStage::AwaitingApproval);
@@ -578,6 +576,7 @@ fn runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
+                    reasoning_effort: None,
                 },
                 sink,
             )
@@ -734,6 +733,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
+                    reasoning_effort: None,
                 },
                 sink,
             )
@@ -965,6 +965,7 @@ fn loop_limit_wrap_up_audits_grounding_and_emits_warnings() {
                     attachments: Vec::new(),
                     enable_thinking: false,
                     enable_browser: false,
+                    reasoning_effort: None,
                 },
                 sink,
             )

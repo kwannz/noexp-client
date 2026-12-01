@@ -6,7 +6,7 @@ use crate::trace::ClientLogEntry;
 use crate::types::{
     AskDecision, AskRequest, BackgroundTaskInfo, BrowserExecRequest, BrowserSpaceState,
     CapabilityKind, CustomRoleConfig, FeedbackStatus, GlobalConfig, GuardRuleException,
-    MemoryEntry, MemorySource, PalaceConfig, PermissionMode, PluginManifest,
+    MemoryEntry, MemorySource, PalaceConfig, PermissionMode, PluginManifest, ReasoningEffort,
     RetryMessageRequest, RunPhase, ScheduleJob, SendMessageRequest, Skill, SshExecRequest,
     SshHostConfig, SshHostSummary, TerminalExecRequest, TodoItem,
     TokenBudget, TokenUsage, UserGuardRule, WorkTaskItem, WorkTaskStatus, WorkflowStage,
@@ -169,10 +169,11 @@ pub struct StreamAttemptError { pub error: AppError, pub retryable: bool, pub pa
 #[derive(Debug, Clone)]
 pub struct StreamAttemptOutput {
     pub content: String, pub reasoning: String, pub tool_calls: Vec<ToolCallRequest>,
-    pub reported_usage: GatewayReportedUsage, pub cancelled: bool,
+    pub reported_usage: GatewayReportedUsage, pub cancelled: bool, pub warnings: Vec<String>,
 }
 pub struct ModelStreamRequest<'a> {
     pub is_claude: bool, pub config: &'a GlobalConfig, pub model_id: &'a str, pub enable_thinking: bool,
+    pub reasoning_effort: ReasoningEffort,
     pub openai_messages: &'a [Value], pub openai_tools: &'a [Value],
     pub claude_system: &'a str, pub claude_messages: &'a [Value], pub claude_tools: &'a [Value],
 }

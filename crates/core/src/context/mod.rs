@@ -1,8 +1,11 @@
+pub mod aux_model;
 pub mod budget;
 pub mod compactor;
 pub mod stored_output;
 pub mod rag;
 pub mod recall;
+
+pub use aux_model::{resolve_auxiliary_model, AuxTaskKind};
 
 pub use budget::{calculate_token_budget, calculate_token_budget_with_extras};
 pub(crate) use compactor::{assess_compaction_need, CompactionDecision};

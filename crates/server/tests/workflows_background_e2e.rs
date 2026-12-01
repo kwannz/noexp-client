@@ -428,6 +428,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
+                    reasoning_effort: None,
                 },
             },
         )
@@ -571,6 +572,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                     enable_thinking: false,
                     enable_browser: false,
                     skill_id: None,
+                    reasoning_effort: None,
                 },
             },
         )
@@ -614,11 +616,10 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
                         title: "Run smoke test".to_string(),
                         done: false,
                         verify_cmd: Some("node --test smoke.test.mjs".to_string()),
+                        ..Default::default()
                     }],
-                    grounding_warnings: Vec::new(),
                     read_files: vec!["src/app.txt".to_string()],
-                    verified_commands: Vec::new(),
-                    updated_at: String::new(),
+                    ..Default::default()
                 },
             },
         )

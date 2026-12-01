@@ -18,13 +18,11 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use kernel::{
-    run_span, should_use_native_claude_api, tool_span, turn_span, AppError, AppResult,
-    CustomRoleConfig, EventSink, RunPhase, MessageNode, MessageRole, StoredOutput,
-    Skill, DEFAULT_CONTEXT_WINDOW,
+    is_loopback_gateway_url, run_span, should_use_native_claude_api, tool_span, turn_span,
+    AppError, AppResult, CustomRoleConfig, EventSink, MessageNode, MessageRole, ReasoningEffort,
+    RunPhase, Skill, StoredOutput, DEFAULT_CONTEXT_WINDOW,
 };
 
-use crate::prompt::compiler::is_loopback_gateway_url;
-use crate::prompt::compile_prompt_with_segments;
 use crate::prompt::custom_roles::format_custom_role_l3_prompt;
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceRecorder};
@@ -39,8 +37,9 @@ use crate::run::memory_recall::{
     load_mounted_palace_context, record_untrusted_snippet, snapshot_untrusted_sources,
 };
 use crate::run::workspace_hooks::{
-    attach_project_context, execute_workspace_agent_tool, is_workspace_tool_allowed_for_role,
-    is_workspace_tool_name, lookup_or_create_run_ledger, workspace_specs_for_conversation,
+    execute_workspace_agent_tool, is_workspace_tool_allowed_for_role, is_workspace_tool_name,
+    lookup_or_create_run_ledger, prepare_sub_run_prompt_and_sources,
+    workspace_specs_for_conversation,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
 use crate::tools::delegate::BuiltInRole;
@@ -357,28 +356,14 @@ impl RunEngine {
             created_at: Utc::now().to_rfc3339(),
         };
 
-        let mut compiled = compile_prompt_with_segments(
-            &config,
-            Some(&role_preset),
-            None,
-            &[brief_node],
-            &[],
-            &[],
-            stored_outputs_count,
-            context_window,
-            1.0,
-            model_spec.is_estimated,
-            spec.enable_thinking,
-            spec.enable_browser && allows_tool_name("ego_browser_run"),
-        );
-        let bound_conv = match self.store.get_conversation(&spec.conversation_id) {
-            Ok(conv) => Some(conv),
-            Err(err) => { tracing::warn!(code = err.code(), conversation_id = %spec.conversation_id, error = %err, "Sub-run failed to load conversation"); None }
-        };
-        let sub_project_ctx = match bound_conv.as_ref() {
-            Some(conv) => attach_project_context(conv, self.workspace_host.as_deref(), &mut compiled).await,
-            None => None,
-        };
+        let sub_effort = if spec.enable_thinking { ReasoningEffort::Medium } else { ReasoningEffort::Default };
+        let (bound_conv, compiled, sub_untrusted_sources) = prepare_sub_run_prompt_and_sources(
+            self.store.as_ref(), self.workspace_host.as_deref(), &config, &spec.conversation_id,
+            &spec.model_id, &model_spec, &role_preset, brief_node, stored_outputs_count,
+            context_window, spec.enable_thinking,
+            spec.enable_browser && allows_tool_name("ego_browser_run"), sub_effort,
+        )
+        .await;
 
         let base_flags = compute_active_tool_flags(
             self.store.as_ref(),
@@ -447,6 +432,7 @@ impl RunEngine {
             model_id: spec.model_id.clone(),
             skill_id: None,
             enable_thinking: spec.enable_thinking,
+            reasoning_effort: sub_effort,
             enable_browser: spec.enable_browser,
             cancel_rx: spec.cancel_rx.clone(),
             enqueued_at: Instant::now(),
@@ -666,7 +652,12 @@ impl RunEngine {
             let runner_c = self.clone();
             let mounted_arc = Arc::new(mounted_palace_ids.clone());
             let kw_arc = Arc::new(keyword_only_palaces.clone());
-            let untrusted_arc = Arc::new(snapshot_untrusted_sources(&self.untrusted_corpus, &spec.conversation_id, sub_project_ctx.as_deref(), &[]));
+            let untrusted_arc = Arc::new(snapshot_untrusted_sources(
+                &self.untrusted_corpus,
+                &spec.conversation_id,
+                sub_untrusted_sources.first().map(String::as_str),
+                &[],
+            ));
             let plugin_snap_arc = Arc::clone(&plugin_snapshot);
             let ledger_arc = Arc::clone(&grounding_ledger);
             let role = spec.role;
@@ -806,6 +797,7 @@ impl RunEngine {
                             info.reason, info.instructions
                         )
                     }
+                    Ok(ToolExecOutcome::PlanSubmitted(summary)) => summary,
                     Ok(ToolExecOutcome::CapabilityGranted { payload, .. }) => payload,
                     Ok(ToolExecOutcome::Output(raw)) => {
                         if is_untrusted_tool(&tc_name) {

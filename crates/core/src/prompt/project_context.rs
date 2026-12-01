@@ -2,7 +2,7 @@
 //!
 //! Safely reads `CLAUDE.md` / `AGENTS.md` from the bound workspace root (via Layer 0
 //! `resolve_sandboxed_path` so symlinks cannot escape the repository), applies UTF-8 safe
-//! char truncation, attaches real Git branch/dirty/changed-file metadata, and wraps the
+//! char truncation, sanitizes Git branch/path metadata (M20 §1), and wraps the
 //! entire block in `<untrusted_project_context>` with forged boundary tags neutralized.
 
 use std::fs;
@@ -11,7 +11,7 @@ use std::path::Path;
 use kernel::WorkspaceStatus;
 
 use crate::guard::resolve_sandboxed_path;
-use crate::prompt::templates::wrap_untrusted_block;
+use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
 /// Untrusted isolation tag name for anchored project instructions and Git context.
 pub const PROJECT_CONTEXT_TAG: &str = "untrusted_project_context";
@@ -21,26 +21,6 @@ pub const DEFAULT_MAX_PROJECT_DOC_CHARS: usize = 6_000;
 pub const DEFAULT_MAX_CONTEXT_CHANGED_FILES: usize = 40;
 
 const PROJECT_INSTRUCTION_FILES: &[&str] = &["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"];
-
-/// Sanitizes untrusted workspace metadata fields (`active_dir`, `branch`, `changed_files`)
-/// by stripping/replacing control characters, Unicode line/paragraph separators (`U+2028`/`U+2029`),
-/// and raw `<` / `>` angle brackets so metadata cannot break lines or inject markup (M20 §1 / S-08).
-fn sanitize_project_metadata_value(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_replaced_space = false;
-    for ch in raw.chars() {
-        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '<' | '>') {
-            if !prev_replaced_space && !out.is_empty() && !out.ends_with(' ') {
-                out.push(' ');
-            }
-            prev_replaced_space = true;
-        } else {
-            out.push(ch);
-            prev_replaced_space = false;
-        }
-    }
-    out.trim().to_string()
-}
 
 /// UTF-8 scalar-safe character truncation (never panics on CJK or emoji boundaries).
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -93,14 +73,14 @@ pub fn build_project_context_block_with_limit(
             Some(wt) => wt,
             None => status.root_path.as_str(),
         };
-        let active_dir = sanitize_project_metadata_value(raw_active_dir);
+        let active_dir = sanitize_single_line_metadata(raw_active_dir);
         if !active_dir.is_empty() {
             meta_lines.push(format!("Workspace Path: {active_dir}"));
         }
         if status.is_git_repo {
             let clean_branch = match status.branch.as_deref() {
                 Some(b) => {
-                    let sanitized = sanitize_project_metadata_value(b);
+                    let sanitized = sanitize_single_line_metadata(b);
                     if sanitized.is_empty() {
                         "(detached/unborn)".to_string()
                     } else {
@@ -118,7 +98,7 @@ pub fn build_project_context_block_with_limit(
                     .changed_files
                     .iter()
                     .take(DEFAULT_MAX_CONTEXT_CHANGED_FILES)
-                    .map(|p| sanitize_project_metadata_value(p))
+                    .map(|p| sanitize_single_line_metadata(p))
                     .filter(|p| !p.is_empty())
                     .collect();
                 if !shown.is_empty() {

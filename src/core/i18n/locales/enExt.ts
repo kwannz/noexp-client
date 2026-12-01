@@ -470,6 +470,10 @@ export const enExt = {
   "wf.cardTitle": "Structured Plan Awaiting Approval",
   "wf.cardStageBadge": "Stage: {stage}",
   "wf.verifyCmdBadge": "Verify: {cmd}",
+  "wf.verificationTitle": "Verification Checks",
+  "wf.openQuestionsTitle": "Open Questions",
+  "wf.stepEvidenceBadge": "Evidence: {evidence}",
+  "wf.stepRiskBadge": "Risk: {risk}",
 
   // Grounding Evidence & Warnings (grounding.*)
   "grounding.evidenceTitle": "Turn Evidence Ledger",
@@ -479,4 +483,29 @@ export const enExt = {
   "grounding.noVerifiedCmds": "No passing command receipts recorded yet.",
   "grounding.warningsTitle": "Unverified Completion Claims ({count})",
   "grounding.chatWarningBadge": "Grounding Check: {count} unverified claim(s)",
+
+  // Model Routing & Reasoning Effort (settings.*, effort.*)
+  "settings.routingTitle": "Model Routing & Reasoning",
+  "settings.routingSubtitle": "Route background tasks to a faster model and configure default reasoning depth and commit style.",
+  "settings.auxiliaryModelLabel": "Auxiliary Model",
+  "settings.auxiliaryModelDesc": "Used for prompt enhancement and context compaction with thinking disabled.",
+  "settings.followActiveModel": "Follow active / main model",
+  "settings.commitModelLabel": "Commit Message Model",
+  "settings.commitModelDesc": "Optional override for Git commit messages and branch names.",
+  "settings.followAuxOrMainModel": "Follow auxiliary / main model",
+  "settings.defaultEffortLabel": "Default Reasoning Effort",
+  "settings.defaultEffortDesc": "Applied to newly created conversations when supported by the selected model.",
+  "settings.commitStyleLabel": "Commit Message Style",
+  "settings.commitStyleDesc": "Formatting preference when generating Git commit drafts.",
+  "settings.commitStyle.repo_conventions": "Repo Style",
+  "settings.commitStyle.conventional_commits": "Conventional",
+  "settings.commitStyle.custom": "Custom",
+
+  "effort.default": "Default",
+  "effort.low": "Low",
+  "effort.medium": "Medium",
+  "effort.high": "High",
+  "effort.max": "Max",
+  "effort.selectorTitle": "Reasoning Effort",
+  "effort.pillTooltip": "Reasoning effort: {effort}",
 } as const;

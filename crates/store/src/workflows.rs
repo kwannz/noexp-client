@@ -35,7 +35,8 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT conversation_id, stage, summary, steps_json, grounding_warnings_json,
-                    read_files_json, verified_commands_json, updated_at
+                    read_files_json, verified_commands_json, updated_at,
+                    verification_json, open_questions_json
              FROM workflow_states WHERE conversation_id = ?1",
             params![conversation_id],
             row_to_workflow_state,
@@ -56,13 +57,16 @@ impl SqliteStore {
         let warnings_json = serde_json::to_string(&state.grounding_warnings)?;
         let read_files_json = serde_json::to_string(&state.read_files)?;
         let verified_cmds_json = serde_json::to_string(&state.verified_commands)?;
+        let verification_json = serde_json::to_string(&state.verification)?;
+        let open_questions_json = serde_json::to_string(&state.open_questions)?;
 
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO workflow_states (
                 conversation_id, stage, summary, steps_json, grounding_warnings_json,
-                read_files_json, verified_commands_json, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                read_files_json, verified_commands_json, updated_at,
+                verification_json, open_questions_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(conversation_id) DO UPDATE SET
                 stage = excluded.stage,
                 summary = excluded.summary,
@@ -70,7 +74,9 @@ impl SqliteStore {
                 grounding_warnings_json = excluded.grounding_warnings_json,
                 read_files_json = excluded.read_files_json,
                 verified_commands_json = excluded.verified_commands_json,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                verification_json = excluded.verification_json,
+                open_questions_json = excluded.open_questions_json",
             params![
                 conv_id,
                 workflow_stage_str(state.stage),
@@ -79,7 +85,9 @@ impl SqliteStore {
                 warnings_json,
                 read_files_json,
                 verified_cmds_json,
-                now
+                now,
+                verification_json,
+                open_questions_json,
             ],
         )
         .db()?;
@@ -96,6 +104,8 @@ fn row_to_workflow_state(row: &Row<'_>) -> rusqlite::Result<WorkflowState> {
     let warnings_raw: String = row.get(4)?;
     let read_raw: String = row.get(5)?;
     let cmds_raw: String = row.get(6)?;
+    let verification_raw: String = row.get(8)?;
+    let open_questions_raw: String = row.get(9)?;
     let steps: Vec<WorkflowPlanStep> = match serde_json::from_str(&steps_raw) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -108,6 +118,8 @@ fn row_to_workflow_state(row: &Row<'_>) -> rusqlite::Result<WorkflowState> {
         stage: parse_workflow_stage(&stage_raw),
         summary: row.get(2)?,
         steps,
+        verification: parse_str_list(&verification_raw, "workflow_states.verification_json"),
+        open_questions: parse_str_list(&open_questions_raw, "workflow_states.open_questions_json"),
         grounding_warnings: parse_str_list(&warnings_raw, "workflow_states.grounding_warnings_json"),
         read_files: parse_str_list(&read_raw, "workflow_states.read_files_json"),
         verified_commands: parse_str_list(&cmds_raw, "workflow_states.verified_commands_json"),

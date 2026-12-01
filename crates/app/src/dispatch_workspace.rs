@@ -507,12 +507,7 @@ impl AppContext {
             None => Ok(WorkflowState {
                 conversation_id: conversation_id.to_string(),
                 stage: WorkflowStage::Plan,
-                summary: String::new(),
-                steps: Vec::new(),
-                grounding_warnings: Vec::new(),
-                read_files: Vec::new(),
-                verified_commands: Vec::new(),
-                updated_at: String::new(),
+                ..Default::default()
             }),
         }
     }
@@ -574,22 +569,43 @@ impl AppContext {
             )));
         }
 
-        // Auto-create a non-destructive Turn Git Checkpoint as a safety net when bound to a Git repo.
+        // Hard Checkpoint Gate (M5 / M20 §2): in a Git workspace, pre-execution checkpoint MUST
+        // succeed. Any workspace inspection or checkpoint failure returns `Err` immediately and
+        // NEVER upgrades `PermissionMode` or enters `WorkflowStage::Execute`.
         let active_dir = conv
             .worktree_path
             .as_deref()
             .or(conv.workspace_root.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        if let (Some(root), Some(host)) = (active_dir, &self.workspace_host) {
-            match host
-                .inspect_workspace(
-                    conv.workspace_root.as_deref().unwrap_or(root),
-                    conv.worktree_path.as_deref(),
-                )
-                .await
-            {
-                Ok(status) if status.is_git_repo => {
+        if let Some(root) = active_dir {
+            if let Some(host) = &self.workspace_host {
+                let workspace_root = match conv.workspace_root.as_deref() {
+                    Some(r) => r,
+                    None => root,
+                };
+                let status = match host
+                    .inspect_workspace(workspace_root, conv.worktree_path.as_deref())
+                    .await
+                {
+                    Ok(status) => status,
+                    Err(err) => {
+                        tracing::warn!(
+                            code = "WFL-003",
+                            conversation_id,
+                            error = %err,
+                            "Workspace inspect before workflow checkpoint failed; blocking plan approval"
+                        );
+                        return Err(AppError::coded(
+                            "WFL-003",
+                            kernel::ErrorClass::Transient,
+                            format!(
+                                "Cannot approve workflow plan: workspace inspection failed before Git checkpoint: {err}"
+                            ),
+                        ));
+                    }
+                };
+                if status.is_git_repo {
                     let label_suffix: String = if state.summary.trim().is_empty() {
                         "approved".to_string()
                     } else {
@@ -606,19 +622,23 @@ impl AppContext {
                             code = "WFL-002",
                             conversation_id,
                             error = %err,
-                            "Auto-checkpoint before workflow execution skipped"
+                            "Pre-execution Git checkpoint failed; blocking plan approval"
                         );
+                        return Err(AppError::coded(
+                            "WFL-002",
+                            kernel::ErrorClass::Transient,
+                            format!(
+                                "Cannot approve workflow plan: pre-execution Git checkpoint failed: {err}"
+                            ),
+                        ));
                     }
                 }
-                Ok(_) => {}
-                Err(err) => {
-                    tracing::warn!(
-                        code = "WFL-003",
-                        conversation_id,
-                        error = %err,
-                        "Workspace inspect before workflow checkpoint failed"
-                    );
-                }
+            } else if Path::new(root).join(".git").exists() {
+                return Err(AppError::coded(
+                    "WFL-002",
+                    kernel::ErrorClass::Transient,
+                    "Cannot approve workflow plan: workspace host unavailable for pre-execution Git checkpoint.",
+                ));
             }
         }
 

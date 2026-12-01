@@ -262,6 +262,10 @@ export function useModelCatalog({
         commandAllowPrefixes: config?.commandAllowPrefixes ?? [],
         commandDenyPrefixes: config?.commandDenyPrefixes ?? [],
         strictGrounding: config?.strictGrounding ?? false,
+        auxiliaryModel: config?.auxiliaryModel ?? null,
+        commitModel: config?.commitModel ?? null,
+        defaultReasoningEffort: config?.defaultReasoningEffort ?? "default",
+        commitStyle: config?.commitStyle ?? "repo_conventions",
       };
       const res = await ipc.testGatewayConnection(cfgToTest);
       if (res.ok && res.models.length > 0) {

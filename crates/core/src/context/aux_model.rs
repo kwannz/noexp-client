@@ -1,0 +1,39 @@
+//! Auxiliary model routing (M20 §3, Card 3.5).
+//!
+//! Lives in Layer 0 (`context`) so both Layer 0 (`compactor`) and Layer 1 (`prompt::text_gen` /
+//! `prompt::compiler`) can share the single canonical routing function without violating the
+//! strictly downward `crates/core` layer boundary (Rule 3).
+
+use kernel::{GlobalConfig, DEFAULT_MODEL_ID};
+
+/// Auxiliary non-chat model tasks introduced in Card 3.5 (M20 §3).
+/// Additional task kinds (`CommitMessage`, `BranchName`, `ConversationTitle`) are added in the
+/// cards that introduce their production callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuxTaskKind {
+    PromptEnhance,
+    ContextCompaction,
+}
+
+/// Resolves the target model ID for an auxiliary task:
+/// `config.auxiliary_model` -> `conversation_active_model` -> `config.default_model` -> `DEFAULT_MODEL_ID`.
+pub fn resolve_auxiliary_model(
+    config: &GlobalConfig,
+    task_kind: AuxTaskKind,
+    conversation_active_model: Option<&str>,
+) -> String {
+    let pick = |candidate: Option<&str>| -> Option<String> {
+        candidate
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    };
+    match task_kind {
+        AuxTaskKind::PromptEnhance | AuxTaskKind::ContextCompaction => {
+            pick(config.auxiliary_model.as_deref())
+                .or_else(|| pick(conversation_active_model))
+                .or_else(|| pick(Some(config.default_model.as_str())))
+                .unwrap_or_else(|| DEFAULT_MODEL_ID.to_string())
+        }
+    }
+}

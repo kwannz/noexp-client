@@ -307,6 +307,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
             content: "Delegate empirical paper check on ref_research_paper_01.".to_string(),
             model: Some("gpt-4.1".to_string()), skill_id: None,
             attachments: vec![], enable_thinking: false, enable_browser: false,
+            reasoning_effort: None,
         },
     }).await;
     assert_eq!(send1.status, 200, "send1 failed: {}", send1.body);
@@ -346,6 +347,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
             content: "Delegate engineering verification of ref_build_log_01.".to_string(),
             model: Some("gpt-4.1".to_string()), skill_id: None,
             attachments: vec![], enable_thinking: false, enable_browser: false,
+            reasoning_effort: None,
         },
     }).await;
     assert_eq!(send2.status, 200, "send2 failed: {}", send2.body);

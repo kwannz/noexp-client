@@ -1,5 +1,6 @@
 pub mod browser_ssh;
 pub mod delegate;
+pub mod plan_tools;
 pub mod plugin_tool;
 pub mod remember;
 pub mod request_capability;
@@ -18,6 +19,11 @@ pub use delegate::{
     DelegateStatus, DelegateToolPayload, RoleLimits, BUILDER_ROLE_TEMPLATE, DELEGATE_TOOL_NAME,
     GENERAL_ROLE_TEMPLATE, OPERATOR_ROLE_TEMPLATE, RESEARCHER_ROLE_TEMPLATE,
     ROLE_TEMPLATE_VERSION, VERIFIER_ROLE_TEMPLATE,
+};
+pub use plan_tools::{
+    is_plan_tool_name, plan_tool_specs, submit_plan_schema, update_plan_step_schema,
+    SubmitPlanArgs, SubmitPlanStepArgs, UpdatePlanStepArgs, UpdatePlanStepOutput,
+    SUBMIT_PLAN_TOOL_NAME, UPDATE_PLAN_STEP_TOOL_NAME,
 };
 pub use plugin_tool::{
     assess_plugin_tool_call, build_plugin_default_ask_request, execute_plugin_tool,
