@@ -719,6 +719,42 @@ fn r6_startup_r5_assertion_recovers_orphaned_dispatched_message() {
     assert_eq!(snap.items[0].dispatched_run_id, None);
 }
 
+#[test]
+fn r6_runtime_dispatch_error_reverts_dispatched_item_to_pending_and_pauses_queue() {
+    let ctx = AppContext::open_in_memory().expect("open ctx");
+    let conv = ctx
+        .create_conversation(Some("R6 Dispatch Error".into()), Some("gpt-4.1".into()), None)
+        .expect("create conv");
+    let queued = ctx
+        .store
+        .enqueue_message(&conv.id, "MUST_REVERT_ON_DISPATCH_ERR", &[])
+        .expect("enqueue");
+    let sink: Arc<dyn EventSink> = Arc::new(|_ev: RunEvent| {});
+
+    // Invoking dispatch outside a Tokio runtime causes `spawn_send_message_with_run_id_gated`
+    // to fail right after `dequeue_next_queued_message` marked the row `'dispatched'`.
+    let err = core::run::queue_dispatcher::dispatch_next_queued_if_ready(
+        &ctx.runner,
+        &conv.id,
+        sink,
+    );
+    assert!(err.is_err(), "Expected dispatch error outside Tokio runtime");
+
+    let snap = ctx
+        .store
+        .list_message_queue(&conv.id)
+        .expect("list after dispatch error");
+    assert!(snap.paused, "Dispatch error must pause queue");
+    assert_eq!(snap.items.len(), 1);
+    assert_eq!(snap.items[0].id, queued.id);
+    assert_eq!(
+        snap.items[0].status,
+        QueuedMessageStatus::Pending,
+        "Failed dispatch must revert orphaned dispatched item back to pending"
+    );
+    assert_eq!(snap.items[0].dispatched_run_id, None);
+}
+
 fn sse_text_reply_with_usage(content: &str, prompt_tokens: u64, completion_tokens: u64) -> String {
     let chunk1 = json!({
         "choices": [{

@@ -99,8 +99,8 @@ export function DualRegionContainer({
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize split workspace"
-        title="Drag to resize · Double-click to reset"
+        aria-label={t("layout.resizeSplitAria")}
+        title={t("layout.resizeSplitHint")}
         onPointerDown={onStartSplitDrag}
         onDoubleClick={onResetSplitWidth}
         className="group relative w-[6px] -mx-[3px] z-20 cursor-col-resize flex items-center justify-center shrink-0 select-none"

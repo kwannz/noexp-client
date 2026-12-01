@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { MessageQueueSnapshot, QueuedMessage } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
+import { isImeComposing } from "@/ui/ime";
 import { Tooltip } from "@/ui/primitives";
 
 interface MessageQueueBarProps {
@@ -144,6 +145,7 @@ export function MessageQueueBar({
                     value={editDraft}
                     onChange={(e) => setEditDraft(e.target.value)}
                     onKeyDown={(e) => {
+                      if (isImeComposing(e)) return;
                       if (e.key === "Enter") {
                         e.preventDefault();
                         void commitEdit(item.id);

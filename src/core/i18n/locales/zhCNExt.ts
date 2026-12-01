@@ -514,4 +514,6 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "layout.chatPaneTitle": "对话",
   "layout.workspacePaneTitle": "工作区",
   "layout.dragHeaderHint": "拖动面板标题栏越过中线可对调位置",
+  "layout.resizeSplitAria": "调整分栏宽度",
+  "layout.resizeSplitHint": "拖动调整宽度 · 双击恢复默认",
 };

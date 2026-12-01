@@ -4,6 +4,9 @@
 //! - Populates usage metrics EXCLUSIVELY from the gateway's reported `usage` fields.
 //! - When the gateway omits `usage`, emits `None` (`null` in JSON) with ZERO estimation fallback.
 //! - Accumulates per-conversation input/output totals strictly from gateway-reported turns.
+//! - Tracks `last_root_context_tokens` / `last_root_context_window` strictly from root runs so
+//!   delegated child sub-runs add to cumulative conversation totals without clobbering the
+//!   parent conversation's 60%/80% compaction context occupancy bar.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,6 +19,8 @@ use crate::run::runner::PreparedRun;
 struct ConvUsageTotals {
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    last_root_context_tokens: Option<u64>,
+    last_root_context_window: Option<u64>,
 }
 
 #[derive(Default)]
@@ -47,9 +52,9 @@ impl ConversationUsageTracker {
     ) -> RunUsagePayload {
         let input_tokens = reported.prompt_tokens.map(u64::from);
         let output_tokens = reported.completion_tokens.map(u64::from);
-        let context_tokens = input_tokens;
+        let is_root = prepared.is_root_run();
 
-        let (conversation_input_tokens, conversation_output_tokens) = {
+        let (context_tokens, effective_window, conversation_input_tokens, conversation_output_tokens) = {
             let mut guard = match self.by_conversation.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
@@ -67,7 +72,18 @@ impl ConversationUsageTracker {
                     None => out,
                 });
             }
-            (entry.input_tokens, entry.output_tokens)
+            if is_root {
+                entry.last_root_context_tokens = input_tokens;
+                entry.last_root_context_window = context_window;
+                (input_tokens, context_window, entry.input_tokens, entry.output_tokens)
+            } else {
+                (
+                    entry.last_root_context_tokens,
+                    entry.last_root_context_window,
+                    entry.input_tokens,
+                    entry.output_tokens,
+                )
+            }
         };
 
         RunUsagePayload {
@@ -78,10 +94,79 @@ impl ConversationUsageTracker {
             input_tokens,
             output_tokens,
             context_tokens,
-            context_window,
+            context_window: effective_window,
             conversation_input_tokens,
             conversation_output_tokens,
             seq: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+    use tokio::sync::watch;
+
+    use super::*;
+    use kernel::ReasoningEffort;
+
+    fn make_prepared(run_id: &str, parent_run_id: Option<&str>) -> PreparedRun {
+        let (_tx, cancel_rx) = watch::channel(false);
+        PreparedRun {
+            run_id: run_id.to_string(),
+            parent_run_id: parent_run_id.map(ToString::to_string),
+            role: parent_run_id.map(|_| "researcher".to_string()),
+            conversation_id: "conv-r7".to_string(),
+            assistant_message_id: "msg-1".to_string(),
+            model_id: "gpt-4.1".to_string(),
+            skill_id: None,
+            enable_thinking: false,
+            reasoning_effort: ReasoningEffort::Default,
+            enable_browser: false,
+            cancel_rx,
+            enqueued_at: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn sub_run_accumulates_conversation_totals_without_clobbering_root_context_occupancy() {
+        let tracker = ConversationUsageTracker::new();
+        let root = make_prepared("run-root", None);
+        let child = make_prepared("run-child", Some("run-root"));
+
+        let root_payload = tracker.record_turn_usage(
+            &root,
+            1,
+            GatewayReportedUsage {
+                prompt_tokens: Some(72_000),
+                completion_tokens: Some(400),
+                total_tokens: Some(72_400),
+            },
+            Some(128_000),
+        );
+        assert_eq!(root_payload.context_tokens, Some(72_000));
+        assert_eq!(root_payload.context_window, Some(128_000));
+        assert_eq!(root_payload.conversation_input_tokens, Some(72_000));
+        assert_eq!(root_payload.conversation_output_tokens, Some(400));
+
+        // Delegated child sub-run has a short brief (600 prompt tokens) on a smaller window (32_000).
+        let child_payload = tracker.record_turn_usage(
+            &child,
+            1,
+            GatewayReportedUsage {
+                prompt_tokens: Some(600),
+                completion_tokens: Some(150),
+                total_tokens: Some(750),
+            },
+            Some(32_000),
+        );
+        assert_eq!(child_payload.input_tokens, Some(600));
+        assert_eq!(child_payload.output_tokens, Some(150));
+        // Root context occupancy & window MUST NOT be overwritten by the child sub-run!
+        assert_eq!(child_payload.context_tokens, Some(72_000));
+        assert_eq!(child_payload.context_window, Some(128_000));
+        // Cumulative conversation totals include the child sub-run's real gateway tokens.
+        assert_eq!(child_payload.conversation_input_tokens, Some(72_600));
+        assert_eq!(child_payload.conversation_output_tokens, Some(550));
     }
 }

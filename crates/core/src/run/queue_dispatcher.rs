@@ -127,8 +127,18 @@ fn pause_after_dispatch_error(
         conversation_id = %conversation_id,
         queued_message_id = %queued_id,
         error = %err,
-        "Failed to start run for dequeued message; pausing queue safely"
+        "Failed to start run for dequeued message; reverting orphaned dispatched item and pausing queue safely"
     );
+    if let Err(rec_err) = engine.store.recover_orphaned_dispatched_messages() {
+        tracing::warn!(
+            module = "RUN",
+            code = %rec_err.code(),
+            conversation_id = %conversation_id,
+            queued_message_id = %queued_id,
+            error = %rec_err,
+            "Failed to revert orphaned dispatched queued message after dispatch error"
+        );
+    }
     if let Err(pause_err) = engine.store.set_message_queue_paused(
         conversation_id,
         true,

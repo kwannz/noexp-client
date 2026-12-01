@@ -547,4 +547,6 @@ export const enExt = {
   "layout.chatPaneTitle": "Conversation",
   "layout.workspacePaneTitle": "Workspace",
   "layout.dragHeaderHint": "Drag panel header across center line to swap sides",
+  "layout.resizeSplitAria": "Resize split workspace",
+  "layout.resizeSplitHint": "Drag to resize · Double-click to reset",
 } as const;
