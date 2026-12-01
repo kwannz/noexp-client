@@ -6,6 +6,7 @@ import type {
   SshHostConfig,
   SshHostSummary,
 } from "@/core/bindings";
+import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/ui/utils";
 
@@ -30,6 +31,7 @@ export function useSshWorkspaceActions({
   setActiveSshProfileId,
   showToast,
 }: UseSshWorkspaceActionsParams) {
+  const { t } = useI18n();
   const handleListSshConfigAliases = useCallback(async (): Promise<
     SshConfigAlias[]
   > => {
@@ -100,6 +102,60 @@ export function useSshWorkspaceActions({
     }
   };
 
+  const handleAddSshPortForward = async (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => {
+    try {
+      const updated = await ipc.addSshPortForward({
+        profileId,
+        localPort,
+        remotePort,
+      });
+      setSshProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? updated : p)),
+      );
+      const matched = updated.forwards.find(
+        (f) => f.remotePort === remotePort && (f.localPort === localPort || f.requestedLocalPort === localPort),
+      );
+      if (matched?.notice) {
+        showToast(matched.notice);
+      } else {
+        showToast(
+          t("ssh.portForwards.forwardedToast", {
+            localPort: matched?.localPort ?? localPort,
+            remotePort,
+          }),
+        );
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error", { err });
+    }
+  };
+
+  const handleCancelSshPortForward = async (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => {
+    try {
+      const updated = await ipc.cancelSshPortForward({
+        profileId,
+        localPort,
+        remotePort,
+      });
+      setSshProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? updated : p)),
+      );
+      showToast(
+        t("ssh.portForwards.cancelledToast", { localPort, remotePort }),
+      );
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error", { err });
+    }
+  };
+
   const handleExecuteSshCommand = async (
     profileId: string,
     command: string,
@@ -127,6 +183,8 @@ export function useSshWorkspaceActions({
     handleDeleteSshProfile,
     handleConnectSshProfile,
     handleDisconnectSshProfile,
+    handleAddSshPortForward,
+    handleCancelSshPortForward,
     handleExecuteSshCommand,
   };
 }

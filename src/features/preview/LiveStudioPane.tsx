@@ -50,6 +50,8 @@ interface LiveStudioPaneProps {
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
   onErrorCountChange: (count: number) => void;
+  localPreviewUrl?: string | null;
+  onCloseLocalPreview?: () => void;
 }
 
 export function LiveStudioPane({
@@ -64,6 +66,8 @@ export function LiveStudioPane({
   onSelectArtifact,
   onAskFixError,
   onErrorCountChange,
+  localPreviewUrl = null,
+  onCloseLocalPreview,
 }: LiveStudioPaneProps) {
   const { t } = useI18n();
   const [previewMode, setPreviewMode] = useState<"preview" | "code">("preview");
@@ -257,6 +261,16 @@ export function LiveStudioPane({
         ? "w-[768px] max-w-full rounded-xl border border-hairline shadow-popover"
         : "w-full";
 
+  const validatedLocalPreviewUrl = (() => {
+    if (!localPreviewUrl) return null;
+    const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/.exec(localPreviewUrl);
+    if (!match) return null;
+    const port = Number(match[1]);
+    return Number.isInteger(port) && port >= 1 && port <= 65535
+      ? `http://127.0.0.1:${port}`
+      : null;
+  })();
+
   return (
     <div
       aria-hidden={!visible}
@@ -398,7 +412,42 @@ export function LiveStudioPane({
 
       {/* Stage + Code Container (iframe stays mounted when toggling Code view!) */}
       <div className="relative flex-1 min-h-0 bg-canvas overflow-hidden">
-        {!artifact ? (
+        {validatedLocalPreviewUrl ? (
+          <div
+            data-testid="studio-local-preview"
+            className="absolute inset-0 flex flex-col bg-canvas"
+          >
+            <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-hairline bg-elevated/60 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Badge variant="cool" className="shrink-0">
+                  {t("studio.localPreviewBadge")}
+                </Badge>
+                <span className="font-mono text-[11.5px] text-ink-primary truncate">
+                  {validatedLocalPreviewUrl}
+                </span>
+              </div>
+              {onCloseLocalPreview && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={onCloseLocalPreview}
+                >
+                  {t("studio.closeLocalPreview")}
+                </Button>
+              )}
+            </div>
+            <iframe
+              key={`${validatedLocalPreviewUrl}-${reloadNonce}`}
+              title={validatedLocalPreviewUrl}
+              src={validatedLocalPreviewUrl}
+              className={cn(
+                "flex-1 w-full h-full border-0 bg-canvas",
+                isDragging && "pointer-events-none",
+              )}
+            />
+          </div>
+        ) : !artifact ? (
           <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-2.5">
             <div className="h-10 w-10 rounded-xl bg-elevated border border-hairline flex items-center justify-center">
               <Sparkles className="h-5 w-5 text-accent-warm" />

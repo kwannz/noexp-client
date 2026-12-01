@@ -209,6 +209,7 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] DeleteSshProfile { profile_id: String },
     #[serde(rename_all = "camelCase")] ConnectSshProfile { profile_id: String, read_only_mode: Option<bool> },
     #[serde(rename_all = "camelCase")] DisconnectSshProfile { profile_id: String },
+    #[serde(rename_all = "camelCase")] AddSshPortForward { profile_id: String, local_port: u16, remote_port: u16 }, #[serde(rename_all = "camelCase")] CancelSshPortForward { profile_id: String, local_port: u16, remote_port: u16 },
     ExecuteSshCommand { req: SshExecRequest },
     #[serde(rename_all = "camelCase")] GetRunTrace { run_id: Option<String>, conversation_id: Option<String>, limit: Option<u32> },
     ReportClientLog { entry: ClientLogEntry },

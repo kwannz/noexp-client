@@ -15,7 +15,6 @@ use kernel::{
 };
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
-use crate::guard::AskGate;
 use crate::prompt::project_context::build_project_context_block;
 use crate::prompt::templates::format_runtime_info;
 use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
@@ -348,31 +347,10 @@ pub(crate) async fn load_project_context_for_conversation(
     build_project_context_block(status.as_ref(), &active_dir)
 }
 
-/// Enforces role-level workspace tool eligibility for delegated sub-agents.
-/// Read-only inspection/verification roles (`Verifier`, `Researcher`, `ResearchScientist`)
-/// may only read files; write & terminal execution remain restricted to engineering/build roles.
+/// Enforces role-level workspace tool eligibility for delegated sub-agents via the single
+/// canonical M8 workspace tool role matrix in `BuiltInRole::allowed_tools` (Rule 5).
 pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &str) -> bool {
-    matches!(
-        (role, tool_name),
-        (
-            BuiltInRole::Builder | BuiltInRole::SoftwareEngineer | BuiltInRole::General,
-            "workspace_read_file"
-                | "workspace_glob"
-                | "workspace_grep"
-                | "workspace_edit_file"
-                | "workspace_write_file"
-                | "workspace_terminal_exec",
-        ) | (
-            BuiltInRole::Operator | BuiltInRole::OperationsSpecialist,
-            "workspace_read_file"
-                | "workspace_glob"
-                | "workspace_grep"
-                | "workspace_terminal_exec",
-        ) | (
-            BuiltInRole::Verifier | BuiltInRole::Researcher | BuiltInRole::ResearchScientist,
-            "workspace_read_file" | "workspace_glob" | "workspace_grep",
-        )
-    )
+    is_workspace_tool_name(tool_name) && role.allows_tool(tool_name)
 }
 
 /// Returns workspace tool declarations for the active conversation.
@@ -403,16 +381,17 @@ pub(crate) fn workspace_specs_for_conversation(
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_workspace_agent_tool(
     tc: &ToolCallRequest,
-    store: &dyn Store,
-    ask_gate: &AskGate,
-    workspace_host: Option<&dyn WorkspaceHost>,
-    data_dir: Option<&Path>,
+    engine: &RunEngine,
     grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
     conversation_id: &str,
     run_id: &str,
     sink: Arc<dyn EventSink>,
     cancel_rx: watch::Receiver<bool>,
 ) -> AppResult<ToolExecOutcome> {
+    let store = engine.store.as_ref();
+    let ask_gate = engine.approvals.as_ref();
+    let workspace_host = engine.workspace_host.as_deref();
+    let data_dir = engine.data_dir.as_deref();
     if *cancel_rx.borrow() {
         return Ok(ToolExecOutcome::Cancelled(None));
     }
@@ -534,18 +513,38 @@ pub(crate) async fn execute_workspace_agent_tool(
                 })?;
             run_pre_tool_hooks(&hook_ctx, "workspace_terminal_exec").await?;
             let cmd_copy = args.command.clone();
-            let out = execute_workspace_terminal_exec(&ctx, args).await?;
-            let mut guard = grounding_ledger
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let stdout_tail: String = out.stdout.trim().chars().take(600).collect();
-            let stderr_tail: String = out.stderr.trim().chars().take(600).collect();
-            let receipt_summary = format!(
-                "exit={} ms={} {} {}",
-                out.exit_code, out.duration_ms, stdout_tail, stderr_tail
-            );
-            guard.record_command_result(&cmd_copy, out.exit_code, &receipt_summary);
-            serde_json::to_string(&out).map_err(AppError::from)
+            if args.background {
+                let policy = crate::tools::workspace_tools::guard_and_build_terminal_policy(
+                    &ctx,
+                    cmd_copy.trim(),
+                )
+                .await?;
+                let started = engine.background_cmds.start_command(
+                    engine,
+                    conversation_id,
+                    run_id,
+                    &workspace_root,
+                    cmd_copy.trim(),
+                    args.watch_regex.as_deref(),
+                    args.timeout_secs,
+                    policy,
+                    Arc::clone(&ctx.sink),
+                )?;
+                serde_json::to_string(&started).map_err(AppError::from)
+            } else {
+                let out = execute_workspace_terminal_exec(&ctx, args).await?;
+                let mut guard = grounding_ledger
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let stdout_tail: String = out.stdout.trim().chars().take(600).collect();
+                let stderr_tail: String = out.stderr.trim().chars().take(600).collect();
+                let receipt_summary = format!(
+                    "exit={} ms={} {} {}",
+                    out.exit_code, out.duration_ms, stdout_tail, stderr_tail
+                );
+                guard.record_command_result(&cmd_copy, out.exit_code, &receipt_summary);
+                serde_json::to_string(&out).map_err(AppError::from)
+            }
         }
         other => Err(AppError::InvalidInput(format!(
             "Unknown workspace tool '{other}'"

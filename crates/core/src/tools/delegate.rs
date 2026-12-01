@@ -16,7 +16,7 @@ use super::specialist_roles::{
 use kernel::{AppError, AppResult, Store};
 
 pub const DELEGATE_TOOL_NAME: &str = "delegate";
-pub const ROLE_TEMPLATE_VERSION: &str = "v1";
+pub const ROLE_TEMPLATE_VERSION: &str = "v2";
 
 pub const MAX_DELEGATE_TASK_CHARS: usize = 8_000;
 pub const MAX_ACCEPTANCE_CRITERIA_CHARS: usize = 4_000;
@@ -26,11 +26,11 @@ pub const MIN_DELEGATE_DURATION_SECS: u64 = 5;
 pub const MAX_DELEGATE_DURATION_SECS: u64 = 600;
 
 pub const RESEARCHER_ROLE_TEMPLATE: &str =
-    include_str!("../prompt/templates/roles/researcher_v1.md");
-pub const OPERATOR_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/operator_v1.md");
-pub const BUILDER_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/builder_v1.md");
-pub const VERIFIER_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/verifier_v1.md");
-pub const GENERAL_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/general_v1.md");
+    include_str!("../prompt/templates/roles/researcher_v2.md");
+pub const OPERATOR_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/operator_v2.md");
+pub const BUILDER_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/builder_v2.md");
+pub const VERIFIER_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/verifier_v2.md");
+pub const GENERAL_ROLE_TEMPLATE: &str = include_str!("../prompt/templates/roles/general_v2.md");
 
 const VALID_EVIDENCE_PREFIXES: &[&str] = &[
     "ref_",
@@ -44,25 +44,59 @@ const VALID_EVIDENCE_PREFIXES: &[&str] = &[
     "msg_",
 ];
 
-/// Tool allowlists for each built-in read-only child role (Section 6.3).
-/// Notice none of the five built-in child roles include `delegate` or `request_capability`,
+/// Tool allowlists for each built-in child role (M8 workspace tool role matrix + Section 6.3).
+/// Notice none of the built-in child roles include `delegate` or `request_capability`,
 /// preventing unbounded recursive fan-out and ensuring capability grants stay with the root run.
-const RESEARCHER_ALLOWED_TOOLS: &[&str] = &["ego_browser_run", "fetch_ref", "retrieve"];
-const OPERATOR_ALLOWED_TOOLS: &[&str] = &["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"];
+const RESEARCHER_ALLOWED_TOOLS: &[&str] = &[
+    "ego_browser_run",
+    "fetch_ref",
+    "retrieve",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+];
+const OPERATOR_ALLOWED_TOOLS: &[&str] = &[
+    "ego_browser_run",
+    "ssh_exec",
+    "fetch_ref",
+    "retrieve",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+    "workspace_terminal_exec",
+];
 const BUILDER_ALLOWED_TOOLS: &[&str] = &[
     "ego_browser_run",
     "ssh_exec",
     "fetch_ref",
     "retrieve",
-    "remember",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+    "workspace_edit_file",
+    "workspace_write_file",
+    "workspace_terminal_exec",
 ];
-const VERIFIER_ALLOWED_TOOLS: &[&str] = &["ego_browser_run", "ssh_exec", "fetch_ref", "retrieve"];
+const VERIFIER_ALLOWED_TOOLS: &[&str] = &[
+    "ego_browser_run",
+    "ssh_exec",
+    "fetch_ref",
+    "retrieve",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+];
 const GENERAL_ALLOWED_TOOLS: &[&str] = &[
     "ego_browser_run",
     "ssh_exec",
     "fetch_ref",
     "retrieve",
-    "remember",
+    "workspace_read_file",
+    "workspace_glob",
+    "workspace_grep",
+    "workspace_edit_file",
+    "workspace_write_file",
+    "workspace_terminal_exec",
 ];
 
 /// Execution budget limits for a delegated child run.
@@ -534,36 +568,36 @@ mod tests {
         hash
     }
 
-    /// Single-character-sensitive snapshot test for all 5 versioned built-in role templates (§6.3).
-    /// Modifying any single byte in any `roles/*_v1.md` file fails this test immediately.
+    /// Single-character-sensitive snapshot test for all 5 versioned built-in role templates (M8 v2).
+    /// Modifying any single byte in any `roles/*_v2.md` file fails this test immediately.
     #[test]
     fn stage6_builtin_role_templates_exact_byte_snapshots() {
         let expected: [(BuiltInRole, usize, u64); 5] = [
-            (BuiltInRole::Researcher, 929, 0x4f70_5a04_2f15_be25),
-            (BuiltInRole::Operator, 902, 0x26f4_b213_801f_9624),
-            (BuiltInRole::Builder, 823, 0x71f2_8327_ae4c_0dda),
-            (BuiltInRole::Verifier, 849, 0x28e0_ca5e_cf8c_5afc),
-            (BuiltInRole::General, 743, 0x5def_e3c5_64c3_1237),
+            (BuiltInRole::Researcher, 1017, 0x1d02_e6da_2110_1b6c),
+            (BuiltInRole::Operator, 1034, 0x3274_33b2_d108_cd36),
+            (BuiltInRole::Builder, 1041, 0x0e10_3d7a_e69e_8e61),
+            (BuiltInRole::Verifier, 674, 0x2102_8dbe_ee91_2696),
+            (BuiltInRole::General, 986, 0x4ebf_02ae_a49f_e662),
         ];
 
         assert_eq!(BuiltInRole::ALL.len(), 8);
         for (role, expected_len, expected_hash) in expected {
-            assert_eq!(role.template_version(), "v1");
+            assert_eq!(role.template_version(), "v2");
             let tpl = role.prompt_template();
             assert_eq!(
                 tpl.len(),
                 expected_len,
-                "{}_v1.md byte length changed; bump version & review intentionally",
+                "{}_v2.md byte length changed; bump version & review intentionally",
                 role.as_str()
             );
             assert_eq!(
                 fnv1a_64(tpl.as_bytes()),
                 expected_hash,
-                "{}_v1.md FNV-1a hash changed; any 1-char edit must be explicitly reviewed",
+                "{}_v2.md FNV-1a hash changed; any 1-char edit must be explicitly reviewed",
                 role.as_str()
             );
-            assert!(tpl.starts_with("[LAYER 3: BUILT-IN ROLE TEMPLATE"));
-            assert!(tpl.contains("(READ-ONLY)]"));
+            assert!(tpl.starts_with("[LAYER 3: ROLE — "));
+            assert!(tpl.contains(" v2]"));
         }
     }
 
@@ -579,6 +613,11 @@ mod tests {
             assert!(
                 !role.allows_tool("request_capability"),
                 "role {:?} must not allow request_capability",
+                role
+            );
+            assert!(
+                !role.allows_tool("remember"),
+                "role {:?} must not allow long-term memory write (remember) per M8 v2",
                 role
             );
             assert!(

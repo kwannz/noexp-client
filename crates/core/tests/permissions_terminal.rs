@@ -459,6 +459,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: "git status -s -uall".to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -483,6 +485,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: plan_mutate_cmd.to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -498,6 +502,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: "git branch -D nonexistent".to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -529,6 +535,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                 WorkspaceTerminalArgs {
                     command: bypass_cmd.to_string(),
                     timeout_secs: Some(30),
+                    background: false,
+                    watch_regex: None,
                 },
             )
             .await
@@ -568,6 +576,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: deny_cmd.to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -611,6 +621,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: reject_cmd.to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -633,6 +645,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: allow_cmd.to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -656,6 +670,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: "git show HEAD:big_fixture.txt".to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -682,6 +698,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
             WorkspaceTerminalArgs {
                 command: "git show HEAD:notes.txt".to_string(),
                 timeout_secs: Some(30),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
@@ -705,6 +723,8 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
                 WorkspaceTerminalArgs {
                     command: "git rev-parse --short HEAD".to_string(),
                     timeout_secs: Some(30),
+                    background: false,
+                    watch_regex: None,
                 },
             )
             .await

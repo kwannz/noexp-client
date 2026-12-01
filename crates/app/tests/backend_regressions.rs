@@ -691,8 +691,8 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
             format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":{sub_read_then_write_tc}}}}}]}}\n\ndata: [DONE]\n\n"),
             // Sub-run turn 3: conclude
             "data: {\"choices\":[{\"delta\":{\"content\":\"Updated existing.rs successfully.\"}}]}\n\ndata: [DONE]\n\n".to_string(),
-            // Independent Verifier sub-run (auto-invoked for SoftwareEngineer): approve!
-            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":true,\\\"feedback\\\":\\\"Verified edit\\\"}\"}}]}\n\ndata: [DONE]\n\n".to_string(),
+            // Independent Verifier sub-run (auto-invoked for SoftwareEngineer): approve with M8 v2 JSON!
+            "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"passed\\\":true,\\\"criteria\\\":[{\\\"text\\\":\\\"Verified edit\\\",\\\"result\\\":\\\"met\\\",\\\"checked\\\":\\\"existing.rs\\\"}],\\\"rework\\\":\\\"\\\"}\"}}]}\n\ndata: [DONE]\n\n".to_string(),
             // Parent turn 2: claims `existing.rs` was updated -> MUST pass parent Grounding Gate because sub-run shared ledger!
             "data: {\"choices\":[{\"delta\":{\"content\":\"Updated `existing.rs` via delegated engineer.\"}}]}\n\ndata: [DONE]\n\n".to_string(),
         ];

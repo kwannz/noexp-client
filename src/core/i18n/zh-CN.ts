@@ -586,6 +586,24 @@ export const zhCN: Dictionary = {
   "ssh.aliasConfigNote":
     "主机地址、用户与密钥完全读取 ~/.ssh/config。若密钥带口令或 2FA，请先在终端完成一次预连接。",
   "ssh.status.directAvailable": "可用",
+  "ssh.status.connecting": "连接中",
+  "ssh.status.reconnecting": "正在重连",
+  "ssh.status.failed": "连接失败",
+  "ssh.reconnectingAttempt": "正在重连（第 {attempt} 次）",
+  "ssh.retryConnect": "重试连接",
+  "ssh.portForwards.title": "端口转发",
+  "ssh.portForwards.localPort": "本地端口",
+  "ssh.portForwards.remotePort": "远端端口",
+  "ssh.portForwards.add": "添加转发",
+  "ssh.portForwards.empty": "该主机暂无活动端口转发。",
+  "ssh.portForwards.openPreview": "在预览打开",
+  "ssh.portForwards.cancel": "取消转发",
+  "ssh.portForwards.forwardedToast":
+    "已转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "ssh.portForwards.cancelledToast":
+    "已取消转发 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "studio.localPreviewBadge": "转发端口",
+  "studio.closeLocalPreview": "返回产物视图",
   "ssh.directAvailableHint":
     "当前平台按命令直连执行（无需常驻后台复用套接字）。",
   "ssh.stopWaiting": "停止等待",

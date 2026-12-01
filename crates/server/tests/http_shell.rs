@@ -400,6 +400,19 @@ async fn preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety() {
         .get("content-security-policy")
         .expect("app CSP header");
     assert!(app_csp.contains("default-src 'self'"));
+    let frame_src = app_csp
+        .split(';')
+        .map(str::trim)
+        .find(|d| d.starts_with("frame-src "))
+        .expect("frame-src directive in app CSP");
+    assert!(
+        frame_src.contains("http://127.0.0.1:*"),
+        "app CSP frame-src must allow loopback forwarded ports; got: {frame_src}"
+    );
+    assert!(
+        !frame_src.contains("https:") && !frame_src.contains(" http://*"),
+        "app CSP frame-src must keep external hosts blocked; got: {frame_src}"
+    );
 
     // 3. Path traversal outside dist/ is rejected.
     let traversal = send_raw_http(port, "GET", "/../secret.txt", Some(&host), &[], None).await;

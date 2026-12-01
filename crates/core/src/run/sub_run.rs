@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::sync::watch;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -29,7 +29,7 @@ use crate::run::events::{emit_phase, log_app_error, ReasoningTimer, RunTraceReco
 use crate::run::limits::{DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, MAX_SELF_HEAL_RETRIES};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
-    build_initial_claude_messages, build_initial_openai_messages,
+    append_assistant_tool_calls, build_initial_claude_messages, build_initial_openai_messages,
 };
 use crate::run::runner::{ActiveRunGuard, RunEngine, PreparedRun};
 use crate::run::memory_recall::{
@@ -716,10 +716,7 @@ impl RunEngine {
                         let res = if is_workspace_tool_name(&tc.name) {
                             execute_workspace_agent_tool(
                                 &tc,
-                                runner.store.as_ref(),
-                                runner.approvals.as_ref(),
-                                runner.workspace_host.as_deref(),
-                                runner.data_dir.as_deref(),
+                                &runner,
                                 &ledger_ref,
                                 &conv_id,
                                 &run_id,
@@ -895,52 +892,6 @@ fn persist_sub_run_evidence_ref(
             );
             None
         }
-    }
-}
-
-fn append_assistant_tool_calls(
-    is_claude: bool,
-    content: &str,
-    tool_calls: &[kernel::ToolCallRequest],
-    openai_messages: &mut Vec<Value>,
-    claude_messages: &mut Vec<Value>,
-) {
-    if is_claude {
-        let mut assistant_blocks: Vec<Value> = Vec::new();
-        if !content.is_empty() {
-            assistant_blocks.push(json!({ "type": "text", "text": content }));
-        }
-        for tc in tool_calls {
-            let input_val: Value = serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
-            assistant_blocks.push(json!({
-                "type": "tool_use",
-                "id": tc.id,
-                "name": tc.name,
-                "input": input_val,
-            }));
-        }
-        claude_messages.push(json!({ "role": "assistant", "content": assistant_blocks }));
-    } else {
-        let tc_json: Vec<Value> = tool_calls
-            .iter()
-            .map(|tc| {
-                json!({
-                    "id": tc.id,
-                    "type": "function",
-                    "function": { "name": tc.name, "arguments": tc.arguments }
-                })
-            })
-            .collect();
-        let content_val = if content.is_empty() {
-            Value::Null
-        } else {
-            Value::String(content.to_string())
-        };
-        openai_messages.push(json!({
-            "role": "assistant",
-            "content": content_val,
-            "tool_calls": tc_json,
-        }));
     }
 }
 

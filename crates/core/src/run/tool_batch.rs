@@ -223,10 +223,7 @@ impl RunEngine {
                     } else if is_workspace_tool_name(&tc.name) {
                         execute_workspace_agent_tool(
                             &tc,
-                            runner.store.as_ref(),
-                            runner.approvals.as_ref(),
-                            runner.workspace_host.as_deref(),
-                            runner.data_dir.as_deref(),
+                            &runner,
                             &ledger_ref,
                             &conv_id,
                             &run_id,

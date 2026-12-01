@@ -587,6 +587,24 @@ export const en = {
   "ssh.aliasConfigNote":
     "Host address, user, and keys are read strictly from ~/.ssh/config. If a key requires a passphrase or 2FA, pre-connect once in your terminal.",
   "ssh.status.directAvailable": "Available",
+  "ssh.status.connecting": "Connecting",
+  "ssh.status.reconnecting": "Reconnecting",
+  "ssh.status.failed": "Connection failed",
+  "ssh.reconnectingAttempt": "Reconnecting (attempt {attempt})",
+  "ssh.retryConnect": "Retry",
+  "ssh.portForwards.title": "Port Forwards",
+  "ssh.portForwards.localPort": "Local port",
+  "ssh.portForwards.remotePort": "Remote port",
+  "ssh.portForwards.add": "Forward",
+  "ssh.portForwards.empty": "No active port forwards on this host.",
+  "ssh.portForwards.openPreview": "Open in Preview",
+  "ssh.portForwards.cancel": "Cancel forward",
+  "ssh.portForwards.forwardedToast":
+    "Forwarded 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "ssh.portForwards.cancelledToast":
+    "Cancelled forward 127.0.0.1:{localPort} -> localhost:{remotePort}",
+  "studio.localPreviewBadge": "Forwarded Port",
+  "studio.closeLocalPreview": "Return to artifact",
   "ssh.directAvailableHint":
     "Direct per-command connection on this platform (no persistent background socket needed).",
   "ssh.stopWaiting": "Stop waiting",

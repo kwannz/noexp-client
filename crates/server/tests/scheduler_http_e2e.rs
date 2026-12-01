@@ -181,7 +181,7 @@ async fn spawn_phase2b_scripted_gateway(
             "Evidence verified from ref_phase2b_primary_01: reproducible benchmark latency dropped 38% under controlled load.",
         ),
         sse_text_reply(
-            r#"{"passed":true,"feedback":"Primary source ref_phase2b_primary_01 verified and reproducibility bounds stated."}"#,
+            r#"{"passed":true,"criteria":[{"text":"Primary source verified","result":"met","checked":"ref_phase2b_primary_01"}],"rework":""}"#,
         ),
         sse_text_reply(
             "Scheduled Research Scientist briefing verified with ref_phase2b_primary_01.",

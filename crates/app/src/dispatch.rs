@@ -170,6 +170,10 @@ impl AppContext {
         }
         self.approval_gate.clear_session_prefixes(conversation_id);
         self.runner.clear_untrusted_corpus(conversation_id);
+        let _stopped_bg = self
+            .runner
+            .background_commands()
+            .stop_for_conversation(conversation_id);
         self.store.delete_conversation(conversation_id)
     }
 
@@ -581,6 +585,36 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshHostSummary> {
         let profile = self.ssh.disconnect_profile(profile_id).await?;
+        sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
+        Ok(profile)
+    }
+
+    pub async fn add_ssh_port_forward(
+        &self,
+        profile_id: &str,
+        local_port: u16,
+        remote_port: u16,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshHostSummary> {
+        let profile = self
+            .ssh
+            .add_port_forward(profile_id, local_port, remote_port)
+            .await?;
+        sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
+        Ok(profile)
+    }
+
+    pub async fn cancel_ssh_port_forward(
+        &self,
+        profile_id: &str,
+        local_port: u16,
+        remote_port: u16,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshHostSummary> {
+        let profile = self
+            .ssh
+            .cancel_port_forward(profile_id, local_port, remote_port)
+            .await?;
         sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
         Ok(profile)
     }

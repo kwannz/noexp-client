@@ -304,7 +304,9 @@ pub struct StoredOutput {
     #[ts(type = "number")] pub total_chars: usize, pub created_at: String,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum SshHostState { #[default] Disconnected, Connected, DirectAvailable }
+pub enum SshHostState { #[default] Disconnected, Connecting, Connected, DirectAvailable, Reconnecting, Failed }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct SshPortForward { pub local_port: u16, pub remote_port: u16, pub requested_local_port: u16, #[serde(default)] #[ts(optional = nullable)] pub notice: Option<String> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshHostConfig {
     pub id: String, pub alias: String, pub label: String,
@@ -314,6 +316,7 @@ pub struct SshHostConfig {
 pub struct SshHostSummary {
     pub id: String, pub alias: String, pub label: String, pub read_only_mode: bool,
     pub state: SshHostState, pub last_error: Option<String>, pub updated_at: String,
+    #[serde(default)] pub forwards: Vec<SshPortForward>, #[serde(default)] #[ts(optional = nullable)] pub reconnect_attempt: Option<u32>, #[serde(default)] #[ts(optional = nullable)] pub reconnect_since: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshConfigAlias { pub alias: String, pub host_name: Option<String>, pub user: Option<String>, pub port: Option<u16> }

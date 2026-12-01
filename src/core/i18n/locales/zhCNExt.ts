@@ -398,6 +398,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "bg.recentGroup": "近期记录（{count}）",
   "bg.emptyTasks": "当前没有运行中或近期的后台任务。",
   "bg.stopTask": "停止",
+  "bg.backgroundCommand": "后台命令",
   "bg.openDiagnostics": "轨迹",
   "bg.refresh": "刷新",
   "bg.kind.agent_run": "主运行",

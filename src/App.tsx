@@ -110,6 +110,7 @@ export function App() {
   const [pendingApprovals, setPendingApprovals] = useState<AskRequest[]>([]);
   const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
   const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
 
   // Non-disruptive toast state (auto-dismiss & hover pause owned by ErrorToast)
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -216,6 +217,8 @@ export function App() {
     handleDeleteSshProfile,
     handleConnectSshProfile,
     handleDisconnectSshProfile,
+    handleAddSshPortForward,
+    handleCancelSshPortForward,
     handleExecuteSshCommand,
     handleFetchOffloadedRef,
     handleResolveApproval,
@@ -725,8 +728,13 @@ export function App() {
           lastExecResult={lastExecResult}
           artifact={artifact}
           artifacts={conversationArtifacts}
-          onSelectArtifact={setArtifact}
+          onSelectArtifact={(next) => {
+            setLocalPreviewUrl(null);
+            setArtifact(next);
+          }}
           onAskFixError={handleAskFixError}
+          localPreviewUrl={localPreviewUrl}
+          onCloseLocalPreview={() => setLocalPreviewUrl(null)}
           pendingApprovals={anyDrawerOpen ? [] : pendingApprovals}
           onResolveApproval={(reqId, approved, decision) =>
             void handleResolveApproval(reqId, approved, decision)
@@ -779,6 +787,17 @@ export function App() {
         onDeleteSshProfile={handleDeleteSshProfile}
         onConnectSshProfile={handleConnectSshProfile}
         onDisconnectSshProfile={handleDisconnectSshProfile}
+        onAddSshPortForward={handleAddSshPortForward}
+        onCancelSshPortForward={handleCancelSshPortForward}
+        onOpenForwardInPreview={(localPort) => {
+          if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
+            return;
+          }
+          setLocalPreviewUrl(`http://127.0.0.1:${localPort}`);
+          setSplitTab("preview");
+          setSplitOpen(true);
+          handleCloseDrawer();
+        }}
         onExecuteSshCommand={handleExecuteSshCommand}
         onCancelActiveRun={activeRunId ? handleCancel : undefined}
         onFetchOffloadedRef={handleFetchOffloadedRef}

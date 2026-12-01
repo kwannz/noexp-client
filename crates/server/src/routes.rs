@@ -30,7 +30,7 @@ use crate::routes_monitor::{
     feedback_ingest_handler, monitor_summary_handler, telemetry_ingest_handler,
 };
 
-const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
 
 #[derive(Clone)]

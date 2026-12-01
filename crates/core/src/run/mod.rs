@@ -1,3 +1,4 @@
+pub mod background_cmd;
 pub(crate) mod batch_sink;
 pub mod browser_lifecycle;
 pub mod concurrency;
@@ -8,6 +9,7 @@ pub mod finalize;
 pub mod grounding_gate;
 pub mod hooks;
 pub(crate) mod hooks_config;
+pub mod inject;
 pub(crate) mod latency;
 pub mod limits;
 pub mod loop_guard;

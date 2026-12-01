@@ -11,14 +11,17 @@ use tokio::sync::watch;
 
 use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
+use crate::ssh::forward::{format_local_forward_spec, pick_local_forward_port};
 use kernel::{
     AppError, AppResult, ErrorClass, SshConfigAlias, SshDriver, SshHostConfig, SshHostState,
-    SshRawOutput,
+    SshPortForward, SshRawOutput,
 };
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 const SSH_PROBE_TIMEOUT_SECS: u64 = 10;
 const CONTROL_PERSIST_SPEC: &str = "10m";
+pub const SERVER_ALIVE_INTERVAL_SECS: u64 = 15;
+pub const SERVER_ALIVE_COUNT_MAX: u32 = 3;
 pub const DEFAULT_SSH_SOCKET_DIR: &str = "/tmp/noexp-ssh";
 /// Honest cancellation notice (Section 6.8 Pitfall 6 / R-13): terminating local `ssh`
 /// does not stop an already-launched remote process.
@@ -304,6 +307,10 @@ impl SystemSshExecutor {
             args.push(format!("ControlPath={}", sock.to_string_lossy()));
             args.push("-o".to_string());
             args.push(format!("ControlPersist={CONTROL_PERSIST_SPEC}"));
+            args.push("-o".to_string());
+            args.push(format!("ServerAliveInterval={SERVER_ALIVE_INTERVAL_SECS}"));
+            args.push("-o".to_string());
+            args.push(format!("ServerAliveCountMax={SERVER_ALIVE_COUNT_MAX}"));
         }
 
         args.push("--".to_string());
@@ -317,6 +324,36 @@ impl SystemSshExecutor {
         let mut args = vec![
             "-O".to_string(),
             control_op.to_string(),
+            "-S".to_string(),
+            sock.to_string_lossy().into_owned(),
+        ];
+        if let Some(ref cfg_path) = self.config_path {
+            if cfg_path.exists() {
+                args.push("-F".to_string());
+                args.push(cfg_path.to_string_lossy().into_owned());
+            }
+        }
+        args.push("--".to_string());
+        args.push(alias.to_string());
+        args
+    }
+
+    /// Builds `ssh -O <forward|cancel> -L <local>:localhost:<remote> -S <sock> [--] <alias>`
+    /// reusing the existing ControlMaster socket without opening a new connection (R12).
+    pub fn build_forward_args(
+        &self,
+        control_op: &str,
+        local_port: u16,
+        remote_port: u16,
+        alias: &str,
+    ) -> Vec<String> {
+        let sock = control_socket_path_for(&self.socket_dir, alias);
+        let spec = format_local_forward_spec(local_port, remote_port);
+        let mut args = vec![
+            "-O".to_string(),
+            control_op.to_string(),
+            "-L".to_string(),
+            spec,
             "-S".to_string(),
             sock.to_string_lossy().into_owned(),
         ];
@@ -554,5 +591,133 @@ impl SshDriver for SystemSshExecutor {
             stderr,
             duration_ms,
         })
+    }
+
+    async fn forward_port(
+        &self,
+        host: &SshHostConfig,
+        local_port: u16,
+        remote_port: u16,
+    ) -> AppResult<SshPortForward> {
+        validate_ssh_alias(&host.alias)?;
+        if remote_port == 0 {
+            return Err(AppError::InvalidInput(
+                "Remote forward port must be between 1 and 65535".to_string(),
+            ));
+        }
+        if !platform_supports_control_master() {
+            return Err(AppError::Ssh(
+                "OpenSSH ControlMaster port forwarding is not supported on this platform"
+                    .to_string(),
+            ));
+        }
+        let (actual_local_port, notice) = pick_local_forward_port(local_port)?;
+        let args = self.build_forward_args("forward", actual_local_port, remote_port, &host.alias);
+        let output = tokio::time::timeout(
+            Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
+            Command::new(&self.binary)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| {
+            AppError::Ssh(format!(
+                "Timed out waiting for ssh -O forward on {}",
+                host.alias
+            ))
+        })?
+        .map_err(|err| {
+            AppError::Ssh(format!(
+                "Failed to spawn ssh -O forward on {}: {err}",
+                host.alias
+            ))
+        })?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            return Err(AppError::Ssh(format!(
+                "SSH port forward {} -> localhost:{} failed on {}: {detail}",
+                actual_local_port, remote_port, host.alias
+            )));
+        }
+
+        if let Some(ref conflict_notice) = notice {
+            tracing::info!(
+                module = "SSH",
+                code = "SSH-021",
+                alias = %host.alias,
+                requested_local_port = local_port,
+                actual_local_port,
+                remote_port,
+                "{conflict_notice}"
+            );
+        }
+
+        Ok(SshPortForward {
+            local_port: actual_local_port,
+            remote_port,
+            requested_local_port: local_port,
+            notice,
+        })
+    }
+
+    async fn cancel_forward(
+        &self,
+        host: &SshHostConfig,
+        local_port: u16,
+        remote_port: u16,
+    ) -> AppResult<bool> {
+        validate_ssh_alias(&host.alias)?;
+        if !platform_supports_control_master() {
+            return Ok(false);
+        }
+        let args = self.build_forward_args("cancel", local_port, remote_port, &host.alias);
+        let output = tokio::time::timeout(
+            Duration::from_secs(SSH_PROBE_TIMEOUT_SECS),
+            Command::new(&self.binary)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| {
+            AppError::Ssh(format!(
+                "Timed out waiting for ssh -O cancel on {}",
+                host.alias
+            ))
+        })?
+        .map_err(|err| {
+            AppError::Ssh(format!(
+                "Failed to spawn ssh -O cancel on {}: {err}",
+                host.alias
+            ))
+        })?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            tracing::warn!(
+                module = "SSH",
+                code = "SSH-023",
+                alias = %host.alias,
+                local_port,
+                remote_port,
+                stderr = %stderr,
+                "ssh -O cancel returned non-zero"
+            );
+            return Ok(false);
+        }
+        Ok(true)
     }
 }

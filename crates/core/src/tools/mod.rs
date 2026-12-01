@@ -8,6 +8,7 @@ pub mod retrieve;
 pub mod spec;
 pub mod specialist_roles;
 pub mod ssh_manager;
+pub mod ssh_reconnect;
 pub mod ssh_trust;
 pub mod workspace_edit;
 pub mod workspace_search;

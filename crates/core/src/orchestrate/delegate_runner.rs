@@ -12,6 +12,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use uuid::Uuid;
 
 use kernel::{AppResult, EventSink, RunPhase, Store};
@@ -98,50 +99,166 @@ pub fn collect_verified_evidence(
     checked.evidence
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum VerifierCriterionResult {
+    Met,
+    NotMet,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct VerifierCriterionV2 {
+    text: String,
+    result: VerifierCriterionResult,
+    checked: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct VerifierV2Payload {
+    passed: bool,
+    criteria: Vec<VerifierCriterionV2>,
+    rework: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct VerifierVerdict {
     passed: bool,
+    parse_failed: bool,
     feedback: String,
+    raw_output: String,
 }
 
-fn parse_verifier_verdict(raw: &str) -> VerifierVerdict {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkerV2Status {
+    Completed,
+    Incomplete,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct WorkerV2Payload {
+    status: WorkerV2Status,
+    summary: String,
+    evidence: Vec<String>,
+    unverified: Vec<String>,
+    blockers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedWorkerOutput {
+    reported_status: Option<DelegateStatus>,
+    conclusion: String,
+    declared_evidence: Vec<String>,
+}
+
+fn parse_worker_v2_output(raw: &str) -> ParsedWorkerOutput {
     let trimmed = raw.trim();
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-        if let Some(passed) = val.get("passed").and_then(|v| v.as_bool()) {
-            let feedback = val
-                .get("feedback")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
+    match serde_json::from_str::<WorkerV2Payload>(trimmed) {
+        Ok(payload) => {
+            let status = match payload.status {
+                WorkerV2Status::Completed => DelegateStatus::Completed,
+                WorkerV2Status::Incomplete => DelegateStatus::Incomplete,
+                WorkerV2Status::Failed => DelegateStatus::Failed,
+            };
+            let mut conclusion = payload.summary.trim().to_string();
+            let unverified: Vec<String> = payload
+                .unverified
+                .into_iter()
+                .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or(if passed {
-                    "Accepted by verifier."
-                } else {
-                    "Rejected by verifier without details."
-                })
-                .to_string();
-            return VerifierVerdict { passed, feedback };
-        }
-    }
-    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
-        if start < end {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed[start..=end]) {
-                if let Some(passed) = val.get("passed").and_then(|v| v.as_bool()) {
-                    let feedback = val
-                        .get("feedback")
-                        .and_then(|v| v.as_str())
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_string();
-                    return VerifierVerdict { passed, feedback };
+                .collect();
+            let blockers: Vec<String> = payload
+                .blockers
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !unverified.is_empty() {
+                if !conclusion.is_empty() {
+                    conclusion.push('\n');
                 }
+                conclusion.push_str(&format!("Unverified: {}", unverified.join("; ")));
+            }
+            if !blockers.is_empty() {
+                if !conclusion.is_empty() {
+                    conclusion.push('\n');
+                }
+                conclusion.push_str(&format!("Blockers: {}", blockers.join("; ")));
+            }
+            ParsedWorkerOutput {
+                reported_status: Some(status),
+                conclusion,
+                declared_evidence: payload.evidence,
             }
         }
+        Err(_) => ParsedWorkerOutput {
+            reported_status: None,
+            conclusion: trimmed.to_string(),
+            declared_evidence: Vec::new(),
+        },
     }
-    let upper = trimmed.to_ascii_uppercase();
-    let passed = upper.starts_with("PASS") && !upper.starts_with("FAIL");
-    VerifierVerdict {
-        passed,
-        feedback: trimmed.to_string(),
+}
+
+/// Strictly parses Verifier v2 JSON (`{ passed, criteria: [{ text, result, checked }], rework }`).
+/// NEVER falls back to plain text prefix matching (`PASS` etc.). `passed` is accepted as `true`
+/// ONLY when `payload.passed` is true, `criteria` is non-empty, and every criterion has
+/// `result == "met"`. Any non-JSON or malformed output fails verification.
+fn parse_verifier_verdict(raw: &str) -> VerifierVerdict {
+    let trimmed = raw.trim();
+    match serde_json::from_str::<VerifierV2Payload>(trimmed) {
+        Ok(payload) => {
+            let all_met = !payload.criteria.is_empty()
+                && payload
+                    .criteria
+                    .iter()
+                    .all(|c| c.result == VerifierCriterionResult::Met);
+            let effective_passed = payload.passed && all_met;
+            let rework_trimmed = payload.rework.trim();
+            let feedback = if effective_passed {
+                let checked_summary: Vec<String> = payload
+                    .criteria
+                    .iter()
+                    .map(|c| format!("{} [{}]", c.text.trim(), c.checked.trim()))
+                    .collect();
+                format!("Accepted by verifier ({}).", checked_summary.join("; "))
+            } else if !rework_trimmed.is_empty() {
+                rework_trimmed.to_string()
+            } else if payload.passed && !all_met {
+                let unmet: Vec<String> = payload
+                    .criteria
+                    .iter()
+                    .filter(|c| c.result != VerifierCriterionResult::Met)
+                    .map(|c| format!("{} ({:?})", c.text.trim(), c.result))
+                    .collect();
+                if unmet.is_empty() {
+                    "Rejected by verifier: passed=true requires at least one met criterion."
+                        .to_string()
+                } else {
+                    format!(
+                        "Rejected by verifier: passed=true contradicted by unmet criteria: {}",
+                        unmet.join("; ")
+                    )
+                }
+            } else {
+                "Rejected by verifier without rework details.".to_string()
+            };
+            VerifierVerdict {
+                passed: effective_passed,
+                parse_failed: false,
+                feedback,
+                raw_output: trimmed.to_string(),
+            }
+        }
+        Err(err) => VerifierVerdict {
+            passed: false,
+            parse_failed: true,
+            feedback: format!(
+                "Verifier output was not valid v2 JSON ({err}); raw output recorded in run_trace."
+            ),
+            raw_output: trimmed.to_string(),
+        },
     }
 }
 
@@ -358,12 +475,15 @@ impl DefaultDelegateExecutor {
                 .await?;
             cumulative_steps_used =
                 cumulative_steps_used.saturating_add(worker_outcome.tool_calls_executed);
-            last_conclusion = worker_outcome.content.trim().to_string();
+            let parsed_worker = parse_worker_v2_output(&worker_outcome.content);
+            last_conclusion = parsed_worker.conclusion;
 
+            let mut candidate_refs = worker_outcome.produced_refs;
+            candidate_refs.extend(parsed_worker.declared_evidence);
             let verified_refs = collect_verified_evidence(
                 self.sub_runner.store.as_ref(),
                 &req.conversation_id,
-                &worker_outcome.produced_refs,
+                &candidate_refs,
                 &last_conclusion,
             );
             for r in verified_refs {
@@ -426,7 +546,7 @@ Acceptance Criteria:\n{crit}\n\n\
 Worker Role: {}\n\
 Worker Conclusion:\n{last_conclusion}\n\n\
 Verified Stored Evidence Refs: {}\n\n\
-Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
+Reply with ONLY one JSON object matching: {{\"passed\": true|false, \"criteria\": [{{\"text\": \"...\", \"result\": \"met\"|\"not_met\"|\"unknown\", \"checked\": \"ref_... or what you inspected\"}}], \"rework\": \"...\"}}",
                     role.as_str(),
                     if last_evidence.is_empty() {
                         "(NONE — no stored evidence references exist)".to_string()
@@ -483,14 +603,36 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                         &req.conversation_id,
                         BuiltInRole::Verifier.as_str(),
                     );
+                    if verdict.parse_failed {
+                        let raw_preview: String = verdict.raw_output.chars().take(1200).collect();
+                        verifier_trace.record(
+                            RunPhase::Failed,
+                            0,
+                            rework_attempts,
+                            cumulative_steps_used,
+                            "verifier_parse_failed",
+                            Some("VER-001"),
+                            format!("{} raw={raw_preview}", verdict.feedback),
+                        );
+                    }
+                    let reject_summary = if verdict.parse_failed {
+                        let raw_preview: String = verdict.raw_output.chars().take(1200).collect();
+                        format!("{} raw={raw_preview}", verdict.feedback)
+                    } else {
+                        verdict.feedback.clone()
+                    };
                     verifier_trace.record(
                         RunPhase::Failed,
                         0,
                         rework_attempts,
                         cumulative_steps_used,
                         "verifier_rejected",
-                        None,
-                        verdict.feedback.clone(),
+                        if verdict.parse_failed {
+                            Some("VER-001")
+                        } else {
+                            None
+                        },
+                        reject_summary,
                     );
                 }
                 parent_trace.record(
@@ -593,24 +735,36 @@ Respond ONLY with JSON: {{\"passed\": true|false, \"feedback\": \"...\"}}",
                     cumulative_steps_used,
                 );
             } else {
-                // No acceptance_criteria supplied: enforce hard store-backed evidence rule!
-                let feedback = if has_evidence {
+                // No acceptance_criteria supplied: honor worker v2 status and enforce hard
+                // store-backed evidence rule (`completed` without evidence -> `incomplete`).
+                let final_status = match parsed_worker.reported_status {
+                    Some(DelegateStatus::Failed) => DelegateStatus::Failed,
+                    Some(DelegateStatus::Incomplete) => DelegateStatus::Incomplete,
+                    Some(DelegateStatus::Completed) | Some(DelegateStatus::Cancelled) | None => {
+                        if has_evidence {
+                            DelegateStatus::Completed
+                        } else {
+                            DelegateStatus::Incomplete
+                        }
+                    }
+                };
+                let feedback = if final_status == DelegateStatus::Completed {
                     None
-                } else {
+                } else if final_status == DelegateStatus::Failed {
+                    Some("Delegated worker reported status=failed.".to_string())
+                } else if !has_evidence {
                     Some(
                         "No verifiable stored evidence references were produced; marked incomplete by code guardrail."
                             .to_string(),
                     )
+                } else {
+                    Some("Delegated worker reported status=incomplete.".to_string())
                 };
                 return self.finalize_payload(
                     &parent_trace,
                     &req.conversation_id,
                     role,
-                    if has_evidence {
-                        DelegateStatus::Completed
-                    } else {
-                        DelegateStatus::Incomplete
-                    },
+                    final_status,
                     last_conclusion,
                     last_evidence,
                     last_sub_run_id,

@@ -38,11 +38,14 @@ use crate::run::limits::{
 };
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
-    build_initial_claude_messages, build_initial_openai_messages, slice_history_before_assistant,
+    append_assistant_tool_calls, build_initial_claude_messages, build_initial_openai_messages,
+    slice_history_before_assistant,
 };
+use crate::run::background_cmd::BackgroundCommandManager;
 use crate::run::browser_lifecycle::{
     finish_conversation_browser_spaces_on_normal_end, resume_handed_off_browser_if_needed,
 };
+use crate::run::inject::{drain_injected_into_messages, InjectRegistry};
 use crate::run::memory_recall::{
     clear_untrusted_snippets, init_run_untrusted_state, load_mounted_palace_context,
     maybe_auto_distill_level4_after_compaction, record_tool_untrusted_if_needed,
@@ -128,6 +131,9 @@ pub struct RunEngine {
     pub(crate) run_ledgers: RunLedgerRegistry,
     pub(crate) untrusted_corpus: UntrustedCorpusRegistry,
     pub(crate) compacting_conversations: CompactionInFlightRegistry,
+    pub(crate) injections: Arc<InjectRegistry>,
+    pub(crate) background_cmds: Arc<BackgroundCommandManager>,
+    pub(crate) wakeup_sink: Option<Arc<dyn EventSink>>,
     pub(crate) retry_base_backoff: Duration,
     pub(crate) max_run_duration: Duration,
 }
@@ -159,6 +165,9 @@ impl RunEngine {
             run_ledgers: Arc::new(Mutex::new(HashMap::new())),
             untrusted_corpus: Arc::new(Mutex::new(HashMap::new())),
             compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
+            injections: Arc::new(InjectRegistry::new()),
+            background_cmds: Arc::new(BackgroundCommandManager::new()),
+            wakeup_sink: None,
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
             max_run_duration: DEFAULT_RUN_MAX_DURATION,
         }
@@ -183,6 +192,13 @@ impl RunEngine {
         self.delegate_executor = Some(executor);
         self
     }
+
+    pub fn with_wakeup_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
+        self.wakeup_sink = Some(sink);
+        self
+    }
+
+    pub fn background_commands(&self) -> &Arc<BackgroundCommandManager> { &self.background_cmds }
 
     // integration-test-hook: crates/core/tests/concurrency_recovery.rs
     pub fn current_tool_concurrency(&self) -> usize {
@@ -565,6 +581,9 @@ impl RunEngine {
         let mut turn: u32 = 0;
         let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
         let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
+        let _inject_guard = prepared.is_root_run().then(|| {
+            self.injections.register_active_run(&prepared.conversation_id, &prepared.run_id)
+        });
         let mut strict_grounding_retried = false;
 
         loop {
@@ -633,6 +652,12 @@ impl RunEngine {
             }
 
             if output.tool_calls.is_empty() {
+                if drain_injected_into_messages(
+                    &self.injections, &self.untrusted_corpus, &prepared.conversation_id,
+                    &prepared.run_id, turn, is_claude, Some(&output.content),
+                    &mut openai_messages, &mut claude_messages,
+                    &mut tainted_by_untrusted, &mut untrusted_sources, &trace,
+                ) { continue; }
                 let Some(grounding_warnings) = finish_or_retry_grounding(
                     self.store.as_ref(), &prepared, has_bound_workspace, turn,
                     &grounding_ledger, config.strict_grounding, &mut strict_grounding_retried,
@@ -672,54 +697,13 @@ impl RunEngine {
             reasoning_timer.on_content_or_tool_after_reasoning();
 
             // Record assistant tool-call turn in provider message history.
-            if is_claude {
-                let mut assistant_blocks: Vec<Value> = Vec::new();
-                if !output.content.is_empty() {
-                    assistant_blocks.push(json!({
-                        "type": "text",
-                        "text": output.content,
-                    }));
-                }
-                for tc in &output.tool_calls {
-                    let input_val: Value =
-                        serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
-                    assistant_blocks.push(json!({
-                        "type": "tool_use",
-                        "id": tc.id,
-                        "name": tc.name,
-                        "input": input_val,
-                    }));
-                }
-                claude_messages.push(json!({
-                    "role": "assistant",
-                    "content": assistant_blocks,
-                }));
-            } else {
-                let tc_json: Vec<Value> = output
-                    .tool_calls
-                    .iter()
-                    .map(|tc| {
-                        json!({
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": tc.arguments,
-                            }
-                        })
-                    })
-                    .collect();
-                let content_val = if output.content.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(output.content.clone())
-                };
-                openai_messages.push(json!({
-                    "role": "assistant",
-                    "content": content_val,
-                    "tool_calls": tc_json,
-                }));
-            }
+            append_assistant_tool_calls(
+                is_claude,
+                &output.content,
+                &output.tool_calls,
+                &mut openai_messages,
+                &mut claude_messages,
+            );
 
             let mut claude_tool_results: Vec<Value> = Vec::new();
             if *prepared.cancel_rx.borrow() {
@@ -958,11 +942,14 @@ impl RunEngine {
             }
 
             if is_claude {
-                claude_messages.push(json!({
-                    "role": "user",
-                    "content": claude_tool_results,
-                }));
+                claude_messages.push(json!({ "role": "user", "content": claude_tool_results }));
             }
+            let _injected = drain_injected_into_messages(
+                &self.injections, &self.untrusted_corpus, &prepared.conversation_id,
+                &prepared.run_id, turn, is_claude, None,
+                &mut openai_messages, &mut claude_messages,
+                &mut tainted_by_untrusted, &mut untrusted_sources, &trace,
+            );
         }
     }
 }

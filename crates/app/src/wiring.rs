@@ -140,7 +140,15 @@ impl AppContext {
         }
 
         let approval_gate = Arc::new(AskGate::new());
-        let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
+        let background_tracker = Arc::new(BackgroundTaskTracker::new());
+        let event_log = Arc::new(EventReplayLog::new());
+        let ssh_log = Arc::clone(&event_log);
+        let ssh_status_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
+            let _sequenced = ssh_log.publish(event);
+        });
+        let ssh = Arc::new(
+            SshManager::new(Arc::clone(&store), ssh_driver).with_status_sink(ssh_status_sink),
+        );
         let data_dir = secrets_dir.as_ref().to_path_buf();
         let memory = Arc::new(RoutedMemoryStore::open(
             Arc::clone(&store),
@@ -154,6 +162,23 @@ impl AppContext {
             Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =
             Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
+        let wakeup_log = Arc::clone(&event_log);
+        let wakeup_tracker = Arc::clone(&background_tracker);
+        let wakeup_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
+            if let RunEvent::BackgroundTaskUpdated(ref info) = event {
+                let target_id = if info.task_id.starts_with(core::run::background_cmd::BG_CMD_TASK_PREFIX) {
+                    info.task_id
+                        .strip_prefix(core::run::background_cmd::BG_CMD_TASK_PREFIX)
+                        .map(ToString::to_string)
+                } else {
+                    info.task_id
+                        .strip_prefix("term:")
+                        .map(ToString::to_string)
+                };
+                wakeup_tracker.record_external_task(info.clone(), target_id);
+            }
+            let _sequenced = wakeup_log.publish(event);
+        });
         let runner = core::orchestrate::wire_orchestrator(
             RunEngine::new(
                 Arc::clone(&model_client),
@@ -166,7 +191,8 @@ impl AppContext {
             .with_embedder(memory.embedder_arc())
             .with_plugin_host(Arc::clone(&plugin_host_dyn))
             .with_workspace_host(Arc::clone(&workspace_host_dyn))
-            .with_data_dir(data_dir.clone()),
+            .with_data_dir(data_dir.clone())
+            .with_wakeup_sink(wakeup_sink),
         );
         // Persist PLG-011 protocol defects (including asynchronous post-response duplicate JSON-RPC
         // IDs) into SQLite and immediately invalidate RunEngine's cached plugin tool snapshot.
@@ -201,7 +227,8 @@ impl AppContext {
                 runner_for_defect.invalidate_plugin_snapshot();
             }));
         }
-        let event_log = Arc::new(EventReplayLog::new());
+        // R5 + R11 startup cleanliness: ensure zero lingering background commands on startup.
+        let _cleaned_bg = runner.background_commands().stop_all();
         Ok(Self {
             store,
             model_client,
@@ -214,7 +241,7 @@ impl AppContext {
             mcp_plugin_host,
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
-            background_tracker: Arc::new(BackgroundTaskTracker::new()),
+            background_tracker,
             event_log,
         })
     }

@@ -297,6 +297,8 @@ fn p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel() {
             WorkspaceTerminalArgs {
                 command: slow_cmd.to_string(),
                 timeout_secs: Some(60),
+                background: false,
+                watch_regex: None,
             },
         )
         .await
