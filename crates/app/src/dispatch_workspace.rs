@@ -16,9 +16,9 @@ use core::guard::{
     WorkspaceAction,
 };
 use kernel::{
-    AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, Command, Conversation,
-    ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent, OffloadedRef,
-    PermissionMode, RunTraceEvent, TerminalExecRequest, TerminalExecResult,
+    AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
+    Command, Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent,
+    OffloadedRef, PermissionMode, RunTraceEvent, TerminalExecRequest, TerminalExecResult,
     TerminalStreamChunkPayload, WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,
     DEFAULT_OFFLOAD_INLINE_CHARS,
 };
@@ -99,7 +99,8 @@ impl AppContext {
                 conversation_id,
                 stage,
             } => Ok(self
-                .advance_workflow_stage(&conversation_id, stage)
+                .advance_workflow_stage_async(&conversation_id, stage, sink)
+                .await
                 .and_then(|v| Ok(serde_json::to_value(v)?))),
             Command::ListBackgroundTasks => Ok(self
                 .list_background_tasks()
@@ -424,17 +425,63 @@ impl AppContext {
         let chunk_conv_id = conv_id_opt.clone();
         let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
             Arc::new(move |stream, chunk| {
-            chunk_sink.emit(HarnessEvent::TerminalStreamChunk(
-                TerminalStreamChunkPayload {
-                    exec_id: chunk_exec_id.clone(),
-                    conversation_id: chunk_conv_id.clone(),
-                    stream: stream.to_string(),
-                    chunk: chunk.to_string(),
-                },
-            ));
-        });
+                chunk_sink.emit(HarnessEvent::TerminalStreamChunk(
+                    TerminalStreamChunkPayload {
+                        exec_id: chunk_exec_id.clone(),
+                        conversation_id: chunk_conv_id.clone(),
+                        stream: stream.to_string(),
+                        chunk: chunk.to_string(),
+                    },
+                ));
+            });
 
-        let mut res = host.exec_terminal(&req, Some(on_chunk)).await?;
+        let bg_task_id = format!("term:{exec_id}");
+        let cmd_title: String = cmd.chars().take(72).collect();
+        self.background_tracker.upsert_task(
+            bg_task_id.clone(),
+            BackgroundTaskKind::Terminal,
+            format!("$ {cmd_title}"),
+            BackgroundTaskStatus::Running,
+            conv_id_opt.clone(),
+            None,
+            None,
+            Some("running".to_string()),
+            format!("Running in {}", effective_cwd.display()),
+            true,
+            Some(exec_id.clone()),
+            None,
+            sink.as_ref(),
+        );
+
+        let mut res = match host.exec_terminal(&req, Some(on_chunk)).await {
+            Ok(result) => {
+                let final_status = if result.exit_code == 0 {
+                    BackgroundTaskStatus::Completed
+                } else {
+                    BackgroundTaskStatus::Failed
+                };
+                self.background_tracker.finish_task(
+                    &bg_task_id,
+                    final_status,
+                    format!("exit={} ({}ms)", result.exit_code, result.duration_ms),
+                    sink.as_ref(),
+                );
+                result
+            }
+            Err(err) => {
+                let final_status = match err {
+                    AppError::Cancelled(_) => BackgroundTaskStatus::Cancelled,
+                    _ => BackgroundTaskStatus::Failed,
+                };
+                self.background_tracker.finish_task(
+                    &bg_task_id,
+                    final_status,
+                    err.to_string(),
+                    sink.as_ref(),
+                );
+                return Err(err);
+            }
+        };
 
         let combined_chars = res.stdout.chars().count() + res.stderr.chars().count();
         if res.offloaded_ref_id.is_none() && combined_chars > DEFAULT_OFFLOAD_INLINE_CHARS {
@@ -521,17 +568,282 @@ impl AppContext {
     }
 
     pub fn save_workflow_plan(&self, mut state: WorkflowState) -> AppResult<WorkflowState> {
-        let _conv = self.store.get_conversation(&state.conversation_id)?;
-        if state.stage == WorkflowStage::Plan && !state.steps.is_empty() {
-            state.stage = WorkflowStage::AwaitingApproval;
+        let conv = self.store.get_conversation(&state.conversation_id)?;
+        state.summary = state.summary.trim().to_string();
+        for step in &mut state.steps {
+            step.title = step.title.trim().to_string();
+            step.verify_cmd = step
+                .verify_cmd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
         }
-        self.store.save_workflow_state(&state)
+        state.steps.retain(|s| !s.title.is_empty());
+
+        // Plan-First discipline: while still drafting in `Plan` (no steps yet), align
+        // conversation to read-only `PermissionMode::Plan`; once structured steps are
+        // present, advance to `AwaitingApproval` for human sign-off.
+        if state.stage == WorkflowStage::Plan {
+            if state.steps.is_empty() {
+                if conv.permission_mode != PermissionMode::Plan {
+                    if let Err(err) = self
+                        .store
+                        .update_conversation_permission(&conv.id, PermissionMode::Plan)
+                    {
+                        tracing::warn!(
+                            code = "WFL-001",
+                            conversation_id = %conv.id,
+                            error = %err,
+                            "Failed to align conversation to Plan permission mode"
+                        );
+                    }
+                }
+            } else {
+                state.stage = WorkflowStage::AwaitingApproval;
+            }
+        }
+        let saved = self.store.save_workflow_state(&state)?;
+        let sink = self.broadcast_sink();
+        self.sync_workflow_background_task(&saved, sink.as_ref());
+        Ok(saved)
     }
 
     pub async fn approve_workflow_plan(&self, conversation_id: &str) -> AppResult<WorkflowState> {
+        let conv = self.store.get_conversation(conversation_id)?;
         let mut state = self.get_workflow_state(conversation_id)?;
+        if !matches!(
+            state.stage,
+            WorkflowStage::Plan | WorkflowStage::AwaitingApproval
+        ) {
+            return Err(AppError::InvalidInput(format!(
+                "Cannot approve workflow in stage '{:?}'",
+                state.stage
+            )));
+        }
+
+        // Auto-create a non-destructive Turn Git Checkpoint as a safety net when bound to a Git repo.
+        let active_dir = conv
+            .worktree_path
+            .as_deref()
+            .or(conv.workspace_root.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let (Some(root), Some(host)) = (active_dir, &self.workspace_host) {
+            match host
+                .inspect_workspace(
+                    conv.workspace_root.as_deref().unwrap_or(root),
+                    conv.worktree_path.as_deref(),
+                )
+                .await
+            {
+                Ok(status) if status.is_git_repo => {
+                    let label_suffix: String = if state.summary.trim().is_empty() {
+                        "approved".to_string()
+                    } else {
+                        state.summary.trim().chars().take(40).collect()
+                    };
+                    if let Err(err) = self
+                        .create_checkpoint(
+                            conversation_id,
+                            &format!("workflow:approve:{label_suffix}"),
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            code = "WFL-002",
+                            conversation_id,
+                            error = %err,
+                            "Auto-checkpoint before workflow execution skipped"
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        code = "WFL-003",
+                        conversation_id,
+                        error = %err,
+                        "Workspace inspect before workflow checkpoint failed"
+                    );
+                }
+            }
+        }
+
+        // Upgrade read-only `Plan` mode back to user's configured execution mode upon approval.
+        if conv.permission_mode == PermissionMode::Plan {
+            let cfg = self.store.get_config()?;
+            let target_mode = if cfg.default_permission_mode == PermissionMode::Plan {
+                PermissionMode::Supervised
+            } else {
+                cfg.default_permission_mode
+            };
+            let _updated_conv = self
+                .store
+                .update_conversation_permission(conversation_id, target_mode)?;
+        }
+
         state.stage = WorkflowStage::Execute;
-        self.store.save_workflow_state(&state)
+        let saved = self.store.save_workflow_state(&state)?;
+        let sink = self.broadcast_sink();
+        self.sync_workflow_background_task(&saved, sink.as_ref());
+        if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
+            run_id: format!("wf-{}", Uuid::new_v4().simple()),
+            parent_run_id: None,
+            conversation_id: conversation_id.to_string(),
+            seq: 1,
+            ts: Utc::now().to_rfc3339(),
+            phase: "executing_tool".to_string(),
+            turn: 0,
+            attempt: 0,
+            step: 0,
+            role: Some("user".to_string()),
+            event: "workflow_approved".to_string(),
+            error_code: None,
+            summary: format!("Approved plan with {} steps", saved.steps.len()),
+        }) {
+            tracing::warn!(code = "TRC-004", error = %err, "Failed to record workflow_approved trace");
+        }
+        Ok(saved)
+    }
+
+    pub async fn advance_workflow_stage_async(
+        &self,
+        conversation_id: &str,
+        stage: WorkflowStage,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<WorkflowState> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let mut state = self.get_workflow_state(conversation_id)?;
+
+        match stage {
+            WorkflowStage::Plan => {
+                if conv.permission_mode != PermissionMode::Plan {
+                    let _updated = self
+                        .store
+                        .update_conversation_permission(conversation_id, PermissionMode::Plan)?;
+                }
+                state.stage = WorkflowStage::Plan;
+            }
+            WorkflowStage::AwaitingApproval => {
+                state.stage = WorkflowStage::AwaitingApproval;
+            }
+            WorkflowStage::Execute => {
+                if matches!(
+                    state.stage,
+                    WorkflowStage::Plan | WorkflowStage::AwaitingApproval
+                ) {
+                    return self.approve_workflow_plan(conversation_id).await;
+                }
+                state.stage = WorkflowStage::Execute;
+            }
+            WorkflowStage::Verify => {
+                if state.stage == WorkflowStage::Cancelled {
+                    return Err(AppError::InvalidInput(
+                        "Cannot verify a cancelled workflow".to_string(),
+                    ));
+                }
+                state.stage = WorkflowStage::Verify;
+                let saved_entering = self.store.save_workflow_state(&state)?;
+                self.sync_workflow_background_task(&saved_entering, sink.as_ref());
+
+                // Run each step's optional `verify_cmd` via governed workspace terminal when permitted.
+                let cfg = self.store.get_config()?;
+                let active_cwd = conv
+                    .worktree_path
+                    .as_deref()
+                    .or(conv.workspace_root.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                    });
+                let session_prefixes = self.approval_gate.session_allowed_prefixes(conversation_id);
+
+                for step in &mut state.steps {
+                    let Some(cmd) = step.verify_cmd.clone() else {
+                        continue;
+                    };
+                    let verdict = evaluate_workspace_action(
+                        &active_cwd,
+                        conv.permission_mode,
+                        &cfg,
+                        &session_prefixes,
+                        WorkspaceAction::ExecCommand { command: &cmd },
+                    );
+                    match verdict {
+                        PermissionVerdict::Allow => {
+                            let req = TerminalExecRequest {
+                                exec_id: None,
+                                conversation_id: Some(conversation_id.to_string()),
+                                cwd: Some(active_cwd.to_string_lossy().to_string()),
+                                command: cmd.clone(),
+                                timeout_secs: Some(120),
+                            };
+                            match self.execute_terminal_command(req, Arc::clone(&sink)).await {
+                                Ok(res) if res.exit_code == 0 => {
+                                    step.done = true;
+                                    let receipt = format!("{cmd} (exit=0)");
+                                    if !state.verified_commands.iter().any(|c| c == &receipt) {
+                                        state.verified_commands.push(receipt);
+                                    }
+                                }
+                                Ok(res) => {
+                                    step.done = false;
+                                    let warn = format!(
+                                        "Verification command '{cmd}' failed with exit code {}",
+                                        res.exit_code
+                                    );
+                                    if !state.grounding_warnings.iter().any(|w| w == &warn) {
+                                        state.grounding_warnings.push(warn);
+                                    }
+                                }
+                                Err(err) => {
+                                    step.done = false;
+                                    let warn = format!("Verification command '{cmd}' error: {err}");
+                                    if !state.grounding_warnings.iter().any(|w| w == &warn) {
+                                        state.grounding_warnings.push(warn);
+                                    }
+                                }
+                            }
+                        }
+                        PermissionVerdict::Deny { reason, .. } => {
+                            let warn =
+                                format!("Verification command '{cmd}' blocked by policy: {reason}");
+                            if !state.grounding_warnings.iter().any(|w| w == &warn) {
+                                state.grounding_warnings.push(warn);
+                            }
+                        }
+                        PermissionVerdict::Ask { reason, .. } => {
+                            let warn = format!(
+                                "Verification command '{cmd}' awaits permission approval: {reason}"
+                            );
+                            if !state.grounding_warnings.iter().any(|w| w == &warn) {
+                                state.grounding_warnings.push(warn);
+                            }
+                        }
+                    }
+                }
+            }
+            WorkflowStage::Completed => {
+                if state.stage == WorkflowStage::Cancelled {
+                    return Err(AppError::InvalidInput(
+                        "Cannot complete a cancelled workflow".to_string(),
+                    ));
+                }
+                state.stage = WorkflowStage::Completed;
+            }
+            WorkflowStage::Cancelled => {
+                state.stage = WorkflowStage::Cancelled;
+                self.cancel_active_tasks_for_conversation(conversation_id, sink.as_ref())
+                    .await;
+            }
+        }
+
+        let saved = self.store.save_workflow_state(&state)?;
+        self.sync_workflow_background_task(&saved, sink.as_ref());
+        Ok(saved)
     }
 
     pub fn advance_workflow_stage(
@@ -541,14 +853,9 @@ impl AppContext {
     ) -> AppResult<WorkflowState> {
         let mut state = self.get_workflow_state(conversation_id)?;
         state.stage = stage;
-        self.store.save_workflow_state(&state)
-    }
-
-    pub fn list_background_tasks(&self) -> AppResult<Vec<BackgroundTaskInfo>> {
-        Ok(Vec::new())
-    }
-
-    pub async fn cancel_background_task(&self, _task_id: &str) -> AppResult<bool> {
-        Ok(false)
+        let saved = self.store.save_workflow_state(&state)?;
+        let sink = self.broadcast_sink();
+        self.sync_workflow_background_task(&saved, sink.as_ref());
+        Ok(saved)
     }
 }

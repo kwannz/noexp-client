@@ -1,3 +1,4 @@
+pub mod background_tracker;
 pub mod code_metrics;
 pub mod diagnose;
 pub mod dispatch;
@@ -16,6 +17,7 @@ pub mod wiring;
 #[cfg(test)]
 mod tests_dispatch;
 
+pub use background_tracker::BackgroundTaskTracker;
 pub use logging::{enforce_log_retention, init_logging, TracingLogSink};
 pub use net::report::sanitize_log_line;
 pub use preview::{PREVIEW_SANDBOX_CSP, PREVIEW_SANDBOX_HTML};

@@ -13,6 +13,7 @@ use kernel::{
 use net::HttpModelClient;
 use store::SqliteStore;
 
+use crate::background_tracker::BackgroundTaskTracker;
 use crate::memory_router::RoutedMemoryStore;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
@@ -30,6 +31,7 @@ pub struct AppContext {
     pub mcp_plugin_host: Arc<McpStdioPluginHost>,
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
+    pub background_tracker: Arc<BackgroundTaskTracker>,
     events_tx: broadcast::Sender<HarnessEvent>,
 }
 
@@ -137,6 +139,7 @@ impl AppContext {
             mcp_plugin_host,
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
+            background_tracker: Arc::new(BackgroundTaskTracker::new()),
             events_tx,
         })
     }

@@ -196,7 +196,13 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 .expect("list background tasks"),
         )
         .expect("parse bg tasks");
-        assert!(tasks.is_empty());
+        assert!(
+            tasks.iter().any(|t| {
+                t.kind == BackgroundTaskKind::Workflow
+                    && t.conversation_id.as_deref() == Some(conv.id.as_str())
+            }),
+            "workflow lifecycle must register a live Workflow background task"
+        );
 
         let ev_bg = HarnessEvent::BackgroundTaskUpdated(BackgroundTaskInfo {
             task_id: "bg-1".to_string(),

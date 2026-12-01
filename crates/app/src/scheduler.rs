@@ -15,8 +15,9 @@ use tokio::task::JoinHandle;
 use core::orchestrate::cron::compute_next_trigger_rfc3339;
 use core::prompt::skill_and_role::compose_skill_and_role_prompt;
 use kernel::{
-    AppResult, ErrorClass, EventSink, HarnessEvent, HarnessPhase, RunTraceEvent, ScheduleJob,
-    ScheduleRunRecord, ScheduleTrigger, SendMessageRequest,
+    AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, HarnessEvent,
+    HarnessPhase, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    SendMessageRequest,
 };
 
 use crate::wiring::AppContext;
@@ -170,7 +171,33 @@ pub async fn execute_schedule_job(
     let mut final_summary = String::new();
     let mut final_error_code: Option<String> = None;
 
+    let bg_task_id = format!("sched:{}:{}", job.id, started_at.timestamp_millis());
+    let bg_sink = ctx.broadcast_sink();
+    let (sched_cancel_tx, mut sched_cancel_rx) = watch::channel(false);
+    let cancel_tx_for_cb = sched_cancel_tx.clone();
+    ctx.background_tracker.upsert_task(
+        bg_task_id.clone(),
+        BackgroundTaskKind::Schedule,
+        job.name.clone(),
+        BackgroundTaskStatus::Running,
+        Some(conversation_id.clone()),
+        None,
+        Some(10),
+        Some("starting".to_string()),
+        format!("Triggered scheduled job '{}' ({trigger_source})", job.name),
+        true,
+        Some(job.id.clone()),
+        Some(Arc::new(move || cancel_tx_for_cb.send(true).is_ok())),
+        bg_sink.as_ref(),
+    );
+
     for attempt in 0..=MAX_TRANSIENT_JOB_RETRIES {
+        if *sched_cancel_rx.borrow() {
+            final_status = "cancelled".to_string();
+            final_summary = format!("Scheduled job '{}' was cancelled", job.name);
+            final_error_code = Some("RUN-499".to_string());
+            break;
+        }
         let (tx, rx) = oneshot::channel();
         let capture_sink: Arc<dyn EventSink> = Arc::new(CompletionCaptureSink {
             broadcast: ctx.broadcast_sink(),
@@ -210,8 +237,23 @@ pub async fn execute_schedule_job(
             }
         };
         last_run_id = Some(started_run.run_id.clone());
+        ctx.background_tracker.update_task(
+            &bg_task_id,
+            None,
+            Some(Some(40)),
+            Some(Some("running".to_string())),
+            Some(format!("Running job '{}' (run {})", job.name, started_run.run_id)),
+            Some(Some(started_run.run_id.clone())),
+            bg_sink.as_ref(),
+        );
 
-        let outcome = tokio::time::timeout(Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS), rx).await;
+        let outcome = tokio::select! {
+            res = tokio::time::timeout(Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS), rx) => res,
+            _ = sched_cancel_rx.changed() => {
+                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
+                Ok(Ok(RunOutcome::Cancelled))
+            }
+        };
         match outcome {
             Ok(Ok(RunOutcome::Completed(text))) => {
                 final_status = "completed".to_string();
@@ -263,6 +305,17 @@ pub async fn execute_schedule_job(
 
     let finished_at = Utc::now();
     let duration_ms = u32::try_from(timer.elapsed().as_millis()).unwrap_or(u32::MAX);
+    let bg_final_status = match final_status.as_str() {
+        "completed" => BackgroundTaskStatus::Completed,
+        "cancelled" => BackgroundTaskStatus::Cancelled,
+        _ => BackgroundTaskStatus::Failed,
+    };
+    ctx.background_tracker.finish_task(
+        &bg_task_id,
+        bg_final_status,
+        final_summary.clone(),
+        bg_sink.as_ref(),
+    );
 
     let saved_run = ctx.store.save_schedule_run(&ScheduleRunRecord {
         id: String::new(),
