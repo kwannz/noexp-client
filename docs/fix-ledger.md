@@ -294,3 +294,7 @@
 ### GATE-REAL-02（GATE-01）：执行与工作区测试迁移到真实统一入口
 
 删除旧多模型/Chat Completions 的局部协议程序，复用 tests/support/responses.rs 及真实应用配置、HTTP 命令辅助。Git 提交钩子、并行工作树和定时任务 7/7；服务器真实工作区、5MiB 文件、终端取消、完整工作流、定时委派与多任务 5 通过/1 失败。失败为保留的 kernel 总量 1,733 > 1,500 硬门，无改阈值。core 全组本批 163 通过/7 失败/2 忽略；其中取消连接被 Darwin ECONNRESET 误判为夹具错误已修，委派组 5/5 再过，其他失败仍待收口。不得合并成全量通过。[app](../bench/results/integration-2026-12-02/noexp-app23-28-root.log) · [server](../bench/results/integration-2026-12-02/noexp-server23-26-root.log) · [core](../bench/results/integration-2026-12-02/noexp-core-current-full.log) · [取消](../bench/results/integration-2026-12-02/noexp-delegation-close-root.log)。
+
+### PROMPT-HISTORY-01（GW-01）：历史系统行只作参考
+
+正规会话中的持久 System 行原先被降成裸 user 文本，未明确参考边界。编译器复用 wrap_untrusted_block 将其包为 untrusted_history；历史 Tool 回执继续包为 L7 引用，不重放缺失 call_id 的工具调用，当前用户输入原样保留。真实编译/Responses 增强回归 9过1败→10/10。仅编译当前输入，不改历史数据库。[红灯](../bench/results/integration-2026-12-02/noexp-prompt08-root-red.log) · [绿灯](../bench/results/integration-2026-12-02/noexp-prompt08-root-green.log)。

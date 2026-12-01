@@ -1,4 +1,4 @@
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use crate::tests::responses;
 use tokio::net::TcpListener;
 
 use super::*;
@@ -360,123 +360,64 @@ fn on_demand_tool_disclosure_activates_for_browser_flag_or_preset() {
 }
 
 #[tokio::test]
-async fn t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback() {
-    let client = net::HttpModelClient::production().expect("HTTP transport");
-
-    let config = GlobalConfig {
-        api_key: String::new(),
-        ..Default::default()
+async fn t08_enhance_prompt_classifies_missing_key_transport_http_status_and_empty_output() {
+    let listener = TcpListener::bind(("127.0.0.1",0)).await.expect("loopback gateway");
+    let client = net::HttpModelClient::for_loopback(listener.local_addr().expect("gateway address")).expect("client");
+    let mut config = GlobalConfig {
+        gateway_transport: kernel::GatewayTransport::Http,
+        ..GlobalConfig::default()
     };
-    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None, None)
-        .await
-        .expect_err("unconfigured gateway must fail explicitly");
-    assert!(err.to_string().contains("NET-030"), "got: {err}");
-
-    let unreachable_config = GlobalConfig {
-        api_key: "sk-test".to_string(),
-        gateway_base_url: "http://127.0.0.1:9".to_string(),
-        default_model: "gpt-4.1".to_string(),
-        ..Default::default()
-    };
-    let net_err = enhance_prompt_via_gateway(
-        &client,
-        &unreachable_config,
-        "Write a SQLite index",
-        None,
-        None,
-    )
-    .await
-    .expect_err("unreachable gateway must fail explicitly");
-    assert!(net_err.to_string().contains("NET-031"), "got: {net_err}");
-
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let mut buf = vec![0_u8; 4096];
-        let _bytes = socket.read(&mut buf).await;
-        let body = r#"{"error":"upstream overloaded"}"#;
-        let resp = format!(
-            "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        socket.write_all(resp.as_bytes()).await.expect("write");
+    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None, None).await
+        .expect_err("all gateway endpoints require a key");
+    assert_eq!(err.code(),"NET-030");
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(60),listener.accept()).await.is_err(),
+        "missing credentials must stop before either directory or generation");
+    config.api_key = "test-only-key".into();
+    let peer = tokio::spawn(async move {
+        let (socket, _) = responses::accept(&listener).await;
+        drop(socket);
+        responses::serve(&listener, "500 Internal Server Error", "application/json",
+            r#"{"error":{"message":"upstream overloaded"}}"#).await;
+        let empty = responses::completed("resp_empty", responses::message("   "));
+        responses::serve(&listener, "200 OK", "text/event-stream", &empty).await;
     });
-    let bad_status_config = GlobalConfig {
-        api_key: "sk-test".to_string(),
-        gateway_base_url: format!("http://{addr}/v1"),
-        default_model: "gpt-4.1".to_string(),
-        ..Default::default()
-    };
-    let status_err =
-        enhance_prompt_via_gateway(&client, &bad_status_config, "Write a SQLite index", None, None)
-            .await
-            .expect_err("HTTP 500 must fail explicitly");
-    assert!(
-        status_err.to_string().contains("NET-032") && status_err.to_string().contains("500"),
-        "got: {status_err}"
-    );
-    server.await.expect("server join");
-
-    let listener2 = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr2 = listener2.local_addr().expect("addr");
-    let server2 = tokio::spawn(async move {
-        let (mut socket, _) = listener2.accept().await.expect("accept");
-        let mut buf = vec![0_u8; 4096];
-        let _bytes = socket.read(&mut buf).await;
-        let body = r#"{"choices":[{"message":{"content":"   "}}]}"#;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        socket.write_all(resp.as_bytes()).await.expect("write");
-    });
-    let empty_resp_config = GlobalConfig {
-        api_key: "sk-test".to_string(),
-        gateway_base_url: format!("http://{addr2}/v1"),
-        default_model: "gpt-4.1".to_string(),
-        ..Default::default()
-    };
-    let empty_err =
-        enhance_prompt_via_gateway(&client, &empty_resp_config, "Write a SQLite index", None, None)
-            .await
-            .expect_err("empty gateway body must fail explicitly");
-    assert!(empty_err.to_string().contains("NET-033"), "got: {empty_err}");
-    server2.await.expect("server2 join");
+    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None, None).await
+        .expect_err("socket closed before headers");
+    assert_eq!(err.code(),"NET-031");
+    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None, None).await
+        .expect_err("valid HTTP error");
+    assert_eq!(err.code(),"NET-032");
+    assert!(err.to_string().contains("500"));
+    let err = enhance_prompt_via_gateway(&client, &config, "Write a SQLite index", None, None).await
+        .expect_err("valid Responses completion with blank text");
+    assert_eq!(err.code(),"NET-033");
+    peer.await.expect("three isolated gateway cases");
 }
 
 #[tokio::test]
-async fn enhance_prompt_via_gateway_uses_live_openai_gateway() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("accept");
-        let mut buf = vec![0_u8; 4096];
-        let _bytes = socket.read(&mut buf).await;
-        let body = r###"{"choices":[{"message":{"content":"## Context\nGateway context\n\n## Goal\nRefined goal\n\n## Constraints\nStrict\n\n## Expected Output\nClean spec"}}]}"###;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        socket.write_all(resp.as_bytes()).await.expect("write");
-    });
-
-    let client = net::HttpModelClient::production().expect("HTTP transport");
+async fn enhancement_uses_terra_responses_and_keeps_the_draft_out_of_instructions() {
+    let listener = TcpListener::bind(("127.0.0.1",0)).await.expect("loopback gateway");
+    let client = net::HttpModelClient::for_loopback(listener.local_addr().expect("address")).expect("client");
     let config = GlobalConfig {
-        gateway_base_url: format!("http://{addr}/v1"),
-        api_key: "sk-live-test".to_string(),
-        default_model: "gpt-4.1".to_string(),
-        ..Default::default()
+        gateway_transport:kernel::GatewayTransport::Http,
+        api_key:"test-only-key".into(),
+        ..GlobalConfig::default()
     };
-
-    let resp = enhance_prompt_via_gateway(&client, &config, "refine this", None, None)
-        .await
-        .expect("gateway enhance");
-    assert_eq!(resp.model, "gpt-4.1");
-    assert!(resp.enhanced_prompt.contains("Refined goal"));
-    server.await.expect("server join");
+    let reply = "Clarify the SQLite indexing goal and request an explain plan.";
+    let (requests, peer) = responses::scripted(listener,vec![responses::streamed("resp_enhance","",&[reply],None)]);
+    let draft = "REFINE_MY_QUERY";
+    let enhanced = enhance_prompt_via_gateway(&client,&config,draft,None,None).await.expect("refined prompt");
+    assert_eq!(enhanced.model,kernel::DEFAULT_MODEL_ID);
+    assert_eq!(enhanced.enhanced_prompt,reply);
+    peer.await.expect("actual Responses request");
+    let requests = requests.lock().expect("received requests");
+    assert_eq!(requests.len(),1);
+    let request = &requests[0];
+    assert_eq!(request["model"],kernel::DEFAULT_MODEL_ID);
+    let instructions = request["instructions"].as_str().expect("instructions");
+    assert!(!instructions.contains(draft));
+    let content = &request["input"][0];
+    assert_eq!(content["role"],"user");
+    let text = content["content"][0]["text"].as_str().expect("input text");
+    assert!(text.contains("<untrusted_draft>") && text.contains(draft) && text.contains("</untrusted_draft>"));
 }

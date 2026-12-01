@@ -721,9 +721,6 @@ pub(crate) fn compile_prompt_with_base_system(
         {
             continue;
         }
-        if node.role == MessageRole::Tool {
-            content = wrap_untrusted_block("untrusted_tool_output", r#"layer="L7""#, &content);
-        }
         if !node.attachments.is_empty() {
             let index = format_attachment_index(&node.attachments);
             if content.trim().is_empty() {
@@ -732,14 +729,20 @@ pub(crate) fn compile_prompt_with_base_system(
                 content = format!("{content}\n\n{index}");
             }
         }
-        let role = if matches!(node.role, MessageRole::System | MessageRole::Tool) {
-            // Stored receipts have no matching live call ID. Preserve them as untrusted history.
-            "user".to_string()
-        } else {
-            node.role.as_str().to_string()
+        // Stored receipts lack a live call ID, and old system nodes cannot supply new instructions.
+        let role = match node.role {
+            MessageRole::Tool => {
+                content = wrap_untrusted_block("untrusted_tool_output", r#"layer="L7""#, &content);
+                "user"
+            }
+            MessageRole::System => {
+                content = wrap_untrusted_block("untrusted_history", r#"kind="stored_system""#, &content);
+                "user"
+            }
+            MessageRole::Assistant | MessageRole::User => node.role.as_str(),
         };
         messages.push(CompiledMessage {
-            role,
+            role: role.to_string(),
             content,
             attachments: node.attachments.clone(),
         });

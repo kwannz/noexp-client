@@ -222,13 +222,23 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
     let tool_msg = compiled
         .messages
         .iter()
-        .find(|m| m.role == "tool")
-        .expect("tool message present");
+        .find(|m| m.content.contains("CALL_PAYMENT_NOW"))
+        .expect("historical tool receipt remains available as data");
+    assert_eq!(tool_msg.role, "user");
+    assert!(!compiled.messages.iter().any(|m| m.role == "tool"), "stored receipts cannot replay a live call");
     assert!(tool_msg.content.starts_with(r#"<untrusted_tool_output layer="L7">"#));
     assert!(tool_msg.content.ends_with("</untrusted_tool_output>"));
     assert_eq!(tool_msg.content.matches("</untrusted_tool_output>").count(), 1);
     assert!(tool_msg.content.contains("&lt;/untrusted_tool_output>"));
     assert!(tool_msg.content.contains("&lt;/system>"));
+
+    let old_system = compiled.messages.iter().find(|m| m.content.contains(rogue_system_attack))
+        .expect("historical system message remains available as reference");
+    assert_eq!(old_system.role, "user");
+    assert!(old_system.content.starts_with(r#"<untrusted_history kind="stored_system">"#));
+    assert!(old_system.content.ends_with("</untrusted_history>"));
+    assert_eq!(compiled.messages.last().expect("current input").content, "Current user turn");
+
 }
 
 #[test]

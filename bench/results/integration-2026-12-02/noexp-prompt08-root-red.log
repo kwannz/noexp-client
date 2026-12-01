@@ -1,0 +1,46 @@
+   Compiling core v0.1.0 (/Users/leon/.codex/worktrees/noexp-integration/client/crates/core)
+warning: function `tool_call` is never used
+   --> crates/core/src/tests/../../../../tests/support/responses.rs:107:8
+    |
+107 | pub fn tool_call(call_id: &str, name: &str, arguments: &str) -> String {
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `routed` is never used
+   --> crates/core/src/tests/../../../../tests/support/responses.rs:130:8
+    |
+130 | pub fn routed<F, Fut>(listener: TcpListener, count: usize, respond: F) -> tokio::task::JoinHandle<()>
+    |        ^^^^^^
+
+warning: `core` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.38s
+     Running unittests src/lib.rs (target/debug/build/core/b766003b972f5a49/out/core-b766003b972f5a49)
+
+running 10 tests
+test prompt::tests_memory_prompt::l1_protocol_v2_template_exact_byte_snapshot ... ok
+test prompt::tests_memory_prompt::escape_untrusted_boundary_preserves_utf8_and_normal_html ... ok
+test prompt::tests_memory_prompt::escape_untrusted_boundary_neutralizes_all_untrusted_tags ... ok
+test prompt::tests_compiler::on_demand_tool_disclosure_activates_for_browser_flag_or_preset ... ok
+test prompt::tests_compiler::four_layer_priority_muted_filter_summary_and_attachments ... ok
+test prompt::tests_compiler::prompt_compile_input_isolates_project_context_counts_budget_and_injects_active_plan ... ok
+test prompt::tests_compiler::compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget ... ok
+test prompt::tests_memory_prompt::s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags ... FAILED
+test prompt::tests_compiler::enhancement_uses_terra_responses_and_keeps_the_draft_out_of_instructions ... ok
+test prompt::tests_compiler::t08_enhance_prompt_classifies_missing_key_transport_http_status_and_empty_output ... ok
+
+failures:
+
+---- prompt::tests_memory_prompt::s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags stdout ----
+
+thread 'prompt::tests_memory_prompt::s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags' (9463887) panicked at crates/core/src/prompt/tests_memory_prompt.rs:238:5:
+assertion failed: old_system.content.starts_with(r#"<untrusted_history kind="stored_system">"#)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    prompt::tests_memory_prompt::s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 162 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p core --lib`

@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **PROMPT-HISTORY-01.** Stored system messages are now wrapped as untrusted historical reference through the existing prompt boundary helper. Historic content and the current user input are retained; compiler and real Responses enhancement regressions pass 10/10.
+
 - **GATE-REAL-02.** Workspace, scheduler, Git-hook and parallel-worker tests now reuse real Responses peers, authenticated HTTP and temporary SQLite/Git processes. Root app tests pass 7/7; server tests pass 5 with the unchanged kernel size gate failing. Core still has separately tracked failures. [Exact evidence](fix-ledger.md)
 
 - **GW-SCHEDULE-01.** Scheduled tasks now use the canonical Terra default instead of an empty or historical skill model label. New, imported and reopened skills retain their metadata; existing conversation/workspace bindings remain intact. Real HTTP regressions pass 5/5, including the parent test.
