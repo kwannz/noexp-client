@@ -247,8 +247,8 @@ test("[2.5.4g] README.md and UI i18n align strictly with verified code (no remot
     );
     assert.match(
       readme,
-      /10 enforced/,
-      "README.md must accurately document all 10 enforced pnpm check gates",
+      /11 enforced/,
+      "README.md must accurately document all 11 enforced pnpm check gates",
     );
     assert.match(
       readme,
