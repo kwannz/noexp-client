@@ -514,7 +514,7 @@ pub async fn execute_workspace_terminal_exec(
     Ok(result)
 }
 
-async fn enforce_verdict(
+pub(crate) async fn enforce_verdict(
     ctx: &WorkspaceToolContext<'_>,
     verdict: PermissionVerdict,
     summary: String,
@@ -568,7 +568,7 @@ async fn enforce_verdict(
     }
 }
 
-fn offload_if_oversized(
+pub(crate) fn offload_if_oversized(
     ctx: &WorkspaceToolContext<'_>,
     source: &str,
     raw: &str,
@@ -600,7 +600,7 @@ fn offload_if_oversized(
     ))
 }
 
-fn record_workspace_trace(
+pub(crate) fn record_workspace_trace(
     ctx: &WorkspaceToolContext<'_>,
     event: &str,
     error_code: Option<&str>,

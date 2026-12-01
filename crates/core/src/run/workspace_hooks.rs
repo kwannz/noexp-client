@@ -28,8 +28,10 @@ use crate::tools::spec::{
     ActiveToolFlags, ToolSpec,
 };
 use crate::tools::{
+    execute_workspace_edit_file, execute_workspace_glob, execute_workspace_grep,
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
-    WorkspaceReadArgs, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
+    WorkspaceEditArgs, WorkspaceGlobArgs, WorkspaceGrepArgs, WorkspaceReadArgs,
+    WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
 };
 
 pub(crate) type RunLedgerRegistry = Arc<Mutex<HashMap<String, Arc<Mutex<RunGroundingLedger>>>>>;
@@ -103,7 +105,12 @@ pub(crate) fn build_provider_tool_lists(
 pub(crate) fn is_workspace_tool_name(name: &str) -> bool {
     matches!(
         name,
-        "workspace_read_file" | "workspace_write_file" | "workspace_terminal_exec"
+        "workspace_read_file"
+            | "workspace_glob"
+            | "workspace_grep"
+            | "workspace_edit_file"
+            | "workspace_write_file"
+            | "workspace_terminal_exec"
     )
 }
 
@@ -167,13 +174,21 @@ pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &
         (role, tool_name),
         (
             BuiltInRole::Builder | BuiltInRole::SoftwareEngineer | BuiltInRole::General,
-            "workspace_read_file" | "workspace_write_file" | "workspace_terminal_exec",
+            "workspace_read_file"
+                | "workspace_glob"
+                | "workspace_grep"
+                | "workspace_edit_file"
+                | "workspace_write_file"
+                | "workspace_terminal_exec",
         ) | (
             BuiltInRole::Operator | BuiltInRole::OperationsSpecialist,
-            "workspace_read_file" | "workspace_terminal_exec",
+            "workspace_read_file"
+                | "workspace_glob"
+                | "workspace_grep"
+                | "workspace_terminal_exec",
         ) | (
             BuiltInRole::Verifier | BuiltInRole::Researcher | BuiltInRole::ResearchScientist,
-            "workspace_read_file",
+            "workspace_read_file" | "workspace_glob" | "workspace_grep",
         )
     )
 }
@@ -181,6 +196,8 @@ pub(crate) fn is_workspace_tool_allowed_for_role(role: BuiltInRole, tool_name: &
 /// Returns workspace tool declarations for the active conversation.
 /// Unbound conversations receive zero workspace tools so existing non-workspace
 /// runs and delegation specs remain completely unchanged.
+/// In `PermissionMode::Plan`, mutating file tools (`workspace_write_file`, `workspace_edit_file`)
+/// are stripped from model tool declarations in addition to runtime `PRM-010` enforcement.
 pub(crate) fn workspace_specs_for_conversation(
     conv: &Conversation,
     child_role: Option<BuiltInRole>,
@@ -188,10 +205,15 @@ pub(crate) fn workspace_specs_for_conversation(
     if resolve_active_workspace_dir(conv).is_none() {
         return Vec::new();
     }
-    let all = workspace_tool_specs();
+    let mut specs = workspace_tool_specs();
+    if conv.permission_mode == PermissionMode::Plan {
+        specs.retain(|spec| {
+            spec.name != "workspace_write_file" && spec.name != "workspace_edit_file"
+        });
+    }
     match child_role {
-        None => all,
-        Some(role) => all
+        None => specs,
+        Some(role) => specs
             .into_iter()
             .filter(|spec| is_workspace_tool_allowed_for_role(role, spec.name))
             .collect(),
@@ -204,7 +226,7 @@ pub(crate) async fn execute_workspace_agent_tool(
     store: &dyn Store,
     ask_gate: &AskGate,
     workspace_host: Option<&dyn WorkspaceHost>,
-    grounding_ledger: Option<&Arc<Mutex<RunGroundingLedger>>>,
+    grounding_ledger: &Arc<Mutex<RunGroundingLedger>>,
     conversation_id: &str,
     run_id: &str,
     sink: Arc<dyn EventSink>,
@@ -241,19 +263,40 @@ pub(crate) async fn execute_workspace_agent_tool(
             })?;
             let path_copy = args.path.clone();
             let out = execute_workspace_read_file(&ctx, args)?;
-            if let Some(ledger_arc) = grounding_ledger {
-                let mut guard = ledger_arc
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Err(err) = guard.record_read_file(&workspace_root, Path::new(&path_copy)) {
-                    tracing::warn!(
-                        code = "GRD-041",
-                        path = %path_copy,
-                        error = %err,
-                        "Failed to record read_file in RunGroundingLedger"
-                    );
-                }
+            let mut guard = grounding_ledger
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Err(err) = guard.record_read_file(&workspace_root, Path::new(&path_copy)) {
+                tracing::warn!(
+                    code = "GRD-041",
+                    path = %path_copy,
+                    error = %err,
+                    "Failed to record read_file in RunGroundingLedger"
+                );
             }
+            serde_json::to_string(&out).map_err(AppError::from)
+        }
+        "workspace_glob" => {
+            let args: WorkspaceGlobArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
+                AppError::InvalidInput(format!("Invalid workspace_glob arguments: {err}"))
+            })?;
+            // Intentionally does NOT record matched files in RunGroundingLedger (M19 / R13a).
+            let out = execute_workspace_glob(&ctx, args)?;
+            serde_json::to_string(&out).map_err(AppError::from)
+        }
+        "workspace_grep" => {
+            let args: WorkspaceGrepArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
+                AppError::InvalidInput(format!("Invalid workspace_grep arguments: {err}"))
+            })?;
+            // Intentionally does NOT record matched files in RunGroundingLedger (M19 / R13a).
+            let out = execute_workspace_grep(&ctx, args)?;
+            serde_json::to_string(&out).map_err(AppError::from)
+        }
+        "workspace_edit_file" => {
+            let args: WorkspaceEditArgs = serde_json::from_str(&tc.arguments).map_err(|err| {
+                AppError::InvalidInput(format!("Invalid workspace_edit_file arguments: {err}"))
+            })?;
+            let out = execute_workspace_edit_file(&ctx, grounding_ledger.as_ref(), args).await?;
             serde_json::to_string(&out).map_err(AppError::from)
         }
         "workspace_write_file" => {
@@ -263,26 +306,22 @@ pub(crate) async fn execute_workspace_agent_tool(
             let path_copy = args.path.clone();
             // Code-level Read-Before-Edit gate (skip only in Plan mode so Plan still surfaces PRM-010).
             if conv.permission_mode != PermissionMode::Plan {
-                if let Some(ledger_arc) = grounding_ledger {
-                    let guard = ledger_arc
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    check_read_before_edit(&guard, &workspace_root, Path::new(&path_copy))?;
-                }
-            }
-            let out = execute_workspace_write_file(&ctx, args).await?;
-            if let Some(ledger_arc) = grounding_ledger {
-                let mut guard = ledger_arc
+                let guard = grounding_ledger
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Err(err) = guard.record_edited_file(&workspace_root, Path::new(&path_copy)) {
-                    tracing::warn!(
-                        code = "GRD-042",
-                        path = %path_copy,
-                        error = %err,
-                        "Failed to record edited_file in RunGroundingLedger"
-                    );
-                }
+                check_read_before_edit(&guard, &workspace_root, Path::new(&path_copy))?;
+            }
+            let out = execute_workspace_write_file(&ctx, args).await?;
+            let mut guard = grounding_ledger
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Err(err) = guard.record_edited_file(&workspace_root, Path::new(&path_copy)) {
+                tracing::warn!(
+                    code = "GRD-042",
+                    path = %path_copy,
+                    error = %err,
+                    "Failed to record edited_file in RunGroundingLedger"
+                );
             }
             serde_json::to_string(&out).map_err(AppError::from)
         }
@@ -295,18 +334,16 @@ pub(crate) async fn execute_workspace_agent_tool(
                 })?;
             let cmd_copy = args.command.clone();
             let out = execute_workspace_terminal_exec(&ctx, args).await?;
-            if let Some(ledger_arc) = grounding_ledger {
-                let mut guard = ledger_arc
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let stdout_tail: String = out.stdout.trim().chars().take(600).collect();
-                let stderr_tail: String = out.stderr.trim().chars().take(600).collect();
-                let receipt_summary = format!(
-                    "exit={} ms={} {} {}",
-                    out.exit_code, out.duration_ms, stdout_tail, stderr_tail
-                );
-                guard.record_command_result(&cmd_copy, out.exit_code, &receipt_summary);
-            }
+            let mut guard = grounding_ledger
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let stdout_tail: String = out.stdout.trim().chars().take(600).collect();
+            let stderr_tail: String = out.stderr.trim().chars().take(600).collect();
+            let receipt_summary = format!(
+                "exit={} ms={} {} {}",
+                out.exit_code, out.duration_ms, stdout_tail, stderr_tail
+            );
+            guard.record_command_result(&cmd_copy, out.exit_code, &receipt_summary);
             serde_json::to_string(&out).map_err(AppError::from)
         }
         other => Err(AppError::InvalidInput(format!(

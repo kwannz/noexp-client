@@ -723,7 +723,7 @@ impl RunEngine {
                                 runner.store.as_ref(),
                                 runner.approvals.as_ref(),
                                 runner.workspace_host.as_deref(),
-                                Some(&ledger_ref),
+                                &ledger_ref,
                                 &conv_id,
                                 &run_id,
                                 Arc::clone(&sink_ref),
