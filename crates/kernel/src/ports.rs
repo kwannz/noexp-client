@@ -192,6 +192,8 @@ pub trait BrowserDriver: Send + Sync {
     async fn list_spaces(&self) -> Result<Vec<BrowserSpaceState>, AppError>;
     async fn execute_compound_actions(&self, space_id: &str, actions: &[BrowserAction], task_done_cleanup: bool) -> Result<BrowserExecResult, AppError>;
     async fn execute_compound_actions_on_page(&self, space_id: &str, _page_label: Option<&str>, actions: &[BrowserAction], task_done_cleanup: bool, _capture_screenshot: bool) -> Result<BrowserExecResult, AppError> { self.execute_compound_actions(space_id, actions, task_done_cleanup).await }
+    async fn allocate_page(&self, _space_id: &str) -> AppResult<String> { Ok("p1".to_string()) }
+    async fn close_page(&self, _space_id: &str, _page_label: &str) -> AppResult<bool> { Ok(false) }
     async fn set_space_status(&self, _space_id: &str, _status: BrowserSpaceStatus) -> Result<(), AppError> { Ok(()) }
     async fn list_profiles(&self) -> AppResult<Vec<BrowserProfileInfo>> { Ok(Vec::new()) }
     async fn hand_off_space(&self, space_id: &str, reason: &str) -> AppResult<BrowserHandOffInfo> { Ok(BrowserHandOffInfo { space_id: space_id.to_string(), reason: reason.to_string(), url: String::new(), instructions: String::new() }) }
@@ -255,8 +257,6 @@ pub trait WorkspaceHost: Send + Sync {
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
-    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> {
-        self.exec_terminal(req, on_chunk).await
-    }
+    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> { self.exec_terminal(req, on_chunk).await }
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
 }

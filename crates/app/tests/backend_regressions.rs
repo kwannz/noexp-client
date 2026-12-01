@@ -866,6 +866,7 @@ fn sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_dir
                     model_id: "gpt-4.1".to_string(),
                     enable_thinking: false,
                     enable_browser: false,
+                    parent_tainted_by_untrusted: false,
                     max_steps: 2,
                     max_duration: Duration::from_secs(30),
                     cancel_rx: parent_rx,

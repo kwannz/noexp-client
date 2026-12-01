@@ -15,7 +15,9 @@ use kernel::{tool_span, AppError, AppResult, EventSink, RunPhase, ToolCallReques
 
 use crate::guard::grounding::RunGroundingLedger;
 
-use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
+use crate::run::concurrency::{
+    extract_resource_lock_key_scoped, run_indexed_batch_resilient, ResourceLockScope,
+};
 use crate::run::delegate_port::DelegateExecutionRequest;
 use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
@@ -70,6 +72,21 @@ impl RunEngine {
             Vec::with_capacity(tool_calls.len());
         let mut exceeded: Option<(AppError, usize)> = None;
 
+        let (conv_space_id, conv_write_root) = match self.store.get_conversation(&prepared.conversation_id) {
+            Ok(conv) => {
+                let write_root = conv
+                    .worktree_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| conv.workspace_root.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(ToString::to_string);
+                (conv.browser_space_id, write_root)
+            }
+            Err(_) => (None, None),
+        };
+        let default_palace_id = mounted_palace_ids.first().map(String::as_str);
+
         for (idx, tc) in tool_calls.iter().enumerate() {
             match loop_guard.record_step(&tc.name, &tc.arguments) {
                 Ok(()) => {
@@ -89,7 +106,16 @@ impl RunEngine {
                         &tc.name,
                         "in_progress",
                     );
-                    let lock_key = extract_resource_lock_key(tc, &prepared.conversation_id);
+                    let lock_key = extract_resource_lock_key_scoped(
+                        tc,
+                        &ResourceLockScope {
+                            conversation_id: &prepared.conversation_id,
+                            browser_space_id: conv_space_id.as_deref(),
+                            browser_page_label: None,
+                            workspace_write_root: conv_write_root.as_deref(),
+                            default_palace_id,
+                        },
+                    );
                     scheduled.push((lock_key, (step, tc.clone())));
                 }
                 Err(loop_err) => {
@@ -158,10 +184,16 @@ impl RunEngine {
             }
         };
 
-        let results = run_indexed_batch(
+        let scheduled_meta: Vec<(u32, ToolCallRequest)> = scheduled
+            .iter()
+            .map(|(_, (step, tc))| (*step, tc.clone()))
+            .collect();
+
+        let raw_results = run_indexed_batch_resilient(
             scheduled,
             concurrency_cap,
             Arc::clone(&self.resource_locks),
+            Some(prepared.run_id.clone()),
             move |_idx, (step, tc)| {
                 let runner = runner_c.clone();
                 let mounted = Arc::clone(&mounted_arc);
@@ -189,6 +221,7 @@ impl RunEngine {
                                 model_id: (*model_id).clone(),
                                 enable_thinking,
                                 enable_browser,
+                                parent_tainted_by_untrusted: effective_tainted,
                                 raw_arguments: tc.arguments.clone(),
                                 parent_remaining_steps: remaining_steps,
                                 parent_remaining_duration: remaining_duration,
@@ -249,6 +282,8 @@ impl RunEngine {
                             run_id: &run_id,
                             conversation_id: &conv_id,
                             message_id: &msg_id,
+                            browser_space_override: None,
+                            browser_page_label: None,
                             cancel_rx: &mut cancel_rx,
                         };
                         let raw_res = tool_ctx
@@ -274,6 +309,25 @@ impl RunEngine {
             },
         )
         .await;
+
+        let results: Vec<ExecutedToolCall> = raw_results
+            .into_iter()
+            .zip(scheduled_meta)
+            .map(|(res, (step, tc))| match res {
+                Ok(executed) => executed,
+                Err(panic_reason) => ExecutedToolCall {
+                    tc,
+                    step,
+                    elapsed_ms: 0,
+                    outcome: Err(AppError::bug(
+                        "RUN-901",
+                        format!("Tool worker panicked without taking down sibling calls: {panic_reason}"),
+                        file!(),
+                        line!(),
+                    )),
+                },
+            })
+            .collect();
 
         if let Some((err, exceeded_idx)) = exceeded {
             TurnBatchSchedule::LoopLimit {

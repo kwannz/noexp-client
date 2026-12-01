@@ -3,14 +3,16 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex};
 
 use crate::ego::ego_lite::EgoLiteDriver;
 use crate::ego::script::{
-    build_compound_script_for_page, build_hand_off_script, build_list_profiles_script,
-    build_take_over_script, clean_and_truncate_snapshot, last_requested_snapshot_limit,
-    parse_ego_script_output, parse_sentinel_json, summarize_snapshot, EgoHandOffOutput,
-    EgoProfilesOutput, EgoTakeOverOutput, DEFAULT_SUMMARY_CHARS, TAB_URL_STEP_LOG_PREFIX,
+    build_close_page_script, build_compound_script_for_page, build_hand_off_script,
+    build_list_profiles_script, build_new_page_script, build_take_over_script,
+    clean_and_truncate_snapshot, last_requested_snapshot_limit, parse_ego_script_output,
+    parse_sentinel_json, summarize_snapshot, EgoClosePageOutput, EgoHandOffOutput,
+    EgoNewPageOutput, EgoProfilesOutput, EgoTakeOverOutput, DEFAULT_SUMMARY_CHARS,
+    TAB_URL_STEP_LOG_PREFIX,
 };
 use crate::ego::BrowserDriver;
 use kernel::{
@@ -53,11 +55,12 @@ impl BrowserDriver for EgoLiteDriver {
             return Ok(false);
         };
 
-        if let Some(cancel_tx) = space.active_cancel_tx {
+        for (label, cancel_tx) in space.active_cancel_txs {
             if let Err(err) = cancel_tx.send(true) {
                 tracing::debug!(
                     module = "BRW",
                     space_id = %space_id,
+                    page_label = %label,
                     error = %err,
                     "Active cancel receiver already dropped during release_space"
                 );
@@ -201,28 +204,172 @@ impl BrowserDriver for EgoLiteDriver {
     }
 
     async fn cancel_active(&self, space_id: &str) -> AppResult<bool> {
-        let sender = {
+        let senders: Vec<(String, watch::Sender<bool>)> = {
             let guard = self.spaces.read().await;
-            guard
-                .get(space_id)
-                .and_then(|space| space.active_cancel_tx.clone())
+            match guard.get(space_id) {
+                Some(space) => space
+                    .active_cancel_txs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+                None => Vec::new(),
+            }
         };
-        if let Some(tx) = sender {
+        let mut any = false;
+        for (label, tx) in senders {
             match tx.send(true) {
-                Ok(()) => Ok(true),
+                Ok(()) => any = true,
                 Err(err) => {
                     tracing::debug!(
                         module = "BRW",
                         space_id = %space_id,
+                        page_label = %label,
                         error = %err,
                         "Browser cancel channel already closed"
                     );
-                    Ok(false)
+                }
+            }
+        }
+        Ok(any)
+    }
+
+    async fn allocate_page(&self, space_id: &str) -> AppResult<String> {
+        let (page_sem, init_lock) = {
+            let guard = self.spaces.read().await;
+            let space = guard
+                .get(space_id)
+                .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
+            if space.state.status == BrowserSpaceStatus::Closed {
+                return Err(AppError::Browser(format!(
+                    "Browser space {space_id} is closed"
+                )));
+            }
+            if space.control_state == BrowserControlState::HandedOff {
+                return Err(AppError::coded(
+                    "BRW-031",
+                    ErrorClass::UserFixable,
+                    "Cannot allocate a page while this browser TaskSpace is handed off to the user.",
+                ));
+            }
+            (Arc::clone(&space.page_sem), Arc::clone(&space.space_init_lock))
+        };
+
+        // Respect ego-lite's page cap via queuing on `page_sem` (M14).
+        let permit = page_sem.acquire_owned().await.map_err(|_| {
+            AppError::Browser(format!("Browser space {space_id} page semaphore closed"))
+        })?;
+
+        // Serialize space creation / newPage creation briefly so ego_task_space_id is initialized once.
+        let _init_guard = init_lock.lock().await;
+        let (target_space_id, space_name, profile_id) = {
+            let guard = self.spaces.read().await;
+            let space = guard
+                .get(space_id)
+                .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
+            (
+                space.ego_task_space_id,
+                space.ego_space_name.clone(),
+                space.profile_id.clone(),
+            )
+        };
+
+        let script = build_new_page_script(target_space_id, &space_name, profile_id.as_deref())?;
+        let run_out = self.run_node_script(&script, None).await?;
+        let parsed: EgoNewPageOutput = parse_sentinel_json(&run_out.stdout)?;
+        let label = parsed.page_label.trim().to_string();
+        if label.is_empty() {
+            return Err(AppError::Browser(
+                "ego-browser newPage() returned an empty page label".to_string(),
+            ));
+        }
+
+        let mut guard = self.spaces.write().await;
+        let space = guard
+            .get_mut(space_id)
+            .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
+        if let Some(ego_id) = parsed.task_space_id {
+            space.ego_task_space_id = Some(ego_id);
+            if space.created_by_noexp {
+                self.cleanup.track(ego_id);
+            }
+        }
+        space.allocated_pages.insert(label.clone(), permit);
+        space
+            .page_locks
+            .entry(label.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())));
+        space.last_activity = Instant::now();
+        Ok(label)
+    }
+
+    async fn close_page(&self, space_id: &str, page_label: &str) -> AppResult<bool> {
+        let clean_label = page_label.trim();
+        if clean_label.is_empty() {
+            return Ok(false);
+        }
+        let (ego_id_opt, page_lock) = {
+            let guard = self.spaces.read().await;
+            let Some(space) = guard.get(space_id) else {
+                return Ok(false);
+            };
+            (
+                space.ego_task_space_id,
+                space.page_locks.get(clean_label).cloned(),
+            )
+        };
+        let _page_guard = match page_lock {
+            Some(lock) => Some(lock.lock_owned().await),
+            None => None,
+        };
+
+        let closed_in_ego = if let Some(ego_id) = ego_id_opt {
+            let script = build_close_page_script(ego_id, clean_label)?;
+            match self.run_node_script(&script, None).await {
+                Ok(out) => match parse_sentinel_json::<EgoClosePageOutput>(&out.stdout) {
+                    Ok(parsed) => parsed.closed,
+                    Err(err) => {
+                        tracing::warn!(
+                            module = "BRW",
+                            code = "BRW-042",
+                            space_id = %space_id,
+                            page_label = %clean_label,
+                            error = %err,
+                            "Failed to parse close_page response from ego-browser"
+                        );
+                        false
+                    }
+                },
+                Err(err) => {
+                    tracing::warn!(
+                        module = "BRW",
+                        code = "BRW-042",
+                        space_id = %space_id,
+                        page_label = %clean_label,
+                        error = %err,
+                        "ego-browser close_page script failed"
+                    );
+                    false
                 }
             }
         } else {
-            Ok(false)
-        }
+            false
+        };
+
+        let removed_local = {
+            let mut guard = self.spaces.write().await;
+            if let Some(space) = guard.get_mut(space_id) {
+                space.active_cancel_txs.remove(clean_label);
+                space.pages_needing_state_probe.remove(clean_label);
+                space.page_locks.remove(clean_label);
+                space.last_activity = Instant::now();
+                // Dropping the stored OwnedSemaphorePermit wakes the next queued allocate_page immediately.
+                space.allocated_pages.remove(clean_label).is_some()
+            } else {
+                false
+            }
+        };
+
+        Ok(closed_in_ego || removed_local)
     }
 
     async fn health_check(&self) -> Result<String, AppError> {
@@ -259,10 +406,10 @@ impl BrowserDriver for EgoLiteDriver {
             ));
         }
 
-        let exec_lock = {
-            let guard = self.spaces.read().await;
+        let (effective_label, page_lock) = {
+            let mut guard = self.spaces.write().await;
             let space = guard
-                .get(space_id)
+                .get_mut(space_id)
                 .ok_or_else(|| AppError::NotFound(format!("Browser space {space_id} not found")))?;
             if space.state.status == BrowserSpaceStatus::Closed {
                 return Err(AppError::Browser(format!(
@@ -276,10 +423,24 @@ impl BrowserDriver for EgoLiteDriver {
                     "This browser TaskSpace is currently handed off to the user in ego lite. Wait for the user to finish and call take_over_space on the next turn before running further actions.",
                 ));
             }
-            Arc::clone(&space.exec_lock)
+            let eff = match page_label_override
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(label) => label.to_string(),
+                None => space.page_label.clone(),
+            };
+            let lock = Arc::clone(
+                space
+                    .page_locks
+                    .entry(eff.clone())
+                    .or_insert_with(|| Arc::new(Mutex::new(()))),
+            );
+            (eff, lock)
         };
 
-        let _space_guard = exec_lock.lock().await;
+        // Per-page execution lock: distinct pages in the SAME space run truly concurrently (M14).
+        let _page_guard = page_lock.lock().await;
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (target_space_id, space_name, profile_id, page_label, probe_state_first) = {
@@ -297,20 +458,16 @@ impl BrowserDriver for EgoLiteDriver {
             space.state.status = BrowserSpaceStatus::Busy;
             space.state.updated_at = Utc::now().to_rfc3339();
             space.last_activity = Instant::now();
-            space.active_cancel_tx = Some(cancel_tx);
-            let effective_label = match page_label_override
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(label) => label.to_string(),
-                None => space.page_label.clone(),
-            };
+            space
+                .active_cancel_txs
+                .insert(effective_label.clone(), cancel_tx);
+            let probe_first = space.pages_needing_state_probe.contains(&effective_label);
             (
                 space.ego_task_space_id,
                 space.ego_space_name.clone(),
                 space.profile_id.clone(),
-                effective_label,
-                space.needs_state_probe_after_timeout,
+                effective_label.clone(),
+                probe_first,
             )
         };
 
@@ -332,8 +489,10 @@ impl BrowserDriver for EgoLiteDriver {
                 Err(err) => {
                     let mut guard = self.spaces.write().await;
                     if let Some(space) = guard.get_mut(space_id) {
-                        space.active_cancel_tx = None;
-                        if space.state.status == BrowserSpaceStatus::Busy {
+                        space.active_cancel_txs.remove(&page_label);
+                        if space.active_cancel_txs.is_empty()
+                            && space.state.status == BrowserSpaceStatus::Busy
+                        {
                             space.state.status = BrowserSpaceStatus::Idle;
                         }
                         space.state.updated_at = Utc::now().to_rfc3339();
@@ -345,15 +504,17 @@ impl BrowserDriver for EgoLiteDriver {
             Err(err) => {
                 // Restore Idle status & clear active cancel handle on failure/cancellation
                 // WITHOUT calling `finish()` (Section 6.7 / M14).
-                // On timeout, mark space so the very next call reads page state first (M14).
+                // On timeout, mark page so the very next call reads page state first (M14).
                 let timed_out = matches!(&err, AppError::Browser(msg) if msg.contains("timed out"));
                 let mut guard = self.spaces.write().await;
                 if let Some(space) = guard.get_mut(space_id) {
-                    space.active_cancel_tx = None;
+                    space.active_cancel_txs.remove(&page_label);
                     if timed_out {
-                        space.needs_state_probe_after_timeout = true;
+                        space.pages_needing_state_probe.insert(page_label.clone());
                     }
-                    if space.state.status == BrowserSpaceStatus::Busy {
+                    if space.active_cancel_txs.is_empty()
+                        && space.state.status == BrowserSpaceStatus::Busy
+                    {
                         space.state.status = BrowserSpaceStatus::Idle;
                     }
                     space.state.updated_at = Utc::now().to_rfc3339();
@@ -367,8 +528,8 @@ impl BrowserDriver for EgoLiteDriver {
         if parsed.user_took_over || parsed.ownership.as_deref() == Some("user") {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
-                space.active_cancel_tx = None;
-                space.needs_state_probe_after_timeout = false;
+                space.active_cancel_txs.remove(&page_label);
+                space.pages_needing_state_probe.remove(&page_label);
                 space.control_state = BrowserControlState::User;
                 space.state.status = BrowserSpaceStatus::Idle;
                 space.state.updated_at = Utc::now().to_rfc3339();
@@ -385,8 +546,8 @@ impl BrowserDriver for EgoLiteDriver {
         if parsed.ownership.as_deref() == Some("agentDelegatedToUser") {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
-                space.active_cancel_tx = None;
-                space.needs_state_probe_after_timeout = false;
+                space.active_cancel_txs.remove(&page_label);
+                space.pages_needing_state_probe.remove(&page_label);
                 space.control_state = BrowserControlState::HandedOff;
                 space.state.status = BrowserSpaceStatus::AwaitingApproval;
                 space.state.updated_at = Utc::now().to_rfc3339();
@@ -424,8 +585,8 @@ impl BrowserDriver for EgoLiteDriver {
         {
             let mut guard = self.spaces.write().await;
             if let Some(space) = guard.get_mut(space_id) {
-                space.active_cancel_tx = None;
-                space.needs_state_probe_after_timeout = false;
+                space.active_cancel_txs.remove(&page_label);
+                space.pages_needing_state_probe.remove(&page_label);
                 if let Some(ego_id) = parsed.task_space_id {
                     space.ego_task_space_id = Some(ego_id);
                     if space.created_by_noexp {
@@ -442,7 +603,9 @@ impl BrowserDriver for EgoLiteDriver {
                 space.control_state = BrowserControlState::Agent;
                 space.state.url = parsed.url.clone();
                 space.state.title = parsed.title.clone();
-                space.state.status = BrowserSpaceStatus::Idle;
+                if space.active_cancel_txs.is_empty() {
+                    space.state.status = BrowserSpaceStatus::Idle;
+                }
                 if latest_notice.is_some() {
                     space.state.notice = latest_notice;
                 }

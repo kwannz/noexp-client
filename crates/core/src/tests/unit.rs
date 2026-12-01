@@ -238,6 +238,8 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         run_id: &prepared.run_id,
         conversation_id: &prepared.conversation_id,
         message_id: &prepared.assistant_message_id,
+        browser_space_override: None,
+        browser_page_label: None,
         cancel_rx: &mut prepared.cancel_rx,
     };
     let res = tool_ctx.run_browser_tool(&tc, &sink).await;

@@ -20,7 +20,10 @@ use kernel::{
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::AskGate;
 use crate::prompt::compiler::{build_base_system_prompt, compile_prompt_with_base_system};
-use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
+use crate::run::concurrency::{
+    AdaptiveConcurrency, KeyedResourceLocks, DEFAULT_SUB_RUN_CONCURRENCY,
+};
+use crate::run::sub_run_resources::RunResourceRegistry;
 use crate::run::context_gather::{
     gather_pre_request_context, maybe_schedule_post_turn_compaction, CompactionInFlightRegistry,
     GatherContextInput, PostTurnCompactionJob, PreRequestTimeouts,
@@ -119,7 +122,9 @@ pub struct RunEngine {
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub(crate) data_dir: Option<std::path::PathBuf>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
+    pub(crate) sub_run_slots: Arc<tokio::sync::Semaphore>,
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
+    pub(crate) resources: RunResourceRegistry,
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) run_ledgers: RunLedgerRegistry,
@@ -149,7 +154,9 @@ impl RunEngine {
             workspace_host: None,
             data_dir: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
+            sub_run_slots: Arc::new(tokio::sync::Semaphore::new(DEFAULT_SUB_RUN_CONCURRENCY)),
             resource_locks: Arc::new(KeyedResourceLocks::new()),
+            resources: RunResourceRegistry::new(),
             delegate_executor: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             run_ledgers: Arc::new(Mutex::new(HashMap::new())),
@@ -198,6 +205,8 @@ impl RunEngine {
     }
 
     pub fn model_client(&self) -> &Arc<dyn ModelClient> { &self.model_client }
+    pub fn resources(&self) -> &RunResourceRegistry { &self.resources }
+    pub fn resource_locks(&self) -> &Arc<KeyedResourceLocks> { &self.resource_locks }
     pub fn clear_untrusted_corpus(&self, conversation_id: &str) { clear_untrusted_snippets(&self.untrusted_corpus, conversation_id); }
 
     /// Signals immediate cancellation for an in-flight run.

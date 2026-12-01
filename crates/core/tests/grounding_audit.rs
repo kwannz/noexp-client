@@ -532,6 +532,7 @@ fn sub_run_project_context_remember_overlap_routes_through_ask_gate() {
                 model_id: "gpt-4.1".to_string(),
                 enable_thinking: false,
                 enable_browser: false,
+                parent_tainted_by_untrusted: false,
                 max_steps: 4,
                 max_duration: Duration::from_secs(15),
                 cancel_rx,

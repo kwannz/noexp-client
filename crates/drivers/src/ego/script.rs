@@ -66,6 +66,84 @@ pub(crate) struct EgoProfilesOutput {
     pub(crate) profiles: Vec<BrowserProfileInfo>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EgoNewPageOutput {
+    pub(crate) task_space_id: Option<i64>,
+    pub(crate) page_label: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EgoClosePageOutput {
+    #[serde(default)]
+    pub(crate) closed: bool,
+}
+
+/// Allocates a new isolated page (`task.newPage()`) inside an existing or newly created space (M14).
+pub(crate) fn build_new_page_script(
+    target_space_id: Option<i64>,
+    space_name: &str,
+    profile_id: Option<&str>,
+) -> Result<String, AppError> {
+    let payload = serde_json::json!({
+        "targetSpaceId": target_space_id,
+        "spaceName": space_name,
+        "profileId": profile_id.map(str::trim).filter(|s| !s.is_empty()),
+    });
+    let payload_json = serde_json::to_string(&payload)?;
+    Ok(format!(
+        r#"// NOEXP_OP:NEW_PAGE
+const INPUT = {payload_json};
+const existing = INPUT.targetSpaceId === null
+  ? undefined
+  : (await listTaskSpaces()).find((s) => s.id === INPUT.targetSpaceId);
+const task = !existing
+  ? (INPUT.profileId
+      ? await taskSpace(INPUT.spaceName, {{ profileId: INPUT.profileId }})
+      : await taskSpace(INPUT.spaceName))
+  : await taskSpace(INPUT.targetSpaceId);
+const page = await task.newPage();
+console.log("{RESULT_SENTINEL}" + JSON.stringify({{
+  taskSpaceId: task.spaceId,
+  pageLabel: page.label,
+}}));
+"#
+    ))
+}
+
+/// Closes a single agent-created page (`page.close()`) inside an existing space without closing the space (M14).
+pub(crate) fn build_close_page_script(
+    ego_space_id: i64,
+    page_label: &str,
+) -> Result<String, AppError> {
+    let payload = serde_json::json!({
+        "egoSpaceId": ego_space_id,
+        "pageLabel": page_label,
+    });
+    let payload_json = serde_json::to_string(&payload)?;
+    Ok(format!(
+        r#"// NOEXP_OP:CLOSE_PAGE
+const INPUT = {payload_json};
+const existing = (await listTaskSpaces()).find((s) => s.id === INPUT.egoSpaceId);
+let closed = false;
+if (existing && existing.ownership === "agent") {{
+  const task = await taskSpace(INPUT.egoSpaceId);
+  const pages = await task.pages();
+  const target = pages.find((p) => p.label === INPUT.pageLabel);
+  if (target) {{
+    await target.close();
+    closed = true;
+  }}
+}}
+console.log("{RESULT_SENTINEL}" + JSON.stringify({{
+  closed,
+  pageLabel: INPUT.pageLabel,
+}}));
+"#
+    ))
+}
+
 /// Builds a single-shot ESM script for `ego-browser nodejs` using the verified v2.2.1 API.
 pub fn build_compound_script(
     target_space_id: Option<i64>,

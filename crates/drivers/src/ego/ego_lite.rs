@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::{watch, Mutex, RwLock};
+use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use uuid::Uuid;
 
 use crate::ego::script::build_finish_script;
@@ -22,6 +22,7 @@ use kernel::{
 };
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
+pub const DEFAULT_MAX_PAGES_PER_SPACE: usize = 8;
 
 /// Derives an inner ego-browser step timeout strictly smaller than the outer process timeout
 /// so in-page operations finish or report structured timeout errors before the process is killed (M14).
@@ -67,6 +68,7 @@ pub struct EgoLiteConfig {
     pub server_name: Option<String>,
     pub stale_ttl: Duration,
     pub max_spaces: usize,
+    pub max_pages_per_space: usize,
     pub timeout_ms: u64,
     pub default_max_snapshot_chars: usize,
     pub capture_screenshot: bool,
@@ -91,6 +93,7 @@ impl Default for EgoLiteConfig {
             server_name: None,
             stale_ttl: Duration::from_secs(30 * 60),
             max_spaces: 8,
+            max_pages_per_space: DEFAULT_MAX_PAGES_PER_SPACE,
             timeout_ms: DEFAULT_SCRIPT_TIMEOUT_MS,
             default_max_snapshot_chars: DEFAULT_MAX_SNAPSHOT_CHARS,
             capture_screenshot: false,
@@ -108,9 +111,12 @@ pub(super) struct ManagedSpace {
     pub(super) created_by_noexp: bool,
     pub(super) page_label: String,
     pub(super) last_activity: Instant,
-    pub(super) exec_lock: Arc<Mutex<()>>,
-    pub(super) active_cancel_tx: Option<watch::Sender<bool>>,
-    pub(super) needs_state_probe_after_timeout: bool,
+    pub(super) space_init_lock: Arc<Mutex<()>>,
+    pub(super) page_locks: HashMap<String, Arc<Mutex<()>>>,
+    pub(super) page_sem: Arc<Semaphore>,
+    pub(super) allocated_pages: HashMap<String, OwnedSemaphorePermit>,
+    pub(super) active_cancel_txs: HashMap<String, watch::Sender<bool>>,
+    pub(super) pages_needing_state_probe: HashSet<String>,
 }
 
 /// Ensures any noexp-created ego lite TaskSpaces still alive when the app exits are closed
@@ -457,9 +463,12 @@ impl EgoLiteDriver {
                     created_by_noexp: true,
                     page_label: "p1".to_string(),
                     last_activity: Instant::now(),
-                    exec_lock: Arc::new(Mutex::new(())),
-                    active_cancel_tx: None,
-                    needs_state_probe_after_timeout: false,
+                    space_init_lock: Arc::new(Mutex::new(())),
+                    page_locks: HashMap::new(),
+                    page_sem: Arc::new(Semaphore::new(self.config.max_pages_per_space.max(1))),
+                    allocated_pages: HashMap::new(),
+                    active_cancel_txs: HashMap::new(),
+                    pages_needing_state_probe: HashSet::new(),
                 },
             );
 

@@ -16,6 +16,7 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
 use kernel::ToolCallRequest;
 
 pub const DEFAULT_TOOL_CONCURRENCY: usize = 3;
+pub const DEFAULT_SUB_RUN_CONCURRENCY: usize = 3;
 pub const MIN_TOOL_CONCURRENCY: usize = 1;
 pub const CONCURRENCY_RECOVERY_SUCCESS_STREAK: usize = 5;
 const DEFAULT_GATEWAY_KEY: &str = "__default__";
@@ -151,12 +152,45 @@ impl AdaptiveConcurrency {
     }
 }
 
+/// RAII resource lock guard that releases both the underlying async mutex and the per-run
+/// held-lock counter immediately when dropped (M14 / Card 4.2 & 4.4).
+pub struct TrackedResourceLockGuard {
+    _mutex_guard: OwnedMutexGuard<()>,
+    held_by_run: Arc<StdMutex<HashMap<String, Vec<String>>>>,
+    run_id: String,
+    key: String,
+}
+
+impl TrackedResourceLockGuard {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+impl Drop for TrackedResourceLockGuard {
+    fn drop(&mut self) {
+        let mut map = match self.held_by_run.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(list) = map.get_mut(&self.run_id) {
+            if let Some(pos) = list.iter().position(|k| k == &self.key) {
+                list.remove(pos);
+            }
+            if list.is_empty() {
+                map.remove(&self.run_id);
+            }
+        }
+    }
+}
+
 /// Keyed async mutex table ensuring concurrent tool calls touching the same resource
-/// (same `BrowserSpace` or same `SshHost`) execute strictly sequentially while calls to
-/// distinct resources execute concurrently.
+/// (same browser page, same worktree, same memory palace, or same SSH host) execute
+/// sequentially while distinct resources execute in parallel, with per-run held-lock tracking.
 #[derive(Debug, Default)]
 pub struct KeyedResourceLocks {
     locks: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    held_by_run: Arc<StdMutex<HashMap<String, Vec<String>>>>,
 }
 
 impl KeyedResourceLocks {
@@ -166,10 +200,10 @@ impl KeyedResourceLocks {
 
     pub async fn lock_key(&self, key: &str) -> OwnedMutexGuard<()> {
         let mutex = {
-            let mut guard = self
-                .locks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = match self.locks.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
             Arc::clone(
                 guard
                     .entry(key.to_string())
@@ -178,44 +212,249 @@ impl KeyedResourceLocks {
         };
         mutex.lock_owned().await
     }
+
+    /// Acquires the resource lock for `key` attributed to `run_id`, returning an RAII guard
+    /// that decrements `held_locks_count(run_id)` on drop.
+    pub async fn lock_key_for_run(&self, run_id: &str, key: &str) -> TrackedResourceLockGuard {
+        let mutex_guard = self.lock_key(key).await;
+        {
+            let mut map = match self.held_by_run.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            map.entry(run_id.to_string())
+                .or_default()
+                .push(key.to_string());
+        }
+        TrackedResourceLockGuard {
+            _mutex_guard: mutex_guard,
+            held_by_run: Arc::clone(&self.held_by_run),
+            run_id: run_id.to_string(),
+            key: key.to_string(),
+        }
+    }
+
+    /// Returns the number of resource locks currently held by `run_id`.
+    pub fn held_locks_count(&self, run_id: &str) -> usize {
+        let map = match self.held_by_run.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        match map.get(run_id) {
+            Some(list) => list.len(),
+            None => 0,
+        }
+    }
 }
 
-/// Derives the resource lock key for a tool call so concurrent calls against the same
-/// BrowserSpace or same SSH host queue strictly in order (Section 6.3).
-pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) -> Option<String> {
-    let parsed: Option<Value> = serde_json::from_str(&tc.arguments).ok();
+/// Scoped context used to compute narrow M14 resource lock keys.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ResourceLockScope<'a> {
+    pub conversation_id: &'a str,
+    pub browser_space_id: Option<&'a str>,
+    pub browser_page_label: Option<&'a str>,
+    pub workspace_write_root: Option<&'a str>,
+    pub default_palace_id: Option<&'a str>,
+}
+
+/// Derives the M14 resource lock key for a tool call:
+/// - Browser: `browser:space:{sid}:page:{label}` (per-page parallelism inside one space)
+/// - Workspace reads (`workspace_read_file`, `workspace_glob`, `workspace_grep`): unlocked (`None`)
+/// - Workspace writes & terminal: locked per sub-run worktree (`workspace:worktree:{root}`) or conv
+/// - Memory writes (`remember`): `memory:write:{palace}`
+/// - SSH (`ssh_exec`): `ssh:host:{alias}`
+pub fn extract_resource_lock_key_scoped(
+    tc: &ToolCallRequest,
+    scope: &ResourceLockScope<'_>,
+) -> Option<String> {
+    let parsed: Option<Value> = match serde_json::from_str(&tc.arguments) {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    };
     match tc.name.as_str() {
         "ego_browser_run" => {
-            let space_id = parsed
+            let arg_space = parsed
                 .as_ref()
                 .and_then(|v| v.get("space_id").or_else(|| v.get("spaceId")))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            match space_id {
-                Some(sid) => Some(format!("browser:space:{sid}")),
-                None => Some(format!("browser:conv:{conversation_id}")),
+            let sid = scope.browser_space_id.or(arg_space);
+            let label = match scope
+                .browser_page_label
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(l) => l,
+                None => "p1",
+            };
+            match sid {
+                Some(s) => Some(format!("browser:space:{s}:page:{label}")),
+                None => Some(format!(
+                    "browser:conv:{}:page:{label}",
+                    scope.conversation_id
+                )),
             }
         }
         "ssh_exec" => {
-            let profile_id = parsed
+            let profile_id = match parsed
                 .as_ref()
                 .and_then(|v| v.get("profile_id").or_else(|| v.get("profileId")))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("default");
+            {
+                Some(id) => id,
+                None => "default",
+            };
             Some(format!("ssh:host:{profile_id}"))
         }
-        "remember" => Some(format!("memory:write:{conversation_id}")),
-        "workspace_glob" | "workspace_grep" => None,
-        "submit_plan" | "update_plan_step" => Some(format!("plan:conv:{conversation_id}")),
-        "workspace_read_file"
-        | "workspace_edit_file"
-        | "workspace_write_file"
-        | "workspace_terminal_exec" => Some(format!("workspace:conv:{conversation_id}")),
+        "remember" => {
+            let palace = parsed
+                .as_ref()
+                .and_then(|v| v.get("palace").or_else(|| v.get("palace_id")))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or(scope.default_palace_id);
+            match palace {
+                Some(pid) => Some(format!("memory:write:{pid}")),
+                None => Some(format!("memory:write:{}", scope.conversation_id)),
+            }
+        }
+        "workspace_read_file" | "workspace_glob" | "workspace_grep" => None,
+        "submit_plan" | "update_plan_step" => Some(format!("plan:conv:{}", scope.conversation_id)),
+        "workspace_edit_file" | "workspace_write_file" | "workspace_terminal_exec" => {
+            match scope
+                .workspace_write_root
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(root) => Some(format!("workspace:worktree:{root}")),
+                None => Some(format!("workspace:conv:{}", scope.conversation_id)),
+            }
+        }
         _ => None,
     }
+}
+
+/// Derives the resource lock key for a tool call using conversation-level defaults.
+pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) -> Option<String> {
+    extract_resource_lock_key_scoped(
+        tc,
+        &ResourceLockScope {
+            conversation_id,
+            browser_space_id: None,
+            browser_page_label: None,
+            workspace_write_root: None,
+            default_palace_id: None,
+        },
+    )
+}
+
+/// Runs a batch of indexed tasks concurrently up to `cap`, serializing same-key tasks via `locks`,
+/// and ALWAYS returning `Result<R, String>` in exact original index order without ever panicking
+/// via `.expect` if a worker task panics (M14 / Card 4.2).
+pub async fn run_indexed_batch_resilient<T, R, F, Fut>(
+    items: Vec<(Option<String>, T)>,
+    cap: usize,
+    locks: Arc<KeyedResourceLocks>,
+    run_id: Option<String>,
+    worker: F,
+) -> Vec<Result<R, String>>
+where
+    T: Send + 'static,
+    R: Send + 'static,
+    F: Fn(usize, T) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = R> + Send + 'static,
+{
+    let total = items.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    let effective_cap = cap.max(MIN_TOOL_CONCURRENCY);
+    if effective_cap == 1 || total == 1 {
+        let mut results = Vec::with_capacity(total);
+        for (idx, (key, item)) in items.into_iter().enumerate() {
+            let _guard = match (&run_id, key) {
+                (Some(rid), Some(k)) => Some(EitherLockGuard::Tracked {
+                    _guard: locks.lock_key_for_run(rid, &k).await,
+                }),
+                (None, Some(k)) => Some(EitherLockGuard::Plain {
+                    _guard: locks.lock_key(&k).await,
+                }),
+                (_, None) => None,
+            };
+            results.push(Ok(worker(idx, item).await));
+        }
+        return results;
+    }
+
+    let sem = Arc::new(Semaphore::new(effective_cap));
+    let worker = Arc::new(worker);
+    let mut handles = Vec::with_capacity(total);
+    let mut key_tails: HashMap<String, oneshot::Receiver<()>> = HashMap::new();
+
+    for (idx, (key, item)) in items.into_iter().enumerate() {
+        let sem_c = Arc::clone(&sem);
+        let locks_c = Arc::clone(&locks);
+        let worker_c = Arc::clone(&worker);
+        let run_id_c = run_id.clone();
+        let prev_rx = key.as_ref().and_then(|k| key_tails.remove(k));
+        let next_tx = if let Some(ref k) = key {
+            let (tx, rx) = oneshot::channel();
+            key_tails.insert(k.clone(), rx);
+            Some(tx)
+        } else {
+            None
+        };
+        handles.push((
+            idx,
+            tokio::spawn(async move {
+                if let Some(rx) = prev_rx {
+                    let _prev_done = rx.await;
+                }
+                let _resource_guard = match (&run_id_c, key) {
+                    (Some(rid), Some(k)) => Some(EitherLockGuard::Tracked {
+                        _guard: locks_c.lock_key_for_run(rid, &k).await,
+                    }),
+                    (None, Some(k)) => Some(EitherLockGuard::Plain {
+                        _guard: locks_c.lock_key(&k).await,
+                    }),
+                    (_, None) => None,
+                };
+                let permit = match sem_c.acquire_owned().await {
+                    Ok(p) => p,
+                    Err(err) => {
+                        if let Some(tx) = next_tx {
+                            let _notified = tx.send(());
+                        }
+                        return Err(format!("batch concurrency semaphore closed: {err}"));
+                    }
+                };
+                let out = worker_c(idx, item).await;
+                drop(permit);
+                if let Some(tx) = next_tx {
+                    let _notified = tx.send(());
+                }
+                Ok(out)
+            }),
+        ));
+    }
+
+    let mut ordered: Vec<Result<R, String>> = Vec::with_capacity(total);
+    for (_idx, handle) in handles {
+        match handle.await {
+            Ok(inner) => ordered.push(inner),
+            Err(join_err) => ordered.push(Err(format!("batch worker task failed: {join_err}"))),
+        }
+    }
+    ordered
+}
+
+enum EitherLockGuard {
+    Plain { _guard: OwnedMutexGuard<()> },
+    Tracked { _guard: TrackedResourceLockGuard },
 }
 
 /// Runs a batch of indexed tasks concurrently up to `cap`, serializing tasks that share
@@ -237,69 +476,14 @@ where
     if total == 0 {
         return Vec::new();
     }
-    let effective_cap = cap.max(MIN_TOOL_CONCURRENCY);
-    if effective_cap == 1 || total == 1 {
-        let mut results = Vec::with_capacity(total);
-        for (idx, (key, item)) in items.into_iter().enumerate() {
-            let _guard = match key {
-                Some(k) => Some(locks.lock_key(&k).await),
-                None => None,
-            };
-            results.push(worker(idx, item).await);
+    let outcomes = run_indexed_batch_resilient(items, cap, locks, None, worker).await;
+    let mut results = Vec::with_capacity(outcomes.len());
+    for outcome in outcomes {
+        if let Ok(val) = outcome {
+            results.push(val);
         }
-        return results;
     }
-
-    let sem = Arc::new(Semaphore::new(effective_cap));
-    let worker = Arc::new(worker);
-    let mut handles = Vec::with_capacity(total);
-    let mut key_tails: HashMap<String, oneshot::Receiver<()>> = HashMap::new();
-
-    for (idx, (key, item)) in items.into_iter().enumerate() {
-        let sem_c = Arc::clone(&sem);
-        let locks_c = Arc::clone(&locks);
-        let worker_c = Arc::clone(&worker);
-        let prev_rx = key.as_ref().and_then(|k| key_tails.remove(k));
-        let next_tx = if let Some(ref k) = key {
-            let (tx, rx) = oneshot::channel();
-            key_tails.insert(k.clone(), rx);
-            Some(tx)
-        } else {
-            None
-        };
-        handles.push(tokio::spawn(async move {
-            // Preserve strict FIFO ordering among same-key items in the same batch (e.g.
-            // `[workspace_read_file, workspace_write_file]`) even on multi-threaded runtimes.
-            if let Some(rx) = prev_rx {
-                let _prev_done = rx.await;
-            }
-            // Acquire keyed resource lock BEFORE semaphore slot so blocked same-resource
-            // items never starve unrelated concurrent items of semaphore permits.
-            let _resource_guard = match key {
-                Some(k) => Some(locks_c.lock_key(&k).await),
-                None => None,
-            };
-            let _permit = sem_c
-                .acquire_owned()
-                .await
-                .expect("batch semaphore never closed");
-            let out = worker_c(idx, item).await;
-            if let Some(tx) = next_tx {
-                let _notified = tx.send(());
-            }
-            (idx, out)
-        }));
-    }
-
-    let mut ordered: Vec<Option<R>> = (0..total).map(|_| None).collect();
-    for handle in handles {
-        let (idx, res) = handle.await.expect("batch worker task panicked");
-        ordered[idx] = Some(res);
-    }
-    ordered
-        .into_iter()
-        .map(|slot| slot.expect("every batch index populated"))
-        .collect()
+    results
 }
 
 /// Checks whether a gateway error message indicates HTTP 429 / rate limiting so the

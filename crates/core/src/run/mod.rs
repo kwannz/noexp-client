@@ -18,12 +18,15 @@ pub mod role_resolution;
 pub mod runner;
 pub mod streaming;
 pub mod sub_run;
+pub mod sub_run_resources;
 pub mod tool_batch;
 pub mod workspace_hooks;
 
 pub use concurrency::{
-    extract_resource_lock_key, is_rate_limit_error, run_indexed_batch, AdaptiveConcurrency,
-    KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
+    extract_resource_lock_key, extract_resource_lock_key_scoped, is_rate_limit_error,
+    run_indexed_batch, run_indexed_batch_resilient, AdaptiveConcurrency, KeyedResourceLocks,
+    ResourceLockScope, TrackedResourceLockGuard, DEFAULT_SUB_RUN_CONCURRENCY,
+    DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
 };
 pub use delegate_port::{DelegateExecutionRequest, DelegateExecutor};
 pub use events::transition_run_phase;
@@ -39,6 +42,7 @@ pub use limits::{
 pub use loop_guard::LoopGuard;
 pub use runner::{RunEngine, PreparedRun, RunOutcome};
 pub use sub_run::{SubRunOutcome, SubRunSpec};
+pub use sub_run_resources::{OwnedPageHandle, RunResourceRegistry};
 
 #[cfg(test)]
 mod tests_compactor;
