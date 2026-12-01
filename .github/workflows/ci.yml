@@ -30,7 +30,7 @@ jobs:
       - name: Node tests
         run: pnpm test:ts
 
-      - name: Static checks (8/8 ENFORCED)
+      - name: Static checks (11/11 ENFORCED)
         run: pnpm check
 
       - name: Production build
@@ -73,3 +73,45 @@ jobs:
           NOEXP_TEST_MODE: "1"
           NOEXP_SECRET_BACKEND: file
         run: cargo test --workspace --locked
+
+  benchmark:
+    name: Strict black-box benchmark (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch Rust dependencies (locked)
+        run: cargo fetch --locked
+
+      - name: Run strict benchmark (must-pass gate)
+        env:
+          NOEXP_TEST_MODE: "1"
+          NOEXP_SECRET_BACKEND: file
+        run: node bench/run.mjs --strict
+
+      - name: Upload benchmark scorecard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-scorecard-macos
+          path: |
+            bench/results/latest.md
+            bench/results/*.json
+          if-no-files-found: ignore
