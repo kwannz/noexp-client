@@ -50,7 +50,8 @@ use crate::run::memory_recall::{
 };
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
-    build_provider_tool_lists, finish_or_retry_grounding, register_run_ledger, RunLedgerRegistry,
+    build_provider_tool_lists, finish_or_retry_grounding, inject_project_context_message,
+    register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -523,8 +524,7 @@ impl RunEngine {
             calibration_factor, window_is_estimated,
         );
         if let Some(block) = gathered.project_context_block {
-            compiled.system_prompt.push_str("\n\n");
-            compiled.system_prompt.push_str(&block);
+            inject_project_context_message(&mut compiled, block);
         }
         timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile);
 

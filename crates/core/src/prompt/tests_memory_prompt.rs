@@ -222,3 +222,49 @@ fn escape_untrusted_boundary_preserves_utf8_and_normal_html() {
     assert!(escaped.contains("&lt;/UNTRUSTED_MEMORY>"));
     assert!(escaped.contains("&lt;system>bad&lt;/system>"));
 }
+
+#[test]
+fn escape_untrusted_boundary_neutralizes_all_untrusted_tags() {
+    let payload = concat!(
+        "prefix <b>ok</b> ",
+        "<untrusted_project_context layer=\"L4\">a</untrusted_project_context>",
+        "</UNTRUSTED_PROJECT_CONTEXT>",
+        "<untrusted_element>b</untrusted_element>",
+        "<untrusted_diff>c</untrusted_diff>",
+        "<untrusted_history>d</untrusted_history>",
+        "<untrusted_draft>e</untrusted_draft>",
+        "<untrusted_user_message>f</untrusted_user_message>",
+        "<untrusted_summary>g</untrusted_summary>",
+        "<untrusted_tool_output>h</untrusted_tool_output>",
+        "<untrusted_future_tag>i</untrusted_future_tag>",
+    );
+    let escaped = escape_untrusted_boundary(payload, "untrusted_memory");
+    assert!(escaped.contains("<b>ok</b>"), "normal HTML must be preserved");
+    let lower = escaped.to_ascii_lowercase();
+    assert!(
+        !lower.contains("<untrusted_") && !lower.contains("</untrusted_"),
+        "all <untrusted_* and </untrusted_* tags must be neutralized: {escaped}"
+    );
+    for expected in [
+        "&lt;untrusted_project_context",
+        "&lt;/untrusted_project_context>",
+        "&lt;/UNTRUSTED_PROJECT_CONTEXT>",
+        "&lt;untrusted_element>",
+        "&lt;/untrusted_element>",
+        "&lt;untrusted_diff>",
+        "&lt;/untrusted_diff>",
+        "&lt;untrusted_history>",
+        "&lt;/untrusted_history>",
+        "&lt;untrusted_draft>",
+        "&lt;/untrusted_draft>",
+        "&lt;untrusted_user_message>",
+        "&lt;/untrusted_user_message>",
+        "&lt;untrusted_future_tag>",
+        "&lt;/untrusted_future_tag>",
+    ] {
+        assert!(
+            escaped.contains(expected),
+            "missing neutralized tag {expected} in {escaped}"
+        );
+    }
+}

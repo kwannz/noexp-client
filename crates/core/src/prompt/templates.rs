@@ -32,15 +32,9 @@ pub fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
     let lower_bytes = lower.as_bytes();
     let tag_lower = tag.to_ascii_lowercase();
 
-    let patterns = [
+    let exact_patterns = [
         format!("<{tag_lower}"),
         format!("</{tag_lower}"),
-        "<untrusted_summary".to_string(),
-        "</untrusted_summary".to_string(),
-        "<untrusted_memory".to_string(),
-        "</untrusted_memory".to_string(),
-        "<untrusted_tool_output".to_string(),
-        "</untrusted_tool_output".to_string(),
         "<system".to_string(),
         "</system".to_string(),
     ];
@@ -49,21 +43,28 @@ pub fn escape_untrusted_boundary(content: &str, tag: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'<' {
             let slice_lower = &lower_bytes[i..];
-            let matched = patterns.iter().any(|pat| {
-                let pb = pat.as_bytes();
-                if !slice_lower.starts_with(pb) {
-                    return false;
-                }
-                match slice_lower.get(pb.len()) {
-                    None => true,
-                    Some(&next) => {
-                        next == b'>'
-                            || next == b'/'
-                            || next.is_ascii_whitespace()
-                            || next == b'_'
+            // Neutralize ALL `<untrusted_*` and `</untrusted_*` boundary tags globally
+            // (covering `<untrusted_project_context>`, `<untrusted_element>`, `<untrusted_diff>`,
+            // `<untrusted_history>`, `<untrusted_draft>`, `<untrusted_user_message>`,
+            // `<untrusted_summary>`, `<untrusted_memory>`, `<untrusted_tool_output>`, etc.).
+            let is_untrusted_tag =
+                slice_lower.starts_with(b"<untrusted_") || slice_lower.starts_with(b"</untrusted_");
+            let matched = is_untrusted_tag
+                || exact_patterns.iter().any(|pat| {
+                    let pb = pat.as_bytes();
+                    if !slice_lower.starts_with(pb) {
+                        return false;
                     }
-                }
-            });
+                    match slice_lower.get(pb.len()) {
+                        None => true,
+                        Some(&next) => {
+                            next == b'>'
+                                || next == b'/'
+                                || next.is_ascii_whitespace()
+                                || next == b'_'
+                        }
+                    }
+                });
             if matched {
                 out.push_str("&lt;");
                 i += 1;

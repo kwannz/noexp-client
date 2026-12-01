@@ -448,15 +448,54 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         "edit after workspace_read_file must succeed"
     );
 
-    // Verify gateway request #0 contained `<untrusted_project_context>` + CLAUDE.md content
+    // Verify gateway request #0 isolated `<untrusted_project_context layer="L4">` in a
+    // `role: "user"` message (NEVER in `role: "system"`, S-08 / M20 §1) before conversation history.
     {
         let reqs = captured_requests
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let (_, json_body) = reqs[0]
+            .split_once("\r\n\r\n")
+            .expect("gateway req #0 must contain HTTP header/body separator");
+        let payload: serde_json::Value =
+            serde_json::from_str(json_body).expect("gateway req #0 body must be valid JSON");
+        let messages = payload["messages"]
+            .as_array()
+            .expect("gateway req #0 must carry messages array");
+        for msg in messages.iter().filter(|m| m["role"] == "system") {
+            let content = msg["content"].as_str().unwrap_or("");
+            assert!(
+                !content.contains("untrusted_project_context")
+                    && !content.contains("ALWAYS verify via node --test smoke.test.mjs"),
+                "S-08 violation: system prompt must NEVER include untrusted project context: {content}"
+            );
+        }
+        let ctx_pos = messages
+            .iter()
+            .position(|m| {
+                m["role"] == "user"
+                    && m["content"]
+                        .as_str()
+                        .map(|c| {
+                            c.contains(r#"<untrusted_project_context layer="L4">"#)
+                                && c.contains("ALWAYS verify via node --test smoke.test.mjs")
+                        })
+                        .unwrap_or(false)
+            })
+            .expect("CLAUDE.md must be anchored in a role=user <untrusted_project_context layer=\"L4\"> message");
+        let history_pos = messages
+            .iter()
+            .position(|m| {
+                m["role"] == "user"
+                    && m["content"]
+                        .as_str()
+                        .map(|c| c.contains("Edit src/app.txt"))
+                        .unwrap_or(false)
+            })
+            .expect("user history message present");
         assert!(
-            reqs[0].contains("untrusted_project_context")
-                && reqs[0].contains("ALWAYS verify via node --test smoke.test.mjs"),
-            "system prompt must anchor CLAUDE.md inside <untrusted_project_context>"
+            ctx_pos < history_pos,
+            "project context user message ({ctx_pos}) must precede conversation history ({history_pos})"
         );
     }
 

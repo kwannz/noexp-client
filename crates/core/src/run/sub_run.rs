@@ -370,12 +370,7 @@ impl RunEngine {
         );
         let bound_conv = self.store.get_conversation(&spec.conversation_id).ok();
         if let Some(ref conv) = bound_conv {
-            let _has_ws = attach_project_context(
-                conv,
-                self.workspace_host.as_deref(),
-                &mut compiled.system_prompt,
-            )
-            .await;
+            attach_project_context(conv, self.workspace_host.as_deref(), &mut compiled).await;
         }
 
         let base_flags = compute_active_tool_flags(

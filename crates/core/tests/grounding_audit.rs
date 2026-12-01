@@ -214,7 +214,10 @@ fn project_context_anchors_docs_escapes_forged_tags_and_blocks_symlinks() {
 
     let block = build_project_context_block_with_limit(Some(&status), root, 160)
         .expect("project context block produced");
-    assert!(block.starts_with(&format!("<{PROJECT_CONTEXT_TAG}>\n")));
+    assert!(
+        block.starts_with(&format!("<{PROJECT_CONTEXT_TAG} layer=\"L4\">\n")),
+        "project context block must open with layer=\"L4\" attribute: {block}"
+    );
     assert!(block.ends_with(&format!("\n</{PROJECT_CONTEXT_TAG}>")));
     assert!(block.contains("branch=feat/grounding, dirty_files=2"));
     assert!(block.contains("crates/core/src/guard/grounding.rs"));
@@ -250,6 +253,66 @@ fn project_context_anchors_docs_escapes_forged_tags_and_blocks_symlinks() {
             "escaping CLAUDE.md symlink must never leak outside workspace"
         );
     }
+}
+
+#[test]
+fn project_context_sanitizes_metadata_control_chars_line_separators_and_angle_brackets() {
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+
+    let status = WorkspaceStatus {
+        root_path: format!("{}/dir<sys>\n\r\t\x1b\u{2028}\u{2029}end", root.display()),
+        worktree_path: Some(format!("{}/wt<tag>\x00\u{2028}evil\nline", root.display())),
+        branch: Some("feat/<system>\r\n\u{2029}inject\x07branch".to_string()),
+        is_git_repo: true,
+        dirty_count: 2,
+        changed_files: vec![
+            "src/<untrusted_project_context>\nfoo\u{2028}bar.rs".to_string(),
+            "docs/a>b\t\x1b[31mred.md".to_string(),
+        ],
+        context_files: Vec::new(),
+        checkpoints: Vec::new(),
+    };
+
+    let block = build_project_context_block(Some(&status), root)
+        .expect("project context block produced");
+    let ws_line = block
+        .lines()
+        .find(|l| l.starts_with("Workspace Path: "))
+        .expect("Workspace Path line present");
+    let git_line = block
+        .lines()
+        .find(|l| l.starts_with("Git Status: "))
+        .expect("Git Status line present");
+    let changed_line = block
+        .lines()
+        .find(|l| l.starts_with("Changed Files: "))
+        .expect("Changed Files line present");
+
+    for (label, line) in [
+        ("Workspace Path", ws_line),
+        ("Git Status", git_line),
+        ("Changed Files", changed_line),
+    ] {
+        assert!(
+            !line.contains('<') && !line.contains('>'),
+            "{label} line must not contain raw angle brackets: {line:?}"
+        );
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')),
+            "{label} line must not contain control chars or Unicode line separators: {line:?}"
+        );
+    }
+    assert!(
+        !block.contains("\nline\n") && !block.contains("evil\nline"),
+        "injected newline in worktree_path must not split metadata across lines: {block}"
+    );
+    assert!(
+        !block.contains("inject\x07branch"),
+        "BEL control char must be stripped/sanitized from branch: {block}"
+    );
 }
 
 #[test]
