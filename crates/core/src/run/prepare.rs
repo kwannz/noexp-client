@@ -1,6 +1,7 @@
 //! Run preparation & background spawn helpers extracted from `runner.rs` (Rule 10).
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use uuid::Uuid;
 
@@ -132,6 +133,7 @@ impl RunEngine {
             enable_thinking: req.enable_thinking,
             enable_browser: req.enable_browser,
             cancel_rx,
+            enqueued_at: Instant::now(),
         };
         Ok((response, prepared))
     }
@@ -205,6 +207,7 @@ impl RunEngine {
             enable_thinking: req.enable_thinking,
             enable_browser: req.enable_browser,
             cancel_rx,
+            enqueued_at: Instant::now(),
         };
         Ok((response, prepared))
     }

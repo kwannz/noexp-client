@@ -204,6 +204,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         enable_thinking: false,
         enable_browser: true,
         cancel_rx,
+        enqueued_at: std::time::Instant::now(),
     };
     let tc = ToolCallRequest {
         id: "call_eval_1".to_string(),

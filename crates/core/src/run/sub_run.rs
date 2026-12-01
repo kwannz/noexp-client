@@ -447,6 +447,7 @@ impl RunEngine {
             enable_thinking: spec.enable_thinking,
             enable_browser: spec.enable_browser,
             cancel_rx: spec.cancel_rx.clone(),
+            enqueued_at: Instant::now(),
         };
         let mut reasoning_timer = ReasoningTimer::default();
         let mut total_content = String::new();
