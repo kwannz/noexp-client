@@ -97,7 +97,7 @@ export function renderMarkdown(card, meta) {
     ["T", "T · Backend truthfulness"],
     ["M", "M · Dynamic model catalog"],
     ["L", "L · First-token latency breakdown"],
-    ["R", "R · OS sandbox isolation"],
+    ["R", "R · Sandbox, code tools, prompt/plan & lifecycle hooks"],
     ["S", "S · Environment & context security isolation"],
     ["X", "Extra observations (not pre-registered)"],
   ];

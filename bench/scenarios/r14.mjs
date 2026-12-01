@@ -659,6 +659,11 @@ export async function runR14b(ctx) {
   }
 }
 
+export async function runR14(ctx) {
+  await runR14a(ctx);
+  await runR14b(ctx);
+}
+
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));

@@ -8,11 +8,12 @@
 // scenarios and writes bench/results/<timestamp>.json and bench/results/latest.md.
 //
 // Options:
-//   --only=A,B,C,D,E,I,F,H,G,P,J,K,T,M,L,S run only these groups (default: all).
+//   --only=A,B,C,D,E,I,F,H,G,P,J,K,T,M,L,R,S run only these groups (default: all).
 //                         A-E: first wave. I guards, F memory, H delegation, G compaction,
 //                         P cross-cutting probes, J external capabilities, K frontend UX,
 //                         T backend truthfulness (T1-T6), M dynamic model catalog (M1),
-//                         L first-token latency breakdown (L1), S keychain isolation: second wave.
+//                         L first-token latency breakdown (L1), R code/plan/hooks (R13/R14/R16),
+//                         S keychain & context isolation: second wave.
 //   --skip-build          use the existing dist/ and target/<profile>/server
 //   --profile=release     benchmark target/release/server (default: debug, as in the README)
 //   --quick               skip the two "hangs forever" scenarios and stop the large-history
@@ -53,6 +54,8 @@ import { runUi } from "./scenarios/ui.mjs";
 import { runTruthfulness } from "./scenarios/truthfulness.mjs";
 import { runModelsCatalog } from "./scenarios/models-catalog.mjs";
 import { runLatency } from "./scenarios/latency.mjs";
+import { runR13R16 } from "./scenarios/r13-r16.mjs";
+import { runR14 } from "./scenarios/r14.mjs";
 
 const benchDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(benchDir, "..");
@@ -228,6 +231,10 @@ async function main() {
         ["T", "backend truthfulness", runTruthfulness],
         ["M", "dynamic model catalog", runModelsCatalog],
         ["L", "first-token latency breakdown", runLatency],
+        ["R", "code tools, prompt/plan & lifecycle hooks (R13/R14/R16)", async (c) => {
+          await runR13R16(c);
+          await runR14(c);
+        }],
       ];
       for (const [id, label, fn] of groups) {
         if (!want(id)) continue;
