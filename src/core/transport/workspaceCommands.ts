@@ -1,5 +1,6 @@
 import type {
   BackgroundTaskInfo,
+  CommitMessageDraft,
   Conversation,
   GitCheckpoint,
   PermissionMode,
@@ -186,6 +187,61 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       return callCommand<WorkspaceHookSummary[]>({
         cmd: "approve_workspace_hooks",
         args: { conversationId, configSha256 },
+      });
+    },
+
+    async generateCommitMessage(
+      conversationId: string,
+      files: string[] = [],
+    ): Promise<CommitMessageDraft> {
+      return callCommand<CommitMessageDraft>({
+        cmd: "generate_commit_message",
+        args: { conversationId, files },
+      });
+    },
+
+    async generateBranchName(
+      userMessage: string,
+      options?: { conversationId?: string | null; namingMode?: string | null },
+    ): Promise<string> {
+      return callCommand<string>({
+        cmd: "generate_branch_name",
+        args: {
+          conversationId: options?.conversationId ?? null,
+          userMessage,
+          namingMode: options?.namingMode ?? null,
+        },
+      });
+    },
+
+    async commitWorkspaceChanges(params: {
+      conversationId: string;
+      subject: string;
+      body?: string;
+      files: string[];
+    }): Promise<string> {
+      return callCommand<string>({
+        cmd: "commit_workspace_changes",
+        args: {
+          conversationId: params.conversationId,
+          subject: params.subject,
+          body: params.body ?? "",
+          files: params.files,
+        },
+      });
+    },
+
+    async pushWorkspaceBranch(
+      conversationId: string,
+      options?: { remote?: string | null; branch?: string | null },
+    ): Promise<string> {
+      return callCommand<string>({
+        cmd: "push_workspace_branch",
+        args: {
+          conversationId,
+          remote: options?.remote ?? null,
+          branch: options?.branch ?? null,
+        },
       });
     },
   };

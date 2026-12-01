@@ -93,7 +93,10 @@ impl AppContext {
         };
 
         if let Some(host) = &self.workspace_host {
-            let active_dir = conv.worktree_path.as_deref().unwrap_or(&root_path);
+            let active_dir = match conv.worktree_path.as_deref() {
+                Some(wt) => wt,
+                None => root_path.as_str(),
+            };
             let sink = self.broadcast_sink();
             self.maybe_migrate_legacy_checkpoints_for_conv(
                 conversation_id,

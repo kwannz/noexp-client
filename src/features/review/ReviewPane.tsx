@@ -13,6 +13,7 @@ import {
 import { useI18n } from "@/core/i18n";
 import { Badge, Button, SegmentedControl } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
+import { CommitFooter } from "@/features/review/CommitFooter";
 import { DiffFileBlock } from "@/features/review/DiffFileBlock";
 import { useReviewStore } from "@/features/review/store";
 import {
@@ -342,8 +343,20 @@ export function ReviewPane({
         )}
       </div>
 
-      {/* Optional Footer Slot (Commit & Push added in Card 5.5.3) */}
-      {footerSlot}
+      {/* Commit & Push Footer (R10 + R16 pre_commit) */}
+      {footerSlot ?? (
+        <CommitFooter
+          conversationId={conversationId}
+          isGitRepo={Boolean(workspaceCwd && diff?.isGitRepo)}
+          files={diff?.files ?? []}
+          onCommitted={() => {
+            if (conversationId) {
+              void refresh(conversationId);
+            }
+            onWorkspaceMutated?.();
+          }}
+        />
+      )}
     </div>
   );
 }

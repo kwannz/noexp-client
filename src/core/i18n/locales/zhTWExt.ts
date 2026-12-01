@@ -507,4 +507,11 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "review.notGitBody": "改動審查、存檔點與提交功能需要 Git 倉庫支援。",
   "review.emptyDiffTitle": "目前範圍沒有改動",
   "review.emptyDiffBody": "工作區內容與所選存檔點一致。",
+  "review.commitSubjectPlaceholder": "提交標題（必填）",
+  "review.commitBodyPlaceholder": "可選提交說明……",
+  "review.generateCommitMessage": "產生說明",
+  "review.commitDraftReady": "已由 {model} 產生提交說明",
+  "review.commitButton": "提交（{count}）",
+  "review.commitSuccess": "已提交 {sha}",
+  "review.pushButton": "推送",
 };

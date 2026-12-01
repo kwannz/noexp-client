@@ -6,7 +6,7 @@ use kernel::{
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
+    CodeMetricsSnapshot, Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
     DiagnoseReport, DiffFile, DiffHunk, DiffLine, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
@@ -117,6 +117,7 @@ fn export_all_to_dir(dir: &Path) {
     DiffHunk::export_all_to(dir).expect("export DiffHunk");
     DiffFile::export_all_to(dir).expect("export DiffFile");
     StructuredDiff::export_all_to(dir).expect("export StructuredDiff");
+    CommitMessageDraft::export_all_to(dir).expect("export CommitMessageDraft");
     WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
     TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
     TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");

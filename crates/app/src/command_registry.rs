@@ -144,6 +144,10 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::CancelBackgroundTask { .. } => "cancel_background_task",
         Command::ListWorkspaceHooks { .. } => "list_workspace_hooks",
         Command::ApproveWorkspaceHooks { .. } => "approve_workspace_hooks",
+        Command::GenerateCommitMessage { .. } => "generate_commit_message",
+        Command::GenerateBranchName { .. } => "generate_branch_name",
+        Command::CommitWorkspaceChanges { .. } => "commit_workspace_changes",
+        Command::PushWorkspaceBranch { .. } => "push_workspace_branch",
     }
 }
 
@@ -385,6 +389,10 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("cancel_background_task", Command::CancelBackgroundTask { task_id } => |ctx| ctx.cancel_background_task(&task_id).await?),
     sync_cmd!("list_workspace_hooks", Command::ListWorkspaceHooks { conversation_id } => |ctx| ctx.list_workspace_hooks(&conversation_id)?),
     sync_cmd!("approve_workspace_hooks", Command::ApproveWorkspaceHooks { conversation_id, config_sha256 } => |ctx| ctx.approve_workspace_hooks(&conversation_id, &config_sha256)?),
+    async_cmd!("generate_commit_message", Command::GenerateCommitMessage { conversation_id, files } => |ctx| ctx.generate_commit_message(&conversation_id, &files).await?),
+    async_cmd!("generate_branch_name", Command::GenerateBranchName { conversation_id, user_message, naming_mode } => |ctx| ctx.generate_branch_name(conversation_id.as_deref(), &user_message, naming_mode.as_deref()).await?),
+    async_cmd!("commit_workspace_changes", Command::CommitWorkspaceChanges { conversation_id, subject, body, files } => |ctx, sink| ctx.commit_workspace_changes(&conversation_id, &subject, &body, &files, sink).await?),
+    async_cmd!("push_workspace_branch", Command::PushWorkspaceBranch { conversation_id, remote, branch } => |ctx, sink| ctx.push_workspace_branch(&conversation_id, remote.as_deref(), branch.as_deref(), sink).await?),
 ];
 
 static COMMAND_INDEX: OnceLock<HashMap<&'static str, CommandHandler>> = OnceLock::new();

@@ -264,3 +264,83 @@ pub async fn approve_workspace_hooks(
     )
     .await
 }
+
+#[tauri::command]
+pub async fn generate_commit_message(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    files: Vec<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GenerateCommitMessage {
+            conversation_id,
+            files,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn generate_branch_name(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: Option<String>,
+    user_message: String,
+    naming_mode: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::GenerateBranchName {
+            conversation_id,
+            user_message,
+            naming_mode,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn commit_workspace_changes(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    subject: String,
+    body: String,
+    files: Vec<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::CommitWorkspaceChanges {
+            conversation_id,
+            subject,
+            body,
+            files,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn push_workspace_branch(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    remote: Option<String>,
+    branch: Option<String>,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::PushWorkspaceBranch {
+            conversation_id,
+            remote,
+            branch,
+        },
+    )
+    .await
+}

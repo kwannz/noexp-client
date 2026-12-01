@@ -259,6 +259,8 @@ pub trait WorkspaceHost: Send + Sync {
     async fn revert_file_to_checkpoint(&self, _cwd: &str, _snapshot_ref: &str, _file_path: &str) -> AppResult<String> { Err(AppError::InvalidInput("Single-file revert unsupported".to_string())) }
     async fn delete_conversation_checkpoints(&self, _cwd: &str, _conversation_id: &str) -> AppResult<u32> { Ok(0) }
     async fn migrate_legacy_checkpoints(&self, _cwd: &str, _checkpoints: &[GitCheckpoint]) -> AppResult<u32> { Ok(0) }
+    async fn git_commit(&self, _cwd: &str, _message: &str, _files: &[String]) -> AppResult<String> { Err(AppError::InvalidInput("Git commit unsupported".to_string())) }
+    async fn git_push(&self, _cwd: &str, _remote: Option<&str>, _branch: Option<&str>) -> AppResult<String> { Err(AppError::InvalidInput("Git push unsupported".to_string())) }
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
     fn sandbox_availability(&self) -> SandboxAvailability;
     async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> { self.exec_terminal(req, on_chunk).await }

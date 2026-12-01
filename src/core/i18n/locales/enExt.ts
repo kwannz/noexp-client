@@ -537,4 +537,11 @@ export const enExt = {
   "review.notGitBody": "Diff review, checkpoints, and commits require a Git repository.",
   "review.emptyDiffTitle": "No changes in this scope",
   "review.emptyDiffBody": "Working tree matches the selected checkpoint.",
+  "review.commitSubjectPlaceholder": "Commit subject (required)",
+  "review.commitBodyPlaceholder": "Optional commit description...",
+  "review.generateCommitMessage": "Generate message",
+  "review.commitDraftReady": "Draft generated via {model}",
+  "review.commitButton": "Commit ({count})",
+  "review.commitSuccess": "Committed {sha}",
+  "review.pushButton": "Push",
 } as const;

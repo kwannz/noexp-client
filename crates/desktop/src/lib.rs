@@ -169,6 +169,10 @@ pub fn run() {
             bridge_workspace::cancel_background_task,
             bridge_workspace::list_workspace_hooks,
             bridge_workspace::approve_workspace_hooks,
+            bridge_workspace::generate_commit_message,
+            bridge_workspace::generate_branch_name,
+            bridge_workspace::commit_workspace_changes,
+            bridge_workspace::push_workspace_branch,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

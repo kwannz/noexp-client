@@ -4,10 +4,22 @@
 //! - Extended in Card 5.5.2 (R4 structured diff) and Card 5.5.3 (R10 commit/push + R16 pre_commit).
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
 
+use chrono::Utc;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use core::guard::AskOutcome;
+use core::prompt::text_gen::{
+    generate_branch_name_via_gateway, generate_commit_message_via_gateway,
+};
+use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use kernel::{
-    AppError, AppResult, Conversation, ErrorClass, EventSink, MessageNode, MessageRole,
-    RunErrorPayload, RunEvent, StructuredDiff,
+    AppError, AppResult, AskKind, AskRequest, CommitMessageDraft, Conversation, ErrorClass,
+    EventSink, MessageNode, MessageRole, PermissionMode, RiskCategory, RuleLayer, RunErrorPayload,
+    RunEvent, StructuredDiff,
 };
 
 use crate::wiring::AppContext;
@@ -316,6 +328,200 @@ impl AppContext {
             effective_scope,
         )
         .await
+    }
+
+    /// R10: Generates a strict JSON `{ subject, body }` commit message draft from the workspace
+    /// diff via `resolve_auxiliary_model(CommitMessage)` (`commit_model -> auxiliary_model -> default_model`)
+    /// with thinking disabled. Never returns placeholder text on parse/network error.
+    pub async fn generate_commit_message(
+        &self,
+        conversation_id: &str,
+        files: &[String],
+    ) -> AppResult<CommitMessageDraft> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let config = self.store.get_config()?;
+        let (stat, patch) =
+            drivers::workspace_git::git_diff_stat_and_patch_for_files(&active_cwd, files).await?;
+        generate_commit_message_via_gateway(
+            self.model_client.as_ref(),
+            &config,
+            &stat,
+            &patch,
+            None,
+        )
+        .await
+    }
+
+    /// R10: Generates a validated Git branch name from a user request via
+    /// `resolve_auxiliary_model(BranchName)` and validates it with `validate_git_branch_name`.
+    pub async fn generate_branch_name(
+        &self,
+        _conversation_id: Option<&str>,
+        user_message: &str,
+        naming_mode: Option<&str>,
+    ) -> AppResult<String> {
+        let config = self.store.get_config()?;
+        let candidate = generate_branch_name_via_gateway(
+            self.model_client.as_ref(),
+            &config,
+            user_message,
+            naming_mode,
+        )
+        .await?;
+        drivers::workspace_git::validate_git_branch_name(&candidate)
+    }
+
+    /// R10 + R16 `pre_commit`:
+    /// 1. Triggers R16 `pre_commit` lifecycle hooks (R1 sandbox + M3 guard + NOEXP_HOOK_ACTIVE=1).
+    ///    Non-zero exit or policy block aborts commit immediately.
+    /// 2. Stages & commits ONLY the checked `files` via `WorkspaceHost::git_commit`.
+    /// 3. Post-commit invariant verifies HEAD committed files == checked files; on mismatch emits
+    ///    a user-facing error event and returns explicit `GIT-022`.
+    pub async fn commit_workspace_changes(
+        &self,
+        conversation_id: &str,
+        subject: &str,
+        body: &str,
+        files: &[String],
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<String> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        if conv.permission_mode == PermissionMode::Plan {
+            return Err(AppError::coded(
+                "PRM-012",
+                ErrorClass::UserFixable,
+                "Git commit is disabled in Plan mode.",
+            ));
+        }
+        let clean_subject = subject.trim();
+        if clean_subject.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Commit subject cannot be empty".to_string(),
+            ));
+        }
+        if files.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Select at least one file to commit".to_string(),
+            ));
+        }
+
+        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let config = self.store.get_config()?;
+        let host = self.workspace_host.as_ref().ok_or_else(|| {
+            AppError::coded(
+                "WKS-010",
+                ErrorClass::UserFixable,
+                "WorkspaceHost driver is not attached to this runtime",
+            )
+        })?;
+
+        let commit_run_id = format!("commit-{}", Uuid::new_v4().simple());
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        let hook_ctx = HookExecutionContext {
+            workspace_root: Path::new(&active_cwd),
+            data_dir: Some(self.data_dir.as_path()),
+            conversation_id,
+            run_id: &commit_run_id,
+            permission_mode: conv.permission_mode,
+            config: &config,
+            store: self.store.as_ref(),
+            ask_gate: self.approval_gate.as_ref(),
+            workspace_host: Some(host.as_ref()),
+            sink: Arc::clone(&sink),
+            cancel_rx,
+        };
+        run_pre_commit_hooks(&hook_ctx, files).await?;
+
+        let clean_body = body.trim();
+        let full_message = if clean_body.is_empty() {
+            clean_subject.to_string()
+        } else {
+            format!("{clean_subject}\n\n{clean_body}")
+        };
+
+        match host.git_commit(&active_cwd, &full_message, files).await {
+            Ok(commit_sha) => Ok(commit_sha),
+            Err(err) => {
+                if err.code() == "GIT-022" {
+                    sink.emit(RunEvent::Error(RunErrorPayload {
+                        run_id: commit_run_id,
+                        conversation_id: conversation_id.to_string(),
+                        message_id: String::new(),
+                        message: err.to_string(),
+                        retry_attempt: None,
+                        terminal: false,
+                        error_code: Some(err.code().to_string()),
+                        source_file: None,
+                        source_line: None,
+                        module_path: Some("app::dispatch_review".to_string()),
+                        seq: None,
+                    }));
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// R10 Push (single entry): ALWAYS routes through `AskGate` showing the resolved remote &
+    /// branch with `RuleLayer::Fixed` and `run_id = None` (NEVER offers "remember my choice").
+    pub async fn push_workspace_branch(
+        &self,
+        conversation_id: &str,
+        remote: Option<&str>,
+        branch: Option<&str>,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<String> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let active_cwd = Self::active_review_workspace_dir(&conv)?;
+        let host = self.workspace_host.as_ref().ok_or_else(|| {
+            AppError::coded(
+                "WKS-010",
+                ErrorClass::UserFixable,
+                "WorkspaceHost driver is not attached to this runtime",
+            )
+        })?;
+        let (target_remote, target_branch) =
+            drivers::workspace_git::resolve_push_target(&active_cwd, remote, branch).await?;
+
+        let ask_req = AskRequest {
+            request_id: Uuid::new_v4().to_string(),
+            conversation_id: conversation_id.to_string(),
+            space_id: None,
+            kind: AskKind::GuardAction,
+            category: RiskCategory::HighRiskSsh,
+            summary: format!("Push branch '{target_branch}' to remote '{target_remote}'"),
+            why_asked: format!(
+                "Pushing commits to '{target_remote}/{target_branch}' modifies a remote repository and requires explicit confirmation every time."
+            ),
+            rule_id: Some("fixed.git_push_confirm".to_string()),
+            rule_layer: Some(RuleLayer::Fixed),
+            matched_snippet: Some(format!("git push -- {target_remote} {target_branch}")),
+            merged_items: Vec::new(),
+            target_url: None,
+            actions_preview: vec![
+                format!("Remote: {target_remote}"),
+                format!("Branch: {target_branch}"),
+                format!("Command: git push -- {target_remote} {target_branch}"),
+            ],
+            created_at: Utc::now().to_rfc3339(),
+        };
+
+        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+        match self
+            .approval_gate
+            .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref())
+            .await
+        {
+            AskOutcome::Approved { .. } => {
+                host.git_push(&active_cwd, Some(&target_remote), Some(&target_branch))
+                    .await
+            }
+            AskOutcome::Denied { error, .. } => Err(error),
+            AskOutcome::Cancelled => Err(AppError::Cancelled(
+                "Git push cancelled while awaiting confirmation".to_string(),
+            )),
+        }
     }
 
     fn truncate_conversation_for_checkpoint(

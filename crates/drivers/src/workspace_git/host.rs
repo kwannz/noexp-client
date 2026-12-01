@@ -154,6 +154,19 @@ impl WorkspaceHost for LocalWorkspaceHost {
         workspace_git::migrate_legacy_checkpoints(cwd, checkpoints).await
     }
 
+    async fn git_commit(&self, cwd: &str, message: &str, files: &[String]) -> AppResult<String> {
+        workspace_git::git_commit(cwd, message, files).await
+    }
+
+    async fn git_push(
+        &self,
+        cwd: &str,
+        remote: Option<&str>,
+        branch: Option<&str>,
+    ) -> AppResult<String> {
+        workspace_git::git_push(cwd, remote, branch).await
+    }
+
     async fn exec_terminal(
         &self,
         req: &TerminalExecRequest,

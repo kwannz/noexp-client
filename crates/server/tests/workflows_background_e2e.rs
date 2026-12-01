@@ -682,6 +682,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &Command::RollbackCheckpoint {
                 conversation_id: conv.id.clone(),
                 checkpoint_id: auto_cp.id.clone(),
+                truncate_conversation: None,
             },
         )
         .await
