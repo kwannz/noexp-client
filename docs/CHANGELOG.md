@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [v0.1.0] - 2026-12-01
 
+- **Card 1 — Core Security, Run Lifecycle & M4 UX Hardening (Items 1.1–1.8):**
+  - **1.1 Outbound Address Policy & Error Hygiene (`D8a`, `D8b`)**: enforced shared SSRF / private-network address validation (`core::guard::site_policy`) across gateway/model/telemetry/plugin paths and withheld raw upstream HTTP error bodies from user-facing responses.
+  - **1.2 1-Second UI Recovery & Sequenced Event Replay (`B12`, `B13`)**: unified run state transition assertions (`runStore`), bounded ring-buffer sequenced event replay (`event_log`), and guaranteed `<1s` composer return-to-sendable after cancel/error/reconnect.
+  - **1.3 Keychain Single-Read Cache & Test Isolation (`S1`)**: enforced single fixed keychain account (`ai.noexp.workspace` / `gateway_api_key`), process-lifetime single-read cache, `ego-browser` test profile isolation, and `S1` keychain entry-count benchmark check.
+  - **1.4 Per-Gateway Concurrency Recovery (`P2`)**: automatically restored gateway concurrency cap toward baseline after 5 consecutive successful runs per gateway.
+  - **1.5 Empty Assistant Cleanup (`P5`)**: removed empty assistant placeholder records on failed/cancelled runs and filtered historical empty replies from active conversation views.
+  - **1.6 OS Terminal Sandbox (`R1`, `R1a`, `R1b`)**: added `spawn_sandboxed` in `crates/drivers` (`sandbox-exec` on macOS / `bwrap` on Linux) restricting workspace terminal execution to bound workspace paths and blocking sensitive home/SSH reads.
+  - **1.7 Startup Crash Recovery (`R5`, `A5`)**: persisted run lifecycle state (`v010_run_lifecycle`), marked stale in-flight runs as interrupted on server restart, and surfaced an inline **Continue** action in the chat stream.
+  - **1.8 M4 Error Wording, `UI-001` Invariant, Gateway Send Guide & Toast Polish (`K3`, `K4`)**: prioritized backend/structured error wording over generic `UI-001`, added direct **Open Settings** action for 401/403 auth errors, preserved drafts with automatic post-save send when gateway is unconfigured, and fixed `ErrorToast` entrance/hover-pause behavior across `en` / `zh-CN` / `zh-TW`.
+
 - **Card 1.1 / B9 — bounded unresponsive gateways:** first-byte timeouts terminate the turn, prompt size no longer extends the 60-second budget, and the `stream_options` compatibility request uses the remaining deadline. The 70-second benchmark threshold is unchanged.
 
 - **Card 1.1 / B8 — bounded stalled streams:** the SSE idle timeout is terminal for the turn, retaining the partial reply. The existing 90-second idle budget is no longer multiplied by retries; the 100-second benchmark threshold is unchanged.
