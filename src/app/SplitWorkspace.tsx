@@ -42,8 +42,8 @@ export {
 interface SplitWorkspaceProps {
   open: boolean;
   isOverlay: boolean;
-  region: RegionId;
-  canSwap: boolean;
+  region?: RegionId;
+  canSwap?: boolean;
   isDragging: boolean;
   onSwapPanels?: () => void;
   onResetLayout?: () => void;
@@ -88,8 +88,8 @@ interface SplitWorkspaceProps {
 export function SplitWorkspace({
   open,
   isOverlay,
-  region,
-  canSwap,
+  region = "b",
+  canSwap = false,
   isDragging,
   onSwapPanels,
   onResetLayout,
@@ -332,11 +332,26 @@ export function SplitWorkspace({
       aria-hidden={!open}
       style={{ contain: "layout style" }}
       className={cn(
-        "relative w-full h-full min-w-0",
+        "relative w-full h-full min-w-0 overflow-hidden",
         isMaximized && "fixed inset-x-0 top-[52px] bottom-0 z-40 shadow-popover",
       )}
     >
-      {panelBody}
+      <div
+        style={{ contain: "layout style" }}
+        className={cn(
+          "w-full h-full will-change-transform",
+          isDragging
+            ? "transition-none"
+            : "transition-[transform,opacity] duration-[var(--dur-panel)] ease-spring",
+          open
+            ? "translate-x-0 opacity-100 pointer-events-auto"
+            : region === "a"
+              ? "-translate-x-full opacity-0 pointer-events-none"
+              : "translate-x-full opacity-0 pointer-events-none",
+        )}
+      >
+        {panelBody}
+      </div>
     </aside>
   );
 }
