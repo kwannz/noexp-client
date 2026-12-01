@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 
 use crate::builtin_skills::{default_skills, BUILTIN_SKILLS_VERSION};
 use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
@@ -11,6 +11,7 @@ use kernel::{AppError, AppResult, GlobalConfig, Skill};
 #[derive(Clone)]
 pub struct SqliteStore {
     conn: Arc<Mutex<Connection>>,
+    read_conn: Option<Arc<Mutex<Connection>>>,
     secrets: Arc<dyn SecretBackend>,
 }
 
@@ -52,12 +53,22 @@ impl SqliteStore {
             }
         }
         let conn = Connection::open(path_ref).db()?;
-        let store = Self {
+        let mut store = Self {
             conn: Arc::new(Mutex::new(conn)),
+            read_conn: None,
             secrets,
         };
         store.configure_pragmas(false)?;
         store.init_schema()?;
+        // Dedicated WAL read-only connection so concurrent readers never stall behind
+        // active write transactions (Card 3.5).
+        let read_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let read_conn = Connection::open_with_flags(path_ref, read_flags).db()?;
+        read_conn.pragma_update(None, "query_only", "ON").db()?;
+        read_conn.pragma_update(None, "busy_timeout", 5000).db()?;
+        read_conn.pragma_update(None, "cache_size", -16000).db()?;
+        read_conn.pragma_update(None, "temp_store", "MEMORY").db()?;
+        store.read_conn = Some(Arc::new(Mutex::new(read_conn)));
         Ok(store)
     }
 
@@ -65,6 +76,7 @@ impl SqliteStore {
         let conn = Connection::open_in_memory().db()?;
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
+            read_conn: None,
             secrets: Arc::new(MemorySecretStore::default()),
         };
         store.configure_pragmas(true)?;
@@ -78,10 +90,24 @@ impl SqliteStore {
             .map_err(|e| AppError::Storage(format!("Database mutex poisoned: {e}")))
     }
 
+    /// Locks the dedicated WAL read-only connection for file-backed databases, falling back
+    /// to the primary connection for in-memory test databases.
+    pub(super) fn lock_read_conn(&self) -> AppResult<MutexGuard<'_, Connection>> {
+        match self.read_conn.as_ref() {
+            Some(rc) => rc
+                .lock()
+                .map_err(|e| AppError::Storage(format!("Database read mutex poisoned: {e}"))),
+            None => self.lock_conn(),
+        }
+    }
+
     fn configure_pragmas(&self, in_memory: bool) -> AppResult<()> {
         let conn = self.lock_conn()?;
         if !in_memory {
             conn.pragma_update(None, "journal_mode", "WAL").db()?;
+            conn.pragma_update(None, "synchronous", "NORMAL").db()?;
+            conn.pragma_update(None, "cache_size", -16000).db()?;
+            conn.pragma_update(None, "temp_store", "MEMORY").db()?;
         }
         conn.pragma_update(None, "foreign_keys", "ON").db()?;
         conn.pragma_update(None, "busy_timeout", 5000).db()?;
@@ -278,7 +304,7 @@ impl SqliteStore {
         let api_key_hint = secret.masked_hint();
         let keychain_degraded = self.secrets.is_degraded();
 
-        let conn = self.lock_conn()?;
+        let conn = self.lock_read_conn()?;
         conn.query_row(
             "SELECT gateway_base_url, global_user_rules,
                     balance_usd, default_model, max_self_heal_retries,

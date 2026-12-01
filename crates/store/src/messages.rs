@@ -204,7 +204,7 @@ impl SqliteStore {
     }
 
     pub fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode> {
-        let conn = self.lock_conn()?;
+        let conn = self.lock_read_conn()?;
         let row = conn
             .query_row(
                 "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
@@ -221,7 +221,7 @@ impl SqliteStore {
 
     pub fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
         self.get_conversation(conversation_id)?;
-        let conn = self.lock_conn()?;
+        let conn = self.lock_read_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
                     role, model, content, reasoning, reasoning_duration_ms,
@@ -242,7 +242,7 @@ impl SqliteStore {
     /// by following `root_message_id -> active_child_id` via primary-key lookups,
     /// avoiding full-tree loads and inactive sibling branches on the Send hot path.
     pub fn get_active_path_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
-        let conn = self.lock_conn()?;
+        let conn = self.lock_read_conn()?;
         let root_id_opt: Option<Option<String>> = conn
             .query_row(
                 "SELECT root_message_id FROM conversations WHERE id = ?1",

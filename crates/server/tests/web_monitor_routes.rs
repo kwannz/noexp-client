@@ -491,8 +491,9 @@ async fn goal_p1_sse_events_emits_system_lagged_frame_on_broadcast_overflow() {
         }
     }
 
-    // Overflow the 512-slot broadcast ring buffer synchronously so the SSE receiver hits `RecvError::Lagged(n)`.
-    for i in 0..2_000_u32 {
+    // Overflow the broadcast ring buffer synchronously so the SSE receiver hits `RecvError::Lagged(n)`.
+    let overflow_count = (app::event_log::EVENT_BROADCAST_CAPACITY + 512) as u32;
+    for i in 0..overflow_count {
         sink.emit(RunEvent::Phase(RunPhasePayload {
             run_id: format!("run-lag-{i}"),
             conversation_id: "conv-lag".to_string(),

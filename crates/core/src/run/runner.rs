@@ -259,6 +259,7 @@ impl RunEngine {
                 .instrument(span.clone()),
         )
         .await;
+        tracked_sink.flush();
         let result = match guarded {
             Ok(inner_res) => inner_res,
             Err(panic_msg) => {

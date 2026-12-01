@@ -1,3 +1,4 @@
+pub(crate) mod batch_sink;
 pub mod browser_lifecycle;
 pub mod concurrency;
 pub(crate) mod context_gather;

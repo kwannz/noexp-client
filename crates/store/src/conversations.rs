@@ -87,7 +87,7 @@ impl SqliteStore {
     }
 
     pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {
-        let conn = self.lock_conn()?;
+        let conn = self.lock_read_conn()?;
         let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
 
         let mut conversations = Vec::new();
@@ -129,7 +129,7 @@ impl SqliteStore {
     }
 
     pub fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation> {
-        let conn = self.lock_conn()?;
+        let conn = self.lock_read_conn()?;
         conn.query_row(
             "SELECT id, title, active_model, preset_id,
                     root_message_id, rolling_summary,

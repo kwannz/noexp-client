@@ -210,6 +210,34 @@ macro_rules! async_cmd {
     };
 }
 
+macro_rules! blocking_cmd {
+    ($name:literal, $pat:pat => |$ctx:ident| $body:expr) => {
+        CommandEntry {
+            name: $name,
+            handler: |$ctx, cmd, _sink| {
+                let ctx_owned = $ctx.clone();
+                Box::pin(async move {
+                    let result = tokio::task::spawn_blocking(move || -> AppResult<Value> {
+                        let $ctx = &ctx_owned;
+                        match cmd {
+                            $pat => Ok(serde_json::to_value($body)?),
+                            other => Err(command_variant_mismatch($name, command_name(&other))),
+                        }
+                    })
+                    .await
+                    .map_err(|err| {
+                        AppError::Internal(format!(
+                            "Blocking SQLite task '{}' panicked or cancelled: {err}",
+                            $name
+                        ))
+                    })?;
+                    result
+                })
+            },
+        }
+    };
+}
+
 /// Single authoritative static registry of all commands supported by noexp (`desktop` + `server`).
 pub static COMMAND_TABLE: &[CommandEntry] = &[
     // --- Core Config, Models, Conversations & Runs ---
@@ -219,18 +247,18 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     async_cmd!("sync_gateway_models", Command::SyncGatewayModels => |ctx| ctx.sync_gateway_models().await?),
     async_cmd!("test_gateway_connection", Command::TestGatewayConnection { config } => |ctx| ctx.test_gateway_connection(&config).await?),
     sync_cmd!("list_skills", Command::ListSkills => |ctx| ctx.list_skills()?),
-    sync_cmd!("list_conversations", Command::ListConversations { query } => |ctx| ctx.list_conversations(query.as_deref())?),
+    blocking_cmd!("list_conversations", Command::ListConversations { query } => |ctx| ctx.list_conversations(query.as_deref())?),
     sync_cmd!("create_conversation", Command::CreateConversation { title, active_model, skill_id } => |ctx| ctx.create_conversation(title, active_model, skill_id)?),
     sync_cmd!("rename_conversation", Command::RenameConversation { conversation_id, title } => |ctx| ctx.rename_conversation(&conversation_id, &title)?),
     sync_cmd!("update_conversation_model", Command::UpdateConversationModel { conversation_id, model } => |ctx| ctx.update_conversation_model(&conversation_id, &model)?),
     sync_cmd!("update_conversation_skill", Command::UpdateConversationSkill { conversation_id, skill_id } => |ctx| ctx.update_conversation_skill(&conversation_id, skill_id.as_deref())?),
     async_cmd!("compact_conversation", Command::CompactConversation { conversation_id } => |ctx| ctx.compact_conversation(&conversation_id).await?),
     async_cmd!("delete_conversation", Command::DeleteConversation { conversation_id } => |ctx| ctx.delete_conversation(&conversation_id).await?),
-    sync_cmd!("get_conversation_tree", Command::GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?),
-    sync_cmd!("switch_branch", Command::SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?),
-    sync_cmd!("fork_conversation", Command::ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, &from_message_id)?),
+    blocking_cmd!("get_conversation_tree", Command::GetConversationTree { conversation_id } => |ctx| ctx.get_conversation_tree(&conversation_id)?),
+    blocking_cmd!("switch_branch", Command::SwitchBranch { conversation_id, parent_id, child_id } => |ctx| ctx.switch_branch(&conversation_id, &parent_id, &child_id)?),
+    blocking_cmd!("fork_conversation", Command::ForkConversation { conversation_id, from_message_id } => |ctx| ctx.fork_conversation(&conversation_id, &from_message_id)?),
     sync_cmd!("set_message_muted", Command::SetMessageMuted { conversation_id, message_id, muted } => |ctx| ctx.set_message_muted(&conversation_id, &message_id, muted)?),
-    sync_cmd!("get_token_budget", Command::GetTokenBudget { conversation_id } => |ctx| ctx.get_token_budget(&conversation_id)?),
+    blocking_cmd!("get_token_budget", Command::GetTokenBudget { conversation_id } => |ctx| ctx.get_token_budget(&conversation_id)?),
     sync_cmd!("list_compaction_segments", Command::ListCompactionSegments { conversation_id } => |ctx| ctx.list_compaction_segments(&conversation_id)?),
     sync_cmd!("restore_compacted_segment", Command::RestoreCompactedSegment { conversation_id, segment_id } => |ctx| ctx.restore_compacted_segment(&conversation_id, &segment_id)?),
     sync_cmd!("fetch_stored_output", Command::FetchStoredOutput { ref_id } => |ctx| ctx.fetch_stored_output(&ref_id)?),
