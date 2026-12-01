@@ -1,40 +1,13 @@
 //! Persistent Schedule Jobs and Schedule Runs command handlers (`crates/app/src/dispatch_schedules.rs`).
 
 use chrono::Utc;
-use serde_json::Value;
 
-use kernel::{AppResult, Command, ScheduleJob, ScheduleRunRecord};
+use kernel::{AppResult, ScheduleJob, ScheduleRunRecord};
 
 use crate::scheduler::{compute_next_run_at, execute_schedule_job};
 use crate::wiring::AppContext;
 
 impl AppContext {
-    #[allow(clippy::result_large_err)]
-    pub async fn try_dispatch_schedules(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
-        match cmd {
-            Command::ListScheduleJobs => Ok(self
-                .list_schedule_jobs()
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SaveScheduleJob { job } => Ok(self
-                .save_schedule_job(job)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::DeleteScheduleJob { job_id } => Ok(self
-                .delete_schedule_job(&job_id)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ToggleScheduleJob { job_id, enabled } => Ok(self
-                .toggle_schedule_job(&job_id, enabled)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::RunScheduleJobNow { job_id } => Ok(self
-                .run_schedule_job_now(&job_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ListScheduleRuns { job_id, limit } => Ok(self
-                .list_schedule_runs(job_id.as_deref(), limit)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            other => Err(other),
-        }
-    }
-
     pub fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>> {
         self.store.list_schedule_jobs()
     }

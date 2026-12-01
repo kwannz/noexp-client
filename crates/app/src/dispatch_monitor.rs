@@ -4,7 +4,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use kernel::{
-    normalize_source_file, AppResult, CodeMetricsSnapshot, Command, FeedbackReport, FeedbackStatus,
+    normalize_source_file, AppResult, CodeMetricsSnapshot, FeedbackReport, FeedbackStatus,
     MonitorDashboardSnapshot, RunTraceEvent, TelemetryMode, VersionMilestone,
 };
 use net::report::{forward_feedback_report, sanitize_log_line};
@@ -16,51 +16,6 @@ const MAX_FEEDBACK_TRACE_EVENTS: usize = 25;
 const MAX_FEEDBACK_LOG_LINES: usize = 20;
 
 impl AppContext {
-    #[allow(clippy::result_large_err)]
-    pub async fn try_dispatch_monitor(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
-        match cmd {
-            Command::SubmitFeedback {
-                title,
-                description,
-                error_code,
-                source_file,
-                source_line,
-                module_path,
-                run_id,
-                conversation_id,
-                tags,
-            } => Ok(self
-                .submit_feedback(
-                    title,
-                    description,
-                    error_code,
-                    source_file,
-                    source_line,
-                    module_path,
-                    run_id,
-                    conversation_id,
-                    tags,
-                )
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ListFeedback { status, tag, limit } => Ok(self
-                .list_feedback(status, tag.as_deref(), limit)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::UpdateFeedbackStatus { feedback_id, status } => Ok(self
-                .update_feedback_status(&feedback_id, status)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::GetMonitorDashboard { window_hours } => Ok(self
-                .get_monitor_dashboard(window_hours)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::GetCodeMetrics => Ok(self
-                .get_code_metrics()
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ListVersionMilestones => Ok(self
-                .list_version_milestones()
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            other => Err(other),
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn submit_feedback(
         &self,

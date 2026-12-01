@@ -115,6 +115,9 @@ impl AppContext {
         palaces_dir: impl AsRef<Path>,
         secrets_dir: impl AsRef<Path>,
     ) -> AppResult<Self> {
+        // Card 2.3 / M12 #4 startup assertion: single static command table has zero duplicates.
+        crate::command_registry::assert_command_table_unique()?;
+
         // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
         // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
         let recovered_runs = store.recover_interrupted_runs()?;

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Utc;
-use serde_json::Value;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -17,7 +16,7 @@ use core::guard::{
 };
 use kernel::{
     AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    Command, Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent,
+    Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, HarnessEvent,
     OffloadedRef, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
     WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
@@ -28,94 +27,6 @@ use crate::wiring::AppContext;
 type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
 impl AppContext {
-    #[allow(clippy::result_large_err)]
-    pub async fn try_dispatch_workspace(
-        &self,
-        cmd: Command,
-        sink: Arc<dyn EventSink>,
-    ) -> Result<AppResult<Value>, Command> {
-        match cmd {
-            Command::BindWorkspace {
-                conversation_id,
-                workspace_root,
-            } => Ok(self
-                .bind_workspace(&conversation_id, workspace_root.as_deref())
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::GetWorkspaceStatus { conversation_id } => Ok(self
-                .get_workspace_status(&conversation_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::CreateGitWorktree {
-                conversation_id,
-                branch_name,
-            } => Ok(self
-                .create_git_worktree(&conversation_id, &branch_name)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::GetGitDiff { conversation_id } => Ok(self
-                .get_git_diff(&conversation_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::CreateCheckpoint {
-                conversation_id,
-                label,
-            } => Ok(self
-                .create_checkpoint(&conversation_id, &label)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::RollbackCheckpoint {
-                conversation_id,
-                checkpoint_id,
-            } => Ok(self
-                .rollback_checkpoint(&conversation_id, &checkpoint_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SetConversationPermission {
-                conversation_id,
-                mode,
-            } => Ok(self
-                .set_conversation_permission(&conversation_id, mode)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ExecuteTerminalCommand { req } => Ok(self
-                .execute_terminal_command(req, sink)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::CancelTerminalCommand { exec_id } => Ok(self
-                .cancel_terminal_command(&exec_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ProbeExternalClis => Ok(self
-                .probe_external_clis()
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::GetWorkflowState { conversation_id } => Ok(self
-                .get_workflow_state(&conversation_id)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SaveWorkflowPlan { state } => Ok(self
-                .save_workflow_plan(state)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ApproveWorkflowPlan { conversation_id } => Ok(self
-                .approve_workflow_plan(&conversation_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::AdvanceWorkflowStage {
-                conversation_id,
-                stage,
-            } => Ok(self
-                .advance_workflow_stage_async(&conversation_id, stage, sink)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ListBackgroundTasks => Ok(self
-                .list_background_tasks()
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::CancelBackgroundTask { task_id } => Ok(self
-                .cancel_background_task(&task_id)
-                .await
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            other => Err(other),
-        }
-    }
-
     fn require_workspace_host(&self) -> AppResult<&Arc<dyn WorkspaceHost>> {
         self.workspace_host.as_ref().ok_or_else(|| {
             AppError::coded(

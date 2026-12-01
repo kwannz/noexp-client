@@ -1,48 +1,75 @@
 //! Tauri IPC bridge commands for Todos and Hierarchical Work Tasks.
 
-use tauri::State;
+use serde_json::Value;
+use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, TodoItem, WorkTaskItem, WorkTaskStatus};
+use kernel::{AppResult, Command, TodoItem, WorkTaskItem, WorkTaskStatus};
+
+use crate::bridge::dispatch_tauri;
 
 #[tauri::command]
-pub fn list_todos(
+pub async fn list_todos(
+    app: AppHandle,
     state: State<'_, AppContext>,
     include_done: Option<bool>,
     tag: Option<String>,
-) -> AppResult<Vec<TodoItem>> {
-    state.list_todos(include_done.unwrap_or(true), tag.as_deref())
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListTodos { include_done, tag }).await
 }
 
 #[tauri::command]
-pub fn save_todo(state: State<'_, AppContext>, todo: TodoItem) -> AppResult<TodoItem> {
-    state.save_todo(todo)
+pub async fn save_todo(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    todo: TodoItem,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveTodo { todo }).await
 }
 
 #[tauri::command]
-pub fn delete_todo(state: State<'_, AppContext>, todo_id: String) -> AppResult<bool> {
-    state.delete_todo(&todo_id)
+pub async fn delete_todo(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    todo_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteTodo { todo_id }).await
 }
 
 #[tauri::command]
-pub fn list_work_tasks(
+pub async fn list_work_tasks(
+    app: AppHandle,
     state: State<'_, AppContext>,
     status: Option<WorkTaskStatus>,
     assigned_role: Option<String>,
     tag: Option<String>,
-) -> AppResult<Vec<WorkTaskItem>> {
-    state.list_work_tasks(status, assigned_role.as_deref(), tag.as_deref())
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ListWorkTasks {
+            status,
+            assigned_role,
+            tag,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn save_work_task(
+pub async fn save_work_task(
+    app: AppHandle,
     state: State<'_, AppContext>,
     task: WorkTaskItem,
-) -> AppResult<WorkTaskItem> {
-    state.save_work_task(task)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveWorkTask { task }).await
 }
 
 #[tauri::command]
-pub fn delete_work_task(state: State<'_, AppContext>, task_id: String) -> AppResult<bool> {
-    state.delete_work_task(&task_id)
+pub async fn delete_work_task(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    task_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteWorkTask { task_id }).await
 }

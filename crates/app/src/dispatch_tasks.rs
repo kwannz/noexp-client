@@ -2,45 +2,14 @@
 //! progress rollup & cycle guard), and Version Milestones.
 
 use chrono::Utc;
-use serde_json::Value;
 
 use kernel::{
-    AppError, AppResult, Command, TodoItem, TodoPriority, VersionMilestone, WorkTaskItem,
-    WorkTaskStatus,
+    AppError, AppResult, TodoItem, TodoPriority, VersionMilestone, WorkTaskItem, WorkTaskStatus,
 };
 
 use crate::wiring::AppContext;
 
 impl AppContext {
-    #[allow(clippy::result_large_err)]
-    pub async fn try_dispatch_tasks(&self, cmd: Command) -> Result<AppResult<Value>, Command> {
-        match cmd {
-            Command::ListTodos { include_done, tag } => Ok(self
-                .list_todos(include_done.unwrap_or(true), tag.as_deref())
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SaveTodo { todo } => Ok(self
-                .save_todo(todo)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::DeleteTodo { todo_id } => Ok(self
-                .delete_todo(&todo_id)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::ListWorkTasks {
-                status,
-                assigned_role,
-                tag,
-            } => Ok(self
-                .list_work_tasks(status, assigned_role.as_deref(), tag.as_deref())
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::SaveWorkTask { task } => Ok(self
-                .save_work_task(task)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            Command::DeleteWorkTask { task_id } => Ok(self
-                .delete_work_task(&task_id)
-                .and_then(|v| Ok(serde_json::to_value(v)?))),
-            other => Err(other),
-        }
-    }
-
     // --- TodoList ---
 
     pub fn list_todos(&self, include_done: bool, tag: Option<&str>) -> AppResult<Vec<TodoItem>> {

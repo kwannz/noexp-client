@@ -1,16 +1,17 @@
 //! Tauri IPC bridge commands for Feedback, Monitor Dashboard, Code Metrics, and Milestones.
 
-use tauri::State;
+use serde_json::Value;
+use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{
-    AppResult, CodeMetricsSnapshot, FeedbackReport, FeedbackStatus, MonitorDashboardSnapshot,
-    VersionMilestone,
-};
+use kernel::{AppResult, Command, FeedbackStatus};
+
+use crate::bridge::dispatch_tauri;
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
-pub fn submit_feedback(
+pub async fn submit_feedback(
+    app: AppHandle,
     state: State<'_, AppContext>,
     title: String,
     description: String,
@@ -21,58 +22,76 @@ pub fn submit_feedback(
     run_id: Option<String>,
     conversation_id: Option<String>,
     tags: Option<Vec<String>>,
-) -> AppResult<FeedbackReport> {
-    #[allow(clippy::manual_unwrap_or_default)]
+) -> AppResult<Value> {
     let normalized_tags = match tags {
         Some(list) => list,
         None => Vec::new(),
     };
-    state.submit_feedback(
-        title,
-        description,
-        error_code,
-        source_file,
-        source_line,
-        module_path,
-        run_id,
-        conversation_id,
-        normalized_tags,
+    dispatch_tauri(
+        app,
+        state,
+        Command::SubmitFeedback {
+            title,
+            description,
+            error_code,
+            source_file,
+            source_line,
+            module_path,
+            run_id,
+            conversation_id,
+            tags: normalized_tags,
+        },
     )
+    .await
 }
 
 #[tauri::command]
-pub fn list_feedback(
+pub async fn list_feedback(
+    app: AppHandle,
     state: State<'_, AppContext>,
     status: Option<FeedbackStatus>,
     tag: Option<String>,
     limit: Option<u32>,
-) -> AppResult<Vec<FeedbackReport>> {
-    state.list_feedback(status, tag.as_deref(), limit)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListFeedback { status, tag, limit }).await
 }
 
 #[tauri::command]
-pub fn update_feedback_status(
+pub async fn update_feedback_status(
+    app: AppHandle,
     state: State<'_, AppContext>,
     feedback_id: String,
     status: FeedbackStatus,
-) -> AppResult<FeedbackReport> {
-    state.update_feedback_status(&feedback_id, status)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::UpdateFeedbackStatus {
+            feedback_id,
+            status,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn get_monitor_dashboard(
+pub async fn get_monitor_dashboard(
+    app: AppHandle,
     state: State<'_, AppContext>,
     window_hours: Option<u32>,
-) -> AppResult<MonitorDashboardSnapshot> {
-    state.get_monitor_dashboard(window_hours)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetMonitorDashboard { window_hours }).await
 }
 
 #[tauri::command]
-pub fn get_code_metrics(state: State<'_, AppContext>) -> AppResult<CodeMetricsSnapshot> {
-    state.get_code_metrics()
+pub async fn get_code_metrics(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::GetCodeMetrics).await
 }
 
 #[tauri::command]
-pub fn list_version_milestones(state: State<'_, AppContext>) -> AppResult<Vec<VersionMilestone>> {
-    state.list_version_milestones()
+pub async fn list_version_milestones(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListVersionMilestones).await
 }

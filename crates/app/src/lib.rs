@@ -1,5 +1,6 @@
 pub mod background_tracker;
 pub mod code_metrics;
+pub mod command_registry;
 pub mod diagnose;
 pub mod dispatch;
 pub mod dispatch_memory;

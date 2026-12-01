@@ -1,85 +1,114 @@
 //! Tauri IPC bridge commands for Skills, Conversation Tags, and Schedules.
 
-use tauri::State;
+use serde_json::Value;
+use tauri::{AppHandle, State};
 
 use app::AppContext;
-use kernel::{AppResult, Conversation, ScenarioPreset, ScheduleJob, ScheduleRunRecord};
+use kernel::{AppResult, Command, ScenarioPreset, ScheduleJob};
+
+use crate::bridge::dispatch_tauri;
 
 #[tauri::command]
-pub fn save_skill_preset(
+pub async fn save_skill_preset(
+    app: AppHandle,
     state: State<'_, AppContext>,
     preset: ScenarioPreset,
-) -> AppResult<ScenarioPreset> {
-    state.save_skill_preset(preset)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveSkillPreset { preset }).await
 }
 
 #[tauri::command]
-pub fn delete_skill_preset(state: State<'_, AppContext>, preset_id: String) -> AppResult<bool> {
-    state.delete_skill_preset(&preset_id)
+pub async fn delete_skill_preset(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    preset_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteSkillPreset { preset_id }).await
 }
 
 #[tauri::command]
-pub fn export_skill_presets(state: State<'_, AppContext>) -> AppResult<Vec<ScenarioPreset>> {
-    state.export_skill_presets()
+pub async fn export_skill_presets(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ExportSkillPresets).await
 }
 
 #[tauri::command]
-pub fn import_skill_presets(
+pub async fn import_skill_presets(
+    app: AppHandle,
     state: State<'_, AppContext>,
     presets: Vec<ScenarioPreset>,
-) -> AppResult<Vec<ScenarioPreset>> {
-    state.import_skill_presets(presets)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ImportSkillPresets { presets }).await
 }
 
 #[tauri::command]
-pub fn update_conversation_tags(
+pub async fn update_conversation_tags(
+    app: AppHandle,
     state: State<'_, AppContext>,
     conversation_id: String,
     tags: Vec<String>,
-) -> AppResult<Conversation> {
-    state.update_conversation_tags(&conversation_id, &tags)
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::UpdateConversationTags {
+            conversation_id,
+            tags,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn list_schedule_jobs(state: State<'_, AppContext>) -> AppResult<Vec<ScheduleJob>> {
-    state.list_schedule_jobs()
+pub async fn list_schedule_jobs(app: AppHandle, state: State<'_, AppContext>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListScheduleJobs).await
 }
 
 #[tauri::command]
-pub fn save_schedule_job(
+pub async fn save_schedule_job(
+    app: AppHandle,
     state: State<'_, AppContext>,
     job: ScheduleJob,
-) -> AppResult<ScheduleJob> {
-    state.save_schedule_job(job)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveScheduleJob { job }).await
 }
 
 #[tauri::command]
-pub fn delete_schedule_job(state: State<'_, AppContext>, job_id: String) -> AppResult<bool> {
-    state.delete_schedule_job(&job_id)
+pub async fn delete_schedule_job(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    job_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::DeleteScheduleJob { job_id }).await
 }
 
 #[tauri::command]
-pub fn toggle_schedule_job(
+pub async fn toggle_schedule_job(
+    app: AppHandle,
     state: State<'_, AppContext>,
     job_id: String,
     enabled: bool,
-) -> AppResult<ScheduleJob> {
-    state.toggle_schedule_job(&job_id, enabled)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ToggleScheduleJob { job_id, enabled }).await
 }
 
 #[tauri::command]
 pub async fn run_schedule_job_now(
+    app: AppHandle,
     state: State<'_, AppContext>,
     job_id: String,
-) -> AppResult<ScheduleRunRecord> {
-    state.run_schedule_job_now(&job_id).await
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::RunScheduleJobNow { job_id }).await
 }
 
 #[tauri::command]
-pub fn list_schedule_runs(
+pub async fn list_schedule_runs(
+    app: AppHandle,
     state: State<'_, AppContext>,
     job_id: Option<String>,
     limit: Option<u32>,
-) -> AppResult<Vec<ScheduleRunRecord>> {
-    state.list_schedule_runs(job_id.as_deref(), limit)
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListScheduleRuns { job_id, limit }).await
 }

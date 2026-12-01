@@ -15,9 +15,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream;
-use kernel::{AppError, Command};
+use kernel::AppError;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
@@ -61,13 +61,13 @@ pub fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
 async fn command_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    payload: Result<Json<Command>, JsonRejection>,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
 
-    let Json(cmd) = match payload {
+    let Json(raw_cmd) = match payload {
         Ok(parsed) => parsed,
         Err(rejection) => {
             return (
@@ -82,7 +82,7 @@ async fn command_handler(
     };
 
     let sink = state.ctx.broadcast_sink();
-    match state.ctx.dispatch(cmd, sink).await {
+    match state.ctx.dispatch_raw(raw_cmd, sink).await {
         Ok(value) => (StatusCode::OK, Json(value)).into_response(),
         Err(err) => app_error_response(err),
     }

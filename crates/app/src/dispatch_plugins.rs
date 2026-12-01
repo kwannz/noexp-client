@@ -1,13 +1,11 @@
 //! MCP Plugins, Telemetry, and `diagnose` self-check command handlers (`crates/app/src/dispatch_plugins.rs`).
 
-use serde_json::Value;
-
 use drivers::plugin_host::{
     stamp_manifest_hashes, verify_manifest_integrity, IntegrityCheck,
 };
 use kernel::{
-    AppError, AppResult, Command, DiagnoseReport, ErrorClass, PluginManifest, PluginRecord,
-    PluginStatus, TelemetryConfig, TelemetryMode, TelemetryPreview,
+    AppError, AppResult, DiagnoseReport, ErrorClass, PluginManifest, PluginRecord, PluginStatus,
+    TelemetryConfig, TelemetryMode, TelemetryPreview,
 };
 use net::report::{build_telemetry_preview, flush_telemetry};
 
@@ -19,53 +17,6 @@ const MAX_TELEMETRY_TRACE_EVENTS: usize = 200;
 const MAX_TELEMETRY_LOG_LINES: usize = 100;
 
 impl AppContext {
-    pub async fn dispatch_plugins_and_system(&self, cmd: Command) -> AppResult<Value> {
-        let val = match cmd {
-            Command::ListPlugins => serde_json::to_value(self.list_plugins()?)?,
-            Command::RegisterPluginManifest { manifest } => {
-                serde_json::to_value(self.register_plugin_manifest(manifest)?)?
-            }
-            Command::ApprovePluginStart { plugin_id } => {
-                serde_json::to_value(self.approve_plugin_start(&plugin_id).await?)?
-            }
-            Command::EnablePluginTools { plugin_id } => {
-                serde_json::to_value(self.enable_plugin_tools(&plugin_id)?)?
-            }
-            Command::DisablePlugin { plugin_id } => {
-                serde_json::to_value(self.disable_plugin(&plugin_id).await?)?
-            }
-            Command::DeletePlugin { plugin_id } => {
-                serde_json::to_value(self.delete_plugin(&plugin_id).await?)?
-            }
-            Command::SetPluginToolAutoApprove {
-                plugin_id,
-                tool_name,
-                auto_approve,
-            } => serde_json::to_value(self.set_plugin_tool_auto_approve(
-                &plugin_id,
-                &tool_name,
-                auto_approve,
-            )?)?,
-            Command::GetTelemetryConfig => serde_json::to_value(self.get_telemetry_config()?)?,
-            Command::SaveTelemetryConfig { config } => {
-                serde_json::to_value(self.save_telemetry_config(config)?)?
-            }
-            Command::PreviewTelemetryPayload { mode } => {
-                serde_json::to_value(self.preview_telemetry_payload(mode)?)?
-            }
-            Command::FlushTelemetryNow => {
-                serde_json::to_value(self.flush_telemetry_now().await?)?
-            }
-            Command::RunDiagnose => serde_json::to_value(self.run_diagnose().await?)?,
-            other => {
-                return Err(AppError::InvalidInput(format!(
-                    "Unhandled command routed to dispatch_plugins_and_system: {other:?}"
-                )));
-            }
-        };
-        Ok(val)
-    }
-
     // --- Section 6.9 MCP Plugin lifecycle (wired to `McpStdioPluginHost`) ---
 
     pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
