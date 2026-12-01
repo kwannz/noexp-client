@@ -6,15 +6,21 @@ import type {
   Conversation,
   ConversationTreeView,
   GlobalConfig,
+  RunAttemptResetPayload,
+  RunDeltaPayload,
+  RunDonePayload,
+  RunErrorPayload,
+  RunPhasePayload,
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { isUserApprovalDecline } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { useRunStore, type RunSequenceGap } from "@/core/runStore";
+import type { RunSequenceGap } from "@/core/runStore";
 import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
+import { createRunStreamCoordinator } from "@/app/runStreamBuffer";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
@@ -31,6 +37,7 @@ export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
 interface UseRunEventsParams {
   activeConvIdRef: MutableRefObject<string | null>;
   searchQueryRef: MutableRefObject<string>;
+  treeViewRef?: MutableRefObject<ConversationTreeView | null>;
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
@@ -54,6 +61,7 @@ interface UseRunEventsParams {
 export function useRunEvents({
   activeConvIdRef,
   searchQueryRef,
+  treeViewRef,
   setTreeView,
   setConfig,
   setArtifact,
@@ -85,331 +93,202 @@ export function useRunEvents({
     const unlisteners: UnlistenFn[] = [];
     let cancelled = false;
     const attemptTracker = attemptTrackerRef.current;
+    const replayInFlight = new Set<string>();
+
+    const openArtifactPreviewIfFound = (content: string, messageId: string) => {
+      const found = extractLatestPreviewableArtifact(content, messageId);
+      if (found) {
+        setArtifact(found);
+        setSplitTab("preview");
+        // U-10: Do not forcibly cover chat on narrow viewports
+        if (shouldAutoOpenPreviewSplit()) {
+          setSplitOpen(true);
+        }
+      }
+    };
+
+    const resyncTreeForConversation = (conversationId: string, reason: string) => {
+      if (activeConvIdRef.current !== conversationId) return;
+      void ipc
+        .getConversationTree(conversationId)
+        .then(setTreeView)
+        .catch((treeErr) => {
+          console.warn(`[noexp/runStore] tree resync failed (${reason}):`, treeErr);
+        });
+    };
+
+    let coordinatorRef: ReturnType<typeof createRunStreamCoordinator> | null = null;
+
+    const handlePhaseEvent = (ev: RunPhasePayload) => {
+      const applied = coordinatorRef?.handlePhase(ev);
+      if (!applied?.applied) return;
+
+      if (
+        ev.phase === "cancelled" &&
+        ev.detail &&
+        /remote command may still be running|远端命令可能仍在运行/i.test(
+          ev.detail,
+        )
+      ) {
+        showToastRef.current(tRef.current("ssh.cancelledRemoteNotice"), "info");
+      }
+
+      if (ev.phase === "failed" || ev.phase === "cancelled") {
+        resyncTreeForConversation(ev.conversationId, "failed/cancelled run");
+      }
+    };
+
+    const handleDoneEvent = (ev: RunDonePayload) => {
+      const done = coordinatorRef?.handleDone(ev);
+      if (!done?.applied) return;
+
+      if (typeof ev.balanceUsd === "number") {
+        const nextBal = ev.balanceUsd;
+        setConfig((c) => (c ? { ...c, balanceUsd: nextBal } : c));
+      }
+
+      onGroundingWarningsRef.current?.(
+        ev.messageId,
+        ev.groundingWarnings ?? [],
+      );
+
+      if (activeConvIdRef.current === ev.conversationId) {
+        onRunFinishedForConvRef.current?.(ev.conversationId);
+        if (done.mergedInPlace && done.finishedContent !== null) {
+          openArtifactPreviewIfFound(done.finishedContent, ev.messageId);
+        } else {
+          void ipc
+            .getConversationTree(ev.conversationId)
+            .then((view) => {
+              setTreeView(view);
+              const finished = view.nodes[ev.messageId];
+              if (finished) {
+                openArtifactPreviewIfFound(finished.content, finished.id);
+              }
+            })
+            .catch((err) => {
+              console.warn(
+                "[noexp/chat] failed to hydrate conversation tree on run:done:",
+                err,
+              );
+            });
+        }
+      }
+
+      // D-07: Preserve active sidebar search filter when refreshing conversation list
+      const activeQuery = searchQueryRef.current.trim();
+      void ipc
+        .listConversations(activeQuery ? activeQuery : null)
+        .then(setConversations)
+        .catch((err) => {
+          console.warn("[noexp/chat] failed to refresh conversation list:", err);
+        });
+    };
+
+    const handleErrorEvent = (ev: RunErrorPayload) => {
+      const applied = coordinatorRef?.handleError(ev);
+      if (!applied?.applied) return;
+
+      const showToast = showToastRef.current;
+      const approvalDeclinedText = approvalDeclinedTextRef.current;
+      const errText = ev.message || "Request failed";
+      const isTerminal =
+        typeof ev.terminal === "boolean"
+          ? ev.terminal
+          : !(typeof ev.retryAttempt === "number" && ev.retryAttempt > 0);
+      // U-09: User-declined confirmation (strictly GRD-001) displays neutral notice instead of red error
+      const declinedByUser = ev.errorCode
+        ? isUserApprovalDecline(ev)
+        : isUserApprovalDecline(errText);
+      if (declinedByUser) {
+        showToast(approvalDeclinedText, "info");
+        return;
+      }
+      showToast(
+        !isTerminal && ev.retryAttempt
+          ? `Retrying (attempt ${ev.retryAttempt}): ${errText}`
+          : errText,
+        "error",
+        { err: ev, runId: ev.runId },
+      );
+    };
+
+    const dispatchReplayedEvent = (eventName: string, payload: unknown) => {
+      if (!coordinatorRef) return;
+      switch (eventName) {
+        case "run:phase":
+          handlePhaseEvent(payload as RunPhasePayload);
+          break;
+        case "run:reasoning":
+          coordinatorRef.handleReasoning(payload as RunDeltaPayload);
+          break;
+        case "run:delta":
+          coordinatorRef.handleDelta(payload as RunDeltaPayload);
+          break;
+        case "run:attempt_reset":
+          coordinatorRef.handleAttemptReset(payload as RunAttemptResetPayload);
+          break;
+        case "run:done":
+          handleDoneEvent(payload as RunDonePayload);
+          break;
+        case "run:error":
+          handleErrorEvent(payload as RunErrorPayload);
+          break;
+        default:
+          break;
+      }
+    };
 
     const handleSequenceGap = (gap: RunSequenceGap, conversationId: string) => {
       console.warn(
         `[noexp/runStore] Sequence gap detected for run ${gap.runId}: expected seq ${gap.expectedSeq}, received ${gap.receivedSeq}; requesting replay`,
       );
+      if (replayInFlight.has(gap.runId)) return;
+      replayInFlight.add(gap.runId);
       void ipc
         .replayEvents({ runId: gap.runId, sinceSeq: gap.expectedSeq - 1 })
         .then((batch) => {
-          if (batch.resyncRequired && activeConvIdRef.current === conversationId) {
-            return ipc.getConversationTree(conversationId).then(setTreeView);
+          if (cancelled) return;
+          if (batch.resyncRequired || batch.events.length === 0) {
+            resyncTreeForConversation(conversationId, "sequence gap resync");
+            return;
           }
-          return undefined;
+          for (const item of batch.events) {
+            dispatchReplayedEvent(item.event, item.payload);
+          }
+          coordinatorRef?.flushNow();
         })
         .catch((err) => {
           console.warn("[noexp/runStore] replay request failed, resyncing tree:", err);
-          if (activeConvIdRef.current === conversationId) {
-            void ipc
-              .getConversationTree(conversationId)
-              .then(setTreeView)
-              .catch((treeErr) => {
-                console.warn("[noexp/runStore] tree resync failed:", treeErr);
-              });
-          }
+          resyncTreeForConversation(conversationId, "replay request error");
+        })
+        .finally(() => {
+          replayInFlight.delete(gap.runId);
         });
     };
 
+    const coordinator = createRunStreamCoordinator({
+      setTreeView,
+      getCurrentTree: treeViewRef ? () => treeViewRef.current : undefined,
+      onSequenceGap: handleSequenceGap,
+      attemptTracker,
+    });
+    coordinatorRef = coordinator;
+
     const bind = async () => {
       const subs = await Promise.all([
-        ipc.listen("run:phase", (ev) => {
-          const applied = useRunStore.getState().onPhaseEvent(ev);
-          if (applied.gap) {
-            handleSequenceGap(applied.gap, ev.conversationId);
-            return;
-          }
-          if (!applied.applied) return;
-
-          if (
-            (ev.phase === "executing_tool" || ev.phase === "awaiting_approval") &&
-            ev.messageId
-          ) {
-            const targetId = ev.messageId;
-            setTreeView((prev) => {
-              if (!prev || prev.conversation.id !== ev.conversationId) {
-                return prev;
-              }
-              const node = prev.nodes[targetId];
-              if (node) {
-                attemptTracker.checkpointCommitted(
-                  targetId,
-                  null,
-                  node.content,
-                  node.reasoning,
-                );
-              }
-              return prev;
-            });
-          }
-
-          if (
-            ev.phase === "completed" ||
-            ev.phase === "cancelled" ||
-            ev.phase === "failed"
-          ) {
-            if (
-              ev.phase === "cancelled" &&
-              ev.detail &&
-              /remote command may still be running|远端命令可能仍在运行/i.test(
-                ev.detail,
-              )
-            ) {
-              showToastRef.current(tRef.current("ssh.cancelledRemoteNotice"), "info");
-            }
-            if (ev.messageId) {
-              attemptTracker.clear(ev.messageId);
-            }
-            if (ev.phase === "failed" || ev.phase === "cancelled") {
-              if (ev.messageId) {
-                const targetId = ev.messageId;
-                setTreeView((prev) => {
-                  if (!prev || prev.conversation.id !== ev.conversationId) {
-                    return prev;
-                  }
-                  const target = prev.nodes[targetId];
-                  if (
-                    !target ||
-                    target.role !== "assistant" ||
-                    target.content.trim().length > 0 ||
-                    (target.reasoning && target.reasoning.trim().length > 0)
-                  ) {
-                    return prev;
-                  }
-                  const nextNodes = { ...prev.nodes };
-                  delete nextNodes[targetId];
-                  if (target.parentId && nextNodes[target.parentId]) {
-                    const parent = nextNodes[target.parentId];
-                    const nextChildren = parent.childrenIds.filter(
-                      (cid) => cid !== targetId,
-                    );
-                    nextNodes[target.parentId] = {
-                      ...parent,
-                      childrenIds: nextChildren,
-                      activeChildId:
-                        parent.activeChildId === targetId
-                          ? (nextChildren[nextChildren.length - 1] ?? null)
-                          : parent.activeChildId,
-                    };
-                  }
-                  return {
-                    ...prev,
-                    nodes: nextNodes,
-                    activePath: prev.activePath.filter((n) => n.id !== targetId),
-                  };
-                });
-              }
-              if (activeConvIdRef.current === ev.conversationId) {
-                void ipc
-                  .getConversationTree(ev.conversationId)
-                  .then(setTreeView)
-                  .catch((err) => {
-                    console.warn(
-                      "[noexp/chat] failed to refresh conversation tree after failed/cancelled run:",
-                      err,
-                    );
-                  });
-              }
-            }
-          }
-        }),
-
+        ipc.listen("run:phase", handlePhaseEvent),
         ipc.listen("run:attempt_reset", (ev) => {
-          setTreeView((prev) => {
-            if (!prev || prev.conversation.id !== ev.conversationId) {
-              return prev;
-            }
-            const node = prev.nodes[ev.messageId];
-            if (!node) return prev;
-            const rolled = attemptTracker.applyAttemptReset({
-              messageId: ev.messageId,
-              turn: ev.turn,
-              attempt: ev.attempt,
-              currentContent: node.content,
-              currentReasoning: node.reasoning,
-            });
-            if (
-              rolled.content === node.content &&
-              rolled.reasoning === node.reasoning
-            ) {
-              return prev;
-            }
-            const resetNode = {
-              ...node,
-              content: rolled.content,
-              reasoning: rolled.reasoning,
-            };
-            return {
-              ...prev,
-              nodes: { ...prev.nodes, [ev.messageId]: resetNode },
-              activePath: prev.activePath.map((n) =>
-                n.id === ev.messageId ? resetNode : n,
-              ),
-            };
-          });
+          coordinator.handleAttemptReset(ev);
         }),
-
         ipc.listen("run:reasoning", (ev) => {
-          const applied = useRunStore.getState().onReasoningEvent(ev);
-          if (applied.gap) {
-            handleSequenceGap(applied.gap, ev.conversationId);
-            return;
-          }
-          if (!applied.applied) return;
-
-          setTreeView((prev) => {
-            if (!prev || prev.conversation.id !== ev.conversationId) {
-              return prev;
-            }
-            const target = prev.nodes[ev.messageId];
-            if (!target) return prev;
-            const updatedNode = {
-              ...target,
-              reasoning: (target.reasoning ?? "") + ev.delta,
-            };
-            return {
-              ...prev,
-              nodes: { ...prev.nodes, [ev.messageId]: updatedNode },
-              activePath: prev.activePath.map((n) =>
-                n.id === ev.messageId ? updatedNode : n,
-              ),
-            };
-          });
+          coordinator.handleReasoning(ev);
         }),
-
         ipc.listen("run:delta", (ev) => {
-          const applied = useRunStore.getState().onDeltaEvent(ev);
-          if (applied.gap) {
-            handleSequenceGap(applied.gap, ev.conversationId);
-            return;
-          }
-          if (!applied.applied) return;
-
-          setTreeView((prev) => {
-            if (!prev || prev.conversation.id !== ev.conversationId) {
-              return prev;
-            }
-            const target = prev.nodes[ev.messageId];
-            if (!target) return prev;
-            const updatedNode = {
-              ...target,
-              content: target.content + ev.delta,
-            };
-            return {
-              ...prev,
-              nodes: { ...prev.nodes, [ev.messageId]: updatedNode },
-              activePath: prev.activePath.map((n) =>
-                n.id === ev.messageId ? updatedNode : n,
-              ),
-            };
-          });
+          coordinator.handleDelta(ev);
         }),
-
-        ipc.listen("run:done", (ev) => {
-          const applied = useRunStore.getState().onDoneEvent(ev);
-          if (applied.gap) {
-            handleSequenceGap(applied.gap, ev.conversationId);
-            return;
-          }
-          if (!applied.applied) return;
-
-          attemptTracker.clear(ev.messageId);
-
-          if (typeof ev.balanceUsd === "number") {
-            const nextBal = ev.balanceUsd;
-            setConfig((c) => (c ? { ...c, balanceUsd: nextBal } : c));
-          }
-          if (ev.budget || ev.usage || ev.reasoningDurationMs != null) {
-            setTreeView((prev) => {
-              if (!prev || prev.conversation.id !== ev.conversationId) {
-                return prev;
-              }
-              const target = prev.nodes[ev.messageId];
-              const updatedNode = target
-                ? {
-                    ...target,
-                    tokenUsage: ev.usage ?? target.tokenUsage,
-                    reasoningDurationMs:
-                      ev.reasoningDurationMs ?? target.reasoningDurationMs,
-                  }
-                : undefined;
-              return {
-                ...prev,
-                budget: ev.budget ?? prev.budget,
-                nodes: updatedNode
-                  ? { ...prev.nodes, [ev.messageId]: updatedNode }
-                  : prev.nodes,
-                activePath: updatedNode
-                  ? prev.activePath.map((n) =>
-                      n.id === ev.messageId ? updatedNode : n,
-                    )
-                  : prev.activePath,
-              };
-            });
-          }
-          onGroundingWarningsRef.current?.(
-            ev.messageId,
-            ev.groundingWarnings ?? [],
-          );
-          if (activeConvIdRef.current === ev.conversationId) {
-            onRunFinishedForConvRef.current?.(ev.conversationId);
-            void ipc.getConversationTree(ev.conversationId).then((view) => {
-              setTreeView(view);
-              const finished = view.nodes[ev.messageId];
-              if (finished) {
-                const found = extractLatestPreviewableArtifact(
-                  finished.content,
-                  finished.id,
-                );
-                if (found) {
-                  setArtifact(found);
-                  setSplitTab("preview");
-                  // U-10: Do not forcibly cover chat on narrow viewports
-                  if (shouldAutoOpenPreviewSplit()) {
-                    setSplitOpen(true);
-                  }
-                }
-              }
-            });
-          }
-          // D-07: Preserve active sidebar search filter when refreshing conversation list
-          const activeQuery = searchQueryRef.current.trim();
-          void ipc
-            .listConversations(activeQuery ? activeQuery : null)
-            .then(setConversations);
-        }),
-
-        ipc.listen("run:error", (ev) => {
-          const applied = useRunStore.getState().onErrorEvent(ev);
-          if (applied.gap) {
-            handleSequenceGap(applied.gap, ev.conversationId);
-            return;
-          }
-          if (!applied.applied) return;
-
-          const showToast = showToastRef.current;
-          const approvalDeclinedText = approvalDeclinedTextRef.current;
-          const errText = ev.message || "Request failed";
-          const isTerminal =
-            typeof ev.terminal === "boolean"
-              ? ev.terminal
-              : !(typeof ev.retryAttempt === "number" && ev.retryAttempt > 0);
-          // U-09: User-declined confirmation (strictly GRD-001) displays neutral notice instead of red error
-          const declinedByUser = ev.errorCode
-            ? isUserApprovalDecline(ev)
-            : isUserApprovalDecline(errText);
-          if (declinedByUser) {
-            showToast(approvalDeclinedText, "info");
-            return;
-          }
-          showToast(
-            !isTerminal && ev.retryAttempt
-              ? `Retrying (attempt ${ev.retryAttempt}): ${errText}`
-              : errText,
-            "error",
-            { err: ev, runId: ev.runId },
-          );
-        }),
+        ipc.listen("run:done", handleDoneEvent),
+        ipc.listen("run:error", handleErrorEvent),
 
         ipc.listen("ask:required", (req) => {
           setPendingApprovals((prev) => {
@@ -456,12 +335,13 @@ export function useRunEvents({
 
     return () => {
       cancelled = true;
-      attemptTracker.clearAll();
+      coordinator.dispose();
       unlisteners.forEach((u) => u());
     };
   }, [
     activeConvIdRef,
     searchQueryRef,
+    treeViewRef,
     setArtifact,
     setConfig,
     setConversations,

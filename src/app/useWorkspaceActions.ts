@@ -54,6 +54,10 @@ import {
   shouldReuseEmptyConversation,
   useChatStore,
 } from "@/features/chat/store";
+import {
+  insertRetryPlaceholderNode,
+  insertSendPlaceholderNodes,
+} from "@/app/runStreamBuffer";
 
 interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
@@ -566,12 +570,14 @@ export function useWorkspaceActions({
 
     try {
       let convId = activeConvId;
+      let createdConv: Conversation | null = null;
       if (!convId) {
         const created = await ipc.createConversation({
           title: content.slice(0, 44) || t("chat.newChatTitle"),
           model: selectedModelId,
           skillId: selectedPresetId,
         });
+        createdConv = created;
         convId = created.id;
         setActiveConvId(convId);
       }
@@ -601,15 +607,28 @@ export function useWorkspaceActions({
         useChatStore.getState().setEnhancedSnapshot(null);
       }
 
+      // M13 #8: Insert user + assistant placeholder nodes synchronously upon send_message
+      // response so early run:delta chunks are never dropped waiting for getConversationTree.
+      setTreeView((prev) =>
+        insertSendPlaceholderNodes(prev, {
+          conversation: createdConv,
+          conversationId: convId,
+          parentId,
+          userMessageId: started.userMessageId ?? null,
+          assistantMessageId: started.assistantMessageId,
+          userContent: content,
+          attachments: sentAttachments,
+          model: selectedModelId,
+        }),
+      );
+
       useRunStore.getState().onSendResponse({
         runId: started.runId,
         conversationId: convId,
         assistantMessageId: started.assistantMessageId,
       });
 
-      const view = await ipc.getConversationTree(convId);
-      setTreeView(view);
-      await refreshConversations(searchQuery);
+      void refreshConversations(searchQuery);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     } finally {
@@ -636,13 +655,19 @@ export function useWorkspaceActions({
         enableThinking,
         enableBrowser,
       });
+      setTreeView((prev) =>
+        insertRetryPlaceholderNode(prev, {
+          conversationId: activeConvId,
+          targetAssistantId: assistantMessageId,
+          assistantMessageId: started.assistantMessageId,
+          model: modelId,
+        }),
+      );
       useRunStore.getState().onSendResponse({
         runId: started.runId,
         conversationId: activeConvId,
         assistantMessageId: started.assistantMessageId,
       });
-      const view = await ipc.getConversationTree(activeConvId);
-      setTreeView(view);
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     }
@@ -954,37 +979,16 @@ export function useWorkspaceActions({
   };
 
   return {
-    refreshConversations,
-    loadConversationTree,
-    handleNewChat,
-    handleAllocateSpace,
-    handleSelectPreset,
-    handleClearPreset,
-    handleCompactHistory,
-    handleListCompactionSegments,
-    handleRestoreCompactedSegment,
-    handleDeleteConversation,
-    handleRenameConversation,
-    handleExportConversation,
-    handleAskFixError,
-    handleSend,
-    handleRetryWithModel,
-    handleCancel,
-    handleSwitchBranch,
-    handleForkFromMessage,
-    handleToggleMute,
-    handleEnhancePrompt,
-    handleSaveConfig,
-    handlePreviewArtifact,
-    handleReleaseSpace,
-    handleRunBrowserActions,
-    handleListSshConfigAliases,
-    handleSaveSshProfile,
-    handleDeleteSshProfile,
-    handleConnectSshProfile,
-    handleDisconnectSshProfile,
-    handleExecuteSshCommand,
-    handleFetchOffloadedRef,
-    handleResolveApproval,
+    refreshConversations, loadConversationTree, handleNewChat,
+    handleAllocateSpace, handleSelectPreset, handleClearPreset,
+    handleCompactHistory, handleListCompactionSegments, handleRestoreCompactedSegment,
+    handleDeleteConversation, handleRenameConversation, handleExportConversation,
+    handleAskFixError, handleSend, handleRetryWithModel, handleCancel,
+    handleSwitchBranch, handleForkFromMessage, handleToggleMute,
+    handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
+    handleReleaseSpace, handleRunBrowserActions, handleListSshConfigAliases,
+    handleSaveSshProfile, handleDeleteSshProfile, handleConnectSshProfile,
+    handleDisconnectSshProfile, handleExecuteSshCommand,
+    handleFetchOffloadedRef, handleResolveApproval,
   };
 }

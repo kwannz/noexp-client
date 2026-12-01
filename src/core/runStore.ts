@@ -6,6 +6,7 @@
  */
 import { create } from "zustand";
 import type {
+  RunAttemptResetPayload,
   RunDeltaPayload,
   RunDonePayload,
   RunErrorPayload,
@@ -64,6 +65,7 @@ interface RunStoreState {
   onPhaseEvent: (ev: RunPhasePayload) => RunEventApplyResult;
   onDeltaEvent: (ev: RunDeltaPayload) => RunEventApplyResult;
   onReasoningEvent: (ev: RunDeltaPayload) => RunEventApplyResult;
+  onAttemptResetEvent: (ev: RunAttemptResetPayload) => RunEventApplyResult;
   onDoneEvent: (ev: RunDonePayload) => RunEventApplyResult;
   onErrorEvent: (ev: RunErrorPayload) => RunEventApplyResult;
   markUnconfirmedStop: (runId: string) => void;
@@ -171,7 +173,8 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   onDeltaEvent: (ev) => {
-    const existing = get().runs[ev.runId];
+    const state = get();
+    const existing = state.runs[ev.runId];
     const seqCheck = checkSequence(existing, ev.runId, ev.seq);
     if (!seqCheck.ok) {
       return { applied: false, gap: seqCheck.gap };
@@ -179,21 +182,37 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (existing?.terminal) {
       return { applied: false, gap: null };
     }
+    const nextMessageId = ev.messageId || (existing ? existing.messageId : "");
+    const nextPhase = existing ? existing.phase : "streaming";
+    // Steady-state streaming fast path (M13 #9): when the run is already active with the same
+    // phase/messageId/latest mapping, advance lastSeq in place so Zustand subscribers (App.tsx)
+    // do not re-render on every raw delta packet before rAF coalescing flushes.
+    if (
+      existing &&
+      !existing.unconfirmedStop &&
+      existing.messageId === nextMessageId &&
+      existing.phase === nextPhase &&
+      state.latestRunIdByConversation[ev.conversationId] === ev.runId
+    ) {
+      existing.lastSeq = seqCheck.nextSeq;
+      existing.updatedAt = Date.now();
+      return { applied: true, gap: null };
+    }
     const nextRun: RunRuntimeState = {
       runId: ev.runId,
       conversationId: ev.conversationId,
-      messageId: ev.messageId || (existing ? existing.messageId : ""),
+      messageId: nextMessageId,
       lastSeq: seqCheck.nextSeq,
-      phase: existing ? existing.phase : "streaming",
+      phase: nextPhase,
       detail: existing ? existing.detail : null,
       terminal: false,
       unconfirmedStop: false,
       updatedAt: Date.now(),
     };
-    set((state) => ({
-      runs: { ...state.runs, [ev.runId]: nextRun },
+    set((prev) => ({
+      runs: { ...prev.runs, [ev.runId]: nextRun },
       latestRunIdByConversation: {
-        ...state.latestRunIdByConversation,
+        ...prev.latestRunIdByConversation,
         [ev.conversationId]: ev.runId,
       },
     }));
@@ -202,6 +221,42 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
   onReasoningEvent: (ev) => {
     return get().onDeltaEvent(ev);
+  },
+
+  onAttemptResetEvent: (ev) => {
+    const state = get();
+    const existing = state.runs[ev.runId];
+    const seqCheck = checkSequence(existing, ev.runId, ev.seq);
+    if (!seqCheck.ok) {
+      return { applied: false, gap: seqCheck.gap };
+    }
+    if (existing?.terminal) {
+      return { applied: false, gap: null };
+    }
+    if (existing) {
+      existing.lastSeq = seqCheck.nextSeq;
+      existing.updatedAt = Date.now();
+      return { applied: true, gap: null };
+    }
+    const nextRun: RunRuntimeState = {
+      runId: ev.runId,
+      conversationId: ev.conversationId,
+      messageId: ev.messageId,
+      lastSeq: seqCheck.nextSeq,
+      phase: "self_healing",
+      detail: null,
+      terminal: false,
+      unconfirmedStop: false,
+      updatedAt: Date.now(),
+    };
+    set((prev) => ({
+      runs: { ...prev.runs, [ev.runId]: nextRun },
+      latestRunIdByConversation: {
+        ...prev.latestRunIdByConversation,
+        [ev.conversationId]: ev.runId,
+      },
+    }));
+    return { applied: true, gap: null };
   },
 
   onDoneEvent: (ev) => {
