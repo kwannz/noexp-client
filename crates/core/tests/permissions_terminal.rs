@@ -360,9 +360,9 @@ fn path_sandbox_blocks_traversal_symlinks_and_sensitive_files() {
 
 #[test]
 fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
-    // 1. ToolSpec OpenAI/Claude schema parity for the 3 workspace tools
+    // 1. ToolSpec OpenAI/Claude schema parity for all 6 workspace tools (including R13 glob/grep/edit)
     let specs = workspace_tool_specs();
-    assert_eq!(specs.len(), 3);
+    assert_eq!(specs.len(), 6);
     let oa = to_openai_tools(&specs);
     let cl = to_claude_tools(&specs);
     for ((spec, o), c) in specs.iter().zip(&oa).zip(&cl) {

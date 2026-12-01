@@ -278,4 +278,6 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] AdvanceWorkflowStage { conversation_id: String, stage: WorkflowStage },
     ListBackgroundTasks,
     #[serde(rename_all = "camelCase")] CancelBackgroundTask { task_id: String },
+    #[serde(rename_all = "camelCase")] ListWorkspaceHooks { conversation_id: String },
+    #[serde(rename_all = "camelCase")] ApproveWorkspaceHooks { conversation_id: String, config_sha256: String },
 }

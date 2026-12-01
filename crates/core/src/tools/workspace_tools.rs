@@ -81,6 +81,8 @@ pub struct WorkspaceWriteArgs {
 pub struct WorkspaceWriteOutput {
     pub path: String,
     pub bytes_written: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_diagnostics: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -255,6 +257,7 @@ pub async fn execute_workspace_write_file(
     Ok(WorkspaceWriteOutput {
         path: trimmed.to_string(),
         bytes_written: bytes.len(),
+        hook_diagnostics: None,
     })
 }
 
@@ -514,7 +517,7 @@ pub async fn execute_workspace_terminal_exec(
     Ok(result)
 }
 
-async fn enforce_verdict(
+pub(crate) async fn enforce_verdict(
     ctx: &WorkspaceToolContext<'_>,
     verdict: PermissionVerdict,
     summary: String,
@@ -568,7 +571,7 @@ async fn enforce_verdict(
     }
 }
 
-fn offload_if_oversized(
+pub(crate) fn offload_if_oversized(
     ctx: &WorkspaceToolContext<'_>,
     source: &str,
     raw: &str,
@@ -600,7 +603,7 @@ fn offload_if_oversized(
     ))
 }
 
-fn record_workspace_trace(
+pub(crate) fn record_workspace_trace(
     ctx: &WorkspaceToolContext<'_>,
     event: &str,
     error_code: Option<&str>,

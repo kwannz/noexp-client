@@ -249,7 +249,7 @@ pub fn audit_completion_claims_with_mode(
     for file_path in claimed_files {
         if !ledger.has_edited(&file_path) {
             let warning = format!(
-                "Ungrounded file-edit claim: reply asserts `{file_path}` was modified, but no `workspace_write_file` receipt recorded an edit to `{file_path}` in this run."
+                "Ungrounded file-edit claim: reply asserts `{file_path}` was modified, but no `workspace_edit_file` or `workspace_write_file` receipt recorded an edit to `{file_path}` in this run."
             );
             claims.push(UngroundedClaim {
                 kind: GroundingClaimKind::FileEdited,
@@ -439,7 +439,7 @@ fn build_strict_verification_prompt(warnings: &[String]) -> String {
          Your previous response contained claims that are not backed by tool receipts from this run:\n\
          {bullets}\n\n\
          Please either:\n\
-         - Run the relevant workspace tools (`workspace_terminal_exec` / `workspace_write_file`) now to obtain real exit-code-0 receipts, OR\n\
+         - Run the relevant workspace tools (`workspace_terminal_exec` / `workspace_edit_file` / `workspace_write_file`) now to obtain real exit-code-0 receipts, OR\n\
          - Revise your final response to explicitly state which checks or edits were NOT executed."
     )
 }

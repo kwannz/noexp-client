@@ -62,3 +62,15 @@ pub fn known_model_context_window(model_id: &str) -> u32 {
         _ => crate::types::DEFAULT_CONTEXT_WINDOW,
     }
 }
+
+/// Shared lowercase hex FIPS 180-4 SHA-256 digest used across `drivers` and `core`.
+pub fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in Sha256::digest(data) {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}

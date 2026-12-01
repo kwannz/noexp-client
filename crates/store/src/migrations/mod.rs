@@ -16,6 +16,7 @@ mod v009_workspace_permissions_workflows;
 mod v010_run_lifecycle;
 mod v011_drop_legacy_ssh_profiles;
 mod v012_schedule_timeout;
+mod v013_hook_approvals;
 
 pub struct Migration {
     pub version: u32,
@@ -84,9 +85,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "schedule_timeout",
         apply: v012_schedule_timeout::apply,
     },
+    Migration {
+        version: 13,
+        name: "hook_approvals",
+        apply: v013_hook_approvals::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 12;
+pub const LATEST_SCHEMA_VERSION: u32 = 13;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -615,6 +621,23 @@ mod tests {
         assert_eq!(
             ssh_profiles_count, 0,
             "v011 must drop legacy ssh_profiles table"
+        );
+
+        // v013: `hook_approvals` table exists and persists workspace hook SHA-256 approvals.
+        assert_eq!(
+            reopened
+                .get_hook_approval("/tmp/demo-repo")
+                .expect("get empty hook approval"),
+            None
+        );
+        reopened
+            .save_hook_approval("/tmp/demo-repo", "abc123")
+            .expect("save hook approval");
+        assert_eq!(
+            reopened
+                .get_hook_approval("/tmp/demo-repo")
+                .expect("get saved hook approval"),
+            Some("abc123".to_string())
         );
     }
 }

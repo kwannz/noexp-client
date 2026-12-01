@@ -195,3 +195,30 @@ pub async fn cancel_background_task(
 ) -> AppResult<Value> {
     dispatch_tauri(app, state, Command::CancelBackgroundTask { task_id }).await
 }
+
+#[tauri::command]
+pub async fn list_workspace_hooks(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListWorkspaceHooks { conversation_id }).await
+}
+
+#[tauri::command]
+pub async fn approve_workspace_hooks(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    conversation_id: String,
+    config_sha256: String,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::ApproveWorkspaceHooks {
+            conversation_id,
+            config_sha256,
+        },
+    )
+    .await
+}

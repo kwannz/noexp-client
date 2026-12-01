@@ -14,12 +14,14 @@ use core::guard::{
     evaluate_workspace_action, resolve_terminal_cwd, AskOutcome, PermissionVerdict,
     WorkspaceAction,
 };
+use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir};
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
     Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent,
     StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
-    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceHost, WorkspaceStatus,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -790,5 +792,33 @@ impl AppContext {
         let saved = self.store.save_workflow_state(&state)?;
         self.sync_workflow_background_task(&saved, sink.as_ref());
         Ok(saved)
+    }
+
+    pub fn list_workspace_hooks(
+        &self,
+        conversation_id: &str,
+    ) -> AppResult<Vec<WorkspaceHookSummary>> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let active_dir = Self::active_workspace_dir(&conv)?;
+        list_workspace_hooks_for_dir(
+            self.store.as_ref(),
+            Path::new(&active_dir),
+            Some(self.data_dir.as_path()),
+        )
+    }
+
+    pub fn approve_workspace_hooks(
+        &self,
+        conversation_id: &str,
+        config_sha256: &str,
+    ) -> AppResult<Vec<WorkspaceHookSummary>> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let active_dir = Self::active_workspace_dir(&conv)?;
+        approve_workspace_hooks_for_dir(
+            self.store.as_ref(),
+            Path::new(&active_dir),
+            Some(self.data_dir.as_path()),
+            config_sha256,
+        )
     }
 }

@@ -5,7 +5,11 @@
  * Drawer visibility is owned by `useLayoutStore`.
  */
 import { create } from "zustand";
-import type { GitCheckpoint, WorkspaceStatus } from "@/core/bindings";
+import type {
+  GitCheckpoint,
+  WorkspaceHookSummary,
+  WorkspaceStatus,
+} from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
@@ -91,8 +95,10 @@ export function parseUnifiedDiffStats(diffText: string): UnifiedDiffStats {
 interface WorkspaceStoreState {
   status: WorkspaceStatus | null;
   diffText: string;
+  hooks: WorkspaceHookSummary[];
   loadingStatus: boolean;
   loadingDiff: boolean;
+  loadingHooks: boolean;
   mutating: boolean;
   error: string | null;
   notice: string | null;
@@ -100,6 +106,11 @@ interface WorkspaceStoreState {
   clearFeedback: () => void;
   refreshStatus: (conversationId: string) => Promise<WorkspaceStatus | null>;
   refreshDiff: (conversationId: string) => Promise<string | null>;
+  refreshHooks: (conversationId: string) => Promise<WorkspaceHookSummary[]>;
+  approveHooks: (
+    conversationId: string,
+    configSha256: string,
+  ) => Promise<boolean>;
   bindWorkspace: (
     conversationId: string,
     workspaceRoot: string | null,
@@ -121,8 +132,10 @@ interface WorkspaceStoreState {
 export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   status: null,
   diffText: "",
+  hooks: [],
   loadingStatus: false,
   loadingDiff: false,
+  loadingHooks: false,
   mutating: false,
   error: null,
   notice: null,
@@ -167,6 +180,45 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
         error: extractErrorMessage(err),
       });
       return null;
+    }
+  },
+
+  async refreshHooks(conversationId) {
+    if (!conversationId) {
+      set({ hooks: [] });
+      return [];
+    }
+    set({ loadingHooks: true });
+    try {
+      const hooks = await ipc.listWorkspaceHooks(conversationId);
+      set({ hooks, loadingHooks: false });
+      return hooks;
+    } catch (err) {
+      set({
+        hooks: [],
+        loadingHooks: false,
+        error: extractErrorMessage(err),
+      });
+      return [];
+    }
+  },
+
+  async approveHooks(conversationId, configSha256) {
+    if (!conversationId || !configSha256.trim()) return false;
+    set({ mutating: true, error: null, notice: null });
+    try {
+      const hooks = await ipc.approveWorkspaceHooks(
+        conversationId,
+        configSha256.trim(),
+      );
+      set({ hooks, mutating: false });
+      return true;
+    } catch (err) {
+      set({
+        mutating: false,
+        error: extractErrorMessage(err),
+      });
+      return false;
     }
   },
 

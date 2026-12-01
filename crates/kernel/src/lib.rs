@@ -23,7 +23,7 @@ pub use ports::{
 pub use secret::Secret;
 pub use text::{
     estimate_message_tokens, estimate_tokens, is_claude_provider, known_model_context_window,
-    should_use_native_claude_api, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    sha256_hex, should_use_native_claude_api, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;

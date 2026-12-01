@@ -8,6 +8,8 @@ pub mod spec;
 pub mod specialist_roles;
 pub mod ssh_manager;
 pub mod ssh_trust;
+pub mod workspace_edit;
+pub mod workspace_search;
 pub mod workspace_tools;
 
 pub use delegate::{
@@ -49,6 +51,16 @@ pub use specialist_roles::{
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
     build_trust_host_ask_request, request_trust_host_and_persist, HostKeyChallenge,
+};
+pub use workspace_edit::{
+    execute_workspace_edit_file, workspace_edit_schema, WorkspaceEditArgs, WorkspaceEditOutput,
+    WORKSPACE_EDIT_TOOL_NAME,
+};
+pub use workspace_search::{
+    execute_workspace_glob, execute_workspace_grep, workspace_glob_schema, workspace_grep_schema,
+    WorkspaceGlobArgs, WorkspaceGlobOutput, WorkspaceGrepArgs, WorkspaceGrepMatch,
+    WorkspaceGrepOutput, DEFAULT_GLOB_MAX_RESULTS, DEFAULT_GREP_MAX_MATCHES, MAX_GLOB_RESULTS,
+    MAX_GREP_CONTEXT_LINES, MAX_GREP_MATCHES, WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME,
 };
 pub use workspace_tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,

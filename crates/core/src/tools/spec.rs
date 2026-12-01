@@ -2,6 +2,11 @@ use serde_json::{json, Value};
 
 use crate::tools::delegate::{delegate_schema, BuiltInRole, DELEGATE_TOOL_NAME};
 use crate::tools::request_capability::{request_capability_schema, REQUEST_CAPABILITY_TOOL_NAME};
+use crate::tools::workspace_edit::{workspace_edit_schema, WORKSPACE_EDIT_TOOL_NAME};
+use crate::tools::workspace_search::{
+    workspace_glob_schema, workspace_grep_schema, WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME,
+};
 use crate::tools::workspace_tools::{
     workspace_read_schema, workspace_terminal_schema, workspace_write_schema,
     WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
@@ -193,6 +198,21 @@ pub fn workspace_tool_specs() -> Vec<ToolSpec> {
             name: WORKSPACE_READ_TOOL_NAME,
             description: "Read a file inside the bound project workspace or Git worktree (sandboxed; rejects traversal and sensitive secret files).",
             parameters: workspace_read_schema(),
+        },
+        ToolSpec {
+            name: WORKSPACE_GLOB_TOOL_NAME,
+            description: "Find files in the bound workspace matching a glob pattern (pure Rust, respects .gitignore, skips .git/.worktrees and sensitive files, sorted by mtime desc).",
+            parameters: workspace_glob_schema(),
+        },
+        ToolSpec {
+            name: WORKSPACE_GREP_TOOL_NAME,
+            description: "Search file contents in the bound workspace using a bounded-NFA regex or literal string (pure Rust, respects .gitignore, skips binary/>5MiB and sensitive files).",
+            parameters: workspace_grep_schema(),
+        },
+        ToolSpec {
+            name: WORKSPACE_EDIT_TOOL_NAME,
+            description: "Surgically replace exact text in an existing workspace file (requires prior workspace_read_file, rejects empty/ambiguous matches, writes atomically).",
+            parameters: workspace_edit_schema(),
         },
         ToolSpec {
             name: WORKSPACE_WRITE_TOOL_NAME,

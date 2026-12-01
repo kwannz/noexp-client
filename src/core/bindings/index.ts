@@ -100,6 +100,7 @@ export type { VersionMilestone } from "./VersionMilestone";
 export type { WorkflowPlanStep } from "./WorkflowPlanStep";
 export type { WorkflowStage } from "./WorkflowStage";
 export type { WorkflowState } from "./WorkflowState";
+export type { WorkspaceHookSummary } from "./WorkspaceHookSummary";
 export type { WorkspaceStatus } from "./WorkspaceStatus";
 export type { WorkTaskItem } from "./WorkTaskItem";
 export type { WorkTaskStatus } from "./WorkTaskStatus";

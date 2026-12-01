@@ -664,4 +664,10 @@ impl Store for SqliteStore {
     ) -> AppResult<Vec<kernel::TerminalExecResult>> {
         SqliteStore::list_terminal_history(self, conversation_id, limit)
     }
+    fn get_hook_approval(&self, workspace_root: &str) -> AppResult<Option<String>> {
+        SqliteStore::get_hook_approval(self, workspace_root)
+    }
+    fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()> {
+        SqliteStore::save_hook_approval(self, workspace_root, config_sha256)
+    }
 }

@@ -21,7 +21,7 @@ use kernel::{
     SshExecResult, SshHostConfig, SshHostState, SshHostSummary, StoredOutput, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
     TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceStatus,
 };
 use ts_rs::TS;
 
@@ -120,6 +120,7 @@ fn export_all_to_dir(dir: &Path) {
     BackgroundTaskKind::export_all_to(dir).expect("export BackgroundTaskKind");
     BackgroundTaskStatus::export_all_to(dir).expect("export BackgroundTaskStatus");
     BackgroundTaskInfo::export_all_to(dir).expect("export BackgroundTaskInfo");
+    WorkspaceHookSummary::export_all_to(dir).expect("export WorkspaceHookSummary");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");

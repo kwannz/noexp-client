@@ -52,7 +52,7 @@ use crate::run::memory_recall::{
 use crate::run::tool_batch::TurnBatchSchedule;
 use crate::run::workspace_hooks::{
     build_provider_tool_lists, finish_or_retry_grounding, inject_project_context_message,
-    register_run_ledger, RunLedgerRegistry,
+    maybe_run_post_turn_hooks, register_run_ledger, RunLedgerRegistry,
 };
 use crate::tools::browser_ssh::ToolExecOutcome;
 use crate::tools::plugin_tool::PluginToolSnapshot;
@@ -118,6 +118,7 @@ pub struct RunEngine {
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) plugin_host: Option<Arc<dyn PluginHost>>,
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
+    pub(crate) data_dir: Option<std::path::PathBuf>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
@@ -147,6 +148,7 @@ impl RunEngine {
             embedder: None,
             plugin_host: None,
             workspace_host: None,
+            data_dir: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
             resource_locks: Arc::new(KeyedResourceLocks::new()),
             delegate_executor: None,
@@ -178,6 +180,7 @@ impl RunEngine {
         self.workspace_host = Some(workspace_host);
         self
     }
+    pub fn with_data_dir(mut self, data_dir: std::path::PathBuf) -> Self { self.data_dir = Some(data_dir); self }
 
     pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self {
         self.delegate_executor = Some(executor);
@@ -644,6 +647,7 @@ impl RunEngine {
                         &trace,
                     )
                     .await;
+                    maybe_run_post_turn_hooks(self, &conversation, &config, &prepared, has_bound_workspace, &sink).await;
                 }
                 let dur = reasoning_timer.finish();
                 let outcome = self.finalize_completed_with_grounding(

@@ -10,6 +10,7 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Webhook,
 } from "lucide-react";
 import { useI18n } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
@@ -19,6 +20,7 @@ import {
   parseUnifiedDiffStats,
   useWorkspaceStore,
 } from "@/features/workspace/store";
+import { WorkspaceHooksSection } from "@/features/workspace/WorkspaceHooksSection";
 
 export interface DiffCheckpointDrawerProps {
   open: boolean;
@@ -26,7 +28,7 @@ export interface DiffCheckpointDrawerProps {
   conversationId: string | null;
 }
 
-type DrawerTab = "diff" | "checkpoints";
+type DrawerTab = "diff" | "checkpoints" | "hooks";
 
 export function DiffCheckpointDrawer({
   open,
@@ -36,11 +38,13 @@ export function DiffCheckpointDrawer({
   const { t: tr } = useI18n();
   const status = useWorkspaceStore((s) => s.status);
   const diffText = useWorkspaceStore((s) => s.diffText);
+  const hooks = useWorkspaceStore((s) => s.hooks);
   const loadingDiff = useWorkspaceStore((s) => s.loadingDiff);
   const mutating = useWorkspaceStore((s) => s.mutating);
   const error = useWorkspaceStore((s) => s.error);
   const refreshDiff = useWorkspaceStore((s) => s.refreshDiff);
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
+  const refreshHooks = useWorkspaceStore((s) => s.refreshHooks);
   const createCheckpoint = useWorkspaceStore((s) => s.createCheckpoint);
   const rollbackCheckpoint = useWorkspaceStore((s) => s.rollbackCheckpoint);
 
@@ -58,8 +62,9 @@ export function DiffCheckpointDrawer({
     void Promise.all([
       refreshStatus(conversationId),
       refreshDiff(conversationId),
+      refreshHooks(conversationId),
     ]);
-  }, [open, conversationId, refreshDiff, refreshStatus]);
+  }, [open, conversationId, refreshDiff, refreshStatus, refreshHooks]);
 
   const diffStats = parseUnifiedDiffStats(diffText);
   const checkpoints = status?.checkpoints ?? [];
@@ -114,6 +119,13 @@ export function DiffCheckpointDrawer({
                 }),
                 icon: <History className="h-3.5 w-3.5" />,
               },
+              {
+                value: "hooks",
+                label: tr("workspace.tabHooks", {
+                  count: hooks.length,
+                }),
+                icon: <Webhook className="h-3.5 w-3.5" />,
+              },
             ]}
           />
 
@@ -127,6 +139,7 @@ export function DiffCheckpointDrawer({
               void Promise.all([
                 refreshStatus(conversationId),
                 refreshDiff(conversationId),
+                refreshHooks(conversationId),
               ]);
             }}
           >
@@ -151,7 +164,12 @@ export function DiffCheckpointDrawer({
           </div>
         )}
 
-        {tab === "diff" ? (
+        {tab === "hooks" ? (
+          <WorkspaceHooksSection
+            conversationId={conversationId}
+            onApproved={() => setActionNotice(tr("workspace.hooksApprovedNotice"))}
+          />
+        ) : tab === "diff" ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="neutral">
