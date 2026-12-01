@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { rm } from "node:fs/promises";
-import { bundleAndImport } from "./helpers/ssr.mjs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { bundleAndImport, bundleHarness } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-card55-review");
 
@@ -112,5 +114,125 @@ test("R4 formatReviewAnnotationsMessage formats single-line and range annotation
     assert.equal(resolveEffectiveCheckpointId("conversation", [], null), null);
   } finally {
     await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("[M21 #5] SplitWorkspace mounts fanoutBar strictly inside Review tab with empty:hidden and Fanout launches Review tab", async () => {
+  const uiOutDir = path.resolve(".test-cache-card55-split-fanout");
+  try {
+    const mod = await bundleHarness(
+      uiOutDir,
+      "card55-split-fanout-harness",
+      [
+        `export { SplitWorkspace, FANOUT_LAUNCH_TAB } from "@/app/SplitWorkspace";`,
+        `export { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";`,
+        `export { I18nProvider } from "@/core/i18n";`,
+      ],
+      { liveZustand: true },
+    );
+
+    assert.equal(
+      mod.FANOUT_LAUNCH_TAB,
+      "review",
+      "FanoutLauncherModal onStarted must open the R4 Review tab",
+    );
+
+    const sharedProps = {
+      open: true,
+      isOverlay: false,
+      widthPx: 520,
+      isDragging: false,
+      resolvedTheme: "dark",
+      onTabChange: () => {},
+      onClose: () => {},
+      spaces: [],
+      activeSpaceId: null,
+      onSelectSpace: () => {},
+      onAllocateSpace: async () => {},
+      onReleaseSpace: async () => {},
+      onRunBrowserActions: async () => null,
+      lastExecResult: null,
+      artifact: null,
+      pendingApprovals: [],
+      onResolveApproval: () => {},
+    };
+
+    const emptyReviewHtml = renderToStaticMarkup(
+      React.createElement(
+        mod.I18nProvider,
+        null,
+        React.createElement(mod.SplitWorkspace, {
+          ...sharedProps,
+          tab: "review",
+          fanoutBar: React.createElement(mod.FanoutComparisonBar, {
+            conversationId: null,
+          }),
+        }),
+      ),
+    );
+
+    const reviewIdx = emptyReviewHtml.indexOf('data-split-tab="review"');
+    const slotIdx = emptyReviewHtml.indexOf("data-fanout-bar-slot");
+    assert.ok(reviewIdx > 0, "review tab container must render");
+    assert.ok(
+      slotIdx > reviewIdx,
+      "fanoutBar slot must be mounted inside data-split-tab=review, never above the shared tab stack",
+    );
+    assert.match(
+      emptyReviewHtml,
+      /data-fanout-bar-slot=""[^>]*empty:hidden[^>]*><\/div>/,
+      "fanoutBar wrapper must carry empty:hidden and collapse to empty when FanoutComparisonBar returns null",
+    );
+
+    const terminalHtml = renderToStaticMarkup(
+      React.createElement(
+        mod.I18nProvider,
+        null,
+        React.createElement(mod.SplitWorkspace, {
+          ...sharedProps,
+          tab: "terminal",
+          fanoutBar: React.createElement(
+            "div",
+            { "data-test-fanout": "active" },
+            "candidates",
+          ),
+        }),
+      ),
+    );
+    const termReviewIdx = terminalHtml.indexOf('data-split-tab="review"');
+    const termFanoutIdx = terminalHtml.indexOf('data-test-fanout="active"');
+    assert.ok(
+      termReviewIdx > 0 && termFanoutIdx > termReviewIdx,
+      "active fanoutBar must stay inside the hidden review tab while terminal tab is active",
+    );
+    assert.match(
+      terminalHtml,
+      /aria-hidden="true"[^>]*data-split-tab="review"[^>]*pointer-events-none/,
+      "review tab (including fanoutBar) must be aria-hidden & pointer-events-none when another tab is active",
+    );
+
+    const activeReviewHtml = renderToStaticMarkup(
+      React.createElement(
+        mod.I18nProvider,
+        null,
+        React.createElement(mod.SplitWorkspace, {
+          ...sharedProps,
+          tab: "review",
+          fanoutBar: React.createElement(
+            "div",
+            { "data-test-fanout": "active" },
+            "candidates",
+          ),
+        }),
+      ),
+    );
+    assert.match(
+      activeReviewHtml,
+      /aria-hidden="false"[^>]*data-split-tab="review"[^>]*pointer-events-auto/,
+      "review tab must be visible and interactive when tab=review",
+    );
+    assert.match(activeReviewHtml, /data-test-fanout="active"/);
+  } finally {
+    await rm(uiOutDir, { recursive: true, force: true });
   }
 });

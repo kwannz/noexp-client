@@ -48,6 +48,7 @@ import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
 import { FanoutLauncherModal } from "@/features/fanout/FanoutLauncherModal";
 import {
   AskBanner,
+  FANOUT_LAUNCH_TAB,
   SplitWorkspace,
 } from "@/app/SplitWorkspace";
 
@@ -977,7 +978,7 @@ export function App() {
         hasGitWorkspace={Boolean(activeWorkspaceCwd && activeWorkspaceBranch)}
         onClose={() => setFanoutLauncherOpen(false)}
         onStarted={() => {
-          setSplitTab("terminal");
+          setSplitTab(FANOUT_LAUNCH_TAB);
           setSplitOpen(true);
         }}
       />

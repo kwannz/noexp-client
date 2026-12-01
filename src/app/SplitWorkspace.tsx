@@ -41,6 +41,8 @@ import { TerminalPane } from "@/features/terminal/TerminalPane";
 
 export type SplitWorkspaceTab = "browser" | "preview" | "terminal" | "review";
 
+export const FANOUT_LAUNCH_TAB: SplitWorkspaceTab = "review";
+
 export {
   AskBanner,
   buildManualBrowserActions,
@@ -278,12 +280,6 @@ export function SplitWorkspace({
         </div>
       </div>
 
-      {fanoutBar && (
-        <div className="shrink-0 max-h-[55%] overflow-y-auto border-b border-hairline p-2">
-          {fanoutBar}
-        </div>
-      )}
-
       {/*
        * CRITICAL: Keep BOTH Browser and Live Studio panes mounted in a relative stack
        * so switching tabs, swapping sides, or toggling theme NEVER destroys WebGL contexts.
@@ -335,20 +331,31 @@ export function SplitWorkspace({
 
         <div
           aria-hidden={tab !== "review"}
+          data-split-tab="review"
           className={cn(
-            "absolute inset-0 transition-opacity duration-[var(--dur-base)]",
+            "absolute inset-0 flex flex-col min-h-0 transition-opacity duration-[var(--dur-base)]",
             tab === "review"
               ? "opacity-100 pointer-events-auto z-10"
               : "opacity-0 pointer-events-none z-0",
           )}
         >
-          <ReviewPane
-            visible={open && tab === "review"}
-            conversationId={activeConvId}
-            workspaceCwd={workspaceCwd}
-            onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)}
-            onWorkspaceMutated={onReviewWorkspaceMutated}
-          />
+          {fanoutBar && (
+            <div
+              data-fanout-bar-slot=""
+              className="shrink-0 max-h-[55%] overflow-y-auto border-b border-hairline p-2 empty:hidden"
+            >
+              {fanoutBar}
+            </div>
+          )}
+          <div className="flex-1 min-h-0">
+            <ReviewPane
+              visible={open && tab === "review"}
+              conversationId={activeConvId}
+              workspaceCwd={workspaceCwd}
+              onSendAnnotations={(msg) => onSendReviewAnnotations?.(msg)}
+              onWorkspaceMutated={onReviewWorkspaceMutated}
+            />
+          </div>
         </div>
       </div>
 
