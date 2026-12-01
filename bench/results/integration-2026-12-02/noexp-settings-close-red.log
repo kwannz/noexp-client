@@ -1,0 +1,63 @@
+{"label":"ctrl+comma initial","visible":false,"confirm":false,"text":null}
+{"label":"escape initial","visible":true,"confirm":true,"text":"escape draft"}
+{"label":"escape second Escape","visible":false,"confirm":false,"text":null}
+{"label":"toolbar initial","visible":false,"confirm":false,"text":null}
+{"label":"backdrop initial","visible":true,"confirm":false,"text":"backdrop draft"}
+{"label":"backdrop second Escape","visible":true,"confirm":true,"text":"backdrop draft"}
+{"label":"backdrop keep","visible":true,"confirm":false,"text":"backdrop draft"}
+[
+  {
+    "label": "ctrl+comma initial",
+    "visible": false,
+    "confirm": false,
+    "text": null
+  },
+  {
+    "label": "escape initial",
+    "visible": true,
+    "confirm": true,
+    "text": "escape draft"
+  },
+  {
+    "label": "escape second Escape",
+    "visible": false,
+    "confirm": false,
+    "text": null
+  },
+  {
+    "label": "toolbar initial",
+    "visible": false,
+    "confirm": false,
+    "text": null
+  },
+  {
+    "label": "backdrop initial",
+    "visible": true,
+    "confirm": false,
+    "text": "backdrop draft"
+  },
+  {
+    "label": "backdrop second Escape",
+    "visible": true,
+    "confirm": true,
+    "text": "backdrop draft"
+  },
+  {
+    "label": "backdrop keep",
+    "visible": true,
+    "confirm": false,
+    "text": "backdrop draft"
+  }
+]
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+2 !== 8
+
+    at /private/tmp/noexp-ui-gallery-qa/guarded-settings.cjs:32:9 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 2,
+  expected: 8,
+  operator: 'strictEqual',
+  diff: 'simple'
+}

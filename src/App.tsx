@@ -26,6 +26,7 @@ import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
 import { extractErrorMessage } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
+import { requestSettingsClose } from "@/features/settings/SettingsDrawer";
 import { AppDrawers } from "@/app/AppDrawers";
 import { DualRegionContainer } from "@/app/DualRegionContainer";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
@@ -405,8 +406,8 @@ export function App() {
   );
 
   const toggleSettingsDrawer = useCallback(
-    () => toggleDrawerExclusive("settings"),
-    [toggleDrawerExclusive],
+    () => activeDrawer === "settings" ? requestSettingsClose() : toggleDrawerExclusive("settings"),
+    [activeDrawer, toggleDrawerExclusive],
   );
 
   useGlobalShortcuts({

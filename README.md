@@ -12,6 +12,8 @@ Persisted diagnostic timelines use one atomic SQLite sequence per run; legacy tr
 
 ---
 
+Desktop update settings share the existing settings drawer and Save Changes action. The HTTPS source is persisted by the native application, restored on restart and checked through the signed updater. Installing an offered release requires a separate explicit confirmation; unsaved changes are protected when closing settings. Platform-specific validation and remaining environments are recorded below.
+
 ## Integration verification status
 
 The user approved the concrete UI design after the implementation hold. Integration now follows that recorded design while retaining existing code, project data and the single chat/backend contracts. Approval does not replace live acceptance. See [ADR-010](docs/architecture-governance.md#adr-010).

@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+import { build } from "vite";
+
+const outDir = path.resolve(".test-cache/desktop-updates");
+await build({
+  configFile: false,
+  logLevel: "silent",
+  resolve: { alias: { "@": path.resolve("src") } },
+  build: { ssr: true, outDir, rollupOptions: {
+    input: path.resolve("src/features/settings/desktopUpdateFlow.ts"),
+    output: { format: "es", entryFileNames: "updates.mjs" },
+  } },
+});
+const { desktopUpdaterForRuntime, initialUpdateState, reduceUpdate, isUpdateEndpoint, pendingSourceChange } =
+  await import(pathToFileURL(path.join(outDir, "updates.mjs")));
+const endpoint = "https://updates.example.org/{{target}}/{{arch}}/{{bundle_type}}";
+const info = { enabled: true, defaultEndpoint: endpoint, customEndpoint: null, sourceError: null, packageKind: "native" };
+const configured = () => reduceUpdate(initialUpdateState(), { type: "configured", info });
+const found = (s, version) => reduceUpdate(s, { type: "checked", generation: s.generation, release: { version, notes: "Release notes" } });
+const check = s => reduceUpdate(s, { type: "check" });
+
+test("DESK-UPDATE: a check never installs; deferral silences only the same release; installation requires review", () => {
+  const checking = check(configured());
+  assert.equal(checking.phase, "checking");
+  assert.equal(check(checking), checking);
+  const available = found(checking, "0.2.0");
+  assert.equal(available.notice, true);
+  assert.equal(reduceUpdate(available, { type: "install" }), available);
+  const later = reduceUpdate(available, { type: "defer" });
+  assert.equal(later.notice, false);
+  const same = found(check(later), "0.2.0");
+  assert.equal(same.notice, false);
+  assert.equal(same.release.version, "0.2.0");
+  const newer = found(check(same), "0.3.0");
+  assert.equal(newer.notice, true);
+  const reviewing = reduceUpdate(newer, { type: "review" });
+  const installing = reduceUpdate(reviewing, { type: "install" });
+  assert.equal(installing.phase, "installing");
+  assert.equal(check(installing), installing);
+  assert.equal(reduceUpdate(installing, { type: "save" }), installing);
+  assert.equal(reduceUpdate(installing, { type: "installed", generation: installing.generation }).phase, "restarting");
+});
+
+test("DESK-UPDATE: an empty feed result is quiet; failed installs can be checked again; stale checks cannot replace a new source", () => {
+  const first = check(configured());
+  const latest = reduceUpdate(first, { type: "checked", generation: first.generation, release: null });
+  assert.equal(latest.phase, "current");
+  assert.equal(latest.notice, false);
+  const saving = reduceUpdate(first, { type: "save" });
+  const next = reduceUpdate(saving, { type: "saved", generation: saving.generation, custom: "https://second.example/release" });
+  const second = check(next);
+  assert.equal(reduceUpdate(second, { type: "checked", generation: first.generation, release: {version: "old",notes:null} }), second);
+  assert.equal(reduceUpdate(second, { type: "failed", generation: first.generation, message:"stale error"}), second);
+  const unmounted = reduceUpdate(second, { type: "reset" });
+  assert.equal(reduceUpdate(unmounted, { type: "checked", generation: second.generation, release: { version: "late", notes: null } }), unmounted);
+  const checkingFailed = reduceUpdate(second, { type: "failed", generation: second.generation, message: "unreachable" });
+  assert.equal(checkingFailed.error, "unreachable");
+  const available = found(check(checkingFailed), "0.2.0");
+  const installing = reduceUpdate(reduceUpdate(available, {type:"review"}), {type:"install"});
+  const failed = reduceUpdate(installing, {type:"failed", generation:installing.generation, message:"signature verification failed"});
+  assert.equal(failed.release, null);
+  assert.equal(failed.error, "signature verification failed");
+  assert.equal(failed.notice, false);
+  assert.equal(check(reduceUpdate(failed, {type:"defer"})).phase, "checking");
+});
+
+test("DESK-UPDATE: a fresh WebView reads the native source; failed or obsolete saves preserve the effective source", () => {
+  const customEndpoint = "https://publisher.example/feed";
+  const fresh = reduceUpdate(initialUpdateState(), {type:"configured",info:{...info,defaultEndpoint:null,customEndpoint}});
+  assert.equal(check(fresh).phase,"checking");
+  const editing = reduceUpdate(check(fresh), {type:"save"});
+  assert.equal(editing.phase,"saving");
+  assert.equal(check(editing),editing);
+  assert.equal(reduceUpdate(editing,{type:"save"}),editing);
+  const failed = reduceUpdate(editing, {type:"failed",generation:editing.generation,message:"permission denied"});
+  assert.equal(failed.info.customEndpoint,customEndpoint);
+  assert.equal(failed.error,"permission denied");
+  const retry = reduceUpdate(failed,{type:"save"});
+  const newerSession = reduceUpdate(retry,{type:"reset"});
+  assert.equal(reduceUpdate(newerSession,{type:"saved",generation:retry.generation,custom:null}),newerSession);
+  const cleared = reduceUpdate(retry,{type:"saved",generation:retry.generation,custom:null});
+  assert.equal(cleared.info.customEndpoint,null);
+  assert.equal(check(cleared),cleared);
+});
+
+test("DESK-UPDATE: corrupt preferences suppress fallback checks until a native clear or replacement succeeds", () => {
+  const fresh = reduceUpdate(initialUpdateState(), {type:"configured", info:{...info, customEndpoint:null, sourceError:"damaged file"}});
+  assert.equal(check(fresh), fresh);
+  assert.equal(pendingSourceChange(fresh, ""), "clear");
+  assert.equal(pendingSourceChange(fresh, "https://updates.example.org/repaired"), "save");
+  const saving = reduceUpdate(fresh, {type:"save"});
+  const failed = reduceUpdate(saving, {type:"failed",generation:saving.generation,message:"write denied"});
+  assert.equal(failed.info.sourceError,"damaged file");
+  assert.equal(check(failed),failed);
+  for (const custom of [null, "https://updates.example.org/repaired"]) {
+    const retry = reduceUpdate(failed,{type:"save"});
+    const repaired = reduceUpdate(retry,{type:"saved",generation:retry.generation,custom});
+    assert.equal(repaired.info.customEndpoint,custom);
+    assert.equal(repaired.info.sourceError,null);
+    assert.equal(pendingSourceChange(repaired,custom ?? ""),null);
+    assert.equal(check(repaired).phase,"checking");
+  }
+});
+
+test("DESK-UPDATE: section and drawer share the edited source through save, failure and discard", () => {
+  const source = "https://new.example/releases.json";
+  const edit = reduceUpdate(configured(), { type: "edit", value: source });
+  assert.equal(edit.draft, source);
+  assert.equal(edit.info.customEndpoint, null);
+  const saving = reduceUpdate(edit, { type: "save" });
+  assert.equal(reduceUpdate(saving, { type: "edit", value: "https://other.example" }), saving);
+  const failed = reduceUpdate(saving, { type: "failed", generation: saving.generation, message: "disk read-only" });
+  assert.equal(failed.draft, source);
+  const discarded = reduceUpdate(failed, { type: "discardDraft" });
+  assert.equal(discarded.draft, null);
+  assert.equal(discarded.info.customEndpoint, null);
+  const retried = reduceUpdate(failed, { type: "save" });
+  const saved = reduceUpdate(retried, { type: "saved", generation: retried.generation, custom: source });
+  assert.equal(saved.draft, null);
+  assert.equal(saved.info.customEndpoint, source);
+});
+
+test("DESK-UPDATE: only native distributions with a key and HTTPS source can check", () => {
+  assert.equal(desktopUpdaterForRuntime(), null);
+  assert.equal(isUpdateEndpoint(endpoint), true);
+  for (const url of ["http://local/update", "https:relative", "https://user:pw@example.com/feed", "https://example.com/#fragment"]) {
+    assert.equal(isUpdateEndpoint(url), false);
+  }
+  for(const unavailable of [{...info, enabled:false}, {...info, packageKind:"packageManager"}, {...info, defaultEndpoint:null}]) {
+    const s = reduceUpdate(initialUpdateState(), {type:"configured", info:unavailable});
+    assert.equal(check(s), s);
+  }
+  const withOverride = reduceUpdate(initialUpdateState(), {type:"configured", info:{...info,defaultEndpoint:null,customEndpoint:endpoint}});
+  assert.equal(check(withOverride).phase,"checking");
+  const saving = reduceUpdate(withOverride,{type:"save"});
+  const reset = reduceUpdate(saving,{type:"saved",generation:saving.generation,custom:null});
+  assert.equal(check(reset), reset);
+});

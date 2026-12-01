@@ -1,0 +1,31 @@
+{
+  "firstEnter": {
+    "phase": "available",
+    "reviewing": true,
+    "notice": false,
+    "focused": "Later",
+    "buttons": [
+      "Install and restart",
+      "Review update",
+      "Later"
+    ]
+  },
+  "heldEnter": {
+    "phase": "available",
+    "reviewing": true,
+    "notice": false,
+    "focused": "Later",
+    "buttons": [
+      "Install and restart",
+      "Review update",
+      "Later"
+    ]
+  },
+  "separateEnter": {
+    "phase": "available",
+    "reviewing": false,
+    "notice": false,
+    "focused": "",
+    "buttons": []
+  }
+}

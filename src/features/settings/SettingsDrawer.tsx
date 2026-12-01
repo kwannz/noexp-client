@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -38,8 +38,15 @@ import {
   Drawer,
   SegmentedControl,
 } from "@/ui/primitives";
+import { DesktopUpdateSettings, useDesktopUpdateEditor } from "./DesktopUpdates";
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
+
+const settingsCloseEvent = "settings:request-close";
+
+export function requestSettingsClose() {
+  window.dispatchEvent(new Event(settingsCloseEvent));
+}
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -117,6 +124,13 @@ export function SettingsDrawer({
   const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const wasOpenRef = useRef(false);
+  const saveSession = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    setSaving(false);
+    if (!open) return;
+    saveSession.current = Symbol();
+    return () => { saveSession.current = null; };
+  }, [open]);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -137,21 +151,26 @@ export function SettingsDrawer({
     return () => cancelAnimationFrame(rafId);
   }, [open, focusApiKeyNonce]);
 
+  const updates = useDesktopUpdateEditor(open);
   const liveBalanceUsd = config?.balanceUsd ?? draft?.balanceUsd ?? 0;
+
+  const configChanged = isSettingsDraftDirty(draft, config);
+  const isDirty = configChanged || !!updates?.edited;
+  const requestClose = useCallback(() => {
+    if (isDirty) setConfirmDiscard(true);
+    else onClose();
+  }, [isDirty, onClose]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    window.addEventListener(settingsCloseEvent, requestClose);
+    return () => window.removeEventListener(settingsCloseEvent, requestClose);
+  }, [open, requestClose]);
 
   if (!draft) return null;
 
-  const isDirty = isSettingsDraftDirty(draft, config);
+  const saveBlocked = saving || updates?.state.phase === "saving" || !!(updates?.edited && updates.invalid);
   const isNativeTauri = isTauriRuntime();
-
-  const requestClose = () => {
-    if (isDirty && !confirmDiscard) {
-      setConfirmDiscard(true);
-      return;
-    }
-    setConfirmDiscard(false);
-    onClose();
-  };
 
   const handleCopy = async () => {
     if (!draft.apiKey) return;
@@ -162,15 +181,18 @@ export function SettingsDrawer({
   };
 
   const handleSave = async () => {
+    const session = saveSession.current;
+    if (!session || saveBlocked) return;
     setSaving(true);
     try {
-      const ok = await onSaveConfig({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd });
-      if (ok) {
-        setConfirmDiscard(false);
-        onClose();
-      }
+      if (updates?.edited && !(await updates.updater.saveDraft())) return;
+      if (saveSession.current !== session) return;
+      if ((configChanged || !updates?.edited) && !(await onSaveConfig({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd }))) return;
+      if (saveSession.current !== session) return;
+      setConfirmDiscard(false);
+      onClose();
     } finally {
-      setSaving(false);
+      if (saveSession.current === session) setSaving(false);
     }
   };
 
@@ -261,7 +283,7 @@ export function SettingsDrawer({
               <Button
                 variant="accent"
                 size="xs"
-                disabled={saving}
+                disabled={saveBlocked}
                 onClick={() => void handleSave()}
               >
                 {t("common.save")}
@@ -638,6 +660,8 @@ export function SettingsDrawer({
         )}
 
         {/* Permissions Mode & Command Sandbox */}
+        <DesktopUpdateSettings editor={updates} savingSettings={saving} />
+
         <PermissionsSection
           draft={draft}
           onChange={(patch) =>
@@ -691,7 +715,7 @@ export function SettingsDrawer({
           <Button variant="ghost" onClick={requestClose}>
             {t("common.cancel")}
           </Button>
-          <Button variant="accent" onClick={handleSave} disabled={saving}>
+          <Button variant="accent" onClick={handleSave} disabled={saveBlocked}>
             <Save className="h-3.5 w-3.5" />
             {saving ? t("common.saving") : t("settings.saveChanges")}
           </Button>

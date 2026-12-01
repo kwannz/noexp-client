@@ -1,0 +1,14 @@
+✔ DESK-UPDATE: a check never installs; deferral silences only the same release; installation requires review (0.530625ms)
+✔ DESK-UPDATE: an empty feed result is quiet; failed installs can be checked again; stale checks cannot replace a new source (0.106375ms)
+✔ DESK-UPDATE: a fresh WebView reads the native source; failed or obsolete saves preserve the effective source (0.077042ms)
+✔ DESK-UPDATE: corrupt preferences suppress fallback checks until a native clear or replacement succeeds (0.0795ms)
+✔ DESK-UPDATE: section and drawer share the edited source through save, failure and discard (0.062583ms)
+✔ DESK-UPDATE: only native distributions with a key and HTTPS source can check (0.082834ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 320.072375

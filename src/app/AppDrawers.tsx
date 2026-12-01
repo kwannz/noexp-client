@@ -24,7 +24,8 @@ import { TasksHubDrawer } from "@/app/TasksHubDrawer";
 import { ModelCommandPalette } from "@/features/models/ModelCommandPalette";
 import { TokenBudgetDrawer } from "@/features/context/TokenBudgetDrawer";
 import { SshDrawer } from "@/features/ssh/SshDrawer";
-import { SettingsDrawer } from "@/features/settings/SettingsDrawer";
+import { DesktopUpdateProvider } from "@/features/settings/DesktopUpdates";
+import { SettingsDrawer, requestSettingsClose } from "@/features/settings/SettingsDrawer";
 import { MemoryPalaceDrawer } from "@/features/memory/MemoryPalaceDrawer";
 import { RulesDrawer } from "@/features/rules/RulesDrawer";
 import { RolesDrawer } from "@/features/roles/RolesDrawer";
@@ -131,7 +132,7 @@ export function AppDrawers(props: AppDrawersProps) {
       {/* Single shared backdrop for all slide-over drawers (M12 #6) */}
       <DrawerBackdrop
         open={activeDrawer !== null}
-        onClose={props.onCloseDrawer}
+        onClose={activeDrawer === "settings" ? requestSettingsClose : props.onCloseDrawer}
       />
 
       <TokenBudgetDrawer
@@ -165,27 +166,29 @@ export function AppDrawers(props: AppDrawersProps) {
         onFetchOffloadedRef={props.onFetchOffloadedRef}
       />
 
-      <SettingsDrawer
-        isSyncingModels={props.isSyncingModels}
-        open={activeDrawer === "settings"}
-        onClose={props.onCloseDrawer}
-        focusApiKeyNonce={props.settingsFocusApiKeyNonce}
-        showGatewaySendGuide={props.showGatewaySendGuide}
-        config={props.config}
-        models={props.catalogModels}
-        modelCatalogStatus={props.modelCatalogStatus}
-        modelCatalogError={props.modelCatalogError}
-        theme={props.theme}
-        onThemeChange={props.onThemeChange}
-        themePreset={props.themePreset}
-        onThemePresetChange={props.onThemePresetChange}
-        onSaveConfig={props.onSaveConfig}
-        onSyncModels={props.onSyncModels}
-        onTestConnection={props.onTestConnection}
-        onOpenRules={props.onOpenRulesDrawer}
-        onOpenRoles={props.onOpenRolesDrawer}
-        onOpenPlugins={props.onOpenPluginsDrawer}
-      />
+      <DesktopUpdateProvider settingsOpen={activeDrawer === "settings"}>
+        <SettingsDrawer
+          isSyncingModels={props.isSyncingModels}
+          open={activeDrawer === "settings"}
+          onClose={props.onCloseDrawer}
+          focusApiKeyNonce={props.settingsFocusApiKeyNonce}
+          showGatewaySendGuide={props.showGatewaySendGuide}
+          config={props.config}
+          models={props.catalogModels}
+          modelCatalogStatus={props.modelCatalogStatus}
+          modelCatalogError={props.modelCatalogError}
+          theme={props.theme}
+          onThemeChange={props.onThemeChange}
+          themePreset={props.themePreset}
+          onThemePresetChange={props.onThemePresetChange}
+          onSaveConfig={props.onSaveConfig}
+          onSyncModels={props.onSyncModels}
+          onTestConnection={props.onTestConnection}
+          onOpenRules={props.onOpenRulesDrawer}
+          onOpenRoles={props.onOpenRolesDrawer}
+          onOpenPlugins={props.onOpenPluginsDrawer}
+        />
+      </DesktopUpdateProvider>
 
       <MemoryPalaceDrawer
         open={activeDrawer === "memory"}

@@ -1,0 +1,86 @@
+{"label":"ctrl+comma initial","visible":true,"confirm":true,"text":"ctrl+comma draft"}
+{"label":"ctrl+comma second Escape","visible":true,"confirm":true,"text":"ctrl+comma draft"}
+{"label":"ctrl+comma keep","visible":true,"confirm":false,"text":"ctrl+comma draft"}
+{"label":"escape initial","visible":true,"confirm":true,"text":"escape draft"}
+{"label":"escape second Escape","visible":true,"confirm":true,"text":"escape draft"}
+{"label":"escape keep","visible":true,"confirm":false,"text":"escape draft"}
+{"label":"toolbar initial","visible":true,"confirm":true,"text":"toolbar draft"}
+{"label":"toolbar second Escape","visible":true,"confirm":true,"text":"toolbar draft"}
+{"label":"toolbar keep","visible":true,"confirm":false,"text":"toolbar draft"}
+{"label":"backdrop initial","visible":true,"confirm":true,"text":"backdrop draft"}
+{"label":"backdrop second Escape","visible":true,"confirm":true,"text":"backdrop draft"}
+{"label":"backdrop keep","visible":true,"confirm":false,"text":"backdrop draft"}
+[
+  {
+    "label": "ctrl+comma initial",
+    "visible": true,
+    "confirm": true,
+    "text": "ctrl+comma draft"
+  },
+  {
+    "label": "ctrl+comma second Escape",
+    "visible": true,
+    "confirm": true,
+    "text": "ctrl+comma draft"
+  },
+  {
+    "label": "ctrl+comma keep",
+    "visible": true,
+    "confirm": false,
+    "text": "ctrl+comma draft"
+  },
+  {
+    "label": "escape initial",
+    "visible": true,
+    "confirm": true,
+    "text": "escape draft"
+  },
+  {
+    "label": "escape second Escape",
+    "visible": true,
+    "confirm": true,
+    "text": "escape draft"
+  },
+  {
+    "label": "escape keep",
+    "visible": true,
+    "confirm": false,
+    "text": "escape draft"
+  },
+  {
+    "label": "toolbar initial",
+    "visible": true,
+    "confirm": true,
+    "text": "toolbar draft"
+  },
+  {
+    "label": "toolbar second Escape",
+    "visible": true,
+    "confirm": true,
+    "text": "toolbar draft"
+  },
+  {
+    "label": "toolbar keep",
+    "visible": true,
+    "confirm": false,
+    "text": "toolbar draft"
+  },
+  {
+    "label": "backdrop initial",
+    "visible": true,
+    "confirm": true,
+    "text": "backdrop draft"
+  },
+  {
+    "label": "backdrop second Escape",
+    "visible": true,
+    "confirm": true,
+    "text": "backdrop draft"
+  },
+  {
+    "label": "backdrop keep",
+    "visible": true,
+    "confirm": false,
+    "text": "backdrop draft"
+  }
+]
