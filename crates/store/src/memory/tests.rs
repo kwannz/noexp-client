@@ -58,6 +58,65 @@ fn make_entry(
 }
 
 #[tokio::test]
+async fn caller_palace_ids_use_distinct_random_files_across_restarts() {
+    let dir = tempdir().unwrap();
+    let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+    store.save(&make_entry("x y", "general", "amber orchard", MemorySource::ExplicitUser, None), None).await.unwrap();
+    assert!(store.list("x_y", None, None, 10).await.unwrap().is_empty(), "F3: other palace read the first palace's fact");
+    store.save(&make_entry("x_y", "general", "violet harbour", MemorySource::ExplicitUser, None), None).await.unwrap();
+    let a = store.palace_db_path("x y").unwrap();
+    let b = store.palace_db_path("x_y").unwrap();
+    assert_ne!(a, b);
+    for file in [&a, &b] {
+        let id = uuid::Uuid::parse_str(file.file_stem().unwrap().to_str().unwrap()).unwrap();
+        assert_eq!(id.get_version_num(), 4);
+        assert_eq!(file.parent(), Some(dir.path()));
+    }
+    drop(store);
+    let reopened = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+    assert_eq!(reopened.palace_db_path("x y").unwrap(), a);
+    assert_eq!(reopened.palace_db_path("x_y").unwrap(), b);
+    assert_eq!(reopened.list("x y", None, None, 10).await.unwrap()[0].content, "amber orchard");
+    assert!(reopened.search("x_y", "amber", None, None, 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn legacy_colliding_palace_file_migrates_each_owners_rows_and_search_index() {
+    let dir = tempdir().unwrap();
+    let legacy_path = dir.path().join("x_y.db");
+    let legacy = rusqlite::Connection::open(&legacy_path).unwrap();
+    legacy.execute_batch("CREATE TABLE memories (
+        id TEXT PRIMARY KEY, palace_id TEXT NOT NULL, room TEXT NOT NULL,
+        content TEXT NOT NULL, source TEXT NOT NULL, conversation_id TEXT,
+        message_id TEXT, created_at TEXT NOT NULL, embedding BLOB);
+        INSERT INTO memories VALUES ('a', 'x y', 'general', 'amber orchard', 'explicit_user', NULL, NULL, '2026-12-01', NULL);
+        INSERT INTO memories VALUES ('b', 'x_y', 'general', 'violet harbour', 'explicit_user', NULL, NULL, '2026-12-01', NULL);").unwrap();
+    drop(legacy);
+    let store = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+    let a = store.list("x y", None, None, 10).await.unwrap();
+    let b = store.list("x_y", None, None, 10).await.unwrap();
+    assert_eq!(a.len(), 1, "F3: migration did not split the old shared file");
+    assert_eq!(b.len(), 1);
+    assert_eq!(a[0].id, "a");
+    assert_eq!(b[0].id, "b");
+    assert_eq!(store.search("x y", "amber", None, None, 10).await.unwrap().len(), 1);
+    assert!(store.search("x_y", "amber", None, None, 10).await.unwrap().is_empty());
+    assert!(!legacy_path.exists());
+    drop(store);
+    let reopened = EmbeddedSqliteMemoryStore::open(dir.path()).unwrap();
+    assert_eq!(reopened.list("x_y", None, None, 10).await.unwrap(), b);
+}
+
+#[test]
+fn failed_palace_migration_preserves_the_original_file() {
+    let dir = tempdir().unwrap();
+    let legacy = dir.path().join("broken.db");
+    std::fs::write(&legacy, b"not a SQLite database").unwrap();
+    assert!(EmbeddedSqliteMemoryStore::open(dir.path()).is_err());
+    assert_eq!(std::fs::read(legacy).unwrap(), b"not a SQLite database");
+}
+
+#[tokio::test]
 async fn dual_palace_physical_isolation_prevents_cross_palace_leakage() {
     let dir = tempdir().expect("tempdir");
     let store = EmbeddedSqliteMemoryStore::open(dir.path()).expect("open embedded memory");

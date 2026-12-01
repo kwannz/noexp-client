@@ -17,10 +17,12 @@ use crate::guard::{
     evaluate_workspace_action, resolve_sandboxed_path, AskGate, AskOutcome, PermissionVerdict,
     WorkspaceAction,
 };
+use crate::guard::rules::evaluate_user_rules;
+use crate::guard::user_rules::load_guard_policy_for_target;
 use kernel::{
     AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, BackgroundTaskKind,
     BackgroundTaskStatus, ErrorClass, EventSink, GlobalConfig, HarnessEvent, OffloadedRef,
-    PermissionMode, RunTraceEvent, Store, TerminalExecRequest, TerminalExecResult,
+    PermissionMode, RiskCategory, RunTraceEvent, Store, TerminalExecRequest, TerminalExecResult,
     TerminalStreamChunkPayload, WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
@@ -274,6 +276,27 @@ pub async fn execute_workspace_terminal_exec(
         &session_prefixes,
         WorkspaceAction::ExecCommand { command: cmd },
     );
+
+    let policy = load_guard_policy_for_target(ctx.store, "terminal");
+    let finding = evaluate_user_rules(
+        &policy, cmd, None, None, &[format!("Run command: {cmd}")], RiskCategory::HighRiskSsh,
+    ).into_iter().max_by_key(|finding| finding.denied_by_policy);
+    let verdict = match finding {
+        Some(finding) if finding.denied_by_policy => PermissionVerdict::Deny {
+            code: "GRD-012",
+            reason: finding.summary,
+            rule_layer: finding.rule_layer,
+            rule_id: finding.matched_rule,
+        },
+        Some(finding) if !matches!(verdict, PermissionVerdict::Deny { .. }) => PermissionVerdict::Ask {
+            reason: finding.summary,
+            suggested_prefix: None,
+            category: finding.category,
+            rule_layer: finding.rule_layer,
+            rule_id: finding.matched_rule,
+        },
+        Some(_) | None => verdict,
+    };
 
     enforce_verdict(ctx, verdict, format!("Run command: {cmd}")).await?;
 

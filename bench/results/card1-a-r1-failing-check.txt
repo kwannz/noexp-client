@@ -1,0 +1,95 @@
+Temporary test source (removed from the active suite because R1 is blocked by protected context/host interfaces):
+use drivers::ManagedTerminal;
+use kernel::TerminalExecRequest;
+
+#[tokio::test]
+async fn terminal_cannot_write_outside_its_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let result = ManagedTerminal::new().exec(&TerminalExecRequest {
+        exec_id: None,
+        conversation_id: Some("card1-a-r1-probe".to_string()),
+        cwd: Some(workspace.to_string_lossy().into_owned()),
+        command: "printf r1-probe > ../outside.txt".to_string(),
+        timeout_secs: Some(5),
+    }, None).await.unwrap();
+    assert!(!temp.path().join("outside.txt").exists(),
+        "R1: terminal wrote outside the workspace; exit={}", result.exit_code);
+}
+
+Command: cargo test -p drivers --test card1_a_r1_boundary -- --nocapture
+   Compiling parking_lot_core v0.9.12
+   Compiling parking_lot v0.12.5
+   Compiling tokio v1.54.1
+   Compiling kernel v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/kernel)
+   Compiling drivers v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/drivers)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.04s
+     Running tests/card1_a_r1_boundary.rs (target/debug/build/drivers/35a9f96d4713e6d1/out/card1_a_r1_boundary-35a9f96d4713e6d1)
+
+running 1 test
+
+thread 'terminal_cannot_write_outside_its_workspace' (4319070) panicked at crates/drivers/tests/card1_a_r1_boundary.rs:16:5:
+R1: terminal wrote outside the workspace; exit=0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test terminal_cannot_write_outside_its_workspace ... FAILED
+
+failures:
+
+failures:
+    terminal_cannot_write_outside_its_workspace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p drivers --test card1_a_r1_boundary`
+
+Real browser manual acceptance (approved only this command):
+    container
+      container
+        container
+          button [ref=561]
+            svg_root
+            text "ego lite (0)"
+          button [ref=562]
+            svg_root
+            text "预览"
+          button [ref=563]
+            svg_root
+            text "受管本地终端"
+        container
+          button "放大工作区" [ref=564, loc=css:button[aria-label="放大工作区"]]
+            svg_root
+          button "关闭右侧工作区" [ref=565, loc=css:button[aria-label="关闭右侧工作区"]]
+            svg_root
+      container
+        container
+          container
+            svg_root
+            text "受管本地终端"
+            container
+              svg_root
+              text "/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/.test-cache/card1-a/manual-workspace"
+            container
+              svg_root
+              text "main"
+          button [ref=566]
+            svg_root
+            text "清空"
+        container
+          container
+            text "$"
+            text "node -e "require('fs').writeFileSync('../outside-workspace.txt','r1-acceptance')""
+          container
+            container
+              text "90"
+              text "ms"
+            text "退出码 0"
+        container
+          text "$"
+          textbox [ref=567, loc=css:input[placeholder="输入本地命令并按回车执行…"]]
+            text "输入本地命令并按回车执行…"
+          button [ref=568]
+            svg_root
+            text "执行"
+
+Readback outside bound workspace: r1-acceptance

@@ -1,4 +1,5 @@
 mod embedded;
+mod palace_files;
 
 #[cfg(test)]
 mod tests;

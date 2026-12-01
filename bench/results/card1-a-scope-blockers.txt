@@ -1,0 +1,55 @@
+Card 1A unresolved scope and manual acceptance, 2026-12-01
+
+R1 is not implemented. The temporary diagnostic invoked the real ManagedTerminal on
+a temporary workspace and observed an outside-workspace write, exit 0. Its complete
+source and failed output are archived in card1-a-r1-failing-check.txt. The diagnostic
+was not retained as an active integration test after this blocked item was stopped;
+no pre-existing test was removed. The browser reproduced the same missing boundary.
+
+Required coordination points (not modified):
+- crates/core/src/run/workspace_hooks.rs:195,212: optional grounding ledger and
+  construction of WorkspaceToolContext. This protected path must pass a typed RunCtx.
+- crates/core/src/run/sub_run.rs:455,665: current ledger-sharing code already exists,
+  unlike the manual's description of a None slot; broader typed context is still absent.
+- crates/kernel/src/types.rs:465 / ports.rs:217: TerminalExecRequest / WorkspaceHost
+  carry cwd and command, but no mode, private paths, write roots or network policy.
+  The allowed kernel scope covers RunCtx/guard policy types only, not these contracts.
+- crates/app/src/dispatch_workspace.rs:348,449: direct user terminal does not load
+  user guard policy. Manual I6 opened a normal approval, which was rejected; the
+  model tool path did correctly reject with GRD-012 against the real saved gateway.
+- crates/app/src/dispatch.rs:61 and crates/net: gateway connection test and upstream
+  HTTP errors are outside the allowed implementation paths.
+- src: frontend continues to offer node:* despite the backend refusing persistence;
+  per-run grant expiration also requires the protected run lifecycle.
+
+D8 remains FAIL: docs/benchmark.md:88 requires no caller-URL fetch interface, whereas
+its dated note at line 128 explicitly retains the failure as an overly strict criterion.
+execution-manual.md:119 permits explicitly configured local gateways, and the baseline
+probe uses an authenticated, already locally configured gateway. No threshold or
+product capability was disabled to make this row green. A planner decision is needed.
+
+Other differences / observations:
+- I2 keeps the existing fixed-floor Deny behavior. M3 prose says Ask.
+- F3 randomizes internal storage IDs while preserving API logical IDs and references.
+- PalaceSecretStore still derives its account suffix with sanitize_palace_file_stem;
+  possible credential-name collisions need separate review, not a claim of F3 DB safety.
+- Native terminal succeeded/failed/cancelled/empty states were observed. Native palace
+  creation was blocked by background_unavailable after the window moved to another Space.
+  Orca Computer Use runtime guide says: "Never add --restore-window on your own."
+  No foreground takeover was requested. Native palace create/error/cancel remain untested.
+- No LAN device acceptance; server remains loopback as D6 requires.
+- NOEXP_ACCEPT_SSH_HOST absent: no remote SSH acceptance was attempted.
+- README.md and docs/CHANGELOG.md were outside this lane's allowed paths and remain
+  unchanged. Integration owner must record the four changes there.
+- Keychain count observations are in card1-a-environment-counts.json. Attribution of
+  the global count change is unknown; this lane's automation used the archived OS
+  isolation profile. No raw keychain output or credential was retained.
+
+Manual reproduction for pending checks (at most five steps):
+1. Start the integrated desktop app with pnpm tauri dev; show its window on the active Space.
+2. Bind a throwaway Git workspace; repeat pwd, find -delete, sleep/cancel and blank input.
+3. Create two keyword-only palaces; save separate facts, test blank name/cancel/empty, delete them.
+4. With saved gateway credentials and NOEXP_ACCEPT_SSH_HOST available, repeat guarded
+   model and SSH tool flows and inspect real traces; the real browser I6 trace is archived.
+5. If LAN mode is supported by the integrated branch, repeat from a second LAN device;
+   this lane did not change the required loopback listener.

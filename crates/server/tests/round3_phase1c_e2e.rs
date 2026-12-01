@@ -7,7 +7,7 @@
 //! 2. `Plan` mode hard-blocks Agent `workspace_write_file` (`PRM-010`)
 //! 3. `Supervised` mode: Agent `workspace_read_file` auto-allows -> `workspace_write_file` gates
 //!    at `AskGate` -> `workspace_terminal_exec` #1 gates at `AskGate` & approves with
-//!    `AllowSessionPrefix { prefix: "echo:*" }` -> `workspace_terminal_exec` #2 passes with zero prompt
+//!    `AllowSessionPrefix { prefix: "git status:*" }` -> `workspace_terminal_exec` #2 passes with zero prompt
 //! 4. `GetGitDiff` + non-destructive `CreateCheckpoint` + `RollbackCheckpoint` removes post-checkpoint files
 //! 5. `<1s` `CancelTerminalCommand` kills a real silent `sleep 30` child process group via HTTP `/api/command`.
 
@@ -343,8 +343,8 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
     // Run 2 (Supervised mode):
     //   turn 1: workspace_read_file (auto-allowed)
     //   turn 2: workspace_write_file (AskGate -> ApproveOnce)
-    //   turn 3: workspace_terminal_exec "echo hello-prefix-1" (AskGate -> AllowSessionPrefix "echo:*")
-    //   turn 4: workspace_terminal_exec "echo hello-prefix-2" (auto-allowed by session prefix!)
+    //   turn 3: workspace_terminal_exec "git status --short" (AskGate -> AllowSessionPrefix "git status:*")
+    //   turn 4: workspace_terminal_exec "git status --porcelain" (auto-allowed by session prefix!)
     //   turn 5: final reply
     let scripts = vec![
         sse_tool_call(
@@ -362,12 +362,12 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         sse_tool_call(
             "call_sup_term1",
             "workspace_terminal_exec",
-            r#"{"command":"echo hello-prefix-1"}"#,
+            r#"{"command":"git status --short"}"#,
         ),
         sse_tool_call(
             "call_sup_term2",
             "workspace_terminal_exec",
-            r#"{"command":"echo hello-prefix-2"}"#,
+            r#"{"command":"git status --porcelain"}"#,
         ),
         sse_text_reply("All workspace steps completed."),
     ];
@@ -509,7 +509,7 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
             req: SendMessageRequest {
                 conversation_id: conv.id.clone(),
                 parent_id: Some(run1.assistant_message_id.clone()),
-                content: "Read, edit notes.txt, and run two echo commands".to_string(),
+                content: "Read, edit notes.txt, and run two git status commands".to_string(),
                 attachments: Vec::new(),
                 model: Some("gpt-4o".to_string()),
                 enable_thinking: false,
@@ -527,18 +527,18 @@ async fn round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e()
         wait_and_resolve_pending_approval(port, &auth_headers, ApprovalDecision::ApproveOnce).await;
     assert!(write_req.summary.contains("notes.txt"));
 
-    // Approval #2: first echo command -> AllowSessionPrefix { prefix: "echo:*" }
+    // Approval #2: first git status command -> AllowSessionPrefix { prefix: "git status:*" }
     let term1_req = wait_and_resolve_pending_approval(
         port,
         &auth_headers,
         ApprovalDecision::AllowSessionPrefix {
-            prefix: "echo:*".to_string(),
+            prefix: "git status:*".to_string(),
         },
     )
     .await;
-    assert!(term1_req.summary.contains("echo hello-prefix-1"));
+    assert!(term1_req.summary.contains("git status --short"));
 
-    // Second echo command must pass WITHOUT a third AskGate approval!
+    // Second git status command must pass WITHOUT a third AskGate approval!
     let trace2 = wait_for_run_completed(port, &auth_headers, &run2.run_id).await;
     assert!(trace2.iter().any(|t| t.event == "run_completed"));
     assert_eq!(

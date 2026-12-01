@@ -33,11 +33,20 @@ pub struct UserRule {
     pub description: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GuardPolicyLoadState {
+    #[default]
+    Ready,
+    DenyAll(String),
+}
+
 /// Active guardrail policy combining immutable `Fixed` rules, customizable `Default`
 /// exceptions, and `Custom` user rules (`Ask | Deny` only).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuardPolicy {
+    #[serde(default)]
+    pub(crate) load_state: GuardPolicyLoadState,
     #[serde(default)]
     pub default_exceptions: Vec<RuleException>,
     #[serde(default)]
@@ -519,7 +528,7 @@ fn collect_submit_targets(actions: &[BrowserAction]) -> String {
     parts.join("\n")
 }
 
-fn evaluate_user_rules(
+pub(crate) fn evaluate_user_rules(
     policy: &GuardPolicy,
     corpus: &str,
     target_host: Option<&str>,
@@ -527,6 +536,21 @@ fn evaluate_user_rules(
     actions_preview: &[String],
     category: RiskCategory,
 ) -> Vec<RiskFinding> {
+    if let GuardPolicyLoadState::DenyAll(reason) = &policy.load_state {
+        let message = format!("[GRD-012] User guard policy is unavailable; all actions denied: {reason}");
+        return vec![RiskFinding {
+            category,
+            kind: AskKind::GuardAction,
+            summary: message.clone(),
+            why_asked: message,
+            matched_rule: "policy.load_failed".to_string(),
+            rule_layer: RuleLayer::Custom,
+            matched_snippet: None,
+            denied_by_policy: true,
+            target_url: target_url.cloned(),
+            actions_preview: actions_preview.to_vec(),
+        }];
+    }
     let mut out = Vec::new();
     let normalized_target = target_host.map(normalize_host);
     for rule in &policy.user_rules {
@@ -809,6 +833,19 @@ pub fn assess_ssh_command_with_policy(
     };
     let preview = vec![format!("ssh {host_clean}: {trimmed}")];
 
+    // Layer 3: Custom user rules with `Deny` take precedence even if default rules are exempted
+    let custom_findings = evaluate_user_rules(
+        policy,
+        trimmed,
+        Some(host_clean),
+        target_url.as_ref(),
+        &preview,
+        RiskCategory::HighRiskSsh,
+    );
+    if let Some(denied) = custom_findings.iter().find(|f| f.denied_by_policy) {
+        return Some(denied.clone());
+    }
+
     // Layer 1: Fixed high-risk SSH rules (never exemptable)
     if let Some((rule_id, snippet)) = find_first_match(&rules.floor_ssh_high_risk, trimmed) {
         let msg = format!(
@@ -826,19 +863,6 @@ pub fn assess_ssh_command_with_policy(
             target_url,
             actions_preview: preview,
         });
-    }
-
-    // Layer 3: Custom user rules with `Deny` take precedence even if default rules are exempted
-    let custom_findings = evaluate_user_rules(
-        policy,
-        trimmed,
-        Some(host_clean),
-        target_url.as_ref(),
-        &preview,
-        RiskCategory::HighRiskSsh,
-    );
-    if let Some(denied) = custom_findings.iter().find(|f| f.denied_by_policy) {
-        return Some(denied.clone());
     }
 
     // Layer 2: Default read-only mode guardrails (per-host exceptions allowed)

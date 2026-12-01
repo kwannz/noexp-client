@@ -45,71 +45,44 @@ pub fn rule_summary_for_id(id: &str, layer: RuleLayer) -> GuardRuleSummary {
 /// Loads all persisted `user_guard_rules` and `guard_rule_exceptions` from `store` into a live
 /// `GuardPolicy`, filtered by target (`"browser"`, `"ssh"`, `"plugin"`, or `"all"`).
 pub fn load_guard_policy_for_target(store: &dyn Store, target: &str) -> GuardPolicy {
-    let mut policy = GuardPolicy::default();
-
-    match store.list_guard_rule_exceptions() {
-        Ok(exceptions) => {
-            for ex in exceptions {
-                if let Err(err) = policy.add_exception(&ex.rule_id, &ex.scope) {
-                    tracing::warn!(
-                        module = "GRD",
-                        code = %err.code(),
-                        rule_id = %ex.rule_id,
-                        scope = %ex.scope,
-                        error = %err,
-                        "Skipping invalid persisted guardrail exception"
-                    );
-                }
+    let load = || -> AppResult<GuardPolicy> {
+        let mut policy = GuardPolicy::default();
+        for ex in store.list_guard_rule_exceptions()? {
+            policy.add_exception(&ex.rule_id, &ex.scope)?;
+        }
+        let wanted = target.trim().to_ascii_lowercase();
+        for rule in store.list_user_guard_rules()? {
+            if !rule.enabled {
+                continue;
+            }
+            let rule_target = rule.target.trim().to_ascii_lowercase();
+            if rule_target.is_empty() || rule_target == "all" || rule_target == "*" || rule_target == wanted {
+                policy.add_user_rule(UserRule {
+                    id: rule.id,
+                    pattern: rule.pattern,
+                    scope_host: None,
+                    action: rule.action,
+                    description: if rule.name.trim().is_empty() {
+                        "Custom user guardrail rule".to_string()
+                    } else {
+                        rule.name
+                    },
+                })?;
             }
         }
+        Ok(policy)
+    };
+    match load() {
+        Ok(policy) => policy,
         Err(err) => {
-            tracing::warn!(
-                module = "GRD",
-                code = "GRD-011",
-                error = %err,
-                "Failed to load guard_rule_exceptions from store; using default policy"
-            );
-        }
-    }
-
-    let wanted = target.trim().to_ascii_lowercase();
-    match store.list_user_guard_rules() {
-        Ok(rules) => {
-            for rule in rules {
-                if !rule.enabled || rule.pattern.trim().is_empty() {
-                    continue;
-                }
-                let rule_target = rule.target.trim().to_ascii_lowercase();
-                if rule_target.is_empty()
-                    || rule_target == "all"
-                    || rule_target == "*"
-                    || rule_target == wanted
-                {
-                    policy.user_rules.push(UserRule {
-                        id: rule.id,
-                        pattern: rule.pattern,
-                        scope_host: None,
-                        action: rule.action,
-                        description: if rule.name.trim().is_empty() {
-                            "Custom user guardrail rule".to_string()
-                        } else {
-                            rule.name
-                        },
-                    });
-                }
+            tracing::error!(module = "GRD", code = "GRD-012", error = %err,
+                "User guard policy could not be loaded; denying all actions");
+            GuardPolicy {
+                load_state: super::rules::GuardPolicyLoadState::DenyAll(err.to_string()),
+                ..GuardPolicy::default()
             }
         }
-        Err(err) => {
-            tracing::warn!(
-                module = "GRD",
-                code = "GRD-012",
-                error = %err,
-                "Failed to load user_guard_rules from store; using default policy"
-            );
-        }
     }
-
-    policy
 }
 
 /// Records every guardrail rule change or reset into `run_trace` (Section 7.4 L675).
