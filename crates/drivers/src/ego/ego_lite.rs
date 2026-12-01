@@ -17,7 +17,7 @@ pub use crate::ego::script::{
 };
 use crate::ego::BrowserDriver;
 use kernel::{
-    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus,
+    AppError, AppResult, BrowserControlState, BrowserSpaceState, BrowserSpaceStatus, ErrorClass,
 };
 
 pub const DEFAULT_SCRIPT_TIMEOUT_MS: u64 = 30_000;
@@ -31,6 +31,18 @@ pub struct EgoLiteConfig {
     pub timeout_ms: u64,
     pub default_max_snapshot_chars: usize,
     pub capture_screenshot: bool,
+    pub disable_auto_discovery: bool,
+}
+
+impl EgoLiteConfig {
+    /// Test-isolated configuration that never auto-discovers a user-installed
+    /// `ego-browser` binary from `$HOME`/`$PATH`/Homebrew.
+    pub fn test_isolated() -> Self {
+        Self {
+            disable_auto_discovery: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for EgoLiteConfig {
@@ -43,6 +55,7 @@ impl Default for EgoLiteConfig {
             timeout_ms: DEFAULT_SCRIPT_TIMEOUT_MS,
             default_max_snapshot_chars: DEFAULT_MAX_SNAPSHOT_CHARS,
             capture_screenshot: true,
+            disable_auto_discovery: false,
         }
     }
 }
@@ -215,6 +228,23 @@ mod cross_platform_tests {
         assert!(rendered.iter().any(|p| p.contains("AppData/Local") && p.ends_with("ego-browser.exe")));
         assert!(rendered.iter().any(|p| p.ends_with("/mock-tools-dir/ego-browser.exe")));
     }
+
+    #[test]
+    fn test_mode_never_auto_discovers_ego_browser_binary() {
+        // Even if the host has ego-browser installed in PATH/HOME/Homebrew,
+        // test config must not auto-discover it unless binary_path or EGO_BROWSER_BIN is explicitly provided.
+        if std::env::var_os("EGO_BROWSER_BIN").is_some() {
+            return;
+        }
+        let cfg = super::EgoLiteConfig::default();
+        let err = super::resolve_binary_for_config(&cfg)
+            .expect_err("test mode without EGO_BROWSER_BIN must not auto-discover host ego-browser");
+        assert_eq!(
+            err.code(),
+            "BRW-050",
+            "expected BRW-050 in test mode without explicit EGO_BROWSER_BIN, got: {err}"
+        );
+    }
 }
 
 fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError> {
@@ -233,6 +263,15 @@ fn resolve_binary_for_config(config: &EgoLiteConfig) -> Result<PathBuf, AppError
         if candidate.is_file() {
             return Ok(candidate);
         }
+    }
+
+    let test_mode_env = matches!(std::env::var("NOEXP_TEST_MODE"), Ok(ref v) if v == "1");
+    if config.disable_auto_discovery || cfg!(test) || test_mode_env {
+        return Err(AppError::coded(
+            "BRW-050",
+            ErrorClass::UserFixable,
+            "ego-browser auto-discovery is disabled in test mode; set EGO_BROWSER_BIN explicitly",
+        ));
     }
 
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));

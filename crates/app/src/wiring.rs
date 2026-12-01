@@ -5,13 +5,15 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
-use drivers::{EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor};
+use drivers::{
+    EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor,
+};
 use kernel::{
     AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
     SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
-use store::SqliteStore;
+use store::{SecretBackendMode, SqliteStore};
 
 use crate::background_tracker::BackgroundTaskTracker;
 use crate::memory_router::RoutedMemoryStore;
@@ -42,13 +44,20 @@ fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
 
 impl AppContext {
     pub fn open(db_path: impl AsRef<Path>) -> AppResult<Self> {
+        let mode = SecretBackendMode::from_non_entrypoint_env()?;
+        Self::open_with_secret_mode(db_path, mode)
+    }
+
+    pub fn open_with_secret_mode(
+        db_path: impl AsRef<Path>,
+        secret_mode: SecretBackendMode,
+    ) -> AppResult<Self> {
         let db_path_ref = db_path.as_ref();
-        let data_dir = db_path_ref
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let sqlite = SqliteStore::open(db_path_ref)?;
+        let data_dir = match db_path_ref.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(parent) => parent.to_path_buf(),
+            None => PathBuf::from("."),
+        };
+        let sqlite = SqliteStore::open_with_secret_mode(db_path_ref, secret_mode)?;
         let store: Arc<dyn Store> = Arc::new(sqlite);
         let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
         let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
@@ -65,7 +74,12 @@ impl AppContext {
 
     pub fn open_in_memory() -> AppResult<Self> {
         let sqlite = SqliteStore::open_in_memory()?;
-        Ok(Self::from_store(Arc::new(sqlite)))
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
+        let browser: Arc<dyn BrowserDriver> =
+            Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
+        let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
+        Ok(Self::with_ports(store, model_client, browser, ssh_driver))
     }
 
     pub fn from_store(store: Arc<dyn Store>) -> Self {

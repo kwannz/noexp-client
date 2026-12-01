@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app::{
-    init_logging, AppContext, InstanceLock, SchedulerHandle, DEFAULT_DB_FILE_NAME,
-    DEFAULT_SCHEDULER_POLL_SECS,
+    init_logging, AppContext, InstanceLock, SchedulerHandle, SecretBackendMode,
+    DEFAULT_DB_FILE_NAME, DEFAULT_SCHEDULER_POLL_SECS,
 };
 use kernel::{AppError, AppResult};
 use tokio::net::TcpListener;
@@ -86,6 +86,7 @@ pub struct ServerConfig {
     pub bind_addr: IpAddr,
     pub allow_lan: bool,
     pub allowed_hosts: Vec<String>,
+    pub secret_backend: SecretBackendMode,
 }
 
 impl Default for ServerConfig {
@@ -97,12 +98,14 @@ impl Default for ServerConfig {
             bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
             allow_lan: false,
             allowed_hosts: Vec::new(),
+            secret_backend: SecretBackendMode::File,
         }
     }
 }
 
 impl ServerConfig {
     /// Applies `NOEXP_BIND_ADDR`, `NOEXP_ALLOW_LAN`, and `NOEXP_ALLOWED_HOSTS` environment overrides.
+    /// Keeps `secret_backend = SecretBackendMode::File` so library/test callers never touch OS keychain.
     pub fn from_env() -> Result<Self, String> {
         let mut cfg = Self::default();
         if let Ok(raw_lan) = std::env::var(ENV_NOEXP_ALLOW_LAN) {
@@ -129,6 +132,15 @@ impl ServerConfig {
                 cfg.allowed_hosts.push(host.to_string());
             }
         }
+        Ok(cfg)
+    }
+
+    /// Production `server` binary entrypoint configuration: selects OS keychain unless
+    /// `NOEXP_SECRET_BACKEND=file` or `NOEXP_TEST_MODE=1` is explicitly configured.
+    pub fn from_entrypoint_env() -> Result<Self, String> {
+        let mut cfg = Self::from_env()?;
+        cfg.secret_backend =
+            SecretBackendMode::from_entrypoint_env().map_err(|err| err.to_string())?;
         Ok(cfg)
     }
 
@@ -252,7 +264,7 @@ pub async fn start_server(config: ServerConfig) -> AppResult<StartedServer> {
             let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(parent)?;
         }
     }
-    let ctx = AppContext::open(&config.db_path)?;
+    let ctx = AppContext::open_with_secret_mode(&config.db_path, config.secret_backend)?;
     start_server_with_context_and_config(ctx, config, Some(instance_lock)).await
 }
 

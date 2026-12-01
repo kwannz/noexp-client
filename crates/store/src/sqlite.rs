@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::presets::{default_presets, BUILTIN_PRESETS_VERSION};
-use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend};
+use crate::secrets::{KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode};
 use crate::DbResultExt;
 use kernel::{AppError, AppResult, GlobalConfig, ScenarioPreset};
 
@@ -16,13 +16,22 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> AppResult<Self> {
+        let mode = SecretBackendMode::from_non_entrypoint_env()?;
+        Self::open_with_secret_mode(path, mode)
+    }
+
+    pub fn open_with_secret_mode(
+        path: impl AsRef<Path>,
+        mode: SecretBackendMode,
+    ) -> AppResult<Self> {
         let path_ref = path.as_ref();
         if let Some(parent) = path_ref.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let secrets: Arc<dyn SecretBackend> = Arc::new(KeyringSecretStore::for_db_path(path_ref)?);
+        let secrets: Arc<dyn SecretBackend> =
+            Arc::new(KeyringSecretStore::for_db_path_with_mode(path_ref, mode)?);
         Self::open_with_secret_backend(path_ref, secrets)
     }
 

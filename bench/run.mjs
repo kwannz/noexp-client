@@ -8,9 +8,9 @@
 // scenarios and writes bench/results/<timestamp>.json and bench/results/latest.md.
 //
 // Options:
-//   --only=A,B,C,D,E,I,F,H,G,P,J  run only these groups (default: all).
+//   --only=A,B,C,D,E,I,F,H,G,P,J,S  run only these groups (default: all).
 //                         A-E: first wave. I guards, F memory, H delegation, G compaction,
-//                         P cross-cutting probes, J external capabilities: second wave.
+//                         P cross-cutting probes, J external capabilities, S keychain isolation: second wave.
 //   --skip-build          use the existing dist/ and target/<profile>/server
 //   --profile=release     benchmark target/release/server (default: debug, as in the README)
 //   --quick               skip the two "hangs forever" scenarios and stop the large-history
@@ -45,6 +45,7 @@ import { runDelegation } from "./scenarios/delegation.mjs";
 import { runCompaction } from "./scenarios/compaction.mjs";
 import { runProbes } from "./scenarios/probes.mjs";
 import { runExternal } from "./scenarios/external.mjs";
+import { runKeychain } from "./scenarios/keychain.mjs";
 
 const benchDir = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(benchDir, "..");
@@ -228,6 +229,12 @@ async function main() {
     if (want("E")) {
       say("group E: static facts");
       await runStatic(ctx);
+    }
+    if (want("S")) {
+      say("group S: keychain isolation");
+      const g0 = Date.now();
+      await runKeychain(ctx);
+      say(`group S done in ${((Date.now() - g0) / 1000).toFixed(1)} s`);
     }
 
     // Where did the servers write?

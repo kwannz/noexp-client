@@ -55,7 +55,12 @@ export async function startServer(opts) {
   const tSpawn = performance.now();
   const child = spawn(opts.binary, ["--port", "0", "--db", dbPath, "--dist", opts.distDir], {
     cwd: opts.dataDir,
-    env: { ...process.env, EGO_BROWSER_BIN: stubPath },
+    env: {
+      ...process.env,
+      NOEXP_TEST_MODE: "1",
+      NOEXP_SECRET_BACKEND: "file",
+      EGO_BROWSER_BIN: stubPath,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   live.add(child);

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use server::ServerConfig;
 
 fn parse_config_from_args() -> Result<ServerConfig, String> {
-    let mut config = ServerConfig::from_env()?;
+    let mut config = ServerConfig::from_entrypoint_env()?;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
