@@ -251,7 +251,7 @@ impl AppContext {
 pub fn validate_semver_tag(tag: &str) -> AppResult<()> {
     let Some(rest) = tag.strip_prefix('v') else {
         return Err(AppError::InvalidInput(format!(
-            "Invalid version tag '{tag}': expected semantic version like v0.3.0"
+            "Invalid version tag '{tag}': expected semantic version like v0.1.0"
         )));
     };
     let (core, prerelease) = match rest.split_once('-') {
@@ -265,7 +265,7 @@ pub fn validate_semver_tag(tag: &str) -> AppResult<()> {
             .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
     {
         return Err(AppError::InvalidInput(format!(
-            "Invalid version tag '{tag}': expected vMAJOR.MINOR.PATCH (e.g. v0.3.0)"
+            "Invalid version tag '{tag}': expected vMAJOR.MINOR.PATCH (e.g. v0.1.0)"
         )));
     }
     if let Some(pre) = prerelease {

@@ -307,7 +307,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "versions.tagLabel": "Git 標籤（vX.Y.Z）",
   "versions.summaryLabel": "版本摘要",
   "versions.changesLabel": "核心變更（每行一條）",
-  "versions.invalidTag": "標籤必須符合語意化版本格式（例如 v0.4.0）。",
+  "versions.invalidTag": "標籤必須符合語意化版本格式（例如 v0.1.0）。",
   "versions.copyMarkdown": "複製 CHANGELOG 片段",
   "versions.copied": "已複製",
   "versions.changesCount": "{count} 項更新",

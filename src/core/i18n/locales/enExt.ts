@@ -328,7 +328,7 @@ export const enExt = {
   "versions.tagLabel": "Git Tag (vX.Y.Z)",
   "versions.summaryLabel": "Release Summary",
   "versions.changesLabel": "Key Changes (one per line)",
-  "versions.invalidTag": "Tag must follow semantic version format (e.g. v0.4.0).",
+  "versions.invalidTag": "Tag must follow semantic version format (e.g. v0.1.0).",
   "versions.copyMarkdown": "Copy CHANGELOG Entry",
   "versions.copied": "Copied",
   "versions.changesCount": "{count} highlights",

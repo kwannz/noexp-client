@@ -47,7 +47,7 @@ export function VersionTab() {
   const [milestones, setMilestones] = useState<VersionMilestone[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftTag, setDraftTag] = useState("v0.4.0");
+  const [draftTag, setDraftTag] = useState("v0.1.0");
   const [draftSummary, setDraftSummary] = useState("");
   const [draftChanges, setDraftChanges] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
