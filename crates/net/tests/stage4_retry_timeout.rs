@@ -209,7 +209,7 @@ async fn r07_first_byte_timeout_triggers_promptly_when_gateway_hangs() {
         .expect_err("hanging gateway should hit first-byte timeout");
 
     let elapsed = start.elapsed();
-    assert!(err.retryable, "timeout must be retryable");
+    assert!(!err.retryable, "B9: the first-byte wait budget must not restart through retries");
     assert!(
         err.error.to_string().contains("first-byte timeout"),
         "expected first-byte timeout message, got: {}",
@@ -285,14 +285,98 @@ async fn r07_chunk_idle_timeout_stops_retries_and_preserves_partial_stream() {
 }
 
 #[test]
-fn r07_large_prompt_scales_first_byte_timeout_up_to_cap() {
-    let small = effective_first_byte_timeout(DEFAULT_FIRST_BYTE_TIMEOUT, 2_048);
-    assert_eq!(small, DEFAULT_FIRST_BYTE_TIMEOUT);
+fn r07_first_byte_wait_is_bounded_and_preserves_shorter_overrides() {
+    assert_eq!(effective_first_byte_timeout(DEFAULT_FIRST_BYTE_TIMEOUT), DEFAULT_FIRST_BYTE_TIMEOUT);
+    assert_eq!(effective_first_byte_timeout(Duration::from_secs(180)), MAX_FIRST_BYTE_TIMEOUT);
+    let shorter = Duration::from_millis(80);
+    assert_eq!(effective_first_byte_timeout(shorter), shorter);
+}
 
-    let medium = effective_first_byte_timeout(DEFAULT_FIRST_BYTE_TIMEOUT, 1_000_000);
-    assert!(medium > DEFAULT_FIRST_BYTE_TIMEOUT);
-    assert!(medium < MAX_FIRST_BYTE_TIMEOUT);
+#[tokio::test]
+async fn b9_stream_options_fallback_shares_the_first_byte_deadline() {
+    const FIRST_BYTE_BUDGET: Duration = Duration::from_millis(200);
+    const REJECTION_DELAY: Duration = Duration::from_millis(150);
+    const WALL_LIMIT: Duration = Duration::from_millis(300);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let server_hits = hits.clone();
+    let server = tokio::spawn(async move {
+        let (mut first, _) = listener.accept().await.unwrap();
+        let mut buf = [0_u8; 4096];
+        assert!(first.read(&mut buf).await.unwrap() > 0);
+        server_hits.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(REJECTION_DELAY).await;
+        let body = r#"{"error":{"message":"stream_options unsupported"}}"#;
+        let response = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        first.write_all(response.as_bytes()).await.unwrap();
+        let (mut second, _) = listener.accept().await.unwrap();
+        assert!(second.read(&mut buf).await.unwrap() > 0);
+        server_hits.fetch_add(1, Ordering::SeqCst);
+        // A real second connection that never receives response headers.
+        let mut remaining = Vec::new();
+        second.read_to_end(&mut remaining).await.unwrap();
+    });
+    let client = HttpModelClient::with_default_client_timeouts(FIRST_BYTE_BUDGET, FIRST_BYTE_BUDGET);
+    let config = test_config(format!("http://{addr}/v1"));
+    let messages = [json!({"role":"user", "content":"hello"})];
+    let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+    let started = Instant::now();
+    let result = client.stream_turn(ModelStreamRequest {
+        is_claude: false, config: &config, model_id: "gpt-4.1", enable_thinking: false,
+        openai_messages: &messages, openai_tools: &[], claude_system: "",
+        claude_messages: &[], claude_tools: &[],
+    }, &mut cancel_rx, &|_, _| {}).await;
+    let elapsed = started.elapsed();
+    server.await.unwrap();
+    assert!(result.is_err());
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert!(elapsed < WALL_LIMIT, "B9: compatibility fallback restarted the first-byte budget: {elapsed:?}");
+}
 
-    let huge = effective_first_byte_timeout(DEFAULT_FIRST_BYTE_TIMEOUT, 10_000_000);
-    assert_eq!(huge, MAX_FIRST_BYTE_TIMEOUT);
+#[tokio::test]
+async fn timeouts_keep_the_original_deadline_when_cancel_sender_closes() {
+    const WAIT_BUDGET: Duration = Duration::from_millis(200);
+    const SENDER_CLOSE_DELAY: Duration = Duration::from_millis(150);
+    const WALL_LIMIT: Duration = Duration::from_millis(300);
+    for streaming in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            if streaming {
+                let body = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n", body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            let mut remaining = Vec::new();
+            socket.read_to_end(&mut remaining).await.unwrap();
+        });
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let close_sender = tokio::spawn(async move {
+            tokio::time::sleep(SENDER_CLOSE_DELAY).await;
+            drop(cancel_tx);
+        });
+        let config = test_config(format!("http://{addr}/v1"));
+        let client = HttpModelClient::with_default_client_timeouts(WAIT_BUDGET, WAIT_BUDGET);
+        let messages = [json!({"role":"user", "content":"hello"})];
+        let started = Instant::now();
+        let err = client.stream_turn(ModelStreamRequest {
+            is_claude: false, config: &config, model_id: "gpt-4.1", enable_thinking: false,
+            openai_messages: &messages, openai_tools: &[], claude_system: "",
+            claude_messages: &[], claude_tools: &[],
+        }, &mut cancel_rx, &|_, _| {}).await.unwrap_err();
+        let elapsed = started.elapsed();
+        server.await.unwrap();
+        close_sender.await.unwrap();
+        assert_eq!(err.partial_content, if streaming { "partial" } else { "" });
+        assert!(elapsed < WALL_LIMIT, "streaming={streaming}: closing the cancel sender restarted the deadline: {elapsed:?}");
+    }
 }

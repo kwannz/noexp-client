@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [v0.1.0] - 2026-12-01
 
+- **Card 1.1 / B9 — bounded unresponsive gateways:** first-byte timeouts terminate the turn, prompt size no longer extends the 60-second budget, and the `stream_options` compatibility request uses the remaining deadline. The 70-second benchmark threshold is unchanged.
+
 - **Card 1.1 / B8 — bounded stalled streams:** the SSE idle timeout is terminal for the turn, retaining the partial reply. The existing 90-second idle budget is no longer multiplied by retries; the 100-second benchmark threshold is unchanged.
 
 - **Card 1.3 — secret backend configuration:** select the existing OS-keychain path or a real `0600` file backend through `NOEXP_SECRET_BACKEND`. `NOEXP_TEST_MODE=1` prevents OS-keychain reads, writes and deletes with a `STO-016` assertion. Invalid configuration is rejected before opening storage; temporary-file persistence and the OS-access guard have executable regression coverage.
