@@ -589,6 +589,36 @@ impl AppContext {
         Ok(profile)
     }
 
+    pub async fn add_ssh_port_forward(
+        &self,
+        profile_id: &str,
+        local_port: u16,
+        remote_port: u16,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshHostSummary> {
+        let profile = self
+            .ssh
+            .add_port_forward(profile_id, local_port, remote_port)
+            .await?;
+        sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
+        Ok(profile)
+    }
+
+    pub async fn cancel_ssh_port_forward(
+        &self,
+        profile_id: &str,
+        local_port: u16,
+        remote_port: u16,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshHostSummary> {
+        let profile = self
+            .ssh
+            .cancel_port_forward(profile_id, local_port, remote_port)
+            .await?;
+        sink.emit(RunEvent::SshStatusUpdated(profile.clone()));
+        Ok(profile)
+    }
+
     pub async fn execute_ssh_command(
         &self,
         req: SshExecRequest,

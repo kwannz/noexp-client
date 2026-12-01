@@ -16,7 +16,7 @@ use crate::types::{
     MemorySearchHit, MessageNode, MessageRole,
     ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
     PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, ReasoningEffort, RunPhase, ScheduleJob,
-    ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState,
+    ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig, SshHostState, SshPortForward,
     StoredOutput, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage,
     UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus, WorkflowState, WorkspaceStatus,
 };
@@ -208,6 +208,8 @@ pub trait SshDriver: Send + Sync {
     async fn connect(&self, host: &SshHostConfig) -> AppResult<SshHostState>;
     async fn disconnect(&self, host: &SshHostConfig) -> AppResult<()>;
     async fn run_command(&self, host: &SshHostConfig, command: &str, timeout: Duration, cancel_rx: Option<watch::Receiver<bool>>) -> AppResult<SshRawOutput>;
+    async fn forward_port(&self, _host: &SshHostConfig, _local_port: u16, _remote_port: u16) -> AppResult<SshPortForward> { Err(AppError::Ssh("Port forwarding unsupported".to_string())) }
+    async fn cancel_forward(&self, _host: &SshHostConfig, _local_port: u16, _remote_port: u16) -> AppResult<bool> { Ok(false) }
 }
 
 /// 7. MCP plugin host port (`crates/drivers`, Section 6.9).

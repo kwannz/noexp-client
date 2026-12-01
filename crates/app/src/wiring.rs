@@ -140,7 +140,15 @@ impl AppContext {
         }
 
         let approval_gate = Arc::new(AskGate::new());
-        let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
+        let background_tracker = Arc::new(BackgroundTaskTracker::new());
+        let event_log = Arc::new(EventReplayLog::new());
+        let ssh_log = Arc::clone(&event_log);
+        let ssh_status_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {
+            let _sequenced = ssh_log.publish(event);
+        });
+        let ssh = Arc::new(
+            SshManager::new(Arc::clone(&store), ssh_driver).with_status_sink(ssh_status_sink),
+        );
         let data_dir = secrets_dir.as_ref().to_path_buf();
         let memory = Arc::new(RoutedMemoryStore::open(
             Arc::clone(&store),
@@ -152,8 +160,6 @@ impl AppContext {
             Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =
             Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
-        let background_tracker = Arc::new(BackgroundTaskTracker::new());
-        let event_log = Arc::new(EventReplayLog::new());
         let wakeup_log = Arc::clone(&event_log);
         let wakeup_tracker = Arc::clone(&background_tracker);
         let wakeup_sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| {

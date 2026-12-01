@@ -490,6 +490,46 @@ pub async fn disconnect_ssh_profile(
 }
 
 #[tauri::command]
+pub async fn add_ssh_port_forward(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    profile_id: String,
+    local_port: u16,
+    remote_port: u16,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::AddSshPortForward {
+            profile_id,
+            local_port,
+            remote_port,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_ssh_port_forward(
+    app: AppHandle,
+    state: State<'_, AppContext>,
+    profile_id: String,
+    local_port: u16,
+    remote_port: u16,
+) -> AppResult<Value> {
+    dispatch_tauri(
+        app,
+        state,
+        Command::CancelSshPortForward {
+            profile_id,
+            local_port,
+            remote_port,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn execute_ssh_command(
     app: AppHandle,
     state: State<'_, AppContext>,

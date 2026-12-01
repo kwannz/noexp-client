@@ -18,7 +18,7 @@ use kernel::{
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
     RunStartedResponse, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
-    SshExecResult, SshHostConfig, SshHostState, SshHostSummary, StoredOutput, TerminalExecRequest,
+    SshExecResult, SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
     TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceHookSummary, WorkspaceStatus,
@@ -71,6 +71,7 @@ fn export_all_to_dir(dir: &Path) {
     ConversationPalaceMount::export_all_to(dir).expect("export ConversationPalaceMount");
     StoredOutput::export_all_to(dir).expect("export StoredOutput");
     SshHostState::export_all_to(dir).expect("export SshHostState");
+    SshPortForward::export_all_to(dir).expect("export SshPortForward");
     SshHostConfig::export_all_to(dir).expect("export SshHostConfig");
     SshHostSummary::export_all_to(dir).expect("export SshHostSummary");
     SshConfigAlias::export_all_to(dir).expect("export SshConfigAlias");

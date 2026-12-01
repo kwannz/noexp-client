@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  ExternalLink,
   FileText,
   Lock,
+  Network,
   Play,
   Plus,
   Plug,
@@ -46,6 +48,17 @@ interface SshDrawerProps {
   onDeleteProfile: (profileId: string) => Promise<void>;
   onConnectProfile: (profileId: string, readOnlyMode: boolean) => Promise<void>;
   onDisconnectProfile: (profileId: string) => Promise<void>;
+  onAddPortForward?: (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => Promise<void>;
+  onCancelPortForward?: (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => Promise<void>;
+  onOpenForwardInPreview?: (localPort: number) => void;
   onExecuteCommand: (
     profileId: string,
     command: string,
@@ -109,6 +122,9 @@ export function SshDrawer({
   onDeleteProfile,
   onConnectProfile,
   onDisconnectProfile,
+  onAddPortForward,
+  onCancelPortForward,
+  onOpenForwardInPreview,
   onExecuteCommand,
   onCancelActiveRun,
   onFetchOffloadedRef,
@@ -130,6 +146,9 @@ export function SshDrawer({
   const [expandedRef, setExpandedRef] = useState<StoredOutput | null>(null);
   const [loadingRef, setLoadingRef] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [localPortInput, setLocalPortInput] = useState("8080");
+  const [remotePortInput, setRemotePortInput] = useState("3000");
+  const [forwardingBusy, setForwardingBusy] = useState(false);
 
   const loadConfigAliases = useCallback(async () => {
     if (!onListConfigAliases) return;
@@ -536,7 +555,9 @@ export function SshDrawer({
                     }
                   >
                     <Plug className="h-3.5 w-3.5" />
-                    {t("common.connect")}
+                    {selected.state === "failed"
+                      ? t("ssh.retryConnect")
+                      : t("common.connect")}
                   </Button>
                 )}
                 {selectedStateMeta?.showDisconnectButton && (
@@ -552,12 +573,152 @@ export function SshDrawer({
                 )}
               </div>
 
+              {selected.state === "reconnecting" &&
+                typeof selected.reconnectAttempt === "number" && (
+                  <div className="rounded-lg bg-[var(--accent-warm-soft)] border border-accent-warm/35 px-2.5 py-1.5 text-[11.5px] text-accent-warm">
+                    {t("ssh.reconnectingAttempt", {
+                      attempt: selected.reconnectAttempt,
+                    })}
+                  </div>
+                )}
+
               {selectedStateMeta?.isDirectAvailable && (
                 <p className="text-[11px] text-ink-muted leading-snug">
                   {t("ssh.directAvailableHint")}
                 </p>
               )}
             </div>
+
+            {/* Port Forwarding (R12 — reuses existing OpenSSH ControlMaster) */}
+            {onAddPortForward && (
+              <div
+                data-testid="ssh-port-forwards-panel"
+                className="rounded-xl bg-canvas border border-hairline p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-primary">
+                    <Network className="h-3.5 w-3.5 text-accent-cool" />
+                    {t("ssh.portForwards.title")}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-ink-muted">
+                    {selected.forwards?.length ?? 0}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-center">
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={localPortInput}
+                    onChange={(e) => setLocalPortInput(e.target.value)}
+                    placeholder={t("ssh.portForwards.localPort")}
+                    aria-label={t("ssh.portForwards.localPort")}
+                    className="h-8 px-2 rounded-lg bg-elevated border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-cool/60"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={remotePortInput}
+                    onChange={(e) => setRemotePortInput(e.target.value)}
+                    placeholder={t("ssh.portForwards.remotePort")}
+                    aria-label={t("ssh.portForwards.remotePort")}
+                    className="h-8 px-2 rounded-lg bg-elevated border border-hairline font-mono text-[12px] text-ink-primary focus:outline-none focus:border-accent-cool/60"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0"
+                    disabled={
+                      forwardingBusy ||
+                      selected.state === "reconnecting" ||
+                      !(Number(localPortInput) > 0 && Number(remotePortInput) > 0)
+                    }
+                    onClick={() => {
+                      const lp = Number(localPortInput);
+                      const rp = Number(remotePortInput);
+                      if (
+                        !Number.isInteger(lp) ||
+                        !Number.isInteger(rp) ||
+                        lp < 1 ||
+                        lp > 65535 ||
+                        rp < 1 ||
+                        rp > 65535
+                      ) {
+                        return;
+                      }
+                      setForwardingBusy(true);
+                      void onAddPortForward(selected.id, lp, rp).finally(() => {
+                        setForwardingBusy(false);
+                      });
+                    }}
+                  >
+                    <Plus className="h-3 w-3" />
+                    {t("ssh.portForwards.add")}
+                  </Button>
+                </div>
+
+                {!selected.forwards || selected.forwards.length === 0 ? (
+                  <p className="text-[11px] text-ink-muted">
+                    {t("ssh.portForwards.empty")}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {selected.forwards.map((fwd) => (
+                      <div
+                        key={`${fwd.localPort}-${fwd.remotePort}`}
+                        className="rounded-lg border border-hairline bg-elevated/60 px-2.5 py-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11.5px] text-ink-primary truncate">
+                            127.0.0.1:{fwd.localPort} {"->"} localhost:{fwd.remotePort}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {onOpenForwardInPreview && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => onOpenForwardInPreview(fwd.localPort)}
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                <span>{t("ssh.portForwards.openPreview")}</span>
+                              </Button>
+                            )}
+                            {onCancelPortForward && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6 text-ink-muted hover:text-accent-rose"
+                                aria-label={t("ssh.portForwards.cancel")}
+                                title={t("ssh.portForwards.cancel")}
+                                onClick={() =>
+                                  void onCancelPortForward(
+                                    selected.id,
+                                    fwd.localPort,
+                                    fwd.remotePort,
+                                  )
+                                }
+                              >
+                                <X className="h-3 w-3" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                        {fwd.notice && (
+                          <p className="text-[10.5px] text-accent-warm leading-snug">
+                            {fwd.notice}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Quick Command Runner */}
             <div className="rounded-xl bg-canvas border border-hairline p-3.5 space-y-2.5">

@@ -6,9 +6,14 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::context::store_large_output;
+use crate::tools::ssh_reconnect::{
+    compute_reconnect_backoff, SshConnectionState, SshRuntimeRegistry, SSH_RECONNECTING_ERROR_MESSAGE,
+    SSH_RECONNECT_BASE_BACKOFF, SSH_RECONNECT_MAX_BACKOFF, SSH_RECONNECT_MAX_DURATION,
+};
 use kernel::{
-    AppError, AppResult, StoredOutput, SshConfigAlias, SshDriver, SshExecResult, SshHostConfig,
-    SshHostState, SshHostSummary, Store, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    AppError, AppResult, ErrorClass, EventSink, RunEvent, SshConfigAlias, SshDriver, SshExecResult,
+    SshHostConfig, SshHostState, SshHostSummary, SshPortForward, Store, StoredOutput,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 
 pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
@@ -31,6 +36,11 @@ pub struct SshManager {
     executor: Arc<dyn SshDriver>,
     command_timeout: Duration,
     probe_cache: Arc<Mutex<Option<SshProbeCacheEntry>>>,
+    runtime: Arc<SshRuntimeRegistry>,
+    status_sink: Option<Arc<dyn EventSink>>,
+    reconnect_base_backoff: Duration,
+    reconnect_max_backoff: Duration,
+    reconnect_max_duration: Duration,
 }
 
 impl SshManager {
@@ -40,7 +50,184 @@ impl SshManager {
             executor,
             command_timeout: Duration::from_secs(DEFAULT_SSH_TIMEOUT_SECS),
             probe_cache: Arc::new(Mutex::new(None)),
+            runtime: Arc::new(SshRuntimeRegistry::new()),
+            status_sink: None,
+            reconnect_base_backoff: SSH_RECONNECT_BASE_BACKOFF,
+            reconnect_max_backoff: SSH_RECONNECT_MAX_BACKOFF,
+            reconnect_max_duration: SSH_RECONNECT_MAX_DURATION,
         }
+    }
+
+    pub fn with_status_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
+        self.status_sink = Some(sink);
+        self
+    }
+
+    // integration-test-hook: crates/core/src/tools/ssh_manager.rs
+    #[cfg(test)]
+    fn with_reconnect_timing(
+        mut self,
+        base: Duration,
+        max_backoff: Duration,
+        max_duration: Duration,
+    ) -> Self {
+        self.reconnect_base_backoff = base;
+        self.reconnect_max_backoff = max_backoff;
+        self.reconnect_max_duration = max_duration;
+        self
+    }
+
+    fn emit_summary(&self, summary: &SshHostSummary) {
+        if let Some(ref sink) = self.status_sink {
+            sink.emit(RunEvent::SshStatusUpdated(summary.clone()));
+        }
+    }
+
+    fn summary_from_runtime(&self, cfg: &SshHostConfig, override_state: Option<SshHostState>, override_err: Option<String>) -> SshHostSummary {
+        let snap = self.runtime.snapshot(&cfg.id);
+        let state = match override_state {
+            Some(s) => s,
+            None => snap.state.to_host_state(),
+        };
+        let (reconnect_attempt, reconnect_since) = snap.state.reconnect_meta();
+        let last_error = match override_err {
+            Some(e) => Some(e),
+            None => snap.last_error,
+        };
+        SshHostSummary {
+            id: cfg.id.clone(),
+            alias: cfg.alias.clone(),
+            label: cfg.label.clone(),
+            read_only_mode: cfg.read_only_mode,
+            state,
+            last_error,
+            updated_at: cfg.updated_at.clone(),
+            forwards: snap.forwards,
+            reconnect_attempt,
+            reconnect_since,
+        }
+    }
+
+    fn trigger_reconnect(&self, host: SshHostConfig) {
+        let since = Utc::now().to_rfc3339();
+        let Some(mut cancel_rx) = self.runtime.begin_reconnecting(&host.id, since.clone()) else {
+            return;
+        };
+        self.invalidate_probe_cache();
+        tracing::warn!(
+            module = "SSH",
+            code = "SSH-024",
+            profile_id = %host.id,
+            alias = %host.alias,
+            since = %since,
+            "OpenSSH ControlMaster lost; starting exponential-backoff auto-reconnect"
+        );
+        self.emit_summary(&self.summary_from_runtime(&host, None, None));
+
+        let mgr = self.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let mut attempt: u32 = 1;
+            loop {
+                let delay = compute_reconnect_backoff(
+                    attempt,
+                    mgr.reconnect_base_backoff,
+                    mgr.reconnect_max_backoff,
+                );
+                let cancelled = tokio::select! {
+                    biased;
+                    _ = async {
+                        while !*cancel_rx.borrow() {
+                            if cancel_rx.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    } => true,
+                    _ = tokio::time::sleep(delay) => false,
+                };
+                if cancelled || *cancel_rx.borrow() {
+                    return;
+                }
+
+                match mgr.executor.connect(&host).await {
+                    Ok(live_state) => {
+                        let prior_forwards = mgr.runtime.mark_connected(&host.id);
+                        let restored = mgr.restore_forwards(&host, prior_forwards).await;
+                        mgr.runtime.replace_forwards(&host.id, restored);
+                        mgr.invalidate_probe_cache();
+                        tracing::info!(
+                            module = "SSH",
+                            code = "SSH-020",
+                            profile_id = %host.id,
+                            alias = %host.alias,
+                            attempt,
+                            "OpenSSH ControlMaster reconnected and restored active port forwards"
+                        );
+                        mgr.emit_summary(&mgr.summary_from_runtime(&host, Some(live_state), None));
+                        return;
+                    }
+                    Err(err) => {
+                        let elapsed = started.elapsed();
+                        let err_msg = format!(
+                            "{SSH_RECONNECTING_ERROR_MESSAGE} (attempt {attempt}: {err})"
+                        );
+                        tracing::warn!(
+                            module = "SSH",
+                            code = "SSH-022",
+                            profile_id = %host.id,
+                            alias = %host.alias,
+                            attempt,
+                            elapsed_secs = elapsed.as_secs(),
+                            error = %err,
+                            "OpenSSH auto-reconnect attempt failed"
+                        );
+                        if elapsed >= mgr.reconnect_max_duration {
+                            let reason = format!(
+                                "SSH auto-reconnect stopped after {} consecutive failures over {}s (last error: {err}). Click Connect to retry manually.",
+                                attempt,
+                                elapsed.as_secs()
+                            );
+                            mgr.runtime.mark_failed(&host.id, reason);
+                            mgr.invalidate_probe_cache();
+                            mgr.emit_summary(&mgr.summary_from_runtime(&host, None, None));
+                            return;
+                        }
+                        attempt = attempt.saturating_add(1);
+                        mgr.runtime.update_reconnect_attempt(&host.id, attempt, err_msg);
+                        mgr.emit_summary(&mgr.summary_from_runtime(&host, None, None));
+                    }
+                }
+            }
+        });
+    }
+
+    async fn restore_forwards(
+        &self,
+        host: &SshHostConfig,
+        forwards: Vec<SshPortForward>,
+    ) -> Vec<SshPortForward> {
+        let mut restored = Vec::with_capacity(forwards.len());
+        for fwd in forwards {
+            match self
+                .executor
+                .forward_port(host, fwd.local_port, fwd.remote_port)
+                .await
+            {
+                Ok(active) => restored.push(active),
+                Err(err) => {
+                    tracing::warn!(
+                        module = "SSH",
+                        code = "SSH-025",
+                        alias = %host.alias,
+                        local_port = fwd.local_port,
+                        remote_port = fwd.remote_port,
+                        error = %err,
+                        "Failed to restore SSH port forward after reconnect"
+                    );
+                }
+            }
+        }
+        restored
     }
 
     fn invalidate_probe_cache(&self) {
@@ -84,7 +271,17 @@ impl SshManager {
         cfg: SshHostConfig,
         last_error: Option<String>,
     ) -> SshHostSummary {
-        let state = match self.executor.check_state(&cfg).await {
+        let snap = self.runtime.snapshot(&cfg.id);
+        if matches!(
+            snap.state,
+            SshConnectionState::Connecting
+                | SshConnectionState::Reconnecting { .. }
+                | SshConnectionState::Failed { .. }
+        ) {
+            return self.summary_from_runtime(&cfg, None, last_error);
+        }
+
+        let probed = match self.executor.check_state(&cfg).await {
             Ok(s) => s,
             Err(err) => {
                 tracing::warn!(
@@ -96,15 +293,13 @@ impl SshManager {
                 SshHostState::Disconnected
             }
         };
-        SshHostSummary {
-            id: cfg.id,
-            alias: cfg.alias,
-            label: cfg.label,
-            read_only_mode: cfg.read_only_mode,
-            state,
-            last_error,
-            updated_at: cfg.updated_at,
+
+        if snap.state == SshConnectionState::Connected && probed == SshHostState::Disconnected {
+            self.trigger_reconnect(cfg.clone());
+            return self.summary_from_runtime(&cfg, None, last_error);
         }
+
+        self.summary_from_runtime(&cfg, Some(probed), last_error)
     }
 
     pub async fn list_profiles(&self) -> AppResult<Vec<SshHostSummary>> {
@@ -163,6 +358,7 @@ impl SshManager {
     }
 
     pub fn delete_profile(&self, profile_id: &str) -> AppResult<bool> {
+        self.runtime.remove_host(profile_id);
         let deleted = self.store.delete_ssh_profile(profile_id)?;
         self.invalidate_probe_cache();
         Ok(deleted)
@@ -178,28 +374,106 @@ impl SshManager {
             cfg.read_only_mode = read_only_mode;
             cfg = self.store.save_ssh_profile(&cfg)?;
         }
-        let state = self.executor.connect(&cfg).await?;
+        self.runtime.mark_connecting(&cfg.id);
         self.invalidate_probe_cache();
-        Ok(SshHostSummary {
-            id: cfg.id,
-            alias: cfg.alias,
-            label: cfg.label,
-            read_only_mode: cfg.read_only_mode,
-            state,
-            last_error: None,
-            updated_at: cfg.updated_at,
-        })
+        self.emit_summary(&self.summary_from_runtime(&cfg, None, None));
+
+        match self.executor.connect(&cfg).await {
+            Ok(state) => {
+                let prior_forwards = self.runtime.mark_connected(&cfg.id);
+                if !prior_forwards.is_empty() {
+                    let restored = self.restore_forwards(&cfg, prior_forwards).await;
+                    self.runtime.replace_forwards(&cfg.id, restored);
+                }
+                self.invalidate_probe_cache();
+                let summary = self.summary_from_runtime(&cfg, Some(state), None);
+                self.emit_summary(&summary);
+                Ok(summary)
+            }
+            Err(err) => {
+                self.runtime.mark_failed(&cfg.id, err.to_string());
+                self.invalidate_probe_cache();
+                let summary = self.summary_from_runtime(&cfg, None, Some(err.to_string()));
+                self.emit_summary(&summary);
+                Err(err)
+            }
+        }
     }
 
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let cfg = self.store.get_ssh_profile(profile_id)?;
+        self.runtime.mark_disconnected(&cfg.id, true);
         self.executor.disconnect(&cfg).await?;
         self.invalidate_probe_cache();
-        Ok(self.build_summary(cfg, None).await)
+        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Disconnected), None);
+        self.emit_summary(&summary);
+        Ok(summary)
+    }
+
+    /// Adds a local port forward (`ssh -O forward -L <local>:localhost:<remote> <alias>`)
+    /// reusing the existing ControlMaster connection and recording it on the host state (R12).
+    pub async fn add_port_forward(
+        &self,
+        profile_id: &str,
+        local_port: u16,
+        remote_port: u16,
+    ) -> AppResult<SshHostSummary> {
+        let host = self.store.get_ssh_profile(profile_id)?;
+        let snap = self.runtime.snapshot(&host.id);
+        if snap.state.is_reconnecting() {
+            return Err(AppError::coded(
+                "SSH-024",
+                ErrorClass::Transient,
+                format!("{SSH_RECONNECTING_ERROR_MESSAGE} (host={})", host.alias),
+            ));
+        }
+        if snap.state == SshConnectionState::Connected {
+            let live = self.executor.check_state(&host).await?;
+            if live == SshHostState::Disconnected {
+                self.trigger_reconnect(host.clone());
+                return Err(AppError::coded(
+                    "SSH-024",
+                    ErrorClass::Transient,
+                    format!("{SSH_RECONNECTING_ERROR_MESSAGE} (host={})", host.alias),
+                ));
+            }
+        }
+
+        let forward = self
+            .executor
+            .forward_port(&host, local_port, remote_port)
+            .await?;
+        self.runtime.add_forward(&host.id, forward);
+        self.invalidate_probe_cache();
+        let summary = self.build_summary(host, None).await;
+        self.emit_summary(&summary);
+        Ok(summary)
+    }
+
+    /// Cancels an active local port forward (`ssh -O cancel -L ...`) and removes it from host state.
+    pub async fn cancel_port_forward(
+        &self,
+        profile_id: &str,
+        local_port: u16,
+        remote_port: u16,
+    ) -> AppResult<SshHostSummary> {
+        let host = self.store.get_ssh_profile(profile_id)?;
+        let _cancelled = self
+            .executor
+            .cancel_forward(&host, local_port, remote_port)
+            .await?;
+        let _removed = self
+            .runtime
+            .remove_forward(&host.id, local_port, remote_port);
+        self.invalidate_probe_cache();
+        let summary = self.build_summary(host, None).await;
+        self.emit_summary(&summary);
+        Ok(summary)
     }
 
     /// Executes a command over SSH and automatically offloads oversized stdout/stderr
     /// into SQLite `offloaded_refs` so large logs never bloat active LLM context.
+    /// While a host is `Reconnecting`, returns an explicit `"连接中断，正在重连"` error (R12).
     pub async fn execute_command_for_conversation(
         &self,
         conversation_id: Option<&str>,
@@ -215,6 +489,31 @@ impl SshManager {
             ));
         }
         let host = self.store.get_ssh_profile(profile_id)?;
+        let snap = self.runtime.snapshot(&host.id);
+        if let SshConnectionState::Reconnecting { attempt, since } = snap.state {
+            return Err(AppError::coded(
+                "SSH-024",
+                ErrorClass::Transient,
+                format!(
+                    "{SSH_RECONNECTING_ERROR_MESSAGE} (host={}, attempt={attempt}, since={since})",
+                    host.alias
+                ),
+            ));
+        }
+        if snap.state == SshConnectionState::Connected {
+            match self.executor.check_state(&host).await {
+                Ok(SshHostState::Disconnected) => {
+                    self.trigger_reconnect(host.clone());
+                    return Err(AppError::coded(
+                        "SSH-024",
+                        ErrorClass::Transient,
+                        format!("{SSH_RECONNECTING_ERROR_MESSAGE} (host={})", host.alias),
+                    ));
+                }
+                Ok(_) | Err(_) => {}
+            }
+        }
+
         let raw = self
             .executor
             .run_command(&host, clean_cmd, self.command_timeout, cancel_rx)
@@ -381,5 +680,198 @@ mod tests {
         let after_delete = mgr.probe_profiles_cached().await.expect("probe after delete");
         assert!(after_delete.is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    struct FlakyReconnectDriver {
+        master_alive: Arc<std::sync::atomic::AtomicBool>,
+        connect_failures_remaining: Arc<AtomicUsize>,
+        restored_forwards: Arc<Mutex<Vec<(u16, u16)>>>,
+    }
+
+    #[async_trait]
+    impl SshDriver for FlakyReconnectDriver {
+        async fn check_state(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
+            if self.master_alive.load(Ordering::SeqCst) {
+                Ok(SshHostState::Connected)
+            } else {
+                Ok(SshHostState::Disconnected)
+            }
+        }
+        async fn connect(&self, _host: &SshHostConfig) -> AppResult<SshHostState> {
+            let prev = self.connect_failures_remaining.load(Ordering::SeqCst);
+            if prev > 0 {
+                self.connect_failures_remaining.fetch_sub(1, Ordering::SeqCst);
+                return Err(AppError::Ssh("simulated transient network drop".to_string()));
+            }
+            self.master_alive.store(true, Ordering::SeqCst);
+            Ok(SshHostState::Connected)
+        }
+        async fn disconnect(&self, _host: &SshHostConfig) -> AppResult<()> {
+            self.master_alive.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn run_command(
+            &self,
+            _host: &SshHostConfig,
+            command: &str,
+            _timeout: Duration,
+            _cancel: Option<watch::Receiver<bool>>,
+        ) -> AppResult<SshRawOutput> {
+            Ok(SshRawOutput {
+                exit_code: 0,
+                stdout: format!("ok:{command}"),
+                stderr: String::new(),
+                duration_ms: 5,
+            })
+        }
+        async fn forward_port(
+            &self,
+            _host: &SshHostConfig,
+            local_port: u16,
+            remote_port: u16,
+        ) -> AppResult<SshPortForward> {
+            self.restored_forwards
+                .lock()
+                .expect("lock forwards")
+                .push((local_port, remote_port));
+            Ok(SshPortForward {
+                local_port,
+                remote_port,
+                requested_local_port: local_port,
+                notice: None,
+            })
+        }
+        async fn cancel_forward(
+            &self,
+            _host: &SshHostConfig,
+            _local_port: u16,
+            _remote_port: u16,
+        ) -> AppResult<bool> {
+            Ok(true)
+        }
+    }
+
+    #[tokio::test]
+    async fn r12_dead_master_returns_reconnecting_error_and_restores_forwards_after_backoff() {
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
+        let master_alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let connect_failures = Arc::new(AtomicUsize::new(0));
+        let forwards_log = Arc::new(Mutex::new(Vec::<(u16, u16)>::new()));
+        let driver: Arc<dyn SshDriver> = Arc::new(FlakyReconnectDriver {
+            master_alive: Arc::clone(&master_alive),
+            connect_failures_remaining: Arc::clone(&connect_failures),
+            restored_forwards: Arc::clone(&forwards_log),
+        });
+        let emitted_states = Arc::new(Mutex::new(Vec::<SshHostState>::new()));
+        let emitted_c = Arc::clone(&emitted_states);
+        let sink: Arc<dyn EventSink> = Arc::new(move |ev: RunEvent| {
+            if let RunEvent::SshStatusUpdated(summary) = ev {
+                emitted_c.lock().expect("lock").push(summary.state);
+            }
+        });
+        let mgr = SshManager::new(Arc::clone(&store), driver)
+            .with_status_sink(sink)
+            .with_reconnect_timing(
+                Duration::from_millis(25),
+                Duration::from_millis(80),
+                Duration::from_secs(5),
+            );
+
+        let host = SshHostConfig {
+            id: "r12-host".to_string(),
+            alias: "lab-r12".to_string(),
+            label: "Lab R12".to_string(),
+            read_only_mode: true,
+            updated_at: String::new(),
+        };
+        mgr.save_profile(&host).await.expect("save");
+        let connected = mgr.connect_profile("r12-host", true).await.expect("connect");
+        assert_eq!(connected.state, SshHostState::Connected);
+
+        let with_fwd = mgr
+            .add_port_forward("r12-host", 18080, 3000)
+            .await
+            .expect("add forward");
+        assert_eq!(with_fwd.forwards.len(), 1);
+        assert_eq!(with_fwd.forwards[0].local_port, 18080);
+
+        // Simulate ControlMaster death and 1 transient reconnect failure before recovery.
+        master_alive.store(false, Ordering::SeqCst);
+        connect_failures.store(1, Ordering::SeqCst);
+
+        // Tool execution MUST return explicit "连接中断，正在重连" (NEVER fake success)!
+        let err = mgr
+            .execute_command_for_conversation(None, "r12-host", "uptime", 4096, None)
+            .await
+            .expect_err("must fail while reconnecting");
+        assert_eq!(err.code(), "SSH-024");
+        assert!(
+            err.to_string().contains("连接中断，正在重连"),
+            "expected explicit reconnecting message, got: {err}"
+        );
+
+        // Second call while still reconnecting also fails explicitly with "连接中断，正在重连".
+        let err2 = mgr
+            .add_port_forward("r12-host", 18081, 3001)
+            .await
+            .expect_err("forward while reconnecting must fail");
+        assert!(err2.to_string().contains("连接中断，正在重连"));
+
+        // Wait for backoff reconnect + automatic forward restoration.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let summary = mgr.get_profile("r12-host").await.expect("get profile");
+            if summary.state == SshHostState::Connected {
+                assert_eq!(summary.forwards.len(), 1);
+                assert_eq!(summary.forwards[0].local_port, 18080);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "host did not reconnect in time; state={:?}",
+                summary.state
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // Forward (18080 -> 3000) was added once initially and restored once on reconnect = 2 calls!
+        let logged = forwards_log.lock().expect("lock").clone();
+        assert_eq!(logged, vec![(18080, 3000), (18080, 3000)]);
+
+        let states = emitted_states.lock().expect("lock").clone();
+        assert!(states.contains(&SshHostState::Reconnecting));
+        assert!(states.contains(&SshHostState::Connected));
+
+        // Now test 5-minute failure timeout (scaled to 60ms for unit test) -> Failed state!
+        let mgr_fail = SshManager::new(
+            Arc::clone(&store),
+            Arc::new(FlakyReconnectDriver {
+                master_alive: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                connect_failures_remaining: Arc::new(AtomicUsize::new(999)),
+                restored_forwards: Arc::new(Mutex::new(Vec::new())),
+            }),
+        )
+        .with_reconnect_timing(
+            Duration::from_millis(15),
+            Duration::from_millis(30),
+            Duration::from_millis(45),
+        );
+        // Simulate previously connected state, then dead master detected on probe.
+        mgr_fail.runtime.mark_connected("r12-host");
+        let _ = mgr_fail.get_profile("r12-host").await.expect("trigger reconnect");
+        let fail_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let summary = mgr_fail.get_profile("r12-host").await.expect("poll");
+            if summary.state == SshHostState::Failed {
+                assert!(summary.last_error.as_deref().unwrap_or("").contains("Connect"));
+                break;
+            }
+            assert!(
+                Instant::now() < fail_deadline,
+                "expected Failed after consecutive reconnect failures, got {:?}",
+                summary.state
+            );
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
     }
 }

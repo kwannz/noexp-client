@@ -68,6 +68,7 @@ const REQUIRED_BINDINGS = [
   "SshHostConfig",
   "SshHostState",
   "SshHostSummary",
+  "SshPortForward",
   "TokenBudget",
   "TokenUsage",
   "UserRuleAction",

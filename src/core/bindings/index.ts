@@ -87,6 +87,7 @@ export type { SshExecResult } from "./SshExecResult";
 export type { SshHostConfig } from "./SshHostConfig";
 export type { SshHostState } from "./SshHostState";
 export type { SshHostSummary } from "./SshHostSummary";
+export type { SshPortForward } from "./SshPortForward";
 export type { StoredOutput } from "./StoredOutput";
 export type { TerminalExecRequest } from "./TerminalExecRequest";
 export type { TerminalExecResult } from "./TerminalExecResult";

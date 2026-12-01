@@ -87,6 +87,8 @@ pub fn run() {
             bridge::delete_ssh_profile,
             bridge::connect_ssh_profile,
             bridge::disconnect_ssh_profile,
+            bridge::add_ssh_port_forward,
+            bridge::cancel_ssh_port_forward,
             bridge::execute_ssh_command,
             bridge::get_run_trace,
             bridge::report_client_log,

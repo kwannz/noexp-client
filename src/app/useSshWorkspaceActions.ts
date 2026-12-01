@@ -100,6 +100,55 @@ export function useSshWorkspaceActions({
     }
   };
 
+  const handleAddSshPortForward = async (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => {
+    try {
+      const updated = await ipc.addSshPortForward({
+        profileId,
+        localPort,
+        remotePort,
+      });
+      setSshProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? updated : p)),
+      );
+      const matched = updated.forwards.find(
+        (f) => f.remotePort === remotePort && (f.localPort === localPort || f.requestedLocalPort === localPort),
+      );
+      if (matched?.notice) {
+        showToast(matched.notice);
+      } else {
+        showToast(
+          `Forwarded 127.0.0.1:${matched?.localPort ?? localPort} -> localhost:${remotePort}`,
+        );
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error", { err });
+    }
+  };
+
+  const handleCancelSshPortForward = async (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => {
+    try {
+      const updated = await ipc.cancelSshPortForward({
+        profileId,
+        localPort,
+        remotePort,
+      });
+      setSshProfiles((prev) =>
+        prev.map((p) => (p.id === updated.id ? updated : p)),
+      );
+      showToast(`Cancelled forward 127.0.0.1:${localPort} -> localhost:${remotePort}`);
+    } catch (err) {
+      showToast(extractErrorMessage(err), "error", { err });
+    }
+  };
+
   const handleExecuteSshCommand = async (
     profileId: string,
     command: string,
@@ -127,6 +176,8 @@ export function useSshWorkspaceActions({
     handleDeleteSshProfile,
     handleConnectSshProfile,
     handleDisconnectSshProfile,
+    handleAddSshPortForward,
+    handleCancelSshPortForward,
     handleExecuteSshCommand,
   };
 }

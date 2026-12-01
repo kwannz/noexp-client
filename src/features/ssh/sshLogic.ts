@@ -6,7 +6,7 @@ import type {
 import type { TranslationKey } from "@/core/i18n";
 
 export interface SshStatePresentation {
-  tone: "emerald" | "cool" | "neutral";
+  tone: "emerald" | "cool" | "warm" | "danger" | "neutral";
   labelKey: TranslationKey;
   showConnectButton: boolean;
   showDisconnectButton: boolean;
@@ -44,6 +44,33 @@ export function getSshStatePresentation(
       labelKey: "ssh.status.connected",
       showConnectButton: false,
       showDisconnectButton: true,
+      isDirectAvailable: false,
+    };
+  }
+  if (state === "connecting") {
+    return {
+      tone: "cool",
+      labelKey: "ssh.status.connecting",
+      showConnectButton: false,
+      showDisconnectButton: false,
+      isDirectAvailable: false,
+    };
+  }
+  if (state === "reconnecting") {
+    return {
+      tone: "warm",
+      labelKey: "ssh.status.reconnecting",
+      showConnectButton: false,
+      showDisconnectButton: true,
+      isDirectAvailable: false,
+    };
+  }
+  if (state === "failed") {
+    return {
+      tone: "danger",
+      labelKey: "ssh.status.failed",
+      showConnectButton: true,
+      showDisconnectButton: false,
       isDirectAvailable: false,
     };
   }

@@ -59,6 +59,8 @@ interface SplitWorkspaceProps {
   artifacts?: ArtifactPreview[];
   onSelectArtifact?: (artifact: ArtifactPreview) => void;
   onAskFixError?: (errorSummary: string) => void;
+  localPreviewUrl?: string | null;
+  onCloseLocalPreview?: () => void;
   // Approvals
   pendingApprovals: AskRequest[];
   onResolveApproval: (
@@ -91,6 +93,8 @@ export function SplitWorkspace({
   artifacts = [],
   onSelectArtifact,
   onAskFixError,
+  localPreviewUrl = null,
+  onCloseLocalPreview,
   pendingApprovals,
   onResolveApproval,
 }: SplitWorkspaceProps) {
@@ -217,6 +221,8 @@ export function SplitWorkspace({
           onSelectArtifact={onSelectArtifact}
           onAskFixError={onAskFixError}
           onErrorCountChange={setErrorCount}
+          localPreviewUrl={localPreviewUrl}
+          onCloseLocalPreview={onCloseLocalPreview}
         />
 
         <div

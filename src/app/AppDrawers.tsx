@@ -73,6 +73,17 @@ export interface AppDrawersProps {
     readOnlyMode: boolean,
   ) => Promise<void>;
   onDisconnectSshProfile: (profileId: string) => Promise<void>;
+  onAddSshPortForward?: (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => Promise<void>;
+  onCancelSshPortForward?: (
+    profileId: string,
+    localPort: number,
+    remotePort: number,
+  ) => Promise<void>;
+  onOpenForwardInPreview?: (localPort: number) => void;
   onExecuteSshCommand: (
     profileId: string,
     command: string,
@@ -169,6 +180,9 @@ export function AppDrawers(props: AppDrawersProps) {
         onDeleteProfile={props.onDeleteSshProfile}
         onConnectProfile={props.onConnectSshProfile}
         onDisconnectProfile={props.onDisconnectSshProfile}
+        onAddPortForward={props.onAddSshPortForward}
+        onCancelPortForward={props.onCancelSshPortForward}
+        onOpenForwardInPreview={props.onOpenForwardInPreview}
         onExecuteCommand={props.onExecuteSshCommand}
         onCancelActiveRun={props.onCancelActiveRun}
         onFetchOffloadedRef={props.onFetchOffloadedRef}

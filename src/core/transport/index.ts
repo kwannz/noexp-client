@@ -467,6 +467,34 @@ export const ipc = {
       args: { profileId },
     });
   },
+  async addSshPortForward(params: {
+    profileId: string;
+    localPort: number;
+    remotePort: number;
+  }): Promise<SshHostSummary> {
+    return callCommand<SshHostSummary>({
+      cmd: "add_ssh_port_forward",
+      args: {
+        profileId: params.profileId,
+        localPort: params.localPort,
+        remotePort: params.remotePort,
+      },
+    });
+  },
+  async cancelSshPortForward(params: {
+    profileId: string;
+    localPort: number;
+    remotePort: number;
+  }): Promise<SshHostSummary> {
+    return callCommand<SshHostSummary>({
+      cmd: "cancel_ssh_port_forward",
+      args: {
+        profileId: params.profileId,
+        localPort: params.localPort,
+        remotePort: params.remotePort,
+      },
+    });
+  },
 
   async executeSshCommand(req: SshExecRequest): Promise<SshExecResult> {
     return callCommand<SshExecResult>({

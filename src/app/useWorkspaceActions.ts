@@ -860,6 +860,8 @@ export function useWorkspaceActions({
     handleDeleteSshProfile,
     handleConnectSshProfile,
     handleDisconnectSshProfile,
+    handleAddSshPortForward,
+    handleCancelSshPortForward,
     handleExecuteSshCommand,
   } = useSshWorkspaceActions({
     activeConvId,
@@ -915,7 +917,8 @@ export function useWorkspaceActions({
     handleEnhancePrompt, handleSaveConfig, handlePreviewArtifact,
     handleReleaseSpace, handleRunBrowserActions, handleListSshConfigAliases,
     handleSaveSshProfile, handleDeleteSshProfile, handleConnectSshProfile,
-    handleDisconnectSshProfile, handleExecuteSshCommand,
+    handleDisconnectSshProfile, handleAddSshPortForward, handleCancelSshPortForward,
+    handleExecuteSshCommand,
     handleFetchOffloadedRef, handleResolveApproval,
   };
 }

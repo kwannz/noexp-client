@@ -62,6 +62,8 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::DeleteSshProfile { .. } => "delete_ssh_profile",
         Command::ConnectSshProfile { .. } => "connect_ssh_profile",
         Command::DisconnectSshProfile { .. } => "disconnect_ssh_profile",
+        Command::AddSshPortForward { .. } => "add_ssh_port_forward",
+        Command::CancelSshPortForward { .. } => "cancel_ssh_port_forward",
         Command::ExecuteSshCommand { .. } => "execute_ssh_command",
         Command::GetRunTrace { .. } => "get_run_trace",
         Command::ReportClientLog { .. } => "report_client_log",
@@ -286,6 +288,8 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
         ctx.connect_ssh_profile(&profile_id, ro, sink.as_ref()).await?
     }),
     async_cmd!("disconnect_ssh_profile", Command::DisconnectSshProfile { profile_id } => |ctx, sink| ctx.disconnect_ssh_profile(&profile_id, sink.as_ref()).await?),
+    async_cmd!("add_ssh_port_forward", Command::AddSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.add_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?),
+    async_cmd!("cancel_ssh_port_forward", Command::CancelSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.cancel_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?),
     async_cmd!("execute_ssh_command", Command::ExecuteSshCommand { req } => |ctx, sink| ctx.execute_ssh_command(req, sink.as_ref()).await?),
     sync_cmd!("get_run_trace", Command::GetRunTrace { run_id, conversation_id, limit } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?),
     sync_cmd!("report_client_log", Command::ReportClientLog { entry } => |ctx| ctx.report_client_log(&entry)?),
