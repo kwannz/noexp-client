@@ -119,6 +119,23 @@ pub async fn execute_schedule_job(
     job_id: &str,
     trigger_source: &str,
 ) -> AppResult<ScheduleRunRecord> {
+    execute_schedule_job_with_timeout(
+        ctx,
+        job_id,
+        trigger_source,
+        Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS),
+    )
+    .await
+}
+
+/// Executes a persisted `ScheduleJob` with an explicit per-run timeout; on timeout,
+/// immediately cancels the underlying `HarnessRunner` run to eliminate orphan runs.
+pub async fn execute_schedule_job_with_timeout(
+    ctx: &AppContext,
+    job_id: &str,
+    trigger_source: &str,
+    run_timeout: Duration,
+) -> AppResult<ScheduleRunRecord> {
     let mut job = ctx.store.get_schedule_job(job_id)?;
     let started_at = Utc::now();
     let started_iso = started_at.to_rfc3339();
@@ -248,7 +265,7 @@ pub async fn execute_schedule_job(
         );
 
         let outcome = tokio::select! {
-            res = tokio::time::timeout(Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS), rx) => res,
+            res = tokio::time::timeout(run_timeout, rx) => res,
             _ = sched_cancel_rx.changed() => {
                 let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
                 Ok(Ok(RunOutcome::Cancelled))
@@ -286,16 +303,19 @@ pub async fn execute_schedule_job(
                 break;
             }
             Ok(Err(_)) => {
+                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
                 final_status = "failed".to_string();
                 final_summary = "Scheduled run event channel dropped before completion".to_string();
                 final_error_code = Some("SCH-010".to_string());
                 break;
             }
             Err(_) => {
+                let _cancelled = ctx.runner.cancel_run(&started_run.run_id);
                 final_status = "failed".to_string();
                 final_summary = format!(
                     "Scheduled job '{}' timed out after {}s",
-                    job.name, SCHEDULE_RUN_TIMEOUT_SECS
+                    job.name,
+                    run_timeout.as_secs()
                 );
                 final_error_code = Some("SCH-011".to_string());
                 break;

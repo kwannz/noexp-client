@@ -32,6 +32,8 @@ pub fn run() {
             let ctx = AppContext::open(db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
+                // Forward `BackgroundTaskUpdated` plus scheduler-emitted `ApprovalRequired`,
+                // `ApprovalResolved`, `Done`, and `Error` events into the Tauri webview.
                 ctx.spawn_background_event_forwarder(bridge::make_tauri_event_sink(
                     app_handle.handle().clone(),
                 ));

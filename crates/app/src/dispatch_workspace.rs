@@ -25,6 +25,8 @@ use kernel::{
 
 use crate::wiring::AppContext;
 
+type TerminalChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
+
 impl AppContext {
     pub async fn try_dispatch_workspace(
         &self,
@@ -344,10 +346,8 @@ impl AppContext {
             (None, _) => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         };
 
-        let session_prefixes = match conv_id_opt.as_deref() {
-            Some(cid) => self.approval_gate.session_allowed_prefixes(cid),
-            None => Vec::new(),
-        };
+        let session_key = conv_id_opt.as_deref().unwrap_or("terminal");
+        let session_prefixes = self.approval_gate.session_allowed_prefixes(session_key);
 
         let verdict = evaluate_workspace_action(
             &effective_cwd,
@@ -375,9 +375,7 @@ impl AppContext {
                 }
                 let ask_req = ApprovalRequest {
                     request_id: Uuid::new_v4().to_string(),
-                    conversation_id: conv_id_opt
-                        .clone()
-                        .unwrap_or_else(|| "terminal".to_string()),
+                    conversation_id: session_key.to_string(),
                     space_id: None,
                     kind: AskKind::GuardAction,
                     category,
@@ -423,8 +421,7 @@ impl AppContext {
         let chunk_sink = Arc::clone(&sink);
         let chunk_exec_id = exec_id.clone();
         let chunk_conv_id = conv_id_opt.clone();
-        let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
-            Arc::new(move |stream, chunk| {
+        let on_chunk: TerminalChunkCallback = Arc::new(move |stream, chunk| {
                 chunk_sink.emit(HarnessEvent::TerminalStreamChunk(
                     TerminalStreamChunkPayload {
                         exec_id: chunk_exec_id.clone(),
@@ -581,25 +578,27 @@ impl AppContext {
         }
         state.steps.retain(|s| !s.title.is_empty());
 
-        // Plan-First discipline: while still drafting in `Plan` (no steps yet), align
-        // conversation to read-only `PermissionMode::Plan`; once structured steps are
-        // present, advance to `AwaitingApproval` for human sign-off.
-        if state.stage == WorkflowStage::Plan {
-            if state.steps.is_empty() {
-                if conv.permission_mode != PermissionMode::Plan {
-                    if let Err(err) = self
-                        .store
-                        .update_conversation_permission(&conv.id, PermissionMode::Plan)
-                    {
-                        tracing::warn!(
-                            code = "WFL-001",
-                            conversation_id = %conv.id,
-                            error = %err,
-                            "Failed to align conversation to Plan permission mode"
-                        );
-                    }
+        // Plan-First discipline: while in `Plan` or `AwaitingApproval` (before human sign-off),
+        // always align the conversation to read-only `PermissionMode::Plan`; once structured
+        // steps are present in `Plan`, advance to `AwaitingApproval`.
+        if matches!(
+            state.stage,
+            WorkflowStage::Plan | WorkflowStage::AwaitingApproval
+        ) {
+            if conv.permission_mode != PermissionMode::Plan {
+                if let Err(err) = self
+                    .store
+                    .update_conversation_permission(&conv.id, PermissionMode::Plan)
+                {
+                    tracing::warn!(
+                        code = "WFL-001",
+                        conversation_id = %conv.id,
+                        error = %err,
+                        "Failed to align conversation to Plan permission mode"
+                    );
                 }
-            } else {
+            }
+            if state.stage == WorkflowStage::Plan && !state.steps.is_empty() {
                 state.stage = WorkflowStage::AwaitingApproval;
             }
         }
@@ -759,12 +758,13 @@ impl AppContext {
                     .unwrap_or_else(|| {
                         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
                     });
-                let session_prefixes = self.approval_gate.session_allowed_prefixes(conversation_id);
-
                 for step in &mut state.steps {
                     let Some(cmd) = step.verify_cmd.clone() else {
                         continue;
                     };
+                    let session_prefixes = self
+                        .approval_gate
+                        .session_allowed_prefixes(conversation_id);
                     let verdict = evaluate_workspace_action(
                         &active_cwd,
                         conv.permission_mode,
@@ -773,7 +773,10 @@ impl AppContext {
                         WorkspaceAction::ExecCommand { command: &cmd },
                     );
                     match verdict {
-                        PermissionVerdict::Allow => {
+                        PermissionVerdict::Allow | PermissionVerdict::Ask { .. } => {
+                            // `execute_terminal_command` enforces the exact same sandbox policy
+                            // and routes `PermissionVerdict::Ask` through `AskGate::ask_and_wait`
+                            // (including `AllowSessionPrefix` support).
                             let req = TerminalExecRequest {
                                 exec_id: None,
                                 conversation_id: Some(conversation_id.to_string()),
@@ -811,14 +814,6 @@ impl AppContext {
                         PermissionVerdict::Deny { reason, .. } => {
                             let warn =
                                 format!("Verification command '{cmd}' blocked by policy: {reason}");
-                            if !state.grounding_warnings.iter().any(|w| w == &warn) {
-                                state.grounding_warnings.push(warn);
-                            }
-                        }
-                        PermissionVerdict::Ask { reason, .. } => {
-                            let warn = format!(
-                                "Verification command '{cmd}' awaits permission approval: {reason}"
-                            );
                             if !state.grounding_warnings.iter().any(|w| w == &warn) {
                                 state.grounding_warnings.push(warn);
                             }

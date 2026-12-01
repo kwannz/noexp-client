@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command, Conversation,
-    GitCheckpoint, GlobalConfig, HarnessEvent, PermissionMode, TerminalStreamChunkPayload,
-    WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
+    ApprovalDecision, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, Command,
+    Conversation, GitCheckpoint, GlobalConfig, HarnessEvent, PermissionMode,
+    TerminalStreamChunkPayload, WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
 };
 use tempfile::tempdir;
 
@@ -37,8 +37,23 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                 .expect("run git in tempdir");
             assert!(status.success(), "git {args:?} failed");
         }
-        let ctx = AppContext::open_in_memory().expect("in-memory AppContext");
-        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: HarnessEvent| {});
+        let ctx = Arc::new(AppContext::open_in_memory().expect("in-memory AppContext"));
+        let ctx_for_sink = Arc::clone(&ctx);
+        let approval_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let approval_seen_c = Arc::clone(&approval_seen);
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(move |ev: HarnessEvent| {
+            if let HarnessEvent::ApprovalRequired(req) = ev {
+                approval_seen_c.store(true, std::sync::atomic::Ordering::SeqCst);
+                let noop: Arc<dyn kernel::EventSink> = Arc::new(|_e: HarnessEvent| {});
+                let _resolved = ctx_for_sink.resolve_approval_with_decision(
+                    &req.request_id,
+                    true,
+                    None,
+                    Some(ApprovalDecision::ApproveOnce),
+                    noop.as_ref(),
+                );
+            }
+        });
 
         // 1. GlobalConfig permission defaults + allow/deny prefixes + strict_grounding
         let mut cfg: GlobalConfig = serde_json::from_value(
@@ -146,7 +161,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
                             id: "step-1".to_string(),
                             title: "Write path canonicalizer".to_string(),
                             done: false,
-                            verify_cmd: Some("cargo test -p core".to_string()),
+                            verify_cmd: Some("echo contract-verified".to_string()),
                         }],
                         grounding_warnings: Vec::new(),
                         read_files: vec!["crates/core/src/guard/mod.rs".to_string()],
@@ -188,6 +203,11 @@ fn round3_phase1a_contracts_dispatch_and_events() {
         )
         .expect("parse verified workflow");
         assert_eq!(verified_wf.stage, WorkflowStage::Verify);
+        assert!(
+            approval_seen.load(std::sync::atomic::Ordering::SeqCst),
+            "Verify in AutoEdit mode must route un-allowlisted verify_cmd through AskGate"
+        );
+        assert!(verified_wf.steps[0].done);
 
         // 5. Background tasks & HarnessEvent serialization
         let tasks: Vec<BackgroundTaskInfo> = serde_json::from_value(

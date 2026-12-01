@@ -147,6 +147,7 @@ impl AppContext {
                 }
             }
         }
+        self.approval_gate.clear_session_prefixes(conversation_id);
         self.store.delete_conversation(conversation_id)
     }
 
@@ -558,7 +559,10 @@ impl AppContext {
         sink: &dyn EventSink,
     ) -> AppResult<SshExecResult> {
         let profile = self.ssh.get_profile(&req.profile_id).await?;
-        let conv_id = req.conversation_id.clone().unwrap_or_else(String::new);
+        let conv_id = match req.conversation_id.as_deref() {
+            Some(id) => id.to_string(),
+            None => String::new(),
+        };
 
         if let Some(finding) =
             assess_ssh_command(&profile.alias, &req.command, profile.read_only_mode)

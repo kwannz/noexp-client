@@ -468,14 +468,23 @@ impl AppContext {
         Ok(cancelled)
     }
 
-    /// Spawns a lightweight background loop forwarding `BackgroundTaskUpdated` broadcasts
-    /// from `AppContext::subscribe_events()` into `sink` (used by Desktop Tauri shell).
+    /// Spawns a lightweight background loop forwarding `BackgroundTaskUpdated` and
+    /// background scheduler lifecycle events (`ApprovalRequired`, `ApprovalResolved`,
+    /// `Done`, `Error`) from `AppContext::subscribe_events()` into `sink` (Desktop Tauri shell).
+    /// Interactive Desktop commands emit directly to `make_tauri_event_sink` without using
+    /// `events_tx`, so this forwarder produces zero duplicate events.
     pub fn spawn_background_event_forwarder(&self, sink: Arc<dyn EventSink>) {
         let mut rx = self.subscribe_events();
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(ev @ HarnessEvent::BackgroundTaskUpdated(_)) => sink.emit(ev),
+                    Ok(
+                        ev @ (HarnessEvent::BackgroundTaskUpdated(_)
+                        | HarnessEvent::ApprovalRequired(_)
+                        | HarnessEvent::ApprovalResolved(_)
+                        | HarnessEvent::Done(_)
+                        | HarnessEvent::Error(_)),
+                    ) => sink.emit(ev),
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -540,12 +549,23 @@ impl AppContext {
         let ok = self.runner.cancel_run(run_id);
         if ok {
             let sink = self.broadcast_sink();
-            self.background_tracker.finish_task(
-                &format!("run:{run_id}"),
-                BackgroundTaskStatus::Cancelled,
-                "Cancelled by user",
-                sink.as_ref(),
-            );
+            if self
+                .background_tracker
+                .finish_task(
+                    &format!("run:{run_id}"),
+                    BackgroundTaskStatus::Cancelled,
+                    "Cancelled by user",
+                    sink.as_ref(),
+                )
+                .is_none()
+            {
+                let _sub_finished = self.background_tracker.finish_task(
+                    &format!("sub:{run_id}"),
+                    BackgroundTaskStatus::Cancelled,
+                    "Cancelled by user",
+                    sink.as_ref(),
+                );
+            }
         }
         ok
     }
@@ -690,6 +710,11 @@ impl EventSink for AgentRunTrackingSink {
                     None,
                     self.inner.as_ref(),
                 );
+                // Keep sub-agent phase events inside `BackgroundTaskTracker` so they never
+                // clobber the parent conversation bubble's `harnessPhase` indicator.
+                if !is_root {
+                    return;
+                }
             }
             HarnessEvent::Done(d) => {
                 self.tracker.finish_task(
