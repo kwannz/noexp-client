@@ -1,0 +1,65 @@
+{
+  "p0-main": {
+    "cwd": "/Volumes/ROG ESD-S1C Media/client",
+    "branch": "main",
+    "head": "65fd03308c5e43e852c708c4dfa4d8f58511e0e6",
+    "label": "p0-main",
+    "groups": [
+      "A",
+      "B",
+      "C",
+      "H",
+      "G",
+      "E"
+    ],
+    "skip_build": true,
+    "prior_benchmark_processes": [],
+    "started_at": "2026-12-01T13:49:20.172048+08:00",
+    "exit": 0,
+    "finished_at": "2026-12-01T13:54:30.611385+08:00",
+    "json": "bench/results/2026-12-01T05-49-20-p0-main.json",
+    "md": "bench/results/latest-p0-main.md"
+  },
+  "p0-card1a": {
+    "cwd": "/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a",
+    "branch": "card1-a",
+    "head": "1b2a4bf190d0e4dce12cdd0b77c6645f1cf0eddf",
+    "label": "p0-card1a",
+    "groups": [
+      "A",
+      "B",
+      "C",
+      "H",
+      "G",
+      "E"
+    ],
+    "skip_build": true,
+    "prior_benchmark_processes": [],
+    "started_at": "2026-12-01T13:54:30.707735+08:00",
+    "exit": 0,
+    "finished_at": "2026-12-01T13:59:41.637083+08:00",
+    "json": ".worktrees/card1-a/bench/results/2026-12-01T05-54-30-p0-card1a.json",
+    "md": ".worktrees/card1-a/bench/results/latest-p0-card1a.md"
+  },
+  "p0-card1c": {
+    "cwd": "/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-c",
+    "branch": "card1-c",
+    "head": "d567e4e93e568ae32402c5224251547faf14190a",
+    "label": "p0-card1c",
+    "groups": [
+      "A",
+      "B",
+      "C",
+      "H",
+      "G",
+      "E"
+    ],
+    "skip_build": true,
+    "prior_benchmark_processes": [],
+    "started_at": "2026-12-01T13:59:41.724201+08:00",
+    "exit": 0,
+    "finished_at": "2026-12-01T14:01:50.123244+08:00",
+    "json": ".worktrees/card1-c/bench/results/2026-12-01T05-59-41-p0-card1c.json",
+    "md": ".worktrees/card1-c/bench/results/latest-p0-card1c.md"
+  }
+}

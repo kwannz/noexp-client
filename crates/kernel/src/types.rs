@@ -173,7 +173,7 @@ impl HarnessPhase {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh }
+pub enum RiskCategory { Payment, SendCommunication, DeleteData, #[serde(rename = "captcha_or_2fa")] CaptchaOr2fa, ExternalSubmit, HighRiskSsh, ComputerControl }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum AskKind { #[default] GuardAction, SiteAccess, EnableCapability, TrustHost }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
@@ -245,7 +245,7 @@ pub struct PromptEnhanceResult { pub enhanced_prompt: String, pub model: String 
 
 // --- Stage 5 Contracts: 6.4 Capabilities, 6.6 Memory Palace, 6.7 Browser ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
-pub enum CapabilityKind { Browser, Ssh }
+pub enum CapabilityKind { Browser, Ssh, Computer }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct ConversationCapability { pub conversation_id: String, pub capability: CapabilityKind, pub granted_at: String }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]

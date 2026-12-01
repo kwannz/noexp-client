@@ -9,6 +9,7 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import type { SplitPaneTab } from "@/app/useCodeWorkspaceActions";
 import { isUserApprovalDecline } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { useRunStore, type RunSequenceGap } from "@/core/runStore";
@@ -34,7 +35,7 @@ interface UseHarnessEventsParams {
   setTreeView: Dispatch<SetStateAction<ConversationTreeView | null>>;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
+  setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;

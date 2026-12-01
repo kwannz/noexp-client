@@ -24,6 +24,7 @@ import {
   type ModelPreferences,
 } from "@/core/models";
 import { extractErrorMessage } from "@/ui/utils";
+import { useI18n } from "@/core/i18n";
 
 interface UseModelCatalogParams {
   config: GlobalConfig | null;
@@ -48,6 +49,7 @@ export function useModelCatalog({
   focusComposer,
   showToast,
 }: UseModelCatalogParams) {
+  const { t } = useI18n();
   const [models, setModels] = useState<ModelSpec[]>([]);
   const [selectedModelId, setSelectedModelId] = useState("claude-sonnet-4");
   const [isSyncingModels, setIsSyncingModels] = useState(false);
@@ -95,11 +97,14 @@ export function useModelCatalog({
             });
             if (!silent) {
               showToast(
-                `Synced ${synced.length} models · Switched to ${synced[0].name}`,
+                t("models.syncedSwitchedToast", {
+                  count: synced.length,
+                  name: synced[0].name,
+                }),
               );
             }
           } else if (!silent) {
-            showToast(`Synced ${synced.length} models`);
+            showToast(t("models.syncedToast", { count: synced.length }));
           }
         }
       } catch (err) {
@@ -110,7 +115,7 @@ export function useModelCatalog({
         setIsSyncingModels(false);
       }
     },
-    [activeConvIdRef, setConfig, showToast],
+    [activeConvIdRef, setConfig, showToast, t],
   );
 
   const updateModelPrefs = useCallback(
@@ -149,7 +154,7 @@ export function useModelCatalog({
         void ipc.updateConversationModel(convId, clean);
       }
       if (!silent) {
-        showToast(`Model: ${clean}`);
+        showToast(t("models.selectedToast", { model: clean }));
       }
       focusComposer();
     },
@@ -159,6 +164,7 @@ export function useModelCatalog({
       setConversations,
       setTreeView,
       showToast,
+      t,
       updateModelPrefs,
     ],
   );
@@ -187,9 +193,9 @@ export function useModelCatalog({
           ...prev.customModels.filter((m) => m.id !== spec.id),
         ],
       }));
-      showToast(`Saved custom model: ${spec.id}`);
+      showToast(t("models.savedCustomToast", { model: spec.id }));
     },
-    [showToast, updateModelPrefs],
+    [showToast, t, updateModelPrefs],
   );
 
   const handleRemoveCustomModel = useCallback(
@@ -200,9 +206,9 @@ export function useModelCatalog({
         pinnedIds: prev.pinnedIds.filter((id) => id !== modelId),
         recentIds: prev.recentIds.filter((id) => id !== modelId),
       }));
-      showToast(`Removed custom model: ${modelId}`);
+      showToast(t("models.removedCustomToast", { model: modelId }));
     },
-    [showToast, updateModelPrefs],
+    [showToast, t, updateModelPrefs],
   );
 
   const handleTestConnection = useCallback(

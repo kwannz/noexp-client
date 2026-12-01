@@ -17,7 +17,12 @@ import { useI18n, type TranslationKey } from "@/core/i18n";
 import { deriveCommandPrefixCandidate } from "@/core/permissionHelpers";
 import { cn } from "@/ui/utils";
 import { Badge, Button } from "@/ui/primitives";
-import { buildAskCardViewModel } from "@/features/ask/askModel";
+import {
+  buildAskCardViewModel,
+  filterVisibleActionPreviews,
+  formatAskWhyAsked,
+  isLocalTerminalApproval,
+} from "@/features/ask/askModel";
 
 export function deriveSessionCommandPrefix(req: ApprovalRequest): string | null {
   const vm = buildAskCardViewModel(req);
@@ -39,13 +44,18 @@ const RISK_META: Record<
     tone: "danger",
     isSsh: true,
   },
+  computer_control: {
+    key: "hitl.risk.computer_control",
+    tone: "danger",
+  },
 };
 
-// Unified 6.2 Confirmation Card (rendered inside SplitWorkspace OR floating z-[70] above drawers)
+// Unified 6.2 Confirmation Card (docked above Composer, inside SplitWorkspace, OR floating z-[70] above drawers)
 export function HitlApprovalBanner({
   approvals,
   onResolve,
   floating = false,
+  docked = false,
 }: {
   approvals: ApprovalRequest[];
   onResolve: (
@@ -54,6 +64,7 @@ export function HitlApprovalBanner({
     decision?: ApprovalDecision,
   ) => void;
   floating?: boolean;
+  docked?: boolean;
 }) {
   const { t } = useI18n();
   const tr = t;
@@ -62,10 +73,22 @@ export function HitlApprovalBanner({
   const active = approvals[0];
   const vm = buildAskCardViewModel(active);
   const sessionPrefix = deriveSessionCommandPrefix(active);
+  const isLocalTerminal = isLocalTerminalApproval(active);
   const meta = RISK_META[active.category];
-  const badgeLabel = meta ? t(meta.key) : active.category.toUpperCase();
-  const badgeTone = meta?.tone ?? "danger";
-  const isSsh = Boolean(meta?.isSsh) || active.kind === "trust_host";
+  const badgeLabel = isLocalTerminal
+    ? t("hitl.risk.local_terminal")
+    : meta
+      ? t(meta.key)
+      : active.category.toUpperCase();
+  const badgeTone: "danger" | "warm" = isLocalTerminal
+    ? active.ruleLayer === "fixed"
+      ? "danger"
+      : "warm"
+    : (meta?.tone ?? "danger");
+  const isSsh =
+    (!isLocalTerminal && Boolean(meta?.isSsh)) || active.kind === "trust_host";
+  const visiblePreviews = filterVisibleActionPreviews(active.actionsPreview);
+  const localizedWhyAsked = formatAskWhyAsked(vm.whyAsked, t);
 
   const renderKindIcon = () => {
     if (active.kind === "trust_host") {
@@ -77,20 +100,40 @@ export function HitlApprovalBanner({
     if (active.kind === "enable_capability") {
       return <KeyRound className="h-4 w-4 text-accent-warm shrink-0" />;
     }
+    if (isLocalTerminal) {
+      return (
+        <Terminal
+          className={cn(
+            "h-4 w-4 shrink-0",
+            badgeTone === "danger" ? "text-accent-rose" : "text-accent-warm",
+          )}
+        />
+      );
+    }
     if (isSsh) {
       return <Terminal className="h-4 w-4 text-accent-rose shrink-0" />;
     }
     return <ShieldAlert className="h-4 w-4 text-accent-rose shrink-0" />;
   };
 
+  const isHighRisk = badgeTone === "danger" || active.ruleLayer === "fixed";
+
   return (
     <div
       role="alertdialog"
       aria-label={t(vm.kindKey)}
       className={cn(
-        "border-t border-accent-rose/35 bg-danger-surface p-3.5 space-y-2.5 animate-surface-enter",
+        "p-3.5 space-y-2.5 animate-surface-enter",
+        docked
+          ? cn(
+              "mx-auto w-full max-w-[780px] rounded-[6px] border",
+              isHighRisk
+                ? "border-accent-rose/45 bg-danger-surface"
+                : "border-accent-warm/50 bg-[var(--accent-warm-soft)]/70",
+            )
+          : "border-t border-accent-rose/35 bg-danger-surface",
         floating &&
-          "fixed bottom-5 right-5 z-[70] w-[440px] max-w-[calc(100vw-24px)] rounded-xl border border-accent-rose/45 shadow-popover",
+          "fixed bottom-5 right-5 z-[70] w-[440px] max-w-[calc(100vw-24px)] rounded-lg border border-accent-rose/45 shadow-popover",
       )}
     >
       {/* Header: Kind + Risk Category */}
@@ -119,15 +162,15 @@ export function HitlApprovalBanner({
       </p>
 
       {/* Why confirmation is required + Matched Rule ID */}
-      {(vm.whyAsked || vm.ruleId) && (
+      {(localizedWhyAsked || vm.ruleId) && (
         <div className="rounded-lg bg-canvas/85 border border-hairline px-2.5 py-2 space-y-1 text-[11.5px]">
-          {vm.whyAsked && (
+          {localizedWhyAsked && (
             <div>
               <span className="text-[10.5px] uppercase tracking-wider text-ink-muted block">
                 {t("ask.whyLabel")}
               </span>
               <span className="text-ink-secondary leading-snug">
-                {vm.whyAsked}
+                {localizedWhyAsked}
               </span>
             </div>
           )}
@@ -169,9 +212,9 @@ export function HitlApprovalBanner({
       )}
 
       {/* Actions Preview */}
-      {active.actionsPreview.length > 0 && (
+      {visiblePreviews.length > 0 && (
         <div className="rounded-md bg-canvas border border-hairline p-2 max-h-[88px] overflow-y-auto font-mono text-[11px] text-ink-secondary space-y-0.5">
-          {active.actionsPreview.map((line, idx) => (
+          {visiblePreviews.map((line, idx) => (
             <div key={idx} className="truncate">
               {idx + 1}. {line}
             </div>

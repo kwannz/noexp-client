@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -379,8 +380,19 @@ pub struct SessionResponse {
 
 pub async fn exchange_handler(
     State(state): State<ServerState>,
-    Json(payload): Json<ExchangeRequest>,
+    payload_res: Result<Json<ExchangeRequest>, JsonRejection>,
 ) -> Response {
+    let Json(payload) = match payload_res {
+        Ok(v) => v,
+        Err(rej) => {
+            return crate::routes::json_error_response(
+                rej.status(),
+                "invalid_input",
+                "user_fixable",
+                format!("Invalid auth exchange payload: {}", rej.body_text()),
+            );
+        }
+    };
     let exchanged = match state.auth.exchange_bootstrap(&payload.token) {
         Ok(Ok(pair)) => pair,
         Ok(Err(ExchangeOutcome::RateLimited)) => {

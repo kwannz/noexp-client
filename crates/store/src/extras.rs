@@ -86,6 +86,55 @@ impl SqliteStore {
         .ok_or_else(|| AppError::NotFound(format!("Offloaded ref not found: {ref_id}")))
     }
 
+    pub fn get_offloaded_ref_for_conversation(
+        &self,
+        ref_id: &str,
+        conversation_id: &str,
+    ) -> AppResult<OffloadedRef> {
+        let conn = self.lock_conn()?;
+        let row_opt: Option<(OffloadedRef, Option<String>)> = conn
+            .query_row(
+                "SELECT ref_id, source, preview, content, total_chars, created_at, conversation_id
+                 FROM offloaded_refs WHERE ref_id = ?1",
+                params![ref_id],
+                |row| {
+                    let total_chars_i64: i64 = row.get(4)?;
+                    let owner: Option<String> = row.get(6)?;
+                    Ok((
+                        OffloadedRef {
+                            ref_id: row.get(0)?,
+                            source: row.get(1)?,
+                            preview: row.get(2)?,
+                            content: row.get(3)?,
+                            total_chars: total_chars_i64.max(0) as usize,
+                            created_at: row.get(5)?,
+                        },
+                        owner,
+                    ))
+                },
+            )
+            .optional()
+            .db()?;
+
+        let Some((entry, owner_opt)) = row_opt else {
+            return Err(AppError::NotFound(format!(
+                "Offloaded ref not found: {ref_id}"
+            )));
+        };
+        if let Some(owner) = owner_opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if owner != conversation_id.trim() {
+                return Err(AppError::coded(
+                    "GRD-045",
+                    kernel::ErrorClass::UserFixable,
+                    format!(
+                        "Stored output '{ref_id}' belongs to another conversation and cannot be accessed here"
+                    ),
+                ));
+            }
+        }
+        Ok(entry)
+    }
+
     pub fn count_offloaded_refs(&self) -> AppResult<usize> {
         let conn = self.lock_conn()?;
         let count: i64 =

@@ -547,7 +547,12 @@ export function ChatStream({
                   </div>
                 </div>
               </div>
-              <Button variant="accent" size="sm" onClick={onOpenSettings}>
+              <Button
+                variant="accent"
+                size="sm"
+                className="shrink-0 whitespace-nowrap"
+                onClick={onOpenSettings}
+              >
                 {t("common.connect")}
               </Button>
             </div>
@@ -594,7 +599,7 @@ export function ChatStream({
           )}
 
           {/* 2x2 Curated Showcase Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-left">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3 pt-1 text-left">
             {STARTER_CARDS.map((card) => {
               const Icon = card.icon;
               const title = t(card.titleKey);

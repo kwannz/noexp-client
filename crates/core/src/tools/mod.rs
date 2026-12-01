@@ -1,4 +1,5 @@
 pub mod browser_ssh;
+pub mod computer_tools;
 pub mod delegate;
 pub mod plugin_tool;
 pub mod remember;
@@ -49,6 +50,13 @@ pub use specialist_roles::{
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
     build_trust_host_ask_request, request_trust_host_and_persist, HostKeyChallenge,
+};
+pub use computer_tools::{
+    computer_act_schema, computer_observe_schema, computer_screenshot_schema, computer_tool_specs,
+    execute_guarded_computer_action, is_computer_tool_name,
+    verify_computer_snapshot_after_capture, verify_computer_snapshot_result_privacy,
+    verify_computer_target_privacy, COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME,
+    COMPUTER_SCREENSHOT_TOOL_NAME,
 };
 pub use workspace_tools::{
     execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,

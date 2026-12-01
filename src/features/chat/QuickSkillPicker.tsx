@@ -1,26 +1,63 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Shield, Sparkles } from "lucide-react";
 import type { PermissionMode, ScenarioPreset } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
+import { translatePreset, useI18n, type TranslationKey } from "@/core/i18n";
 import { PERMISSION_MODE_ORDER } from "@/core/permissionHelpers";
 import { isImeComposing } from "@/ui/ime";
 import { Tooltip } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 
+export function resolveQuickSkillDisplayTitle(
+  skill: ScenarioPreset,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
+): string {
+  return translatePreset(skill, t).title;
+}
+
 export interface PermissionModePillProps {
   mode: PermissionMode;
   onChange?: (mode: PermissionMode) => void;
+  dismissSignal?: boolean;
 }
 
 export function PermissionModePill({
   mode,
   onChange,
+  dismissSignal = false,
 }: PermissionModePillProps) {
   const { t: tr } = useI18n();
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (dismissSignal && open) {
+      setOpen(false);
+    }
+  }, [dismissSignal, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
 
   return (
-    <div className="relative">
+    <div ref={wrapRef} className="relative">
       <Tooltip
         label={tr("perm.cycleTooltip", { mode: tr(`perm.mode.${mode}`) })}
         side="top"
@@ -47,7 +84,7 @@ export function PermissionModePill({
         </button>
       </Tooltip>
       {open && (
-        <div className="absolute bottom-9 left-0 z-30 w-64 rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-1">
+        <div className="fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:bottom-9 sm:left-0 sm:z-30 sm:w-64 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-1.5 shadow-popover space-y-1">
           <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold text-ink-muted">
             <span>{tr("perm.selectorTitle")}</span>
             <span className="font-mono">{tr("perm.shiftTabHint")}</span>
@@ -85,26 +122,57 @@ export interface QuickSkillPickerProps {
   presets: ScenarioPreset[];
   onApplySkill: (skill: ScenarioPreset, injectChecklist: boolean) => void;
   onOpenSkillsDrawer?: () => void;
+  dismissSignal?: boolean;
 }
 
 export function QuickSkillPicker({
   presets,
   onApplySkill,
   onOpenSkillsDrawer,
+  dismissSignal = false,
 }: QuickSkillPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (dismissSignal && open) {
+      setOpen(false);
+    }
+  }, [dismissSignal, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
 
   const filteredSkills = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return presets;
-    return presets.filter((p) =>
-      [p.title, p.subtitle, p.category, ...p.tags].some((s) =>
-        s.toLowerCase().includes(q),
-      ),
-    );
-  }, [presets, filter]);
+    return presets.filter((p) => {
+      const loc = translatePreset(p, t);
+      return [p.title, p.subtitle, loc.title, loc.subtitle, p.category, ...p.tags].some(
+        (s) => s.toLowerCase().includes(q),
+      );
+    });
+  }, [presets, filter, t]);
 
   if (presets.length === 0) return null;
 
@@ -115,9 +183,10 @@ export function QuickSkillPicker({
   };
 
   return (
-    <div className="relative">
+    <div ref={wrapRef} className="relative">
       <button
         type="button"
+        data-testid="composer-skill-trigger"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={cn(
@@ -136,7 +205,7 @@ export function QuickSkillPicker({
       {open && (
         <div
           data-testid="composer-skill-picker"
-          className="absolute bottom-9 left-0 z-30 w-72 rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-1.5"
+          className="fixed inset-x-3 bottom-[88px] z-40 sm:absolute sm:inset-x-auto sm:bottom-9 sm:left-0 sm:z-30 sm:w-72 max-w-[calc(100vw-24px)] rounded-xl border border-hairline bg-surface p-2 shadow-popover space-y-1.5"
         >
           <div className="flex items-center justify-between gap-1.5 px-1">
             <span className="text-[11px] font-semibold text-ink-primary">
@@ -182,7 +251,7 @@ export function QuickSkillPicker({
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-medium text-ink-primary truncate">
-                      {skill.title}
+                      {resolveQuickSkillDisplayTitle(skill, t)}
                     </span>
                     <span className="font-mono text-[9.5px] text-ink-muted shrink-0">
                       v{skill.version}

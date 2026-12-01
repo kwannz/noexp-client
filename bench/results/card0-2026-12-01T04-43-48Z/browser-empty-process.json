@@ -1,0 +1,1 @@
+{"pid": 35804, "command": "cargo run -p server -- --port 0 --lan --db <temporary>/accept.db --dist ./dist"}

@@ -98,18 +98,23 @@ pub async fn sync_gateway_models(
             "gatewayBaseUrl cannot be empty".to_string(),
         ));
     }
-    if config.api_key.trim().is_empty() {
+    let trimmed_key = config.api_key.trim();
+    if trimmed_key.is_empty() && !crate::enhancer::is_loopback_gateway_url(&config.gateway_base_url)
+    {
         return Err(AppError::InvalidInput(
             "apiKey must be configured before syncing gateway models".to_string(),
         ));
     }
 
     let url = resolve_models_url(&config.gateway_base_url);
-    let response = client
+    let mut req_builder = client
         .get(&url)
         .timeout(Duration::from_secs(15))
-        .bearer_auth(config.api_key.trim())
-        .header("Accept", "application/json")
+        .header("Accept", "application/json");
+    if !trimmed_key.is_empty() {
+        req_builder = req_builder.bearer_auth(trimmed_key);
+    }
+    let response = req_builder
         .send()
         .await
         .map_err(|e| AppError::Gateway(format!("Failed to query gateway models at {url}: {e}")))?;
@@ -272,7 +277,11 @@ pub fn synthesize_model_spec(
     {
         tags.push("Fast".to_string());
     }
-    if lower.contains("coder") || lower.contains("code") || lower.contains("terra") {
+    if lower.contains("coder")
+        || lower.contains("code")
+        || lower.contains("terra")
+        || lower.contains("terre")
+    {
         tags.push("Code".to_string());
     }
     if tags.is_empty() {
@@ -291,7 +300,7 @@ pub fn synthesize_model_spec(
 
     let (input_price_per_1k, output_price_per_1k, billing_multiplier) = match lower.as_str() {
         "gpt-6-luna" => (0.00006, 0.0003, 0.2),
-        "gpt-6.1-terra" => (0.0006, 0.003, 0.5),
+        "gpt-6.1-terra" | "gpt-6.1-terre" => (0.0006, 0.003, 0.5),
         "gpt-6-sol" | "gpt-6.1-sol" | "gpt-6.2-sol" => (0.0012, 0.006, 1.0),
         "gpt-6.2-astra" => (0.0048, 0.024, 2.5),
         s if s.contains("mini") || s.contains("flash") || s.contains("haiku") => {

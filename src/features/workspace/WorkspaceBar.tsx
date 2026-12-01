@@ -116,13 +116,13 @@ export function WorkspaceBar({
     <div
       data-testid="workspace-bar"
       className={cn(
-        "relative flex flex-col gap-1.5 rounded-xl border border-hairline bg-surface/90 px-3 py-2",
+        "relative flex flex-col gap-1.5 rounded-xl border border-hairline bg-surface/90 px-3 py-2 overflow-hidden min-w-0 max-w-full",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         {!isBound || !status ? (
-          <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[220px]">
+          <div className="flex flex-1 flex-wrap items-center gap-2 min-w-0">
             <FolderGit2 className="h-3.5 w-3.5 text-ink-muted shrink-0" />
             <input
               type="text"
@@ -137,7 +137,7 @@ export function WorkspaceBar({
                 }
               }}
               placeholder={tr("workspace.bindPlaceholder")}
-              className="flex-1 min-w-[180px] h-7 rounded-lg border border-hairline bg-elevated px-2.5 font-mono text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
+              className="flex-1 min-w-[120px] h-7 rounded-lg border border-hairline bg-elevated px-2.5 font-mono text-[11.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
             />
             <Button
               type="button"
@@ -157,11 +157,11 @@ export function WorkspaceBar({
             </Button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
             <Badge
               variant="neutral"
               title={activePath ?? undefined}
-              className="font-mono max-w-[240px]"
+              className="font-mono max-w-[180px] xl:max-w-[240px] min-w-0"
             >
               <FolderGit2 className="h-3 w-3 shrink-0 text-accent-warm" />
               <span className="truncate">{activePath}</span>
@@ -196,7 +196,7 @@ export function WorkspaceBar({
         )}
 
         {/* Right badges & controls */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           {externalClis.map((cli) => (
             <Badge
               key={cli.name}
@@ -267,6 +267,7 @@ export function WorkspaceBar({
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="h-7 w-7 p-0 shrink-0"
                 disabled={!conversationId || loadingStatus}
                 onClick={() => {
                   if (conversationId) {
@@ -276,7 +277,7 @@ export function WorkspaceBar({
                 aria-label={tr("workspace.refresh")}
               >
                 <RefreshCw
-                  className={cn("h-3 w-3", loadingStatus && "animate-spin")}
+                  className={cn("h-3.5 w-3.5", loadingStatus && "animate-spin")}
                 />
               </Button>
               <Button

@@ -56,6 +56,7 @@ pub trait Store: Send + Sync {
     fn save_offloaded_ref(&self, entry: &OffloadedRef) -> AppResult<OffloadedRef>;
     fn save_offloaded_ref_for_conversation(&self, _conversation_id: Option<&str>, entry: &OffloadedRef) -> AppResult<OffloadedRef> { self.save_offloaded_ref(entry) }
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef>;
+    fn get_offloaded_ref_for_conversation(&self, ref_id: &str, _conversation_id: &str) -> AppResult<OffloadedRef> { self.get_offloaded_ref(ref_id) }
     fn count_offloaded_refs(&self) -> AppResult<usize>;
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>>;
     fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig>;
@@ -87,7 +88,6 @@ pub trait Store: Send + Sync {
     fn grant_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<ConversationCapability> { Ok(ConversationCapability { conversation_id: conversation_id.to_string(), capability, granted_at: String::new() }) }
     fn revoke_conversation_capability(&self, _conversation_id: &str, _capability: CapabilityKind) -> AppResult<bool> { Ok(false) }
     fn update_conversation_browser_state(&self, conversation_id: &str, _profile_id: Option<Option<&str>>, _state: Option<BrowserControlState>) -> AppResult<Conversation> { self.get_conversation(conversation_id) }
-    // Stage 7 persistence ports
     fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> { Ok(Vec::new()) }
     fn get_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord> { Err(AppError::NotFound(format!("Plugin not found: {plugin_id}"))) }
     fn upsert_plugin(&self, record: &PluginRecord) -> AppResult<PluginRecord> { Ok(record.clone()) }

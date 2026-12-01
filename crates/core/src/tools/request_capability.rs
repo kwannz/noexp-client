@@ -44,8 +44,8 @@ pub fn request_capability_schema() -> Value {
         "properties": {
             "capability": {
                 "type": "string",
-                "enum": ["browser", "ssh"],
-                "description": "The conversation capability to request ('browser' for ego lite browser, 'ssh' for remote SSH diagnostics)."
+                "enum": ["browser", "ssh", "computer"],
+                "description": "The conversation capability to request ('browser' for ego lite browser, 'ssh' for remote SSH diagnostics, 'computer' for local desktop automation)."
             },
             "reason": {
                 "type": "string",
@@ -61,6 +61,7 @@ fn capability_label(capability: CapabilityKind) -> &'static str {
     match capability {
         CapabilityKind::Browser => "ego lite browser",
         CapabilityKind::Ssh => "SSH remote diagnostics",
+        CapabilityKind::Computer => "desktop automation (Computer Use)",
     }
 }
 
@@ -68,6 +69,7 @@ fn capability_rule_id(capability: CapabilityKind) -> &'static str {
     match capability {
         CapabilityKind::Browser => "capability_enable_browser",
         CapabilityKind::Ssh => "capability_enable_ssh",
+        CapabilityKind::Computer => "capability_enable_computer",
     }
 }
 
@@ -75,6 +77,7 @@ fn capability_risk_category(capability: CapabilityKind) -> RiskCategory {
     match capability {
         CapabilityKind::Browser => RiskCategory::ExternalSubmit,
         CapabilityKind::Ssh => RiskCategory::HighRiskSsh,
+        CapabilityKind::Computer => RiskCategory::ComputerControl,
     }
 }
 

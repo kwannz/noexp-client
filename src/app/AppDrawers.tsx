@@ -12,7 +12,7 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import type { ThreePartErrorView } from "@/core/errors";
-import type { ThemePreference } from "@/core/theme";
+import type { ThemePreference, ThemePreset } from "@/core/theme";
 import type { GatewayTestResult } from "@/core/transport";
 import type { AuthRequiredNotice } from "@/core/transport/httpShell";
 import { ErrorToast, type ToastMessage } from "@/app/ErrorToast";
@@ -86,6 +86,8 @@ export interface AppDrawersProps {
   config: GlobalConfig | null;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
+  themePreset: ThemePreset;
+  onThemePresetChange: (next: ThemePreset) => void;
   onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
 
@@ -191,6 +193,8 @@ export function AppDrawers(props: AppDrawersProps) {
         models={props.catalogModels}
         theme={props.theme}
         onThemeChange={props.onThemeChange}
+        themePreset={props.themePreset}
+        onThemePresetChange={props.onThemePresetChange}
         onSaveConfig={props.onSaveConfig}
         onSyncModels={props.onSyncModels}
         onTestConnection={props.onTestConnection}
@@ -273,7 +277,7 @@ export function AppDrawers(props: AppDrawersProps) {
       />
 
       <ErrorToast
-        toast={props.toast}
+        toast={props.webAuthNotice === null ? props.toast : null}
         onDismiss={props.onDismissToast}
         onInspectRun={props.onInspectRun}
         onReportIssue={props.onReportErrorView}

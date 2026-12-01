@@ -15,9 +15,9 @@ use kernel::{
 use crate::catalog::sync_gateway_models;
 use crate::enhancer::request_gateway_enhancement;
 use crate::protocol::{
-    extract_json_error_message, is_stream_options_rejection, normalize_claude_messages,
-    process_claude_sse_line, process_openai_sse_line, resolve_claude_messages_url,
-    resolve_openai_chat_url, ANTHROPIC_VERSION,
+    apply_claude_usage_object, extract_json_error_message, is_stream_options_rejection,
+    normalize_claude_messages, process_claude_sse_line, process_openai_sse_line,
+    resolve_claude_messages_url, resolve_openai_chat_url, ANTHROPIC_VERSION,
 };
 use crate::think_tags::{ParsedChunk, ThinkStreamParser};
 
@@ -229,12 +229,28 @@ fn process_protocol_line(
     }
 }
 
+fn serialize_tool_args_json(val: &Value) -> String {
+    match serde_json::to_string(val) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(
+                code = "NET-011",
+                error = %err,
+                "Failed to serialize non-SSE tool call arguments"
+            );
+            "{}".to_string()
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_non_sse_json_body(
     protocol: StreamProtocol,
     raw_body: &str,
     parser: &mut ThinkStreamParser,
     content_buf: &mut String,
     reasoning_buf: &mut String,
+    tool_calls_map: &mut BTreeMap<usize, ToolCallRequest>,
     reported_usage: &mut GatewayReportedUsage,
     on_parsed: &(dyn Fn(&str, &str) + Send + Sync),
 ) -> Result<(), StreamAttemptError> {
@@ -281,19 +297,55 @@ fn handle_non_sse_json_body(
                     let parsed = parser.push_content(c);
                     push_parsed_chunk(parsed, content_buf, reasoning_buf, on_parsed);
                 }
+                if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
+                    for (idx, tc) in tcs.iter().enumerate() {
+                        let id = tc
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let name = tc
+                            .pointer("/function/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let arguments = match tc.pointer("/function/arguments") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(other) if !other.is_null() => serialize_tool_args_json(other),
+                            _ => String::new(),
+                        };
+                        tool_calls_map.insert(idx, ToolCallRequest { id, name, arguments });
+                    }
+                } else if let Some(fc) = msg.get("function_call") {
+                    let name = fc
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let arguments = match fc.get("arguments") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) if !other.is_null() => serialize_tool_args_json(other),
+                        _ => String::new(),
+                    };
+                    if !name.trim().is_empty() {
+                        tool_calls_map.insert(
+                            0,
+                            ToolCallRequest {
+                                id: String::new(),
+                                name,
+                                arguments,
+                            },
+                        );
+                    }
+                }
             }
         }
         StreamProtocol::Claude => {
-            if let Some(usage_obj) = json_val.get("usage").and_then(Value::as_object) {
-                if let Some(p) = usage_obj.get("input_tokens").and_then(Value::as_u64) {
-                    reported_usage.prompt_tokens = Some(p as u32);
-                }
-                if let Some(c) = usage_obj.get("output_tokens").and_then(Value::as_u64) {
-                    reported_usage.completion_tokens = Some(c as u32);
-                }
+            if let Some(usage_val) = json_val.get("usage") {
+                apply_claude_usage_object(usage_val, reported_usage);
             }
             if let Some(blocks) = json_val.get("content").and_then(Value::as_array) {
-                for block in blocks {
+                for (idx, block) in blocks.iter().enumerate() {
                     match block.get("type").and_then(Value::as_str).unwrap_or("") {
                         "thinking" => {
                             if let Some(t) = block.get("thinking").and_then(Value::as_str) {
@@ -306,6 +358,24 @@ fn handle_non_sse_json_body(
                                 let parsed = parser.push_content(t);
                                 push_parsed_chunk(parsed, content_buf, reasoning_buf, on_parsed);
                             }
+                        }
+                        "tool_use" => {
+                            let id = block
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let name = block
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let arguments = match block.get("input") {
+                                Some(Value::String(s)) => s.clone(),
+                                Some(other) if !other.is_null() => serialize_tool_args_json(other),
+                                _ => "{}".to_string(),
+                            };
+                            tool_calls_map.insert(idx, ToolCallRequest { id, name, arguments });
                         }
                         _ => {}
                     }
@@ -541,6 +611,7 @@ impl HttpModelClient {
                 &mut parser,
                 &mut content_buf,
                 &mut reasoning_buf,
+                &mut tool_calls_map,
                 &mut reported_usage,
                 on_parsed,
             )?;
@@ -591,16 +662,21 @@ impl HttpModelClient {
         let first_byte_timeout = effective_first_byte_timeout(self.first_byte_timeout);
         let first_byte_deadline = Instant::now() + first_byte_timeout;
 
+        let trimmed_key = req.config.api_key.trim();
+        let build_openai_req = |payload: &Value| {
+            let mut builder = self
+                .client
+                .post(&url)
+                .header("Accept", "text/event-stream")
+                .json(payload);
+            if !trimmed_key.is_empty() {
+                builder = builder.bearer_auth(trimmed_key);
+            }
+            builder
+        };
+
         let response = match self
-            .send_gateway_request(
-                self.client
-                    .post(&url)
-                    .bearer_auth(req.config.api_key.trim())
-                    .header("Accept", "text/event-stream")
-                    .json(&body),
-                first_byte_timeout,
-                cancel_rx,
-            )
+            .send_gateway_request(build_openai_req(&body), first_byte_timeout, cancel_rx)
             .await
         {
             Ok(resp) => resp,
@@ -609,11 +685,7 @@ impl HttpModelClient {
                     obj.remove("stream_options");
                 }
                 self.send_gateway_request(
-                    self.client
-                        .post(&url)
-                        .bearer_auth(req.config.api_key.trim())
-                        .header("Accept", "text/event-stream")
-                        .json(&body),
+                    build_openai_req(&body),
                     first_byte_deadline.saturating_duration_since(Instant::now()),
                     cancel_rx,
                 )
@@ -672,17 +744,19 @@ impl HttpModelClient {
         let first_byte_timeout = effective_first_byte_timeout(self.first_byte_timeout);
         let first_byte_deadline = Instant::now() + first_byte_timeout;
 
+        let trimmed_key = req.config.api_key.trim();
+        let mut claude_builder = self
+            .client
+            .post(&url)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("Accept", "text/event-stream")
+            .json(&body);
+        if !trimmed_key.is_empty() {
+            claude_builder = claude_builder.header("x-api-key", trimmed_key);
+        }
+
         let response = self
-            .send_gateway_request(
-                self.client
-                    .post(&url)
-                    .header("x-api-key", req.config.api_key.trim())
-                    .header("anthropic-version", ANTHROPIC_VERSION)
-                    .header("Accept", "text/event-stream")
-                    .json(&body),
-                first_byte_timeout,
-                cancel_rx,
-            )
+            .send_gateway_request(claude_builder, first_byte_timeout, cancel_rx)
             .await?;
 
         let Some(response) = response else {

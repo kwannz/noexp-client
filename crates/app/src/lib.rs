@@ -2,6 +2,7 @@ pub mod background_tracker;
 pub mod code_metrics;
 pub mod diagnose;
 pub mod dispatch;
+pub mod dispatch_computer;
 pub mod dispatch_monitor;
 pub mod dispatch_schedule;
 pub mod dispatch_stage7;

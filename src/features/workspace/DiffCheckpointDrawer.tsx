@@ -20,6 +20,12 @@ import {
   useWorkspaceStore,
 } from "@/features/workspace/store";
 
+export interface WorkspaceDiffPanelProps {
+  conversationId: string | null;
+  active: boolean;
+  mode?: "drawer" | "split";
+}
+
 export interface DiffCheckpointDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -28,11 +34,11 @@ export interface DiffCheckpointDrawerProps {
 
 type DrawerTab = "diff" | "checkpoints";
 
-export function DiffCheckpointDrawer({
-  open,
-  onClose,
+export function WorkspaceDiffPanel({
   conversationId,
-}: DiffCheckpointDrawerProps) {
+  active,
+  mode = "drawer",
+}: WorkspaceDiffPanelProps) {
   const { t: tr } = useI18n();
   const status = useWorkspaceStore((s) => s.status);
   const diffText = useWorkspaceStore((s) => s.diffText);
@@ -52,14 +58,14 @@ export function DiffCheckpointDrawer({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !conversationId) return;
+    if (!active || !conversationId) return;
     setPendingRollbackId(null);
     setActionNotice(null);
     void Promise.all([
       refreshStatus(conversationId),
       refreshDiff(conversationId),
     ]);
-  }, [open, conversationId, refreshDiff, refreshStatus]);
+  }, [active, conversationId, refreshDiff, refreshStatus]);
 
   const diffStats = parseUnifiedDiffStats(diffText);
   const checkpoints = status?.checkpoints ?? [];
@@ -86,14 +92,12 @@ export function DiffCheckpointDrawer({
   };
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={tr("workspace.drawerTitle")}
-      subtitle={tr("workspace.drawerSubtitle")}
-      widthClass="w-full sm:w-[560px]"
+    <div
+      className={cn(
+        "space-y-4",
+        mode === "split" && "h-full flex flex-col p-3.5 overflow-y-auto",
+      )}
     >
-      <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
           <SegmentedControl<DrawerTab>
             value={tab}
@@ -359,6 +363,28 @@ export function DiffCheckpointDrawer({
           </div>
         )}
       </div>
+  );
+}
+
+export function DiffCheckpointDrawer({
+  open,
+  onClose,
+  conversationId,
+}: DiffCheckpointDrawerProps) {
+  const { t: tr } = useI18n();
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tr("workspace.drawerTitle")}
+      subtitle={tr("workspace.drawerSubtitle")}
+      widthClass="w-full sm:w-[560px]"
+    >
+      <WorkspaceDiffPanel
+        conversationId={conversationId}
+        active={open}
+        mode="drawer"
+      />
     </Drawer>
   );
 }

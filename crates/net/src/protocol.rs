@@ -58,11 +58,7 @@ pub fn process_openai_sse_line(
         )
     })?;
 
-    if let Some(err_msg) = value
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .or_else(|| value.get("error").and_then(Value::as_str))
-    {
+    if let Some(err_msg) = extract_json_error_message(&value) {
         return Err(AppError::Gateway(format!("Gateway stream error: {err_msg}")));
     }
 
@@ -148,17 +144,8 @@ pub fn process_claude_sse_line(
     let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
     match event_type {
         "message_start" => {
-            if let Some(input_tokens) = value
-                .pointer("/message/usage/input_tokens")
-                .and_then(Value::as_u64)
-            {
-                reported_usage.prompt_tokens = Some(input_tokens as u32);
-            }
-            if let Some(output_tokens) = value
-                .pointer("/message/usage/output_tokens")
-                .and_then(Value::as_u64)
-            {
-                reported_usage.completion_tokens = Some(output_tokens as u32);
+            if let Some(usage_val) = value.pointer("/message/usage") {
+                apply_claude_usage_object(usage_val, reported_usage);
             }
         }
         "content_block_start" => {
@@ -231,26 +218,20 @@ pub fn process_claude_sse_line(
             }
         }
         "message_delta" => {
-            if let Some(input_tokens) = value
-                .pointer("/usage/input_tokens")
-                .and_then(Value::as_u64)
-            {
-                reported_usage.prompt_tokens = Some(input_tokens as u32);
-            }
-            if let Some(output_tokens) = value
-                .pointer("/usage/output_tokens")
-                .and_then(Value::as_u64)
-            {
-                reported_usage.completion_tokens = Some(output_tokens as u32);
+            if let Some(usage_val) = value.get("usage") {
+                apply_claude_usage_object(usage_val, reported_usage);
             }
         }
         "message_stop" => return Ok(Some(true)),
         "error" => {
-            let msg = value
-                .pointer("/error/message")
-                .and_then(Value::as_str)
-                .unwrap_or("Unknown Claude SSE error");
+            let msg = extract_json_error_message(&value)
+                .unwrap_or_else(|| "Unknown Claude SSE error".to_string());
             return Err(AppError::Gateway(format!("Claude stream error: {msg}")));
+        }
+        "" => {
+            if let Some(msg) = extract_json_error_message(&value) {
+                return Err(AppError::Gateway(format!("Claude stream error: {msg}")));
+            }
         }
         _ => {}
     }
@@ -307,8 +288,36 @@ pub fn resolve_models_url(base_url: &str) -> String {
     }
 }
 
-/// Extracts an error message from OpenAI or Anthropic JSON error envelopes
-/// (e.g. `{"error":{"message":"..."}}`, `{"error":"..."}`, or `{"type":"error","error":{"message":"..."}}`).
+pub fn apply_claude_usage_object(usage_val: &Value, reported_usage: &mut GatewayReportedUsage) {
+    let input_opt = usage_val.get("input_tokens").and_then(Value::as_u64);
+    let cache_create_opt = usage_val
+        .get("cache_creation_input_tokens")
+        .and_then(Value::as_u64);
+    let cache_read_opt = usage_val
+        .get("cache_read_input_tokens")
+        .and_then(Value::as_u64);
+    if input_opt.is_some() || cache_create_opt.is_some() || cache_read_opt.is_some() {
+        let total_input = input_opt
+            .unwrap_or(0)
+            .saturating_add(cache_create_opt.unwrap_or(0))
+            .saturating_add(cache_read_opt.unwrap_or(0));
+        let candidate = u32::try_from(total_input).unwrap_or(u32::MAX);
+        let prev = reported_usage.prompt_tokens.unwrap_or(0);
+        reported_usage.prompt_tokens = Some(prev.max(candidate));
+    }
+    if let Some(output_tokens) = usage_val.get("output_tokens").and_then(Value::as_u64) {
+        let candidate = u32::try_from(output_tokens).unwrap_or(u32::MAX);
+        let prev = reported_usage.completion_tokens.unwrap_or(0);
+        reported_usage.completion_tokens = Some(prev.max(candidate));
+    }
+    if let (Some(p), Some(c)) = (reported_usage.prompt_tokens, reported_usage.completion_tokens) {
+        reported_usage.total_tokens = Some(p.saturating_add(c));
+    }
+}
+
+/// Extracts an error message from OpenAI, Anthropic, or gateway JSON error envelopes
+/// (e.g. `{"error":{"message":"..."}}`, `{"error":"..."}`, `{"type":"error",...}`,
+/// or top-level `{"code":"...","message":"..."}`).
 pub fn extract_json_error_message(value: &Value) -> Option<String> {
     if let Some(msg) = value
         .pointer("/error/message")
@@ -336,6 +345,37 @@ pub fn extract_json_error_message(value: &Value) -> Option<String> {
             return Some(msg.to_string());
         }
         return Some("Unknown gateway error".to_string());
+    }
+    if value.get("choices").is_none()
+        && value.get("content").is_none()
+        && value.get("type").and_then(Value::as_str) != Some("message")
+    {
+        if let Some(msg) = value
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let code_label = value
+                .get("code")
+                .and_then(|c| {
+                    c.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                        .or_else(|| c.as_i64().map(|n| n.to_string()))
+                });
+            if let Some(code) = code_label {
+                return Some(if msg.contains(&code) {
+                    msg.to_string()
+                } else {
+                    format!("[{code}] {msg}")
+                });
+            }
+            if value.get("status").and_then(Value::as_str) == Some("error") {
+                return Some(msg.to_string());
+            }
+        }
     }
     None
 }

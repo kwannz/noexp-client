@@ -1,4 +1,5 @@
 pub mod cli_agents;
+pub mod computer;
 pub mod ego;
 pub mod plugin_host;
 pub mod ssh;
@@ -8,6 +9,11 @@ pub mod workspace_git;
 pub use cli_agents::{
     build_external_cli_command_args, map_permission_to_claude_args, map_permission_to_codex_args,
     probe_cli_agents, resolve_cli_binary_with_env, EXTERNAL_CLI_NAMES,
+};
+pub use computer::{
+    candidate_agent_desktop_paths, compute_tree_diff, extract_opened_surfaces,
+    resolve_agent_desktop_binary, AgentDesktopConfig, AgentDesktopDriver, CachedSnapshot,
+    DEFAULT_COMPUTER_TIMEOUT_MS, ENV_AGENT_DESKTOP_BIN, MAX_TREE_DIFF_ENTRIES,
 };
 pub use ego::{
     build_compound_script, clean_and_truncate_snapshot, summarize_snapshot, EgoLiteConfig,

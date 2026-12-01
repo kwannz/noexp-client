@@ -4,8 +4,8 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use kernel::{
-    normalize_source_file, AppResult, CodeMetricsSnapshot, Command, FeedbackReport, FeedbackStatus,
-    MonitorDashboardSnapshot, RunTraceEvent, TelemetryMode, VersionMilestone,
+    normalize_source_file, AppError, AppResult, CodeMetricsSnapshot, Command, FeedbackReport,
+    FeedbackStatus, MonitorDashboardSnapshot, RunTraceEvent, TelemetryMode, VersionMilestone,
 };
 use net::report::{forward_feedback_report, sanitize_log_line};
 
@@ -74,6 +74,17 @@ impl AppContext {
         conversation_id: Option<String>,
         tags: Vec<String>,
     ) -> AppResult<FeedbackReport> {
+        let trimmed_title = title.trim();
+        if trimmed_title.is_empty() || trimmed_title.chars().count() > 500 {
+            return Err(AppError::InvalidInput(
+                "Feedback title must be between 1 and 500 characters".to_string(),
+            ));
+        }
+        if description.chars().count() > 32_768 || tags.len() > 32 {
+            return Err(AppError::InvalidInput(
+                "Feedback description or tag count exceeds maximum limit".to_string(),
+            ));
+        }
         let now = Utc::now().to_rfc3339();
         let norm_file = source_file
             .as_deref()

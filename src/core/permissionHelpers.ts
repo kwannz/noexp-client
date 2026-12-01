@@ -60,7 +60,9 @@ export function deriveCommandPrefixCandidate(
   ) {
     return null;
   }
-  if (request.category === "payment") return null;
+  if (request.category === "payment" || request.category === "computer_control") {
+    return null;
+  }
 
   const firstPreview = request.actionsPreview[0]?.trim() || "";
   if (/^(?:write|edit|create|delete)\s+file:/i.test(firstPreview)) {

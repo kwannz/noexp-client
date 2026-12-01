@@ -18,13 +18,13 @@
         "height": 900,
         "minWidth": 390,
         "minHeight": 600,
-        "backgroundColor": "#0E0F12",
+        "backgroundColor": "#191716",
         "resizable": true,
         "fullscreen": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' asset: http://asset.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; frame-src 'self' noexp-preview: http://noexp-preview.localhost data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; script-src 'self' 'sha256-Ywot4q++OOlUntfAQSwQRX53pBHLjO6KPJvuxnGpcEA='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' asset: http://asset.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; frame-src 'self' noexp-preview: http://noexp-preview.localhost data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {

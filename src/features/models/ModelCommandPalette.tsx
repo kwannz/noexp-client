@@ -35,6 +35,26 @@ type FilterChip =
   | "Tools"
   | "Custom";
 
+export function matchesModelPaletteQuery(
+  m: ModelSpec,
+  rawQuery: string,
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const baseHay = `${m.name} ${m.id} ${m.provider} ${m.tags.join(" ")}`.toLowerCase();
+  const hay = baseHay.includes("terra")
+    ? `${baseHay} ${baseHay.replace(/terra/g, "terre")}`
+    : baseHay.includes("terre")
+      ? `${baseHay} ${baseHay.replace(/terre/g, "terra")}`
+      : baseHay;
+  if (hay.includes(q)) return true;
+  let qi = 0;
+  for (let i = 0; i < hay.length && qi < q.length; i++) {
+    if (hay[i] === q[qi]) qi++;
+  }
+  return qi === q.length;
+}
+
 const FILTER_CHIPS: FilterChip[] = [
   "All",
   "Pinned",
@@ -96,7 +116,6 @@ export function ModelCommandPalette({
   const trimmedQuery = query.trim();
 
   const filtered = useMemo(() => {
-    const q = trimmedQuery.toLowerCase();
     return models.filter((m) => {
       if (activeFilter === "Pinned" && !pinnedSet.has(m.id)) return false;
       if (
@@ -114,23 +133,18 @@ export function ModelCommandPalette({
       ) {
         return false;
       }
-
-      if (!q) return true;
-      const hay =
-        `${m.name} ${m.id} ${m.provider} ${m.tags.join(" ")}`.toLowerCase();
-      if (hay.includes(q)) return true;
-      let qi = 0;
-      for (let i = 0; i < hay.length && qi < q.length; i++) {
-        if (hay[i] === q[qi]) qi++;
-      }
-      return qi === q.length;
+      return matchesModelPaletteQuery(m, trimmedQuery);
     });
   }, [models, trimmedQuery, activeFilter, pinnedSet, customSet]);
 
   const hasExactMatch = useMemo(() => {
     if (!trimmedQuery) return true;
     const q = trimmedQuery.toLowerCase();
-    return models.some((m) => m.id.toLowerCase() === q);
+    const aliasQ = q.replace(/terre/g, "terra");
+    return models.some((m) => {
+      const id = m.id.toLowerCase();
+      return id === q || id === aliasQ;
+    });
   }, [models, trimmedQuery]);
 
   const showQuickCustomOption = Boolean(trimmedQuery) && !hasExactMatch;

@@ -26,6 +26,7 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { ipc } from "@/core/transport";
 import { isImeComposing, type KeyboardEventLike } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import { Badge, Button, Drawer, Switch } from "@/ui/primitives";
@@ -218,6 +219,18 @@ export function SshDrawer({
     runLockRef.current = false;
     setBusy(false);
     setCancelledNotice(t("ssh.cancelledRemoteNotice"));
+    void ipc
+      .listBackgroundTasks()
+      .then(async (tasks) => {
+        for (const task of tasks) {
+          if (task.kind === "ssh" && task.cancellable) {
+            await ipc.cancelBackgroundTask(task.taskId);
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn("[SSH] Failed to cancel background SSH task", err);
+      });
     if (onCancelActiveRun) {
       void onCancelActiveRun();
     }

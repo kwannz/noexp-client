@@ -8,8 +8,8 @@ use tracing::Instrument;
 
 use kernel::{
     run_span, should_use_native_claude_api, turn_span, AppError, AppResult, BrowserDriver,
-    Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore, ModelClient, PluginHost,
-    Store, TokenUsage, WorkspaceHost, DEFAULT_CONTEXT_WINDOW,
+    ComputerDriver, Embedder, EventSink, GatewayReportedUsage, HarnessPhase, MemoryStore,
+    ModelClient, PluginHost, Store, TokenUsage, WorkspaceHost, DEFAULT_CONTEXT_WINDOW,
 };
 
 use crate::context::maybe_compact_context;
@@ -105,6 +105,7 @@ pub struct HarnessRunner {
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) plugin_host: Option<Arc<dyn PluginHost>>,
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
+    pub(crate) computer: Option<Arc<dyn ComputerDriver>>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
@@ -132,6 +133,7 @@ impl HarnessRunner {
             embedder: None,
             plugin_host: None,
             workspace_host: None,
+            computer: None,
             concurrency: Arc::new(AdaptiveConcurrency::default()),
             resource_locks: Arc::new(KeyedResourceLocks::new()),
             delegate_executor: None,
@@ -142,35 +144,13 @@ impl HarnessRunner {
         }
     }
 
-    pub fn with_memory_store(mut self, memory_store: Arc<dyn MemoryStore>) -> Self {
-        self.memory_store = Some(memory_store);
-        self
-    }
-
-    pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
-        self.embedder = Some(embedder);
-        self
-    }
-
-    pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self {
-        self.plugin_host = Some(plugin_host);
-        self
-    }
-
-    pub fn with_workspace_host(mut self, workspace_host: Arc<dyn WorkspaceHost>) -> Self {
-        self.workspace_host = Some(workspace_host);
-        self
-    }
-
-    pub fn with_tool_concurrency(mut self, initial_cap: usize) -> Self {
-        self.concurrency = Arc::new(AdaptiveConcurrency::new(initial_cap));
-        self
-    }
-
-    pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self {
-        self.delegate_executor = Some(executor);
-        self
-    }
+    pub fn with_memory_store(mut self, memory_store: Arc<dyn MemoryStore>) -> Self { self.memory_store = Some(memory_store); self }
+    pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self { self.embedder = Some(embedder); self }
+    pub fn with_plugin_host(mut self, plugin_host: Arc<dyn PluginHost>) -> Self { self.plugin_host = Some(plugin_host); self }
+    pub fn with_workspace_host(mut self, workspace_host: Arc<dyn WorkspaceHost>) -> Self { self.workspace_host = Some(workspace_host); self }
+    pub fn with_computer_driver(mut self, computer: Arc<dyn ComputerDriver>) -> Self { self.computer = Some(computer); self }
+    pub fn with_tool_concurrency(mut self, initial_cap: usize) -> Self { self.concurrency = Arc::new(AdaptiveConcurrency::new(initial_cap)); self }
+    pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self { self.delegate_executor = Some(executor); self }
 
     pub fn current_tool_concurrency(&self) -> usize {
         self.concurrency.current_cap()
@@ -567,9 +547,12 @@ impl HarnessRunner {
             tool_flags,
             allow_delegate,
             &conversation,
+            self.store.as_ref(),
+            self.computer.as_deref(),
             self.plugin_host.is_some(),
             plugin_snapshot.as_ref(),
-        );
+        )
+        .await;
 
         let mut openai_messages = build_initial_openai_messages(&compiled);
         let (claude_system, mut claude_messages) = build_initial_claude_messages(&compiled);
@@ -584,7 +567,11 @@ impl HarnessRunner {
         let mut total_reported_usage = GatewayReportedUsage::default();
         let mut reasoning_timer = ReasoningTimer::default();
         let mut turn: u32 = 0;
-        let mut tainted_by_untrusted = false;
+        let mut tainted_by_untrusted = crate::run::stage5_hooks::conversation_has_prior_untrusted_taint(
+            self.store.as_ref(),
+            &prepared.conversation_id,
+            &history_nodes,
+        );
         let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
         let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
@@ -974,9 +961,12 @@ impl HarnessRunner {
                     refreshed,
                     allow_delegate,
                     &fresh_conv,
+                    self.store.as_ref(),
+                    self.computer.as_deref(),
                     self.plugin_host.is_some(),
                     plugin_snapshot.as_ref(),
-                );
+                )
+                .await;
             }
 
             if is_claude {

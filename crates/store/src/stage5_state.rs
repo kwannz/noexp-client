@@ -28,6 +28,7 @@ fn cap_to_str(cap: CapabilityKind) -> &'static str {
     match cap {
         CapabilityKind::Browser => "browser",
         CapabilityKind::Ssh => "ssh",
+        CapabilityKind::Computer => "computer",
     }
 }
 
@@ -35,6 +36,7 @@ fn parse_cap(raw: &str) -> AppResult<CapabilityKind> {
     match raw {
         "browser" => Ok(CapabilityKind::Browser),
         "ssh" => Ok(CapabilityKind::Ssh),
+        "computer" => Ok(CapabilityKind::Computer),
         other => Err(AppError::Storage(format!("Unknown capability: {other}"))),
     }
 }
@@ -215,29 +217,63 @@ impl SqliteStore {
         conversation_id: &str,
         palace_ids: &[String],
     ) -> AppResult<Vec<ConversationPalaceMount>> {
+        let conv_trimmed = conversation_id.trim();
+        if conv_trimmed.is_empty() {
+            return Err(AppError::InvalidInput(
+                "conversationId cannot be empty".to_string(),
+            ));
+        }
         let now = Utc::now().to_rfc3339();
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
+        let conv_exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM conversations WHERE id = ?1",
+                params![conv_trimmed],
+                |row| row.get(0),
+            )
+            .optional()
+            .db()?;
+        if conv_exists.is_none() {
+            return Err(AppError::NotFound(format!(
+                "Conversation not found: {conv_trimmed}"
+            )));
+        }
+        let mut unique_ids: Vec<String> = Vec::new();
+        for raw in palace_ids {
+            let pid = raw.trim();
+            if pid.is_empty() || unique_ids.iter().any(|existing| existing == pid) {
+                continue;
+            }
+            let palace_exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM palaces WHERE id = ?1",
+                    params![pid],
+                    |row| row.get(0),
+                )
+                .optional()
+                .db()?;
+            if palace_exists.is_none() {
+                return Err(AppError::NotFound(format!("Palace not found: {pid}")));
+            }
+            unique_ids.push(pid.to_string());
+        }
         tx.execute(
             "DELETE FROM conversation_palace_mounts WHERE conversation_id = ?1",
-            params![conversation_id],
+            params![conv_trimmed],
         )
         .db()?;
         let mut out = Vec::new();
-        for raw in palace_ids {
-            let pid = raw.trim();
-            if pid.is_empty() || out.iter().any(|m: &ConversationPalaceMount| m.palace_id == pid) {
-                continue;
-            }
+        for pid in unique_ids {
             tx.execute(
                 "INSERT INTO conversation_palace_mounts (conversation_id, palace_id, mounted_at)
                  VALUES (?1, ?2, ?3)",
-                params![conversation_id, pid, now],
+                params![conv_trimmed, pid, now],
             )
             .db()?;
             out.push(ConversationPalaceMount {
-                conversation_id: conversation_id.to_string(),
-                palace_id: pid.to_string(),
+                conversation_id: conv_trimmed.to_string(),
+                palace_id: pid,
                 mounted_at: now.clone(),
             });
         }

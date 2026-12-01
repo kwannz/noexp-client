@@ -34,6 +34,58 @@ const LAYER_META: Record<
   custom: { key: "ask.layer.custom", tone: "cool" },
 };
 
+export function isLocalTerminalApproval(req: ApprovalRequest): boolean {
+  if (req.kind !== "guard_action" || req.category !== "high_risk_ssh") {
+    return false;
+  }
+  const rule = req.ruleId?.trim().toLowerCase() ?? "";
+  if (
+    rule.startsWith("perm.") ||
+    rule === "fixed.sandbox_unavailable" ||
+    rule.startsWith("workspace.")
+  ) {
+    return true;
+  }
+  if (rule.startsWith("ssh.")) return false;
+  const summary = req.summary.trim().toLowerCase();
+  return (
+    (summary.startsWith("run terminal command:") ||
+      summary.startsWith("run command:")) &&
+    !summary.includes("ssh")
+  );
+}
+
+/**
+ * Strips internal protocol lines (such as `session_prefix:...`) from human-facing
+ * action preview lists while preserving them on the raw ApprovalRequest for prefix extraction.
+ */
+export function filterVisibleActionPreviews(
+  actionsPreview: readonly string[],
+): string[] {
+  return actionsPreview.filter((line) => !/^session_prefix:/i.test(line.trim()));
+}
+
+export function formatAskWhyAsked(
+  whyAsked: string,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
+): string {
+  const trimmed = whyAsked.trim();
+  if (!trimmed) return "";
+  const supervisedMatch = trimmed.match(
+    /^Supervised mode requires confirmation before executing:\s*(.+)$/i,
+  );
+  if (supervisedMatch) {
+    return t("ask.why.supervisedCommand", { cmd: supervisedMatch[1].trim() });
+  }
+  const sandboxMatch = trimmed.match(
+    /^OS sandbox is unavailable \(([^)]+)\);/i,
+  );
+  if (sandboxMatch) {
+    return t("ask.why.sandboxUnavailable", { reason: sandboxMatch[1].trim() });
+  }
+  return trimmed;
+}
+
 /**
  * Formats a unified 6.2 ApprovalRequest into display metadata for the Ask card.
  * Fixed floor rules, SSH host key trust, and payment actions always require

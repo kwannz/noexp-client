@@ -53,6 +53,7 @@ import {
 } from "@/core/transport/httpShell";
 import { createGoalTransport } from "@/core/transport/goalCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
+import { createComputerTransport } from "@/core/transport/computerCommands";
 
 export type { HarnessEventName, HarnessEventPayload };
 
@@ -761,6 +762,7 @@ export const ipc = {
 
   ...createGoalTransport(callCommand),
   ...createWorkspaceTransport(callCommand),
+  ...createComputerTransport(callCommand),
 
   async replayEvents(params: {
     runId?: string;

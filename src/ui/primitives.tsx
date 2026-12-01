@@ -16,7 +16,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-all duration-[140ms] ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
+          "inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-all duration-[140ms] ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-warm disabled:pointer-events-none disabled:opacity-45 select-none",
           {
             "bg-elevated text-ink-primary border border-hairline hover:border-strong":
               variant === "default",
@@ -57,7 +57,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-none tracking-tight border",
+        "inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium leading-none tracking-tight border whitespace-nowrap",
         {
           "bg-subtle text-ink-secondary border-hairline": variant === "neutral",
           "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/30":
@@ -150,7 +150,7 @@ export function SegmentedControl<T extends string>({
   return (
     <div
       className={cn(
-        "relative inline-grid items-center rounded-lg bg-surface border border-hairline p-0.5 select-none",
+        "relative inline-grid items-center rounded-[6px] bg-surface border border-hairline p-0.5 select-none",
         className,
       )}
       style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
@@ -158,7 +158,7 @@ export function SegmentedControl<T extends string>({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-[200ms] ease-spring",
+          "pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[4px] bg-elevated border border-hairline shadow-sm transition-[transform,opacity] duration-[200ms] ease-spring",
           active ? "opacity-100" : "opacity-0",
         )}
         style={{
@@ -175,7 +175,7 @@ export function SegmentedControl<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-[150ms] active:scale-[0.97] whitespace-nowrap",
+              "relative z-10 inline-flex min-w-0 overflow-hidden items-center justify-center gap-1.5 rounded-[4px] font-medium transition-colors duration-[150ms] active:scale-[0.97] whitespace-nowrap",
               size === "xs" ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[12px]",
               isSelected
                 ? "text-ink-primary"

@@ -21,6 +21,14 @@ impl SqliteStore {
             _ => None,
         };
 
+        const MAX_CONVERSATION_TITLE_CHARS: usize = 500;
+        if let Some(ref raw_title) = title {
+            if raw_title.trim().chars().count() > MAX_CONVERSATION_TITLE_CHARS {
+                return Err(AppError::InvalidInput(format!(
+                    "Conversation title cannot exceed {MAX_CONVERSATION_TITLE_CHARS} characters"
+                )));
+            }
+        }
         let resolved_title = title
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
@@ -199,11 +207,17 @@ impl SqliteStore {
         conversation_id: &str,
         title: &str,
     ) -> AppResult<Conversation> {
+        const MAX_CONVERSATION_TITLE_CHARS: usize = 500;
         let clean = title.trim();
         if clean.is_empty() {
             return Err(AppError::InvalidInput(
                 "Conversation title cannot be empty".to_string(),
             ));
+        }
+        if clean.chars().count() > MAX_CONVERSATION_TITLE_CHARS {
+            return Err(AppError::InvalidInput(format!(
+                "Conversation title cannot exceed {MAX_CONVERSATION_TITLE_CHARS} characters"
+            )));
         }
         self.update_conversation_meta(conversation_id, Some(clean), None, None, None)
     }

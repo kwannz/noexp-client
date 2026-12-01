@@ -88,12 +88,43 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
         None => authority,
     };
 
-    let (host_raw, port_opt) = split_host_and_port(host_port, invalid_code)?;
+    let (host_raw, port_opt, is_bracketed) = split_host_and_port(host_port, invalid_code)?;
+    if is_bracketed {
+        let ipv6_raw = host_raw.trim();
+        if ipv6_raw.contains('%') {
+            return Err(AppError::coded(
+                invalid_code,
+                ErrorClass::UserFixable,
+                format!("IPv6 zone identifiers are not allowed in URL: '{trimmed}'"),
+            ));
+        }
+        let parsed_v6 = ipv6_raw.parse::<Ipv6Addr>().map_err(|_| {
+            AppError::coded(
+                invalid_code,
+                ErrorClass::UserFixable,
+                format!("Malformed bracketed IPv6 literal in URL: '{trimmed}'"),
+            )
+        })?;
+        let host = parsed_v6.to_string();
+        let port = port_opt.unwrap_or(default_port);
+        let canonical_origin = if port == default_port {
+            format!("{scheme}://[{host}]")
+        } else {
+            format!("{scheme}://[{host}]:{port}")
+        };
+        return Ok(ParsedHttpOrigin {
+            scheme,
+            host,
+            port,
+            canonical_origin,
+        });
+    }
+
     let host_trimmed = host_raw.trim().trim_end_matches('.').to_ascii_lowercase();
     if host_trimmed.is_empty()
         || host_trimmed
             .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
+            .any(|c| c.is_whitespace() || c.is_control() || c == '%')
     {
         return Err(AppError::coded(
             invalid_code,
@@ -130,8 +161,9 @@ pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult
 }
 
 /// Validates a server-side outbound HTTP(S) target (gateway connection test, telemetry flush)
-/// against the shared SSRF address policy (D8a). Loopback/private/link-local targets are
-/// blocked with `blocked_code` unless `(scheme, host, port)` matches `saved_gateway_url`.
+/// against the shared SSRF address policy (D8a). Non-loopback internal/IMDS destinations are
+/// unconditionally blocked; loopback destinations are blocked unless `(scheme, host, port)`
+/// matches `saved_gateway_url`.
 pub fn validate_outbound_url(
     raw_url: &str,
     saved_gateway_url: Option<&str>,
@@ -143,12 +175,14 @@ pub fn validate_outbound_url(
         return Ok(target);
     };
 
-    if let Some(saved_raw) = saved_gateway_url {
-        let saved_trimmed = saved_raw.trim();
-        if !saved_trimmed.is_empty() {
-            if let Ok(saved) = parse_http_origin(saved_trimmed, invalid_code) {
-                if target.same_origin(&saved) {
-                    return Ok(target);
+    if is_loopback_host(&target.host) {
+        if let Some(saved_raw) = saved_gateway_url {
+            let saved_trimmed = saved_raw.trim();
+            if !saved_trimmed.is_empty() {
+                if let Ok(saved) = parse_http_origin(saved_trimmed, invalid_code) {
+                    if target.same_origin(&saved) {
+                        return Ok(target);
+                    }
                 }
             }
         }
@@ -162,6 +196,48 @@ pub fn validate_outbound_url(
             target.host, target.port
         ),
     ))
+}
+
+/// Validates a gateway base URL before persisting it via `save_config`:
+/// allows public HTTP(S) endpoints and local loopback (`localhost`, `127.0.0.0/8`, `::1`),
+/// while rejecting cloud metadata IMDS, link-local, RFC1918 private, and internal destinations.
+pub fn validate_gateway_config_url(raw_url: &str) -> AppResult<ParsedHttpOrigin> {
+    let target = parse_http_origin(raw_url, "NET-040")?;
+    if let Some(reason) = check_blocked_host(&target.host) {
+        if !is_loopback_host(&target.host) {
+            return Err(AppError::coded(
+                "NET-041",
+                ErrorClass::UserFixable,
+                format!(
+                    "Blocked outbound request to internal/private destination '{}' (port {}): {reason}",
+                    target.host, target.port
+                ),
+            ));
+        }
+    }
+    Ok(target)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    if host == "localhost"
+        || host == "ip6-localhost"
+        || host == "ip6-loopback"
+        || host.ends_with(".localhost")
+    {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        };
+    }
+    if let Some(ipv4) = parse_non_canonical_ipv4(host) {
+        return ipv4.is_loopback();
+    }
+    false
 }
 
 /// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
@@ -184,7 +260,7 @@ pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
 fn split_host_and_port<'a>(
     host_port: &'a str,
     invalid_code: &'static str,
-) -> AppResult<(&'a str, Option<u16>)> {
+) -> AppResult<(&'a str, Option<u16>, bool)> {
     if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ipv6, tail)) = rest.split_once(']') else {
             return Err(AppError::coded(
@@ -194,7 +270,7 @@ fn split_host_and_port<'a>(
             ));
         };
         if tail.is_empty() {
-            return Ok((ipv6, None));
+            return Ok((ipv6, None, true));
         }
         let Some(port_str) = tail.strip_prefix(':') else {
             return Err(AppError::coded(
@@ -210,12 +286,12 @@ fn split_host_and_port<'a>(
                 format!("Invalid port '{port_str}' in URL"),
             )
         })?;
-        return Ok((ipv6, Some(port)));
+        return Ok((ipv6, Some(port), true));
     }
 
     if let Some((host, port_str)) = host_port.rsplit_once(':') {
         if port_str.is_empty() {
-            return Ok((host, None));
+            return Ok((host, None, false));
         }
         let port = port_str.parse::<u16>().map_err(|_| {
             AppError::coded(
@@ -224,9 +300,9 @@ fn split_host_and_port<'a>(
                 format!("Invalid port '{port_str}' in URL"),
             )
         })?;
-        Ok((host, Some(port)))
+        Ok((host, Some(port), false))
     } else {
-        Ok((host_port, None))
+        Ok((host_port, None, false))
     }
 }
 
@@ -287,10 +363,36 @@ fn check_blocked_ipv4(v4: Ipv4Addr) -> Option<&'static str> {
     None
 }
 
-fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
-    if let Some(mapped_v4) = v6.to_ipv4_mapped() {
-        return check_blocked_ipv4(mapped_v4);
+fn extract_embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(mapped) = v6.to_ipv4_mapped() {
+        return Some(mapped);
     }
+    let [s0, s1, s2, s3, s4, s5, s6, s7] = v6.segments();
+    let tail_v4 = Ipv4Addr::new((s6 >> 8) as u8, s6 as u8, (s7 >> 8) as u8, s7 as u8);
+    // IPv4-compatible `::a.b.c.d` (excluding `::` and `::1`)
+    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0, 0] && !v6.is_unspecified() && !v6.is_loopback()
+    {
+        return Some(tail_v4);
+    }
+    // IPv4-translated `::ffff:0:a.b.c.d` (RFC 2765) & NAT64 well-known `64:ff9b::/96` (RFC 6052)
+    if [s0, s1, s2, s3, s4, s5] == [0, 0, 0, 0, 0xffff, 0]
+        || [s0, s1, s2, s3, s4, s5] == [0x0064, 0xff9b, 0, 0, 0, 0]
+    {
+        return Some(tail_v4);
+    }
+    // 6to4 `2002::/16` embeds IPv4 in segments 1 and 2
+    if s0 == 0x2002 {
+        return Some(Ipv4Addr::new(
+            (s1 >> 8) as u8,
+            s1 as u8,
+            (s2 >> 8) as u8,
+            s2 as u8,
+        ));
+    }
+    None
+}
+
+fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     if v6.is_loopback() {
         return Some("loopback IPv6 address (::1)");
     }
@@ -300,7 +402,19 @@ fn check_blocked_ipv6(v6: Ipv6Addr) -> Option<&'static str> {
     if v6.is_multicast() {
         return Some("multicast IPv6 address");
     }
-    let seg0 = v6.segments()[0];
+    if let Some(embedded_v4) = extract_embedded_ipv4(v6) {
+        if let Some(reason) = check_blocked_ipv4(embedded_v4) {
+            return Some(reason);
+        }
+    }
+    let [seg0, seg1, seg2, ..] = v6.segments();
+    // Local-use IPv4/IPv6 translation prefix `64:ff9b:1::/48` (RFC 8215)
+    if seg0 == 0x0064 && seg1 == 0xff9b && seg2 == 0x0001 {
+        return Some("local-use NAT64 IPv6 address (64:ff9b:1::/48)");
+    }
+    if seg0 == 0x2001 && (seg1 == 0x0db8 || seg1 == 0x0002) {
+        return Some("documentation or benchmarking IPv6 address");
+    }
     if (seg0 & 0xfe00) == 0xfc00 {
         return Some("unique-local private IPv6 address (fc00::/7)");
     }
@@ -618,5 +732,38 @@ mod tests {
             &permitted,
         );
         assert!(matches!(ssrf_redirect, PostNavReview::SsrfBlocked { .. }));
+    }
+
+    #[test]
+    fn p1_2_blocks_ipv6_zone_ids_ipv4_compatible_nat64_and_6to4_ssrf_bypasses() {
+        let bypass_vectors = [
+            "http://[fe80::1%25en0]/",
+            "http://[::ffff:169.254.169.254%25lo0]/latest/meta-data/",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://[::169.254.169.254]/latest/meta-data/",
+            "http://[::127.0.0.1]/v1",
+            "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+            "http://[64:ff9b:1::1]/v1",
+            "http://[2002:a9fe:a9fe::1]/latest/meta-data/",
+            "http://[fd00:ec2::254]/latest/meta-data/",
+            "http://[not-a-valid-ipv6]/v1",
+        ];
+        for url in bypass_vectors {
+            let nav_err = validate_navigation_url(url)
+                .expect_err(&format!("navigation SSRF guard must reject {url}"));
+            assert!(matches!(nav_err.code(), "BRW-020" | "BRW-021"));
+
+            let out_err = validate_outbound_url(url, None, "NET-040", "NET-041")
+                .expect_err(&format!("outbound SSRF guard must reject {url}"));
+            assert!(matches!(out_err.code(), "NET-040" | "NET-041"));
+
+            if url != "http://[::127.0.0.1]/v1" {
+                let gw_err = validate_gateway_config_url(url)
+                    .expect_err(&format!("save_config SSRF guard must reject {url}"));
+                assert!(matches!(gw_err.code(), "NET-040" | "NET-041"));
+            }
+        }
+        // Also reject IPv4-compatible loopback on save_config unless canonical loopback (`::1` or `::ffff:127.0.0.1`)
+        assert!(validate_gateway_config_url("http://[::127.0.0.1]/v1").is_err());
     }
 }

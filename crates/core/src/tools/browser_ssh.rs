@@ -336,7 +336,9 @@ impl<'a> ToolExecContext<'a> {
         let args: FetchRefArgs = serde_json::from_str(&tc.arguments)
             .map_err(|e| AppError::InvalidInput(format!("Invalid fetch_ref arguments: {e}")))?;
 
-        let entry = self.store.get_offloaded_ref(args.ref_id.trim())?;
+        let entry = self
+            .store
+            .get_offloaded_ref_for_conversation(args.ref_id.trim(), self.conversation_id)?;
         let payload = json!({
             "refId": entry.ref_id,
             "source": entry.source,

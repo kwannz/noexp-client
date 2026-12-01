@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -140,6 +140,12 @@ export function BrowserPane({
   const [egoUnavailable, setEgoUnavailable] = useState(false);
   const [egoErrorDetail, setEgoErrorDetail] = useState<string | null>(null);
   const [sitePermissions, setSitePermissions] = useState<SitePermission[]>([]);
+  const paneRootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = paneRootRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (el) el.inert = !visible;
+  }, [visible]);
 
   useEffect(() => {
     setUrlInput(normalizeBrowserUrlInput(activeSpace?.url));
@@ -278,7 +284,9 @@ export function BrowserPane({
 
   return (
     <div
+      ref={paneRootRef}
       aria-hidden={!visible}
+      {...(!visible ? { inert: "" } : {})}
       className={cn(
         "absolute inset-0 flex flex-col transition-opacity duration-[150ms]",
         visible

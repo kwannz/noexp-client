@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+use crate::computer::{ComputerActionRequest, ComputerScreenshotRequest, ComputerSnapshotRequest};
 use crate::error::{AppError, AppResult};
 use crate::trace::ClientLogEntry;
 use crate::types::{
@@ -295,6 +296,9 @@ pub enum Command {
     SaveWorkflowPlan { state: WorkflowState },
     #[serde(rename_all = "camelCase")] ApproveWorkflowPlan { conversation_id: String },
     #[serde(rename_all = "camelCase")] AdvanceWorkflowStage { conversation_id: String, stage: WorkflowStage },
-    ListBackgroundTasks,
-    #[serde(rename_all = "camelCase")] CancelBackgroundTask { task_id: String },
+    ListBackgroundTasks, #[serde(rename_all = "camelCase")] CancelBackgroundTask { task_id: String },
+    // Computer Use (vercel-labs/agent-desktop + Orca guardrails)
+    GetComputerStatus, #[serde(rename_all = "camelCase")] ListComputerWindows { #[serde(default)] #[ts(optional = nullable)] app: Option<String> },
+    SnapshotComputer { req: ComputerSnapshotRequest }, CaptureComputerScreenshot { req: ComputerScreenshotRequest },
+    #[serde(rename_all = "camelCase")] ExecuteComputerAction { #[serde(default)] #[ts(optional = nullable)] conversation_id: Option<String>, req: ComputerActionRequest },
 }

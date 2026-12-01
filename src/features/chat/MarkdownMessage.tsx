@@ -158,7 +158,7 @@ function CodeBlockView({
   }
 
   return (
-    <div className="my-3 rounded-xl overflow-hidden bg-surface border border-hairline">
+    <div className="my-3 rounded-[6px] overflow-hidden bg-surface border border-hairline">
       <div className="flex items-center justify-between px-3.5 py-2 bg-elevated/50 border-b border-hairline">
         <span className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
           {language || "text"}
@@ -169,13 +169,14 @@ function CodeBlockView({
               <Check
                 key="copied"
                 className="h-3 w-3 text-accent-emerald animate-icon-morph"
+                strokeWidth={1.5}
               />
-              <span className="text-accent-emerald">Copied</span>
+              <span className="text-accent-emerald">{t("common.copied")}</span>
             </>
           ) : (
             <>
-              <Copy key="copy" className="h-3 w-3" />
-              Copy
+              <Copy key="copy" className="h-3 w-3" strokeWidth={1.5} />
+              <span>{t("common.copy")}</span>
             </>
           )}
         </Button>

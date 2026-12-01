@@ -4,16 +4,16 @@
 //! All endpoints sit behind `host_and_origin_guard` and require valid `HttpOnly` session
 //! cookie + `X-Noexp-Csrf` header, keeping the standalone Web shell 100% locked to local loopback.
 
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use kernel::{FeedbackReport, FeedbackStatus};
+use kernel::{AppError, FeedbackReport, FeedbackStatus};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::routes::{app_error_response, ServerState};
+use crate::routes::{app_error_response, json_error_response, ServerState};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,33 +106,40 @@ pub async fn telemetry_ingest_handler(
     let Json(raw_value) = match payload {
         Ok(v) => v,
         Err(rejection) => {
-            return (
+            return json_error_response(
                 StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "code": "invalid_input",
-                    "message": format!("Invalid telemetry ingest JSON: {}", rejection.body_text())
-                })),
-            )
-                .into_response();
+                "invalid_input",
+                "user_fixable",
+                format!("Invalid telemetry ingest JSON: {}", rejection.body_text()),
+            );
         }
     };
 
     let parsed: TelemetryIngestBody = match serde_json::from_value(raw_value) {
         Ok(body) => body,
         Err(err) => {
-            return (
+            return json_error_response(
                 StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "code": "invalid_input",
-                    "message": format!("Unsupported telemetry ingest payload: {err}")
-                })),
-            )
-                .into_response();
+                "invalid_input",
+                "user_fixable",
+                format!("Unsupported telemetry ingest payload: {err}"),
+            );
         }
     };
 
     let items = match parsed {
-        TelemetryIngestBody::Batch { records } => records,
+        TelemetryIngestBody::Batch { records } => {
+            const MAX_TELEMETRY_BATCH_RECORDS: usize = 500;
+            if records.len() > MAX_TELEMETRY_BATCH_RECORDS {
+                return json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    "user_fixable",
+                    format!("Telemetry batch exceeds maximum of {MAX_TELEMETRY_BATCH_RECORDS} records"),
+                );
+            }
+            records
+        }
         TelemetryIngestBody::Single(item) => vec![item],
     };
 
@@ -185,27 +192,36 @@ pub async fn feedback_ingest_handler(
     let Json(input) = match payload {
         Ok(v) => v,
         Err(rejection) => {
-            return (
+            return json_error_response(
                 StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "code": "invalid_input",
-                    "message": format!("Invalid feedback ingest payload: {}", rejection.body_text())
-                })),
-            )
-                .into_response();
+                "invalid_input",
+                "user_fixable",
+                format!("Invalid feedback ingest payload: {}", rejection.body_text()),
+            );
         }
     };
 
     let title = app::sanitize_log_line(input.title.trim());
-    if title.is_empty() {
-        return (
+    if title.is_empty() || title.chars().count() > 500 {
+        return json_error_response(
             StatusCode::BAD_REQUEST,
-            Json(json!({
-                "code": "invalid_input",
-                "message": "Feedback report requires a non-empty title"
-            })),
-        )
-            .into_response();
+            "invalid_input",
+            "user_fixable",
+            "Feedback report requires a title between 1 and 500 characters",
+        );
+    }
+    if input.description.chars().count() > 32_768
+        || input
+            .diagnostics_json
+            .as_deref()
+            .is_some_and(|d| d.len() > 262_144)
+    {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "user_fixable",
+            "Feedback report description or diagnostics payload exceeds maximum size",
+        );
     }
 
     let description = app::sanitize_log_line(input.description.trim());
@@ -253,11 +269,20 @@ pub async fn feedback_ingest_handler(
 pub async fn monitor_summary_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    Query(query): Query<MonitorSummaryQuery>,
+    query_res: Result<Query<MonitorSummaryQuery>, QueryRejection>,
 ) -> Response {
     if let Err(auth_err) = state.auth.verify_monitor_read(&headers) {
         return auth_err.into_response();
     }
+    let Query(query) = match query_res {
+        Ok(q) => q,
+        Err(rej) => {
+            return app_error_response(AppError::InvalidInput(format!(
+                "Invalid monitor summary query: {}",
+                rej.body_text()
+            )));
+        }
+    };
 
     let window_hours = query.window_hours.unwrap_or(24).clamp(1, 720);
     match state.ctx.store.query_monitor_dashboard(window_hours) {

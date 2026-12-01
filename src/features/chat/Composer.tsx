@@ -6,7 +6,7 @@ import {
 import type {
   Attachment, BrowserSpaceState, HarnessPhase, ModelSpec, PermissionMode, ScenarioPreset,
 } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
+import { translatePreset, useI18n } from "@/core/i18n";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { mergeSkillIntoDraft } from "@/core/skillHelpers";
 import { isImeComposing } from "@/ui/ime";
@@ -49,6 +49,7 @@ interface ComposerProps {
   onEnhancePrompt: () => void;
   onSend: () => void;
   onCancel: () => void;
+  dismissPopovers?: boolean;
 }
 
 interface MentionItem {
@@ -107,6 +108,7 @@ export function Composer({
   onEnhancePrompt,
   onSend,
   onCancel,
+  dismissPopovers = false,
 }: ComposerProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -587,7 +589,7 @@ export function Composer({
               <span className="font-medium text-ink-primary">
                 {phaseLabel}
               </span>
-              {phaseDetail && (
+              {phaseDetail && phaseDetail !== "Generation cancelled by user" && (
                 <span className="text-ink-muted truncate max-w-[340px]">
                   · {phaseDetail}
                 </span>
@@ -614,15 +616,15 @@ export function Composer({
             void handleFiles(files);
           }}
           className={cn(
-            "relative rounded-2xl bg-surface border shadow-composer transition-colors duration-[150ms]",
+            "relative rounded-[8px] bg-surface border shadow-composer transition-colors duration-[150ms]",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
               : "border-hairline focus-within:border-strong",
           )}
         >
           {isDragOver && (
-            <div className="pointer-events-none absolute inset-0 z-20 rounded-2xl bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
-              <Upload className="h-4 w-4" />
+            <div className="pointer-events-none absolute inset-0 z-20 rounded-[8px] bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
+              <Upload className="h-4 w-4" strokeWidth={1.5} />
               <span>{t("composer.dropFiles")}</span>
             </div>
           )}
@@ -700,10 +702,10 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
                   aria-label={t("composer.attachAria")}
                 >
-                  <Paperclip className="h-3.5 w-3.5" />
+                  <Paperclip className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
               </Tooltip>
 
@@ -716,10 +718,10 @@ export function Composer({
                     setMentionQuery("");
                     requestAnimationFrame(() => resolvedRef.current?.focus());
                   }}
-                  className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
+                  className="inline-flex items-center justify-center h-7 w-7 rounded-[6px] text-ink-muted hover:text-ink-primary hover:bg-subtle transition-all duration-[140ms] active:scale-[0.95]"
                   aria-label={t("composer.mentionAria")}
                 >
-                  <AtSign className="h-3.5 w-3.5" />
+                  <AtSign className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
               </Tooltip>
 
@@ -730,13 +732,13 @@ export function Composer({
                   aria-pressed={enableBrowser}
                   onClick={onToggleBrowser}
                   className={cn(
-                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-lg text-[11.5px] font-medium border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
+                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[6px] text-[11.5px] font-medium border transition-all duration-[150ms] ease-spring active:scale-[0.97]",
                     enableBrowser
                       ? "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/35"
                       : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
                   )}
                 >
-                  <Globe className="h-3.5 w-3.5" />
+                  <Globe className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span className="hidden min-[400px]:inline">ego lite</span>
                 </button>
               </Tooltip>
@@ -744,19 +746,23 @@ export function Composer({
               <PermissionModePill
                 mode={permissionMode}
                 onChange={onChangePermissionMode}
+                dismissSignal={dismissPopovers}
               />
 
               <QuickSkillPicker
                 presets={presets}
                 onApplySkill={handleQuickInjectSkill}
                 onOpenSkillsDrawer={onOpenSkillsDrawer}
+                dismissSignal={dismissPopovers}
               />
 
               {/* Active Scenario Preset Badge */}
               {activePreset && (
                 <Badge variant="warm" className="h-7 px-2 gap-1.5 text-[11px] animate-surface-enter">
                   <Sparkles className="h-3 w-3" />
-                  <span className="truncate max-w-[120px]">{activePreset.title}</span>
+                  <span className="truncate max-w-[120px]">
+                    {translatePreset(activePreset, t).title}
+                  </span>
                   <button type="button" onClick={onClearPreset} className="hover:opacity-75" aria-label={t("composer.removePresetAria")}>
                     <X className="h-3 w-3" />
                   </button>

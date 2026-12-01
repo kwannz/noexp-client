@@ -757,6 +757,18 @@ export function createHttpShellClient(
     }
 
     if (parsed.event === "system:resync") {
+      const payload = parsed.payload as { headStreamId?: unknown } | undefined;
+      if (
+        typeof payload?.headStreamId === "number" &&
+        Number.isFinite(payload.headStreamId) &&
+        payload.headStreamId >= 0
+      ) {
+        const head = Math.trunc(payload.headStreamId);
+        lastEventId = head > 0 ? head : null;
+      } else {
+        lastEventId = null;
+      }
+      lastSeqByRun.clear();
       emitResync({ kind: "lagged", skipped: 1 });
       return;
     }

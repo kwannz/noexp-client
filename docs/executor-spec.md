@@ -18,14 +18,14 @@
   docs/execution-prompts.md、docs/benchmark.md、docs/executor-spec.md（本文）、docs/glossary.md。
 冲突时的优先级：AGENTS.md > 本文（只管工作方式） > docs/repair-plan.md > docs/execution-manual.md
   > docs/execution-prompts.md > docs/benchmark.md > 其余。
-  （规划方修订 2026-12-01：U0，主人指定三份核心文档按 repair-plan > execution-manual > execution-prompts 取舍；
-  规划方已把三份文档里互相冲突的说法改成一致，仍发现冲突时写进回报的"差异"。）
+  （规划方修订 2026-12-01：U0、U16 — 主人指定三份核心文档按 repair-plan > execution-manual > execution-prompts 取舍；
+  规划方已完成 U16–U23 同步，并将 P0/M0 的权威口径与回报格式统一到本文 X0；仍发现冲突时写进回报的"差异"。）
 同一文件内，标明"取代"的小节优先于被取代的小节（例：repair-plan.md 11.6 取代第 8 节的顺序）。
 文档与代码不一致：代码是现状，文档是目标。按文档改代码；若文档的描述与代码结构对不上
   （例如文档写的符号不存在），按文档意图在现有结构上实现，并在回报的"差异"一节写明。
 
 # 2. 术语
-- 卡：docs/execution-prompts.md 中"## 卡 N"下的全部内容。
+- 卡：docs/execution-prompts.md 中"## 卡 N"（含卡 2.5、卡 3.5、卡 5.5）下的全部内容。
 - 项：卡的提示词代码块里带编号的一行及其子行。
 - 先失败的检查：一个测试或基准项，在改代码之前运行并失败，改代码之后运行并通过。
   它必须执行真实代码路径（AGENTS.md"测试里"一节）。
@@ -44,13 +44,13 @@
   不改文档。
 
 # 4. 工作循环（每一项重复）
-1. 在仓库中搜索现有实现（rg）。有则复用或补齐。
+1. 在仓库中搜索现有实现（优先 git grep，若已安装可用 rg；本机 macOS 默认未安装 rg）。有则复用或补齐。
 2. 写先失败的检查，运行，保存失败输出。
-3. 改代码。卡的不变量逐条落到类型或断言上。
+3. 改代码。卡的不变量逐条落到类型或断言上；同时守住硬门禁（crates/kernel/src/*.rs 总行数 ≤ 1,500、
+   ts-rs 绑定零 bigint、单文件 ≤ 1,000 行、CORE_LAYER_ORDER 与进程仅限 crates/drivers 派生）。
 4. 运行 pnpm check、pnpm test。失败则修到通过；不得修改检查阈值、不得删除或跳过测试。
-   唯一的授权例外（规划方修订 2026-12-01：U3，主人已批准）：合并车道之后删除
-   crates/server/tests/multitask_full_e2e.rs 里断言 ledger_closed == 86、ledger_total == 86 的两行，
-   不换成对别的常量的断言。
+   （规划方修订 2026-12-01：U3、U16 — 主人批准的 P1 例外"删除 crates/server/tests/multitask_full_e2e.rs
+   里断言 ledger_closed == 86、ledger_total == 86 的两行"已于 3a8ba2d 完成，后续卡不再存在删除测试的例外。）
 5. 运行 node bench/run.mjs（需要构建时去掉 --skip-build）。
    必过项出现新的不通过：本项未完成，继续修。
 6. 运行 docs/execution-prompts.md E0"提交前自查"的两条命令，逐行处理输出。
@@ -68,8 +68,8 @@
   改写已有提交、删除 bench/results 下已有文件。
 - 系统钥匙串：整个任务里最多查询两次（开始一次、结束一次），只计数服务名 ai.noexp.workspace 的条目，
   不读取密钥内容，不反复查询。基准 S1 运行时自己做的前后计数不算在这两次里，它同样只计数。
-  删除条目只在卡 1 第 3 项按卡里写明的条件做：只删账户名是 gateway_api_key: 加 16 位十六进制的遗留
-  测试条目，从不碰固定账户 gateway_api_key。（规划方修订 2026-12-01：U4、U5）
+  删除条目只在卡 1 第 3 项（已随卡 1 合并于 9f72cec 完成）按卡里写明的条件做：只删账户名是 gateway_api_key:
+  加 16 位十六进制的遗留测试条目，从不碰固定账户 gateway_api_key；后续卡不再删除任何系统钥匙串条目。（规划方修订 2026-12-01：U4、U5、U16）
 - 自动化测试与基准：使用临时目录与测试配置；不得写系统钥匙串、不得连接用户 ~/.ssh/config
   中的主机、不得启动用户的浏览器配置目录。唯一例外：卡 4 的 ego lite 契约测试使用专用 profile
   noexp-contract：执行方在计划 P11 第 0 步按 ego lite 自带说明（ego-browser skill）新建，用环境变量
@@ -144,7 +144,7 @@ cd "/Volumes/ROG ESD-S1C Media/client"
 ```bash
 codex exec -o /tmp/noexp-card-N.md "$(sed -n '/^## X0/,/^## 怎么发/p' docs/executor-spec.md | sed '1d;$d')
 
-本次任务：执行 docs/execution-prompts.md 中的卡 N。先读该卡和 P0、E0，再按第 4 节循环。"
+本次任务：执行 docs/execution-prompts.md 中的卡 N（当前剩余卡顺序：2、2.5、3、3.5、4、5、5.5、6；卡 0 与卡 1 已完成）。先读该卡和 P0、E0，再按第 4 节循环。"
 ```
 
 模型、推理强度和权限用 `~/.codex/config.toml` 里的设置（gpt-6-astra、xhigh、danger-full-access）。

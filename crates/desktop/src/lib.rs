@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod bridge_computer;
 pub mod bridge_goal;
 pub mod bridge_workspace;
 pub mod preview;
@@ -165,6 +166,11 @@ pub fn run() {
             bridge_workspace::advance_workflow_stage,
             bridge_workspace::list_background_tasks,
             bridge_workspace::cancel_background_task,
+            bridge_computer::get_computer_status,
+            bridge_computer::list_computer_windows,
+            bridge_computer::snapshot_computer,
+            bridge_computer::execute_computer_action,
+            bridge_computer::capture_computer_screenshot,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

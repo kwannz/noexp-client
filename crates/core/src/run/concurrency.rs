@@ -210,6 +210,9 @@ pub fn extract_resource_lock_key(tc: &ToolCallRequest, conversation_id: &str) ->
         "workspace_read_file" | "workspace_write_file" | "workspace_terminal_exec" => {
             Some(format!("workspace:conv:{conversation_id}"))
         }
+        "computer_observe" | "computer_act" | "computer_screenshot" => {
+            Some("computer:host".to_string())
+        }
         _ => None,
     }
 }

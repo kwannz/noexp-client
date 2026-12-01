@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-12-01T04:59:02.545989+00:00",
+  "keychain_count_start": 85,
+  "keychain_count_end": 85,
+  "keychain_delta": 0,
+  "changed_planning_files": [
+    "docs/execution-prompts.md",
+    "docs/executor-spec.md"
+  ],
+  "head": "65fd03308c5e43e852c708c4dfa4d8f58511e0e6",
+  "product_diff_empty": true
+}

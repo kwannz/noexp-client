@@ -23,6 +23,7 @@ use crate::run::runner::{HarnessRunner, PreparedRun};
 use crate::run::stage5_hooks::is_untrusted_tool;
 use crate::run::workspace_hooks::{execute_workspace_agent_tool, is_workspace_tool_name};
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::computer_tools::{execute_computer_agent_tool, is_computer_tool_name};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
 pub(crate) struct ExecutedToolCall {
@@ -200,6 +201,20 @@ impl HarnessRunner {
                                 "delegate executor is not configured for this runner".to_string(),
                             ))
                         }
+                    } else if is_computer_tool_name(&tc.name) {
+                        execute_computer_agent_tool(
+                            &tc,
+                            Some(runner.store.as_ref()),
+                            runner.computer.as_deref(),
+                            runner.approvals.as_ref(),
+                            &run_id,
+                            &conv_id,
+                            &msg_id,
+                            &mut cancel_rx,
+                            sink_ref.as_ref(),
+                        )
+                        .instrument(tl_span.clone())
+                        .await
                     } else if is_workspace_tool_name(&tc.name) {
                         execute_workspace_agent_tool(
                             &tc,

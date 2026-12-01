@@ -359,3 +359,15 @@ export function selectConversationRunView(
     isStreaming: false,
   };
 }
+
+export function selectRunningConversationIds(
+  runs: Record<string, RunRuntimeState>,
+): Set<string> {
+  const active = new Set<string>();
+  for (const run of Object.values(runs)) {
+    if (!run.terminal) {
+      active.add(run.conversationId);
+    }
+  }
+  return active;
+}

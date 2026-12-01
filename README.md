@@ -1,6 +1,6 @@
 # noexp
 
-**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, OpenSSH remote execution, and MCP stdio plugins.
+**noexp** is a local-first AI agent workspace powered by a Rust 8-crate core and a React + TypeScript frontend. It runs natively as a **Tauri v2 desktop app** or as a **local HTTP shell**, with built-in safety guardrails, unified user confirmations, multi-agent delegation, persistent Memory Palaces, `ego lite` browser automation, Computer Use desktop automation (`agent-desktop`), OpenSSH remote execution, and MCP stdio plugins.
 
 See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and error-code prefix reference, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the consolidated **`v0.1.0`** changelog and engineering milestones.
 
@@ -20,6 +20,7 @@ See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and err
   ```
 - **Optional external tools**:
   - `ego-browser` (**ego lite**) for browser automation
+  - `agent-desktop` (`vercel-labs/agent-desktop`) for local desktop accessibility-tree automation (Computer Use)
   - `ssh` (**OpenSSH** client) for remote host operations
   - `git` for isolated Worktree, unified Diff, and turn Checkpoint rollbacks
   - `claude` / `codex` CLIs (auto-probed in Workspace Bar when installed on `PATH`)
@@ -117,7 +118,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
 | `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets | Database & OS keychain |
 | `net` | Model streaming (OpenAI & Anthropic), embeddings, Qdrant REST v1, model catalog, opt-in remote telemetry | Network |
-| `drivers` | `ego lite` browser driver, OpenSSH executor, MCP stdio plugin host | Spawning processes |
+| `drivers` | `ego lite` browser driver, `agent-desktop` Computer Use driver, managed local terminal/sandbox, OpenSSH executor, MCP stdio plugin host | Spawning processes |
 | `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
 | `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
 | `desktop` | Tauri v2 native desktop shell & isolated preview protocol | Tauri runtime |
@@ -150,6 +151,16 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - Install `ego-browser` on your `PATH` (when absent, noexp hides browser tools from models and shows setup guidance in the Browser panel).
 - noexp manages **BrowserSpace** ownership (`Idle` / `Agent` / `HandedOff` / `User`): login/CAPTCHA/2FA pages automatically hand off to you in `ego lite` and resume cleanly on the next turn; manual user takeover stops agent actions immediately.
 - Loopback, private-network, link-local, and cloud-metadata URLs are blocked against SSRF; first-time site visits request confirmation per conversation and can be revoked at any time; you can choose an isolated signed-out browser profile.
+
+### Computer Use (`agent-desktop`)
+
+- Install `agent-desktop` (`vercel-labs/agent-desktop`) on your `PATH` (e.g. `/opt/homebrew/bin/agent-desktop`) or set `AGENT_DESKTOP_BIN`. Open the **Desktop** panel (`ComputerPane`) to inspect runtime availability, OS accessibility/screen-recording permissions, open windows, incremental accessibility-tree snapshots (`@ref` + `treeDiff`), and screenshots across both Desktop (Tauri) and HTTP shells.
+- Agents obtain `computer_observe`, `computer_act`, and `computer_screenshot` only after you approve `request_capability(computer)` for the conversation.
+- **Background-first & 4 Safety/Verification Mechanisms**:
+  - **Incremental `treeDiff`**: caches per-window baselines so repeat snapshots return structural diffs rather than full trees.
+  - **Post-action `suspectedNoop` detection**: verifies post-action accessibility deltas and reports `suspectedNoop` if the UI did not change.
+  - **Hard privacy & dangerous-operation guardrails**: unconditionally refuses observation, screenshots, and actions targeting password managers, Keychain, System Settings privacy/security panes, and payment/credential windows (`CMP-040`) across English, Simplified Chinese, Traditional Chinese, and macOS bundle IDs, and hard-blocks system quit/lock/wipe shortcuts (`CMP-041`) and `close-app --force` (`CMP-042`).
+  - **Foreground escalation confirmation**: runs strictly headless in the background by default; escalating to foreground physical input (`--headed`, pointer/focus actions, or untargeted key presses), opening background context menus/dialogs, or clicking high-risk labels requires explicit confirmation through the unified **Ask** card.
 
 ### OpenSSH Remote Execution
 
@@ -185,6 +196,11 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - **Plan-First Workflows & Live Background Tasks**: Follow structured 5-stage workflows (`Plan` → `Review` → `Execute` → `Verify` → `Done`) with one-click plan approval that automatically snapshots a Git Checkpoint, and monitor or stop live background activity across runs, sub-agents, schedules, terminal, SSH, plugins, and workflows from the top-bar activity pill and Workflow Drawer.
 - **External CLI Detection**: Automatically probes local `claude` and `codex` CLI availability and version info for workspace integration.
 
+### Workspace Shell & Built-In Theme Presets
+
+- **Streamlined 3-Pane Shell**: Combines a recessed navigation sidebar (with live running/workspace indicators and a 2×2 quick-access footer for **Skills**, **Memory**, **Plugins**, and **SSH**), a consolidated top bar (`Tools ▾` and `System ▾` menus covering all 15 drawers plus inline `EN / 简 / 繁` language switching), a docked confirmation strip directly above the composer, and a 5-tab split workspace (**Diff** | **Preview** | **ego lite** | **Terminal** | **Desktop**).
+- **3 Light/Dark Theme Presets**: Choose **Warm Paper / Carbon** (default), **Crisp / Midnight Slate**, or **Mist Orchid / Velvet** in **Settings → Appearance**, paired with instant Light/Dark switching and pre-paint CSP-hashed theme persistence.
+
 ---
 
 ## Troubleshooting (Symptom → Module)
@@ -197,6 +213,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | Tool not called or wrong arguments | Trace: tool calls for that turn | `TOL` logs |
 | Unexpected confirmation prompt | Confirmation card: matched rule & layer | `GRD` logs |
 | Browser stopped responding | Diagnostics: browser ownership state & `ego lite` version | `BRW` logs |
+| Desktop automation blocked or unavailable | Desktop panel status/permissions & `CMP-*` error code (`CMP-040`/`CMP-041`/`CMP-052`) | `CMP` / `GRD` logs |
 | SSH connection failed | Self-check result for `ssh` | `SSH` logs (`ssh` stderr output) |
 | Plugin tool disappeared | Plugins panel: disabled due to manifest/file hash change? | `PLG` logs |
 | Memory missing or wrong | Mounted palaces on the conversation; trace recalled memory IDs | `MEM` logs |

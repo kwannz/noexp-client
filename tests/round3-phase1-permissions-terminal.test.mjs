@@ -143,7 +143,16 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
     null,
   );
 
-  // Non-command approval kinds & payment MUST return null
+  // Non-command approval kinds, payment & desktop computer_control MUST return null
+  assert.equal(
+    keysMod.deriveCommandPrefixCandidate({
+      ...safeReq,
+      kind: "guard_action",
+      category: "computer_control",
+      actionsPreview: ["[headless/background] right-click @s1:e2 on Notes"],
+    }),
+    null,
+  );
   assert.equal(
     keysMod.deriveCommandPrefixCandidate({
       ...safeReq,

@@ -13,8 +13,14 @@ import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
+import { shouldAutoCollapsePeerPane } from "@/app/useLayoutOverlays";
 
-export type SplitPaneTab = "browser" | "preview" | "terminal";
+export type SplitPaneTab =
+  | "diff"
+  | "browser"
+  | "preview"
+  | "terminal"
+  | "desktop";
 
 export const GROUNDING_WARNINGS_STORAGE_KEY = "noexp-grounding-warnings-v1";
 export const MAX_PERSISTED_GROUNDING_MESSAGES = 200;
@@ -218,6 +224,7 @@ export function useCodeWorkspaceActions({
     null;
 
   const activeWorkspaceBranch = workspaceStatus?.branch ?? null;
+  const workspaceDirtyCount = workspaceStatus?.dirtyCount ?? 0;
 
   const gatewayConnected = useMemo(() => {
     if (!config) return false;
@@ -270,9 +277,13 @@ export function useCodeWorkspaceActions({
       const openSplit = (tabToOpen: SplitPaneTab) => {
         setSplitTab(tabToOpen);
         setSplitOpen(true);
-        if (isCompactViewport) {
+        const narrowThreePane =
+          isCompactViewport ||
+          (typeof window !== "undefined" &&
+            shouldAutoCollapsePeerPane(window.innerWidth));
+        if (narrowThreePane) {
           setSidebarOpen(false);
-          closeAllOverlays();
+          if (isCompactViewport) closeAllOverlays();
         }
         if (tabToOpen === "browser" && spacesCount === 0) {
           void handleAllocateSpace();
@@ -335,6 +346,7 @@ export function useCodeWorkspaceActions({
     activePermissionMode,
     activeWorkspaceCwd,
     activeWorkspaceBranch,
+    workspaceDirtyCount,
     activeWorkflow,
     workflowMutating,
     groundingWarningsByMessage,

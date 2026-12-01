@@ -21,8 +21,17 @@ import {
 } from "lucide-react";
 import type { GlobalConfig, ModelSpec } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import type { ThemePreference } from "@/core/theme";
-import { isTauriRuntime, type GatewayTestResult } from "@/core/transport";
+import {
+  THEME_PRESETS,
+  type ThemePreference,
+  type ThemePreset,
+} from "@/core/theme";
+import {
+  ipc,
+  isLocalGatewayUrl,
+  isTauriRuntime,
+  type GatewayTestResult,
+} from "@/core/transport";
 import { extractGatewayHost } from "@/core/models";
 import { cn, copyToClipboard } from "@/ui/utils";
 import {
@@ -41,6 +50,8 @@ interface SettingsDrawerProps {
   models: ModelSpec[];
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
+  themePreset?: ThemePreset;
+  onThemePresetChange?: (next: ThemePreset) => void;
   onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
   onSyncModels: () => Promise<void>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
@@ -87,6 +98,8 @@ export function SettingsDrawer({
   models,
   theme,
   onThemeChange,
+  themePreset = "warm",
+  onThemePresetChange,
   onSaveConfig,
   onSyncModels,
   onTestConnection,
@@ -167,7 +180,24 @@ export function SettingsDrawer({
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
+    let tempLoopbackBackup: GlobalConfig | null = null;
     try {
+      // Allow testing local loopback gateways (e.g. Ollama Local) without hitting D8a NET-041,
+      // then immediately restore stored config in `finally` so Test stays side-effect-free (S-04).
+      if (
+        config &&
+        isLocalGatewayUrl(draft.gatewayBaseUrl) &&
+        draft.gatewayBaseUrl.trim() !== config.gatewayBaseUrl.trim()
+      ) {
+        tempLoopbackBackup = { ...config };
+        await ipc.saveConfig({
+          ...config,
+          gatewayBaseUrl: draft.gatewayBaseUrl.trim(),
+          apiKey: "",
+          hasApiKey: config.hasApiKey,
+          balanceUsd: liveBalanceUsd,
+        });
+      }
       const res = await onTestConnection({
         ...draft,
         balanceUsd: liveBalanceUsd,
@@ -183,6 +213,17 @@ export function SettingsDrawer({
         );
       }
     } finally {
+      if (tempLoopbackBackup) {
+        try {
+          await ipc.saveConfig({
+            ...tempLoopbackBackup,
+            apiKey: "",
+            hasApiKey: tempLoopbackBackup.hasApiKey,
+          });
+        } catch (err) {
+          console.warn("[noexp/settings] failed to restore gateway config after loopback test:", err);
+        }
+      }
       setTesting(false);
     }
   };
@@ -270,38 +311,108 @@ export function SettingsDrawer({
           </div>
         )}
 
-        {/* Appearance Theme Switcher */}
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated/70 border border-hairline p-3">
-          <div>
-            <div className="text-[12.5px] font-medium text-ink-primary">
-              {t("settings.appearance")}
+        {/* Appearance Theme Switcher & 3 Built-in Palette Presets */}
+        <div className="rounded-lg bg-elevated/60 border border-hairline p-3 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-medium text-ink-primary">
+                {t("settings.appearance")}
+              </div>
+              <div className="text-[11px] text-ink-muted">
+                {t("settings.appearanceDesc")}
+              </div>
             </div>
-            <div className="text-[11px] text-ink-muted">
-              {t("settings.appearanceDesc")}
-            </div>
+            <SegmentedControl
+              size="xs"
+              value={theme}
+              onChange={onThemeChange}
+              options={[
+                {
+                  value: "system",
+                  label: t("settings.theme.system"),
+                  icon: <Monitor className="h-3 w-3" strokeWidth={1.5} />,
+                },
+                {
+                  value: "light",
+                  label: t("settings.theme.light"),
+                  icon: <Sun className="h-3 w-3" strokeWidth={1.5} />,
+                },
+                {
+                  value: "dark",
+                  label: t("settings.theme.dark"),
+                  icon: <Moon className="h-3 w-3" strokeWidth={1.5} />,
+                },
+              ]}
+            />
           </div>
-          <SegmentedControl
-            size="xs"
-            value={theme}
-            onChange={onThemeChange}
-            options={[
-              {
-                value: "system",
-                label: t("settings.theme.system"),
-                icon: <Monitor className="h-3 w-3" />,
-              },
-              {
-                value: "light",
-                label: t("settings.theme.light"),
-                icon: <Sun className="h-3 w-3" />,
-              },
-              {
-                value: "dark",
-                label: t("settings.theme.dark"),
-                icon: <Moon className="h-3 w-3" />,
-              },
-            ]}
-          />
+
+          {onThemePresetChange && (
+            <div className="pt-2.5 border-t border-hairline space-y-2">
+              <div>
+                <div className="text-[12px] font-medium text-ink-primary">
+                  {t("settings.themePreset")}
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  {t("settings.themePresetDesc")}
+                </div>
+              </div>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                role="radiogroup"
+                aria-label={t("settings.themePreset")}
+              >
+                {THEME_PRESETS.map((presetId) => {
+                  const selected = themePreset === presetId;
+                  const swatches =
+                    presetId === "warm"
+                      ? ["#F6F3EC", "#191716", "#C15F3C"]
+                      : presetId === "codex"
+                        ? ["#FFFFFF", "#11151E", "#2563EB"]
+                        : ["#FAF9FC", "#0B0E14", "#DF6B9B"];
+                  return (
+                    <button
+                      key={presetId}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`theme-preset-${presetId}`}
+                      onClick={() => onThemePresetChange(presetId)}
+                      className={cn(
+                        "flex flex-col items-start text-left rounded-[6px] border p-2.5 transition-all duration-[140ms] active:scale-[0.98]",
+                        selected
+                          ? "bg-surface border-accent-warm/60 ring-1 ring-accent-warm/25"
+                          : "bg-canvas/70 border-hairline hover:bg-surface hover:border-strong",
+                      )}
+                    >
+                      <div className="flex items-center justify-between w-full mb-1.5">
+                        <span className="inline-flex items-center gap-1">
+                          {swatches.map((hex) => (
+                            <span
+                              key={hex}
+                              className="h-3 w-3 rounded-full border border-hairline"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                        {selected && (
+                          <Check
+                            className="h-3 w-3 text-accent-warm shrink-0"
+                            strokeWidth={2}
+                          />
+                        )}
+                      </div>
+                      <div className="text-[11.5px] font-medium text-ink-primary leading-tight">
+                        {t(`settings.preset.${presetId}`)}
+                      </div>
+                      <div className="text-[10px] text-ink-muted leading-snug mt-0.5 line-clamp-2">
+                        {t(`settings.preset.${presetId}Desc`)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Transport & Gateway Connection Card */}

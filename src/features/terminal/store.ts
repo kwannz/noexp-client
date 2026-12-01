@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  BackgroundTaskInfo,
   TerminalExecResult,
   TerminalStreamChunkPayload,
 } from "@/core/bindings";
@@ -140,6 +141,83 @@ export function applyTerminalResult(
       durationMs: result.durationMs,
       offloadedRefId: result.offloadedRefId ?? null,
       errorMessage: null,
+    };
+  });
+}
+
+/**
+ * Reconciles `background:task_updated` events emitted by agent `workspace_terminal_exec`
+ * runs (`taskId = "term:<execId>"`) so TerminalPane displays the real command title,
+ * final status, exit code, and duration instead of staying stuck on "Running" with a raw uuid.
+ */
+export function applyBackgroundTerminalTask(
+  entries: TerminalEntry[],
+  task: BackgroundTaskInfo,
+): TerminalEntry[] {
+  if (task.kind !== "terminal" || !task.taskId.startsWith("term:")) {
+    return entries;
+  }
+  const execId = task.taskId.slice("term:".length);
+  if (!execId) return entries;
+
+  const parsedCommand = task.title.replace(/^\$\s*/, "").trim();
+  const exitMatch = task.logSummary.match(/exit[=\s]+(-?\d+)/i);
+  const durationMatch = task.logSummary.match(/(?:^|[\s(])(\d+)\s*ms\b/i);
+  const parsedExit = exitMatch ? Number(exitMatch[1]) : null;
+  const parsedDuration = durationMatch ? Number(durationMatch[1]) : null;
+
+  const nextStatus: TerminalEntryStatus =
+    task.status === "completed"
+      ? "done"
+      : task.status === "cancelled"
+        ? "cancelled"
+        : task.status === "failed"
+          ? "error"
+          : "running";
+
+  const idx = entries.findIndex((entry) => entry.execId === execId);
+  if (idx === -1) {
+    return [
+      ...entries,
+      {
+        execId,
+        conversationId: task.conversationId ?? null,
+        cwd: "",
+        command: parsedCommand,
+        stdout: "",
+        stderr: "",
+        status: nextStatus,
+        exitCode: parsedExit ?? (nextStatus === "done" ? 0 : null),
+        durationMs: parsedDuration,
+        offloadedRefId: null,
+        errorMessage:
+          nextStatus === "error" && !exitMatch && task.logSummary.trim()
+            ? task.logSummary.trim()
+            : null,
+        startedAt: task.startedAt || new Date().toISOString(),
+      },
+    ];
+  }
+
+  return entries.map((entry, i) => {
+    if (i !== idx) return entry;
+    // Never downgrade an entry that already has full TerminalExecResult details from direct exec
+    if (entry.status !== "running" && nextStatus === "running") {
+      return entry;
+    }
+    return {
+      ...entry,
+      conversationId: entry.conversationId ?? task.conversationId ?? null,
+      command: entry.command || parsedCommand,
+      status: nextStatus,
+      exitCode:
+        entry.exitCode ?? parsedExit ?? (nextStatus === "done" ? 0 : null),
+      durationMs: entry.durationMs ?? parsedDuration,
+      errorMessage:
+        entry.errorMessage ??
+        (nextStatus === "error" && !exitMatch && task.logSummary.trim()
+          ? task.logSummary.trim()
+          : null),
     };
   });
 }
@@ -356,12 +434,21 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
 
   async subscribeStream() {
     try {
-      const unlisten = await ipc.listen("terminal:stream_chunk", (payload) => {
+      const unlistenChunk = await ipc.listen("terminal:stream_chunk", (payload) => {
         set((state) => ({
           entries: appendTerminalChunk(state.entries, payload),
         }));
       });
-      return unlisten;
+      const unlistenTask = await ipc.listen("background:task_updated", (payload) => {
+        if (payload.kind !== "terminal") return;
+        set((state) => ({
+          entries: applyBackgroundTerminalTask(state.entries, payload),
+        }));
+      });
+      return () => {
+        unlistenChunk();
+        unlistenTask();
+      };
     } catch (err) {
       set({ error: extractErrorMessage(err) });
       return () => {};

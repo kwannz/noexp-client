@@ -13,7 +13,11 @@ import type {
 import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { selectConversationRunView, useRunStore } from "@/core/runStore";
+import {
+  selectConversationRunView,
+  selectRunningConversationIds,
+  useRunStore,
+} from "@/core/runStore";
 import { ipc, isLocalGatewayUrl } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { useTheme } from "@/core/theme";
@@ -22,7 +26,7 @@ import { type ToastMessage } from "@/app/ErrorToast";
 import { AppDrawers } from "@/app/AppDrawers";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useHarnessEvents } from "@/app/useHarnessEvents";
-import { useLayoutOverlays } from "@/app/useLayoutOverlays";
+import { isCenterApprovalCovered, useLayoutOverlays } from "@/app/useLayoutOverlays";
 import { useModelCatalog } from "@/app/useModelCatalog";
 import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
@@ -48,7 +52,8 @@ import {
 
 export function App() {
   const { t } = useI18n();
-  const { theme, resolvedTheme, setTheme, toggleQuickTheme } = useTheme();
+  const { theme, resolvedTheme, preset, setTheme, setPreset, toggleQuickTheme } =
+    useTheme();
   const diagnosticsOpen = useDiagnosticsStore((s) => s.open);
   const openDiagnosticsForRun = useDiagnosticsStore((s) => s.openForRun);
   const closeDiagnostics = useDiagnosticsStore((s) => s.close);
@@ -96,6 +101,10 @@ export function App() {
   // Streaming & Run Lifecycle state (single source of truth driven by sequenced backend events, M4)
   const runStoreRuns = useRunStore((s) => s.runs);
   const latestRunIdByConv = useRunStore((s) => s.latestRunIdByConversation);
+  const runningConversationIds = useMemo(
+    () => selectRunningConversationIds(runStoreRuns),
+    [runStoreRuns],
+  );
   const { activeRunId, streamingMessageId, harnessPhase, phaseDetail, isStreaming } = useMemo(
     () => selectConversationRunView(runStoreRuns, latestRunIdByConv, activeConvId),
     [runStoreRuns, latestRunIdByConv, activeConvId],
@@ -500,9 +509,7 @@ export function App() {
     budgetDrawerOpen,
     setBudgetDrawerOpen,
     diagnosticsDrawerOpen: diagnosticsOpen,
-    setDiagnosticsDrawerOpen: (open) => {
-      if (!open) closeDiagnostics();
-    },
+    setDiagnosticsDrawerOpen: (open) => { if (!open) closeDiagnostics(); },
     memoryDrawerOpen,
     setMemoryDrawerOpen,
     pluginsDrawerOpen,
@@ -512,25 +519,15 @@ export function App() {
     rolesDrawerOpen,
     setRolesDrawerOpen,
     feedbackDrawerOpen: feedbackOpen,
-    setFeedbackDrawerOpen: (open) => {
-      if (!open) closeFeedback();
-    },
+    setFeedbackDrawerOpen: (open) => { if (!open) closeFeedback(); },
     monitorDrawerOpen: monitorOpen,
-    setMonitorDrawerOpen: (open) => {
-      if (!open) closeMonitor();
-    },
+    setMonitorDrawerOpen: (open) => { if (!open) closeMonitor(); },
     skillsDrawerOpen: skillsOpen,
-    setSkillsDrawerOpen: (open) => {
-      if (!open) closeSkills();
-    },
+    setSkillsDrawerOpen: (open) => { if (!open) closeSkills(); },
     schedulesDrawerOpen: schedulesOpen,
-    setSchedulesDrawerOpen: (open) => {
-      if (!open) closeSchedules();
-    },
+    setSchedulesDrawerOpen: (open) => { if (!open) closeSchedules(); },
     tasksDrawerOpen: tasksOpen,
-    setTasksDrawerOpen: (open) => {
-      if (!open) closeTasks();
-    },
+    setTasksDrawerOpen: (open) => { if (!open) closeTasks(); },
     workspaceDrawerOpen,
     setWorkspaceDrawerOpen,
     workflowsDrawerOpen,
@@ -550,6 +547,7 @@ export function App() {
     activePermissionMode,
     activeWorkspaceCwd,
     activeWorkspaceBranch,
+    workspaceDirtyCount,
     activeWorkflow,
     workflowMutating,
     groundingWarningsByMessage,
@@ -605,12 +603,14 @@ export function App() {
     [presets, selectedPresetId],
   );
   const activeSshProfile = useMemo(
-    () =>
-      sshProfiles.find((p) => p.id === activeSshProfileId) ??
-      sshProfiles[0] ??
-      null,
+    () => sshProfiles.find((p) => p.id === activeSshProfileId) ?? sshProfiles[0] ?? null,
     [sshProfiles, activeSshProfileId],
   );
+  const approvalConversationIds = useMemo(
+    () => new Set(pendingApprovals.map((req) => req.conversationId).filter(Boolean)),
+    [pendingApprovals],
+  );
+  const centerApprovalCovered = isCenterApprovalCovered(anyDrawerOpen, isCompactViewport, splitOpen, sidebarOpen);
 
   return (
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
@@ -643,12 +643,17 @@ export function App() {
         onToggleFeedback={toggleFeedbackDrawer}
         workflowsOpen={workflowsDrawerOpen}
         onToggleWorkflows={toggleWorkflowsDrawer}
+        rulesOpen={rulesDrawerOpen}
+        onOpenRules={openRulesDrawer}
+        rolesOpen={rolesDrawerOpen}
+        onOpenRoles={openRolesDrawer}
         activeSshProfile={activeSshProfile}
         sshOpen={sshDrawerOpen}
         onToggleSshDrawer={toggleSshDrawer}
         splitOpen={splitOpen}
         splitTab={splitTab}
         hasReadyArtifact={artifact !== null}
+        dirtyDiffCount={workspaceDirtyCount}
         onToggleSplit={handleToggleSplit}
         config={config}
         gatewayConnected={gatewayConnected}
@@ -668,6 +673,8 @@ export function App() {
           onCloseOverlay={() => setSidebarOpen(false)}
           conversations={conversations}
           activeConversationId={activeConvId}
+          runningConversationIds={runningConversationIds}
+          approvalConversationIds={approvalConversationIds}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelectConversation={(id) => void loadConversationTree(id)}
@@ -679,6 +686,9 @@ export function App() {
           onExportConversation={(id) => void handleExportConversation(id)}
           onUpdateConversationTags={handleUpdateConversationTags}
           onOpenSkillsDrawer={openSkillsDrawerExclusive}
+          onOpenMemoryDrawer={toggleMemoryDrawer}
+          onOpenPluginsDrawer={togglePluginsDrawer}
+          onOpenSshDrawer={toggleSshDrawer}
           presets={presets}
           activePresetId={selectedPresetId}
           onSelectPreset={(preset) => void handleSelectPreset(preset)}
@@ -691,11 +701,11 @@ export function App() {
             conversationId={activeConvId}
             onWorkspaceChanged={() => {
               if (activeConvId) void loadConversationTree(activeConvId);
+              void refreshConversations();
             }}
             onOpenDiffDrawer={toggleWorkspaceDrawer}
             onOpenTerminal={() => {
-              setSplitTab("terminal");
-              setSplitOpen(true);
+              if (!splitOpen || splitTab !== "terminal") handleToggleSplit("terminal");
             }}
           />
           <ChatStream
@@ -722,19 +732,12 @@ export function App() {
                 />
               ) : undefined
             }
-            onOpenSettings={() => {
-              closeAllOverlays();
-              setSettingsDrawerOpen(true);
-            }}
-            onSwitchBranch={(parentId, childId) =>
-              void handleSwitchBranch(parentId, childId)
-            }
-            onRetryWithModel={(assistantId, modelId) =>
-              void handleRetryWithModel(assistantId, modelId)
-            }
-            onForkFromMessage={(msgId) => void handleForkFromMessage(msgId)}
-            onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
-            onPreviewArtifact={handlePreviewArtifact}
+          onOpenSettings={() => { closeAllOverlays(); setSettingsDrawerOpen(true); }}
+          onSwitchBranch={(parentId, childId) => void handleSwitchBranch(parentId, childId)}
+          onRetryWithModel={(assistantId, modelId) => void handleRetryWithModel(assistantId, modelId)}
+          onForkFromMessage={(msgId) => void handleForkFromMessage(msgId)}
+          onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
+          onPreviewArtifact={handlePreviewArtifact}
             onQuickPrompt={(text) => {
               if (!gatewayConnected) {
                 setPrompt(text);
@@ -746,18 +749,24 @@ export function App() {
             }}
           />
 
+          {!centerApprovalCovered && pendingApprovals.length > 0 && (
+            <div className="shrink-0 px-3 sm:px-6 pt-2">
+              <HitlApprovalBanner
+                docked
+                approvals={pendingApprovals}
+                onResolve={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
+              />
+            </div>
+          )}
+
           <Composer
             value={prompt}
             onChange={setPrompt}
             inputRef={composerInputRef}
             activeModel={activeModel}
             attachments={attachments}
-            onAddAttachments={(files) =>
-              setAttachments((prev) => [...prev, ...files])
-            }
-            onRemoveAttachment={(id) =>
-              setAttachments((prev) => prev.filter((a) => a.id !== id))
-            }
+            onAddAttachments={(files) => setAttachments((prev) => [...prev, ...files])}
+            onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
             enableBrowser={enableBrowser}
             onToggleBrowser={() => setEnableBrowser((v) => !v)}
             activePreset={activePreset}
@@ -766,11 +775,7 @@ export function App() {
             onSelectPreset={(preset) => void handleSelectPreset(preset)}
             onClearPreset={() => void handleClearPreset()}
             onOpenSkillsDrawer={openSkillsDrawerExclusive}
-            onSelectSpace={(spaceId) => {
-              setActiveSpaceId(spaceId);
-              setSplitTab("browser");
-              setSplitOpen(true);
-            }}
+            onSelectSpace={(spaceId) => { setActiveSpaceId(spaceId); setSplitTab("browser"); setSplitOpen(true); }}
             isStreaming={isStreaming}
             isEnhancing={isEnhancing}
             harnessPhase={harnessPhase}
@@ -779,9 +784,8 @@ export function App() {
             onSend={() => void handleSend()}
             onCancel={() => void handleCancel()}
             permissionMode={activePermissionMode}
-            onChangePermissionMode={(mode) =>
-              void handleChangePermissionMode(mode)
-            }
+            onChangePermissionMode={(mode) => void handleChangePermissionMode(mode)}
+            dismissPopovers={anyDrawerOpen}
           />
         </main>
 
@@ -811,6 +815,7 @@ export function App() {
         <SplitWorkspace
           open={splitOpen}
           isOverlay={isCompactViewport}
+          sidebarOpen={sidebarOpen}
           widthPx={splitWidth}
           isDragging={isDraggingSplit}
           resolvedTheme={resolvedTheme}
@@ -836,21 +841,17 @@ export function App() {
           artifacts={conversationArtifacts}
           onSelectArtifact={setArtifact}
           onAskFixError={handleAskFixError}
-          pendingApprovals={anyDrawerOpen ? [] : pendingApprovals}
-          onResolveApproval={(reqId, approved, decision) =>
-            void handleResolveApproval(reqId, approved, decision)
-          }
+          pendingApprovals={[]}
+          onResolveApproval={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
         />
       </div>
 
-      {/* Floating Approval Banner (z-[60]) when right split pane is collapsed OR any z-50 drawer is open */}
-      {(!splitOpen || anyDrawerOpen) && (
+      {/* Floating Approval Banner (z-[70]) when any drawer or compact overlay covers the center docked bar */}
+      {centerApprovalCovered && (
         <HitlApprovalBanner
           floating
           approvals={pendingApprovals}
-          onResolve={(reqId, approved, decision) =>
-            void handleResolveApproval(reqId, approved, decision)
-          }
+          onResolve={(reqId, approved, decision) => void handleResolveApproval(reqId, approved, decision)}
         />
       )}
 
@@ -900,6 +901,8 @@ export function App() {
         config={config}
         theme={theme}
         onThemeChange={setTheme}
+        themePreset={preset}
+        onThemePresetChange={setPreset}
         onSaveConfig={handleSaveConfig}
         onTestConnection={handleTestConnection}
         memoryDrawerOpen={memoryDrawerOpen}
@@ -933,7 +936,7 @@ export function App() {
         onReportHotspot={handleReportHotspot}
         onOpenFeedbackInbox={handleOpenFeedbackInbox}
         webAuthNotice={webAuthNotice}
-        onWebAuthUnlocked={handleWebAuthUnlocked}
+        onWebAuthUnlocked={() => { setToast(null); handleWebAuthUnlocked(); }}
       />
     </div>
   );

@@ -452,7 +452,12 @@ impl HarnessRunner {
         let mut total_content = String::new();
         let mut produced_refs: Vec<String> = Vec::new();
         let mut tool_calls_executed: u32 = 0;
-        let mut tainted_by_untrusted = false;
+        let mut tainted_by_untrusted =
+            crate::run::stage5_hooks::conversation_has_prior_untrusted_taint(
+                self.store.as_ref(),
+                &spec.conversation_id,
+                &[],
+            );
         let mut turn: u32 = 0;
         let grounding_ledger = lookup_or_create_run_ledger(&self.run_ledgers, &spec.parent_run_id);
 

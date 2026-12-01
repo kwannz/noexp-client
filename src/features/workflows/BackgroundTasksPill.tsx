@@ -55,7 +55,7 @@ export function BackgroundTasksPill({
         aria-pressed={active}
         onClick={onClick}
         className={cn(
-          "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-all duration-[150ms] active:scale-[0.97] max-w-[210px]",
+          "inline-flex items-center gap-1.5 h-7 px-2 rounded-[6px] border text-[11px] font-medium whitespace-nowrap shrink-0 transition-all duration-[150ms] active:scale-[0.97] max-w-[120px] 2xl:max-w-[200px]",
           count > 0
             ? "border-accent-cool/40 bg-[var(--accent-cool-soft)] text-accent-cool hover:border-accent-cool/70"
             : active
@@ -70,12 +70,12 @@ export function BackgroundTasksPill({
           <Activity className="h-3.5 w-3.5 shrink-0" />
         )}
 
-        <span className="shrink-0">
+        <span className="shrink-0 whitespace-nowrap">
           {count > 0 ? tr("bg.pillRunning", { count }) : tr("bg.pillIdle")}
         </span>
 
         {primaryTitle && (
-          <span className="hidden lg:inline truncate text-[10.5px] opacity-80">
+          <span className="hidden 2xl:inline truncate text-[10.5px] opacity-80">
             · {primaryTitle}
           </span>
         )}

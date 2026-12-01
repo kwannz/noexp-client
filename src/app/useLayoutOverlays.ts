@@ -1,20 +1,75 @@
-import { useCallback, useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import type { SplitPaneTab } from "@/app/useCodeWorkspaceActions";
 
 const SPLIT_WIDTH_KEY = "noexp-split-width";
 const LEGACY_SPLIT_WIDTH_KEY = "prism-split-width";
+const NARROW_THREE_PANE_BREAKPOINT = 1240;
+const MIN_CENTER_CHAT_PX = 360;
+const SIDEBAR_WIDTH_PX = 264;
 
-function getDefaultSplitWidth(): number {
-  if (typeof window === "undefined") return 480;
-  return Math.round(Math.min(640, Math.max(380, window.innerWidth * 0.44)));
+export function shouldAutoCollapsePeerPane(viewportWidth: number): boolean {
+  return viewportWidth < NARROW_THREE_PANE_BREAKPOINT;
 }
 
-function clampSplitWidth(px: number): number {
-  if (typeof window === "undefined") return Math.min(720, Math.max(320, px));
-  const maxAllowed = Math.min(720, Math.round(window.innerWidth * 0.62));
+/**
+ * Returns true when an active overlay covers the docked center approval banner,
+ * requiring the floating z-[70] approval banner to take over.
+ */
+export function isCenterApprovalCovered(
+  anyDrawerOpen: boolean,
+  isCompactViewport: boolean,
+  splitOpen: boolean,
+  sidebarOpen: boolean,
+): boolean {
+  return anyDrawerOpen || (isCompactViewport && (splitOpen || sidebarOpen));
+}
+
+function getDefaultSplitWidth(sidebarVisible = false): number {
+  if (typeof window === "undefined") return 480;
+  return clampSplitWidth(
+    Math.round(window.innerWidth * 0.44),
+    window.innerWidth,
+    sidebarVisible,
+  );
+}
+
+export function clampSplitWidth(
+  px: number,
+  viewportWidth: number | undefined = typeof window !== "undefined"
+    ? window.innerWidth
+    : undefined,
+  sidebarVisible = false,
+): number {
+  if (viewportWidth === undefined) return Math.min(720, Math.max(320, px));
+  const reserved = (sidebarVisible ? SIDEBAR_WIDTH_PX : 0) + MIN_CENTER_CHAT_PX;
+  const availableForSplit = Math.max(320, viewportWidth - reserved);
+  const maxAllowed = Math.min(
+    720,
+    Math.round(viewportWidth * 0.62),
+    availableForSplit,
+  );
   return Math.round(Math.min(maxAllowed, Math.max(320, px)));
 }
 
-function readStoredSplitWidth(): number {
+export function computePointerSplitWidth(
+  clientX: number,
+  viewportWidth: number,
+  sidebarOpen: boolean,
+  isCompactViewport: boolean,
+): number {
+  return clampSplitWidth(
+    viewportWidth - clientX,
+    viewportWidth,
+    sidebarOpen && !isCompactViewport,
+  );
+}
+
+export function readStoredSplitWidth(
+  sidebarVisible = typeof window !== "undefined"
+    ? window.innerWidth >= 1024
+    : true,
+): number {
+  const vw = typeof window !== "undefined" ? window.innerWidth : undefined;
   try {
     let raw = localStorage.getItem(SPLIT_WIDTH_KEY);
     if (!raw) {
@@ -27,13 +82,13 @@ function readStoredSplitWidth(): number {
     if (raw) {
       const parsed = Number(raw);
       if (Number.isFinite(parsed) && parsed >= 300) {
-        return clampSplitWidth(parsed);
+        return clampSplitWidth(parsed, vw, sidebarVisible);
       }
     }
   } catch (err) {
     console.warn("[noexp/layout] failed to read stored split width:", err);
   }
-  return getDefaultSplitWidth();
+  return getDefaultSplitWidth(sidebarVisible);
 }
 
 export interface UseLayoutOverlaysOptions {
@@ -91,10 +146,10 @@ export function useLayoutOverlays({
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
   const [splitOpen, setSplitOpen] = useState(false);
-  const [splitTab, setSplitTab] = useState<"browser" | "preview" | "terminal">(
-    "browser",
-  );
+  const [splitTab, setSplitTab] = useState<SplitPaneTab>("browser");
   const [splitWidth, setSplitWidth] = useState<number>(() =>
     readStoredSplitWidth(),
   );
@@ -311,17 +366,29 @@ export function useLayoutOverlays({
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
       const next = !prev;
-      if (next && isCompactViewport) {
+      const narrow =
+        isCompactViewport ||
+        (typeof window !== "undefined" &&
+          shouldAutoCollapsePeerPane(window.innerWidth));
+      if (next && narrow) {
         setSplitOpen(false);
-        closeAllOverlays();
+        if (isCompactViewport) closeAllOverlays();
       }
       return next;
     });
   }, [closeAllOverlays, isCompactViewport]);
 
   useEffect(() => {
+    if (typeof window === "undefined" || isCompactViewport || !sidebarOpen) {
+      return;
+    }
+    setSplitWidth((w) => clampSplitWidth(w, window.innerWidth, true));
+  }, [sidebarOpen, isCompactViewport]);
+
+  useEffect(() => {
     const onResize = () => {
-      const compact = window.innerWidth < 1024;
+      const vw = window.innerWidth;
+      const compact = vw < 1024;
       setIsCompactViewport((prev) => {
         if (!prev && compact) {
           setSidebarOpen(false);
@@ -329,7 +396,19 @@ export function useLayoutOverlays({
         }
         return compact;
       });
-      setSplitWidth((w) => clampSplitWidth(w));
+      if (shouldAutoCollapsePeerPane(vw)) {
+        setSplitOpen((isSplit) => {
+          if (isSplit) setSidebarOpen(false);
+          return isSplit;
+        });
+      }
+      setSplitWidth((w) =>
+        clampSplitWidth(
+          w,
+          vw,
+          sidebarOpenRef.current && !shouldAutoCollapsePeerPane(vw),
+        ),
+      );
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -345,7 +424,14 @@ export function useLayoutOverlays({
     document.body.style.userSelect = "none";
 
     const onMove = (ev: PointerEvent) => {
-      setSplitWidth(clampSplitWidth(window.innerWidth - ev.clientX));
+      setSplitWidth(
+        computePointerSplitWidth(
+          ev.clientX,
+          window.innerWidth,
+          sidebarOpen,
+          isCompactViewport,
+        ),
+      );
     };
 
     const onUp = (ev: PointerEvent) => {
@@ -355,7 +441,12 @@ export function useLayoutOverlays({
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevSelect;
       setIsDraggingSplit(false);
-      const finalWidth = clampSplitWidth(window.innerWidth - ev.clientX);
+      const finalWidth = computePointerSplitWidth(
+        ev.clientX,
+        window.innerWidth,
+        sidebarOpen,
+        isCompactViewport,
+      );
       setSplitWidth(finalWidth);
       try {
         localStorage.setItem(SPLIT_WIDTH_KEY, String(finalWidth));
@@ -370,7 +461,7 @@ export function useLayoutOverlays({
   };
 
   const resetSplitWidth = () => {
-    const def = getDefaultSplitWidth();
+    const def = getDefaultSplitWidth(sidebarOpen && !isCompactViewport);
     setSplitWidth(def);
     try {
       localStorage.setItem(SPLIT_WIDTH_KEY, String(def));

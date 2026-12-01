@@ -41,6 +41,7 @@ impl AppContext {
     }
 
     pub fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig> {
+        core::guard::site_policy::validate_gateway_config_url(&config.gateway_base_url)?;
         self.store
             .save_config(config)
             .map(sanitize_config_for_client)
@@ -52,6 +53,12 @@ impl AppContext {
 
     pub async fn sync_gateway_models(&self) -> AppResult<Vec<ModelSpec>> {
         let config = self.store.get_config()?;
+        core::guard::site_policy::validate_outbound_url(
+            &config.gateway_base_url,
+            Some(&config.gateway_base_url),
+            "NET-040",
+            "NET-041",
+        )?;
         self.model_client.sync_gateway_models(&config).await
     }
 
@@ -594,7 +601,7 @@ impl AppContext {
             }
         }
 
-        let ssh_task_id = self.track_ssh_start(
+        let (ssh_task_id, cancel_rx) = self.track_ssh_start(
             &req.profile_id,
             &profile.alias,
             &req.command,
@@ -608,7 +615,7 @@ impl AppContext {
                 &req.profile_id,
                 &req.command,
                 DEFAULT_OFFLOAD_INLINE_CHARS,
-                None,
+                Some(cancel_rx.clone()),
             )
             .await;
 
@@ -626,7 +633,7 @@ impl AppContext {
                                 &req.profile_id,
                                 &req.command,
                                 DEFAULT_OFFLOAD_INLINE_CHARS,
-                                None,
+                                Some(cancel_rx),
                             )
                             .await
                     }
@@ -942,6 +949,7 @@ impl AppContext {
                 let other = match self.try_dispatch_schedule(other).await { Ok(res) => return res, Err(c) => c };
                 let other = match self.try_dispatch_tasks(other).await { Ok(res) => return res, Err(c) => c };
                 let other = match self.try_dispatch_workspace(other, Arc::clone(&sink)).await { Ok(res) => return res, Err(c) => c };
+                let other = match self.try_dispatch_computer(other, Arc::clone(&sink)).await { Ok(res) => return res, Err(c) => c };
                 return self.dispatch_stage7(other).await;
             }
         };

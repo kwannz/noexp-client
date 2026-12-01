@@ -1,6 +1,6 @@
 # 问题台账
 
-2026-11-30 · 配套 [repair-plan.md](repair-plan.md) 第 6 版
+2026-11-30 · 配套 [repair-plan.md](repair-plan.md) 第 8 版（历史主表 86/86 已闭环；规划方审计与修订持续记入文末不计入统计小节）
 
 ## 怎么用
 
@@ -191,4 +191,23 @@
   - card1-b：负责运行状态、事件补发、空助手消息、R5。没有提交；会失败的检查在 `failing-checks.patch`，涉及 `bench/scenarios/{reliability,smoke,event-reconnect,run-recovery}.mjs` 和 `crates/app/tests/run_lifecycle.rs`。
   - card1-c：负责 B8、B9、钥匙串注入、并发恢复。实际改动：`crates/net/src/sse.rs`、`crates/net/tests/stage4_retry_timeout.rs`、`crates/store/src/{secrets,sqlite}.rs`、`crates/store/src/memory/embedded.rs`（2 行）、`crates/store/tests/secret_configuration.rs`、`bench/scenarios/keychain.mjs`、`README.md`、`docs/CHANGELOG.md`、`bench/results/*`。自述不在范围内：`package.json`、`bench/run.mjs`（S1 没有接进总入口）、`crates/core/src/run/streaming.rs`（并发恢复只留了复现证据）。
 - 规则（N5）：网关相关验收直接调 API（临时数据目录加 HTTP 命令接口 `save_config`，或 `curl`），密钥只复用本机已有配置，不打印、不写日志和提交、不写系统钥匙串，找不到记未测；人工验收不得删除或改写应用已保存的网关配置；"未配网关"的空状态用临时数据目录走。已写进 executor-spec 第 5 节（规划方修订 2026-12-01，主人决定）。
-- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。
+- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。（注：`3a8ba2d` 已解除 `ledger_closed == 86` 断言；不计入统计小节仍坚持使用无序列表，禁止放入 `[A-Z]-\d\d` 表格行，以免影响 `code_metrics.rs` 统计。）
+
+### 卡 1（2026-12-01，合并于 9f72cec）结论：通过并合入 main（残留项转入卡 2.5）
+
+- 计划 P1 完成情况：`3a8ba2d` 已解除 `crates/server/tests/multitask_full_e2e.rs` 中 `ledger_closed == 86` / `ledger_total == 86` 断言（U3）；`03892ee` 已接入测试隔离配置 `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`。
+- 执行卡 1（1.1–1.8）全部合入 `main`（合并提交 `6eed2a7`、`55e8fd2`、`2c3c210`、`9f72cec`），覆盖 D8a/D8b、B8/B9（0 次重试）、B12/B13、S1 单账户钥匙串与测试隔离、P2 并发上限恢复、P5 空助手消息清理、R1 macOS `sandbox-exec` 沙箱与非 macOS 显式 `Unavailable`（`TRM-020`）拒绝（`R1a`/`R1b`）、R5 启动崩溃恢复（`A5`）及 M4 报错文案/未配网关引导（`K3`/`K4`）。
+- 实测基准（`bench/results/2026-12-01T07-19-17.json`）：**必过项 37/37 全部通过（0 FAIL / 0 SKIP）**；计分项 25 通过、1 不通过（`I5a`，逐步确认模式按设计每条都问，已于 U23 退出计分改为仅记录 `record`、由 `I5b` 唯一承担自动/YOLO 模式免询问计分）、2 未测（`J4` 真实 ego lite 契约测试排卡 4，`J5` OpenSSH 按 N1/N2 暂缓）；扩展项 9 通过、3 不通过。
+- 残留问题统一转入卡 2.5 第 5 项，避免闭环遗漏：`P1`（跨对话 `fetch_ref` 归属校验）、`F4b`（受污运行中模型调用 `remember` 触发 Ask）、`X2`（回环无密钥网关 `sync_gateway_models` 放行），以及 `I5a` 测法同步与 `bench/lib/scorecard.mjs` 补齐 `K`/`R`/`S` 分组渲染。
+- 事实纠偏：`docs/CHANGELOG.md` 第 17 行误称支持 `bwrap on Linux`，与 `crates/drivers/src/terminal/sandbox.rs` 按 M1/U7 仅支持 macOS `sandbox-exec`、非 macOS 返回 `Unavailable`（`TRM-020`）不符，已在 U16 同步更正。
+
+### 规划方决议（2026-12-01 补充，U16 到 U23）
+
+- **U16（卡 1 闭环、权威与超时纠偏、残留转卡 2.5）**：同步卡 0 / P1 / 卡 1（`9f72cec`）完成状态；统一 `P0`/`M0` 与 `X0`/`U0` 权威表述（代码是现状、文档是目标；按文档改代码，差异写入回报），派发与 6 段式回报格式以 `executor-spec.md`（`X0`）为准；修正 `M4` 与 `repair-plan.md` 超时重试为 **0 次重试**（终态并保留已收正文，匹配 B8/B9 与实现）；更正 `CHANGELOG.md:17` `bwrap` 事实错误；显式标注 `M11` 保留未用、理顺 `M16` 位置并将审核范围扩至 `M3 到 M21`；将卡 1 残留失败项 `P1`/`F4b`/`X2`、`I5a` 测法同步与 `bench/lib/scorecard.mjs` K/R/S 分组渲染统一路由至卡 2.5。
+- **U17（`<untrusted_project_context>` S-08 边界修复与 M8 提示词前移）**：审计确认 `attach_project_context` 将 `<untrusted_project_context>` 拼入 `system_prompt` 且未进边界转义表（违背 S-08），排入卡 2.5 迁回 `role: user` 隔离块、补齐闭合标签转义与 `active_dir`/`branch`/`changed_files` 清洗并增设必过基准 `S2`；卡 3.5 经 `PromptCompileInput` 单次编译将其计入 `TokenBudget` 并纳入 `remember` 不可信重合检查（`R14a`），同时将 `M8` 提示词 v2 与 Agent 理解升级从卡 6 前移至新卡 3.5，使 R2/R3/R4/R10 均建立在 v2 协议之上。
+- **U18（R13 / M19 本地代码检索与局部编辑核心工具及 LSP 决议）**：在卡 3.5 新增纯 Rust 零子进程的 `workspace_glob`、`workspace_grep`、`workspace_edit_file`（独立子模块 `workspace_search.rs` / `workspace_edit.rs`，过路径与敏感文件守卫并强制 `GRD-040` 先读后改）；针对个人 macOS 自用定位正式决定暂缓内置 LSP 守护进程，实时编译诊断由 R16 `post_edit` 钩子承接，高阶 IDE 语义按需通过卡 5 MCP 插件接入。
+- **U19（R14 / M20 + 升级版 M8：T3 Code 启发式提示词理解、辅助模型路由与推理配置）**：落地 `l1_protocol_v2`（含 `{{MODE}}`、`<runtime_info>`、完整 `<untrusted_*>` 清单）、三阶段决策完备 `[PLAN MODE]`、`submit_plan`/`update_plan_step` ↔ `WorkflowState` 闭环及 `approve_workflow_plan` 存档点硬门禁；新增 `auxiliary_model`/`commit_model`/`default_reasoning_effort`/`commit_style` 与 `ReasoningEffort` 的 OpenAI/Claude 线协议映射；将 `enhancer`/`compactor` 收口至唯一入口 `ModelClient::stream_turn`，建立 `text_gen.rs` 结构化 JSON 管道（按卡分阶段接入增强/压缩、R10 提交/分支、异步标题，保证新增公开项同卡即有产品调用者）；全过程严守 `crates/kernel/src/*.rs <= 1500` 行与 `ts-rs` 零 `bigint`；卡 4 落地角色 v2 与 Verifier 严格 JSON（删 `PASS` 前缀兜底），卡 6 落地异步对话标题精炼。
+- **U20（外部 CLI 探测 `cli_agents` 两步清理）**：卡 2（M12 第 5 项）删除 `crates/drivers/src/cli_agents/mod.rs` 3 个仅测试调用函数；卡 2.5 原子移除装饰性 `ProbeExternalClis` / `WorkspaceBar` 徽章并同步更新 `README.md` 与源码断言测试（回收 7 行 `kernel` 与 353 行 `drivers`）。
+- **U21（R15 / M21 上篇：Orca 式多模型并行对比 Prompt Fanout）**：放于卡 5.5，直接复用 R2 工作树、R3 基础存档点与 R4 改动审查面板实现 2–4 模型并行运行、并排对比与带前置安全存档点的显式合并/丢弃清理。
+- **U22（R16 / M21 下篇：轻量生命周期钩子）**：支持 `pre_tool`/`post_edit`/`pre_commit`/`post_turn`；仓库 `.noexp/hooks.json` 必须经 `AskGate` SHA-256 哈希审批且改动即失效重问；强制在 R1 沙箱内执行并过 M3 固定底线与用户拒绝规则，带 `NOEXP_HOOK_ACTIVE=1` 防递归、≤60s 超时、≤3 条/事件与 <1s 取消；核心三项（`pre_tool`/`post_edit`/`post_turn`）落卡 3.5 以立即承接编译诊断替代 LSP，`pre_commit` 落卡 5.5 挂接 R10。
+- **U23（`benchmark.md` 与 `glossary.md` 全量同步）**：将卡 1 的 `A5`/`B12`/`B13`/`K4`/`R1a`/`R1b`/`S1` 升入基准正表、补全第二轮检查编号与 `X1`/`X2`/`X5` 扩展项、将 `I5a` 改为仅记录不计分（`I5b` 唯一承担自动/YOLO 计分）并预登记 `S2`/`R10a`/`R13a`–`R13c`/`R14a`–`R14d`/`R15a`/`R16a`–`R16b` 与卡 2.5 收口项；`glossary.md` 在完整保留原 29 项概念与 15 个错误码前缀前提下追加 7 项核心概念与 10 个现存未登记 Rust 错误码前缀。

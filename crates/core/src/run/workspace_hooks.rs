@@ -9,8 +9,8 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, Conversation, EventSink, HarnessPhase, PermissionMode, Store,
-    ToolCallRequest, WorkflowStage, WorkflowState, WorkspaceHost,
+    AppError, AppResult, CapabilityKind, ComputerDriver, Conversation, EventSink, HarnessPhase,
+    PermissionMode, Store, ToolCallRequest, WorkflowStage, WorkflowState, WorkspaceHost,
 };
 
 use crate::guard::grounding::{check_read_before_edit, RunGroundingLedger};
@@ -21,6 +21,7 @@ use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::run::runner::PreparedRun;
 use crate::tools::browser_ssh::ToolExecOutcome;
+use crate::tools::computer_tools::computer_tool_specs;
 use crate::tools::delegate::BuiltInRole;
 use crate::tools::plugin_tool::PluginToolSnapshot;
 use crate::tools::spec::{
@@ -81,16 +82,35 @@ pub(crate) fn lookup_or_create_run_ledger(
 }
 
 /// Builds provider-formatted OpenAI & Claude tool arrays combining active harness tools,
-/// conversation-bound `workspace_*` tools, and enabled MCP plugin tools.
-pub(crate) fn build_provider_tool_lists(
-    tool_flags: ActiveToolFlags,
+/// conversation-bound `workspace_*` tools, optional `computer_*` tools (when capability is
+/// granted and `agent-desktop` is available), and enabled MCP plugin tools.
+pub(crate) async fn build_provider_tool_lists(
+    mut tool_flags: ActiveToolFlags,
     allow_delegate: bool,
     conversation: &Conversation,
+    store: &dyn Store,
+    computer: Option<&dyn ComputerDriver>,
     has_plugin_host: bool,
     plugin_snapshot: &PluginToolSnapshot,
 ) -> (Vec<Value>, Vec<Value>) {
+    let computer_available = match computer {
+        Some(drv) => drv.is_available().await,
+        None => false,
+    };
+    let computer_granted = store
+        .list_conversation_capabilities(&conversation.id)
+        .map(|caps| caps.iter().any(|c| c.capability == CapabilityKind::Computer))
+        .unwrap_or(false);
+    let enable_computer = computer_available && computer_granted;
+    if computer_available && !enable_computer {
+        tool_flags.allow_request_capability = true;
+    }
+
     let mut specs = active_tool_specs_for_run(tool_flags, allow_delegate, None);
     specs.extend(workspace_specs_for_conversation(conversation, None));
+    if enable_computer {
+        specs.extend(computer_tool_specs());
+    }
     let mut openai_tools = to_openai_tools(&specs);
     let mut claude_tools = to_claude_tools(&specs);
     if has_plugin_host && !plugin_snapshot.is_empty() {

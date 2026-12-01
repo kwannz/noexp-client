@@ -365,10 +365,20 @@ impl AppContext {
     pub async fn flush_telemetry_now(&self) -> AppResult<bool> {
         let cfg = self.store.get_telemetry_config()?;
         if cfg.mode != TelemetryMode::Off && !cfg.endpoint.trim().is_empty() {
-            let stored = self.store.get_config()?;
+            let saved_gw = match self.store.get_config() {
+                Ok(stored) => Some(stored.gateway_base_url),
+                Err(err) => {
+                    tracing::warn!(
+                        code = err.code(),
+                        error = %err,
+                        "Failed to read saved gateway config before flush_telemetry_now"
+                    );
+                    None
+                }
+            };
             core::guard::site_policy::validate_outbound_url(
                 &cfg.endpoint,
-                Some(&stored.gateway_base_url),
+                saved_gw.as_deref(),
                 "NET-040",
                 "NET-041",
             )?;

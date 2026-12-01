@@ -29,9 +29,48 @@ use crate::tools::SshManager;
 /// these marks the current run as `tainted_by_untrusted = true` so subsequent `remember` calls
 /// require `AskGate`.
 pub(crate) fn is_untrusted_tool(tool_name: &str) -> bool {
-    matches!(tool_name, "ego_browser_run" | "ssh_exec" | "fetch_ref")
-        || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
+    matches!(
+        tool_name,
+        "ego_browser_run"
+            | "ssh_exec"
+            | "fetch_ref"
+            | "workspace_read_file"
+            | "workspace_terminal_exec"
+            | "computer_observe"
+            | "computer_act"
+            | "computer_screenshot"
+    ) || tool_name.starts_with(PLUGIN_TOOL_PREFIX)
         || tool_name.starts_with(LEGACY_PLUGIN_TOOL_PREFIX)
+}
+
+/// Checks whether this conversation already processed untrusted external/workspace tool output
+/// in an earlier run so subsequent runs in the same conversation still enforce `AskGate` on `remember`.
+pub(crate) fn conversation_has_prior_untrusted_taint(
+    store: &dyn Store,
+    conversation_id: &str,
+    history_nodes: &[MessageNode],
+) -> bool {
+    if history_nodes.iter().any(|n| n.role == MessageRole::Tool) {
+        return true;
+    }
+    match store.list_run_trace(None, Some(conversation_id), 2000) {
+        Ok(traces) => traces.iter().any(|t| {
+            t.event == "tool_start"
+                && t.summary.strip_prefix("tool=").is_some_and(|rest| {
+                    let tool = rest.split_whitespace().next().unwrap_or("");
+                    is_untrusted_tool(tool) || tool == "delegate"
+                })
+        }),
+        Err(err) => {
+            tracing::warn!(
+                code = "MEM-012",
+                conversation_id = %conversation_id,
+                error = %err,
+                "Failed to inspect prior run_trace for untrusted taint; defaulting to tainted=true"
+            );
+            true
+        }
+    }
 }
 
 /// Resolves mounted palaces for a conversation and identifies which ones are `keyword_only`.

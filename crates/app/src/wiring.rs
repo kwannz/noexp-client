@@ -5,11 +5,12 @@ use uuid::Uuid;
 
 use core::{ApprovalGate, HarnessRunner, SshManager};
 use drivers::{
-    EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor,
+    AgentDesktopConfig, AgentDesktopDriver, EgoLiteConfig, EgoLiteDriver, LocalWorkspaceHost,
+    McpStdioPluginHost, SystemSshExecutor,
 };
 use kernel::{
-    AppError, AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient,
-    PluginHost, SshDriver, Store, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, HarnessEvent, MemoryStore,
+    ModelClient, PluginHost, SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
@@ -33,6 +34,7 @@ pub struct AppContext {
     pub mcp_plugin_host: Arc<McpStdioPluginHost>,
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
+    pub computer: Arc<dyn ComputerDriver>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
     event_log: Arc<EventReplayLog>,
 }
@@ -79,7 +81,10 @@ impl AppContext {
         let browser: Arc<dyn BrowserDriver> =
             Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        Ok(Self::with_ports(store, model_client, browser, ssh_driver))
+        Ok(Self::with_ports(store, model_client, browser, ssh_driver)
+            .with_computer_driver(Arc::new(AgentDesktopDriver::new(
+                AgentDesktopConfig::test_isolated(),
+            ))))
     }
 
     pub fn from_store(store: Arc<dyn Store>) -> Self {
@@ -156,6 +161,7 @@ impl AppContext {
             Arc::clone(&mcp_plugin_host) as Arc<dyn PluginHost>;
         let workspace_host_dyn: Arc<dyn WorkspaceHost> =
             Arc::new(LocalWorkspaceHost::with_data_dir(data_dir.clone()));
+        let computer_dyn: Arc<dyn ComputerDriver> = Arc::new(AgentDesktopDriver::default());
         let runner = core::orchestrate::wire_orchestrator(
             HarnessRunner::new(
                 Arc::clone(&model_client),
@@ -167,7 +173,8 @@ impl AppContext {
             .with_memory_store(Arc::clone(&memory) as Arc<dyn MemoryStore>)
             .with_embedder(memory.embedder_arc())
             .with_plugin_host(Arc::clone(&plugin_host_dyn))
-            .with_workspace_host(Arc::clone(&workspace_host_dyn)),
+            .with_workspace_host(Arc::clone(&workspace_host_dyn))
+            .with_computer_driver(Arc::clone(&computer_dyn)),
         );
         let event_log = Arc::new(EventReplayLog::new());
         Ok(Self {
@@ -182,6 +189,7 @@ impl AppContext {
             mcp_plugin_host,
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
+            computer: computer_dyn,
             background_tracker: Arc::new(BackgroundTaskTracker::new()),
             event_log,
         })
@@ -196,6 +204,12 @@ impl AppContext {
     pub fn with_workspace_host(mut self, host: Arc<dyn WorkspaceHost>) -> Self {
         self.runner = self.runner.with_workspace_host(Arc::clone(&host));
         self.workspace_host = Some(host);
+        self
+    }
+
+    pub fn with_computer_driver(mut self, driver: Arc<dyn ComputerDriver>) -> Self {
+        self.runner = self.runner.with_computer_driver(Arc::clone(&driver));
+        self.computer = driver;
         self
     }
 

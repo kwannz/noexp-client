@@ -112,6 +112,12 @@ export function LiveStudioPane({
 
   const latestDocRef = useRef(artifactSrcDoc);
   latestDocRef.current = artifactSrcDoc;
+  const paneRootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = paneRootRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (el) el.inert = !visible;
+  }, [visible]);
 
   const deliverArtifactToSandbox = useCallback(
     (force = false) => {
@@ -259,7 +265,9 @@ export function LiveStudioPane({
 
   return (
     <div
+      ref={paneRootRef}
       aria-hidden={!visible}
+      {...(!visible ? { inert: "" } : {})}
       className={cn(
         "absolute inset-0 flex flex-col transition-opacity duration-[150ms]",
         visible
@@ -415,6 +423,7 @@ export function LiveStudioPane({
             {/* Always-Mounted Live Iframe Layer */}
             <div
               aria-hidden={previewMode !== "preview"}
+              {...(previewMode !== "preview" ? { inert: "" } : {})}
               className={cn(
                 "absolute inset-0 flex items-center justify-center transition-opacity duration-[140ms]",
                 viewportPreset !== "full" && "p-4 bg-canvas",

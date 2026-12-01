@@ -26,6 +26,7 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
+import type { SplitPaneTab } from "@/app/useCodeWorkspaceActions";
 import { useI18n } from "@/core/i18n";
 import { useRunStore } from "@/core/runStore";
 import { ipc } from "@/core/transport";
@@ -78,7 +79,7 @@ interface UseWorkspaceActionsParams {
   setActiveSpaceId: Dispatch<SetStateAction<string | null>>;
   setLastExecResult: Dispatch<SetStateAction<BrowserExecResult | null>>;
   setArtifact: Dispatch<SetStateAction<ArtifactPreview | null>>;
-  setSplitTab: Dispatch<SetStateAction<"browser" | "preview" | "terminal">>;
+  setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<ApprovalRequest[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
@@ -903,7 +904,10 @@ export function useWorkspaceActions({
       }
       return res;
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
+      const msg = extractErrorMessage(err);
+      if (!msg.includes("may still be running") && !msg.includes("已停止等待")) {
+        showToast(msg, "error", { err });
+      }
       return null;
     }
   };
@@ -935,7 +939,7 @@ export function useWorkspaceActions({
         prev.filter((p) => p.requestId !== requestId),
       );
       showToast(
-        approved ? "Approved — continuing" : "Action declined",
+        approved ? t("ask.approvedToast") : t("ask.declinedToast"),
         "info",
       );
     } catch (err) {

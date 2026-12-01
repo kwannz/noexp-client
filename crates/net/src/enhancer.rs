@@ -17,10 +17,29 @@ pub fn is_loopback_gateway_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
         return false;
     };
-    matches!(
-        parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
-        Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
-    )
+    let Some(host_raw) = parsed.host_str() else {
+        return false;
+    };
+    let host = host_raw
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host == "localhost"
+        || host == "ip6-localhost"
+        || host == "ip6-loopback"
+        || host.ends_with(".localhost")
+    {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        };
+    }
+    false
 }
 
 /// Calls the configured model gateway to enhance `raw_prompt` (T-08 / Section 6.4).
@@ -80,6 +99,19 @@ async fn read_error_snippet(response: reqwest::Response, status_code: u16) -> St
     }
 }
 
+/// Returns true for OpenAI reasoning models (`o1`, `o3`, `o3-mini`, `o4-mini`, etc.)
+/// that reject custom `temperature` parameters with HTTP 400.
+pub fn is_openai_reasoning_model(model_id: &str) -> bool {
+    let lower = model_id.trim().to_ascii_lowercase();
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    base == "o1"
+        || base.starts_with("o1-")
+        || base == "o3"
+        || base.starts_with("o3-")
+        || base == "o4"
+        || base.starts_with("o4-")
+}
+
 async fn request_openai_enhancement(
     client: &reqwest::Client,
     config: &GlobalConfig,
@@ -88,15 +120,19 @@ async fn request_openai_enhancement(
     user_payload: &str,
 ) -> AppResult<String> {
     let url = resolve_openai_chat_url(&config.gateway_base_url);
-    let body = json!({
+    let mut body = json!({
         "model": model_id,
         "stream": false,
-        "temperature": 0.2,
         "messages": [
             { "role": "system", "content": system_instruction },
             { "role": "user", "content": user_payload }
         ]
     });
+    if !is_openai_reasoning_model(model_id) {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("temperature".to_string(), json!(0.2));
+        }
+    }
 
     let mut req_builder = client
         .post(&url)
@@ -140,6 +176,13 @@ async fn request_openai_enhancement(
             format!("Prompt enhancement response was not valid JSON: {err}"),
         )
     })?;
+    if let Some(err_msg) = crate::protocol::extract_json_error_message(&payload) {
+        return Err(AppError::coded(
+            "NET-032",
+            ErrorClass::UserFixable,
+            format!("Prompt enhancement gateway error: {err_msg}"),
+        ));
+    }
 
     let content = payload
         .pointer("/choices/0/message/content")
@@ -217,6 +260,13 @@ async fn request_claude_enhancement(
             format!("Prompt enhancement response was not valid JSON: {err}"),
         )
     })?;
+    if let Some(err_msg) = crate::protocol::extract_json_error_message(&payload) {
+        return Err(AppError::coded(
+            "NET-032",
+            ErrorClass::UserFixable,
+            format!("Prompt enhancement gateway error: {err_msg}"),
+        ));
+    }
 
     let blocks = payload
         .get("content")

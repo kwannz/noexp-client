@@ -228,6 +228,13 @@ impl Store for SqliteStore {
     fn get_offloaded_ref(&self, ref_id: &str) -> AppResult<OffloadedRef> {
         SqliteStore::get_offloaded_ref(self, ref_id)
     }
+    fn get_offloaded_ref_for_conversation(
+        &self,
+        ref_id: &str,
+        conversation_id: &str,
+    ) -> AppResult<OffloadedRef> {
+        SqliteStore::get_offloaded_ref_for_conversation(self, ref_id, conversation_id)
+    }
 
     fn count_offloaded_refs(&self) -> AppResult<usize> {
         SqliteStore::count_offloaded_refs(self)

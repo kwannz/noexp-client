@@ -4,12 +4,12 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -30,7 +30,7 @@ use crate::routes_monitor::{
     feedback_ingest_handler, monitor_summary_handler, telemetry_ingest_handler,
 };
 
-const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-lVXLdgkfNd41ilqWoCYLTRV/go4M9MNafqf/2THQm+w='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-Ywot4q++OOlUntfAQSwQRX53pBHLjO6KPJvuxnGpcEA='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
 
 #[derive(Clone)]
@@ -53,9 +53,42 @@ pub fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
         .route("/api/feedback/ingest", post(feedback_ingest_handler))
         .route("/api/monitor/summary", get(monitor_summary_handler))
         .route("/__preview_sandbox", get(preview_sandbox_handler))
-        .fallback(get(static_dist_handler))
+        .method_not_allowed_fallback(method_not_allowed_handler)
+        .fallback(static_dist_handler)
         .with_state(state)
         .layer(middleware::from_fn_with_state(policy, host_and_origin_guard))
+}
+
+pub(crate) fn json_error_response(
+    status: StatusCode,
+    code: &str,
+    class: &str,
+    message: impl Into<String>,
+) -> Response {
+    let msg = message.into();
+    (
+        status,
+        Json(json!({
+            "code": code,
+            "class": class,
+            "message": msg,
+            "detail": msg,
+            "causes": [],
+            "runId": null,
+            "sourceFile": null,
+            "sourceLine": null
+        })),
+    )
+        .into_response()
+}
+
+async fn method_not_allowed_handler() -> Response {
+    json_error_response(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "SRV-405",
+        "user_fixable",
+        "HTTP method not allowed for this endpoint",
+    )
 }
 
 async fn command_handler(
@@ -70,14 +103,12 @@ async fn command_handler(
     let Json(cmd) = match payload {
         Ok(parsed) => parsed,
         Err(rejection) => {
-            return (
+            return json_error_response(
                 StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "code": "invalid_input",
-                    "message": format!("Invalid command payload: {}", rejection.body_text())
-                })),
-            )
-                .into_response();
+                "invalid_input",
+                "user_fixable",
+                format!("Invalid command payload: {}", rejection.body_text()),
+            );
         }
     };
 
@@ -122,11 +153,20 @@ fn format_sse_sequenced_frame(item: &SequencedStreamEvent) -> String {
 async fn replay_events_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    Query(query): Query<ReplayEventsQuery>,
+    query_res: Result<Query<ReplayEventsQuery>, QueryRejection>,
 ) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
+    let Query(query) = match query_res {
+        Ok(q) => q,
+        Err(rej) => {
+            return app_error_response(AppError::InvalidInput(format!(
+                "Invalid replay query parameters: {}",
+                rej.body_text()
+            )));
+        }
+    };
     let batch = state.ctx.replay_events(
         query.run_id.as_deref(),
         query.since_seq,
@@ -148,11 +188,20 @@ struct EventsStreamState {
 async fn events_handler(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    Query(query): Query<EventsQuery>,
+    query_res: Result<Query<EventsQuery>, QueryRejection>,
 ) -> Response {
     if let Err(auth_err) = state.auth.verify_session_and_csrf(&headers) {
         return auth_err.into_response();
     }
+    let Query(query) = match query_res {
+        Ok(q) => q,
+        Err(rej) => {
+            return app_error_response(AppError::InvalidInput(format!(
+                "Invalid events query parameters: {}",
+                rej.body_text()
+            )));
+        }
+    };
 
     let since_stream_id = parse_last_event_id(&headers, &query);
     let sub = state.ctx.subscribe_events_from(since_stream_id);
@@ -264,17 +313,22 @@ async fn events_handler(
     resp
 }
 
-async fn static_dist_handler(State(state): State<ServerState>, uri: Uri) -> Response {
+async fn static_dist_handler(
+    method: Method,
+    State(state): State<ServerState>,
+    uri: Uri,
+) -> Response {
     let raw_path = uri.path();
     if raw_path == "/api" || raw_path.starts_with("/api/") {
-        return (
+        return json_error_response(
             StatusCode::NOT_FOUND,
-            Json(json!({
-                "code": "not_found",
-                "message": format!("Unknown API route: {raw_path}")
-            })),
-        )
-            .into_response();
+            "not_found",
+            "user_fixable",
+            format!("Unknown API route: {raw_path}"),
+        );
+    }
+    if method != Method::GET && method != Method::HEAD {
+        return method_not_allowed_handler().await;
     }
 
     let Ok(canonical_root) = tokio::fs::canonicalize(&state.dist_dir).await else {
