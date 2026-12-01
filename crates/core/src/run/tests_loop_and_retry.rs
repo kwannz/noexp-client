@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kernel::{AppError, Conversation, EventSink, RunEvent, RunPhase, Store};
+use kernel::{AppError, Conversation, EventSink, RunEvent, RunPhase};
 use serde_json::{json, Value};
 use store::SqliteStore;
 use tokio::io::AsyncWriteExt;
@@ -79,7 +79,11 @@ async fn terminal_panic_recovery_keeps_the_last_completed_turn_and_records_one_f
             _ => None,
         }).collect();
         assert_eq!(phases, [RunPhase::Failed]);
-        assert!(events.iter().any(|event| matches!(event, RunEvent::Error(error) if error.terminal)));
+        let terminal_errors: Vec<_> = events.iter().filter_map(|event| match event {
+            RunEvent::Error(error) if error.terminal => Some(error.error_code.as_deref()),
+            _ => None,
+        }).collect();
+        assert_eq!(terminal_errors, [Some("RUN-900")]);
         let traces = store.list_run_trace(Some(&started.run_id), None, 200).expect("panic traces");
         assert!(traces.iter().any(|t| t.event == "run_panic_recovered" && t.error_code.as_deref() == Some("RUN-900")));
         if completed_turn {

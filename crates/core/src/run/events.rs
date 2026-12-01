@@ -281,6 +281,14 @@ impl TerminalTrackingSink {
 
 impl EventSink for TerminalTrackingSink {
     fn emit(&self, mut event: RunEvent) {
+        // A subscriber may panic while consuming a buffered delta. Deliver pending bytes
+        // before marking the terminal event delivered, so recovery can still publish it.
+        if matches!(&event, RunEvent::Error(error) if error.terminal)
+            || matches!(&event, RunEvent::Phase(phase) if phase.phase.is_terminal())
+            || matches!(&event, RunEvent::Done(_))
+        {
+            self.inner.flush();
+        }
         let (should_emit, store_action) = {
             let mut guard = self.lock_runs();
             let mut action = PendingStoreAction::None;

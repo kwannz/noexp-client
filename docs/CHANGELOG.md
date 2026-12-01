@@ -4,6 +4,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **RUN-RECOVERY-01.** Flush buffered stream events before recording terminal delivery, so a subscriber failure still produces the recovery error and preserves received output. Targeted real-protocol tests pass; final application acceptance remains open.
+
 - **Local integration checkpoint.** The user explicitly requested a local merge into main while remaining validation continues. The original 204 changed paths match the preserved backup. This checkpoint includes the approved preview selection candidate, native updater and packaging modules, real-protocol test migrations and required Store contracts. Full-suite failures and live acceptance gaps remain open; no push or tag is authorized. [Evidence and limits](integration-progress.md#current-status)
 
 - **UI design approved.** The user subsequently approved the concrete local design, lifting the UI hold recorded below. Layout and update-settings work resumes under the existing ownership split; approved file hashes are preserved. This approval does not constitute implementation or live acceptance. [Decision and snapshot](architecture-governance.md#adr-010)

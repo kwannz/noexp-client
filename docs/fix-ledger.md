@@ -278,3 +278,7 @@
 - B-Workspace-Notice：创建工作区打开分栏时组件重挂，保存位置提示丢失；通知归原 workspace store，订阅移至 App 稳定生命周期，实际创建 UI 与真实 HTTP 状态回归验证。
 - UI-Workspace-Key：两个兄弟组件使用同一个聊天 key，造成旧栏残留；按 bar/picker 命名空间区分，浏览器实际栏数 2 → 1。
 - CI-Platforms：复用既有三平台安装包 workflow；启动验证统一为真实临时 HTTP server 流程，Rust 测试环境通过 Node 跨平台传递。当前本机检查通过，外部平台 CI 未运行。
+
+### RUN-RECOVERY-01（GATE-01）：订阅者异常后保留终态错误
+
+缓冲增量发送时订阅者 panic，原 TerminalTrackingSink 提前记为已发送终态，导致恢复只通知失败阶段而遗漏 RUN-900。先 flush 再登记终态；真实 Responses 回归保留正文、单次错误与取消。循环/重试联合回归 5/5；诊断编号修复另由 RUN-TRACE-01 跟踪。最终应用四态与全量门禁待验。

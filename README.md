@@ -8,7 +8,7 @@ See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and err
 
 The integration UI has one workspace tab bar; the global header only opens or closes it. An unbound Diff view asks for a folder instead of reporting zero changes. Files now supports directory browsing, editing, revision-checked saves, file operations and Git initialization through the shared command registry. Workspace and browser state follows its owning conversation. Verification evidence for these paths is maintained in the current status table.
 
-The run-event sequence includes usage packets so completed replies can restore the send control. See the current status table for live gateway and native acceptance evidence. For isolated native acceptance, an absolute `NOEXP_DATA_DIR` keeps its database, lock, logs, file credentials, private WebView and desktop-driver state in that directory and skips legacy data migration.
+Buffered stream events are delivered before a terminal notification is recorded, preserving the recovery error if an event subscriber fails. The run-event sequence includes usage packets so completed replies can restore the send control. See the current status table for live gateway and native acceptance evidence. For isolated native acceptance, an absolute `NOEXP_DATA_DIR` keeps its database, lock, logs, file credentials, private WebView and desktop-driver state in that directory and skips legacy data migration.
 
 ---
 
