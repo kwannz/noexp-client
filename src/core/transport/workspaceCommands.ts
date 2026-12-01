@@ -1,7 +1,6 @@
 import type {
   BackgroundTaskInfo,
   Conversation,
-  ExternalCliTool,
   GitCheckpoint,
   PermissionMode,
   TerminalExecRequest,
@@ -92,10 +91,6 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
         cmd: "cancel_terminal_command",
         args: { execId },
       });
-    },
-
-    async probeExternalClis(): Promise<ExternalCliTool[]> {
-      return callCommand<ExternalCliTool[]>({ cmd: "probe_external_clis" });
     },
 
     async getWorkflowState(conversationId: string): Promise<WorkflowState> {

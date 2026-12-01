@@ -1,15 +1,11 @@
 /**
  * Single Source of Truth (M12 #6):
- * Sole owner of bound Git workspace status, working-tree diff, checkpoints,
- * and detected external CLI tools (`status`, `diffText`, `externalClis`).
+ * Sole owner of bound Git workspace status, working-tree diff, and checkpoints
+ * (`status`, `diffText`).
  * Drawer visibility is owned by `useLayoutStore`.
  */
 import { create } from "zustand";
-import type {
-  ExternalCliTool,
-  GitCheckpoint,
-  WorkspaceStatus,
-} from "@/core/bindings";
+import type { GitCheckpoint, WorkspaceStatus } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
@@ -95,7 +91,6 @@ export function parseUnifiedDiffStats(diffText: string): UnifiedDiffStats {
 interface WorkspaceStoreState {
   status: WorkspaceStatus | null;
   diffText: string;
-  externalClis: ExternalCliTool[];
   loadingStatus: boolean;
   loadingDiff: boolean;
   mutating: boolean;
@@ -121,13 +116,11 @@ interface WorkspaceStoreState {
     conversationId: string,
     checkpointId: string,
   ) => Promise<boolean>;
-  probeExternalClis: () => Promise<ExternalCliTool[]>;
 }
 
 export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   status: null,
   diffText: "",
-  externalClis: [],
   loadingStatus: false,
   loadingDiff: false,
   mutating: false,
@@ -256,17 +249,6 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
         error: extractErrorMessage(err),
       });
       return false;
-    }
-  },
-
-  async probeExternalClis() {
-    try {
-      const tools = await ipc.probeExternalClis();
-      set({ externalClis: tools });
-      return tools;
-    } catch (err) {
-      set({ error: extractErrorMessage(err) });
-      return [];
     }
   },
 }));

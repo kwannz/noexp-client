@@ -1,10 +1,9 @@
-//! Integration tests for `drivers::LocalWorkspaceHost` (`kernel::WorkspaceHost` 8/8 methods):
+//! Integration tests for `drivers::LocalWorkspaceHost` (`kernel::WorkspaceHost`):
 //! 1. Managed local terminal: cwd binding, streaming stdout/stderr chunks, `< 1s` forced kill
 //!    of silent `sleep 30` by `exec_id`, timeout enforcement, and large-output/truncation bounds.
 //! 2. Real temporary `git init` repository: `inspect_workspace` (branch, dirty count, `CLAUDE.md`/
 //!    `AGENTS.md`), `create_worktree` isolation & injection rejection, `git_diff` (tracked +
 //!    untracked), non-destructive `create_checkpoint` + exact `rollback_checkpoint`.
-//! 3. Cross-platform external CLI probe (`claude`, `codex`) & `PermissionMode` mapping.
 
 use std::fs;
 use std::path::Path;
@@ -12,11 +11,8 @@ use std::process::Command as StdCommand;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use drivers::{
-    build_external_cli_command_args, is_large_terminal_output, map_permission_to_claude_args,
-    map_permission_to_codex_args, resolve_git_binary, LocalWorkspaceHost,
-};
-use kernel::{AppError, PermissionMode, TerminalExecRequest, WorkspaceHost};
+use drivers::{is_large_terminal_output, resolve_git_binary, LocalWorkspaceHost};
+use kernel::{AppError, TerminalExecRequest, WorkspaceHost};
 use tempfile::tempdir;
 
 fn run_git_sync(dir: &Path, args: &[&str]) -> String {
@@ -349,40 +345,4 @@ async fn workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints() {
         host.rollback_checkpoint(&wt_path, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef").await,
         Err(AppError::NotFound(_))
     ));
-}
-
-#[tokio::test]
-async fn probe_cli_agents_and_permission_mappings_work_cleanly() {
-    let host = LocalWorkspaceHost::new();
-    let tools = host.probe_cli_agents().await.expect("probe_cli_agents");
-    assert_eq!(tools.len(), 2);
-    assert_eq!(tools[0].name, "claude");
-    assert_eq!(tools[1].name, "codex");
-    for tool in &tools {
-        if tool.available {
-            assert!(tool.binary_path.is_some());
-        } else {
-            assert!(tool.binary_path.is_none());
-        }
-    }
-
-    for mode in [
-        PermissionMode::Plan,
-        PermissionMode::Supervised,
-        PermissionMode::AutoEdit,
-        PermissionMode::Auto,
-    ] {
-        let claude = map_permission_to_claude_args(mode);
-        let codex = map_permission_to_codex_args(mode);
-        assert!(!claude.is_empty());
-        assert!(!codex.is_empty());
-        assert!(!claude.contains(&"--dangerously-skip-permissions"));
-
-        let c_cmd = build_external_cli_command_args("claude", mode, "summarize diff")
-            .expect("claude cmd");
-        let x_cmd = build_external_cli_command_args("codex", mode, "summarize diff")
-            .expect("codex cmd");
-        assert!(c_cmd.contains(&"--".to_string()));
-        assert!(x_cmd.contains(&"--".to_string()));
-    }
 }

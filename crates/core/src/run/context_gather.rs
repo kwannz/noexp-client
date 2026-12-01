@@ -627,7 +627,7 @@ mod tests {
 
     use async_trait::async_trait;
     use kernel::{
-        BrowserAction, BrowserExecResult, BrowserSpaceState, ExternalCliTool, MemoryEntry,
+        BrowserAction, BrowserExecResult, BrowserSpaceState, MemoryEntry,
         MemorySearchHit, MessageRole, ModelStreamRequest, RunEvent, SandboxAvailability,
         SshConfigAlias, SshDriver, SshHostConfig, SshHostState, SshRawOutput, StreamAttemptError,
         StreamAttemptOutput, TerminalExecRequest, TerminalExecResult, WorkspaceStatus,
@@ -720,9 +720,6 @@ mod tests {
         }
         async fn cancel_terminal(&self, _exec_id: &str) -> AppResult<bool> {
             Ok(false)
-        }
-        async fn probe_cli_agents(&self) -> AppResult<Vec<ExternalCliTool>> {
-            Ok(Vec::new())
         }
     }
 

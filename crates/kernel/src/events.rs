@@ -272,7 +272,6 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] SetConversationPermission { conversation_id: String, mode: PermissionMode },
     ExecuteTerminalCommand { req: TerminalExecRequest },
     #[serde(rename_all = "camelCase")] CancelTerminalCommand { exec_id: String },
-    ProbeExternalClis,
     #[serde(rename_all = "camelCase")] GetWorkflowState { conversation_id: String },
     SaveWorkflowPlan { state: WorkflowState },
     #[serde(rename_all = "camelCase")] ApproveWorkflowPlan { conversation_id: String },

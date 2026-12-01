@@ -11,7 +11,7 @@ use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
     Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView,
-    CustomRoleConfig, ExternalCliTool, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
+    CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig,
     GuardRuleException, HealthCheckItem, InterruptedRunInfo, MemoryEntry,
     MemorySearchHit, MessageNode, MessageRole,
     ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
@@ -256,5 +256,4 @@ pub trait WorkspaceHost: Send + Sync {
         self.exec_terminal(req, on_chunk).await
     }
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
-    async fn probe_cli_agents(&self) -> AppResult<Vec<ExternalCliTool>>;
 }

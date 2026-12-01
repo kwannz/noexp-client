@@ -135,14 +135,6 @@ pub async fn cancel_terminal_command(
 }
 
 #[tauri::command]
-pub async fn probe_external_clis(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-) -> AppResult<Value> {
-    dispatch_tauri(app, state, Command::ProbeExternalClis).await
-}
-
-#[tauri::command]
 pub async fn get_workflow_state(
     app: AppHandle,
     state: State<'_, AppContext>,

@@ -761,12 +761,12 @@ async fn desktop_and_http_shells_produce_identical_end_to_end_outcomes() {
         desktop_outcome.plugin_disabled_status,
         PluginStatus::Disabled
     );
-    assert_eq!(desktop_outcome.diagnose_subsystems.len(), 8);
+    assert_eq!(desktop_outcome.diagnose_subsystems.len(), 7);
     assert!(
-        desktop_outcome
+        !desktop_outcome
             .diagnose_subsystems
             .contains(&"external_cli".to_string()),
-        "diagnose must include the 8th external_cli probe"
+        "decorative external_cli probe must be absent (U20)"
     );
 
     // Core parity assertion: Desktop shell and HTTP shell are 100% behaviorally identical

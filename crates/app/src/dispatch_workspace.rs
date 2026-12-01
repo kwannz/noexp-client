@@ -16,7 +16,7 @@ use core::guard::{
 };
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    Conversation, ErrorClass, EventSink, ExternalCliTool, GitCheckpoint, RunEvent,
+    Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent,
     StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
     WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
@@ -496,13 +496,6 @@ impl AppContext {
             return host.cancel_terminal(exec_id).await;
         }
         Ok(false)
-    }
-
-    pub async fn probe_external_clis(&self) -> AppResult<Vec<ExternalCliTool>> {
-        if let Some(host) = &self.workspace_host {
-            return host.probe_cli_agents().await;
-        }
-        Ok(Vec::new())
     }
 
     pub fn get_workflow_state(&self, conversation_id: &str) -> AppResult<WorkflowState> {

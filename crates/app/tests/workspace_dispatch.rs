@@ -2,7 +2,7 @@
 //! - `AppContext::with_workspace_host` wiring & full `dispatch_workspace` command execution
 //! - `Command::ExecuteTerminalCommand` enforcing 4-tier `PermissionMode`, `AskGate` + `AllowSessionPrefix`,
 //!   `TerminalStreamChunk` broadcast, oversized `StoredOutput` offloading, and `terminal_history`
-//! - `Command::RunDiagnose` exposing the 8th `ExternalCliHealthProbe`
+//! - `Command::RunDiagnose` across all 7 real subsystem probes (no decorative external CLI probe)
 
 use std::future::Future;
 use std::pin::Pin;
@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    AppResult, AskDecision, Command, Conversation, DiagnoseReport, EventSink, ExternalCliTool,
-    GitCheckpoint, RunEvent, HealthCheckStatus, PermissionMode, SandboxAvailability,
+    AppResult, AskDecision, Command, Conversation, DiagnoseReport, EventSink,
+    GitCheckpoint, RunEvent, PermissionMode, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
@@ -171,31 +171,6 @@ impl WorkspaceHost for StubAppWorkspaceHost {
         Self: 'async_trait,
     {
         Box::pin(async move { Ok(true) })
-    }
-
-    fn probe_cli_agents<'life0, 'async_trait>(
-        &'life0 self,
-    ) -> BoxFut<'async_trait, AppResult<Vec<ExternalCliTool>>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            Ok(vec![
-                ExternalCliTool {
-                    name: "claude".to_string(),
-                    binary_path: Some("/usr/local/bin/claude".to_string()),
-                    version: Some("1.0.2".to_string()),
-                    available: true,
-                },
-                ExternalCliTool {
-                    name: "codex".to_string(),
-                    binary_path: None,
-                    version: None,
-                    available: false,
-                },
-            ])
-        })
     }
 }
 
@@ -415,28 +390,17 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
         }
         assert!(saw_stream_chunk, "must broadcast TerminalStreamChunk");
 
-        // 5. External CLI list + 8th HealthProbe in Diagnose
-        let tools: Vec<ExternalCliTool> = serde_json::from_value(
-            ctx.dispatch(Command::ProbeExternalClis, Arc::clone(&sink))
-                .await
-                .expect("probe cli tools"),
-        )
-        .expect("parse cli tools");
-        assert_eq!(tools.len(), 2);
-        assert!(tools[0].available);
-
+        // 5. RunDiagnose reports the 7 real subsystem probes (no decorative external_cli probe, U20)
         let report: DiagnoseReport = serde_json::from_value(
             ctx.dispatch(Command::RunDiagnose, Arc::clone(&sink))
                 .await
                 .expect("diagnose"),
         )
         .expect("parse diagnose report");
-        let cli_probe = report
-            .items
-            .iter()
-            .find(|c| c.subsystem == "external_cli")
-            .expect("external_cli health probe must be registered");
-        assert_eq!(cli_probe.status, HealthCheckStatus::Ok);
-        assert!(cli_probe.message.contains("claude"));
+        assert_eq!(report.items.len(), 7);
+        assert!(
+            !report.items.iter().any(|c| c.subsystem == "external_cli"),
+            "decorative external_cli probe must be removed (U20)"
+        );
     });
 }

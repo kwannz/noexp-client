@@ -32,7 +32,6 @@ export type { CustomRoleConfig } from "./CustomRoleConfig";
 export type { DiagnoseReport } from "./DiagnoseReport";
 export type { ErrorClass } from "./ErrorClass";
 export type { ErrorHotspot } from "./ErrorHotspot";
-export type { ExternalCliTool } from "./ExternalCliTool";
 export type { FeedbackReport } from "./FeedbackReport";
 export type { FeedbackStatus } from "./FeedbackStatus";
 export type { GitCheckpoint } from "./GitCheckpoint";

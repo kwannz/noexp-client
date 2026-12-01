@@ -22,7 +22,6 @@ See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and err
   - `ego-browser` (**ego lite**) for browser automation
   - `ssh` (**OpenSSH** client) for remote host operations
   - `git` for isolated Worktree, unified Diff, and turn Checkpoint rollbacks
-  - `claude` / `codex` CLIs (auto-probed in Workspace Bar when installed on `PATH`)
   - **Qdrant** (optional) for external Memory Palace vector backends
 
 ---
@@ -184,7 +183,6 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - **4-Mode Permissions & `Shift+Tab` Cycle**: Switch seamlessly across **Plan** (read-only), **Supervised** (ask every write/command), **Auto Edit** (auto-approve workspace edits), and **Auto** (sandboxed auto-run) via the composer pill or `Shift+Tab`. Configure default mode, allow/deny command prefixes (such as `cargo test:*` or `git status:*`), and strict grounding in **Settings → Permissions**; built-in Fixed safety redlines always require explicit confirmation.
 - **Code-Level Grounding (Anti-Hallucination)**: Enforces **Read-Before-Edit** on existing workspace files, anchors prompts with real project context (`CLAUDE.md`/`AGENTS.md` and `git status` inside untrusted data tags), tracks real passing command receipts, and highlights unverified completion claims directly in the chat stream.
 - **Plan-First Workflows & Live Background Tasks**: Follow structured 5-stage workflows (`Plan` → `Review` → `Execute` → `Verify` → `Done`) with one-click plan approval that automatically snapshots a Git Checkpoint, and monitor or stop live background activity across runs, sub-agents, schedules, terminal, SSH, plugins, and workflows from the top-bar activity pill and Workflow Drawer.
-- **External CLI Detection**: Automatically probes local `claude` and `codex` CLI availability and version info for workspace integration.
 
 ---
 

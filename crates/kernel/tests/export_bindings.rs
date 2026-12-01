@@ -8,7 +8,7 @@ use kernel::{
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CodeMetricsSnapshot, Command, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig,
-    DiagnoseReport, ErrorClass, ErrorHotspot, ExternalCliTool, FeedbackReport, FeedbackStatus,
+    DiagnoseReport, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
     GitCheckpoint, GlobalConfig, GuardRuleException, GuardRuleSummary, GuardRulesSnapshot,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageRole, MetricBucket,
@@ -112,7 +112,6 @@ fn export_all_to_dir(dir: &Path) {
     PermissionMode::export_all_to(dir).expect("export PermissionMode");
     GitCheckpoint::export_all_to(dir).expect("export GitCheckpoint");
     WorkspaceStatus::export_all_to(dir).expect("export WorkspaceStatus");
-    ExternalCliTool::export_all_to(dir).expect("export ExternalCliTool");
     TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
     TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");
     WorkflowStage::export_all_to(dir).expect("export WorkflowStage");
