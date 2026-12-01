@@ -8,9 +8,9 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
 
-use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
 
@@ -263,24 +263,27 @@ struct ActiveResourceLockLease {
     guard: AsyncMutex<Option<EitherLockGuard>>,
 }
 
-#[async_trait]
 impl TaskResourceLockLease for ActiveResourceLockLease {
-    async fn release_before_ask(&self) {
-        let mut slot = self.guard.lock().await;
-        drop(slot.take());
+    fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let mut slot = self.guard.lock().await;
+            drop(slot.take());
+        })
     }
 
-    async fn reacquire_after_ask(&self) {
-        let new_guard = match &self.run_id {
-            Some(rid) => EitherLockGuard::Tracked {
-                _guard: self.locks.lock_key_for_run(rid, &self.key).await,
-            },
-            None => EitherLockGuard::Plain {
-                _guard: self.locks.lock_key(&self.key).await,
-            },
-        };
-        let mut slot = self.guard.lock().await;
-        *slot = Some(new_guard);
+    fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let new_guard = match &self.run_id {
+                Some(rid) => EitherLockGuard::Tracked {
+                    _guard: self.locks.lock_key_for_run(rid, &self.key).await,
+                },
+                None => EitherLockGuard::Plain {
+                    _guard: self.locks.lock_key(&self.key).await,
+                },
+            };
+            let mut slot = self.guard.lock().await;
+            *slot = Some(new_guard);
+        })
     }
 }
 

@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::time::Duration;
 
-use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
@@ -17,10 +17,9 @@ use kernel::{
 
 /// Task-scoped resource lock lease released before entering `AskGate` and re-acquired
 /// after user approval (Card 4.4 / M14).
-#[async_trait]
 pub trait TaskResourceLockLease: Send + Sync {
-    async fn release_before_ask(&self);
-    async fn reacquire_after_ask(&self);
+    fn release_before_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+    fn reacquire_after_ask<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 }
 
 /// Read-only observer injected by `RunEngine` so `AskGate` verifies `held_locks_count(run_id) == 0`
