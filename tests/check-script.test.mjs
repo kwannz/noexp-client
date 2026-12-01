@@ -16,6 +16,7 @@ import {
   checkUiInternalTerms,
   checkGlossaryCodeTerms,
   checkTestOnlyPublicExports,
+  checkTestTruthfulness,
   stripRustTestModules,
   runAllChecks,
 } from "../scripts/check.mjs";
@@ -323,6 +324,29 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     assert.ok(
       exportsReport.findings.some((f) => f.message.includes("SINGLE_FILE_ONLY")),
       "should flag single-file-only TS export",
+    );
+
+    // 11. Test truthfulness: no reading .ts/.tsx/.rs source files in tests/ (Card 2.5 #1)
+    await mkdir(path.join(tmp, "tests"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "tests", "fake-source-check.test.mjs"),
+      [
+        `import { readFile } from "node:fs/promises";`,
+        `import fs from "node:fs";`,
+        `export async function bad() {`,
+        `  const a = await readFile("src/app/TopNav.tsx", "utf8");`,
+        `  const b = fs.readFileSync("crates/core/src/lib.rs", "utf8");`,
+        `  const ok = await readFile("package.json", "utf8");`,
+        `  return a + b + ok;`,
+        `}`,
+      ].join("\n"),
+    );
+    const truthReport = await checkTestTruthfulness(tmp);
+    assert.equal(truthReport.severity, "error");
+    assert.equal(
+      truthReport.findings.length,
+      2,
+      `expected exactly 2 source-reading findings (TSX + RS, ignoring package.json), got ${truthReport.findings.length}`,
     );
 
     const full = await runAllChecks(tmp);

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 const rootDir = path.resolve(".");
@@ -385,23 +387,43 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
     }
   }
 
-  // Feature isolation (Rule 4), IME guard (D-01), and remote telemetry removal (Card 2 #6)
-  const [authSrc, fbSrc, monSrc, monStoreSrc] = await Promise.all([
-    readFile(path.join(rootDir, "src/features/auth/WebUnlockScreen.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/features/feedback/FeedbackDrawer.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/features/monitor/MonitorDrawer.tsx"), "utf8"),
-    readFile(path.join(rootDir, "src/features/monitor/store.ts"), "utf8"),
+  // Runtime rendering of WebUnlockScreen, FeedbackDrawer, MonitorDrawer + zero remote telemetry state (Card 2 #6)
+  const [authCompMod, fbCompMod, monCompMod, monStoreCompMod] = await Promise.all([
+    loadTsModule("src/features/auth/WebUnlockScreen.tsx", "webUnlock-wsm.mjs"),
+    loadTsModule("src/features/feedback/FeedbackDrawer.tsx", "feedbackDrawer-wsm.mjs"),
+    loadTsModule("src/features/monitor/MonitorDrawer.tsx", "monitorDrawer-wsm.mjs"),
+    loadTsModule("src/features/monitor/store.ts", "monitorStore-wsm.mjs"),
   ]);
-  assert.match(authSrc, /isImeComposing\(/);
-  assert.match(fbSrc, /isImeComposing\(/);
-  assert.doesNotMatch(authSrc, /@\/features\/(feedback|monitor|diagnostics|chat)/);
-  assert.doesNotMatch(fbSrc, /@\/features\/(auth|monitor|diagnostics|chat)/);
-  assert.doesNotMatch(monSrc, /@\/features\/(auth|feedback|diagnostics|chat)/);
-  assert.doesNotMatch(monSrc, /telemetry/i, "MonitorDrawer must not contain removed remote telemetry controls");
-  assert.doesNotMatch(monStoreSrc, /telemetry/i, "monitor store must not contain removed remote telemetry state");
+  const unlockHtml = renderToStaticMarkup(
+    React.createElement(authCompMod.WebUnlockScreen, {
+      open: true,
+      onUnlocked: () => {},
+    }),
+  );
+  assert.ok(unlockHtml.length > 0, "WebUnlockScreen must render when open");
+  const fbHtml = renderToStaticMarkup(
+    React.createElement(fbCompMod.FeedbackDrawer, { open: true, onClose: () => {} }),
+  );
+  assert.ok(fbHtml.length > 0, "FeedbackDrawer must render when open");
+  const monHtml = renderToStaticMarkup(
+    React.createElement(monCompMod.MonitorDrawer, { open: true, onClose: () => {} }),
+  );
+  assert.doesNotMatch(
+    monHtml,
+    /telemetry/i,
+    "MonitorDrawer rendered UI must not contain removed remote telemetry controls",
+  );
+  const monStateKeys = Object.keys(monStoreCompMod.useMonitorStore.getState()).filter(
+    (k) => /telemetry/i.test(k),
+  );
+  assert.deepEqual(
+    monStateKeys,
+    [],
+    "monitor store must not contain removed remote telemetry state",
+  );
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);
-  assert.equal(report.totalErrors, 0, "All 8 ENFORCED gates must report 0 errors");
-  assert.equal(report.totalWarnings, 0, "All 8 ENFORCED gates must report 0 warnings");
+  assert.equal(report.totalErrors, 0, "All ENFORCED gates must report 0 errors");
+  assert.equal(report.totalWarnings, 0, "All ENFORCED gates must report 0 warnings");
 });

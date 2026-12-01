@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 const rootDir = path.resolve(".");
@@ -175,18 +177,15 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
     "Temporary goalP3Keys.ts must be deleted in Phase 3B after merging into locales/*Ext.ts",
   );
 
-  const [enExtMod, zhCNExtMod, zhTWExtMod, changelog, readme, tasksSrc, monSrc] =
+  const [enExtMod, zhCNExtMod, zhTWExtMod, changelog, readme, tasksMod, monMod] =
     await Promise.all([
       loadTsModule("src/core/i18n/locales/enExt.ts", "enExt.mjs"),
       loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt.mjs"),
       loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt.mjs"),
       readFile(path.join(rootDir, "docs/CHANGELOG.md"), "utf8"),
       readFile(path.join(rootDir, "README.md"), "utf8"),
-      readFile(path.join(rootDir, "src/features/tasks/TasksDrawer.tsx"), "utf8"),
-      readFile(
-        path.join(rootDir, "src/features/monitor/MonitorDrawer.tsx"),
-        "utf8",
-      ),
+      loadTsModule("src/features/tasks/TasksDrawer.tsx", "tasksDrawer-tm.mjs"),
+      loadTsModule("src/features/monitor/MonitorDrawer.tsx", "monitorDrawer-tm.mjs"),
     ]);
 
   // CHANGELOG consolidates all milestones into v0.1.0
@@ -239,21 +238,29 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
     }
   }
 
-  // Rule 4 feature-isolation & D-01 IME guard
-  assert.match(tasksSrc, /isImeComposing\(/);
-  assert.doesNotMatch(
-    tasksSrc,
-    /@\/features\/(skills|schedules|monitor|diagnostics|chat)/,
+  // Runtime rendering of TasksDrawer and MonitorDrawer (incl. CodeMetrics / Versions tabs)
+  const tasksHtml = renderToStaticMarkup(
+    React.createElement(tasksMod.TasksDrawer, { open: true, onClose: () => {} }),
   );
-  assert.match(monSrc, /CodeMetricsTab/);
-  assert.match(monSrc, /VersionTab/);
-  assert.doesNotMatch(
-    monSrc,
-    /@\/features\/(tasks|skills|schedules|feedback|diagnostics|auth)/,
+  assert.ok(tasksHtml.length > 0, "TasksDrawer must render when open");
+  const monHtml = renderToStaticMarkup(
+    React.createElement(monMod.MonitorDrawer, { open: true, onClose: () => {} }),
+  );
+  assert.ok(monHtml.length > 0, "MonitorDrawer must render when open");
+  const escapedCodeTab = enExtMod.enExt["monitorTabs.code"].replaceAll("&", "&amp;");
+  assert.ok(
+    monHtml.includes(escapedCodeTab) ||
+      monHtml.includes(zhCNExtMod.zhCNExt["monitorTabs.code"]),
+    "MonitorDrawer must render Code Metrics tab",
+  );
+  assert.ok(
+    monHtml.includes(enExtMod.enExt["monitorTabs.versions"]) ||
+      monHtml.includes(zhCNExtMod.zhCNExt["monitorTabs.versions"]),
+    "MonitorDrawer must render Versions tab",
   );
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);
-  assert.equal(report.totalErrors, 0, "All 8 ENFORCED gates must report 0 errors");
-  assert.equal(report.totalWarnings, 0, "All 8 ENFORCED gates must report 0 warnings");
+  assert.equal(report.totalErrors, 0, "All ENFORCED gates must report 0 errors");
+  assert.equal(report.totalWarnings, 0, "All ENFORCED gates must report 0 warnings");
 });

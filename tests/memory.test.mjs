@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 
@@ -138,29 +138,16 @@ test("[6.6] useMemoryStore tracks per-conversation mounted palaces with index-0 
   );
 });
 
-test("[6.6] ChatStream listens to memory:remembered with 1-click Undo delete, trilingual keys match, and 8/8 ENFORCED gates pass", async () => {
-  const streamSrc = await readFile(
-    path.join(rootDir, "src/features/chat/ChatStream.tsx"),
-    "utf8",
-  );
-  assert.match(streamSrc, /ipc\s*\.listen\("memory:remembered"/);
-  assert.match(streamSrc, /ipc\.deleteMemory\(/);
-  assert.match(streamSrc, /memory\.undoRemember/);
-  assert.doesNotMatch(
-    streamSrc,
-    /@\/features\/memory/,
-    "Rule 4: features/chat must never import from sibling features/memory",
-  );
+test("[6.6] transport exposes deleteMemory, trilingual memory.* keys match, and all ENFORCED gates pass", async () => {
+  const [transportMod, { en }, { zhCN }, { zhTW }] = await Promise.all([
+    loadTsModule("src/core/transport/index.ts", "transport-mem.mjs"),
+    loadTsModule("src/core/i18n/en.ts", "i18n-en-mem.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "i18n-zhcn-mem.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "i18n-zhtw-mem.mjs"),
+  ]);
+  assert.equal(typeof transportMod.ipc.deleteMemory, "function");
+  assert.equal(typeof transportMod.ipc.listen, "function");
 
-  const { en } = await loadTsModule("src/core/i18n/en.ts", "i18n-en-mem.mjs");
-  const { zhCN } = await loadTsModule(
-    "src/core/i18n/zh-CN.ts",
-    "i18n-zhcn-mem.mjs",
-  );
-  const { zhTW } = await loadTsModule(
-    "src/core/i18n/zh-TW.ts",
-    "i18n-zhtw-mem.mjs",
-  );
   const memKeys = Object.keys(en)
     .filter((k) => k.startsWith("memory."))
     .sort();
@@ -173,6 +160,6 @@ test("[6.6] ChatStream listens to memory:remembered with 1-click Undo delete, tr
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);
-  assert.equal(report.totalErrors, 0, "All 8 ENFORCED gates must report 0 errors");
-  assert.equal(report.totalWarnings, 0, "All 8 ENFORCED gates must report 0 warnings");
+  assert.equal(report.totalErrors, 0, "All ENFORCED gates must report 0 errors");
+  assert.equal(report.totalWarnings, 0, "All ENFORCED gates must report 0 warnings");
 });

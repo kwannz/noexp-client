@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 import { runAllChecks } from "../scripts/check.mjs";
+import { bundleHarness } from "./helpers/ssr.mjs";
 
 const outDir = path.resolve(".test-cache-round3-p1-ui");
 
@@ -48,19 +52,12 @@ test("[R3-1B-1] Permission mode 4-mode cycle, Shift+Tab guard, and Composer line
   assert.equal(keysMod.cyclePermissionMode("auto_edit"), "auto");
   assert.equal(keysMod.cyclePermissionMode("auto"), "plan");
 
-  const composerSrc = await readFile(
-    path.resolve("src/features/chat/Composer.tsx"),
-    "utf8",
+  const composerMod = await loadTsModule(
+    "src/features/chat/Composer.tsx",
+    "composer-r3-1b1.mjs",
   );
-  const lineCount = composerSrc.split("\n").length;
-  assert.ok(
-    lineCount < 880,
-    `Composer.tsx should stay under 880 lines (got ${lineCount})`,
-  );
-  assert.match(composerSrc, /export const nextPermissionMode\s*=\s*cyclePermissionMode/);
-  assert.match(composerSrc, /e\.key === "Tab" && e\.shiftKey/);
-  assert.match(composerSrc, /<PermissionModePill/);
-  assert.match(composerSrc, /<QuickSkillPicker/);
+  assert.equal(composerMod.nextPermissionMode("plan"), "supervised");
+  assert.equal(composerMod.nextPermissionMode("auto"), "plan");
 });
 
 test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, site/host trust, and shell chaining", async () => {
@@ -192,13 +189,42 @@ test("[R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, si
     );
   }
 
-  const bannerSrc = await readFile(
-    path.resolve("src/features/ask/AskBanner.tsx"),
-    "utf8",
+  const bannerHarness = await bundleHarness(
+    outDir,
+    "ask-banner-prefix-harness",
+    [
+      `export { AskBanner, deriveSessionCommandPrefix } from "@/features/ask/AskBanner";`,
+      `export { I18nProvider } from "@/core/i18n";`,
+    ],
+    { liveZustand: true },
   );
-  assert.match(bannerSrc, /export function deriveSessionCommandPrefix/);
-  assert.match(bannerSrc, /decision:\s*"allow_session_prefix"/);
-  assert.match(bannerSrc, /data-testid="ask-allow-session-prefix"/);
+  assert.equal(bannerHarness.deriveSessionCommandPrefix(safeReq), "pnpm test:*");
+  const bannerHtml = renderToStaticMarkup(
+    React.createElement(
+      bannerHarness.I18nProvider,
+      null,
+      React.createElement(bannerHarness.AskBanner, {
+        approvals: [
+          {
+            requestId: "req-prefix-1",
+            conversationId: "conv-1",
+            spaceId: null,
+            whyAsked: "Run test command",
+            ruleId: "cmd-ask",
+            mergedItems: [],
+            targetUrl: null,
+            createdAt: "2026-12-01T00:00:00Z",
+            ...safeReq,
+          },
+        ],
+        onResolve: () => {},
+      }),
+    ),
+  );
+  assert.ok(
+    bannerHtml.includes('data-testid="ask-allow-session-prefix"'),
+    "AskBanner must render AllowSessionPrefix button for safe command requests",
+  );
 });
 
 test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducers, Stop cancel, and stored output viewer", async () => {
@@ -300,23 +326,41 @@ test("[R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducer
     ["e-b", "e-global"],
   );
 
-  const storeSrc = await readFile(
-    path.resolve("src/features/terminal/store.ts"),
-    "utf8",
+  const termHarness = await bundleHarness(
+    outDir,
+    "terminal-pane-harness",
+    [
+      `export { TerminalPane } from "@/features/terminal/TerminalPane";`,
+      `export { useTerminalStore } from "@/features/terminal/store";`,
+      `export { ipc } from "@/core/transport";`,
+      `export { I18nProvider } from "@/core/i18n";`,
+    ],
+    { liveZustand: true },
   );
-  assert.match(storeSrc, /const execId = generateTerminalExecId\(\)/);
-  assert.match(storeSrc, /ipc\.executeTerminalCommand\(\{/);
-  assert.match(storeSrc, /ipc\.cancelTerminalCommand\(activeId\)/);
-  assert.match(storeSrc, /ipc\.fetchStoredOutput\(refId\)/);
-  assert.match(storeSrc, /ipc\.listen\("terminal:stream_chunk"/);
+  assert.equal(typeof termHarness.ipc.executeTerminalCommand, "function");
+  assert.equal(typeof termHarness.ipc.cancelTerminalCommand, "function");
+  assert.equal(typeof termHarness.ipc.fetchStoredOutput, "function");
+  assert.equal(typeof termHarness.ipc.listen, "function");
 
-  const paneSrc = await readFile(
-    path.resolve("src/features/terminal/TerminalPane.tsx"),
-    "utf8",
+  termHarness.useTerminalStore.setState({
+    entries: [
+      { ...entries[0], execId: "e-run", status: "running", storedOutputId: null },
+      { ...finished[0], execId: "e-done", status: "done", storedOutputId: "ref-99" },
+    ],
+    runningExecId: "e-run",
+  });
+  const paneHtml = renderToStaticMarkup(
+    React.createElement(
+      termHarness.I18nProvider,
+      null,
+      React.createElement(termHarness.TerminalPane, {
+        conversationId: "conv-1",
+        cwd: "/repo",
+      }),
+    ),
   );
-  assert.match(paneSrc, /if \(isImeComposing\(e\)\) return;/);
-  assert.match(paneSrc, /data-testid="terminal-stop-button"/);
-  assert.match(paneSrc, /data-testid="terminal-view-full-output"/);
+  assert.ok(paneHtml.includes('data-testid="terminal-stop-button"'));
+  assert.ok(paneHtml.includes('data-testid="terminal-view-full-output"'));
 });
 
 test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step checkpoint rollback confirmation", async () => {
@@ -401,22 +445,65 @@ test("[R3-1B-4] Workspace branch validation, unified diff parser, and two-step c
     deletions: 0,
   });
 
-  const drawerSrc = await readFile(
-    path.resolve("src/features/workspace/DiffCheckpointDrawer.tsx"),
-    "utf8",
+  const wsHarness = await bundleHarness(
+    outDir,
+    "workspace-ui-harness",
+    [
+      `export { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";`,
+      `export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";`,
+      `export { useWorkspaceStore } from "@/features/workspace/store";`,
+      `export { I18nProvider } from "@/core/i18n";`,
+    ],
+    { liveZustand: true },
   );
-  assert.match(drawerSrc, /pendingRollbackId/);
-  assert.match(drawerSrc, /data-testid="checkpoint-rollback-trigger"/);
-  assert.match(drawerSrc, /data-testid="checkpoint-rollback-confirm"/);
-  assert.match(drawerSrc, /data-testid="checkpoint-rollback-cancel"/);
-  assert.match(drawerSrc, /if \(isImeComposing\(e\)\) return;/);
+  wsHarness.useWorkspaceStore.setState({
+    status: {
+      rootPath: "/repo/demo",
+      worktreePath: null,
+      branch: "main",
+      isGitRepo: true,
+      dirtyCount: 1,
+      changedFiles: ["src/a.ts"],
+      contextFiles: [],
+      checkpoints: [
+        {
+          id: "cp-1",
+          conversationId: "conv-1",
+          label: "Before refactor",
+          snapshotRef: "refs/noexp/cp-1",
+          filesChanged: 1,
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+    },
+  });
+  const drawerHtml = renderToStaticMarkup(
+    React.createElement(
+      wsHarness.I18nProvider,
+      null,
+      React.createElement(wsHarness.DiffCheckpointDrawer, {
+        open: true,
+        onClose: () => {},
+        conversationId: "conv-1",
+      }),
+    ),
+  );
+  assert.ok(drawerHtml.includes('role="dialog"'), "DiffCheckpointDrawer must render dialog");
+  assert.ok(
+    drawerHtml.includes("(1)"),
+    "DiffCheckpointDrawer must display checkpoint count from workspace store",
+  );
 
-  const barSrc = await readFile(
-    path.resolve("src/features/workspace/WorkspaceBar.tsx"),
-    "utf8",
+  const barHtml = renderToStaticMarkup(
+    React.createElement(
+      wsHarness.I18nProvider,
+      null,
+      React.createElement(wsHarness.WorkspaceBar, {
+        conversationId: "conv-1",
+      }),
+    ),
   );
-  assert.match(barSrc, /if \(isImeComposing\(e\)\) return;/);
-  assert.match(barSrc, /validateBranchName/);
+  assert.ok(barHtml.includes("main"));
 });
 
 test("[R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and IME guards", async () => {
@@ -446,13 +533,19 @@ test("[R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and I
     ["cargo test:*"],
   );
 
-  const permSrc = await readFile(
-    path.resolve("src/features/settings/PermissionsSection.tsx"),
-    "utf8",
+  const permHtml = renderToStaticMarkup(
+    React.createElement(permMod.PermissionsSection, {
+      draft: {
+        defaultPermissionMode: "supervised",
+        strictGrounding: false,
+        commandAllowPrefixes: ["pnpm test:*"],
+        commandDenyPrefixes: ["npm publish:*"],
+      },
+      onChange: () => {},
+    }),
   );
-  assert.match(permSrc, /if \(isImeComposing\(e\)\) return;/);
-  assert.match(permSrc, /data-testid="perm-allow-prefix-input"/);
-  assert.match(permSrc, /data-testid="perm-deny-prefix-input"/);
+  assert.ok(permHtml.includes('data-testid="perm-allow-prefix-input"'));
+  assert.ok(permHtml.includes('data-testid="perm-deny-prefix-input"'));
 });
 
 test("[R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolation, and scripts/check.mjs 8/8 ENFORCED", async () => {
@@ -503,29 +596,11 @@ test("[R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolatio
     "Allow prefix for session (pnpm test:*)",
   );
   assert.equal(tZhCN("workspace.dirtyCount", { count: 3 }), "3 处变更");
-  await assert.rejects(
-    () => readFile(path.resolve("src/core/i18n/locales/round3P1Keys.ts"), "utf8"),
+  assert.equal(
+    existsSync(path.resolve("src/core/i18n/locales/round3P1Keys.ts")),
+    false,
     "temporary round3P1Keys.ts must be deleted after merging into locales/*Ext.ts",
   );
-
-  // Rule 4 feature-isolation assertions across all Round 3 Phase 1B feature files
-  const [termStoreSrc, termPaneSrc, wsStoreSrc, wsBarSrc, diffDrawerSrc, permSecSrc, quickSkillSrc, hitlSrc] =
-    await Promise.all([
-      readFile(path.resolve("src/features/terminal/store.ts"), "utf8"),
-      readFile(path.resolve("src/features/terminal/TerminalPane.tsx"), "utf8"),
-      readFile(path.resolve("src/features/workspace/store.ts"), "utf8"),
-      readFile(path.resolve("src/features/workspace/WorkspaceBar.tsx"), "utf8"),
-      readFile(path.resolve("src/features/workspace/DiffCheckpointDrawer.tsx"), "utf8"),
-      readFile(path.resolve("src/features/settings/PermissionsSection.tsx"), "utf8"),
-      readFile(path.resolve("src/features/chat/QuickSkillPicker.tsx"), "utf8"),
-      readFile(path.resolve("src/features/ask/AskBanner.tsx"), "utf8"),
-    ]);
-
-  assert.doesNotMatch(termStoreSrc + termPaneSrc, /@\/features\/(workspace|settings|chat|ask)\//);
-  assert.doesNotMatch(wsStoreSrc + wsBarSrc + diffDrawerSrc, /@\/features\/(terminal|settings|chat|ask)\//);
-  assert.doesNotMatch(permSecSrc, /@\/features\/(terminal|workspace|chat|ask)\//);
-  assert.doesNotMatch(quickSkillSrc, /@\/features\/(terminal|workspace|settings|ask)\//);
-  assert.doesNotMatch(hitlSrc, /@\/features\/(terminal|workspace|settings|chat)\//);
 
   const checkReport = await runAllChecks(path.resolve("."));
   assert.equal(

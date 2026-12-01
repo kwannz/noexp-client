@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 const outDir = path.resolve(".test-cache-stage7-plugins");
@@ -94,13 +97,11 @@ test("[6.9] pluginLogic validates manifests, parses JSON drafts, and drives two-
 });
 
 test("[6.9] merged plugins.* trilingual dictionary enforces honest trust disclosure and deletes temp stage7PluginsKeys.ts", async () => {
-  let tempExists = true;
-  try {
-    await readFile(path.resolve("src/core/i18n/stage7PluginsKeys.ts"), "utf8");
-  } catch {
-    tempExists = false;
-  }
-  assert.equal(tempExists, false, "Temporary stage7PluginsKeys.ts must be deleted after merge");
+  assert.equal(
+    existsSync(path.resolve("src/core/i18n/stage7PluginsKeys.ts")),
+    false,
+    "Temporary stage7PluginsKeys.ts must be deleted after merge",
+  );
 
   const [{ en }, { zhCN }, { zhTW }] = await Promise.all([
     loadTsModule("src/core/i18n/en.ts", "i18nEnPlugins.mjs"),
@@ -155,26 +156,36 @@ test("[6.9] merged plugins.* trilingual dictionary enforces honest trust disclos
   );
 });
 
-test("[6.9] PluginsDrawer wires all 7 plugin IPC commands and renders honest trust disclosure", async () => {
-  const src = await readFile(
-    path.resolve("src/features/plugins/PluginsDrawer.tsx"),
-    "utf8",
-  );
+test("[6.9] PluginsDrawer renders honest trust disclosure and transport exposes all 7 plugin IPC commands", async () => {
+  const [drawerMod, transportMod] = await Promise.all([
+    loadTsModule("src/features/plugins/PluginsDrawer.tsx", "PluginsDrawer.mjs"),
+    loadTsModule("src/core/transport/index.ts", "transport-plugins.mjs"),
+  ]);
   for (const method of [
-    "ipc.listPlugins",
-    "ipc.registerPluginManifest",
-    "ipc.approvePluginStart",
-    "ipc.enablePluginTools",
-    "ipc.disablePlugin",
-    "ipc.deletePlugin",
-    "ipc.setPluginToolAutoApprove",
+    "listPlugins",
+    "registerPluginManifest",
+    "approvePluginStart",
+    "enablePluginTools",
+    "disablePlugin",
+    "deletePlugin",
+    "setPluginToolAutoApprove",
   ]) {
-    assert.ok(src.includes(method), `PluginsDrawer must wire ${method}`);
+    assert.equal(
+      typeof transportMod.ipc[method],
+      "function",
+      `transport ipc must expose ${method}`,
+    );
   }
+
+  const html = renderToStaticMarkup(
+    React.createElement(drawerMod.PluginsDrawer, {
+      open: true,
+      onClose: () => {},
+    }),
+  );
   assert.ok(
-    src.includes("plugin-trust-disclosure") &&
-      src.includes("trustWarningTitle"),
-    "PluginsDrawer must prominently display honest trust disclosure",
+    html.includes('data-testid="plugin-trust-disclosure"'),
+    "PluginsDrawer rendered output must display honest trust disclosure banner",
   );
 });
 
