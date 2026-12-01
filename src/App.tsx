@@ -54,6 +54,8 @@ export function App() {
   const activeConvIdRef = useRef<string | null>(null);
   activeConvIdRef.current = activeConvId;
   const [treeView, setTreeView] = useState<ConversationTreeView | null>(null);
+  const treeViewRef = useRef<ConversationTreeView | null>(null);
+  treeViewRef.current = treeView;
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
   // Composer state
@@ -457,6 +459,7 @@ export function App() {
   useRunEvents({
     activeConvIdRef,
     searchQueryRef,
+    treeViewRef,
     setTreeView,
     setConfig,
     setArtifact,
@@ -552,7 +555,10 @@ export function App() {
         />
 
         {/* Center Chat Canvas */}
-        <main className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative">
+        <main
+          style={{ contain: "layout style" }}
+          className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
+        >
           <WorkspaceBar
             conversationId={activeConvId}
             onWorkspaceChanged={() => {

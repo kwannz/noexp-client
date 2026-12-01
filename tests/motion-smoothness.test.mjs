@@ -1,0 +1,240 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { bundleHarness } from "./helpers/ssr.mjs";
+
+const OUT_DIR = path.resolve(".test-cache/card3-motion-smoothness");
+
+async function loadUiHarness() {
+  return bundleHarness(
+    OUT_DIR,
+    "motion-smoothness-harness",
+    [
+      `export { Button, Dialog, prefersReducedMotion, runAnimatedMountEffect } from "@/ui/primitives";`,
+      `export { SplitWorkspace } from "@/app/SplitWorkspace";`,
+      `export { TopNav } from "@/app/TopNav";`,
+      `export { I18nProvider } from "@/core/i18n";`,
+    ],
+    { liveZustand: true },
+  );
+}
+
+test("[Card 3.8] prefers-reduced-motion unmounts useAnimatedMount in 0ms without blocking pointer events for 240ms", async () => {
+  const mod = await loadUiHarness();
+
+  const prevWindow = globalThis.window;
+  try {
+    globalThis.window = {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      matchMedia: (query) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+      }),
+    };
+    assert.equal(mod.prefersReducedMotion(), true);
+
+    // Closing under reduced motion MUST unmount synchronously (0ms, 0 timers)
+    let mounted = true;
+    let visible = true;
+    let timeoutCalls = 0;
+    const cleanupReduced = mod.runAnimatedMountEffect({
+      open: false,
+      exitMs: 240,
+      reducedMotion: mod.prefersReducedMotion(),
+      setMounted: (v) => {
+        mounted = v;
+      },
+      setVisible: (v) => {
+        visible = v;
+      },
+      scheduleTimeout: () => {
+        timeoutCalls += 1;
+        return 1;
+      },
+      cancelTimeout: () => {},
+    });
+    assert.equal(visible, false);
+    assert.equal(mounted, false, "reduced motion must unmount in 0ms");
+    assert.equal(timeoutCalls, 0, "reduced motion must not schedule a 240ms exit timer");
+    cleanupReduced();
+
+    // Opening under reduced motion immediately renders Dialog visible (no 2-rAF opacity-0 stall)
+    const dialogHtml = renderToStaticMarkup(
+      React.createElement(
+        mod.I18nProvider,
+        null,
+        React.createElement(
+          mod.Dialog,
+          { open: true, onClose: () => {}, ariaLabel: "Reduced Motion Dialog" },
+          React.createElement("div", null, "Dialog body"),
+        ),
+      ),
+    );
+    assert.match(dialogHtml, /opacity-100/, "Dialog under reduced motion should be immediately visible");
+    assert.doesNotMatch(
+      dialogHtml,
+      /opacity-0 pointer-events-none/,
+      "Dialog under reduced motion must not block with opacity-0 pointer-events-none",
+    );
+
+    // Closing under normal motion schedules exact exitMs timer and unmounts when timer fires
+    globalThis.window = {
+      matchMedia: (query) => ({ matches: false, media: query }),
+    };
+    assert.equal(mod.prefersReducedMotion(), false);
+    mounted = true;
+    visible = true;
+    let scheduledDelay = -1;
+    let scheduledFn = null;
+    const cleanupNormal = mod.runAnimatedMountEffect({
+      open: false,
+      exitMs: 240,
+      reducedMotion: mod.prefersReducedMotion(),
+      setMounted: (v) => {
+        mounted = v;
+      },
+      setVisible: (v) => {
+        visible = v;
+      },
+      scheduleTimeout: (fn, ms) => {
+        scheduledDelay = ms;
+        scheduledFn = fn;
+        return 7;
+      },
+      cancelTimeout: () => {},
+    });
+    assert.equal(visible, false);
+    assert.equal(mounted, true, "normal motion waits for exit animation before unmount");
+    assert.equal(scheduledDelay, 240);
+    scheduledFn();
+    assert.equal(mounted, false);
+    cleanupNormal();
+  } finally {
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+  }
+});
+
+test("[Card 3.8] SplitWorkspace avoids per-frame width transition and uses compositor transform + contain isolation", async () => {
+  const mod = await loadUiHarness();
+
+  const sharedProps = {
+    isOverlay: false,
+    widthPx: 460,
+    isDragging: false,
+    resolvedTheme: "dark",
+    tab: "preview",
+    onTabChange: () => {},
+    onClose: () => {},
+    spaces: [],
+    activeSpaceId: null,
+    onSelectSpace: () => {},
+    onAllocateSpace: async () => {},
+    onReleaseSpace: async () => {},
+    onRunBrowserActions: async () => null,
+    lastExecResult: null,
+    artifact: null,
+    pendingApprovals: [],
+    onResolveApproval: () => {},
+  };
+
+  const openHtml = renderToStaticMarkup(
+    React.createElement(
+      mod.I18nProvider,
+      null,
+      React.createElement(mod.SplitWorkspace, { ...sharedProps, open: true }),
+    ),
+  );
+  const closedHtml = renderToStaticMarkup(
+    React.createElement(
+      mod.I18nProvider,
+      null,
+      React.createElement(mod.SplitWorkspace, { ...sharedProps, open: false }),
+    ),
+  );
+
+  assert.doesNotMatch(
+    openHtml,
+    /transition-\[width/,
+    "wide-screen SplitWorkspace must never animate layout width per frame",
+  );
+  assert.match(
+    openHtml,
+    /transition-\[transform,opacity\]/,
+    "wide-screen SplitWorkspace must animate compositor transform + opacity",
+  );
+  assert.match(
+    openHtml,
+    /contain:\s*layout style/,
+    "wide-screen SplitWorkspace must isolate layout/style via CSS containment",
+  );
+  assert.match(openHtml, /translate-x-0/);
+  assert.match(closedHtml, /translate-x-full/);
+});
+
+test("[Card 3.8] Button & TopNav eliminate transition-all and use unified --dur-* tokens; index.css restores .shimmer-text under reduced motion", async () => {
+  const mod = await loadUiHarness();
+
+  const buttonHtml = renderToStaticMarkup(
+    React.createElement(mod.Button, { variant: "default" }, "Click"),
+  );
+  assert.doesNotMatch(buttonHtml, /\btransition-all\b/, "Button must not use transition-all");
+  assert.match(
+    buttonHtml,
+    /transition-\[background-color,border-color,color,opacity,transform\]/,
+    "Button must use explicit transition property list",
+  );
+  assert.match(buttonHtml, /duration-\[var\(--dur-fast\)\]/);
+
+  const topNavHtml = renderToStaticMarkup(
+    React.createElement(
+      mod.I18nProvider,
+      null,
+      React.createElement(mod.TopNav, {
+        sidebarOpen: true,
+        onToggleSidebar: () => {},
+        activeModel: null,
+        modelPaletteOpen: false,
+        onToggleModelPalette: () => {},
+        budget: null,
+        hasMessages: true,
+        budgetOpen: false,
+        onToggleBudgetDrawer: () => {},
+        activeSshProfile: null,
+        sshOpen: false,
+        onToggleSshDrawer: () => {},
+        splitOpen: false,
+        splitTab: "preview",
+        hasReadyArtifact: false,
+        onToggleSplit: () => {},
+        config: null,
+        settingsOpen: false,
+        onToggleSettings: () => {},
+        resolvedTheme: "dark",
+        onToggleQuickTheme: () => {},
+        pendingApprovalCount: 0,
+        gatewayConnected: false,
+      }),
+    ),
+  );
+  assert.doesNotMatch(topNavHtml, /\btransition-all\b/, "TopNav must not use transition-all");
+
+  const css = await readFile(path.resolve("src/index.css"), "utf8");
+  assert.match(css, /--dur-instant:/);
+  assert.match(css, /--dur-fast:/);
+  assert.match(css, /--dur-base:/);
+  assert.match(css, /--dur-panel:/);
+  const reducedSectionIdx = css.indexOf("@media (prefers-reduced-motion: reduce)");
+  assert.ok(reducedSectionIdx >= 0, "index.css must declare prefers-reduced-motion media query");
+  const reducedSection = css.slice(reducedSectionIdx);
+  assert.match(reducedSection, /\.shimmer-text\s*\{/);
+  assert.match(reducedSection, /color:\s*var\(--text-secondary\)/);
+  assert.match(reducedSection, /background:\s*none/);
+  assert.match(reducedSection, /-webkit-text-fill-color:\s*currentColor/);
+});

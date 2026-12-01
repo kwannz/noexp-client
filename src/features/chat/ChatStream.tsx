@@ -48,6 +48,7 @@ import {
   DEFAULT_OVERSCAN_ITEMS,
   estimateMessageHeight,
 } from "@/features/chat/virtualList";
+import { createAutoFollowScrollController } from "@/features/chat/autoFollowScroll";
 
 interface ChatStreamProps {
   conversationId: string | null;
@@ -131,11 +132,22 @@ export function ChatStream({
     Record<string, -1 | 1>
   >({});
 
-  // Virtualized scroll metrics & measured item heights (C-04)
+  // Virtualized scroll metrics & measured item heights (C-04 / M13 #11)
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(720);
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const [measureVersion, setMeasureVersion] = useState(0);
+  const streamingMessageIdRef = useRef<string | null>(streamingMessageId);
+  streamingMessageIdRef.current = streamingMessageId;
+  const scrollControllerRef = useRef<ReturnType<
+    typeof createAutoFollowScrollController
+  > | null>(null);
+  if (scrollControllerRef.current === null) {
+    scrollControllerRef.current = createAutoFollowScrollController({
+      onAutoFollowChange: setAutoFollow,
+      onScrollTopChange: setScrollTop,
+    });
+  }
 
   // Keep latest prop callbacks in refs so memoized ChatMessageItem rows never bust on parent re-renders
   const callbacksRef = useRef({
@@ -209,6 +221,15 @@ export function ChatStream({
       return;
     }
     measuredHeightsRef.current.set(messageId, height);
+    // M13 #11: While actively streaming & sticky at bottom, keep DOM pinned via ref
+    // without triggering an extra measureVersion React re-render on every growing line.
+    if (
+      messageId === streamingMessageIdRef.current &&
+      scrollControllerRef.current?.isAutoFollowing()
+    ) {
+      scrollControllerRef.current.followIfActive(scrollContainerRef.current);
+      return;
+    }
     setMeasureVersion((v) => v + 1);
   }, []);
 
@@ -235,7 +256,7 @@ export function ChatStream({
 
   useEffect(() => {
     measuredHeightsRef.current.clear();
-    setAutoFollow(true);
+    scrollControllerRef.current?.resetForConversation();
     setScrollTop(0);
     setRememberedEntries([]);
     setUndoMemoryError(null);
@@ -268,15 +289,16 @@ export function ChatStream({
 
   const inlineDelegateRunIds = useMemo(() => {
     const ids = new Set<string>();
+    if (traceDelegateCards.length === 0) return ids;
     for (const msg of activePath) {
-      if (msg.role === "user") continue;
+      if (msg.role === "user" || msg.id === streamingMessageId) continue;
       const { cards } = extractDelegateCardsFromContent(msg.content, msg.id);
       for (const c of cards) {
         if (c.runId) ids.add(c.runId);
       }
     }
     return ids;
-  }, [activePath]);
+  }, [activePath, streamingMessageId, traceDelegateCards.length]);
 
   const visibleTraceDelegates = useMemo(
     () =>
@@ -305,7 +327,6 @@ export function ChatStream({
 
   const handleLocateMessage = useCallback(
     (targetMessageId: string) => {
-      setAutoFollow(false);
       setHighlightedMessageId(targetMessageId);
 
       if (highlightTimerRef.current !== null) {
@@ -321,6 +342,7 @@ export function ChatStream({
       if (container) {
         const targetEl = container.querySelector<HTMLElement>(selector);
         if (targetEl) {
+          scrollControllerRef.current?.pauseForLocate(container.scrollTop, null);
           targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
         } else {
           const targetIdx = itemIds.indexOf(targetMessageId);
@@ -332,8 +354,7 @@ export function ChatStream({
               targetIndex: targetIdx,
               gapPx: DEFAULT_MESSAGE_GAP_PX,
             });
-            container.scrollTop = offset;
-            setScrollTop(offset);
+            scrollControllerRef.current?.pauseForLocate(offset, container);
             locateRafRef.current = window.requestAnimationFrame(() => {
               locateRafRef.current = null;
               const mountedEl =
@@ -347,6 +368,8 @@ export function ChatStream({
             });
           }
         }
+      } else {
+        scrollControllerRef.current?.pauseForLocate(0, null);
       }
 
       highlightTimerRef.current = window.setTimeout(() => {
@@ -405,7 +428,7 @@ export function ChatStream({
   }, []);
 
   useEffect(() => {
-    setAutoFollow(true);
+    scrollControllerRef.current?.jumpToLatest(scrollContainerRef.current);
   }, [scrollSignal]);
 
   // Track viewport container height via ResizeObserver
@@ -462,20 +485,15 @@ export function ChatStream({
   }, [activePath]);
 
   const handleScroll = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    setScrollTop(el.scrollTop);
-    const distanceFromBottom =
-      el.scrollHeight - el.scrollTop - el.clientHeight;
-    setAutoFollow(distanceFromBottom < 72);
+    scrollControllerRef.current?.handleScroll(scrollContainerRef.current);
   }, []);
 
   useEffect(() => {
-    if (!autoFollow) return;
+    const controller = scrollControllerRef.current;
+    if (!controller?.isAutoFollowing()) return;
     const el = scrollContainerRef.current;
     if (el) {
-      el.scrollTop = el.scrollHeight;
-      setScrollTop(el.scrollTop);
+      controller.followIfActive(el);
     } else {
       bottomRef.current?.scrollIntoView({
         behavior: streamingMessageId ? "auto" : "smooth",
@@ -604,7 +622,7 @@ export function ChatStream({
                   key={card.titleKey}
                   type="button"
                   onClick={() => handleStarterCardClick({ title, prompt })}
-                  className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-all duration-[160ms] ease-spring active:scale-[0.985] space-y-2 shadow-sm"
+                  className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-base)] ease-spring active:scale-[0.985] space-y-2 shadow-sm"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
@@ -818,19 +836,18 @@ export function ChatStream({
           <button
             type="button"
             onClick={() => {
-              setAutoFollow(true);
               const el = scrollContainerRef.current;
               if (el) {
-                el.scrollTop = el.scrollHeight;
-                setScrollTop(el.scrollTop);
+                scrollControllerRef.current?.jumpToLatest(el);
               } else {
+                scrollControllerRef.current?.jumpToLatest(null);
                 bottomRef.current?.scrollIntoView({
                   behavior: "smooth",
                   block: "end",
                 });
               }
             }}
-            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-all duration-[150ms] active:scale-[0.97] animate-surface-enter"
+            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-[background-color,border-color,color,opacity,transform] duration-[var(--dur-fast)] active:scale-[0.97] animate-surface-enter"
           >
             <ArrowDown className="h-3 w-3 text-accent-warm" />
             <span>{t("chat.jumpToLatest")}</span>

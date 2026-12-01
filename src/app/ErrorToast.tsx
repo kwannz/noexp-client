@@ -198,7 +198,7 @@ export function ErrorToast({
         onPointerEnter={() => autoDismissRef.current?.pause()}
         onPointerLeave={() => autoDismissRef.current?.resume()}
         className={cn(
-          "transition-all duration-[180ms] ease-apple-out",
+          "transition-[transform,opacity] duration-[var(--dur-base)] ease-apple-out",
           exiting
             ? "pointer-events-none opacity-0 -translate-y-1.5 scale-[0.98]"
             : "pointer-events-auto opacity-100 translate-y-0 scale-100 animate-surface-enter",
