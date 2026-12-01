@@ -1,5 +1,36 @@
 export type ReviewDiffScope = "this_turn" | "conversation";
 
+export interface CheckpointRefItem {
+  id: string;
+  label: string;
+}
+
+/**
+ * Resolves the target checkpoint ID for Rollback / single-file Revert matching backend diff scope:
+ * - `"conversation"`: oldest non-`pre-rollback:` checkpoint (input list is newest-first DESC)
+ * - `"this_turn"`: explicit `selectedCheckpointId`, else newest non-`pre-rollback:` checkpoint
+ */
+export function resolveEffectiveCheckpointId(
+  scope: ReviewDiffScope,
+  checkpoints: readonly CheckpointRefItem[],
+  selectedCheckpointId: string | null,
+): string | null {
+  if (checkpoints.length === 0) return null;
+  if (scope === "conversation") {
+    for (let i = checkpoints.length - 1; i >= 0; i -= 1) {
+      if (!checkpoints[i].label.startsWith("pre-rollback:")) {
+        return checkpoints[i].id;
+      }
+    }
+    return checkpoints[checkpoints.length - 1]?.id ?? null;
+  }
+  if (selectedCheckpointId) return selectedCheckpointId;
+  const latestTurn = checkpoints.find(
+    (c) => !c.label.startsWith("pre-rollback:"),
+  );
+  return latestTurn?.id ?? checkpoints[0]?.id ?? null;
+}
+
 export interface ReviewAnnotation {
   id: string;
   filePath: string;

@@ -251,14 +251,11 @@ pub fn decode_commit_message_output(raw: &str, model: &str) -> AppResult<CommitM
             format!("Failed to parse commit message JSON (write manually): {err}"),
         )
     })?;
-    let subject = parsed
-        .subject
-        .lines()
-        .next()
-        .map(str::trim)
-        .unwrap_or_else(|| "")
-        .trim_end_matches('.')
-        .to_string();
+    let first_line = match parsed.subject.lines().next() {
+        Some(line) => line.trim(),
+        None => "",
+    };
+    let subject = first_line.trim_end_matches('.').to_string();
     if subject.is_empty() {
         return Err(AppError::coded(
             "PRM-041",

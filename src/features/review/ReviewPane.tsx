@@ -18,6 +18,7 @@ import { DiffFileBlock } from "@/features/review/DiffFileBlock";
 import { useReviewStore } from "@/features/review/store";
 import {
   formatReviewAnnotationsMessage,
+  resolveEffectiveCheckpointId,
   type ReviewDiffScope,
 } from "@/features/review/types";
 
@@ -65,11 +66,11 @@ export function ReviewPane({
     void refresh(conversationId);
   }, [visible, conversationId, workspaceCwd, refresh]);
 
-  const effectiveCheckpointId = useMemo(() => {
-    if (selectedCheckpointId) return selectedCheckpointId;
-    const latestTurn = checkpoints.find((c) => !c.label.startsWith("pre-rollback:"));
-    return latestTurn?.id ?? checkpoints[0]?.id ?? null;
-  }, [checkpoints, selectedCheckpointId]);
+  const effectiveCheckpointId = useMemo(
+    () =>
+      resolveEffectiveCheckpointId(scope, checkpoints, selectedCheckpointId),
+    [scope, checkpoints, selectedCheckpointId],
+  );
 
   const totals = useMemo(() => {
     const files = diff?.files ?? [];
@@ -177,25 +178,32 @@ export function ReviewPane({
           </div>
         </div>
 
-        {/* Checkpoint selector & Rollback controls */}
+        {/* Checkpoint selector (this_turn only) & Rollback controls */}
         {workspaceCwd && diff?.isGitRepo && checkpoints.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-              <History className="h-3.5 w-3.5 text-ink-muted shrink-0" />
-              <select
-                aria-label={t("review.selectCheckpoint")}
-                value={selectedCheckpointId ?? ""}
-                onChange={(e) => handleCheckpointSelect(e.target.value)}
-                className="min-w-0 flex-1 max-w-[240px] h-7 rounded-md border border-hairline bg-elevated px-2 text-[11.5px] text-ink-primary focus:border-accent-warm/50 focus:outline-none"
-              >
-                <option value="">{t("review.latestTurnCheckpoint")}</option>
-                {checkpoints.map((cp) => (
-                  <option key={cp.id} value={cp.id}>
-                    {cp.label} ({cp.snapshotRef.slice(0, 7)})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {scope === "this_turn" ? (
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <History className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                <select
+                  aria-label={t("review.selectCheckpoint")}
+                  value={selectedCheckpointId ?? ""}
+                  onChange={(e) => handleCheckpointSelect(e.target.value)}
+                  className="min-w-0 flex-1 max-w-[240px] h-7 rounded-md border border-hairline bg-elevated px-2 text-[11.5px] text-ink-primary focus:border-accent-warm/50 focus:outline-none"
+                >
+                  <option value="">{t("review.latestTurnCheckpoint")}</option>
+                  {checkpoints.map((cp) => (
+                    <option key={cp.id} value={cp.id}>
+                      {cp.label} ({cp.snapshotRef.slice(0, 7)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 min-w-0 text-[11.5px] text-ink-muted">
+                <History className="h-3.5 w-3.5 shrink-0" />
+                <span>{t("review.scopeConversation")}</span>
+              </div>
+            )}
 
             {effectiveCheckpointId && (
               <div className="flex items-center gap-1.5">

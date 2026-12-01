@@ -519,7 +519,18 @@ fn card55_r4_structured_diff_scopes_untracked_staged_empty_and_non_git() {
         assert!(t1_paths.contains(&"staged_file.txt"), "expected staged_file.txt in turn 1 diff: {t1_paths:?}");
         assert!(!t1_paths.contains(&"untracked_t2.txt"));
 
-        // Scope "conversation" (cp1..working tree) -> all 3 files
+        // Scope "conversation" (cp1..working tree) -> all 3 files, base_ref == cp1.snapshot_ref
+        // Even if a leading `pre-rollback:` checkpoint existed earlier, conversation scope skips it!
+        ctx.store
+            .save_git_checkpoint(&GitCheckpoint {
+                id: "cp-safety-earliest".to_string(),
+                conversation_id: conv.id.clone(),
+                label: "pre-rollback:leading".to_string(),
+                snapshot_ref: _cp2.snapshot_ref.clone(),
+                files_changed: 0,
+                created_at: "2000-01-01T00:00:00Z".to_string(),
+            })
+            .expect("seed leading pre-rollback cp");
         let conv_diff: StructuredDiff = serde_json::from_value(
             ctx.dispatch(
                 Command::GetStructuredDiff {

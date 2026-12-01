@@ -288,7 +288,11 @@ impl AppContext {
 
         let (from_ref, to_ref): (Option<String>, Option<String>) =
             if effective_scope == "conversation" {
-                let first = checkpoints.first().map(|c| c.snapshot_ref.clone());
+                let first = checkpoints
+                    .iter()
+                    .find(|c| !c.label.starts_with("pre-rollback:"))
+                    .or_else(|| checkpoints.first())
+                    .map(|c| c.snapshot_ref.clone());
                 (first, None)
             } else if let Some(req_cp_id) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
                 let idx = checkpoints

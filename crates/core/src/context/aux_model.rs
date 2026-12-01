@@ -29,18 +29,20 @@ pub fn resolve_auxiliary_model(
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
     };
-    match task_kind {
+    let resolved = match task_kind {
         AuxTaskKind::PromptEnhance | AuxTaskKind::ContextCompaction => {
             pick(config.auxiliary_model.as_deref())
                 .or_else(|| pick(conversation_active_model))
                 .or_else(|| pick(Some(config.default_model.as_str())))
-                .unwrap_or_else(|| DEFAULT_MODEL_ID.to_string())
         }
         AuxTaskKind::CommitMessage | AuxTaskKind::BranchName => {
             pick(config.commit_model.as_deref())
                 .or_else(|| pick(config.auxiliary_model.as_deref()))
                 .or_else(|| pick(Some(config.default_model.as_str())))
-                .unwrap_or_else(|| DEFAULT_MODEL_ID.to_string())
         }
+    };
+    match resolved {
+        Some(model_id) => model_id,
+        None => DEFAULT_MODEL_ID.to_string(),
     }
 }

@@ -588,7 +588,10 @@ export function App() {
             onWorkspaceChanged={() => {
               if (activeConvId) void loadConversationTree(activeConvId);
             }}
-            onOpenDiffDrawer={() => toggleDrawerExclusive("workspace")}
+            onOpenDiffDrawer={() => {
+              setSplitTab("review");
+              setSplitOpen(true);
+            }}
             onOpenTerminal={() => {
               setSplitTab("terminal");
               setSplitOpen(true);
