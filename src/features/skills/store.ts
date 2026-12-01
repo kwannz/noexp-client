@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of the skills library catalog, filters, and CRUD/import state
+ * (`skills`, `categoryFilter`, `tagFilter`, `searchQuery`). Drawer visibility
+ * is owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type { ScenarioPreset } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
@@ -8,7 +14,6 @@ import {
 } from "@/features/skills/skillLogic";
 
 interface SkillsStoreState {
-  open: boolean;
   skills: ScenarioPreset[];
   loading: boolean;
   saving: boolean;
@@ -18,8 +23,7 @@ interface SkillsStoreState {
   tagFilter: string | null;
   searchQuery: string;
 
-  openDrawer: () => Promise<void>;
-  close: () => void;
+  clearFeedback: () => void;
   setCategoryFilter: (cat: SkillCategoryFilter) => void;
   setTagFilter: (tag: string | null) => void;
   setSearchQuery: (q: string) => void;
@@ -30,7 +34,6 @@ interface SkillsStoreState {
 }
 
 export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
-  open: false,
   skills: [],
   loading: false,
   saving: false,
@@ -40,12 +43,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   tagFilter: null,
   searchQuery: "",
 
-  openDrawer: async () => {
-    set({ open: true, error: null, notice: null });
-    await get().refresh();
-  },
-
-  close: () => set({ open: false }),
+  clearFeedback: () => set({ error: null, notice: null }),
 
   setCategoryFilter: (categoryFilter) => set({ categoryFilter }),
 

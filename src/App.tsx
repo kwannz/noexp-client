@@ -14,7 +14,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { selectConversationRunView, useRunStore } from "@/core/runStore";
-import { ipc, isLocalGatewayUrl } from "@/core/transport";
+import { ipc, isGatewayConfigured } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { useTheme } from "@/core/theme";
 import { cn, extractErrorMessage } from "@/ui/utils";
@@ -33,14 +33,7 @@ import { ChatStream } from "@/features/chat/ChatStream";
 import { Composer } from "@/features/chat/Composer";
 import { useChatStore } from "@/features/chat/store";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
-import { useWorkspaceStore } from "@/features/workspace/store";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
-import { useDiagnosticsStore } from "@/features/diagnostics/store";
-import { useFeedbackStore } from "@/features/feedback/store";
-import { useMonitorStore } from "@/features/monitor/store";
-import { useSkillsStore } from "@/features/skills/store";
-import { useSchedulesStore } from "@/features/schedules/store";
-import { useTasksStore } from "@/features/tasks/store";
 import {
   HitlApprovalBanner,
   SplitWorkspace,
@@ -49,28 +42,6 @@ import {
 export function App() {
   const { t } = useI18n();
   const { theme, resolvedTheme, setTheme, toggleQuickTheme } = useTheme();
-  const diagnosticsOpen = useDiagnosticsStore((s) => s.open);
-  const openDiagnosticsForRun = useDiagnosticsStore((s) => s.openForRun);
-  const closeDiagnostics = useDiagnosticsStore((s) => s.close);
-  const feedbackOpen = useFeedbackStore((s) => s.open);
-  const openFeedbackBlank = useFeedbackStore((s) => s.openBlank);
-  const openFeedbackFromError = useFeedbackStore((s) => s.openFromError);
-  const openFeedbackInbox = useFeedbackStore((s) => s.openInbox);
-  const closeFeedback = useFeedbackStore((s) => s.close);
-  const monitorOpen = useMonitorStore((s) => s.open);
-  const openMonitorDrawer = useMonitorStore((s) => s.openDrawer);
-  const closeMonitor = useMonitorStore((s) => s.close);
-  const skillsOpen = useSkillsStore((s) => s.open);
-  const openSkillsDrawer = useSkillsStore((s) => s.openDrawer);
-  const closeSkills = useSkillsStore((s) => s.close);
-  const schedulesOpen = useSchedulesStore((s) => s.open);
-  const openSchedulesDrawer = useSchedulesStore((s) => s.openDrawer);
-  const closeSchedules = useSchedulesStore((s) => s.close);
-  const tasksOpen = useTasksStore((s) => s.open);
-  const openTasksDrawer = useTasksStore((s) => s.openDrawer);
-  const closeTasks = useTasksStore((s) => s.close);
-  const workspaceDrawerOpen = useWorkspaceStore((s) => s.drawerOpen);
-  const setWorkspaceDrawerOpen = useWorkspaceStore((s) => s.setDrawerOpen);
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
@@ -100,8 +71,6 @@ export function App() {
     () => selectConversationRunView(runStoreRuns, latestRunIdByConv, activeConvId),
     [runStoreRuns, latestRunIdByConv, activeConvId],
   );
-  const activeRunIdRef = useRef<string | null>(null);
-  activeRunIdRef.current = activeRunId;
 
   const {
     isCompactViewport,
@@ -115,69 +84,19 @@ export function App() {
     isDraggingSplit,
     startSplitDrag,
     resetSplitWidth,
+    activeDrawer,
     modelPaletteOpen,
     setModelPaletteOpen,
-    budgetDrawerOpen,
-    setBudgetDrawerOpen,
-    memoryDrawerOpen,
-    setMemoryDrawerOpen,
-    settingsDrawerOpen,
-    setSettingsDrawerOpen,
-    sshDrawerOpen,
-    setSshDrawerOpen,
-    rulesDrawerOpen,
-    setRulesDrawerOpen,
-    rolesDrawerOpen,
-    setRolesDrawerOpen,
-    pluginsDrawerOpen,
-    setPluginsDrawerOpen,
-    workflowsDrawerOpen,
-    setWorkflowsDrawerOpen,
     anyDrawerOpen,
     closeAllOverlays,
-    openRulesDrawer,
-    openRolesDrawer,
-    openPluginsDrawer,
-    openSkillsDrawerExclusive,
-    toggleSkillsDrawer,
-    toggleSchedulesDrawer,
-    toggleTasksDrawer,
+    handleCloseDrawer,
+    openDrawerExclusive,
+    toggleDrawerExclusive,
+    openDiagnosticsForRun,
     toggleDiagnosticsDrawer,
-    toggleMonitorDrawer,
-    toggleFeedbackDrawer,
-    toggleMemoryDrawer,
     toggleModelPalette,
     toggleSidebar,
-    toggleBudgetDrawer,
-    toggleSshDrawer,
-    toggleSettingsDrawer,
-    togglePluginsDrawer,
-    toggleWorkspaceDrawer,
-    toggleWorkflowsDrawer,
-  } = useLayoutOverlays({
-    diagnosticsOpen,
-    openDiagnosticsForRun,
-    closeDiagnostics,
-    feedbackOpen,
-    openFeedbackBlank,
-    closeFeedback,
-    monitorOpen,
-    openMonitorDrawer,
-    closeMonitor,
-    skillsOpen,
-    openSkillsDrawer,
-    closeSkills,
-    schedulesOpen,
-    openSchedulesDrawer,
-    closeSchedules,
-    tasksOpen,
-    openTasksDrawer,
-    closeTasks,
-    workspaceDrawerOpen,
-    setWorkspaceDrawerOpen,
-    activeRunIdRef,
-    activeConvIdRef,
-  });
+  } = useLayoutOverlays({ activeConvIdRef });
 
   // Right split pane & SSH data
   const [spaces, setSpaces] = useState<BrowserSpaceState[]>([]);
@@ -195,10 +114,9 @@ export function App() {
   const hasPendingGatewaySend = useChatStore((s) => s.pendingGatewaySend !== null);
 
   const openSettingsForGateway = useCallback(() => {
-    closeAllOverlays();
-    setSettingsDrawerOpen(true);
+    openDrawerExclusive("settings");
     setSettingsFocusApiKeyNonce((n) => n + 1);
-  }, [closeAllOverlays, setSettingsDrawerOpen]);
+  }, [openDrawerExclusive]);
 
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerInputRef.current?.focus());
@@ -306,7 +224,6 @@ export function App() {
     isEnhancing,
     setIsEnhancing,
     setScrollSignal,
-    activeRunId,
     spaces,
     setSpaces,
     activeSpaceId,
@@ -336,14 +253,9 @@ export function App() {
     handleOpenFeedbackInbox,
   } = useWebSessionBridge({
     activeConvIdRef,
-    activeRunIdRef,
     setTreeView,
     setPendingApprovals,
     setSpaces,
-    closeAllOverlays,
-    openDiagnosticsForRun,
-    openFeedbackFromError,
-    openFeedbackInbox,
   });
 
   const handleSkillsChanged = useCallback(() => {
@@ -358,9 +270,9 @@ export function App() {
   const handleApplySkillFromDrawer = useCallback(
     (skill: ScenarioPreset) => {
       void handleSelectPreset(skill);
-      closeSkills();
+      handleCloseDrawer();
     },
-    [closeSkills, handleSelectPreset],
+    [handleCloseDrawer, handleSelectPreset],
   );
 
   const handleUpdateConversationTags = useCallback(
@@ -423,10 +335,7 @@ export function App() {
         setSshProfiles(sshList);
         if (sshList[0]) setActiveSshProfileId(sshList[0].id);
 
-        if (
-          cfg.gatewayBaseUrl.trim() &&
-          (cfg.hasApiKey || cfg.apiKey.trim() || isLocalGatewayUrl(cfg.gatewayBaseUrl))
-        ) {
+        if (isGatewayConfigured(cfg)) {
           void handleSyncModelsRef.current(true);
         }
 
@@ -490,51 +399,16 @@ export function App() {
     [handleNewChat],
   );
 
+  const toggleSettingsDrawer = useCallback(
+    () => toggleDrawerExclusive("settings"),
+    [toggleDrawerExclusive],
+  );
+
   useGlobalShortcuts({
     modelPaletteOpen,
     setModelPaletteOpen,
-    settingsDrawerOpen,
-    setSettingsDrawerOpen,
-    sshDrawerOpen,
-    setSshDrawerOpen,
-    budgetDrawerOpen,
-    setBudgetDrawerOpen,
-    diagnosticsDrawerOpen: diagnosticsOpen,
-    setDiagnosticsDrawerOpen: (open) => {
-      if (!open) closeDiagnostics();
-    },
-    memoryDrawerOpen,
-    setMemoryDrawerOpen,
-    pluginsDrawerOpen,
-    setPluginsDrawerOpen,
-    rulesDrawerOpen,
-    setRulesDrawerOpen,
-    rolesDrawerOpen,
-    setRolesDrawerOpen,
-    feedbackDrawerOpen: feedbackOpen,
-    setFeedbackDrawerOpen: (open) => {
-      if (!open) closeFeedback();
-    },
-    monitorDrawerOpen: monitorOpen,
-    setMonitorDrawerOpen: (open) => {
-      if (!open) closeMonitor();
-    },
-    skillsDrawerOpen: skillsOpen,
-    setSkillsDrawerOpen: (open) => {
-      if (!open) closeSkills();
-    },
-    schedulesDrawerOpen: schedulesOpen,
-    setSchedulesDrawerOpen: (open) => {
-      if (!open) closeSchedules();
-    },
-    tasksDrawerOpen: tasksOpen,
-    setTasksDrawerOpen: (open) => {
-      if (!open) closeTasks();
-    },
-    workspaceDrawerOpen,
-    setWorkspaceDrawerOpen,
-    workflowsDrawerOpen,
-    setWorkflowsDrawerOpen,
+    activeDrawer,
+    onCloseDrawer: handleCloseDrawer,
     isCompactViewport,
     splitOpen,
     setSplitOpen,
@@ -623,36 +497,28 @@ export function App() {
         onToggleModelPalette={toggleModelPalette}
         budget={treeView?.budget ?? null}
         hasMessages={(treeView?.activePath.length ?? 0) > 0}
-        budgetOpen={budgetDrawerOpen}
-        onToggleBudgetDrawer={toggleBudgetDrawer}
-        memoryOpen={memoryDrawerOpen}
-        onToggleMemoryDrawer={toggleMemoryDrawer}
-        skillsOpen={skillsOpen}
-        onToggleSkills={toggleSkillsDrawer}
-        schedulesOpen={schedulesOpen}
-        onToggleSchedules={toggleSchedulesDrawer}
-        tasksOpen={tasksOpen}
-        onToggleTasks={toggleTasksDrawer}
-        pluginsOpen={pluginsDrawerOpen}
-        onTogglePluginsDrawer={togglePluginsDrawer}
-        diagnosticsOpen={diagnosticsOpen}
+        budgetOpen={activeDrawer === "budget"}
+        onToggleBudgetDrawer={() => toggleDrawerExclusive("budget")}
+        memoryOpen={activeDrawer === "memory"}
+        onToggleMemoryDrawer={() => toggleDrawerExclusive("memory")}
+        skillsOpen={activeDrawer === "skills"}
+        onToggleSkills={() => toggleDrawerExclusive("skills")}
+        tasksOpen={activeDrawer === "tasks"}
+        onToggleTasks={() => toggleDrawerExclusive("tasks")}
+        pluginsOpen={activeDrawer === "plugins"}
+        onTogglePluginsDrawer={() => toggleDrawerExclusive("plugins")}
+        diagnosticsOpen={activeDrawer === "diagnostics"}
         onToggleDiagnostics={toggleDiagnosticsDrawer}
-        monitorOpen={monitorOpen}
-        onToggleMonitor={toggleMonitorDrawer}
-        feedbackOpen={feedbackOpen}
-        onToggleFeedback={toggleFeedbackDrawer}
-        workflowsOpen={workflowsDrawerOpen}
-        onToggleWorkflows={toggleWorkflowsDrawer}
         activeSshProfile={activeSshProfile}
-        sshOpen={sshDrawerOpen}
-        onToggleSshDrawer={toggleSshDrawer}
+        sshOpen={activeDrawer === "ssh"}
+        onToggleSshDrawer={() => toggleDrawerExclusive("ssh")}
         splitOpen={splitOpen}
         splitTab={splitTab}
         hasReadyArtifact={artifact !== null}
         onToggleSplit={handleToggleSplit}
         config={config}
         gatewayConnected={gatewayConnected}
-        settingsOpen={settingsDrawerOpen}
+        settingsOpen={activeDrawer === "settings"}
         onToggleSettings={toggleSettingsDrawer}
         resolvedTheme={resolvedTheme}
         onToggleQuickTheme={toggleQuickTheme}
@@ -678,7 +544,7 @@ export function App() {
           }
           onExportConversation={(id) => void handleExportConversation(id)}
           onUpdateConversationTags={handleUpdateConversationTags}
-          onOpenSkillsDrawer={openSkillsDrawerExclusive}
+          onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
           presets={presets}
           activePresetId={selectedPresetId}
           onSelectPreset={(preset) => void handleSelectPreset(preset)}
@@ -692,7 +558,7 @@ export function App() {
             onWorkspaceChanged={() => {
               if (activeConvId) void loadConversationTree(activeConvId);
             }}
-            onOpenDiffDrawer={toggleWorkspaceDrawer}
+            onOpenDiffDrawer={() => toggleDrawerExclusive("workspace")}
             onOpenTerminal={() => {
               setSplitTab("terminal");
               setSplitOpen(true);
@@ -722,10 +588,7 @@ export function App() {
                 />
               ) : undefined
             }
-            onOpenSettings={() => {
-              closeAllOverlays();
-              setSettingsDrawerOpen(true);
-            }}
+            onOpenSettings={() => openDrawerExclusive("settings")}
             onSwitchBranch={(parentId, childId) =>
               void handleSwitchBranch(parentId, childId)
             }
@@ -765,7 +628,7 @@ export function App() {
             spaces={spaces}
             onSelectPreset={(preset) => void handleSelectPreset(preset)}
             onClearPreset={() => void handleClearPreset()}
-            onOpenSkillsDrawer={openSkillsDrawerExclusive}
+            onOpenSkillsDrawer={() => openDrawerExclusive("skills")}
             onSelectSpace={(spaceId) => {
               setActiveSpaceId(spaceId);
               setSplitTab("browser");
@@ -855,8 +718,10 @@ export function App() {
       )}
 
       <AppDrawers
-        modelPaletteOpen={modelPaletteOpen}
-        onCloseModelPalette={() => setModelPaletteOpen(false)}
+        onCloseDrawer={handleCloseDrawer}
+        onOpenRulesDrawer={() => openDrawerExclusive("rules")}
+        onOpenRolesDrawer={() => openDrawerExclusive("roles")}
+        onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
         catalogModels={catalogModels}
         selectedModelId={selectedModelId}
         pinnedModelIds={modelPrefs.pinnedIds}
@@ -869,16 +734,12 @@ export function App() {
         onRemoveCustomModel={handleRemoveCustomModel}
         onSyncModels={() => handleSyncModels(false)}
         isSyncingModels={isSyncingModels}
-        budgetDrawerOpen={budgetDrawerOpen}
-        onCloseBudgetDrawer={() => setBudgetDrawerOpen(false)}
         activeConvId={activeConvId}
         treeView={treeView}
         onToggleMute={(msgId, muted) => void handleToggleMute(msgId, muted)}
         onCompactHistory={handleCompactHistory}
         onListCompactionSegments={handleListCompactionSegments}
         onRestoreCompactedSegment={handleRestoreCompactedSegment}
-        sshDrawerOpen={sshDrawerOpen}
-        onCloseSshDrawer={() => setSshDrawerOpen(false)}
         sshProfiles={sshProfiles}
         activeSshProfileId={activeSshProfileId}
         onSelectSshProfile={setActiveSshProfileId}
@@ -890,11 +751,6 @@ export function App() {
         onExecuteSshCommand={handleExecuteSshCommand}
         onCancelActiveRun={activeRunId ? handleCancel : undefined}
         onFetchOffloadedRef={handleFetchOffloadedRef}
-        settingsDrawerOpen={settingsDrawerOpen}
-        onCloseSettingsDrawer={() => {
-          setSettingsDrawerOpen(false);
-          useChatStore.getState().clearPendingGatewaySend();
-        }}
         settingsFocusApiKeyNonce={settingsFocusApiKeyNonce}
         showGatewaySendGuide={hasPendingGatewaySend}
         config={config}
@@ -902,21 +758,6 @@ export function App() {
         onThemeChange={setTheme}
         onSaveConfig={handleSaveConfig}
         onTestConnection={handleTestConnection}
-        memoryDrawerOpen={memoryDrawerOpen}
-        onCloseMemoryDrawer={() => setMemoryDrawerOpen(false)}
-        rulesDrawerOpen={rulesDrawerOpen}
-        onOpenRulesDrawer={openRulesDrawer}
-        onCloseRulesDrawer={() => setRulesDrawerOpen(false)}
-        rolesDrawerOpen={rolesDrawerOpen}
-        onOpenRolesDrawer={openRolesDrawer}
-        onCloseRolesDrawer={() => setRolesDrawerOpen(false)}
-        pluginsDrawerOpen={pluginsDrawerOpen}
-        onOpenPluginsDrawer={openPluginsDrawer}
-        onClosePluginsDrawer={() => setPluginsDrawerOpen(false)}
-        workspaceDrawerOpen={workspaceDrawerOpen}
-        onCloseWorkspaceDrawer={() => setWorkspaceDrawerOpen(false)}
-        workflowsDrawerOpen={workflowsDrawerOpen}
-        onCloseWorkflowsDrawer={() => setWorkflowsDrawerOpen(false)}
         onSelectConversation={(id) => void loadConversationTree(id)}
         onWorkflowChanged={() => handleWorkflowChanged()}
         selectedPresetId={selectedPresetId}
@@ -925,7 +766,7 @@ export function App() {
         showToast={showToast}
         toast={toast}
         onDismissToast={() => setToast(null)}
-        onInspectRun={(runId) => void openDiagnosticsForRun(runId)}
+        onInspectRun={(runId) => openDiagnosticsForRun(runId)}
         onReportErrorView={handleReportErrorView}
         onOpenSettingsFromToast={openSettingsForGateway}
         onReportFromDiagnostics={handleReportFromDiagnostics}

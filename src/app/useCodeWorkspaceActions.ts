@@ -9,7 +9,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
 import { extractPreviewableArtifacts } from "@/core/markdown";
 import { cyclePermissionMode } from "@/core/permissionHelpers";
-import { ipc, isLocalGatewayUrl } from "@/core/transport";
+import { ipc, isGatewayConfigured } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { useWorkspaceStore } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
@@ -219,13 +219,7 @@ export function useCodeWorkspaceActions({
 
   const activeWorkspaceBranch = workspaceStatus?.branch ?? null;
 
-  const gatewayConnected = useMemo(() => {
-    if (!config) return false;
-    return (
-      Boolean(config.hasApiKey || config.apiKey.trim()) ||
-      isLocalGatewayUrl(config.gatewayBaseUrl)
-    );
-  }, [config]);
+  const gatewayConnected = useMemo(() => isGatewayConfigured(config), [config]);
 
   const gatewayHostLabel = useMemo(() => {
     if (!config?.gatewayBaseUrl) return "";

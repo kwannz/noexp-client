@@ -77,7 +77,7 @@ export const enExt = {
   "monitor.drawerTitle": "Monitor & Metrics",
   "monitor.title": "Activity & Error Monitor",
   "monitor.subtitle":
-    "Track run reliability, exact file:line error hotspots, usage trends, and telemetry",
+    "Track run reliability, exact file:line error hotspots, and usage trends",
   "monitor.window24h": "24h",
   "monitor.window7d": "7d",
   "monitor.window30d": "30d",
@@ -101,20 +101,6 @@ export const enExt = {
   "monitor.recentTraceEmpty": "No recent trace events.",
   "monitor.recentFeedbackTitle": "Recent Feedback",
   "monitor.recentFeedbackEmpty": "No recent feedback reports.",
-  "monitor.telemetryTitle": "Remote Telemetry",
-  "monitor.telemetry.off": "Off",
-  "monitor.telemetry.stats": "Stats only",
-  "monitor.telemetry.full_logs": "Redacted logs",
-  "monitor.telemetryFullWarning":
-    "Full log mode includes URLs, hostnames, and tool parameters (never message bodies or secrets).",
-  "monitor.telemetryConfirmEnable": "Confirm enable",
-  "monitor.telemetryCancel": "Cancel",
-  "monitor.telemetryPreview": "Preview payload",
-  "monitor.telemetryFlush": "Flush now",
-  "monitor.telemetryFlushed": "Telemetry flush completed.",
-  "monitor.telemetrySkipped":
-    "Nothing sent (no endpoint configured or no pending events).",
-  "monitor.telemetrySaved": "Telemetry mode updated.",
   "monitor.openFeedbackInbox": "Open Feedback",
   "monitor.updatedAt": "Updated {time}",
   "monitor.codeMetricsTab": "Code Metrics",
@@ -245,8 +231,19 @@ export const enExt = {
     "Applied {title} and appended checklist below your draft.",
   "composerSkill.populatedNotice": "Applied {title} template to composer.",
 
+  // Diagnostics & Tasks Consolidated Hubs (M12 #7)
+  "diag.hubSubtitle": "Run trace, self-check, monitor, and issue reports",
+  "diag.tab.trace": "Trace",
+  "diag.tab.monitor": "Monitor",
+  "diag.tab.feedback": "Feedback",
+  "tasks.hubTitle": "Tasks",
+  "tasks.hubSubtitle": "Todos, work tasks, workflows, and scheduled jobs",
+  "tasks.tab.tasks": "Tasks",
+  "tasks.tab.workflows": "Workflows",
+  "tasks.tab.schedules": "Schedules",
+
   // TopNav Tasks Toggle (Goal Phase 3)
-  "nav.tasksTooltip": "Todos & Work Tasks",
+  "nav.tasksTooltip": "Tasks (Todos · Workflows · Schedules)",
   "nav.toggleTasksAria": "Toggle Todos and Work Tasks",
 
   // Tasks & Todos Workbench (tasks.*)

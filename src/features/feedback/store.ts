@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of local feedback compose draft, filter state, and persisted
+ * feedback reports (`draft`, `reports`, `activeTab`). Drawer visibility is
+ * owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type { FeedbackReport, FeedbackStatus } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
@@ -83,7 +89,6 @@ export function normalizeFeedbackTag(raw: string): string | null {
 }
 
 interface FeedbackStoreState {
-  open: boolean;
   activeTab: "compose" | "inbox";
   draft: FeedbackDraft;
   submitting: boolean;
@@ -96,10 +101,9 @@ interface FeedbackStoreState {
   tagFilter: string;
   updatingId: string | null;
 
-  openBlank: (conversationId?: string | null) => Promise<void>;
-  openFromError: (prefill: FeedbackErrorPrefill) => Promise<void>;
-  openInbox: () => Promise<void>;
-  close: () => void;
+  prepareBlank: (conversationId?: string | null) => Promise<void>;
+  prepareFromError: (prefill: FeedbackErrorPrefill) => Promise<void>;
+  prepareInbox: () => Promise<void>;
   setActiveTab: (tab: "compose" | "inbox") => void;
   updateDraft: (patch: Partial<FeedbackDraft>) => void;
   addDraftTag: (rawTag: string) => void;
@@ -119,7 +123,6 @@ interface FeedbackStoreState {
 }
 
 export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
-  open: false,
   activeTab: "compose",
   draft: createEmptyFeedbackDraft(),
   submitting: false,
@@ -132,9 +135,8 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
   tagFilter: "",
   updatingId: null,
 
-  openBlank: async (conversationId = null) => {
+  prepareBlank: async (conversationId = null) => {
     set({
-      open: true,
       activeTab: "compose",
       draft: createEmptyFeedbackDraft(conversationId),
       submitError: null,
@@ -143,7 +145,7 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
     await get().loadReports();
   },
 
-  openFromError: async (prefill) => {
+  prepareFromError: async (prefill) => {
     const loc = formatErrorSourceLocation(
       prefill.sourceFile,
       prefill.sourceLine,
@@ -163,7 +165,6 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
       if (prefix) autoTags.add(prefix);
     }
     set({
-      open: true,
       activeTab: "compose",
       draft: {
         title: defaultTitle,
@@ -182,12 +183,10 @@ export const useFeedbackStore = create<FeedbackStoreState>((set, get) => ({
     await get().loadReports();
   },
 
-  openInbox: async () => {
-    set({ open: true, activeTab: "inbox" });
+  prepareInbox: async () => {
+    set({ activeTab: "inbox" });
     await get().loadReports();
   },
-
-  close: () => set({ open: false }),
 
   setActiveTab: (tab) => set({ activeTab: tab }),
 

@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { build } from "vite";
+
+const outDir = path.resolve(".test-cache-layout-store-single-owner");
+
+async function loadTsModule(entryRelPath, outFileName) {
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias: { "@": path.resolve("src") } },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      ssr: true,
+      rollupOptions: {
+        input: path.resolve(entryRelPath),
+        output: { format: "es", entryFileNames: outFileName },
+      },
+    },
+  });
+  return import(
+    `${path.join(outDir, outFileName)}?t=${Date.now()}-${Math.random()}`
+  );
+}
+
+test.after(async () => {
+  await rm(outDir, { recursive: true, force: true });
+});
+
+test("[2.4] useLayoutStore enforces mutually-exclusive activeDrawer & modelPaletteOpen", async () => {
+  const { useLayoutStore } = await loadTsModule(
+    "src/core/layoutStore.ts",
+    "layoutStore.mjs",
+  );
+
+  useLayoutStore.getState().closeAllOverlays();
+  assert.equal(useLayoutStore.getState().activeDrawer, null);
+  assert.equal(useLayoutStore.getState().modelPaletteOpen, false);
+
+  useLayoutStore.getState().openDrawer("diagnostics");
+  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+
+  // Switching drawers replaces the active drawer cleanly (never two open at once)
+  useLayoutStore.getState().openDrawer("tasks");
+  assert.equal(useLayoutStore.getState().activeDrawer, "tasks");
+
+  // Toggling the active drawer closes it
+  useLayoutStore.getState().toggleDrawer("tasks");
+  assert.equal(useLayoutStore.getState().activeDrawer, null);
+
+  // Opening model palette closes any active drawer and vice versa
+  useLayoutStore.getState().openDrawer("settings");
+  useLayoutStore.getState().setModelPaletteOpen(true);
+  assert.equal(useLayoutStore.getState().modelPaletteOpen, true);
+  assert.equal(useLayoutStore.getState().activeDrawer, null);
+
+  useLayoutStore.getState().openDrawer("memory");
+  assert.equal(useLayoutStore.getState().activeDrawer, "memory");
+  assert.equal(useLayoutStore.getState().modelPaletteOpen, false);
+
+  useLayoutStore.getState().closeAllOverlays();
+  assert.equal(useLayoutStore.getState().activeDrawer, null);
+  assert.equal(useLayoutStore.getState().modelPaletteOpen, false);
+});
+
+test("[2.4] feature stores do not hold duplicate open/drawerOpen booleans", async () => {
+  const storePaths = [
+    ["src/features/diagnostics/store.ts", "useDiagnosticsStore", "diagStore.mjs"],
+    ["src/features/feedback/store.ts", "useFeedbackStore", "fbStore.mjs"],
+    ["src/features/monitor/store.ts", "useMonitorStore", "monStore.mjs"],
+    ["src/features/skills/store.ts", "useSkillsStore", "skillsStore.mjs"],
+    ["src/features/schedules/store.ts", "useSchedulesStore", "schedStore.mjs"],
+    ["src/features/tasks/store.ts", "useTasksStore", "tasksStore.mjs"],
+    ["src/features/workspace/store.ts", "useWorkspaceStore", "wsStore.mjs"],
+  ];
+
+  for (const [relPath, exportName, outFile] of storePaths) {
+    const mod = await loadTsModule(relPath, outFile);
+    const state = mod[exportName].getState();
+    assert.equal(
+      "open" in state,
+      false,
+      `${relPath} must not own a duplicate 'open' boolean`,
+    );
+    assert.equal(
+      "drawerOpen" in state,
+      false,
+      `${relPath} must not own a duplicate 'drawerOpen' boolean`,
+    );
+  }
+});
+
+test("[2.4] getActiveRunIdForConversation reads directly from useRunStore without ref copies", async () => {
+  const { useRunStore, getActiveRunIdForConversation } = await loadTsModule(
+    "src/core/runStore.ts",
+    "runStore24.mjs",
+  );
+
+  useRunStore.getState().resetAll();
+  assert.equal(getActiveRunIdForConversation("conv-1"), null);
+
+  useRunStore.getState().onSendResponse({
+    runId: "run-42",
+    conversationId: "conv-1",
+    assistantMessageId: "msg-1",
+  });
+  assert.equal(getActiveRunIdForConversation("conv-1"), "run-42");
+  assert.equal(getActiveRunIdForConversation("conv-2"), null);
+
+  useRunStore.getState().onDoneEvent({
+    runId: "run-42",
+    conversationId: "conv-1",
+    messageId: "msg-1",
+    seq: 2,
+    terminal: true,
+    content: "ok",
+    reasoning: null,
+    usage: null,
+  });
+  assert.equal(getActiveRunIdForConversation("conv-1"), null);
+});
+
+test("[2.7] consolidated Diagnostics & Tasks hub tabs switch inside single activeDrawer without separate drawers", async () => {
+  const { useLayoutStore } = await loadTsModule(
+    "src/core/layoutStore.ts",
+    "layoutStore27.mjs",
+  );
+
+  useLayoutStore.getState().closeAllOverlays();
+  useLayoutStore.getState().openDiagnosticsTab("monitor");
+  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+  assert.equal(useLayoutStore.getState().diagnosticsTab, "monitor");
+
+  useLayoutStore.getState().openDiagnosticsTab("feedback");
+  assert.equal(useLayoutStore.getState().activeDrawer, "diagnostics");
+  assert.equal(useLayoutStore.getState().diagnosticsTab, "feedback");
+
+  useLayoutStore.getState().openTasksTab("workflows");
+  assert.equal(useLayoutStore.getState().activeDrawer, "tasks");
+  assert.equal(useLayoutStore.getState().tasksTab, "workflows");
+
+  useLayoutStore.getState().openTasksTab("schedules");
+  assert.equal(useLayoutStore.getState().activeDrawer, "tasks");
+  assert.equal(useLayoutStore.getState().tasksTab, "schedules");
+
+  useLayoutStore.getState().closeAllOverlays();
+  assert.equal(useLayoutStore.getState().activeDrawer, null);
+});

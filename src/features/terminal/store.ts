@@ -1,3 +1,8 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of managed local terminal execution history, live stdout/stderr
+ * stream entries, and expanded stored-output viewers (`entries`, `expandedOutputs`).
+ */
 import { create } from "zustand";
 import type {
   TerminalExecResult,

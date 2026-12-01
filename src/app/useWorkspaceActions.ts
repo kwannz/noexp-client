@@ -1,3 +1,16 @@
+/**
+ * Send-message main path (M12 #3):
+ * 1. `src/features/chat/Composer.tsx` -> triggers `onSend` wired in `src/App.tsx`.
+ * 2. `src/app/useWorkspaceActions.ts` (`handleSend`): checks `isGatewayConfigured`
+ *    (if unconfigured, stashes draft in `src/features/chat/store.ts` and opens Settings),
+ *    lazily creates a conversation if needed, invokes `ipc.sendMessage` in
+ *    `src/core/transport/index.ts` (Tauri invoke or `src/core/transport/httpShell.ts`),
+ *    clears draft after IPC acceptance, registers run in `src/core/runStore.ts`,
+ *    and refreshes `ConversationTreeView`.
+ * 3. `src/app/useHarnessEvents.ts` receives sequenced backend run events
+ *    (`harness:phase`/`delta`/`attempt_reset`/`done`/`error`) and updates
+ *    `src/core/runStore.ts` + `treeView` until terminal.
+ */
 import {
   useCallback,
   useEffect,
@@ -27,8 +40,8 @@ import type {
 } from "@/core/bindings";
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
-import { useRunStore } from "@/core/runStore";
-import { ipc } from "@/core/transport";
+import { getActiveRunIdForConversation, useRunStore } from "@/core/runStore";
+import { ipc, isGatewayConfigured } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { extractErrorMessage } from "@/ui/utils";
@@ -37,7 +50,6 @@ import {
   useSidebarStore,
 } from "@/features/sidebar/store";
 import {
-  isGatewayConfigured,
   resolvePostGatewaySaveSend,
   shouldReuseEmptyConversation,
   useChatStore,
@@ -71,7 +83,6 @@ interface UseWorkspaceActionsParams {
   isEnhancing: boolean;
   setIsEnhancing: Dispatch<SetStateAction<boolean>>;
   setScrollSignal: Dispatch<SetStateAction<number>>;
-  activeRunId: string | null;
   spaces: BrowserSpaceState[];
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
   activeSpaceId: string | null;
@@ -122,7 +133,6 @@ export function useWorkspaceActions({
   isEnhancing,
   setIsEnhancing,
   setScrollSignal,
-  activeRunId,
   spaces,
   setSpaces,
   activeSpaceId,
@@ -639,8 +649,8 @@ export function useWorkspaceActions({
   };
 
   const handleCancel = async () => {
-    if (!activeRunId) return;
-    const targetRunId = activeRunId;
+    const targetRunId = getActiveRunIdForConversation(activeConvIdRef.current);
+    if (!targetRunId) return;
     try {
       const ok = await ipc.cancelRun(targetRunId);
       if (!ok) {

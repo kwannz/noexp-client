@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useLayoutStore, type DrawerId } from "@/core/layoutStore";
+import { getActiveRunIdForConversation } from "@/core/runStore";
+import { useChatStore } from "@/features/chat/store";
+import { useDiagnosticsStore } from "@/features/diagnostics/store";
 
 const SPLIT_WIDTH_KEY = "noexp-split-width";
 const LEGACY_SPLIT_WIDTH_KEY = "prism-split-width";
@@ -37,54 +41,10 @@ function readStoredSplitWidth(): number {
 }
 
 export interface UseLayoutOverlaysOptions {
-  diagnosticsOpen: boolean;
-  openDiagnosticsForRun: (runId?: string | null) => Promise<void>;
-  closeDiagnostics: () => void;
-  feedbackOpen: boolean;
-  openFeedbackBlank: (conversationId?: string | null) => Promise<void>;
-  closeFeedback: () => void;
-  monitorOpen: boolean;
-  openMonitorDrawer: () => Promise<void>;
-  closeMonitor: () => void;
-  skillsOpen: boolean;
-  openSkillsDrawer: () => Promise<void>;
-  closeSkills: () => void;
-  schedulesOpen: boolean;
-  openSchedulesDrawer: () => Promise<void>;
-  closeSchedules: () => void;
-  tasksOpen: boolean;
-  openTasksDrawer: () => Promise<void>;
-  closeTasks: () => void;
-  workspaceDrawerOpen: boolean;
-  setWorkspaceDrawerOpen: (open: boolean) => void;
-  activeRunIdRef: RefObject<string | null>;
   activeConvIdRef: RefObject<string | null>;
 }
 
-export function useLayoutOverlays({
-  diagnosticsOpen,
-  openDiagnosticsForRun,
-  closeDiagnostics,
-  feedbackOpen,
-  openFeedbackBlank,
-  closeFeedback,
-  monitorOpen,
-  openMonitorDrawer,
-  closeMonitor,
-  skillsOpen,
-  openSkillsDrawer,
-  closeSkills,
-  schedulesOpen,
-  openSchedulesDrawer,
-  closeSchedules,
-  tasksOpen,
-  openTasksDrawer,
-  closeTasks,
-  workspaceDrawerOpen,
-  setWorkspaceDrawerOpen,
-  activeRunIdRef,
-  activeConvIdRef,
-}: UseLayoutOverlaysOptions) {
+export function useLayoutOverlays({ activeConvIdRef }: UseLayoutOverlaysOptions) {
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 1024 : false,
   );
@@ -100,42 +60,13 @@ export function useLayoutOverlays({
   );
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
-  const [modelPaletteOpen, setModelPaletteOpen] = useState(false);
-  const [budgetDrawerOpen, setBudgetDrawerOpen] = useState(false);
-  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
-  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
-  const [sshDrawerOpen, setSshDrawerOpen] = useState(false);
-  const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
-  const [rolesDrawerOpen, setRolesDrawerOpen] = useState(false);
-  const [pluginsDrawerOpen, setPluginsDrawerOpen] = useState(false);
-  const [workflowsDrawerOpen, setWorkflowsDrawerOpen] = useState(false);
-
-  const closeAllOverlays = useCallback(() => {
-    setModelPaletteOpen(false);
-    setBudgetDrawerOpen(false);
-    setMemoryDrawerOpen(false);
-    setSshDrawerOpen(false);
-    setSettingsDrawerOpen(false);
-    setRulesDrawerOpen(false);
-    setRolesDrawerOpen(false);
-    setPluginsDrawerOpen(false);
-    setWorkflowsDrawerOpen(false);
-    closeDiagnostics();
-    closeFeedback();
-    closeMonitor();
-    closeSkills();
-    closeSchedules();
-    closeTasks();
-    setWorkspaceDrawerOpen(false);
-  }, [
-    closeDiagnostics,
-    closeFeedback,
-    closeMonitor,
-    closeSchedules,
-    closeSkills,
-    closeTasks,
-    setWorkspaceDrawerOpen,
-  ]);
+  const activeDrawer = useLayoutStore((s) => s.activeDrawer);
+  const modelPaletteOpen = useLayoutStore((s) => s.modelPaletteOpen);
+  const openDrawer = useLayoutStore((s) => s.openDrawer);
+  const closeDrawer = useLayoutStore((s) => s.closeDrawer);
+  const setModelPaletteOpen = useLayoutStore((s) => s.setModelPaletteOpen);
+  const toggleModelPalette = useLayoutStore((s) => s.toggleModelPalette);
+  const closeAllOverlays = useLayoutStore((s) => s.closeAllOverlays);
 
   const collapseCompactChrome = useCallback(() => {
     if (isCompactViewport) {
@@ -144,169 +75,50 @@ export function useLayoutOverlays({
     }
   }, [isCompactViewport]);
 
-  const openRulesDrawer = useCallback(() => {
-    closeAllOverlays();
-    collapseCompactChrome();
-    setRulesDrawerOpen(true);
-  }, [closeAllOverlays, collapseCompactChrome]);
-
-  const openRolesDrawer = useCallback(() => {
-    closeAllOverlays();
-    collapseCompactChrome();
-    setRolesDrawerOpen(true);
-  }, [closeAllOverlays, collapseCompactChrome]);
-
-  const openPluginsDrawer = useCallback(() => {
-    closeAllOverlays();
-    collapseCompactChrome();
-    setPluginsDrawerOpen(true);
-  }, [closeAllOverlays, collapseCompactChrome]);
-
-  const toggleDiagnosticsDrawer = useCallback(() => {
-    if (diagnosticsOpen) {
-      closeDiagnostics();
-      return;
+  const handleCloseDrawer = useCallback(() => {
+    if (useLayoutStore.getState().activeDrawer === "settings") {
+      useChatStore.getState().clearPendingGatewaySend();
     }
-    closeAllOverlays();
-    collapseCompactChrome();
-    void openDiagnosticsForRun(activeRunIdRef.current);
-  }, [
-    activeRunIdRef,
-    closeAllOverlays,
-    closeDiagnostics,
-    collapseCompactChrome,
-    diagnosticsOpen,
-    openDiagnosticsForRun,
-  ]);
+    closeDrawer();
+  }, [closeDrawer]);
 
-  const toggleMonitorDrawer = useCallback(() => {
-    if (monitorOpen) {
-      closeMonitor();
-      return;
-    }
-    closeAllOverlays();
-    collapseCompactChrome();
-    void openMonitorDrawer();
-  }, [
-    closeAllOverlays,
-    closeMonitor,
-    collapseCompactChrome,
-    monitorOpen,
-    openMonitorDrawer,
-  ]);
+  const openDrawerExclusive = useCallback(
+    (id: DrawerId) => {
+      collapseCompactChrome();
+      openDrawer(id);
+    },
+    [collapseCompactChrome, openDrawer],
+  );
 
-  const toggleFeedbackDrawer = useCallback(() => {
-    if (feedbackOpen) {
-      closeFeedback();
-      return;
-    }
-    closeAllOverlays();
-    collapseCompactChrome();
-    void openFeedbackBlank(activeConvIdRef.current);
-  }, [
-    activeConvIdRef,
-    closeAllOverlays,
-    closeFeedback,
-    collapseCompactChrome,
-    feedbackOpen,
-    openFeedbackBlank,
-  ]);
-
-  const openSkillsDrawerExclusive = useCallback(() => {
-    closeAllOverlays();
-    collapseCompactChrome();
-    void openSkillsDrawer();
-  }, [closeAllOverlays, collapseCompactChrome, openSkillsDrawer]);
-
-  const toggleSkillsDrawer = useCallback(() => {
-    if (skillsOpen) {
-      closeSkills();
-      return;
-    }
-    openSkillsDrawerExclusive();
-  }, [closeSkills, openSkillsDrawerExclusive, skillsOpen]);
-
-  const toggleSchedulesDrawer = useCallback(() => {
-    if (schedulesOpen) {
-      closeSchedules();
-      return;
-    }
-    closeAllOverlays();
-    collapseCompactChrome();
-    void openSchedulesDrawer();
-  }, [
-    closeAllOverlays,
-    closeSchedules,
-    collapseCompactChrome,
-    openSchedulesDrawer,
-    schedulesOpen,
-  ]);
-
-  const toggleTasksDrawer = useCallback(() => {
-    if (tasksOpen) {
-      closeTasks();
-      return;
-    }
-    closeAllOverlays();
-    collapseCompactChrome();
-    void openTasksDrawer();
-  }, [
-    closeAllOverlays,
-    closeTasks,
-    collapseCompactChrome,
-    openTasksDrawer,
-    tasksOpen,
-  ]);
-
-  const makeExclusiveToggle = useCallback(
-    (
-      isOpen: boolean,
-      setter: (next: boolean) => void,
-      collapseChrome: boolean,
-    ) => {
-      if (isOpen) {
-        setter(false);
+  const toggleDrawerExclusive = useCallback(
+    (id: DrawerId) => {
+      if (useLayoutStore.getState().activeDrawer === id) {
+        handleCloseDrawer();
         return;
       }
-      closeAllOverlays();
-      if (collapseChrome) collapseCompactChrome();
-      setter(true);
+      collapseCompactChrome();
+      openDrawer(id);
     },
-    [closeAllOverlays, collapseCompactChrome],
+    [collapseCompactChrome, handleCloseDrawer, openDrawer],
   );
 
-  const toggleMemoryDrawer = useCallback(
-    () => makeExclusiveToggle(memoryDrawerOpen, setMemoryDrawerOpen, true),
-    [makeExclusiveToggle, memoryDrawerOpen],
+  const openDiagnosticsForRun = useCallback(
+    (runId?: string | null) => {
+      collapseCompactChrome();
+      useLayoutStore.getState().openDiagnosticsTab("trace");
+      void useDiagnosticsStore.getState().loadForRun(runId ?? null);
+    },
+    [collapseCompactChrome],
   );
-  const toggleModelPalette = useCallback(
-    () => makeExclusiveToggle(modelPaletteOpen, setModelPaletteOpen, false),
-    [makeExclusiveToggle, modelPaletteOpen],
-  );
-  const toggleBudgetDrawer = useCallback(
-    () => makeExclusiveToggle(budgetDrawerOpen, setBudgetDrawerOpen, true),
-    [makeExclusiveToggle, budgetDrawerOpen],
-  );
-  const toggleSshDrawer = useCallback(
-    () => makeExclusiveToggle(sshDrawerOpen, setSshDrawerOpen, true),
-    [makeExclusiveToggle, sshDrawerOpen],
-  );
-  const toggleSettingsDrawer = useCallback(
-    () => makeExclusiveToggle(settingsDrawerOpen, setSettingsDrawerOpen, true),
-    [makeExclusiveToggle, settingsDrawerOpen],
-  );
-  const togglePluginsDrawer = useCallback(
-    () => makeExclusiveToggle(pluginsDrawerOpen, setPluginsDrawerOpen, true),
-    [makeExclusiveToggle, pluginsDrawerOpen],
-  );
-  const toggleWorkspaceDrawer = useCallback(
-    () => makeExclusiveToggle(workspaceDrawerOpen, setWorkspaceDrawerOpen, true),
-    [makeExclusiveToggle, setWorkspaceDrawerOpen, workspaceDrawerOpen],
-  );
-  const toggleWorkflowsDrawer = useCallback(
-    () => makeExclusiveToggle(workflowsDrawerOpen, setWorkflowsDrawerOpen, true),
-    [makeExclusiveToggle, workflowsDrawerOpen],
-  );
+
+  const toggleDiagnosticsDrawer = useCallback(() => {
+    if (useLayoutStore.getState().activeDrawer === "diagnostics") {
+      handleCloseDrawer();
+      return;
+    }
+    const activeRunId = getActiveRunIdForConversation(activeConvIdRef.current);
+    openDiagnosticsForRun(activeRunId);
+  }, [activeConvIdRef, handleCloseDrawer, openDiagnosticsForRun]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
@@ -379,22 +191,7 @@ export function useLayoutOverlays({
     }
   };
 
-  const anyDrawerOpen =
-    sshDrawerOpen ||
-    budgetDrawerOpen ||
-    memoryDrawerOpen ||
-    settingsDrawerOpen ||
-    rulesDrawerOpen ||
-    rolesDrawerOpen ||
-    pluginsDrawerOpen ||
-    diagnosticsOpen ||
-    feedbackOpen ||
-    monitorOpen ||
-    skillsOpen ||
-    schedulesOpen ||
-    tasksOpen ||
-    workspaceDrawerOpen ||
-    workflowsDrawerOpen;
+  const anyDrawerOpen = activeDrawer !== null;
 
   return {
     isCompactViewport,
@@ -408,44 +205,17 @@ export function useLayoutOverlays({
     isDraggingSplit,
     startSplitDrag,
     resetSplitWidth,
+    activeDrawer,
     modelPaletteOpen,
     setModelPaletteOpen,
-    budgetDrawerOpen,
-    setBudgetDrawerOpen,
-    memoryDrawerOpen,
-    setMemoryDrawerOpen,
-    settingsDrawerOpen,
-    setSettingsDrawerOpen,
-    sshDrawerOpen,
-    setSshDrawerOpen,
-    rulesDrawerOpen,
-    setRulesDrawerOpen,
-    rolesDrawerOpen,
-    setRolesDrawerOpen,
-    pluginsDrawerOpen,
-    setPluginsDrawerOpen,
-    workflowsDrawerOpen,
-    setWorkflowsDrawerOpen,
     anyDrawerOpen,
     closeAllOverlays,
-    openRulesDrawer,
-    openRolesDrawer,
-    openPluginsDrawer,
-    openSkillsDrawerExclusive,
-    toggleSkillsDrawer,
-    toggleSchedulesDrawer,
-    toggleTasksDrawer,
+    handleCloseDrawer,
+    openDrawerExclusive,
+    toggleDrawerExclusive,
+    openDiagnosticsForRun,
     toggleDiagnosticsDrawer,
-    toggleMonitorDrawer,
-    toggleFeedbackDrawer,
-    toggleMemoryDrawer,
     toggleModelPalette,
     toggleSidebar,
-    toggleBudgetDrawer,
-    toggleSshDrawer,
-    toggleSettingsDrawer,
-    togglePluginsDrawer,
-    toggleWorkspaceDrawer,
-    toggleWorkflowsDrawer,
   };
 }

@@ -1,3 +1,9 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of scheduled jobs, per-job run history, and job mutation state
+ * (`jobs`, `runsByJob`, `runningJobId`). Drawer visibility is owned by
+ * `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type {
   AgentRoleInfo,
@@ -9,7 +15,6 @@ import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 interface SchedulesStoreState {
-  open: boolean;
   jobs: ScheduleJob[];
   skills: ScenarioPreset[];
   customRoles: AgentRoleInfo[];
@@ -20,8 +25,7 @@ interface SchedulesStoreState {
   error: string | null;
   notice: string | null;
 
-  openDrawer: () => Promise<void>;
-  close: () => void;
+  clearFeedback: () => void;
   refresh: () => Promise<void>;
   saveJob: (job: ScheduleJob) => Promise<ScheduleJob | null>;
   deleteJob: (jobId: string) => Promise<boolean>;
@@ -31,7 +35,6 @@ interface SchedulesStoreState {
 }
 
 export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
-  open: false,
   jobs: [],
   skills: [],
   customRoles: [],
@@ -42,12 +45,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
   error: null,
   notice: null,
 
-  openDrawer: async () => {
-    set({ open: true, error: null, notice: null });
-    await get().refresh();
-  },
-
-  close: () => set({ open: false }),
+  clearFeedback: () => set({ error: null, notice: null }),
 
   refresh: async () => {
     set({ loading: true, error: null });

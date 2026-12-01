@@ -40,9 +40,6 @@ import type {
   SshExecResult,
   SshHostConfig,
   SshHostSummary,
-  TelemetryConfig,
-  TelemetryMode,
-  TelemetryPreview,
   TokenBudget,
   UserGuardRule,
 } from "@/core/bindings";
@@ -51,7 +48,9 @@ import {
   type HarnessEventName,
   type HarnessEventPayload,
 } from "@/core/transport/httpShell";
-import { createGoalTransport } from "@/core/transport/goalCommands";
+import { createDiagnosticsTransport } from "@/core/transport/diagnosticsCommands";
+import { createSkillsTransport } from "@/core/transport/skillsCommands";
+import { createTasksTransport } from "@/core/transport/tasksCommands";
 import { createWorkspaceTransport } from "@/core/transport/workspaceCommands";
 
 export type { HarnessEventName, HarnessEventPayload };
@@ -83,6 +82,21 @@ export function isLocalGatewayUrl(baseUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Single shared gateway-configuration check (M12 #6 / U-01).
+ * Loopback gateways (Ollama, LM Studio, etc.) do not require an API key;
+ * remote gateways require either a saved keychain key (`hasApiKey`) or inline `apiKey`.
+ */
+export function isGatewayConfigured(
+  config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
+): boolean {
+  if (!config) return false;
+  const baseUrl = config.gatewayBaseUrl.trim();
+  if (!baseUrl) return false;
+  if (isLocalGatewayUrl(baseUrl)) return true;
+  return Boolean(config.hasApiKey || config.apiKey.trim());
 }
 
 export function getPreviewSandboxUrl(env?: {
@@ -624,7 +638,7 @@ export const ipc = {
     });
   },
 
-  // Stage 7: MCP Plugins (6.9), Rules/Roles (6.10), Telemetry (7.3), Diagnose (7.6)
+  // MCP Plugins (6.9), Rules/Roles (6.10), Diagnose (7.6)
   async listPlugins(): Promise<PluginRecord[]> {
     return callCommand<PluginRecord[]>({ cmd: "list_plugins" });
   },
@@ -731,35 +745,13 @@ export const ipc = {
     });
   },
 
-  async getTelemetryConfig(): Promise<TelemetryConfig> {
-    return callCommand<TelemetryConfig>({ cmd: "get_telemetry_config" });
-  },
-
-  async saveTelemetryConfig(config: TelemetryConfig): Promise<TelemetryConfig> {
-    return callCommand<TelemetryConfig>({
-      cmd: "save_telemetry_config",
-      args: { config },
-    });
-  },
-
-  async previewTelemetryPayload(
-    mode?: TelemetryMode | null,
-  ): Promise<TelemetryPreview> {
-    return callCommand<TelemetryPreview>({
-      cmd: "preview_telemetry_payload",
-      args: { mode: mode ?? null },
-    });
-  },
-
-  async flushTelemetryNow(): Promise<boolean> {
-    return callCommand<boolean>({ cmd: "flush_telemetry_now" });
-  },
-
   async runDiagnose(): Promise<DiagnoseReport> {
     return callCommand<DiagnoseReport>({ cmd: "run_diagnose" });
   },
 
-  ...createGoalTransport(callCommand),
+  ...createDiagnosticsTransport(callCommand),
+  ...createSkillsTransport(callCommand),
+  ...createTasksTransport(callCommand),
   ...createWorkspaceTransport(callCommand),
 
   async replayEvents(params: {

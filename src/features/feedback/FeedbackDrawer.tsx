@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bug,
@@ -41,10 +41,17 @@ function statusBadgeVariant(
   }
 }
 
-export function FeedbackDrawer() {
+export function FeedbackDrawer({
+  open,
+  onClose,
+  embedded = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  embedded?: boolean;
+}) {
   const { t: tg } = useI18n();
   const {
-    open,
     activeTab,
     draft,
     submitting,
@@ -56,7 +63,6 @@ export function FeedbackDrawer() {
     statusFilter,
     tagFilter,
     updatingId,
-    close,
     setActiveTab,
     updateDraft,
     addDraftTag,
@@ -117,15 +123,12 @@ export function FeedbackDrawer() {
     }
   };
 
-  return (
-    <Drawer
-      open={open}
-      onClose={close}
-      title={tg("feedback.title")}
-      subtitle={tg("feedback.subtitle")}
-      widthClass="w-full sm:w-[560px]"
-    >
-      <div className="flex flex-col gap-3.5">
+  useEffect(() => {
+    if (open) void loadReports();
+  }, [open, loadReports]);
+
+  const body = (
+    <div className="flex flex-col gap-3.5">
         {/* Tabs */}
         <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2.5">
           <div className="flex items-center gap-1.5">
@@ -567,7 +570,20 @@ export function FeedbackDrawer() {
             )}
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tg("feedback.title")}
+      subtitle={tg("feedback.subtitle")}
+      widthClass="w-full sm:w-[560px]"
+    >
+      {body}
     </Drawer>
   );
 }

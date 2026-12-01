@@ -1,12 +1,15 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of local monitor dashboard snapshot, time-window selection, and
+ * recent trace list (`snapshot`, `windowHours`, `recentTrace`). Drawer
+ * visibility is owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type {
   ErrorHotspot,
   MetricBucket,
   MonitorDashboardSnapshot,
   RunTraceEvent,
-  TelemetryConfig,
-  TelemetryMode,
-  TelemetryPreview,
 } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
@@ -83,49 +86,22 @@ export function computeBucketScale(buckets: ReadonlyArray<MetricBucket>): {
 }
 
 interface MonitorStoreState {
-  open: boolean;
   windowHours: MonitorWindowHours;
   loading: boolean;
   error: string | null;
   snapshot: MonitorDashboardSnapshot | null;
   recentTrace: RunTraceEvent[];
-  telemetryConfig: TelemetryConfig | null;
-  telemetryPreview: TelemetryPreview | null;
-  loadingPreview: boolean;
-  savingTelemetry: boolean;
-  flushingTelemetry: boolean;
-  telemetryNotice: "saved" | "flushed" | "skipped" | null;
 
-  openDrawer: () => Promise<void>;
-  close: () => void;
   setWindowHours: (hours: MonitorWindowHours) => Promise<void>;
   refresh: () => Promise<void>;
-  setTelemetryMode: (mode: TelemetryMode) => Promise<void>;
-  loadTelemetryPreview: (mode: TelemetryMode) => Promise<void>;
-  clearTelemetryPreview: () => void;
-  flushTelemetry: () => Promise<void>;
 }
 
 export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
-  open: false,
   windowHours: 24,
   loading: false,
   error: null,
   snapshot: null,
   recentTrace: [],
-  telemetryConfig: null,
-  telemetryPreview: null,
-  loadingPreview: false,
-  savingTelemetry: false,
-  flushingTelemetry: false,
-  telemetryNotice: null,
-
-  openDrawer: async () => {
-    set({ open: true, telemetryNotice: null, telemetryPreview: null });
-    await get().refresh();
-  },
-
-  close: () => set({ open: false, telemetryPreview: null }),
 
   setWindowHours: async (hours) => {
     set({ windowHours: hours });
@@ -136,74 +112,19 @@ export const useMonitorStore = create<MonitorStoreState>((set, get) => ({
     const { windowHours } = get();
     set({ loading: true, error: null });
     try {
-      const [snapshot, recentTrace, telemetryConfig] = await Promise.all([
+      const [snapshot, recentTrace] = await Promise.all([
         ipc.getMonitorDashboard(windowHours),
         ipc.getRunTrace({ limit: 40 }),
-        ipc.getTelemetryConfig(),
       ]);
       set({
         snapshot,
         recentTrace,
-        telemetryConfig,
         loading: false,
       });
     } catch (err) {
       set({
         error: extractErrorMessage(err),
         loading: false,
-      });
-    }
-  },
-
-  setTelemetryMode: async (mode) => {
-    const current = get().telemetryConfig;
-    set({ savingTelemetry: true, error: null, telemetryNotice: null });
-    try {
-      const saved = await ipc.saveTelemetryConfig({
-        mode,
-        endpoint: current?.endpoint ?? "",
-        updatedAt: new Date().toISOString(),
-      });
-      set({
-        telemetryConfig: saved,
-        savingTelemetry: false,
-        telemetryNotice: "saved",
-      });
-    } catch (err) {
-      set({
-        savingTelemetry: false,
-        error: extractErrorMessage(err),
-      });
-    }
-  },
-
-  loadTelemetryPreview: async (mode) => {
-    set({ loadingPreview: true, error: null });
-    try {
-      const preview = await ipc.previewTelemetryPayload(mode);
-      set({ telemetryPreview: preview, loadingPreview: false });
-    } catch (err) {
-      set({
-        loadingPreview: false,
-        error: extractErrorMessage(err),
-      });
-    }
-  },
-
-  clearTelemetryPreview: () => set({ telemetryPreview: null }),
-
-  flushTelemetry: async () => {
-    set({ flushingTelemetry: true, error: null, telemetryNotice: null });
-    try {
-      const sent = await ipc.flushTelemetryNow();
-      set({
-        flushingTelemetry: false,
-        telemetryNotice: sent ? "flushed" : "skipped",
-      });
-    } catch (err) {
-      set({
-        flushingTelemetry: false,
-        error: extractErrorMessage(err),
       });
     }
   },

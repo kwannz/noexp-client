@@ -451,7 +451,31 @@ export function Dialog({
   );
 }
 
-// --- Slide-over Drawer / Sheet (anchored below TopNav at top-[52px] z-40 so TopNav toggles stay clickable) ---
+// --- Single Shared Drawer Backdrop (M12 #6: prevents double-backdrop darkening on drawer switches) ---
+export function DrawerBackdrop({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { mounted, visible } = useAnimatedMount(open, 200);
+  if (!mounted) return null;
+
+  return (
+    <div
+      data-testid="drawer-backdrop"
+      aria-hidden="true"
+      onMouseDown={onClose}
+      className={cn(
+        "fixed top-[52px] inset-x-0 bottom-0 z-[39] bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-[200ms] ease-apple-out",
+        visible ? "opacity-100" : "opacity-0 pointer-events-none",
+      )}
+    />
+  );
+}
+
+// --- Slide-over Drawer / Sheet (anchored below TopNav at top-[52px] z-40; backdrop owned by single DrawerBackdrop) ---
 export function Drawer({
   open,
   onClose,
@@ -477,12 +501,9 @@ export function Drawer({
   return (
     <div
       className={cn(
-        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end bg-[var(--bg-backdrop)] backdrop-blur-[2px] transition-opacity duration-[200ms] ease-apple-out",
-        visible ? "opacity-100" : "opacity-0 pointer-events-none",
+        "fixed top-[52px] inset-x-0 bottom-0 z-40 flex justify-end pointer-events-none transition-opacity duration-[200ms] ease-apple-out",
+        visible ? "opacity-100" : "opacity-0",
       )}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
       <div
         ref={drawerRef}
@@ -491,7 +512,7 @@ export function Drawer({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[240ms] ease-spring focus:outline-none",
+          "pointer-events-auto flex h-full max-w-[100vw] flex-col bg-surface border-l border-hairline shadow-popover transition-transform duration-[240ms] ease-spring focus:outline-none",
           visible ? "translate-x-0" : "translate-x-full",
           widthClass,
         )}

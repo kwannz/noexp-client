@@ -1,0 +1,113 @@
+import { Activity, CalendarClock, ListTodo } from "lucide-react";
+import { useI18n } from "@/core/i18n";
+import { useLayoutStore, type TasksHubTab } from "@/core/layoutStore";
+import { Drawer, SegmentedControl } from "@/ui/primitives";
+import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
+import { TasksDrawer } from "@/features/tasks/TasksDrawer";
+import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
+import {
+  partitionBackgroundTasks,
+  useWorkflowStore,
+} from "@/features/workflows/store";
+
+export interface TasksHubDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  activeConvId: string | null;
+  onInspectRun: (runId: string) => void;
+  onSelectConversation?: (conversationId: string) => void;
+  onWorkflowChanged?: () => void;
+}
+
+/**
+ * Consolidated Tasks entry (M12 #7):
+ * Composes Todos/Work Tasks, Plan-First Workflows + Background Jobs, and
+ * Scheduled Jobs inside one tabbed drawer in `src/app/` with zero cross-`features/` imports.
+ */
+export function TasksHubDrawer({
+  open,
+  onClose,
+  activeConvId,
+  onInspectRun,
+  onSelectConversation,
+  onWorkflowChanged,
+}: TasksHubDrawerProps) {
+  const { t } = useI18n();
+  const activeTab = useLayoutStore((s) => s.tasksTab);
+  const setTasksTab = useLayoutStore((s) => s.setTasksTab);
+  const bgTasks = useWorkflowStore((s) => s.tasks);
+  const activeBgCount = partitionBackgroundTasks(bgTasks).active.length;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={t("tasks.hubTitle")}
+      subtitle={t("tasks.hubSubtitle")}
+      widthClass="w-full sm:w-[620px]"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-1">
+          <SegmentedControl<TasksHubTab>
+            value={activeTab}
+            onChange={setTasksTab}
+            size="xs"
+            className="w-full"
+            options={[
+              {
+                value: "tasks",
+                label: t("tasks.tab.tasks"),
+                icon: <ListTodo className="h-3.5 w-3.5 text-accent-emerald" />,
+              },
+              {
+                value: "workflows",
+                label: t("tasks.tab.workflows"),
+                icon: <Activity className="h-3.5 w-3.5 text-accent-cool" />,
+                dotColor: activeBgCount > 0 ? "bg-accent-cool" : undefined,
+                dotPulse: activeBgCount > 0,
+              },
+              {
+                value: "schedules",
+                label: t("tasks.tab.schedules"),
+                icon: <CalendarClock className="h-3.5 w-3.5 text-accent-warm" />,
+              },
+            ]}
+          />
+        </div>
+
+        {activeTab === "tasks" && (
+          <TasksDrawer
+            embedded
+            open={open}
+            onClose={onClose}
+            onInspectRun={onInspectRun}
+          />
+        )}
+
+        {activeTab === "workflows" && (
+          <WorkflowDrawer
+            embedded
+            open={open}
+            onClose={onClose}
+            conversationId={activeConvId}
+            onOpenTrace={(runId) => {
+              if (runId) onInspectRun(runId);
+            }}
+            onSelectConversation={onSelectConversation}
+            onWorkflowChanged={() => onWorkflowChanged?.()}
+          />
+        )}
+
+        {activeTab === "schedules" && (
+          <SchedulesDrawer
+            embedded
+            open={open}
+            onClose={onClose}
+            activeConversationId={activeConvId}
+            onInspectRun={onInspectRun}
+          />
+        )}
+      </div>
+    </Drawer>
+  );
+}

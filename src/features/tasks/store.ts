@@ -1,3 +1,8 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of personal todos (`todos`), hierarchical work tasks (`tasks`),
+ * and their filter/tab state. Drawer visibility is owned by `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type {
   ScenarioPreset,
@@ -14,7 +19,6 @@ import {
 } from "@/features/tasks/taskLogic";
 
 interface TasksStoreState {
-  open: boolean;
   activeTab: "todos" | "tasks";
   todos: TodoItem[];
   tasks: WorkTaskItem[];
@@ -29,8 +33,7 @@ interface TasksStoreState {
   taskRoleFilter: string;
   taskTagFilter: string | null;
 
-  openDrawer: (tab?: "todos" | "tasks") => Promise<void>;
-  close: () => void;
+  clearFeedback: () => void;
   setActiveTab: (tab: "todos" | "tasks") => void;
   setIncludeDone: (include: boolean) => void;
   setTodoTagFilter: (tag: string | null) => void;
@@ -58,7 +61,6 @@ interface TasksStoreState {
 }
 
 export const useTasksStore = create<TasksStoreState>((set, get) => ({
-  open: false,
   activeTab: "todos",
   todos: [],
   tasks: [],
@@ -73,17 +75,7 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
   taskRoleFilter: "all",
   taskTagFilter: null,
 
-  openDrawer: async (tab) => {
-    set((state) => ({
-      open: true,
-      activeTab: tab ?? state.activeTab,
-      error: null,
-      notice: null,
-    }));
-    await get().refresh();
-  },
-
-  close: () => set({ open: false }),
+  clearFeedback: () => set({ error: null, notice: null }),
 
   setActiveTab: (activeTab) => set({ activeTab, notice: null }),
   setIncludeDone: (includeDone) => set({ includeDone }),

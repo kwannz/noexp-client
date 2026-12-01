@@ -1,10 +1,15 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of run-trace diagnostics events (`events`, `selectedRunId`) and
+ * system self-check results (`diagnoseReport`). Drawer visibility is owned by
+ * `useLayoutStore`.
+ */
 import { create } from "zustand";
 import type { DiagnoseReport, RunTraceEvent } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 interface DiagnosticsState {
-  open: boolean;
   loading: boolean;
   error: string | null;
   selectedRunId: string | null;
@@ -12,14 +17,12 @@ interface DiagnosticsState {
   diagnoseReport: DiagnoseReport | null;
   diagnoseLoading: boolean;
   diagnoseError: string | null;
-  openForRun: (runId?: string | null) => Promise<void>;
-  close: () => void;
+  loadForRun: (runId?: string | null) => Promise<void>;
   refresh: (params?: { runId?: string | null; conversationId?: string | null }) => Promise<void>;
   runDiagnose: () => Promise<void>;
 }
 
 export const useDiagnosticsStore = create<DiagnosticsState>((set, get) => ({
-  open: false,
   loading: false,
   error: null,
   selectedRunId: null,
@@ -28,12 +31,10 @@ export const useDiagnosticsStore = create<DiagnosticsState>((set, get) => ({
   diagnoseLoading: false,
   diagnoseError: null,
 
-  openForRun: async (runId = null) => {
-    set({ open: true, selectedRunId: runId });
+  loadForRun: async (runId = null) => {
+    set({ selectedRunId: runId });
     await get().refresh({ runId });
   },
-
-  close: () => set({ open: false }),
 
   refresh: async (params) => {
     const runId = params?.runId ?? get().selectedRunId;

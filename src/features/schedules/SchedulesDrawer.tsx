@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarClock,
@@ -33,17 +33,22 @@ import {
 import { useSchedulesStore } from "@/features/schedules/store";
 
 export interface SchedulesDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  embedded?: boolean;
   activeConversationId?: string | null;
   onInspectRun?: (runId: string) => void;
 }
 
 export function SchedulesDrawer({
+  open,
+  onClose,
+  embedded = false,
   activeConversationId = null,
   onInspectRun,
 }: SchedulesDrawerProps) {
   const { t: tp } = useI18n();
   const {
-    open,
     jobs,
     skills,
     customRoles,
@@ -53,7 +58,7 @@ export function SchedulesDrawer({
     runningJobId,
     error,
     notice,
-    close,
+    clearFeedback,
     refresh,
     saveJob,
     deleteJob,
@@ -61,6 +66,13 @@ export function SchedulesDrawer({
     runNow,
     loadRuns,
   } = useSchedulesStore();
+
+  useEffect(() => {
+    if (open) {
+      clearFeedback();
+      void refresh();
+    }
+  }, [open, clearFeedback, refresh]);
 
   const [editingJob, setEditingJob] = useState<ScheduleJob | null>(null);
   const [intervalVal, setIntervalVal] = useState(1);
@@ -179,15 +191,8 @@ export function SchedulesDrawer({
         : null
     : null;
 
-  return (
-    <Drawer
-      open={open}
-      onClose={close}
-      title={tp("schedules.title")}
-      subtitle={tp("schedules.subtitle")}
-      widthClass="w-full sm:w-[600px]"
-    >
-      <div className="flex flex-col gap-3.5">
+  const body = (
+    <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between gap-2">
           <Button
             size="xs"
@@ -663,7 +668,20 @@ export function SchedulesDrawer({
             })}
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tp("schedules.title")}
+      subtitle={tp("schedules.subtitle")}
+      widthClass="w-full sm:w-[600px]"
+    >
+      {body}
     </Drawer>
   );
 }

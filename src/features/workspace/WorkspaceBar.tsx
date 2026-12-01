@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "@/core/i18n";
+import { useLayoutStore } from "@/core/layoutStore";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -22,7 +23,6 @@ import {
   useWorkspaceStore,
   validateBranchName,
 } from "@/features/workspace/store";
-import { DiffCheckpointDrawer } from "@/features/workspace/DiffCheckpointDrawer";
 
 export interface WorkspaceBarProps {
   conversationId: string | null;
@@ -45,8 +45,6 @@ export function WorkspaceBar({
   const loadingStatus = useWorkspaceStore((s) => s.loadingStatus);
   const mutating = useWorkspaceStore((s) => s.mutating);
   const error = useWorkspaceStore((s) => s.error);
-  const drawerOpen = useWorkspaceStore((s) => s.drawerOpen);
-  const setDrawerOpen = useWorkspaceStore((s) => s.setDrawerOpen);
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
   const bindWorkspace = useWorkspaceStore((s) => s.bindWorkspace);
   const createWorktree = useWorkspaceStore((s) => s.createWorktree);
@@ -239,7 +237,9 @@ export function WorkspaceBar({
                 size="xs"
                 data-testid="workspace-diff-button"
                 onClick={() =>
-                  onOpenDiffDrawer ? onOpenDiffDrawer() : setDrawerOpen(true)
+                  onOpenDiffDrawer
+                    ? onOpenDiffDrawer()
+                    : useLayoutStore.getState().toggleDrawer("workspace")
                 }
               >
                 <FileDiff className="h-3 w-3" />
@@ -368,14 +368,6 @@ export function WorkspaceBar({
           <Check className="h-3.5 w-3.5 shrink-0" />
           <span>{barNotice}</span>
         </div>
-      )}
-
-      {!onOpenDiffDrawer && (
-        <DiffCheckpointDrawer
-          open={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
-          conversationId={conversationId}
-        />
       )}
     </div>
   );

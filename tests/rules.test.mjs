@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 
 const rootDir = path.resolve(".");
-const outDir = path.resolve(".test-cache-stage7-rules-telemetry");
+const outDir = path.resolve(".test-cache-rules");
 
 async function loadTsModule(entryRelPath, outFileName) {
   await build({
@@ -71,16 +72,26 @@ test("[6.10] UserRuleAction binding has only ask|deny and Rules/Roles drawers ob
   );
 });
 
-test("[7.3][7.6] Telemetry defaults to off with explicit FullLogs confirmation, preview, and Diagnostics self-check", async () => {
-  const [telemetrySrc, settingsSrc, diagSrc, diagStoreSrc] = await Promise.all([
-    readFile(
-      path.join(rootDir, "src/features/settings/TelemetrySection.tsx"),
-      "utf8",
-    ),
+test("[2.6][7.6] Remote telemetry UI/bindings are removed and Diagnostics self-check remains wired", async () => {
+  assert.equal(
+    existsSync(path.join(rootDir, "src/features/settings/TelemetrySection.tsx")),
+    false,
+    "TelemetrySection.tsx must be deleted (Card 2 #6)",
+  );
+  for (const removed of ["TelemetryConfig.ts", "TelemetryMode.ts", "TelemetryPreview.ts"]) {
+    assert.equal(
+      existsSync(path.join(rootDir, "src/core/bindings", removed)),
+      false,
+      `${removed} must be deleted (Card 2 #6)`,
+    );
+  }
+
+  const [settingsSrc, transportSrc, diagSrc, diagStoreSrc] = await Promise.all([
     readFile(
       path.join(rootDir, "src/features/settings/SettingsDrawer.tsx"),
       "utf8",
     ),
+    readFile(path.join(rootDir, "src/core/transport/index.ts"), "utf8"),
     readFile(
       path.join(rootDir, "src/features/diagnostics/DiagnosticsDrawer.tsx"),
       "utf8",
@@ -91,18 +102,14 @@ test("[7.3][7.6] Telemetry defaults to off with explicit FullLogs confirmation, 
     ),
   ]);
 
-  assert.match(telemetrySrc, /mode:\s*"off"/);
-  assert.match(telemetrySrc, /confirmFullLogs/);
-  assert.match(telemetrySrc, /ipc\.previewTelemetryPayload/);
-  assert.match(telemetrySrc, /ipc\.flushTelemetryNow/);
-  assert.match(settingsSrc, /<TelemetrySection/);
-
+  assert.doesNotMatch(settingsSrc, /TelemetrySection/);
+  assert.doesNotMatch(transportSrc, /telemetry/i);
   assert.match(diagStoreSrc, /ipc\.runDiagnose/);
   assert.match(diagSrc, /runDiagnose/);
   assert.match(diagSrc, /diagnoseReport/);
 });
 
-test("[6.10][7.3][7.6] Trilingual i18n parity and 8/8 ENFORCED gates pass with 0 errors and 0 warnings", async () => {
+test("[6.10][2.6][7.6] Trilingual i18n parity, zero telemetry.* keys, and 8/8 ENFORCED gates pass", async () => {
   const [{ en }, { zhCN }, { zhTW }] = await Promise.all([
     loadTsModule("src/core/i18n/en.ts", "i18nEn7b.mjs"),
     loadTsModule("src/core/i18n/zh-CN.ts", "i18nZhCn7b.mjs"),
@@ -112,15 +119,19 @@ test("[6.10][7.3][7.6] Trilingual i18n parity and 8/8 ENFORCED gates pass with 0
   const enKeys = Object.keys(en).sort();
   assert.deepEqual(Object.keys(zhCN).sort(), enKeys);
   assert.deepEqual(Object.keys(zhTW).sort(), enKeys);
+  assert.equal(
+    enKeys.filter((k) => k.startsWith("telemetry.")).length,
+    0,
+    "All telemetry.* i18n keys must be removed (Card 2 #6)",
+  );
 
-  const stage7bKeys = enKeys.filter(
+  const ruleRoleDiagKeys = enKeys.filter(
     (k) =>
       k.startsWith("rules.") ||
       k.startsWith("roles.") ||
-      k.startsWith("telemetry.") ||
       k.startsWith("diagnose."),
   );
-  assert.ok(stage7bKeys.length >= 60, "Expected >= 60 Stage 7B i18n keys");
+  assert.ok(ruleRoleDiagKeys.length >= 45, "Expected >= 45 rules/roles/diagnose i18n keys");
 
   const forbidden = /\b(harness|HITL|offload|Prism|dispatch|RAG)\b/i;
   for (const [locale, dict] of [
@@ -128,7 +139,7 @@ test("[6.10][7.3][7.6] Trilingual i18n parity and 8/8 ENFORCED gates pass with 0
     ["zh-CN", zhCN],
     ["zh-TW", zhTW],
   ]) {
-    for (const k of stage7bKeys) {
+    for (const k of ruleRoleDiagKeys) {
       assert.doesNotMatch(
         dict[k],
         forbidden,

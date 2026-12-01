@@ -199,7 +199,7 @@ function finalizeSubtree(
 
 /**
  * Build a multi-level delegated run trace tree from flat `RunTraceEvent` rows.
- * Backward-compatible with `tests/stage3-shell-ux.test.mjs` while enriching every
+ * Backward-compatible with `tests/shell-ux.test.mjs` while enriching every
  * node with role, rework round, duration, outcome, and error code metadata.
  */
 export function buildRunTraceTree(events: RunTraceEvent[]): RunTraceGroup[] {

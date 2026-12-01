@@ -235,7 +235,7 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401
   assert.ok(receivedPhases.includes("completed"));
 });
 
-test("[Goal-1B] useGlobalShortcuts Escape stack covers all 10 new drawers and preserves top-most priority", async () => {
+test("[Goal-1B] useGlobalShortcuts Escape stack covers all drawers via unified activeDrawer and preserves top-most priority", async () => {
   const { resolveTopEscapeSurface } = await loadTsModule(
     "src/app/useGlobalShortcuts.ts",
     "useGlobalShortcuts.mjs",
@@ -243,52 +243,55 @@ test("[Goal-1B] useGlobalShortcuts Escape stack covers all 10 new drawers and pr
 
   const base = {
     modelPaletteOpen: false,
-    feedbackDrawerOpen: false,
-    monitorDrawerOpen: false,
-    diagnosticsDrawerOpen: false,
-    memoryDrawerOpen: false,
-    pluginsDrawerOpen: false,
-    rulesDrawerOpen: false,
-    rolesDrawerOpen: false,
-    skillsDrawerOpen: false,
-    schedulesDrawerOpen: false,
-    tasksDrawerOpen: false,
-    settingsDrawerOpen: false,
-    sshDrawerOpen: false,
-    budgetDrawerOpen: false,
+    activeDrawer: null,
     isCompactViewport: false,
     splitOpen: false,
     sidebarOpen: false,
   };
 
   assert.equal(resolveTopEscapeSurface(base), null);
-  assert.equal(
-    resolveTopEscapeSurface({ ...base, feedbackDrawerOpen: true, monitorDrawerOpen: true }),
-    "feedback",
-  );
-  assert.equal(
-    resolveTopEscapeSurface({ ...base, monitorDrawerOpen: true, diagnosticsDrawerOpen: true }),
-    "monitor",
-  );
-  for (const [prop, expected] of [
-    ["diagnosticsDrawerOpen", "diagnostics"],
-    ["memoryDrawerOpen", "memory"],
-    ["pluginsDrawerOpen", "plugins"],
-    ["rulesDrawerOpen", "rules"],
-    ["rolesDrawerOpen", "roles"],
-    ["skillsDrawerOpen", "skills"],
-    ["schedulesDrawerOpen", "schedules"],
-    ["tasksDrawerOpen", "tasks"],
+  for (const drawerId of [
+    "diagnostics",
+    "memory",
+    "plugins",
+    "rules",
+    "roles",
+    "skills",
+    "tasks",
+    "workspace",
+    "settings",
+    "ssh",
+    "budget",
   ]) {
-    assert.equal(resolveTopEscapeSurface({ ...base, [prop]: true }), expected);
+    assert.equal(
+      resolveTopEscapeSurface({ ...base, activeDrawer: drawerId }),
+      drawerId,
+    );
   }
   assert.equal(
     resolveTopEscapeSurface({
       ...base,
       modelPaletteOpen: true,
-      feedbackDrawerOpen: true,
+      activeDrawer: "diagnostics",
     }),
     "modelPalette",
+  );
+  assert.equal(
+    resolveTopEscapeSurface({
+      ...base,
+      isCompactViewport: true,
+      splitOpen: true,
+      sidebarOpen: true,
+    }),
+    "compactSplit",
+  );
+  assert.equal(
+    resolveTopEscapeSurface({
+      ...base,
+      isCompactViewport: true,
+      sidebarOpen: true,
+    }),
+    "compactSidebar",
   );
 });
 
@@ -382,7 +385,7 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
     }
   }
 
-  // Feature isolation (Rule 4), IME guard (D-01), §7.3 FullLogs confirm gate, and Rule 1 honest flush status
+  // Feature isolation (Rule 4), IME guard (D-01), and remote telemetry removal (Card 2 #6)
   const [authSrc, fbSrc, monSrc, monStoreSrc] = await Promise.all([
     readFile(path.join(rootDir, "src/features/auth/WebUnlockScreen.tsx"), "utf8"),
     readFile(path.join(rootDir, "src/features/feedback/FeedbackDrawer.tsx"), "utf8"),
@@ -394,26 +397,8 @@ test("[Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot fo
   assert.doesNotMatch(authSrc, /@\/features\/(feedback|monitor|diagnostics|chat)/);
   assert.doesNotMatch(fbSrc, /@\/features\/(auth|monitor|diagnostics|chat)/);
   assert.doesNotMatch(monSrc, /@\/features\/(auth|feedback|diagnostics|chat)/);
-  assert.match(
-    monSrc,
-    /pendingFullLogsConfirm/,
-    "MonitorDrawer must gate full_logs behind explicit confirmation before saving",
-  );
-  assert.match(
-    monSrc,
-    /loadTelemetryPreview\("full_logs"\)/,
-    "MonitorDrawer must support previewing full_logs payload before enabling",
-  );
-  assert.match(
-    monStoreSrc,
-    /const sent = await ipc\.flushTelemetryNow\(\)/,
-    "monitor store must check boolean result of flushTelemetryNow",
-  );
-  assert.match(
-    monStoreSrc,
-    /sent \? "flushed" : "skipped"/,
-    "monitor store must honestly distinguish flushed vs skipped",
-  );
+  assert.doesNotMatch(monSrc, /telemetry/i, "MonitorDrawer must not contain removed remote telemetry controls");
+  assert.doesNotMatch(monStoreSrc, /telemetry/i, "monitor store must not contain removed remote telemetry state");
 
   const { runAllChecks } = await import("../scripts/check.mjs");
   const report = await runAllChecks(rootDir);

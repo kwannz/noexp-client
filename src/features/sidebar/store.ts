@@ -1,3 +1,8 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of delayed conversation deletion undo staging (`pendingDelete`)
+ * and optimistic conversation title hints (`titleHints`).
+ */
 import { create } from "zustand";
 
 export const UNDO_DELETE_DELAY_MS = 5000;

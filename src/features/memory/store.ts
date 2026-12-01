@@ -1,3 +1,8 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of memory palace registry (`palaces`), active palace selection,
+ * per-conversation mount lists (`mountedByConversation`), and loaded entries.
+ */
 import { create } from "zustand";
 import type { MemoryEntry, PalaceConfig } from "@/core/bindings";
 import {

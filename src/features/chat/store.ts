@@ -1,10 +1,17 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of transient composer draft helpers (`currentDraft`, `stashedDraft`,
+ * `enhancedSnapshot`, `pendingGatewaySend`, and mirrored `gatewayConfigured`).
+ */
 import { create } from "zustand";
 import type {
   Attachment,
   ConversationTreeView,
   GlobalConfig,
 } from "@/core/bindings";
-import { isLocalGatewayUrl } from "@/core/transport";
+import { isGatewayConfigured } from "@/core/transport";
+
+export { isGatewayConfigured };
 
 /**
  * Returns true when the currently open conversation is already empty and has
@@ -19,21 +26,6 @@ export function shouldReuseEmptyConversation(
   if (treeView.activePath.length > 0) return false;
   if (Object.keys(treeView.nodes).length > 0) return false;
   return (treeView.conversation.presetId ?? null) === (requestedPresetId ?? null);
-}
-
-/**
- * Checks whether the gateway has enough configuration to send live requests (U-01).
- * Loopback gateways (Ollama, LM Studio, etc.) do not require an API key;
- * remote gateways require either a saved keychain key (`hasApiKey`) or inline `apiKey`.
- */
-export function isGatewayConfigured(
-  config: Pick<GlobalConfig, "gatewayBaseUrl" | "apiKey" | "hasApiKey"> | null,
-): boolean {
-  if (!config) return false;
-  const baseUrl = config.gatewayBaseUrl.trim();
-  if (!baseUrl) return false;
-  if (isLocalGatewayUrl(baseUrl)) return true;
-  return Boolean(config.hasApiKey || config.apiKey.trim());
 }
 
 /**

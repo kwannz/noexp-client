@@ -1,3 +1,7 @@
+/**
+ * Single Source of Truth (M12 #6):
+ * Sole owner of the three-layer safety rules snapshot (`snapshot`).
+ */
 import { create } from "zustand";
 import type {
   GuardRuleException,

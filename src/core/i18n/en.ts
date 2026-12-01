@@ -432,7 +432,7 @@ export const en = {
   "toast.openSettings": "Open Settings",
 
   // Stage 3: Diagnostics, 7.1 Errors, Unsaved Settings, Units & Estimated Badges
-  "nav.diagnosticsTooltip": "Diagnostics & Run Timeline",
+  "nav.diagnosticsTooltip": "Diagnostics (Trace · Monitor · Feedback)",
   "nav.toggleDiagnosticsAria": "Open diagnostics drawer",
   "nav.multiplierTooltip": "Billing multiplier ({mult}× base gateway rate)",
   "nav.estimatedModel": "Estimated specs",
@@ -727,7 +727,7 @@ export const en = {
   "delegate.copyRefId": "Copy ID",
   "delegate.toolRoleLabel": "Delegated Output",
 
-  // Stage 7B: Safety Rules (6.10), Agent Roles (6.10), Telemetry (7.3), Self-Check (7.6)
+  // Safety Rules (6.10), Agent Roles (6.10), Self-Check (7.6)
   "rules.title": "Safety Rules",
   "rules.subtitle": "Fixed safeguards are read-only; customize default exceptions or add Ask/Deny rules",
   "rules.fixedSection": "Fixed Safeguards (Read-only)",
@@ -776,25 +776,6 @@ export const en = {
   "settings.openRules": "Safety Rules",
   "settings.openRoles": "Agent Roles",
   "settings.governanceTitle": "Governance & Customization",
-  "telemetry.title": "Remote Reporting",
-  "telemetry.subtitle": "Off by default. Choose whether to share anonymized metrics or sanitized logs to your endpoint.",
-  "telemetry.mode.off": "Off (Default)",
-  "telemetry.mode.stats": "Stats Only",
-  "telemetry.mode.full_logs": "Sanitized Logs",
-  "telemetry.mode.statsDesc": "Allowlisted event names, error codes, phase, counts, duration, and version only.",
-  "telemetry.mode.fullLogsDesc": "Sanitized diagnostic logs. Never includes chat messages or API keys.",
-  "telemetry.endpointLabel": "Reporting Endpoint URL",
-  "telemetry.endpointPlaceholder": "https://your-collector.example/ingest",
-  "telemetry.fullLogsConfirmTitle": "Confirm Sanitized Logs Mode",
-  "telemetry.fullLogsConfirmBody": "Sanitized logs may still contain visited URLs, hostnames, and tool parameters (chat content and API keys are always excluded). Continue?",
-  "telemetry.fullLogsConfirmAccept": "Enable Sanitized Logs",
-  "telemetry.preview": "Preview Payload",
-  "telemetry.flushNow": "Send Test Batch",
-  "telemetry.save": "Save Reporting",
-  "telemetry.saved": "Reporting settings saved",
-  "telemetry.flushedOk": "Uploaded telemetry batch",
-  "telemetry.flushedSkipped": "No batch sent (disabled, empty, or endpoint unreachable)",
-  "telemetry.previewRecords": "{count} records in preview",
 
   "diagnose.runCheck": "Self-Check",
   "diagnose.running": "Checking…",

@@ -49,6 +49,7 @@ import {
 export interface WorkflowDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   conversationId: string | null;
   onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
   onSelectConversation?: (conversationId: string) => void;
@@ -68,6 +69,7 @@ const TASK_KIND_ICON: Record<BackgroundTaskKind, typeof Activity> = {
 export function WorkflowDrawer({
   open,
   onClose,
+  embedded = false,
   conversationId,
   onOpenTrace,
   onSelectConversation,
@@ -215,15 +217,8 @@ export function WorkflowDrawer({
     }
   };
 
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={tr("bg.drawerTitle")}
-      subtitle={tr("bg.drawerSubtitle")}
-      widthClass="w-full sm:w-[580px]"
-    >
-      <div className="space-y-6">
+  const body = (
+    <div className="space-y-6">
         {error && (
           <div className="flex items-center gap-2 rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose">
             <AlertCircle className="h-4 w-4 shrink-0" />
@@ -688,7 +683,20 @@ export function WorkflowDrawer({
             </div>
           )}
         </section>
-      </div>
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={tr("bg.drawerTitle")}
+      subtitle={tr("bg.drawerSubtitle")}
+      widthClass="w-full sm:w-[580px]"
+    >
+      {body}
     </Drawer>
   );
 }
