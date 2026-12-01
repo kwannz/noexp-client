@@ -2,6 +2,10 @@ use serde_json::{json, Value};
 
 use crate::tools::delegate::{delegate_schema, BuiltInRole, DELEGATE_TOOL_NAME};
 use crate::tools::request_capability::{request_capability_schema, REQUEST_CAPABILITY_TOOL_NAME};
+use crate::tools::workspace_tools::{
+    workspace_read_schema, workspace_terminal_schema, workspace_write_schema,
+    WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
+};
 
 /// Single canonical tool declaration (Rule 5 / A-07).
 /// Both OpenAI (`type: "function"`) and Anthropic Claude (`input_schema`) tool lists
@@ -179,6 +183,39 @@ pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
         });
     }
 
+    specs
+}
+
+/// Canonical `ToolSpec` declarations for sandboxed local workspace tools (v0.4.0).
+pub fn workspace_tool_specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: WORKSPACE_READ_TOOL_NAME,
+            description: "Read a file inside the bound project workspace or Git worktree (sandboxed; rejects traversal and sensitive secret files).",
+            parameters: workspace_read_schema(),
+        },
+        ToolSpec {
+            name: WORKSPACE_WRITE_TOOL_NAME,
+            description: "Write a file inside the bound project workspace or Git worktree (governed by the active 4-tier PermissionMode and sandbox).",
+            parameters: workspace_write_schema(),
+        },
+        ToolSpec {
+            name: WORKSPACE_TERMINAL_TOOL_NAME,
+            description: "Execute a shell command in the bound project workspace or Git worktree (governed by PermissionMode, prefix allow/deny rules, and Fixed safety baseline).",
+            parameters: workspace_terminal_schema(),
+        },
+    ]
+}
+
+/// Builds canonical tool specs including local workspace tools when a project directory is bound.
+pub fn active_tool_specs_with_workspace(
+    flags: ActiveToolFlags,
+    enable_workspace: bool,
+) -> Vec<ToolSpec> {
+    let mut specs = active_tool_specs_with_flags(flags);
+    if enable_workspace {
+        specs.extend(workspace_tool_specs());
+    }
     specs
 }
 

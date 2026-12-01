@@ -48,6 +48,7 @@ struct PendingAsk {
 struct AskGateState {
     pending: HashMap<String, PendingAsk>,
     approved_for_run: HashSet<(String, &'static str, String)>,
+    allowed_session_prefixes: HashMap<String, Vec<String>>,
     next_waiter_id: u64,
 }
 
@@ -341,6 +342,22 @@ impl AskGate {
                         ));
                     }
                 }
+                if let KernelDecision::AllowSessionPrefix { ref prefix } = decision {
+                    let clean = prefix.trim();
+                    if pending.request.rule_layer != Some(RuleLayer::Fixed)
+                        && !clean.is_empty()
+                        && crate::guard::workspace_sandbox::check_fixed_command_baseline(clean)
+                            .is_none()
+                    {
+                        let list = state
+                            .allowed_session_prefixes
+                            .entry(pending.request.conversation_id.clone())
+                            .or_insert_with(Vec::new);
+                        if !list.iter().any(|existing| existing == clean) {
+                            list.push(clean.to_string());
+                        }
+                    }
+                }
             }
             removed
         };
@@ -371,6 +388,34 @@ impl AskGate {
             }
         }
         Ok(delivered)
+    }
+
+    /// Returns all command prefixes approved for this conversation session via `AllowSessionPrefix`.
+    pub fn session_allowed_prefixes(&self, conversation_id: &str) -> Vec<String> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .allowed_session_prefixes
+            .get(conversation_id)
+            .cloned()
+            .unwrap_or_else(Vec::new)
+    }
+
+    /// Returns true if `command` is covered by a session-level `AllowSessionPrefix` decision.
+    pub fn is_prefix_allowed_for_session(&self, conversation_id: &str, command: &str) -> bool {
+        let prefixes = self.session_allowed_prefixes(conversation_id);
+        crate::guard::workspace_sandbox::matches_any_command_prefix(command, &prefixes, true)
+    }
+
+    /// Clears session-level `AllowSessionPrefix` approvals for a conversation.
+    pub fn clear_session_prefixes(&self, conversation_id: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.allowed_session_prefixes.remove(conversation_id);
     }
 
     /// Backwards-compatible resolver (`approved: bool, note: Option<String>`).

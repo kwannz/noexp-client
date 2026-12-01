@@ -1,0 +1,442 @@
+//! Sandboxed project workspace tools (`workspace_read_file`, `workspace_write_file`,
+//! `workspace_terminal_exec`) (v0.4.0, Layer 1).
+//!
+//! Strictly obeys Rule 3 (`CORE_LAYER_ORDER = 1`): imports only `crate::guard`, `kernel`,
+//! and `std`/`serde_json`/`chrono`/`uuid`/`tokio`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::guard::{
+    evaluate_workspace_action, resolve_sandboxed_path, AskGate, AskOutcome, PermissionVerdict,
+    WorkspaceAction,
+};
+use kernel::{
+    AppError, AppResult, ApprovalRequest, AskKind, ErrorClass, EventSink, GlobalConfig,
+    HarnessEvent, OffloadedRef, PermissionMode, RunTraceEvent, Store, TerminalExecRequest,
+    TerminalExecResult, TerminalStreamChunkPayload, WorkspaceHost, DEFAULT_OFFLOAD_INLINE_CHARS,
+};
+
+pub const WORKSPACE_READ_TOOL_NAME: &str = "workspace_read_file";
+pub const WORKSPACE_WRITE_TOOL_NAME: &str = "workspace_write_file";
+pub const WORKSPACE_TERMINAL_TOOL_NAME: &str = "workspace_terminal_exec";
+
+/// Execution context for sandboxed workspace tools.
+pub struct WorkspaceToolContext<'a> {
+    pub workspace_root: &'a Path,
+    pub conversation_id: &'a str,
+    pub run_id: &'a str,
+    pub permission_mode: PermissionMode,
+    pub config: &'a GlobalConfig,
+    pub store: &'a dyn Store,
+    pub ask_gate: &'a AskGate,
+    pub workspace_host: Option<&'a dyn WorkspaceHost>,
+    pub sink: Arc<dyn EventSink>,
+    pub cancel_rx: watch::Receiver<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceReadArgs {
+    pub path: String,
+    #[serde(default)]
+    pub start_line: Option<usize>,
+    #[serde(default)]
+    pub max_lines: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceReadOutput {
+    pub path: String,
+    pub content: String,
+    pub total_lines: usize,
+    pub truncated: bool,
+    pub offloaded_ref_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceWriteArgs {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceWriteOutput {
+    pub path: String,
+    pub bytes_written: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceTerminalArgs {
+    pub command: String,
+    #[serde(default)]
+    pub timeout_secs: Option<u32>,
+}
+
+pub fn workspace_read_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "Relative or workspace-scoped path to read inside the bound project directory."
+            },
+            "start_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional 1-based starting line number."
+            },
+            "max_lines": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500,
+                "description": "Optional maximum number of lines to return."
+            }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+    })
+}
+
+pub fn workspace_write_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "Relative or workspace-scoped file path to write inside the bound project directory."
+            },
+            "content": {
+                "type": "string",
+                "description": "Complete UTF-8 file content to write."
+            }
+        },
+        "required": ["path", "content"],
+        "additionalProperties": false
+    })
+}
+
+pub fn workspace_terminal_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "command": {
+                "type": "string",
+                "description": "Shell command to run inside the bound project workspace or Git worktree."
+            },
+            "timeout_secs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600,
+                "description": "Optional timeout in seconds (default 60)."
+            }
+        },
+        "required": ["command"],
+        "additionalProperties": false
+    })
+}
+
+pub fn execute_workspace_read_file(
+    ctx: &WorkspaceToolContext<'_>,
+    args: WorkspaceReadArgs,
+) -> AppResult<WorkspaceReadOutput> {
+    let raw = PathBuf::from(args.path.trim());
+    if args.path.trim().is_empty() {
+        return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
+    }
+    let resolved = resolve_sandboxed_path(ctx.workspace_root, &raw, false)?;
+    let text = std::fs::read_to_string(&resolved).map_err(|err| {
+        AppError::InvalidInput(format!("Failed to read '{}': {err}", args.path.trim()))
+    })?;
+    let all_lines: Vec<&str> = text.lines().collect();
+    let total_lines = all_lines.len();
+    let start_idx = args.start_line.unwrap_or(1).saturating_sub(1).min(total_lines);
+    let max_lines = args.max_lines.unwrap_or(400).clamp(1, 500);
+    let end_idx = start_idx.saturating_add(max_lines).min(total_lines);
+    let sliced = all_lines[start_idx..end_idx].join("\n");
+
+    let (content, truncated, offloaded_ref_id) =
+        offload_if_oversized(ctx, "workspace_read_file", &sliced)?;
+
+    record_workspace_trace(
+        ctx,
+        "workspace_read_file",
+        None,
+        format!("path={} lines={total_lines} truncated={truncated}", args.path.trim()),
+    );
+
+    Ok(WorkspaceReadOutput {
+        path: args.path.trim().to_string(),
+        content,
+        total_lines,
+        truncated: truncated || end_idx < total_lines,
+        offloaded_ref_id,
+    })
+}
+
+pub async fn execute_workspace_write_file(
+    ctx: &WorkspaceToolContext<'_>,
+    args: WorkspaceWriteArgs,
+) -> AppResult<WorkspaceWriteOutput> {
+    let trimmed = args.path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("File path cannot be empty".to_string()));
+    }
+    let raw = PathBuf::from(trimmed);
+    let session_prefixes = ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id);
+    let verdict = evaluate_workspace_action(
+        ctx.workspace_root,
+        ctx.permission_mode,
+        ctx.config,
+        &session_prefixes,
+        WorkspaceAction::WriteFile { path: &raw },
+    );
+
+    enforce_verdict(ctx, verdict, format!("Write file: {trimmed}")).await?;
+
+    let resolved = resolve_sandboxed_path(ctx.workspace_root, &raw, true)?;
+    if let Some(parent) = resolved.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            AppError::Internal(format!(
+                "Failed to create parent directory for '{trimmed}': {err}"
+            ))
+        })?;
+    }
+    let bytes = args.content.as_bytes();
+    std::fs::write(&resolved, bytes)
+        .map_err(|err| AppError::Internal(format!("Failed to write '{trimmed}': {err}")))?;
+
+    record_workspace_trace(
+        ctx,
+        "workspace_write_file",
+        None,
+        format!("path={trimmed} bytes={}", bytes.len()),
+    );
+
+    Ok(WorkspaceWriteOutput {
+        path: trimmed.to_string(),
+        bytes_written: bytes.len(),
+    })
+}
+
+pub async fn execute_workspace_terminal_exec(
+    ctx: &WorkspaceToolContext<'_>,
+    args: WorkspaceTerminalArgs,
+) -> AppResult<TerminalExecResult> {
+    let cmd = args.command.trim();
+    if cmd.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Terminal command cannot be empty".to_string(),
+        ));
+    }
+
+    let session_prefixes = ctx.ask_gate.session_allowed_prefixes(ctx.conversation_id);
+    let verdict = evaluate_workspace_action(
+        ctx.workspace_root,
+        ctx.permission_mode,
+        ctx.config,
+        &session_prefixes,
+        WorkspaceAction::ExecCommand { command: cmd },
+    );
+
+    enforce_verdict(ctx, verdict, format!("Run command: {cmd}")).await?;
+
+    let host = ctx.workspace_host.ok_or_else(|| {
+        AppError::coded(
+            "WKS-010",
+            ErrorClass::UserFixable,
+            "Managed local terminal driver is not attached to this runtime",
+        )
+    })?;
+
+    let exec_id = format!("term-{}", Uuid::new_v4().simple());
+    let req = TerminalExecRequest {
+        exec_id: Some(exec_id.clone()),
+        conversation_id: Some(ctx.conversation_id.to_string()),
+        cwd: Some(ctx.workspace_root.to_string_lossy().to_string()),
+        command: cmd.to_string(),
+        timeout_secs: args.timeout_secs,
+    };
+
+    let sink_for_chunk = Arc::clone(&ctx.sink);
+    let exec_id_for_chunk = exec_id.clone();
+    let conv_for_chunk = ctx.conversation_id.to_string();
+    let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
+        Arc::new(move |stream, chunk| {
+        sink_for_chunk.emit(HarnessEvent::TerminalStreamChunk(
+            TerminalStreamChunkPayload {
+                exec_id: exec_id_for_chunk.clone(),
+                conversation_id: Some(conv_for_chunk.clone()),
+                stream: stream.to_string(),
+                chunk: chunk.to_string(),
+            },
+        ));
+    });
+
+    let mut result = host.exec_terminal(&req, Some(on_chunk)).await?;
+
+    // Offload oversized combined output into StoredOutput if driver did not already offload it.
+    if result.offloaded_ref_id.is_none()
+        && result.stdout.chars().count() + result.stderr.chars().count()
+            > DEFAULT_OFFLOAD_INLINE_CHARS
+    {
+        let combined = format!("STDOUT:\n{}\n\nSTDERR:\n{}", result.stdout, result.stderr);
+        let (preview_stdout, _, ref_id) =
+            offload_if_oversized(ctx, "workspace_terminal_exec", &combined)?;
+        result.stdout = preview_stdout;
+        result.offloaded_ref_id = ref_id;
+    }
+
+    if let Err(err) = ctx
+        .store
+        .save_terminal_history(Some(ctx.conversation_id), &result)
+    {
+        tracing::warn!(
+            code = "STO-031",
+            error = %err,
+            "Failed to persist terminal execution history"
+        );
+    }
+
+    record_workspace_trace(
+        ctx,
+        "workspace_terminal_exec",
+        if result.exit_code == 0 {
+            None
+        } else {
+            Some("TRM-001")
+        },
+        format!(
+            "exec_id={} exit={} ms={} cmd={}",
+            result.exec_id, result.exit_code, result.duration_ms, cmd
+        ),
+    );
+
+    Ok(result)
+}
+
+async fn enforce_verdict(
+    ctx: &WorkspaceToolContext<'_>,
+    verdict: PermissionVerdict,
+    summary: String,
+) -> AppResult<()> {
+    match verdict {
+        PermissionVerdict::Allow => Ok(()),
+        PermissionVerdict::Deny { code, reason, .. } => {
+            record_workspace_trace(ctx, "workspace_permission_denied", Some(code), reason.clone());
+            Err(AppError::coded(code, ErrorClass::UserFixable, reason))
+        }
+        PermissionVerdict::Ask {
+            reason,
+            suggested_prefix,
+            category,
+            rule_layer,
+            rule_id,
+        } => {
+            let mut actions_preview = vec![summary.clone()];
+            if let Some(ref prefix) = suggested_prefix {
+                actions_preview.push(format!("session_prefix:{prefix}"));
+            }
+            let req = ApprovalRequest {
+                request_id: Uuid::new_v4().to_string(),
+                conversation_id: ctx.conversation_id.to_string(),
+                space_id: None,
+                kind: AskKind::GuardAction,
+                category,
+                summary,
+                why_asked: reason,
+                rule_id: Some(rule_id),
+                rule_layer: Some(rule_layer),
+                matched_snippet: suggested_prefix,
+                merged_items: Vec::new(),
+                target_url: None,
+                actions_preview,
+                created_at: Utc::now().to_rfc3339(),
+            };
+            let mut cancel_rx = ctx.cancel_rx.clone();
+            match ctx
+                .ask_gate
+                .ask_and_wait(Some(ctx.run_id), req, Some(&mut cancel_rx), ctx.sink.as_ref())
+                .await
+            {
+                AskOutcome::Approved { .. } => Ok(()),
+                AskOutcome::Denied { error, .. } => Err(error),
+                AskOutcome::Cancelled => Err(AppError::Cancelled(
+                    "Workspace action cancelled while awaiting approval".to_string(),
+                )),
+            }
+        }
+    }
+}
+
+fn offload_if_oversized(
+    ctx: &WorkspaceToolContext<'_>,
+    source: &str,
+    raw: &str,
+) -> AppResult<(String, bool, Option<String>)> {
+    let char_count = raw.chars().count();
+    if char_count <= DEFAULT_OFFLOAD_INLINE_CHARS {
+        return Ok((raw.to_string(), false, None));
+    }
+    let ref_id = format!("ref_wks_{}", Uuid::new_v4().simple());
+    let preview: String = raw.chars().take(DEFAULT_OFFLOAD_INLINE_CHARS).collect();
+    let saved = ctx.store.save_offloaded_ref_for_conversation(
+        Some(ctx.conversation_id),
+        &OffloadedRef {
+            ref_id: ref_id.clone(),
+            source: source.to_string(),
+            preview: preview.clone(),
+            content: raw.to_string(),
+            total_chars: char_count,
+            created_at: Utc::now().to_rfc3339(),
+        },
+    )?;
+    Ok((
+        format!(
+            "{preview}\n\n[Output truncated at {DEFAULT_OFFLOAD_INLINE_CHARS}/{char_count} chars; full content stored as {}]",
+            saved.ref_id
+        ),
+        true,
+        Some(saved.ref_id),
+    ))
+}
+
+fn record_workspace_trace(
+    ctx: &WorkspaceToolContext<'_>,
+    event: &str,
+    error_code: Option<&str>,
+    summary: String,
+) {
+    if let Err(err) = ctx.store.append_run_trace(&RunTraceEvent {
+        run_id: ctx.run_id.to_string(),
+        parent_run_id: None,
+        conversation_id: ctx.conversation_id.to_string(),
+        seq: 0,
+        ts: Utc::now().to_rfc3339(),
+        phase: "executing_tool".to_string(),
+        turn: 0,
+        attempt: 0,
+        step: 0,
+        role: Some("assistant".to_string()),
+        event: event.to_string(),
+        error_code: error_code.map(ToString::to_string),
+        summary,
+    }) {
+        tracing::warn!(
+            code = "TRC-002",
+            error = %err,
+            event,
+            "Failed to record workspace tool run_trace"
+        );
+    }
+}

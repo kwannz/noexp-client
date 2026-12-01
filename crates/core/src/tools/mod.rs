@@ -8,6 +8,7 @@ pub mod spec;
 pub mod specialist_roles;
 pub mod ssh_manager;
 pub mod ssh_trust;
+pub mod workspace_tools;
 
 pub use delegate::{
     delegate_schema, enforce_evidence_requirement, enforce_evidence_requirement_with_store,
@@ -34,8 +35,9 @@ pub use retrieve::{
 };
 pub use spec::{
     active_tool_specs, active_tool_specs_for_run, active_tool_specs_with_flags,
-    all_canonical_tool_specs, build_claude_tools, build_openai_tools, delegate_tool_spec,
-    filter_tool_specs_for_role, to_claude_tools, to_openai_tools, ActiveToolFlags, ToolSpec,
+    active_tool_specs_with_workspace, all_canonical_tool_specs, build_claude_tools,
+    build_openai_tools, delegate_tool_spec, filter_tool_specs_for_role, to_claude_tools,
+    to_openai_tools, workspace_tool_specs, ActiveToolFlags, ToolSpec,
 };
 pub use specialist_roles::{
     SpecialistRoleProfile, OPERATIONS_SPECIALIST_ALLOWED_TOOLS, OPERATIONS_SPECIALIST_LIMITS,
@@ -47,4 +49,11 @@ pub use specialist_roles::{
 pub use ssh_manager::{SshManager, DEFAULT_SSH_TIMEOUT_SECS, SSH_CANCELLED_REMOTE_NOTICE};
 pub use ssh_trust::{
     build_trust_host_ask_request, request_trust_host_and_persist, HostKeyChallenge,
+};
+pub use workspace_tools::{
+    execute_workspace_read_file, execute_workspace_terminal_exec, execute_workspace_write_file,
+    workspace_read_schema, workspace_terminal_schema, workspace_write_schema, WorkspaceReadArgs,
+    WorkspaceReadOutput, WorkspaceTerminalArgs, WorkspaceToolContext, WorkspaceWriteArgs,
+    WorkspaceWriteOutput, WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME,
+    WORKSPACE_WRITE_TOOL_NAME,
 };

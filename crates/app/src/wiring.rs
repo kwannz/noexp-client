@@ -8,7 +8,7 @@ use core::{ApprovalGate, HarnessRunner, SshManager};
 use drivers::{EgoLiteDriver, McpStdioPluginHost, SystemSshExecutor};
 use kernel::{
     AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
-    SshDriver, Store,
+    SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::SqliteStore;
@@ -29,6 +29,7 @@ pub struct AppContext {
     pub data_dir: PathBuf,
     pub mcp_plugin_host: Arc<McpStdioPluginHost>,
     pub plugin_host: Option<Arc<dyn PluginHost>>,
+    pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
     events_tx: broadcast::Sender<HarnessEvent>,
 }
 
@@ -133,6 +134,7 @@ impl AppContext {
             data_dir,
             mcp_plugin_host,
             plugin_host: Some(plugin_host_dyn),
+            workspace_host: None,
             events_tx,
         })
     }
@@ -140,6 +142,11 @@ impl AppContext {
     pub fn with_plugin_host(mut self, host: Arc<dyn PluginHost>) -> Self {
         self.runner = self.runner.with_plugin_host(Arc::clone(&host));
         self.plugin_host = Some(host);
+        self
+    }
+
+    pub fn with_workspace_host(mut self, host: Arc<dyn WorkspaceHost>) -> Self {
+        self.workspace_host = Some(host);
         self
     }
 

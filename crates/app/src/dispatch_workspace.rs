@@ -1,13 +1,25 @@
 //! Round 3 v0.4.0 command dispatch:
 //! Project Workspace / Git Worktree / Checkpoints, Per-Conversation Permission Modes,
-//! Managed Local Terminal, External CLI Probes, Plan-First Workflows, and Background Tasks.
+//! Managed Local Terminal (governed by 4-tier PermissionMode + prefix policy + AskGate),
+//! External CLI Probes, Plan-First Workflows, and Background Tasks.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::Utc;
 use serde_json::Value;
+use tokio::sync::watch;
+use uuid::Uuid;
 
+use core::guard::{
+    evaluate_workspace_action, resolve_sandboxed_path, AskOutcome, PermissionVerdict,
+    WorkspaceAction,
+};
 use kernel::{
-    AppError, AppResult, BackgroundTaskInfo, Command, Conversation, ExternalCliTool, GitCheckpoint,
-    PermissionMode, TerminalExecRequest, TerminalExecResult, WorkflowStage, WorkflowState,
-    WorkspaceStatus,
+    AppError, AppResult, ApprovalRequest, AskKind, BackgroundTaskInfo, Command, Conversation,
+    ErrorClass, ExternalCliTool, GitCheckpoint, HarnessEvent, OffloadedRef, PermissionMode,
+    RunTraceEvent, TerminalExecRequest, TerminalExecResult, TerminalStreamChunkPayload,
+    WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 
 use crate::wiring::AppContext;
@@ -95,6 +107,26 @@ impl AppContext {
         }
     }
 
+    fn require_workspace_host(&self) -> AppResult<&Arc<dyn WorkspaceHost>> {
+        self.workspace_host.as_ref().ok_or_else(|| {
+            AppError::coded(
+                "WKS-010",
+                ErrorClass::UserFixable,
+                "WorkspaceHost driver is not attached to this runtime",
+            )
+        })
+    }
+
+    fn active_workspace_dir(conv: &Conversation) -> AppResult<String> {
+        conv.worktree_path
+            .clone()
+            .or_else(|| conv.workspace_root.clone())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                AppError::InvalidInput("No workspace bound to this conversation".to_string())
+            })
+    }
+
     pub fn bind_workspace(
         &self,
         conversation_id: &str,
@@ -102,7 +134,7 @@ impl AppContext {
     ) -> AppResult<Conversation> {
         let normalized = workspace_root.map(str::trim).filter(|s| !s.is_empty());
         if let Some(path) = normalized {
-            let p = std::path::Path::new(path);
+            let p = Path::new(path);
             if !p.exists() || !p.is_dir() {
                 return Err(AppError::InvalidInput(format!(
                     "Workspace path does not exist or is not a directory: {path}"
@@ -137,8 +169,17 @@ impl AppContext {
                 checkpoints,
             });
         };
+
+        if let Some(host) = &self.workspace_host {
+            let mut status = host
+                .inspect_workspace(&root_path, conv.worktree_path.as_deref())
+                .await?;
+            status.checkpoints = checkpoints;
+            return Ok(status);
+        }
+
         let active_dir = conv.worktree_path.as_deref().unwrap_or(&root_path);
-        let active_path = std::path::Path::new(active_dir);
+        let active_path = Path::new(active_dir);
         let is_git_repo = active_path.join(".git").exists();
         let mut context_files = Vec::new();
         for name in ["CLAUDE.md", "AGENTS.md", "README.md"] {
@@ -163,24 +204,40 @@ impl AppContext {
         conversation_id: &str,
         branch_name: &str,
     ) -> AppResult<Conversation> {
-        let _conv = self.store.get_conversation(conversation_id)?;
-        if branch_name.trim().is_empty() {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let root_path = conv.workspace_root.as_deref().ok_or_else(|| {
+            AppError::InvalidInput("Bind a workspace before creating a Git worktree".to_string())
+        })?;
+        let trimmed_branch = branch_name.trim();
+        if trimmed_branch.is_empty() {
             return Err(AppError::InvalidInput(
                 "Branch name cannot be empty".to_string(),
             ));
         }
-        Err(AppError::InvalidInput(
-            "Git worktree driver is not attached yet (scheduled for Phase 1B WorkspaceHost wiring)"
-                .to_string(),
-        ))
+        let host = self.require_workspace_host()?;
+        let (wt_path, created_branch) = host.create_worktree(root_path, trimmed_branch).await?;
+        let updated = self.store.update_conversation_workspace(
+            conversation_id,
+            Some(root_path),
+            Some(&wt_path),
+            Some(&created_branch),
+        )?;
+        tracing::info!(
+            module = "WKS",
+            code = "WKS-002",
+            conversation_id,
+            worktree_path = %wt_path,
+            branch = %created_branch,
+            "Created isolated Git worktree for conversation"
+        );
+        Ok(updated)
     }
 
     pub async fn get_git_diff(&self, conversation_id: &str) -> AppResult<String> {
         let conv = self.store.get_conversation(conversation_id)?;
-        if conv.workspace_root.is_none() {
-            return Err(AppError::InvalidInput(
-                "No workspace bound to this conversation".to_string(),
-            ));
+        let active_cwd = Self::active_workspace_dir(&conv)?;
+        if let Some(host) = &self.workspace_host {
+            return host.git_diff(&active_cwd).await;
         }
         Ok(String::new())
     }
@@ -191,19 +248,21 @@ impl AppContext {
         label: &str,
     ) -> AppResult<GitCheckpoint> {
         let conv = self.store.get_conversation(conversation_id)?;
-        if conv.workspace_root.is_none() {
-            return Err(AppError::InvalidInput(
-                "Bind a workspace before creating a checkpoint".to_string(),
-            ));
-        }
-        self.store.save_git_checkpoint(&GitCheckpoint {
-            id: String::new(),
-            conversation_id: conversation_id.to_string(),
-            label: label.to_string(),
-            snapshot_ref: "HEAD".to_string(),
-            files_changed: 0,
-            created_at: String::new(),
-        })
+        let active_cwd = Self::active_workspace_dir(&conv)?;
+        let cp = if let Some(host) = &self.workspace_host {
+            host.create_checkpoint(conversation_id, &active_cwd, label)
+                .await?
+        } else {
+            GitCheckpoint {
+                id: String::new(),
+                conversation_id: conversation_id.to_string(),
+                label: label.to_string(),
+                snapshot_ref: "HEAD".to_string(),
+                files_changed: 0,
+                created_at: String::new(),
+            }
+        };
+        self.store.save_git_checkpoint(&cp)
     }
 
     pub async fn rollback_checkpoint(
@@ -211,13 +270,18 @@ impl AppContext {
         conversation_id: &str,
         checkpoint_id: &str,
     ) -> AppResult<String> {
+        let conv = self.store.get_conversation(conversation_id)?;
+        let active_cwd = Self::active_workspace_dir(&conv)?;
         let checkpoints = self.store.list_git_checkpoints(conversation_id)?;
         let cp = checkpoints
             .into_iter()
             .find(|c| c.id == checkpoint_id)
             .ok_or_else(|| AppError::NotFound(format!("Checkpoint not found: {checkpoint_id}")))?;
+        if let Some(host) = &self.workspace_host {
+            return host.rollback_checkpoint(&active_cwd, &cp.snapshot_ref).await;
+        }
         Ok(format!(
-            "Checkpoint '{}' ({}) verified; git rollback activates with WorkspaceHost in Phase 1B",
+            "Checkpoint '{}' ({}) verified (WorkspaceHost driver not attached)",
             cp.label, cp.snapshot_ref
         ))
     }
@@ -242,24 +306,195 @@ impl AppContext {
 
     pub async fn execute_terminal_command(
         &self,
-        req: TerminalExecRequest,
+        mut req: TerminalExecRequest,
     ) -> AppResult<TerminalExecResult> {
-        if req.command.trim().is_empty() {
+        let cmd = req.command.trim().to_string();
+        if cmd.is_empty() {
             return Err(AppError::InvalidInput(
                 "Terminal command cannot be empty".to_string(),
             ));
         }
-        Err(AppError::InvalidInput(
-            "Managed local terminal driver is not attached yet (scheduled for Phase 1B WorkspaceHost wiring)"
-                .to_string(),
-        ))
+
+        let config = self.store.get_config()?;
+        let (conv_id_opt, mode, bound_root) = match req.conversation_id.as_deref() {
+            Some(cid) if !cid.trim().is_empty() => {
+                let conv = self.store.get_conversation(cid)?;
+                let active_dir = conv
+                    .worktree_path
+                    .clone()
+                    .or_else(|| conv.workspace_root.clone());
+                (Some(conv.id), conv.permission_mode, active_dir)
+            }
+            _ => (None, config.default_permission_mode, None),
+        };
+
+        let effective_cwd: PathBuf = match (bound_root.as_deref(), req.cwd.as_deref()) {
+            (Some(root), Some(requested)) if !requested.trim().is_empty() => {
+                resolve_sandboxed_path(Path::new(root), Path::new(requested.trim()), false)?
+            }
+            (Some(root), _) => PathBuf::from(root),
+            (None, Some(requested)) if !requested.trim().is_empty() => PathBuf::from(requested.trim()),
+            (None, _) => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        };
+
+        let session_prefixes = match conv_id_opt.as_deref() {
+            Some(cid) => self.approval_gate.session_allowed_prefixes(cid),
+            None => Vec::new(),
+        };
+
+        let verdict = evaluate_workspace_action(
+            &effective_cwd,
+            mode,
+            &config,
+            &session_prefixes,
+            WorkspaceAction::ExecCommand { command: &cmd },
+        );
+
+        match verdict {
+            PermissionVerdict::Allow => {}
+            PermissionVerdict::Deny { code, reason, .. } => {
+                return Err(AppError::coded(code, ErrorClass::UserFixable, reason));
+            }
+            PermissionVerdict::Ask {
+                reason,
+                suggested_prefix,
+                category,
+                rule_layer,
+                rule_id,
+            } => {
+                let mut actions_preview = vec![format!("Run command: {cmd}")];
+                if let Some(ref p) = suggested_prefix {
+                    actions_preview.push(format!("session_prefix:{p}"));
+                }
+                let ask_req = ApprovalRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    conversation_id: conv_id_opt
+                        .clone()
+                        .unwrap_or_else(|| "terminal".to_string()),
+                    space_id: None,
+                    kind: AskKind::GuardAction,
+                    category,
+                    summary: format!("Run terminal command: {cmd}"),
+                    why_asked: reason,
+                    rule_id: Some(rule_id),
+                    rule_layer: Some(rule_layer),
+                    matched_snippet: suggested_prefix,
+                    merged_items: Vec::new(),
+                    target_url: None,
+                    actions_preview,
+                    created_at: Utc::now().to_rfc3339(),
+                };
+                let (_tx, mut cancel_rx) = watch::channel(false);
+                let sink = self.broadcast_sink();
+                match self
+                    .approval_gate
+                    .ask_and_wait(None, ask_req, Some(&mut cancel_rx), sink.as_ref())
+                    .await
+                {
+                    AskOutcome::Approved { .. } => {}
+                    AskOutcome::Denied { error, .. } => return Err(error),
+                    AskOutcome::Cancelled => {
+                        return Err(AppError::Cancelled(
+                            "Terminal command cancelled while awaiting approval".to_string(),
+                        ))
+                    }
+                }
+            }
+        }
+
+        let host = self.require_workspace_host()?;
+        let exec_id = req
+            .exec_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("term-{}", Uuid::new_v4().simple()));
+        req.exec_id = Some(exec_id.clone());
+        req.cwd = Some(effective_cwd.to_string_lossy().to_string());
+        req.command = cmd.clone();
+
+        let sink = self.broadcast_sink();
+        let chunk_exec_id = exec_id.clone();
+        let chunk_conv_id = conv_id_opt.clone();
+        let on_chunk: Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync> =
+            Arc::new(move |stream, chunk| {
+            sink.emit(HarnessEvent::TerminalStreamChunk(
+                TerminalStreamChunkPayload {
+                    exec_id: chunk_exec_id.clone(),
+                    conversation_id: chunk_conv_id.clone(),
+                    stream: stream.to_string(),
+                    chunk: chunk.to_string(),
+                },
+            ));
+        });
+
+        let mut res = host.exec_terminal(&req, Some(on_chunk)).await?;
+
+        let combined_chars = res.stdout.chars().count() + res.stderr.chars().count();
+        if res.offloaded_ref_id.is_none() && combined_chars > DEFAULT_OFFLOAD_INLINE_CHARS {
+            let full = format!("STDOUT:\n{}\n\nSTDERR:\n{}", res.stdout, res.stderr);
+            let preview: String = full.chars().take(DEFAULT_OFFLOAD_INLINE_CHARS).collect();
+            let ref_id = format!("ref_term_{}", Uuid::new_v4().simple());
+            if let Ok(saved) = self.store.save_offloaded_ref_for_conversation(
+                conv_id_opt.as_deref(),
+                &OffloadedRef {
+                    ref_id,
+                    source: "terminal_exec".to_string(),
+                    preview: preview.clone(),
+                    content: full,
+                    total_chars: combined_chars,
+                    created_at: Utc::now().to_rfc3339(),
+                },
+            ) {
+                res.stdout = preview;
+                res.offloaded_ref_id = Some(saved.ref_id);
+            }
+        }
+
+        if let Err(err) = self
+            .store
+            .save_terminal_history(conv_id_opt.as_deref(), &res)
+        {
+            tracing::warn!(code = "STO-031", error = %err, "Failed to persist terminal history");
+        }
+
+        if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
+            run_id: exec_id,
+            parent_run_id: None,
+            conversation_id: conv_id_opt.unwrap_or_else(|| "terminal".to_string()),
+            seq: 1,
+            ts: Utc::now().to_rfc3339(),
+            phase: "executing_tool".to_string(),
+            turn: 0,
+            attempt: 0,
+            step: 0,
+            role: Some("user".to_string()),
+            event: "terminal_exec".to_string(),
+            error_code: if res.exit_code == 0 {
+                None
+            } else {
+                Some("TRM-001".to_string())
+            },
+            summary: format!("exit={} ms={} cmd={}", res.exit_code, res.duration_ms, cmd),
+        }) {
+            tracing::warn!(code = "TRC-003", error = %err, "Failed to append terminal run_trace");
+        }
+
+        Ok(res)
     }
 
-    pub async fn cancel_terminal_command(&self, _exec_id: &str) -> AppResult<bool> {
+    pub async fn cancel_terminal_command(&self, exec_id: &str) -> AppResult<bool> {
+        if let Some(host) = &self.workspace_host {
+            return host.cancel_terminal(exec_id).await;
+        }
         Ok(false)
     }
 
     pub async fn probe_external_clis(&self) -> AppResult<Vec<ExternalCliTool>> {
+        if let Some(host) = &self.workspace_host {
+            return host.probe_cli_agents().await;
+        }
         Ok(Vec::new())
     }
 

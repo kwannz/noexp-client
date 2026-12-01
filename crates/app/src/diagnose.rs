@@ -6,6 +6,7 @@
 //! 5. `browser` — local `ego lite` binary availability & version
 //! 6. `ssh` — local OpenSSH `ssh -V` presence & configured profiles
 //! 7. `plugins` — enabled MCP plugins status & running health
+//! 8. `external_cli` — local external coding CLI tools (`claude` / `codex`) availability
 
 use std::future::Future;
 use std::pin::Pin;
@@ -17,7 +18,7 @@ use core::SshManager;
 use kernel::{
     AppError, AppResult, BrowserDriver, DiagnoseReport, ErrorClass, HealthCheckItem,
     HealthCheckStatus, HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost,
-    PluginStatus, Store,
+    PluginStatus, Store, WorkspaceHost,
 };
 
 use crate::wiring::AppContext;
@@ -317,6 +318,44 @@ impl HealthProbe for PluginsHealthProbe {
     }
 }
 
+struct ExternalCliHealthProbe {
+    workspace_host: Option<Arc<dyn WorkspaceHost>>,
+}
+
+impl HealthProbe for ExternalCliHealthProbe {
+    fn name(&self) -> &'static str {
+        "external_cli"
+    }
+
+    fn check<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = AppResult<String>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let Some(host) = &self.workspace_host else {
+                return Ok("External CLI probe standby (WorkspaceHost not attached)".to_string());
+            };
+            let tools = host.probe_cli_agents().await?;
+            let available: Vec<String> = tools
+                .iter()
+                .filter(|t| t.available)
+                .map(|t| match t.version.as_deref() {
+                    Some(ver) if !ver.is_empty() => format!("{} ({ver})", t.name),
+                    _ => t.name.clone(),
+                })
+                .collect();
+            if available.is_empty() {
+                Ok("No optional external coding CLIs (claude/codex) detected in PATH".to_string())
+            } else {
+                Ok(format!("Detected external CLI(s): {}", available.join(", ")))
+            }
+        })
+    }
+}
+
 /// Executes every registered `HealthProbe` sequentially and aggregates a `DiagnoseReport`.
 pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport> {
     let probes: Vec<Box<dyn HealthProbe>> = vec![
@@ -344,6 +383,9 @@ pub async fn run_all_health_probes(ctx: &AppContext) -> AppResult<DiagnoseReport
             store: Arc::clone(&ctx.store),
             mcp_plugin_host: Arc::clone(&ctx.mcp_plugin_host),
             plugin_host: ctx.plugin_host.clone(),
+        }),
+        Box::new(ExternalCliHealthProbe {
+            workspace_host: ctx.workspace_host.clone(),
         }),
     ];
 
