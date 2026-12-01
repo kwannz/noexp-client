@@ -1,0 +1,851 @@
+
+=== i6-unit-before.log ===
+   Compiling hyper-rustls v0.27.10
+   Compiling rusqlite v0.32.1
+   Compiling core v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/core)
+   Compiling reqwest v0.12.28
+   Compiling store v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/store)
+   Compiling net v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/net)
+warning: unused import: `Store`
+  --> crates/core/tests/command_guard_boundary.rs:11:33
+   |
+11 |     use kernel::{BrowserAction, Store, UserGuardRule, UserRuleAction};
+   |                                 ^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `core` (test "command_guard_boundary") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
+     Running tests/command_guard_boundary.rs (target/debug/build/core/72d01790505ab1ea/out/command_guard_boundary-72d01790505ab1ea)
+
+running 1 test
+
+thread 'invalid_persisted_user_rules_deny_browser_ssh_and_plugin' (4232790) panicked at crates/core/tests/command_guard_boundary.rs:22:9:
+I6: unreadable policy allowed pwd
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test invalid_persisted_user_rules_deny_browser_ssh_and_plugin ... FAILED
+
+failures:
+
+failures:
+    invalid_persisted_user_rules_deny_browser_ssh_and_plugin
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p core --test command_guard_boundary`
+
+=== i6-unit-after.log ===
+   Compiling core v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/core)
+warning: unused import: `Store`
+  --> crates/core/tests/command_guard_boundary.rs:11:33
+   |
+11 |     use kernel::{BrowserAction, Store, UserGuardRule, UserRuleAction};
+   |                                 ^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `core` (test "command_guard_boundary") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.71s
+     Running tests/command_guard_boundary.rs (target/debug/build/core/72d01790505ab1ea/out/command_guard_boundary-72d01790505ab1ea)
+
+running 3 tests
+test find_delete_cannot_bypass_the_fixed_command_floor ... ok
+test arbitrary_code_cannot_be_granted_a_session_prefix ... ok
+test invalid_persisted_user_rules_deny_browser_ssh_and_plugin ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+=== i6-check.log ===
+$ node scripts/check.mjs
+=== noexp pnpm check (Stage 3: stage3-enforced) ===
+
+[OK] 1. File size limit (>1000 lines, Rule 10) [ENFORCED]
+
+[OK] 2. Production mock implementations (Rule 18 / A-05) [ENFORCED]
+
+[OK] 3. Crate dependency allowlist & capability isolation (Rules 1 & 2) [ENFORCED]
+
+[OK] 4. Core internal downward-only module direction (Rule 3) [ENFORCED]
+
+[OK] 5. No hand-written src/types/ipc.ts (Rule 5 / A-04) [ENFORCED]
+
+[OK] 6. Frontend features/ cross-imports (Rule 4) [ENFORCED]
+
+[OK] 7. Error swallowing, placeholders & debug output (Rules 13/14/18) [ENFORCED]
+
+[OK] 8. UI internal / deprecated terms: harness, HITL, offload, Prism (Sec 3) [ENFORCED]
+
+Summary: 0 error(s), 0 warning(s) across 8 checks.
+
+=== i6-test.log ===
+$ pnpm typecheck && pnpm test:ts && pnpm test:rust
+$ tsc --noEmit
+$ node --test tests
+✔ Artifact extraction & sandbox bridge injection preserve WebGL HTML and compile React TSX (246.6025ms)
+✔ [A-01] [T-06] [R-12] browser-mode backend files src/lib/tauri.ts and src/lib/gateway.ts are deleted (0.14675ms)
+✔ [A-01] thin HTTP shell transport handles token exchange, refresh session, CSRF commands, and SSE event stream (194.558791ms)
+✔ [A-08] frontend removes duplicate model catalog and heuristic spec synthesis (13.258042ms)
+✔ LiveStudioPane builds noexp-preview-render postMessage payload for isolated sandbox host (160.036417ms)
+✔ A-04: src/core/bindings exports all kernel DTOs, events, and Command without bigint (3.78ms)
+✔ A-04: generated BrowserAction, RiskCategory, and RunStartedResponse preserve exact serde wire shapes (0.165041ms)
+✔ A-04: handwritten src/types/ipc.ts is deleted and no frontend file imports @/types/ipc (5.900583ms)
+✔ pnpm check CLI enforces all 8 Stage 3 gates with 0 errors and 0 warnings on current repository (643.617542ms)
+✔ pnpm check CLI blocks (exit code 1) on all 8 Stage 3 enforced gates without --strict (778.333292ms)
+✔ check scanners accurately detect synthetic violations across all 8 rule groups (14.125083ms)
+✔ package.json exposes unified test scripts [A-02] (4.186083ms)
+✔ GitHub Actions CI workflow exists and runs frontend + Rust tests [A-02] (1.523917ms)
+✔ [A-06] dead Tauri commands check_browser_health and rag_fuse_and_select are removed (4.346833ms)
+✔ [A-06] dead frontend exports in i18n and utils are removed (0.794334ms)
+✔ [Goal-1B] parseAppError preserves sourceFile:sourceLine and modulePath across Tauri, HTTP, JSON, and Windows paths (244.166333ms)
+✔ [Goal-1B] CI workflow runs three-platform Rust locked matrix without conflicting Ubuntu apt packages (8.796542ms)
+✔ [Goal-1B] httpShell preserves structured AppErrorPayload fields, emits 401 authRequired + exchangeAccessCode unlock, and triggers onTransportResync on system:lagged and reconnect (964.693792ms)
+✔ [Goal-1B] useGlobalShortcuts Escape stack covers all 10 new drawers and preserves top-most priority (12.734708ms)
+✔ [Goal-1B] Feedback redacted diagnostics preview, Monitor KPIs & hotspot formatting, i18n parity, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates (190.10925ms)
+✔ [Goal-2A] Skills filtering, duplication, validation, and JSON/Markdown export-import round-trip (249.753791ms)
+✔ [Goal-2A] Schedules 5-field Cron validation, interval math, and job validation (22.558083ms)
+✔ [Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, specialist roles, trilingual locales/*Ext parity, goalP2Keys deleted, Rule 4 isolation, and 8/8 ENFORCED gates (397.451958ms)
+✔ [Goal-3A] TodoList filtering/progress, hierarchical WorkTask tree bottom-up progress, cycle guard, and Skill checklist split (205.718958ms)
+✔ [Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver validation & CHANGELOG draft (378.604791ms)
+✔ [Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3Keys deleted, IME guard, Rule 4 isolation, and 8/8 ENFORCED gates (293.070708ms)
+✔ [D-01] isImeComposing detects nativeEvent.isComposing, keyCode 229 (WKWebView), and Process key (229.715834ms)
+✔ [D-01] all six Enter-submitting inputs (plus sidebar rename) reuse shared isImeComposing helper (3.051041ms)
+✔ [R3-1B-1] Permission mode 4-mode cycle, Shift+Tab guard, and Composer line-count cap (185.454667ms)
+✔ [R3-1B-2] AllowSessionPrefix derivation blocks Fixed redlines, payment, site/host trust, and shell chaining (11.172125ms)
+✔ [R3-1B-3] Managed Local Terminal pre-generated execId, live stream reducers, Stop cancel, and stored output viewer (102.559208ms)
+✔ [R3-1B-4] Workspace branch validation, unified diff parser, and two-step checkpoint rollback confirmation (46.219834ms)
+✔ [R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and IME guards (191.96925ms)
+✔ [R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolation, and scripts/check.mjs 8/8 ENFORCED (363.962667ms)
+✔ [R3-2A-1] Background task active/recent partitioning, upsert sorting, and duration formatting across all 7 kinds (250.976625ms)
+✔ [R3-2A-2] Plan-First workflow stages, step creation, and Drawer/Pill/Card wiring + IME guards (67.614833ms)
+✔ [R3-2A-3] ChatStream supports groundingWarningsByMessage & workflowPlanSlot with Rule 4 isolation and <850L ceiling (2.046166ms)
+✔ [R3-2A-4] Trilingual merged Phase 2 keys parity, round3P2Keys deleted, zero forbidden terms, v0.4.0 docs, Rule 4 isolation, and 8/8 ENFORCED gates (429.052416ms)
+✔ S-01: preview panel never opens model HTML in a same-origin tab and keeps iframe sandbox isolated (0.951042ms)
+✔ S-02: Tauri config defines a strict non-null CSP without unsafe script execution (0.799375ms)
+✔ S-05: vite.config.ts does not expose an open /api/gateway-proxy forwarding middleware (0.11125ms)
+✔ [U-17] dark mode --accent-rose-soft uses valid comma-separated rgba syntax (4.281625ms)
+✔ [U-18] sidebar rename Escape cancels without subsequent onBlur committing (223.745917ms)
+✔ [U-08] sidebar shortcut hint uses platform-aware formatShortcut instead of hardcoded ⌘ (14.747333ms)
+✔ [D-14] export filename preserves CJK/Unicode titles and strips only unsafe path characters (21.463458ms)
+✔ [D-06] deleting last search match does not create a spurious new conversation (16.599041ms)
+✔ [D-05] conversation deletion is staged with an undo window before committing IPC delete (100.311541ms)
+✔ [D-11] model palette search Enter selects matched models only and never registers arbitrary strings (10.334416ms)
+✔ [U-15] model palette resets cursor on query/filter change and ignores bubbled keydown from inline buttons (7.687459ms)
+✔ [D-12] retry popover Enter selects top matched model and never sends partial filter text (8.677292ms)
+✔ [U-02] retry action provides 1-click same-model retry alongside model-switch dropdown (7.781666ms)
+✔ [U-07] handleNewChat reuses an already-empty active conversation with matching preset (43.232166ms)
+✔ [D-02] handleSend clears prompt and attachments only after ipc.sendMessage succeeds (0.560208ms)
+✔ [U-01] handleSend blocks unconfigured gateway before IPC and never emits duplicate errors (27.6605ms)
+✔ [D-03] clicking a quick starter prompt protects in-progress composer draft (27.968875ms)
+✔ [D-08] enhancing a prompt stores original draft for 1-click undo (34.328666ms)
+✔ [D-09] voice dictation merges transcripts incrementally without clobbering manual edits (11.72075ms)
+[attachments] failed to read "corrupt.png": Error: Permission denied
+    at file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/tests/stage3-chat-models.test.mjs:766:15
+    at file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/.test-cache-stage3-chat-models/attachments.mjs?t=1796101612084-0.6878297030182178:60:65
+    at Array.map (<anonymous>)
+    at processAttachmentFiles (file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/.test-cache-stage3-chat-models/attachments.mjs?t=1796101612084-0.6878297030182178:60:51)
+    at TestContext.<anonymous> (file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/tests/stage3-chat-models.test.mjs:761:21)
+    at async Test.run (node:internal/test_runner/test:1409:7)
+    at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+✔ [D-13] attachments enforce per-file/total/count limits and surface read errors without dropping valid files (7.440542ms)
+✔ [U-05] streaming phase labels come from single src/ui/phase.ts source without contradictory duplicate banners (7.966584ms)
+✔ [R-11] exclusive Stage 3B files have zero error-swallowing or forbidden UI-term warnings and complete i18n keys (281.387583ms)
+✔ [D-05] handleDeleteConversation avoids React reducer side-effects and uses live refs in delayed callbacks (0.366625ms)
+(node:72673) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ [A-12][U-14] product rename to noexp, legacy prism-* localStorage migration, and clean trilingual dictionaries (386.293458ms)
+✔ [U-11][U-09] 7.1 three-part error translator localizes structured errors & separates user approval decline (130.177084ms)
+✔ [D-04][U-06][S-04][T-09][U-13] SettingsDrawer unsaved guard, single-click sync, S-04 keychain & unit explanation (186.4475ms)
+✔ [D-07][U-09][U-10] useHarnessEvents preserves search query on done, handles neutral decline & responsive preview (103.176875ms)
+✔ [U-03][U-04][U-08][U-13] TopNav hides empty context pill, drops gateway pulse, adapts shortcuts & adds Diagnostics entry (0.31825ms)
+✔ [U-12] Dialog and Drawer implement focus trap, focus restoration, Escape handling & ARIA dialog roles (0.163167ms)
+✔ [Diagnostics][7.4] buildRunTraceTree nests child runs under parent runs and ErrorToast wires Diagnostics (95.913916ms)
+✔ [U-19][R-11] all feature panels use useI18n and contain zero empty catch blocks (1.353125ms)
+✔ [C-04] virtualized chat window bounds mounted DOM nodes for 1,000+ messages and supports variable heights (212.788208ms)
+✔ [C-01] context drawer never fabricates a 200k window when budget is unavailable and flags estimated windows (17.942041ms)
+✔ [C-05] context drawer summarizes per-level compaction savings and provides 1-click segment restore (15.43375ms)
+✔ [R-04] harness:attempt_reset rolls back only current attempt delta and preserves earlier turns (13.25375ms)
+✔ [6.2] unified Ask card formats kind, whyAsked, ruleLayer/ruleId, fingerprint/snippet, merged items, and decision policy (11.126292ms)
+✔ [R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable honestly, and displays remote-may-still-run notice on cancel (16.125709ms)
+✔ [Stage4-i18n & Gates] Stage 4 keys are merged into en/zh-CN/zh-TW with full parity, stage4Keys.ts is removed, and all 8 ENFORCED checks pass (362.291041ms)
+✔ [U-16] browser action control switches to active Stop button while running or space is busy (215.124958ms)
+✔ [U-16] ego lite unavailability detector, profile selector helpers, and site permission revocation (26.491125ms)
+✔ [U-16] merged browser.ego.* trilingual dictionary has complete parity and zero deprecated internal terms (91.7905ms)
+✔ [U-16] BrowserPane wires cancelBrowserExec, listBrowserProfiles, site revocation, and ego lite install guide (0.262584ms)
+[memory] failed to parse import JSON: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at parsePalaceImportJson (file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/.test-cache-stage5-memory/memoryLogic.mjs?t=1796101611855-0.8279542987497659:79:19)
+    at TestContext.<anonymous> (file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/tests/stage5-memory.test.mjs:90:16)
+    at async Test.run (node:internal/test_runner/test:1409:7)
+    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+✔ [6.6] multi-read / single-write palace mount ordering, draft validation, and export/import JSON (196.240375ms)
+✔ [6.6] useMemoryStore tracks per-conversation mounted palaces with index-0 write target (37.261125ms)
+✔ [6.6] ChatStream listens to memory:remembered with 1-click Undo delete, trilingual keys match, and 8/8 ENFORCED gates pass (359.807542ms)
+✔ Section 6.4: Composer removes manual Thinking toggle pill and renders before/after enhance preview (1.33625ms)
+✔ Section 6.4 i18n parity: en, zh-CN, zh-TW define all prompt comparison keys (0.393417ms)
+✔ T-08 & S-08: enhance_prompt_local removed, zero .ok()? swallowing in enhancer, versioned L1 template present (0.175459ms)
+✔ [6.3] multi-level parentRunId tree tracks 5 roles, reject->rework->pass rounds, durations, error codes, and filters (192.117583ms)
+✔ [6.3] delegate parser strips untrusted_tool_output, handles camelCase/snake_case, enforces missing-evidence incomplete rule, and parses trace cards (37.686625ms)
+✔ [6.3][C-04] locating an off-screen message computes exact virtual scroll offset and pins highlightedMessageId (25.541458ms)
+✔ [6.3] 5 built-in roles, merged trilingual i18n parity, Rule 4 isolation, and 8/8 ENFORCED gates pass (354.543375ms)
+✔ [A-11] package.json, tauri.conf.json, three-platform icons (PNG/ICNS/ICO), and release CI workflow are valid (4.909583ms)
+✔ [A-10] README.md documents all package.json commands and troubleshooting, and docs/glossary.md covers all 28 terms & 15 error prefixes (0.664041ms)
+✔ [6.9] pluginLogic validates manifests, parses JSON drafts, and drives two-step enable states (225.754666ms)
+✔ [6.9] merged plugins.* trilingual dictionary enforces honest trust disclosure and deletes temp stage7PluginsKeys.ts (46.882542ms)
+✔ [6.9] PluginsDrawer wires all 7 plugin IPC commands and renders honest trust disclosure (0.280209ms)
+✔ [6.9] examples/mcp-demo-plugin/server.mjs responds to MCP stdio initialize, tools/list, and tools/call (92.907125ms)
+✔ [6.10] UserRuleAction binding has only ask|deny and Rules/Roles drawers obey Rule 4 isolation (1.808292ms)
+✔ [7.3][7.6] Telemetry defaults to off with explicit FullLogs confirmation, preview, and Diagnostics self-check (0.4995ms)
+✔ [6.10][7.3][7.6] Trilingual i18n parity and 8/8 ENFORCED gates pass with 0 errors and 0 warnings (437.892ms)
+✔ [T-01] default config does not fabricate $15 balance and UI removes fake balance/low-balance warning (2.0655ms)
+✔ [T-02] frontend transport does not seed any fake SSH host profiles (0.396709ms)
+✔ [T-03] new SSH host form does not pre-fill fake host, username, label, or identity file (287.494541ms)
+✔ [T-04] browser panel removes user-facing Test HITL debug button and i18n keys (0.759959ms)
+✔ [T-05] browser panel removes hardcoded default URL and blocks running with empty URL (120.086375ms)
+✔ [D-10] SSH command input blocks repeated/concurrent Enter executions until in-flight run finishes (130.258833ms)
+✔ [v0.4.1-P0] index.html removes blocking Google Fonts links while preserving exact inline theme script SHA-256 CSP hash (1.88975ms)
+✔ [v0.4.1-P1] WorkflowDrawer flushes dirty plan draft before calling approveWorkflowPlan (0.415875ms)
+✔ [v0.4.1-P2] isUserApprovalDecline strictly matches GRD-001 and describeAppError separates GRD-* policy blocks & 401 unauthorized (135.5555ms)
+[noexp/grounding] failed to load persisted warnings: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at Module.loadPersistedGroundingWarnings (file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/.test-cache-v041-audit-fixes/codeWorkspaceActions.mjs?t=1796101612558-0.6531399136029838:5572:25)
+    at TestContext.<anonymous> (file:///Volumes/ROG%20ESD-S1C%20Media/client/.worktrees/card1-a/tests/v041-audit-fixes.test.mjs:183:33)
+    at async Test.run (node:internal/test_runner/test:1409:7)
+    at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+✔ [v0.4.1-P2] Grounding warnings persist across reloads with bounded storage and corrupt-JSON resilience (116.31075ms)
+✔ [v0.4.1-P2] WebSessionBridge handles secondary #token= hashchange unlock & resyncs tasks/workflow/workspace; App avoids locale-switch reset & mount 150ms fetch (145.676541ms)
+ℹ tests 110
+ℹ suites 0
+ℹ pass 110
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1558.576417
+$ cargo test --workspace
+   Compiling tokio-rustls v0.26.6
+   Compiling core v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/core)
+   Compiling rusqlite v0.32.1
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling store v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/store)
+   Compiling net v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/net)
+   Compiling app v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/app)
+   Compiling server v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/server)
+warning: unused import: `Store`
+  --> crates/core/tests/command_guard_boundary.rs:11:33
+   |
+11 |     use kernel::{BrowserAction, Store, UserGuardRule, UserRuleAction};
+   |                                 ^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `core` (test "command_guard_boundary") generated 1 warning
+   Compiling desktop v0.1.0 (/Volumes/ROG ESD-S1C Media/client/.worktrees/card1-a/crates/desktop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.85s
+     Running unittests src/lib.rs (target/debug/build/app/11b40f88a6d5246c/out/app-11b40f88a6d5246c)
+
+running 11 tests
+test code_metrics::tests::resolves_workspace_root_with_cargo_toml ... ok
+test code_metrics::tests::parses_ledger_closed_and_total_counts ... ok
+test code_metrics::tests::splits_rust_prod_and_cfg_test_sections ... ok
+test logging::tests::daily_file_writer_creates_and_appends_to_dated_log_file ... ok
+test logging::tests::enforces_14_day_and_200mb_log_retention_policies ... ok
+test tests_dispatch::s06_socket_dir_is_user_isolated_and_rejects_symlinks ... ok
+test tests_dispatch::s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_known_hosts ... ok
+test tests_dispatch::unified_command_dispatch_covers_config_models_conversations_and_ssh ... ok
+test tests_dispatch::t07_dispatch_compact_conversation_uses_model_backed_compaction ... ok
+test tests_dispatch::stage5_dispatch_palace_secrets_crud_auto_cascade_and_manual_browser_ssrf_guard ... ok
+test tests_dispatch::stage7a_dispatch_plugins_rules_roles_telemetry_and_diagnose ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/goal_phase1a_dispatch.rs (target/debug/build/app/1e0ae8deddc61ba2/out/goal_phase1a_dispatch-1e0ae8deddc61ba2)
+
+running 1 test
+test goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_tasks_and_versions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/goal_phase1b_monitor.rs (target/debug/build/app/417647a1cdb4add3/out/goal_phase1b_monitor-417647a1cdb4add3)
+
+running 1 test
+test phase1b_error_location_feedback_sanitization_and_monitor_dashboard_work_end_to_end ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/goal_phase2_scheduler.rs (target/debug/build/app/aea7919c748964b6/out/goal_phase2_scheduler-aea7919c748964b6)
+
+running 1 test
+test phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/goal_phase3_tasks.rs (target/debug/build/app/c9217c272a361123/out/goal_phase3_tasks-c9217c272a361123)
+
+running 3 tests
+test phase3a_todolist_crud_validation_filtering_and_toggle ... ok
+test phase3a_version_milestones_idempotent_seeding_and_semver_validation ... ok
+test phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/round3_phase1_workspace_dispatch.rs (target/debug/build/app/091bc8e5ac3222b4/out/round3_phase1_workspace_dispatch-091bc8e5ac3222b4)
+
+running 1 test
+test app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/round3_phase1a_contracts.rs (target/debug/build/app/9930b28a41e43539/out/round3_phase1a_contracts-9930b28a41e43539)
+
+running 1 test
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpAV8Fbu/.git/
+[main (root-commit) 7f4de76] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 AGENTS.md
+test round3_phase1a_contracts_dispatch_and_events ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests/round3_phase2_workflows.rs (target/debug/build/app/eedc73946f0d1cb9/out/round3_phase2_workflows-eedc73946f0d1cb9)
+
+running 2 tests
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpnLzQs6/wf-repo/.git/
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpWhZNEq/repo/.git/
+[main (root-commit) 7fa930f] init
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+[main (root-commit) 7fa930f] init
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel ... ok
+test background_tracker_covers_all_seven_kinds_sorting_broadcast_and_real_cancel ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/v041_backend_fixes.rs (target/debug/build/app/422108a75e83a75a/out/v041_backend_fixes-422108a75e83a75a)
+
+running 5 tests
+test loop_limit_wrap_up_audits_grounding_and_emits_warnings ... ok
+test runner_concurrency_fifo_capability_refresh_and_strict_grounding_attempt_reset ... ok
+test workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_prefix_matches ... ok
+test sub_run_injects_project_context_shares_ledger_tracks_subagent_and_cancels_directly ... ok
+test scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler_events ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running unittests src/lib.rs (target/debug/build/core/b6befadee722db26/out/core-b6befadee722db26)
+
+running 113 tests
+test context::compactor::tests::s08_compactor_escapes_forged_untrusted_tool_output_tags ... ok
+test context::recall::tests::sanitize_strips_forged_boundary_tags_while_keeping_normal_text ... ok
+test context::recall::tests::level4_auto_distill_ignores_webpage_tool_assistant_and_tainted_turns ... ok
+test guard::grounding::tests::ledger_separates_verified_and_failed_command_receipts ... ok
+test guard::site_policy::tests::s10_blocks_loopback_private_link_local_and_non_http_ssrf_targets ... ok
+test guard::site_policy::tests::s10_merges_multiple_new_origins_and_detects_unpermitted_redirects_across_tabs ... ok
+test guard::ask_gate::tests::r08_raii_guard_cleans_up_pending_on_cancel_and_future_drop ... ok
+test orchestrate::cron::tests::cron_handles_cross_month_leap_year_feb_29_and_cross_year ... ok
+test orchestrate::cron::tests::cron_step_weekdays_and_sunday_0_7_equivalence ... ok
+test orchestrate::cron::tests::trigger_interval_once_and_invalid_cron_errors ... ok
+test guard::guardrails::tests::hitl_approval_gate_reject_and_timeout_flows ... ok
+test guard::guardrails::tests::rule_catalog_compiles_all_patterns ... ok
+test guard::user_rules::tests::stage7_persisted_user_rules_inject_into_live_ssh_browser_plugin_and_log_run_trace ... ok
+test guard::rules::tests::r10_user_rules_only_support_ask_or_deny_and_enforce_scoped_policy ... ok
+test guard::rules::tests::r10_fixed_rules_reject_exceptions_while_default_rules_allow_scoped_exceptions ... ok
+test guard::guardrails::tests::risk_assessment_prioritizes_payment_over_external_submit ... ok
+test guard::guardrails::tests::ssh_guardrails_intercept_writes_and_redirections_in_readonly_mode ... ok
+test guard::guardrails::tests::s11_redacts_sensitive_fill_values_in_previews_and_strips_all_fill_values_for_logs ... ok
+test guard::rules::tests::r10_allows_dev_null_redirections_in_ssh_readonly_while_catching_real_file_writes ... ok
+test guard::guardrails::tests::detects_all_five_risk_categories_and_ignores_benign_actions ... ok
+test guard::guardrails::tests::ssh_guardrails_allow_safe_readonly_diagnostics ... ok
+test guard::ask_gate::tests::r08_merges_concurrent_same_run_same_kind_asks_and_honors_approve_for_run ... ok
+test prompt::compiler::tests::compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget ... ok
+test guard::rules::tests::r10_fixes_cjk_submit_substring_false_positives_while_catching_real_submits ... ok
+test prompt::project_context::tests::truncate_chars_handles_multibyte_cjk_safely ... ok
+test prompt::skill_and_role::tests::filters_skills_by_category_tag_and_query_and_exports_markdown ... ok
+test guard::guardrails::tests::ssh_guardrails_intercept_high_risk_commands_in_all_modes ... ok
+test prompt::skill_and_role::tests::composes_l3_skill_role_and_deduplicated_checklist ... ok
+test prompt::custom_roles::tests::stage7_custom_role_rejects_unknown_tools_and_places_template_strictly_after_l1 ... ok
+test prompt::compiler::tests::four_layer_priority_muted_filter_summary_and_attachments ... ok
+test prompt::compiler::tests::on_demand_tool_disclosure_activates_for_browser_flag_or_preset ... ok
+test prompt::tests_stage5::escape_untrusted_boundary_preserves_utf8_and_normal_html ... ok
+test run::grounding_gate::tests::backtick_extractor_and_file_detector_ignore_urls_and_commands ... ok
+test run::limits::tests::r06_extract_retry_after_parses_seconds_and_ms ... ok
+test run::limits::tests::r06_exponential_backoff_grows_with_bounded_jitter_and_honors_retry_after ... ok
+test prompt::tests_stage5::l1_protocol_v1_template_exact_byte_snapshot ... ok
+test prompt::tests_stage5::s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags ... ok
+test prompt::compiler::tests::enhance_prompt_via_gateway_uses_live_openai_gateway ... ok
+test prompt::compiler::tests::t08_enhance_prompt_via_gateway_errors_explicitly_without_local_fallback ... ok
+test guard::guardrails::tests::hitl_approval_gate_approve_resume_flow ... ok
+test orchestrate::tests_stage6::evidence_collector_accepts_only_real_stored_refs ... ok
+test orchestrate::tests_stage6::scenario3_limit_clamping_cascade_cancel_same_resource_queue_and_sub_run_no_finish_space ... ok
+test run::tests_stage5::stage5_loopback_gateway_allows_empty_api_key_for_enhance_prompt ... ok
+test orchestrate::tests_stage6::scenario2_same_turn_concurrency_cap1_vs_cap3_identical_order_and_429_throttle ... ok
+test orchestrate::tests_stage6::scenario4_simple_greeting_triggers_zero_delegation ... ok
+test tests::agentic::live_gateway_e2e_from_env ... ignored, Live gateway E2E test; set PRISM_LIVE_E2E_CONFIG=/path/to/config.json and run with --ignored --nocapture
+test run::tests_stage5::stage5_request_capability_unlocks_browser_mid_run_and_records_run_trace ... ok
+test tests::agentic::normal_chat_omits_tools_and_routes_claude_through_openai_aggregation_gateway ... ok
+test tests::agentic::claude_agentic_browser_tool_hitl_rejection_halts_before_execution ... ok
+test run::tests_stage5::stage5_browser_handoff_ends_run_without_finish_and_next_turn_takes_over ... ok
+test tests::e2e_scenarios::scenario_conversation_multi_turn_streaming_and_persistence ... ok
+test tests::agentic::openai_agentic_ssh_tool_loop_with_hitl_approval_and_offloading ... ok
+test orchestrate::tests_stage6::scenario1_delegate_rework_once_then_pass_and_reject_evidence_free_completion ... ok
+test run::tests_stage5::stage5_l5_memory_recall_injects_untrusted_memory_and_records_run_trace ... ok
+test run::tests_stage4::h1_panic_during_run_recovers_as_bug_with_terminal_events_and_trace ... ok
+test run::tests_stage4::h4_r04_retry_emits_attempt_reset_and_preserves_prior_turn_output ... ok
+test run::tests_compactor::c02_window_estimation_flag_and_prompt_tokens_calibration ... ok
+test run::tests_stage4::h3_cancel_interrupts_retry_backoff_promptly ... ok
+test run::tests_compactor::single_message_exceeding_window_returns_explicit_invalid_input ... ok
+test run::tests_compactor::t07_model_backed_compaction_and_lossless_segment_restore ... ok
+test tests::streaming::sync_gateway_models_discovers_dynamic_gpt6_and_merges_known_specs ... ok
+test tests::unit::a05_production_driver_and_runner_sources_contain_no_mock_structs ... ok
+test tests::unit::a06_removed_dead_functions_are_absent_from_core_and_drivers ... ok
+test run::tests_stage4::r02_loop_limit_triggers_tool_less_wrap_up_and_preserves_prior_output ... ok
+test tests::e2e_scenarios::scenario_cancel_mid_stream_persists_partial_output ... ok
+test tests::unit::loop_guard_breaks_on_max_steps_and_duplicate_signatures ... ok
+test tests::unit::multimodal_payloads_serialize_images_for_openai_and_claude ... ok
+test tests::streaming::retry_message_with_model_creates_sibling_branch_and_streams ... ok
+test tests::unit::rag_rrf_mmr_and_utf8_offload ... ok
+test tests::unit::spawn_outside_tokio_runtime_returns_internal_error_without_panicking ... ok
+test tests::e2e_scenarios::scenario_tool_calling_browser_and_ssh_multi_step_loop ... ok
+test tests::streaming::claude_sse_thinking_delta_and_text_delta ... ok
+test tests::unit::test_synthesize_model_spec_preserves_display_name_and_billing ... ok
+test tests::unit::think_stream_parser_handles_arbitrary_chunk_splits_and_utf8 ... ok
+test tests::unit::token_estimator_and_shared_dto_serialization ... ok
+test tests::streaming::cancellation_mid_stream_persists_partial_content_and_emits_cancelled ... ok
+test tests::unit::browser_tool_declarations_and_execution_reject_eval_js ... ok
+test tests::unit::r11_runner_records_ordered_run_trace_events_with_error_codes ... ok
+test tests::streaming::openai_stream_options_400_falls_back_cleanly ... ok
+test tests::streaming::openai_http_200_raw_json_error_returns_gateway_error ... ok
+test tests::streaming::openai_sse_split_think_tags_usage_auto_title_and_reasoning_duration ... ok
+test tests::unit::spawn_send_message_defers_fast_fail_terminal_events_past_return ... ok
+test tools::delegate::tests::stage6_builtin_role_allowlists_and_parent_clamped_limits ... ok
+test tools::delegate::tests::stage6_builtin_role_templates_exact_byte_snapshots ... ok
+test tests::unit::ssh_manager_crud_connect_and_auto_offload ... ok
+test tools::delegate::tests::stage6_parse_delegate_args_validates_strictly ... ok
+test run::tests_compactor::benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct ... ok
+test tools::plugin_tool::tests::stage7_plugin_tool_snapshot_freezes_enabled_plugins_and_sanitizes_descriptions ... ok
+test tools::remember::tests::scenario_auto_distill_cascade_and_retrieve_palace_isolation ... ok
+test tools::remember::tests::scenario_tainted_remember_blocked_by_ask_gate_and_pure_remember_emits_undoable_event ... ok
+test tests::e2e_scenarios::scenario_approval_approved_and_rejected_flows ... ok
+test tests::e2e_scenarios::scenario_retry_transient_error_and_sibling_model_branch ... ok
+test tools::browser_ssh::review::tests::s10_ssrf_navigation_is_rejected_before_browser_runs ... ok
+test tools::spec::tests::a07_openai_and_claude_tool_schemas_are_strictly_identical_across_all_flag_combinations ... ok
+test tools::spec::tests::stage6_delegate_spec_is_identical_across_openai_and_claude_and_filtered_for_child_roles ... ok
+test tools::specialist_roles::tests::goal_p2_specialist_role_aliases_and_domain_profiles ... ok
+test tools::specialist_roles::tests::goal_p2_specialist_role_templates_exact_byte_snapshots ... ok
+test tools::browser_ssh::review::tests::r09_fresh_page_captcha_triggers_handoff_without_finish_and_records_conversation_state ... ok
+test run::tests_stage4::h2_partial_output_preserved_on_approval_rejection_and_mid_run_panic ... ok
+test tools::ssh_trust::tests::s07_trust_host_ask_gate_never_persists_on_deny_and_persists_only_on_approve ... ok
+test tools::delegate::tests::stage6_enforce_evidence_requirement_downgrades_verbal_only_completion_to_incomplete ... ok
+test run::tests_compactor::c03_compaction_failure_warns_when_fits_and_errors_when_overflows ... ok
+test tools::browser_ssh::tests::s06_ssh_tool_rejects_model_supplied_alias_or_extra_ssh_options ... ok
+test tools::browser_ssh::review::tests::s09_navigate_then_click_splits_so_fresh_payment_page_gates_before_click_executes ... ok
+test tools::browser_ssh::tests::r03_cancelling_in_flight_browser_tool_returns_within_one_second ... ok
+test tools::browser_ssh::review::tests::s09_cross_turn_click_uses_current_snapshot_and_redirect_to_checkout_gates_snapshot ... ok
+test tools::request_capability::tests::rejects_empty_reason_and_unknown_fields ... ok
+test tools::browser_ssh::review::tests::s09_unpermitted_redirect_pauses_in_reviewing_and_denial_hides_snapshot ... ok
+test tests::unit::early_return_error_paths_always_emit_terminal_error_and_failed_phase ... ok
+test tools::request_capability::tests::approving_capability_persists_and_reuses_in_same_conversation_without_reprompting ... ok
+test tools::plugin_tool::tests::stage7_plugin_tool_default_ask_auto_approve_guardrail_override_and_tamper_reset ... ok
+test tools::request_capability::tests::denying_capability_never_persists_grant ... ok
+test tests::streaming::bounded_self_healing_retries_transient_500_with_non_terminal_flag_and_terminal_on_exhaustion ... ok
+
+test result: ok. 112 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+     Running tests/command_guard_boundary.rs (target/debug/build/core/5f56ddb1fa4b0bc2/out/command_guard_boundary-5f56ddb1fa4b0bc2)
+
+running 3 tests
+test find_delete_cannot_bypass_the_fixed_command_floor ... ok
+test arbitrary_code_cannot_be_granted_a_session_prefix ... ok
+test invalid_persisted_user_rules_deny_browser_ssh_and_plugin ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/round3_phase1_permissions.rs (target/debug/build/core/33868a47db4c505e/out/round3_phase1_permissions-33868a47db4c505e)
+
+running 3 tests
+test path_sandbox_blocks_traversal_symlinks_and_sensitive_files ... ok
+test four_tier_permission_matrix_and_fixed_safety_baseline ... ok
+test workspace_tools_ask_gate_allow_session_prefix_and_spec_parity ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/round3_phase2_grounding.rs (target/debug/build/core/4f484f9b1247b518/out/round3_phase2_grounding-4f484f9b1247b518)
+
+running 5 tests
+test completion_gate_avoids_false_positives_on_honest_negated_replies ... ok
+test completion_gate_handles_english_multi_sentence_isolation_accurately ... ok
+test completion_gate_catches_ungrounded_test_build_and_file_claims_in_zh_and_en ... ok
+test read_before_edit_blocks_unread_existing_file_and_allows_after_read_or_new_file ... ok
+test project_context_anchors_docs_escapes_forged_tags_and_blocks_symlinks ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/v041_security_hardening.rs (target/debug/build/core/a4b338fe06b9812a/out/v041_security_hardening-a4b338fe06b9812a)
+
+running 4 tests
+test p1_plugin_tool_names_conform_to_openai_and_anthropic_schema_with_bidirectional_lookup ... ok
+test p1_grounding_rejects_spoofed_or_dryrun_commands_and_invalidates_after_edit ... ok
+test p0_sandbox_blocks_all_seven_command_and_path_escapes ... ok
+test p1_workspace_tools_enforce_read_size_cap_and_subsecond_cancel ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src/lib.rs (target/debug/build/desktop/9091548bec4144b8/out/desktop_lib-9091548bec4144b8)
+
+running 1 test
+test preview::tests::desktop_preview_protocol_response_sets_strict_sandbox_csp_and_render_listener ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/desktop/0e89f5c4b1bcd612/out/desktop-0e89f5c4b1bcd612)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/drivers/6fc561393c2f55d4/out/drivers-6fc561393c2f55d4)
+
+running 28 tests
+test cli_agents::tests::permission_mode_maps_cleanly_to_claude_and_codex_flags ... ok
+test cli_agents::tests::builds_command_args_with_option_terminator_and_rejects_unknown_tools ... ok
+test ego::ego_lite::cross_platform_tests::ego_binary_candidates_include_windows_userprofile_localappdata_exe_and_cmd ... ok
+test plugin_host::tests::sha256_matches_nist_fips_180_4_vectors_and_sanitizes_tool_descriptions ... ok
+test ssh::config::tests::expand_tilde_include_supports_unix_and_windows_separators ... ok
+test ego::tests::ego_unit_tests::default_config_enables_screenshots_and_bounded_timeout ... ok
+test ego::tests::ego_unit_tests::snapshot_cleaner_handles_whitespace_and_utf8_truncation ... ok
+test ego::tests::ego_unit_tests::compound_action_pipeline_and_burn_after_reading_cleanup ... ok
+test cli_agents::tests::resolves_cli_binaries_on_unix_and_windows_path_and_appdata ... ok
+test ssh::tests::s06_tests::s06_control_socket_path_stays_short_and_windows_direct_args_omit_mux ... ok
+test ego::tests::ego_unit_tests::eval_js_action_is_rejected_and_script_never_contains_eval ... ok
+test ego::tests::ego_unit_tests::ego_lite_driver_reports_typed_error_when_binary_unavailable ... ok
+test ssh::binary::tests::resolve_ssh_binary_finds_path_entry_and_builds_windows_and_unix_fallbacks ... ok
+test terminal::tests::resolve_shell_invocation_matches_unix_and_windows ... ok
+test terminal::tests::strip_verbatim_prefix_handles_standard_and_unc_paths ... ok
+test workspace_git::tests::branch_name_validator_accepts_valid_and_blocks_injection ... ok
+test workspace_git::tests::safe_repo_relative_path_blocks_traversal_and_reserved_dirs ... ok
+test workspace_git::tests::sanitize_worktree_dir_flattens_slashes ... ok
+test ssh::tests::s06_tests::s06_parses_ssh_config_aliases_with_includes_and_rejects_wildcards_and_options ... ok
+test ssh::tests::s06_tests::s07_scans_fingerprint_without_touching_known_hosts_and_appends_only_when_explicitly_called ... ok
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmp1H4aQq/.git/
+test ego::tests::ego_unit_tests::ego_lite_driver_subprocess_compound_protocol_and_cleanup ... ok
+test ssh::tests::s06_tests::s06_unix_control_master_lifecycle_check_state_disconnect_and_drop_cleanup ... ok
+test ego::tests::ego_unit_tests::multi_space_allocation_isolation_and_stale_reclamation ... ok
+test ssh::tests::s06_tests::r03_cancelling_running_sleep_ssh_subprocess_returns_under_one_second ... ok
+[main (root-commit) 28ad26d] init
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test ego::tests::ego_unit_tests::r09_ownership_handoff_takeover_user_takeover_profiles_and_cancel_active ... ok
+test ego::tests::ego_unit_tests::ego_lite_driver_health_check_screenshot_cleanup_and_timeout ... ok
+test workspace_git::tests::inspect_diff_and_checkpoint_exclude_internal_worktrees_dir ... ok
+test plugin_host::tests::stage7_mcp_demo_plugin_lifecycle_env_isolation_crash_isolation_and_tamper_detection ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+     Running tests/workspace_host_tests.rs (target/debug/build/drivers/053d41989e435650/out/workspace_host_tests-053d41989e435650)
+
+running 5 tests
+test probe_cli_agents_and_permission_mappings_work_cleanly ... ok
+test managed_terminal_streams_chunks_respects_cwd_and_detects_large_output ... ok
+test cancelling_silent_sleep_30_returns_under_one_second ... ok
+test workspace_git_inspect_worktree_diff_and_non_destructive_checkpoints ... ok
+test managed_terminal_enforces_timeout ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running unittests src/lib.rs (target/debug/build/kernel/a7461b9fcd831bca/out/kernel-a7461b9fcd831bca)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/export_bindings.rs (target/debug/build/kernel/3414d7fec92495c3/out/export_bindings-3414d7fec92495c3)
+
+running 1 test
+test export_all_ts_bindings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests/protocol_tests.rs (target/debug/build/kernel/a0778b484d41028f/out/protocol_tests-a0778b484d41028f)
+
+running 5 tests
+test app_error_bug_constructor_records_location_and_bug_class ... ok
+test app_error_captures_track_caller_location_and_normalizes_separators ... ok
+test secret_redacts_debug_and_display_and_produces_safe_hint ... ok
+test app_error_serializes_with_7_1_fields_and_legacy_message ... ok
+test bug_macro_panics_immediately_in_test_and_debug_builds - should panic ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/net/7c8517a827742e97/out/net-7c8517a827742e97)
+
+running 5 tests
+test embeddings::tests::resolves_embeddings_url_variants ... ok
+test report::tests::stats_telemetry_extracts_repo_source_locations_and_rejects_user_paths_and_urls ... ok
+test embeddings::tests::http_embedder_sends_bearer_token_and_orders_vectors_by_index ... ok
+test report::tests::stage7_telemetry_default_off_stats_allowlist_full_logs_redaction_and_nonblocking_failure ... ok
+test qdrant::tests::fake_qdrant_end_to_end_crud_isolation_export_import_and_auto_cascade ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/gateway_integration.rs (target/debug/build/net/d43e5d3cccdd0696/out/gateway_integration-d43e5d3cccdd0696)
+
+running 7 tests
+test synthesize_model_spec_is_unified_in_net_catalog ... ok
+test url_resolution_and_native_claude_detection ... ok
+test think_stream_parser_handles_split_tag_boundaries_and_unclosed_tags ... ok
+test normalize_claude_messages_merges_consecutive_same_role_and_drops_leading_assistant ... ok
+test t09_curated_models_are_exact_and_synthesized_models_mark_is_estimated ... ok
+test real_http_gateway_models_openai_stream_options_retry_claude_sse_and_cancel ... ok
+test gateway_http_200_error_payloads_and_claude_role_alternation ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/stage4_retry_timeout.rs (target/debug/build/net/770f380c101db401/out/stage4_retry_timeout-770f380c101db401)
+
+running 7 tests
+test r07_large_prompt_scales_first_byte_timeout_up_to_cap ... ok
+test r05_protocol_error_classification_separates_transient_from_deterministic ... ok
+test r06_parse_retry_after_header_handles_seconds_floats_and_clamping ... ok
+test r06_http_429_parses_retry_after_header_and_marks_retryable ... ok
+test r05_corrupted_sse_json_is_non_retryable_bug_and_single_attempt ... ok
+test r07_first_byte_timeout_triggers_promptly_when_gateway_hangs ... ok
+test r07_chunk_idle_timeout_triggers_after_partial_stream_stalls ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/server/aff526a14d3c72a2/out/server-aff526a14d3c72a2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/server/ef4cb19327bd6b78/out/server-ef4cb19327bd6b78)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dual_shell_parity.rs (target/debug/build/server/926acf6337ec6888/out/dual_shell_parity-926acf6337ec6888)
+
+running 1 test
+2026-12-01T05:07:08.934274Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:08.936765Z  WARN store::secrets: OS keychain unavailable; storing API key in local 0600 fallback file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:08.937178Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:08.937785Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:08.969011Z  WARN run: store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret run_id=effddd72-eb81-4b5c-be91-16c02080e026 parent_run_id="" conversation_id=bd277c31-0417-47ef-9980-02f556c267f7
+2026-12-01T05:07:08.969430Z  WARN run: store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret run_id=effddd72-eb81-4b5c-be91-16c02080e026 parent_run_id="" conversation_id=bd277c31-0417-47ef-9980-02f556c267f7
+2026-12-01T05:07:08.975063Z  WARN run: store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret run_id=effddd72-eb81-4b5c-be91-16c02080e026 parent_run_id="" conversation_id=bd277c31-0417-47ef-9980-02f556c267f7
+2026-12-01T05:07:08.976650Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:08.978419Z  INFO core::guard::rules: Added per-host exception for default guardrail rule module="GRD" code="GRD-010" rule_id=default_external_submit_keyword scope_host=staging.example
+2026-12-01T05:07:08.978857Z  INFO core::guard::user_rules: Recorded guardrail rule audit entry module="GRD" event="guard_exception_saved" summary=exception_id=ex-71215d26380b4bca8937b90ff4f34edc rule_id=default_external_submit_keyword scope=https://staging.example
+2026-12-01T05:07:08.981705Z  INFO core::guard::user_rules: Recorded guardrail rule audit entry module="GRD" event="guard_rule_saved" summary=rule_id=urule-8ae9df8eb6884a9ea6f6a1b28a8bd48c target=ssh action=Ask enabled=true pattern=rm -rf
+2026-12-01T05:07:08.983401Z  INFO core::guard::user_rules: Recorded guardrail rule audit entry module="GRD" event="guard_rules_reset" summary=Reset all user guardrail rules and default-rule exceptions to factory defaults
+2026-12-01T05:07:08.984727Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:09.125334Z  INFO drivers::plugin_host::host: Started MCP stdio plugin and discovered tools module="PLG" code="PLG-000" plugin_id=parity-demo-mcp tool_count=2
+2026-12-01T05:07:09.154754Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:09.155187Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:09.155373Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:09.180714Z  WARN store::secrets: OS keychain unavailable while deleting API key; clearing fallback file code="STO-010" error=Platform secure storage failure: A default keychain could not be found.
+2026-12-01T05:07:09.184409Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpIfQ4tO/.noexp_secret
+2026-12-01T05:07:09.184857Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test desktop_and_http_shells_produce_identical_end_to_end_outcomes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+     Running tests/goal_phase1_web.rs (target/debug/build/server/521f156de0ac9636/out/goal_phase1_web-521f156de0ac9636)
+
+running 3 tests
+2026-12-01T05:07:09.310953Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test goal_p1_sse_events_emits_system_lagged_frame_on_broadcast_overflow ... ok
+2026-12-01T05:07:09.321387Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+2026-12-01T05:07:09.322835Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test goal_p1_monitor_ingest_endpoints_csrf_protection_and_dashboard_aggregation ... ok
+test goal_p1_ipv6_origin_null_preview_access_code_unlock_and_spa_fallback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/goal_phase1c_e2e.rs (target/debug/build/server/8643fee213f06ac8/out/goal_phase1c_e2e-8643fee213f06ac8)
+
+running 1 test
+test phase1c_full_chain_web_unlock_lagged_error_parity_feedback_and_monitor_e2e ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/goal_phase2b_e2e.rs (target/debug/build/server/a31ec9ec3450dbca/out/goal_phase2b_e2e-a31ec9ec3450dbca)
+
+running 1 test
+test phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/http_shell.rs (target/debug/build/server/154d5fb9e70dc73e/out/http_shell-154d5fb9e70dc73e)
+
+running 5 tests
+2026-12-01T05:07:09.668686Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+2026-12-01T05:07:09.670226Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test preview_sandbox_and_static_dist_serving_enforce_csp_and_path_safety ... ok
+test auth_one_time_token_replay_csrf_and_refresh_session_recovery ... ok
+2026-12-01T05:07:09.678285Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+2026-12-01T05:07:09.678695Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test host_and_origin_allowlist_rejects_forged_headers ... ok
+2026-12-01T05:07:09.680748Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test dual_instance_lock_blocks_second_shell_until_first_exits ... ok
+2026-12-01T05:07:09.684160Z  WARN store::secrets: OS keychain unavailable; storing API key in local 0600 fallback file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret
+2026-12-01T05:07:09.684448Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret
+2026-12-01T05:07:09.685102Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret
+2026-12-01T05:07:09.705483Z  WARN run: store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret run_id=57d1afaa-076e-42d7-9f6a-8a9c30ced374 parent_run_id="" conversation_id=92f01b30-97e6-478c-9aa0-70a29c155d87
+2026-12-01T05:07:09.705773Z  WARN run: store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret run_id=57d1afaa-076e-42d7-9f6a-8a9c30ced374 parent_run_id="" conversation_id=92f01b30-97e6-478c-9aa0-70a29c155d87
+2026-12-01T05:07:09.710021Z  WARN run: store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret run_id=57d1afaa-076e-42d7-9f6a-8a9c30ced374 parent_run_id="" conversation_id=92f01b30-97e6-478c-9aa0-70a29c155d87
+2026-12-01T05:07:09.711159Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret
+2026-12-01T05:07:09.711938Z  WARN store::secrets: OS keychain unavailable while deleting API key; clearing fallback file code="STO-010" error=Platform secure storage failure: A default keychain could not be found.
+2026-12-01T05:07:09.712138Z  WARN store::secrets: OS keychain unavailable; falling back to local 0600 secret file code="STO-010" error=Platform secure storage failure: A default keychain could not be found. fallback=/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmppKh0VO/.noexp_secret
+2026-12-01T05:07:09.712350Z  INFO app::scheduler: Background scheduler loop stopped cleanly module="SCH"
+test http_shell_e2e_conversation_with_scripted_fake_gateway_and_event_stream ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/multitask_full_e2e.rs (target/debug/build/server/36299510008de124/out/multitask_full_e2e-36299510008de124)
+
+running 2 tests
+test multitask_research_engineering_rework_and_ops_cron_e2e ... ok
+test dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+     Running tests/round3_full_e2e.rs (target/debug/build/server/1a6bb37484dfa5d9/out/round3_full_e2e-1a6bb37484dfa5d9)
+
+running 1 test
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpvjivrb/r3-full-repo/.git/
+[main (root-commit) f964ce3] initial commit
+ 3 files changed, 6 insertions(+)
+ create mode 100644 CLAUDE.md
+ create mode 100644 smoke.test.mjs
+ create mode 100644 src/app.txt
+test round3_v040_full_grounding_workflow_and_background_tasks_e2e ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+     Running tests/round3_phase1c_e2e.rs (target/debug/build/server/dacf6c1bf89d9a93/out/round3_phase1c_e2e-dacf6c1bf89d9a93)
+
+running 1 test
+Initialized empty Git repository in /private/var/folders/8t/96_t49zd35b2lnp8r0k1nwqc0000gn/T/.tmpZ8pN2R/project-repo/.git/
+[main (root-commit) c0e00c5] initial commit
+ 2 files changed, 3 insertions(+)
+ create mode 100644 CLAUDE.md
+ create mode 100644 notes.txt
+[feat/e2e-p1c 1008b04] noise after checkpoint
+ 1 file changed, 1 insertion(+)
+ create mode 100644 extra_after_cp.txt
+test round3_phase1c_real_workspace_permissions_terminal_and_checkpoint_e2e ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/v041_server_lan_and_auth.rs (target/debug/build/server/b8d85c209f1c77d0/out/v041_server_lan_and_auth-b8d85c209f1c77d0)
+
+running 2 tests
+test lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_and_origin ... ok
+test reporter_token_logout_ttl_session_cap_and_rate_limit_work_end_to_end ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src/lib.rs (target/debug/build/store/4b1891af6ec1b642/out/store-4b1891af6ec1b642)
+
+running 20 tests
+test instance_lock::tests::default_data_dir_and_db_path_align_with_desktop_app_data_dir ... ok
+test secrets::tests::keychain_account_hash_is_stable_across_first_launch_and_strips_windows_verbatim_prefix ... ok
+test instance_lock::tests::instance_lock_blocks_second_holder_and_releases_on_drop ... ok
+test memory::tests::embedding_le_roundtrip_and_palace_secret_store_work_safely ... ok
+test memory::tests::delete_auto_for_conversation_cascades_only_auto_distill_and_preserves_explicit ... ok
+test memory::tests::dual_palace_physical_isolation_prevents_cross_palace_leakage ... ok
+test memory::tests::keyword_only_hybrid_export_import_and_rebuild_work_end_to_end ... ok
+test tests::message_tree_crud_and_sibling_branch_switching ... ok
+test tests::r11_run_trace_persists_ordered_events_and_prunes_older_than_30_days ... ok
+test tests::t02_fresh_storage_seeds_no_ssh_profiles ... ok
+test tests::d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_conversations ... ok
+test tests::mute_from_context_and_layered_token_budget ... ok
+test tests::s04_unavailable_keyring_explicitly_degrades_to_0600_file_and_sets_flag ... ok
+test tests::compact_conversation_and_preset_update ... ok
+test tests::fork_conversation_is_isolated_and_preserves_metadata ... ok
+test tests::s04_migrates_legacy_plaintext_key_out_of_sqlite_and_never_writes_plaintext_back ... ok
+test tests::d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills ... ok
+test instance_lock::tests::a12_migrates_legacy_prism_data_dir_once_and_preserves_conversations ... ok
+test tests::schema_init_config_balance_and_presets ... ok
+test migrations::tests::legacy_unversioned_db_upgrades_cleanly_and_records_schema_migrations ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+   Doc-tests app
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests desktop_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests kernel
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests net
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests store
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+=== i6-selfcheck-stat.log ===
+ .../2026-12-01T04-50-00-card1-a-baseline.json      | 4879 ++++++++++++++++++++
+ ...6-12-01T04-50-38-card1-a-boundaries-before.json | 1661 +++++++
+ bench/results/2026-12-01T04-51-57-card1-a-i2.json  | 4838 +++++++++++++++++++
+ bench/results/2026-12-01T04-59-05-card1-a-i4.json  | 4832 +++++++++++++++++++
+ bench/results/card1-a-i2-browser.txt               |   74 +
+ bench/results/card1-a-i2-checks.txt                |  829 ++++
+ bench/results/card1-a-i4-browser.txt               |  109 +
+ bench/results/card1-a-i4-checks.txt                | 1531 ++++++
+ bench/results/latest-card1-a-baseline.md           |  444 ++
+ bench/results/latest-card1-a-boundaries-before.md  |  105 +
+ bench/results/latest-card1-a-i2.md                 |  443 ++
+ bench/results/latest-card1-a-i4.md                 |  443 ++
+ bench/scenarios/guards.mjs                         |    7 +-
+ crates/core/src/guard/rules.rs                     |   52 +-
+ crates/core/src/guard/user_rules.rs                |   91 +-
+ crates/core/src/guard/workspace_sandbox.rs         |   23 +-
+ crates/core/src/tools/workspace_tools.rs           |   25 +-
+ crates/core/tests/command_guard_boundary.rs        |   71 +
+ crates/server/tests/round3_phase1c_e2e.rs          |   20 +-
+ 19 files changed, 20388 insertions(+), 89 deletions(-)
+
+=== i6-selfcheck-patterns.log ===
