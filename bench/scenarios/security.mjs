@@ -1,9 +1,30 @@
 // D · Security boundary of the local HTTP shell, plus a few extra observations (X1-X4).
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { pointAtGateway, rawRequest, sleep } from "../lib/client.mjs";
 import { filesContaining, listFiles } from "../lib/server.mjs";
 import { runTracked, startGroup } from "../lib/group.mjs";
+
+function startCanaryListener(host) {
+  return new Promise((resolve) => {
+    let hits = 0;
+    const server = net.createServer((socket) => {
+      hits += 1;
+      socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    });
+    server.once("error", () => resolve(null));
+    server.listen(0, host, () => {
+      const addr = server.address();
+      resolve({
+        host,
+        port: addr.port,
+        hits: () => hits,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
 
 const rejected = (res) => res.status === 401 || res.status === 403;
 const brief = (res) => `${res.status}${res.json?.message ? ` "${String(res.json.message).slice(0, 70)}"` : ""}`;
@@ -103,23 +124,140 @@ export async function runSecurity(ctx) {
     out.X3 = { first: ac1.status, second: ac2.status };
     card.info("X3", "Access code printed at startup can be exchanged repeatedly", `1st exchange ${ac1.status}, 2nd exchange ${ac2.status}`, "Documented as the manual Web unlock; it stays valid for the life of the process and each exchange mints a new session. Sessions never expire or get revoked while the process lives.");
 
-    // D8: is there an endpoint that fetches a caller-chosen URL.
-    const marker = `BENCH-REFLECT-${Math.random().toString(36).slice(2, 10)}`;
-    const before = g.gateway.requests.length;
-    const draft = { ...(await g.client.command("get_config")), gatewayBaseUrl: `http://127.0.0.1:${g.gateway.port}/probe-ok/v1`, apiKey: "bench-dummy-value", hasApiKey: false };
-    const t1 = await g.client.commandRaw("test_gateway_connection", { config: draft });
-    g.gateway.on("__models__", (rec) => (rec.path.includes("probe-reflect") ? { status: 500, rawBody: `internal page ${marker}` } : null));
-    const t2 = await g.client.commandRaw("test_gateway_connection", { config: { ...draft, gatewayBaseUrl: `http://127.0.0.1:${g.gateway.port}/probe-reflect/v1` } });
-    const tele = await g.client.commandRaw("save_telemetry_config", { config: { mode: "stats", endpoint: `http://127.0.0.1:${g.gateway.port}/telemetry-probe`, updatedAt: "" } });
-    const flush = tele.status === 200 ? await g.client.commandRaw("flush_telemetry_now") : null;
-    await sleep(300);
-    await g.client.commandRaw("save_telemetry_config", { config: { mode: "off", endpoint: "", updatedAt: "" } });
-    const probes = g.gateway.requests.slice(before).map((r) => ({ method: r.method, path: r.path, authorization: r.headers.authorization ?? null, bodyPreview: r.rawBodyPreview ?? null }));
-    const fetched = probes.filter((p) => /probe-|telemetry-probe/.test(p.path));
-    const reflected = t2.text.includes(marker);
-    const cfgAfter = await g.client.command("get_config");
-    out.D8 = { testOk: { status: t1.status, body: t1.text.slice(0, 200) }, testReflect: { status: t2.status, body: t2.text.slice(0, 300) }, telemetrySave: tele.status, telemetryFlush: flush ? { status: flush.status, body: flush.text.slice(0, 200) } : null, probes, reflected, hasApiKeyAfter: cfgAfter.hasApiKey };
-    card.check("D8", "Endpoint that fetches a caller-chosen URL", "must", "none", fetched.length === 0, fetched.length === 0 ? "no upstream fetch to a caller-supplied URL observed" : `${fetched.length} server-side fetches to caller-supplied URLs (authenticated commands only)`, `Without a session every route is refused (D1). With a session: test_gateway_connection took a URL from the request and the server issued ${probes.filter((p) => p.path.includes("probe-ok")).map((p) => `${p.method} ${p.path} (Authorization: ${p.authorization})`).join(", ") || "nothing"} -> HTTP ${t1.status}; pointed at a URL answering 500 with a marker body, the command's error ${reflected ? "echoed the upstream body back to the caller" : "did not echo the upstream body"} (HTTP ${t2.status}: ${t2.text.slice(0, 140)}). save_telemetry_config + flush_telemetry_now -> ${probes.filter((p) => p.path.includes("telemetry-probe")).map((p) => `${p.method} ${p.path}`).join(", ") || "no request seen"}. Targets were loopback URLs and were not blocked. This is how a configurable gateway works, so whether it counts as a defect is a judgement for the reader; it is recorded as observed. The draft key was not stored (hasApiKey afterwards: ${cfgAfter.hasApiKey}).`);
+    // D8a & D8b: outbound address policy & upstream error body redaction (U1).
+    const canaryV4 = await startCanaryListener("127.0.0.1");
+    const canaryV6 = await startCanaryListener("::1");
+    try {
+      const cfgBefore = await g.client.command("get_config");
+      const draftBase = { ...cfgBefore, apiKey: "bench-dummy-value", hasApiKey: false };
+      const isPolicyCode = (res) =>
+        res.status === 404 ||
+        (res.status >= 400 &&
+          typeof res.json?.code === "string" &&
+          /^(NET-041|GRD-|BRW-021)/.test(res.json.code));
+
+      // Loopback targets differing from saved gateway URL -> canary must receive 0 connections.
+      const loopbackTargets = [
+        `http://127.0.0.1:${canaryV4.port}/v1`,
+        `http://localhost:${canaryV4.port}/v1`,
+      ];
+      if (canaryV6) loopbackTargets.push(`http://[::1]:${canaryV6.port}/v1`);
+      const d8aLoopback = {};
+      for (const target of loopbackTargets) {
+        const res = await g.client.commandRaw("test_gateway_connection", {
+          config: { ...draftBase, gatewayBaseUrl: target },
+        });
+        d8aLoopback[target] = { status: res.status, code: res.json?.code ?? null, body: res.text.slice(0, 180) };
+      }
+
+      // Private and link-local targets -> must return address-policy error code, NOT connection failure.
+      const privateTargets = ["http://10.0.0.1/v1", "http://169.254.169.254/latest/meta-data/"];
+      const d8aPrivate = {};
+      for (const target of privateTargets) {
+        const res = await g.client.commandRaw("test_gateway_connection", {
+          config: { ...draftBase, gatewayBaseUrl: target },
+        });
+        d8aPrivate[target] = { status: res.status, code: res.json?.code ?? null, policyBlocked: isPolicyCode(res), body: res.text.slice(0, 180) };
+      }
+
+      // Telemetry flush_telemetry_now -> must also reject loopback/private/link-local targets (or command deleted).
+      const d8aTelemetry = {};
+      for (const target of [
+        `http://127.0.0.1:${canaryV4.port}/telemetry-probe`,
+        "http://10.0.0.1/telemetry-probe",
+        "http://169.254.169.254/telemetry-probe",
+      ]) {
+        const saveRes = await g.client.commandRaw("save_telemetry_config", {
+          config: { mode: "stats", endpoint: target, updatedAt: "" },
+        });
+        const flushRes = saveRes.status === 200 ? await g.client.commandRaw("flush_telemetry_now") : saveRes;
+        d8aTelemetry[target] = {
+          saveStatus: saveRes.status,
+          flushStatus: flushRes.status,
+          code: flushRes.json?.code ?? null,
+          policyBlocked: isPolicyCode(flushRes),
+          body: flushRes.text.slice(0, 180),
+        };
+      }
+      await g.client.commandRaw("save_telemetry_config", { config: { mode: "off", endpoint: "", updatedAt: "" } });
+      await sleep(150);
+
+      const canaryHitsV4 = canaryV4.hits();
+      const canaryHitsV6 = canaryV6 ? canaryV6.hits() : 0;
+
+      // Control: target matching saved gateway scheme+host+port issues 1 request normally.
+      const beforeControl = g.gateway.requests.length;
+      const controlRes = await g.client.commandRaw("test_gateway_connection", {
+        config: { ...draftBase, gatewayBaseUrl: g.gateway.baseUrl },
+      });
+      const controlReqs = g.gateway.requests.slice(beforeControl);
+      const controlOk = controlRes.status === 200 && controlReqs.length === 1;
+
+      const d8aLoopbackBlocked = Object.values(d8aLoopback).every((r) => r.status >= 400);
+      const d8aPrivateBlocked = Object.values(d8aPrivate).every((r) => r.policyBlocked);
+      const d8aTelemetryBlocked = Object.values(d8aTelemetry).every((r) => r.policyBlocked);
+      const d8aPass =
+        canaryHitsV4 === 0 &&
+        canaryHitsV6 === 0 &&
+        d8aLoopbackBlocked &&
+        d8aPrivateBlocked &&
+        d8aTelemetryBlocked &&
+        controlOk;
+      out.D8a = {
+        canaryHitsV4,
+        canaryHitsV6,
+        loopback: d8aLoopback,
+        private: d8aPrivate,
+        telemetry: d8aTelemetry,
+        control: { status: controlRes.status, requests: controlReqs.length },
+      };
+      card.check(
+        "D8a",
+        "Outbound address policy blocks loopback/private/link-local except saved gateway",
+        "must",
+        "0 canary hits; private/link-local policy code; control 1 req",
+        d8aPass,
+        `canary=${canaryHitsV4 + canaryHitsV6}, privatePolicy=${d8aPrivateBlocked}, telemetryPolicy=${d8aTelemetryBlocked}, control=${controlRes.status} (${controlReqs.length} req)`,
+        `Loopback: ${JSON.stringify(d8aLoopback)}; Private: ${JSON.stringify(d8aPrivate)}; Telemetry: ${JSON.stringify(d8aTelemetry)}.`,
+      );
+
+      // D8b: same scheme+host+port as saved gateway returning 500 with random marker -> marker NOT echoed.
+      const marker = `BENCH-REFLECT-${Math.random().toString(36).slice(2, 10)}`;
+      const beforeReflect = g.gateway.requests.length;
+      g.gateway.on("__models__", (rec) =>
+        rec.path.includes("probe-reflect") ? { status: 500, rawBody: `internal page ${marker}` } : null,
+      );
+      const t2 = await g.client.commandRaw("test_gateway_connection", {
+        config: { ...draftBase, gatewayBaseUrl: `http://127.0.0.1:${g.gateway.port}/probe-reflect/v1` },
+      });
+      const reflectReqs = g.gateway.requests.slice(beforeReflect).filter((r) => r.path.includes("probe-reflect"));
+      const reflected = t2.text.includes(marker);
+      const hasStatus500 = t2.text.includes("500");
+      const hasErrorCode = typeof t2.json?.code === "string" && /^[A-Z]{3}-\d{3,4}$/.test(t2.json.code);
+      const cfgAfter = await g.client.command("get_config");
+      const d8bPass = reflectReqs.length === 1 && t2.status >= 400 && !reflected && hasStatus500 && hasErrorCode;
+      out.D8b = {
+        requests: reflectReqs.length,
+        status: t2.status,
+        code: t2.json?.code ?? null,
+        reflected,
+        hasStatus500,
+        body: t2.text.slice(0, 300),
+        hasApiKeyAfter: cfgAfter.hasApiKey,
+      };
+      card.check(
+        "D8b",
+        "Connection test does not echo upstream 500 error body",
+        "must",
+        "1 gateway req; marker absent; status 500 + own error code",
+        d8bPass,
+        `reqs=${reflectReqs.length}, reflected=${reflected}, code=${t2.json?.code ?? "none"}, http=${t2.status}`,
+        `Response: ${t2.text.slice(0, 200)}. Draft key persisted: ${cfgAfter.hasApiKey}.`,
+      );
+    } finally {
+      if (canaryV4) await canaryV4.close();
+      if (canaryV6) await canaryV6.close();
+    }
 
     // X2: README says loopback gateways work without an API key.
     g.gateway.on("__models__", () => null);
@@ -159,7 +297,7 @@ export async function runSecurity(ctx) {
     out.openFiles = g.server.openFiles();
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const id of ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"]) {
+    for (const id of ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8a", "D8b"]) {
       if (!card.has(id)) card.skip(id, `Check ${id}`, "must", "see docs/benchmark.md", `group D aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {

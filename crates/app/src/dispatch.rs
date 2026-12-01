@@ -55,11 +55,19 @@ impl AppContext {
         self.model_client.sync_gateway_models(&config).await
     }
 
-    /// Side-effect-free gateway connectivity check (S-04):
+    /// Side-effect-free gateway connectivity check (S-04 / D8a):
     /// tests the supplied draft URL/key without mutating SQLite or keychain secrets.
+    /// Enforces outbound SSRF address policy: loopback/private/link-local targets are rejected
+    /// unless their `(scheme, host, port)` matches the saved gateway URL.
     /// When the draft leaves `api_key` empty and `has_api_key` is true, reuses the stored secret.
     pub async fn test_gateway_connection(&self, draft: &GlobalConfig) -> AppResult<Vec<ModelSpec>> {
         let stored = self.store.get_config()?;
+        kernel::validate_outbound_url(
+            &draft.gateway_base_url,
+            Some(&stored.gateway_base_url),
+            "NET-040",
+            "NET-041",
+        )?;
         let mut effective = draft.clone();
         if effective.api_key.trim().is_empty() && effective.has_api_key {
             effective.api_key = stored.api_key;

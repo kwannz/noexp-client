@@ -361,9 +361,10 @@ async fn real_http_gateway_models_openai_stream_options_retry_claude_sse_and_can
         .sync_gateway_models(&bad_cfg)
         .await
         .expect_err("wrong key must fail with 401");
+    assert_eq!(err.code(), "NET-401", "expected NET-401, got: {err}");
     assert!(
-        err.to_string().contains("HTTP 401: Invalid API key"),
-        "unexpected error: {err}"
+        err.to_string().contains("HTTP 401") && !err.to_string().contains("Invalid API key"),
+        "D8b: 401 error must include status code and not echo upstream body: {err}"
     );
 
     // 2. OpenAI SSE + stream_options 400 retry + <think> tags + usage
