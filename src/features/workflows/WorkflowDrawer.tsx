@@ -745,11 +745,15 @@ function BackgroundTaskCard({
               {task.title}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="neutral">{tr(`bg.kind.${task.kind}`)}</Badge>
+              <Badge variant="neutral">
+                {task.taskId.startsWith("bgcmd:")
+                  ? tr("bg.backgroundCommand")
+                  : tr(`bg.kind.${task.kind}`)}
+              </Badge>
               <Badge variant={statusVariant}>
                 {tr(`bg.status.${task.status}`)}
               </Badge>
-              {task.stage && (
+              {task.stage && !task.taskId.startsWith("bgcmd:") && (
                 <Badge variant="neutral" className="font-mono">
                   {task.stage}
                 </Badge>

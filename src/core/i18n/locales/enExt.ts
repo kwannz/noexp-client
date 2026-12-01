@@ -425,6 +425,7 @@ export const enExt = {
   "bg.recentGroup": "Recent ({count})",
   "bg.emptyTasks": "No active or recent background tasks.",
   "bg.stopTask": "Stop",
+  "bg.backgroundCommand": "Background command",
   "bg.openDiagnostics": "Trace",
   "bg.refresh": "Refresh",
   "bg.kind.agent_run": "Agent Run",

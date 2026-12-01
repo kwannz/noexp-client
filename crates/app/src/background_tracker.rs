@@ -390,6 +390,10 @@ impl AppContext {
         conversation_id: &str,
         sink: &dyn EventSink,
     ) {
+        let _stopped_bg = self
+            .runner
+            .background_commands()
+            .stop_for_conversation(conversation_id);
         let active = self
             .background_tracker
             .active_tasks_for_conversation(conversation_id);
@@ -479,10 +483,29 @@ impl AppContext {
     }
 
     pub fn list_background_tasks(&self) -> AppResult<Vec<BackgroundTaskInfo>> {
-        Ok(self.background_tracker.list_tasks())
+        let mut items = self.background_tracker.list_tasks();
+        for active_bg in self.runner.background_commands().list_active() {
+            if !items.iter().any(|existing| existing.task_id == active_bg.task_id) {
+                items.insert(0, active_bg);
+            }
+        }
+        Ok(items)
     }
 
     pub async fn cancel_background_task(&self, task_id: &str) -> AppResult<bool> {
+        if task_id.starts_with(core::run::background_cmd::BG_CMD_TASK_PREFIX) {
+            let stopped = self.runner.background_commands().stop_job(task_id);
+            let sink = self.broadcast_sink();
+            if stopped {
+                self.background_tracker.finish_task(
+                    task_id,
+                    BackgroundTaskStatus::Cancelled,
+                    "Stopped by user",
+                    sink.as_ref(),
+                );
+                return Ok(true);
+            }
+        }
         let Some(route) = self.background_tracker.prepare_cancel(task_id) else {
             return Ok(false);
         };
@@ -823,7 +846,8 @@ impl EventSink for AgentRunTrackingSink {
             RunEvent::BackgroundTaskUpdated(info) => {
                 let target_id = if info.kind == BackgroundTaskKind::Terminal {
                     info.task_id
-                        .strip_prefix("term:")
+                        .strip_prefix(core::run::background_cmd::BG_CMD_TASK_PREFIX)
+                        .or_else(|| info.task_id.strip_prefix("term:"))
                         .map(ToString::to_string)
                 } else {
                     info.run_id.clone()

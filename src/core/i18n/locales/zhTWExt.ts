@@ -398,6 +398,7 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "bg.recentGroup": "近期紀錄（{count}）",
   "bg.emptyTasks": "目前沒有執行中或近期的背景任務。",
   "bg.stopTask": "停止",
+  "bg.backgroundCommand": "背景指令",
   "bg.openDiagnostics": "軌跡",
   "bg.refresh": "重新整理",
   "bg.kind.agent_run": "主執行",

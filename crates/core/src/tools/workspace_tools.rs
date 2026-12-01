@@ -91,6 +91,10 @@ pub struct WorkspaceTerminalArgs {
     pub command: String,
     #[serde(default)]
     pub timeout_secs: Option<u32>,
+    #[serde(default)]
+    pub background: bool,
+    #[serde(default)]
+    pub watch_regex: Option<String>,
 }
 
 pub fn workspace_read_schema() -> Value {
@@ -149,6 +153,14 @@ pub fn workspace_terminal_schema() -> Value {
                 "minimum": 1,
                 "maximum": 600,
                 "description": "Optional timeout in seconds (default 60)."
+            },
+            "background": {
+                "type": "boolean",
+                "description": "When true, run in background and return a job ID immediately; wakes the agent on watch_regex match or process exit."
+            },
+            "watch_regex": {
+                "type": "string",
+                "description": "Optional regex watched line-by-line when background=true; triggers an agent wake-up (rate-limited to once per 10s)."
             }
         },
         "required": ["command"],
@@ -261,11 +273,12 @@ pub async fn execute_workspace_write_file(
     })
 }
 
-pub async fn execute_workspace_terminal_exec(
+/// Shared permission, user-rule, sandbox-availability, and AskGate evaluation for both
+/// foreground (`execute_workspace_terminal_exec`) and R11 background terminal commands.
+pub(crate) async fn guard_and_build_terminal_policy(
     ctx: &WorkspaceToolContext<'_>,
-    args: WorkspaceTerminalArgs,
-) -> AppResult<TerminalExecResult> {
-    let cmd = args.command.trim();
+    cmd: &str,
+) -> AppResult<TerminalSandboxPolicy> {
     if cmd.is_empty() {
         return Err(AppError::InvalidInput(
             "Terminal command cannot be empty".to_string(),
@@ -364,6 +377,22 @@ pub async fn execute_workspace_terminal_exec(
         ctx.permission_mode == PermissionMode::Plan,
     );
     sandbox_policy.allow_unsandboxed_once = allow_unsandboxed_once;
+    Ok(sandbox_policy)
+}
+
+pub async fn execute_workspace_terminal_exec(
+    ctx: &WorkspaceToolContext<'_>,
+    args: WorkspaceTerminalArgs,
+) -> AppResult<TerminalExecResult> {
+    let cmd = args.command.trim();
+    let sandbox_policy = guard_and_build_terminal_policy(ctx, cmd).await?;
+    let host = ctx.workspace_host.ok_or_else(|| {
+        AppError::coded(
+            "WKS-010",
+            ErrorClass::UserFixable,
+            "Managed local terminal driver is not attached to this runtime",
+        )
+    })?;
 
     let exec_id = format!("term-{}", Uuid::new_v4().simple());
     let req = TerminalExecRequest {
