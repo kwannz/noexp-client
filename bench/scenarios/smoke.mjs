@@ -3,6 +3,7 @@ import { connect } from "../lib/client.mjs";
 import { startServer } from "../lib/server.mjs";
 import { startGroup, runTracked } from "../lib/group.mjs";
 import { fmtMs } from "../lib/scorecard.mjs";
+import { runCrashRecovery } from "./run-recovery.mjs";
 
 export async function runSmoke(ctx) {
   const { card, raw } = ctx;
@@ -92,4 +93,5 @@ export async function runSmoke(ctx) {
     if (restarted) await restarted.stop();
     if (g) await g.stop();
   }
+  await runCrashRecovery(ctx);
 }

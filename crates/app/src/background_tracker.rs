@@ -720,6 +720,9 @@ impl EventSink for AgentRunTrackingSink {
                         (BackgroundTaskStatus::Cancelled, "cancelled", None)
                     }
                     HarnessPhase::Failed => (BackgroundTaskStatus::Failed, "failed", None),
+                    HarnessPhase::Interrupted => {
+                        (BackgroundTaskStatus::Failed, "interrupted", None)
+                    }
                 };
                 let summary = p
                     .detail

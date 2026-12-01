@@ -263,3 +263,143 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
         assert_eq!(compiled.messages.len(), 2);
     });
 }
+
+#[test]
+fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partial_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("crash-recovery.db");
+
+    let (conv_id, run_id, assistant_msg_id) = {
+        let sqlite = SqliteStore::open_with_secret_backend(
+            &db_path,
+            Arc::new(MemorySecretStore::default()),
+        )
+        .unwrap();
+        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let ctx = AppContext::with_ports_and_dirs(
+            store,
+            Arc::new(HttpModelClient::default()),
+            Arc::new(EgoLiteDriver::default()),
+            Arc::new(SystemSshExecutor::default()),
+            dir.path().join("palaces"),
+            dir.path(),
+        )
+        .unwrap();
+        let conv = ctx.create_conversation(Some("Crash Test".into()), None, None).unwrap();
+        let (started, _prepared) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conv.id.clone(),
+                parent_id: None,
+                content: "Start a long task before crash".into(),
+                model: None,
+                preset_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+            })
+            .unwrap();
+        // Simulate partial streamed output flushed before SIGKILL and an in-progress run_trace
+        ctx.store
+            .update_message_content_and_usage(
+                &started.assistant_message_id,
+                "already received text before crash",
+                None,
+                None,
+            )
+            .unwrap();
+        ctx.store
+            .append_run_trace(&kernel::RunTraceEvent {
+                run_id: started.run_id.clone(),
+                parent_run_id: None,
+                conversation_id: conv.id.clone(),
+                seq: 1,
+                ts: String::new(),
+                phase: "compiling_prompt".into(),
+                turn: 0,
+                attempt: 0,
+                step: 0,
+                role: Some("assistant".into()),
+                event: "run_start".into(),
+                error_code: None,
+                summary: "model=gpt-4.1".into(),
+            })
+            .unwrap();
+        ctx.store
+            .append_run_trace(&kernel::RunTraceEvent {
+                run_id: started.run_id.clone(),
+                parent_run_id: None,
+                conversation_id: conv.id.clone(),
+                seq: 2,
+                ts: String::new(),
+                phase: "executing_tool".into(),
+                turn: 1,
+                attempt: 0,
+                step: 1,
+                role: Some("assistant".into()),
+                event: "tool_start".into(),
+                error_code: None,
+                summary: "tool=workspace_terminal_exec".into(),
+            })
+            .unwrap();
+        (conv.id, started.run_id, started.assistant_message_id)
+    };
+
+    // Reopen AppContext on the same SQLite database (simulating restart after crash).
+    let sqlite_reopened = SqliteStore::open_with_secret_backend(
+        &db_path,
+        Arc::new(MemorySecretStore::default()),
+    )
+    .unwrap();
+    let store_reopened: Arc<dyn Store> = Arc::new(sqlite_reopened);
+    let ctx_reopened = AppContext::with_ports_and_dirs(
+        store_reopened,
+        Arc::new(HttpModelClient::default()),
+        Arc::new(EgoLiteDriver::default()),
+        Arc::new(SystemSshExecutor::default()),
+        dir.path().join("palaces"),
+        dir.path(),
+    )
+    .unwrap();
+
+    let trace = ctx_reopened
+        .store
+        .list_run_trace(Some(&run_id), None, 100)
+        .unwrap();
+    let interrupted_events: Vec<_> = trace
+        .iter()
+        .filter(|e| e.run_id == run_id && e.event == "run_interrupted")
+        .collect();
+    assert_eq!(
+        interrupted_events.len(),
+        1,
+        "R5: startup recovery must record exactly one run_interrupted event"
+    );
+    assert_eq!(interrupted_events[0].phase, "interrupted");
+    assert!(
+        trace
+            .iter()
+            .any(|e| e.run_id == run_id && e.event == "tool_interrupted"),
+        "R5: in-progress tool call must be marked tool_interrupted with unknown outcome"
+    );
+
+    let view = ctx_reopened.store.get_tree_view(&conv_id).unwrap();
+    let msg = view
+        .nodes
+        .get(&assistant_msg_id)
+        .expect("partial assistant text must survive crash recovery");
+    assert_eq!(msg.content, "already received text before crash");
+    assert_eq!(
+        ctx_reopened.store.count_in_progress_runs().unwrap(),
+        0,
+        "R5: in_progress_run_count must be 0 after startup recovery"
+    );
+    assert_eq!(view.interrupted_runs.len(), 1);
+    assert_eq!(view.interrupted_runs[0].run_id, run_id);
+    assert_eq!(view.interrupted_runs[0].message_id, assistant_msg_id);
+    assert!(view.interrupted_runs[0].had_in_progress_tool);
+    assert_eq!(
+        view.interrupted_runs[0].last_tool_name.as_deref(),
+        Some("workspace_terminal_exec")
+    );
+}

@@ -716,6 +716,8 @@ export function App() {
             hasApiKey={gatewayConnected}
             gatewayLabel={gatewayHostLabel}
             scrollSignal={scrollSignal}
+            interruptedRuns={treeView?.interruptedRuns}
+            onContinueInterruptedRun={(text) => { void handleSend(text); focusComposer(); }}
             groundingWarningsByMessage={groundingWarningsByMessage}
             workflowPlanSlot={
               activeWorkflow?.stage === "awaiting_approval" ? (

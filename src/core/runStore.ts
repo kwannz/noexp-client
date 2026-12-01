@@ -35,6 +35,7 @@ export function isTerminalHarnessPhase(phase: HarnessPhase): boolean {
     case "completed":
     case "cancelled":
     case "failed":
+    case "interrupted":
       return true;
     case "idle":
     case "compiling_prompt":

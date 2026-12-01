@@ -49,6 +49,7 @@ export type { HarnessPhasePayload } from "./HarnessPhasePayload";
 export type { HealthCheckItem } from "./HealthCheckItem";
 export type { HealthCheckStatus } from "./HealthCheckStatus";
 export type { HitlApprovalResolvedPayload } from "./HitlApprovalResolvedPayload";
+export type { InterruptedRunInfo } from "./InterruptedRunInfo";
 export type { MemoryBackendKind } from "./MemoryBackendKind";
 export type { MemoryEntry } from "./MemoryEntry";
 export type { MemoryRememberedPayload } from "./MemoryRememberedPayload";

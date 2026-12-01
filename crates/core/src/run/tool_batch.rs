@@ -17,7 +17,7 @@ use crate::guard::grounding::RunGroundingLedger;
 
 use crate::run::concurrency::{extract_resource_lock_key, run_indexed_batch};
 use crate::run::delegate_port::DelegateExecutionRequest;
-use crate::run::events::{emit_phase, RunTraceRecorder};
+use crate::run::events::{emit_phase, record_run_tool_state, RunTraceRecorder};
 use crate::run::loop_guard::LoopGuard;
 use crate::run::runner::{HarnessRunner, PreparedRun};
 use crate::run::stage5_hooks::is_untrusted_tool;
@@ -78,6 +78,12 @@ impl HarnessRunner {
                         "tool_start",
                         None,
                         format!("tool={}", tc.name),
+                    );
+                    record_run_tool_state(
+                        self.store.as_ref(),
+                        &prepared.run_id,
+                        &tc.name,
+                        "in_progress",
                     );
                     let lock_key = extract_resource_lock_key(tc, &prepared.conversation_id);
                     scheduled.push((lock_key, (step, tc.clone())));

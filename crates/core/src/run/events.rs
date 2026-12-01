@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use kernel::{
@@ -10,6 +10,10 @@ use kernel::{
 };
 
 use crate::run::runner::PreparedRun;
+
+const INCREMENTAL_FLUSH_FIRST_N_DELTAS: u64 = 16;
+const INCREMENTAL_FLUSH_MIN_BYTES: usize = 4096;
+const INCREMENTAL_FLUSH_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Centralized enum-driven run phase transition guard (Card 1.2 / M4 / E0).
 /// Asserts in debug builds and returns a coded `RUN-050` bug error in release builds
@@ -27,7 +31,10 @@ pub fn transition_run_phase(
         | HarnessPhase::ExecutingTool
         | HarnessPhase::AwaitingApproval
         | HarnessPhase::SelfHealing => Ok(next),
-        HarnessPhase::Completed | HarnessPhase::Cancelled | HarnessPhase::Failed => {
+        HarnessPhase::Completed
+        | HarnessPhase::Cancelled
+        | HarnessPhase::Failed
+        | HarnessPhase::Interrupted => {
             let err = AppError::bug(
                 "RUN-050",
                 format!(
@@ -104,6 +111,13 @@ struct RunEventState {
     terminal_phase_emitted: bool,
     terminal_error_emitted: bool,
     done_emitted: bool,
+    committed_content: String,
+    committed_reasoning: String,
+    attempt_content: String,
+    attempt_reasoning: String,
+    delta_count: u64,
+    unflushed_bytes: usize,
+    last_flush_at: Option<Instant>,
 }
 
 impl Default for RunEventState {
@@ -114,21 +128,82 @@ impl Default for RunEventState {
             terminal_phase_emitted: false,
             terminal_error_emitted: false,
             done_emitted: false,
+            committed_content: String::new(),
+            committed_reasoning: String::new(),
+            attempt_content: String::new(),
+            attempt_reasoning: String::new(),
+            delta_count: 0,
+            unflushed_bytes: 0,
+            last_flush_at: None,
         }
     }
+}
+
+struct RunPersistenceContext {
+    store: Arc<dyn Store>,
+    parent_run_id: Option<String>,
+    conversation_id: String,
+    assistant_message_id: String,
+    model_id: String,
+}
+
+enum PendingStoreAction {
+    None,
+    PersistPhase(HarnessPhase),
+    FlushPartial {
+        content: String,
+        reasoning: Option<String>,
+    },
 }
 
 pub(crate) struct TerminalTrackingSink {
     inner: Arc<dyn EventSink>,
     root_run_id: String,
+    persistence: Option<RunPersistenceContext>,
     runs: Mutex<HashMap<String, RunEventState>>,
 }
 
 impl TerminalTrackingSink {
+    #[cfg(test)]
     pub(crate) fn new(inner: Arc<dyn EventSink>, root_run_id: impl Into<String>) -> Self {
         Self {
             inner,
             root_run_id: root_run_id.into(),
+            persistence: None,
+            runs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn with_persistence(
+        inner: Arc<dyn EventSink>,
+        prepared: &PreparedRun,
+        store: Arc<dyn Store>,
+    ) -> Self {
+        if let Err(err) = store.upsert_run_state(
+            &prepared.run_id,
+            prepared.parent_run_id.as_deref(),
+            &prepared.conversation_id,
+            &prepared.assistant_message_id,
+            &prepared.model_id,
+            HarnessPhase::CompilingPrompt,
+        ) {
+            tracing::warn!(
+                code = "RUN-058",
+                run_id = %prepared.run_id,
+                error = %err,
+                "Failed to persist initial run lifecycle row"
+            );
+        }
+        Self {
+            inner,
+            root_run_id: prepared.run_id.clone(),
+            persistence: Some(RunPersistenceContext {
+                store,
+                parent_run_id: prepared.parent_run_id.clone(),
+                conversation_id: prepared.conversation_id.clone(),
+                assistant_message_id: prepared.assistant_message_id.clone(),
+                model_id: prepared.model_id.clone(),
+            }),
             runs: Mutex::new(HashMap::new()),
         }
     }
@@ -164,9 +239,10 @@ impl TerminalTrackingSink {
 
 impl EventSink for TerminalTrackingSink {
     fn emit(&self, mut event: HarnessEvent) {
-        let should_emit = {
+        let (should_emit, store_action) = {
             let mut guard = self.lock_runs();
-            match &mut event {
+            let mut action = PendingStoreAction::None;
+            let emit_ok = match &mut event {
                 HarnessEvent::Phase(payload) => {
                     let state = guard.entry(payload.run_id.clone()).or_default();
                     match transition_run_phase(
@@ -181,6 +257,26 @@ impl EventSink for TerminalTrackingSink {
                             payload.terminal = is_terminal;
                             if is_terminal {
                                 state.terminal_phase_emitted = true;
+                            }
+                            if payload.run_id == self.root_run_id {
+                                if next_phase == HarnessPhase::ExecutingTool {
+                                    if !state.attempt_content.is_empty() {
+                                        if !state.committed_content.is_empty()
+                                            && !state.committed_content.ends_with('\n')
+                                        {
+                                            state.committed_content.push_str("\n\n");
+                                        }
+                                        state.committed_content.push_str(&state.attempt_content);
+                                        state.attempt_content.clear();
+                                    }
+                                    if !state.attempt_reasoning.is_empty() {
+                                        state.committed_reasoning.push_str(&state.attempt_reasoning);
+                                        state.attempt_reasoning.clear();
+                                    }
+                                }
+                                if self.persistence.is_some() {
+                                    action = PendingStoreAction::PersistPhase(next_phase);
+                                }
                             }
                             state.next_seq = state.next_seq.saturating_add(1);
                             payload.seq = Some(state.next_seq);
@@ -249,7 +345,7 @@ impl EventSink for TerminalTrackingSink {
                         true
                     }
                 }
-                HarnessEvent::Reasoning(payload) | HarnessEvent::Delta(payload) => {
+                HarnessEvent::Reasoning(payload) => {
                     let state = guard.entry(payload.run_id.clone()).or_default();
                     if state.phase.is_terminal() {
                         tracing::error!(
@@ -257,11 +353,11 @@ impl EventSink for TerminalTrackingSink {
                             run_id = %payload.run_id,
                             conversation_id = %payload.conversation_id,
                             phase = ?state.phase,
-                            "Rejected delta/reasoning event after terminal phase"
+                            "Rejected reasoning event after terminal phase"
                         );
                         debug_assert!(
                             false,
-                            "RUN-053: delta/reasoning emitted after terminal phase {:?} for run {}",
+                            "RUN-053: reasoning emitted after terminal phase {:?} for run {}",
                             state.phase,
                             payload.run_id
                         );
@@ -269,6 +365,69 @@ impl EventSink for TerminalTrackingSink {
                     } else {
                         state.next_seq = state.next_seq.saturating_add(1);
                         payload.seq = Some(state.next_seq);
+                        if payload.run_id == self.root_run_id && self.persistence.is_some() {
+                            state.attempt_reasoning.push_str(&payload.delta);
+                            state.delta_count = state.delta_count.saturating_add(1);
+                            state.unflushed_bytes =
+                                state.unflushed_bytes.saturating_add(payload.delta.len());
+                            if should_flush_partial(state) {
+                                state.unflushed_bytes = 0;
+                                state.last_flush_at = Some(Instant::now());
+                                let content =
+                                    combine_turn_text(&state.committed_content, &state.attempt_content);
+                                let reasoning_str = combine_turn_text(
+                                    &state.committed_reasoning,
+                                    &state.attempt_reasoning,
+                                );
+                                action = PendingStoreAction::FlushPartial {
+                                    content,
+                                    reasoning: (!reasoning_str.is_empty()).then_some(reasoning_str),
+                                };
+                            }
+                        }
+                        true
+                    }
+                }
+                HarnessEvent::Delta(payload) => {
+                    let state = guard.entry(payload.run_id.clone()).or_default();
+                    if state.phase.is_terminal() {
+                        tracing::error!(
+                            code = "RUN-053",
+                            run_id = %payload.run_id,
+                            conversation_id = %payload.conversation_id,
+                            phase = ?state.phase,
+                            "Rejected delta event after terminal phase"
+                        );
+                        debug_assert!(
+                            false,
+                            "RUN-053: delta emitted after terminal phase {:?} for run {}",
+                            state.phase,
+                            payload.run_id
+                        );
+                        false
+                    } else {
+                        state.next_seq = state.next_seq.saturating_add(1);
+                        payload.seq = Some(state.next_seq);
+                        if payload.run_id == self.root_run_id && self.persistence.is_some() {
+                            state.attempt_content.push_str(&payload.delta);
+                            state.delta_count = state.delta_count.saturating_add(1);
+                            state.unflushed_bytes =
+                                state.unflushed_bytes.saturating_add(payload.delta.len());
+                            if should_flush_partial(state) {
+                                state.unflushed_bytes = 0;
+                                state.last_flush_at = Some(Instant::now());
+                                let content =
+                                    combine_turn_text(&state.committed_content, &state.attempt_content);
+                                let reasoning_str = combine_turn_text(
+                                    &state.committed_reasoning,
+                                    &state.attempt_reasoning,
+                                );
+                                action = PendingStoreAction::FlushPartial {
+                                    content,
+                                    reasoning: (!reasoning_str.is_empty()).then_some(reasoning_str),
+                                };
+                            }
+                        }
                         true
                     }
                 }
@@ -286,6 +445,22 @@ impl EventSink for TerminalTrackingSink {
                     } else {
                         state.next_seq = state.next_seq.saturating_add(1);
                         payload.seq = Some(state.next_seq);
+                        if payload.run_id == self.root_run_id && self.persistence.is_some() {
+                            let had_attempt_data =
+                                !state.attempt_content.is_empty() || !state.attempt_reasoning.is_empty();
+                            state.attempt_content.clear();
+                            state.attempt_reasoning.clear();
+                            state.unflushed_bytes = 0;
+                            if had_attempt_data {
+                                state.last_flush_at = Some(Instant::now());
+                                let reasoning = (!state.committed_reasoning.is_empty())
+                                    .then(|| state.committed_reasoning.clone());
+                                action = PendingStoreAction::FlushPartial {
+                                    content: state.committed_content.clone(),
+                                    reasoning,
+                                };
+                            }
+                        }
                         true
                     }
                 }
@@ -296,12 +471,63 @@ impl EventSink for TerminalTrackingSink {
                 | HarnessEvent::MemoryRemembered(_)
                 | HarnessEvent::BackgroundTaskUpdated(_)
                 | HarnessEvent::TerminalStreamChunk(_) => true,
-            }
+            };
+            (emit_ok, action)
         };
+
+        if let Some(ref persist) = self.persistence {
+            match store_action {
+                PendingStoreAction::None => {}
+                PendingStoreAction::PersistPhase(phase) => {
+                    if let Err(err) = persist.store.upsert_run_state(
+                        &self.root_run_id,
+                        persist.parent_run_id.as_deref(),
+                        &persist.conversation_id,
+                        &persist.assistant_message_id,
+                        &persist.model_id,
+                        phase,
+                    ) {
+                        tracing::warn!(
+                            code = "RUN-058",
+                            run_id = %self.root_run_id,
+                            phase = ?phase,
+                            error = %err,
+                            "Failed to persist run phase transition"
+                        );
+                    }
+                }
+                PendingStoreAction::FlushPartial { content, reasoning } => {
+                    if let Err(err) = persist.store.update_message_content_and_usage(
+                        &persist.assistant_message_id,
+                        &content,
+                        reasoning.as_deref(),
+                        None,
+                    ) {
+                        tracing::warn!(
+                            code = "RUN-059",
+                            run_id = %self.root_run_id,
+                            message_id = %persist.assistant_message_id,
+                            error = %err,
+                            "Failed to incrementally flush streamed output to SQLite"
+                        );
+                    }
+                }
+            }
+        }
+
         if should_emit {
             self.inner.emit(event);
         }
     }
+}
+
+fn should_flush_partial(state: &RunEventState) -> bool {
+    state.delta_count <= INCREMENTAL_FLUSH_FIRST_N_DELTAS
+        || state.unflushed_bytes >= INCREMENTAL_FLUSH_MIN_BYTES
+        || match state.last_flush_at {
+            Some(prev) => prev.elapsed() >= INCREMENTAL_FLUSH_INTERVAL,
+            None => true,
+        }
 }
 
 pub(crate) struct RunIdentity {
@@ -465,6 +691,20 @@ pub(crate) fn phase_label(phase: HarnessPhase) -> &'static str {
         HarnessPhase::Completed => "completed",
         HarnessPhase::Cancelled => "cancelled",
         HarnessPhase::Failed => "failed",
+        HarnessPhase::Interrupted => "interrupted",
+    }
+}
+
+pub(crate) fn record_run_tool_state(store: &dyn Store, run_id: &str, tool_name: &str, status: &str) {
+    if let Err(err) = store.update_run_tool_state(run_id, tool_name, status) {
+        tracing::warn!(
+            code = "RUN-058",
+            run_id = %run_id,
+            tool = %tool_name,
+            status = %status,
+            error = %err,
+            "Failed to persist run tool lifecycle state"
+        );
     }
 }
 

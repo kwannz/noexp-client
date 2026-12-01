@@ -6,8 +6,8 @@ use uuid::Uuid;
 use core::{ApprovalGate, HarnessRunner, SshManager};
 use drivers::{EgoLiteDriver, LocalWorkspaceHost, McpStdioPluginHost, SystemSshExecutor};
 use kernel::{
-    AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient, PluginHost,
-    SshDriver, Store, WorkspaceHost,
+    AppError, AppResult, BrowserDriver, EventSink, HarnessEvent, MemoryStore, ModelClient,
+    PluginHost, SshDriver, Store, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::SqliteStore;
@@ -101,6 +101,34 @@ impl AppContext {
         palaces_dir: impl AsRef<Path>,
         secrets_dir: impl AsRef<Path>,
     ) -> AppResult<Self> {
+        // R5 Startup Crash Recovery (Card 1.7 / M18): transition any lingering in-progress
+        // runs to `interrupted` without auto-continuing, and assert zero remain in-progress.
+        let recovered_runs = store.recover_interrupted_runs()?;
+        if !recovered_runs.is_empty() {
+            let run_ids: Vec<&str> = recovered_runs.iter().map(|r| r.run_id.as_str()).collect();
+            tracing::warn!(
+                code = "RUN-056",
+                recovered_count = recovered_runs.len(),
+                run_ids = ?run_ids,
+                "Recovered interrupted in-progress runs on startup (R5); waiting for user Continue"
+            );
+        }
+        let in_progress_run_count = store.count_in_progress_runs()?;
+        debug_assert_eq!(
+            in_progress_run_count, 0,
+            "RUN-055: startup recovery invariant violated: in_progress_run_count={in_progress_run_count}"
+        );
+        if in_progress_run_count != 0 {
+            return Err(AppError::bug(
+                "RUN-055",
+                format!(
+                    "Startup crash recovery invariant violated: expected in_progress_run_count == 0, found {in_progress_run_count}"
+                ),
+                file!(),
+                line!(),
+            ));
+        }
+
         let approval_gate = Arc::new(ApprovalGate::new());
         let ssh = Arc::new(SshManager::new(Arc::clone(&store), ssh_driver));
         let data_dir = secrets_dir.as_ref().to_path_buf();

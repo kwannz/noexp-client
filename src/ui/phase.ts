@@ -13,7 +13,8 @@ export interface PhaseLabelOptions {
     | "phase.waitingConfirmation"
     | "phase.completed"
     | "phase.stopped"
-    | "phase.failed",
+    | "phase.failed"
+    | "phase.interrupted",
   ) => string;
 }
 
@@ -49,6 +50,8 @@ export function getRunPhaseLabel(
       return tr ? tr("phase.stopped") : "Stopped";
     case "failed":
       return tr ? tr("phase.failed") : "Request failed";
+    case "interrupted":
+      return tr ? tr("phase.interrupted") : "Interrupted";
     case "idle":
     default:
       return "";

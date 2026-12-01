@@ -172,6 +172,7 @@ export const en = {
   "composer.phase.completed": "Completed",
   "composer.phase.cancelled": "Stopped",
   "composer.phase.failed": "Failed",
+  "composer.phase.interrupted": "Interrupted",
   "composer.mentionHeader": "Attach Skill, Session or Tool",
   "composer.mentionKind.preset": "Skill",
   "composer.mentionKind.space": "Session",
@@ -518,6 +519,13 @@ export const en = {
   "phase.completed": "Completed",
   "phase.stopped": "Stopped",
   "phase.failed": "Request failed",
+  "phase.interrupted": "Interrupted",
+  "chat.runInterruptedBadge": "Interrupted",
+  "chat.runInterruptedNotice":
+    "This run was interrupted before finishing. Received output was preserved.",
+  "chat.runInterruptedToolUnknown":
+    "The last tool call ({tool}) had an unknown outcome and may have already run; continuing will check the current state first.",
+  "chat.continueInterruptedRun": "Continue",
   "sidebar.deletedUndo": "Deleted \"{title}\"",
   "sidebar.undo": "Undo",
   "sidebar.restored": "Conversation restored",
