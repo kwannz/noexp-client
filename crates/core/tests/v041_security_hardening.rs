@@ -352,6 +352,10 @@ impl WorkspaceHost for CancellableSlowHost {
         })
     }
 
+    fn sandbox_availability(&self) -> kernel::SandboxAvailability {
+        kernel::SandboxAvailability::Available
+    }
+
     fn cancel_terminal<'life0, 'life1, 'async_trait>(
         &'life0 self,
         exec_id: &'life1 str,

@@ -20,7 +20,9 @@ pub mod tree;
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use presets::default_presets;
-pub use secrets::{KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend};
+pub use secrets::{
+    KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
+};
 pub use sqlite::SqliteStore;
 pub use tree::TreeEngine;
 

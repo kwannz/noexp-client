@@ -206,6 +206,23 @@ pub trait LogSink: Send + Sync { fn write_record(&self, level: &str, module: &st
 #[async_trait]
 pub trait HealthProbe: Send + Sync { fn name(&self) -> &'static str; async fn check(&self) -> AppResult<String>; }
 
+/// Availability of the host OS terminal sandbox (R1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SandboxAvailability { Available, Unavailable { reason: String } }
+
+/// OS sandbox policy computed from RunCtx (never supplied by the model).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalSandboxPolicy {
+    pub workspace_root: Option<std::path::PathBuf>, pub data_dir: Option<std::path::PathBuf>,
+    pub read_only: bool, pub allow_network: bool, pub allow_unsandboxed_once: bool,
+}
+
+impl TerminalSandboxPolicy {
+    pub fn for_workspace(workspace_root: Option<std::path::PathBuf>, data_dir: Option<std::path::PathBuf>, read_only: bool) -> Self {
+        Self { workspace_root, data_dir, read_only, allow_network: true, allow_unsandboxed_once: false }
+    }
+}
+
 /// 10. Local project workspace, Git worktree/diff/checkpoint, managed terminal & external CLI port (`crates/drivers`, v0.4.0).
 #[async_trait]
 pub trait WorkspaceHost: Send + Sync {
@@ -215,6 +232,10 @@ pub trait WorkspaceHost: Send + Sync {
     async fn create_checkpoint(&self, conversation_id: &str, cwd: &str, label: &str) -> AppResult<GitCheckpoint>;
     async fn rollback_checkpoint(&self, cwd: &str, snapshot_ref: &str) -> AppResult<String>;
     async fn exec_terminal(&self, req: &TerminalExecRequest, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult>;
+    fn sandbox_availability(&self) -> SandboxAvailability;
+    async fn exec_terminal_with_policy(&self, req: &TerminalExecRequest, _policy: &TerminalSandboxPolicy, on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>) -> AppResult<TerminalExecResult> {
+        self.exec_terminal(req, on_chunk).await
+    }
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool>;
     async fn probe_cli_agents(&self) -> AppResult<Vec<ExternalCliTool>>;
 }

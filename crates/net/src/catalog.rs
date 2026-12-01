@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::protocol::resolve_models_url;
-use kernel::{AppError, AppResult, GlobalConfig, ModelSpec};
+use kernel::{AppError, AppResult, ErrorClass, GlobalConfig, ModelSpec};
 
 const FALLBACK_INPUT_PRICE_PER_1K: f64 = 0.002;
 const FALLBACK_OUTPUT_PRICE_PER_1K: f64 = 0.008;
@@ -117,31 +117,34 @@ pub async fn sync_gateway_models(
     let status = response.status();
     if !status.is_success() {
         let code = status.as_u16();
-        let body = match response.text().await {
-            Ok(text) => text,
-            Err(err) => {
-                tracing::warn!(
-                    code = "NET-010",
-                    status = code,
-                    error = %err,
-                    "Failed to read gateway /v1/models error body"
-                );
-                String::new()
-            }
+        let (err_code, class, msg) = match code {
+            401 | 403 => (
+                "NET-401",
+                ErrorClass::UserFixable,
+                format!("Gateway rejected credentials (HTTP {code})"),
+            ),
+            429 => (
+                "NET-429",
+                ErrorClass::Transient,
+                format!("Gateway rate-limited request (HTTP {code})"),
+            ),
+            400..=499 => (
+                "NET-011",
+                ErrorClass::UserFixable,
+                format!("Gateway /v1/models returned HTTP {code}"),
+            ),
+            other => (
+                "NET-011",
+                ErrorClass::Transient,
+                format!("Gateway /v1/models returned HTTP {other}"),
+            ),
         };
-        let detail = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| {
-                v.pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string)
-            })
-            .unwrap_or_else(|| body.trim().chars().take(200).collect());
-        return Err(AppError::Gateway(if detail.is_empty() {
-            format!("Gateway /v1/models returned HTTP {code}")
-        } else {
-            format!("Gateway /v1/models returned HTTP {code}: {detail}")
-        }));
+        tracing::warn!(
+            code = err_code,
+            status = code,
+            "Gateway /v1/models returned non-success status (upstream body withheld per D8b)"
+        );
+        return Err(AppError::coded(err_code, class, msg));
     }
 
     let payload: Value = response

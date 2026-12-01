@@ -23,8 +23,8 @@ use core::tools::{
 };
 use kernel::{
     AppResult, ApprovalDecision, EventSink, ExternalCliTool, GitCheckpoint, GlobalConfig,
-    HarnessEvent, PermissionMode, RuleLayer, TerminalExecRequest, TerminalExecResult,
-    WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
+    HarnessEvent, PermissionMode, RuleLayer, SandboxAvailability, TerminalExecRequest,
+    TerminalExecResult, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 use store::SqliteStore;
 use tempfile::tempdir;
@@ -168,6 +168,10 @@ impl WorkspaceHost for StubWorkspaceHost {
                 duration_ms: 12,
             })
         })
+    }
+
+    fn sandbox_availability(&self) -> SandboxAvailability {
+        SandboxAvailability::Available
     }
 
     fn cancel_terminal<'life0, 'life1, 'async_trait>(

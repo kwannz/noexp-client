@@ -9,6 +9,21 @@ use kernel::{
     RuleLayer,
 };
 
+/// Canonicalized HTTP(S) origin parsed at the system boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedHttpOrigin {
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub canonical_origin: String,
+}
+
+impl ParsedHttpOrigin {
+    pub fn same_origin(&self, other: &Self) -> bool {
+        self.scheme == other.scheme && self.host == other.host && self.port == other.port
+    }
+}
+
 /// Result of post-action navigation review (`Reviewing` state, Section 6.7 / S-09 / S-10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostNavReview {
@@ -23,93 +38,157 @@ pub enum PostNavReview {
     },
 }
 
-/// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
-/// and returns its canonical origin (`scheme://host[:port]`, omitting default `:80`/`:443`).
-pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
+/// Parses an HTTP(S) URL into its canonical scheme, host, effective port, and origin string.
+pub fn parse_http_origin(raw_url: &str, invalid_code: &'static str) -> AppResult<ParsedHttpOrigin> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
         return Err(AppError::coded(
-            "BRW-020",
+            invalid_code,
             ErrorClass::UserFixable,
-            "Browser navigation URL cannot be empty",
+            "URL cannot be empty",
         ));
     }
 
     let Some((scheme_raw, after_scheme)) = trimmed.split_once("://") else {
         return Err(AppError::coded(
-            "BRW-020",
+            invalid_code,
             ErrorClass::UserFixable,
-            format!("Blocked non-HTTP(S) browser URL: '{trimmed}'"),
+            format!("Blocked non-HTTP(S) URL: '{trimmed}'"),
         ));
     };
 
     let scheme = scheme_raw.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return Err(AppError::coded(
-            "BRW-020",
-            ErrorClass::UserFixable,
-            format!("Blocked unsupported browser URL scheme '{scheme}://' (only http/https allowed)"),
-        ));
-    }
+    let default_port = match scheme.as_str() {
+        "http" => 80_u16,
+        "https" => 443_u16,
+        other => {
+            return Err(AppError::coded(
+                invalid_code,
+                ErrorClass::UserFixable,
+                format!("Blocked unsupported URL scheme '{other}://' (only http/https allowed)"),
+            ));
+        }
+    };
 
-    // Extract authority before `/`, `?`, or `#`.
-    let authority_end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
+    let authority_end = match after_scheme.find(['/', '?', '#']) {
+        Some(idx) => idx,
+        None => after_scheme.len(),
+    };
     let authority = &after_scheme[..authority_end];
     if authority.is_empty() {
         return Err(AppError::coded(
-            "BRW-020",
+            invalid_code,
             ErrorClass::UserFixable,
-            format!("Browser URL is missing a host: '{trimmed}'"),
+            format!("URL is missing a host: '{trimmed}'"),
         ));
     }
 
-    // Reject or peel userinfo (`user@host`) — use the rightmost `@` so `public.com@127.0.0.1`
-    // can never masquerade as `public.com`.
     let host_port = match authority.rsplit_once('@') {
         Some((_, hp)) => hp,
         None => authority,
     };
 
-    let (host_raw, port_opt) = split_host_and_port(host_port)?;
-    let host_lower = host_raw.trim().trim_end_matches('.').to_ascii_lowercase();
-    if host_lower.is_empty() || host_lower.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    let (host_raw, port_opt) = split_host_and_port(host_port, invalid_code)?;
+    let host_trimmed = host_raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host_trimmed.is_empty()
+        || host_trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(AppError::coded(
-            "BRW-020",
+            invalid_code,
             ErrorClass::UserFixable,
-            format!("Invalid host in browser URL: '{trimmed}'"),
+            format!("Invalid host in URL: '{trimmed}'"),
         ));
     }
 
-    if let Some(reason) = check_blocked_host(&host_lower) {
+    let host = match host_trimmed.parse::<IpAddr>() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => host_trimmed,
+    };
+    let port = match port_opt {
+        Some(explicit) => explicit,
+        None => default_port,
+    };
+    let formatted_host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.clone()
+    };
+    let canonical_origin = if port == default_port {
+        format!("{scheme}://{formatted_host}")
+    } else {
+        format!("{scheme}://{formatted_host}:{port}")
+    };
+
+    Ok(ParsedHttpOrigin {
+        scheme,
+        host,
+        port,
+        canonical_origin,
+    })
+}
+
+/// Validates a server-side outbound HTTP(S) target (gateway connection test, telemetry flush)
+/// against the shared SSRF address policy (D8a). Loopback/private/link-local targets are
+/// blocked with `blocked_code` unless `(scheme, host, port)` matches `saved_gateway_url`.
+pub fn validate_outbound_url(
+    raw_url: &str,
+    saved_gateway_url: Option<&str>,
+    invalid_code: &'static str,
+    blocked_code: &'static str,
+) -> AppResult<ParsedHttpOrigin> {
+    let target = parse_http_origin(raw_url, invalid_code)?;
+    let Some(reason) = check_blocked_host(&target.host) else {
+        return Ok(target);
+    };
+
+    if let Some(saved_raw) = saved_gateway_url {
+        let saved_trimmed = saved_raw.trim();
+        if !saved_trimmed.is_empty() {
+            if let Ok(saved) = parse_http_origin(saved_trimmed, invalid_code) {
+                if target.same_origin(&saved) {
+                    return Ok(target);
+                }
+            }
+        }
+    }
+
+    Err(AppError::coded(
+        blocked_code,
+        ErrorClass::UserFixable,
+        format!(
+            "Blocked outbound request to internal/private destination '{}' (port {}): {reason}",
+            target.host, target.port
+        ),
+    ))
+}
+
+/// Validates a browser navigation URL against SSRF / private-network / non-HTTP(S) rules
+/// and returns its canonical origin (`scheme://host[:port]`, omitting default `:80`/`:443`).
+pub fn validate_navigation_url(raw_url: &str) -> AppResult<String> {
+    let parsed = parse_http_origin(raw_url, "BRW-020")?;
+    if let Some(reason) = check_blocked_host(&parsed.host) {
         return Err(AppError::coded(
             "BRW-021",
             ErrorClass::UserFixable,
-            format!("Blocked internal/private browser destination '{host_lower}': {reason}"),
+            format!(
+                "Blocked internal/private browser destination '{}': {reason}",
+                parsed.host
+            ),
         ));
     }
-
-    let formatted_host = if host_lower.contains(':') {
-        format!("[{host_lower}]")
-    } else {
-        host_lower
-    };
-
-    let origin = match port_opt {
-        Some(80) if scheme == "http" => format!("{scheme}://{formatted_host}"),
-        Some(443) if scheme == "https" => format!("{scheme}://{formatted_host}"),
-        Some(port) => format!("{scheme}://{formatted_host}:{port}"),
-        None => format!("{scheme}://{formatted_host}"),
-    };
-    Ok(origin)
+    Ok(parsed.canonical_origin)
 }
 
-fn split_host_and_port(host_port: &str) -> AppResult<(&str, Option<u16>)> {
+fn split_host_and_port<'a>(
+    host_port: &'a str,
+    invalid_code: &'static str,
+) -> AppResult<(&'a str, Option<u16>)> {
     if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ipv6, tail)) = rest.split_once(']') else {
             return Err(AppError::coded(
-                "BRW-020",
+                invalid_code,
                 ErrorClass::UserFixable,
                 format!("Malformed IPv6 host in URL: '{host_port}'"),
             ));
@@ -119,14 +198,14 @@ fn split_host_and_port(host_port: &str) -> AppResult<(&str, Option<u16>)> {
         }
         let Some(port_str) = tail.strip_prefix(':') else {
             return Err(AppError::coded(
-                "BRW-020",
+                invalid_code,
                 ErrorClass::UserFixable,
                 format!("Unexpected trailing characters after IPv6 host: '{host_port}'"),
             ));
         };
         let port = port_str.parse::<u16>().map_err(|_| {
             AppError::coded(
-                "BRW-020",
+                invalid_code,
                 ErrorClass::UserFixable,
                 format!("Invalid port '{port_str}' in URL"),
             )
@@ -140,7 +219,7 @@ fn split_host_and_port(host_port: &str) -> AppResult<(&str, Option<u16>)> {
         }
         let port = port_str.parse::<u16>().map_err(|_| {
             AppError::coded(
-                "BRW-020",
+                invalid_code,
                 ErrorClass::UserFixable,
                 format!("Invalid port '{port_str}' in URL"),
             )
@@ -168,7 +247,6 @@ fn check_blocked_host(host: &str) -> Option<&'static str> {
         return check_blocked_ip(ip);
     }
 
-    // Catch non-canonical IPv4 literals (decimal `2130706433`, hex `0x7f000001`, octal `0177.0.0.1`, shorthand `127.1`).
     if let Some(ipv4) = parse_non_canonical_ipv4(host) {
         return check_blocked_ip(IpAddr::V4(ipv4));
     }
@@ -240,12 +318,21 @@ fn parse_ipv4_component(part: &str) -> Option<u32> {
         if hex.is_empty() {
             return None;
         }
-        return u32::from_str_radix(hex, 16).ok();
+        return match u32::from_str_radix(hex, 16) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        };
     }
     if part.len() > 1 && part.starts_with('0') {
-        return u32::from_str_radix(part, 8).ok();
+        return match u32::from_str_radix(part, 8) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        };
     }
-    part.parse::<u32>().ok()
+    match part.parse::<u32>() {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
 }
 
 fn parse_non_canonical_ipv4(host: &str) -> Option<Ipv4Addr> {
@@ -259,12 +346,28 @@ fn parse_non_canonical_ipv4(host: &str) -> Option<Ipv4Addr> {
     }
     let ip_u32 = match vals.as_slice() {
         [a] => *a,
-        [a, b] if *a <= 0xff && *b <= 0x00ff_ffff => (a << 24) | b,
-        [a, b, c] if *a <= 0xff && *b <= 0xff && *c <= 0xffff => (a << 24) | (b << 16) | c,
-        [a, b, c, d] if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff => {
-            (a << 24) | (b << 16) | (c << 8) | d
+        [a, b] => {
+            if *a <= 0xff && *b <= 0x00ff_ffff {
+                (a << 24) | b
+            } else {
+                return None;
+            }
         }
-        _ => return None,
+        [a, b, c] => {
+            if *a <= 0xff && *b <= 0xff && *c <= 0xffff {
+                (a << 24) | (b << 16) | c
+            } else {
+                return None;
+            }
+        }
+        [a, b, c, d] => {
+            if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff {
+                (a << 24) | (b << 16) | (c << 8) | d
+            } else {
+                return None;
+            }
+        }
+        [] | [_, _, _, _, _, ..] => return None,
     };
     Some(Ipv4Addr::from(ip_u32))
 }

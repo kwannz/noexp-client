@@ -44,12 +44,112 @@ fn test_configuration_panics_before_every_os_keychain_operation() {
 }
 
 #[test]
+fn plain_cargo_test_without_env_vars_never_selects_os_keychain() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "secret_configuration_child", "--nocapture"])
+        .env("NOEXP_SECRET_CONFIGURATION_CHILD", "plain-default")
+        .env_remove("NOEXP_TEST_MODE")
+        .env_remove("NOEXP_SECRET_BACKEND")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "plain default must use file backend and never touch OS keychain.\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use store::{KeyringProvider, KeyringSecretStore, SecretBackend};
+
+    #[derive(Default)]
+    struct CountingKeyring {
+        entries: Mutex<HashMap<(String, String), String>>,
+        get_calls: AtomicUsize,
+    }
+
+    impl KeyringProvider for CountingKeyring {
+        fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+            self.get_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .entries
+                .lock()
+                .unwrap()
+                .get(&(service.to_string(), account.to_string()))
+                .cloned())
+        }
+
+        fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert((service.to_string(), account.to_string()), secret.to_string());
+            Ok(())
+        }
+
+        fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
+            self.entries
+                .lock()
+                .unwrap()
+                .remove(&(service.to_string(), account.to_string()));
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(CountingKeyring::default());
+    provider
+        .set_password("ai.noexp.workspace", "gateway_api_key", "sk-cached-1111")
+        .unwrap();
+    let backend = KeyringSecretStore::with_provider(
+        "ai.noexp.workspace",
+        "gateway_api_key",
+        dir.path().join(".noexp_secret"),
+        Arc::clone(&provider) as Arc<dyn KeyringProvider>,
+    );
+
+    // 5 consecutive reads must issue at most 1 provider read.
+    for _ in 0..5 {
+        assert_eq!(backend.get_api_key().unwrap().as_deref(), Some("sk-cached-1111"));
+    }
+    assert_eq!(
+        provider.get_calls.load(Ordering::SeqCst),
+        1,
+        "KeyringSecretStore must read underlying provider at most once"
+    );
+
+    // Write updates cache directly; subsequent reads must NOT hit provider again.
+    backend.set_api_key("sk-updated-2222").unwrap();
+    assert_eq!(backend.get_api_key().unwrap().as_deref(), Some("sk-updated-2222"));
+    assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
+
+    // Delete updates cache directly; subsequent reads must NOT hit provider again.
+    backend.delete_api_key().unwrap();
+    assert_eq!(backend.get_api_key().unwrap(), None);
+    assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn secret_configuration_child() {
     let Ok(mode) = std::env::var("NOEXP_SECRET_CONFIGURATION_CHILD") else {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
+    if mode == "plain-default" {
+        let store = SqliteStore::open(&db_path).unwrap();
+        let cfg = store.get_config().unwrap();
+        assert!(
+            cfg.keychain_degraded,
+            "plain SqliteStore::open outside desktop/server entrypoint must default to local file backend, not OS keychain"
+        );
+        return;
+    }
     if mode == "invalid" {
         assert!(
             SqliteStore::open(&db_path).is_err(),

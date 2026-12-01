@@ -1,18 +1,19 @@
 //! Unified `LocalWorkspaceHost` implementing all 8 methods of `kernel::WorkspaceHost`
 //! (`crates/drivers/src/workspace_git/host.rs`).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 
 use kernel::{
-    AppResult, ExternalCliTool, GitCheckpoint, TerminalExecRequest, TerminalExecResult,
-    WorkspaceHost, WorkspaceStatus,
+    AppResult, ExternalCliTool, GitCheckpoint, SandboxAvailability, TerminalExecRequest,
+    TerminalExecResult, TerminalSandboxPolicy, WorkspaceHost, WorkspaceStatus,
 };
 
 use crate::cli_agents;
-use crate::terminal::ManagedTerminal;
+use crate::terminal::{probe_sandbox_availability, ManagedTerminal};
 use crate::workspace_git;
 
 /// Production `WorkspaceHost` backed by `ManagedTerminal`, `workspace_git`, and `cli_agents`.
@@ -25,6 +26,12 @@ impl LocalWorkspaceHost {
     pub fn new() -> Self {
         Self {
             terminal: ManagedTerminal::new(),
+        }
+    }
+
+    pub fn with_data_dir(data_dir: PathBuf) -> Self {
+        Self {
+            terminal: ManagedTerminal::with_data_dir(data_dir),
         }
     }
 
@@ -80,6 +87,19 @@ impl WorkspaceHost for LocalWorkspaceHost {
         on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
     ) -> AppResult<TerminalExecResult> {
         self.terminal.exec(req, on_chunk).await
+    }
+
+    fn sandbox_availability(&self) -> SandboxAvailability {
+        probe_sandbox_availability()
+    }
+
+    async fn exec_terminal_with_policy(
+        &self,
+        req: &TerminalExecRequest,
+        policy: &TerminalSandboxPolicy,
+        on_chunk: Option<Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>>,
+    ) -> AppResult<TerminalExecResult> {
+        self.terminal.exec_with_policy(req, policy, on_chunk).await
     }
 
     async fn cancel_terminal(&self, exec_id: &str) -> AppResult<bool> {

@@ -216,17 +216,45 @@ impl AppContext {
         // Non-blocking forward to configured self-hosted monitor endpoint (never blocks local save).
         if let Ok(tel_cfg) = self.store.get_telemetry_config() {
             if tel_cfg.mode != TelemetryMode::Off && !tel_cfg.endpoint.trim().is_empty() {
-                if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    let report_clone = saved.clone();
-                    handle.spawn(async move {
-                        let forwarded = forward_feedback_report(&tel_cfg, &report_clone).await;
-                        tracing::debug!(
-                            module = "MON",
-                            feedback_id = %report_clone.id,
-                            forwarded,
-                            "Completed background feedback forward attempt"
+                let saved_gw = match self.store.get_config() {
+                    Ok(cfg) => Some(cfg.gateway_base_url),
+                    Err(err) => {
+                        tracing::warn!(
+                            code = err.code(),
+                            error = %err,
+                            "Failed to load saved gateway URL before telemetry feedback forward"
                         );
-                    });
+                        None
+                    }
+                };
+                match core::guard::site_policy::validate_outbound_url(
+                    &tel_cfg.endpoint,
+                    saved_gw.as_deref(),
+                    "NET-040",
+                    "NET-041",
+                ) {
+                    Ok(_) => {
+                        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                            let report_clone = saved.clone();
+                            handle.spawn(async move {
+                                let forwarded = forward_feedback_report(&tel_cfg, &report_clone).await;
+                                tracing::debug!(
+                                    module = "MON",
+                                    feedback_id = %report_clone.id,
+                                    forwarded,
+                                    "Completed background feedback forward attempt"
+                                );
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            module = "MON",
+                            code = err.code(),
+                            error = %err,
+                            "Blocked background feedback forward by outbound address policy"
+                        );
+                    }
                 }
             }
         }

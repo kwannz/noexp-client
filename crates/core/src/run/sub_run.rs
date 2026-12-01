@@ -674,7 +674,8 @@ impl HarnessRunner {
 
             let batch_results = run_indexed_batch(
                 scheduled,
-                self.concurrency.current_cap(),
+                self.concurrency
+                    .current_cap_for_gateway(&config.gateway_base_url),
                 Arc::clone(&self.resource_locks),
                 move |_idx, (step, tc)| {
                     let runner = runner_c.clone();

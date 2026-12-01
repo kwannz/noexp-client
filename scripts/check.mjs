@@ -252,6 +252,57 @@ export async function checkCrateDependencies(rootDir) {
         }
       }
     }
+
+    // Card 1 R1 invariant: inside `crates/drivers/src/terminal/`, terminal command execution
+    // must go through the single `spawn_sandboxed` spawn site in `terminal/sandbox.rs`.
+    if (crateName === "drivers") {
+      const terminalDir = path.join(crateDir, "src", "terminal");
+      if (await pathExists(terminalDir)) {
+        const termFiles = await walkFiles(terminalDir);
+        const directSpawns = [];
+        for (const file of termFiles) {
+          if (path.extname(file) !== ".rs") continue;
+          const relPath = rel(rootDir, file);
+          const raw = await readFile(file, "utf8");
+          const lines = stripRustTestModules(raw);
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith("//")) continue;
+            if (/\bCommand::new\s*\(/.test(line)) {
+              if (
+                relPath === "crates/drivers/src/terminal/mod.rs" &&
+                /Command::new\s*\(\s*"(?:kill|taskkill)"\s*\)/.test(line)
+              ) {
+                continue;
+              }
+              directSpawns.push({ file: relPath, line: i + 1, text: trimmed });
+            }
+          }
+        }
+        for (const s of directSpawns) {
+          if (s.file !== "crates/drivers/src/terminal/sandbox.rs") {
+            findings.push({
+              rule: "crate-deps",
+              file: s.file,
+              line: s.line,
+              message: `terminal command spawn outside sandbox.rs::spawn_sandboxed (${s.text})`,
+            });
+          }
+        }
+        const sandboxSpawns = directSpawns.filter(
+          (s) => s.file === "crates/drivers/src/terminal/sandbox.rs"
+        );
+        if (sandboxSpawns.length !== 1) {
+          findings.push({
+            rule: "crate-deps",
+            file: "crates/drivers/src/terminal/sandbox.rs",
+            line: sandboxSpawns[0]?.line ?? 1,
+            message: `expected exactly 1 terminal Command::new spawn site in sandbox.rs::spawn_sandboxed, found ${sandboxSpawns.length}`,
+          });
+        }
+      }
+    }
   }
 
   return { status: "active", severity: "error", findings };

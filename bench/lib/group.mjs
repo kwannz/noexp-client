@@ -5,13 +5,13 @@ import { createGateway } from "./gateway.mjs";
 import { startServer } from "./server.mjs";
 import { connect, readAssistant, sleep, summariseRun } from "./client.mjs";
 
-export async function startGroup(ctx, name) {
+export async function startGroup(ctx, name, extraOpts = {}) {
   const dataDir = path.join(ctx.tmpRoot, `data-${name}`);
   const gateway = await createGateway();
   let server = null;
   let client = null;
   try {
-    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir });
+    server = await startServer({ binary: ctx.binary, dataDir, distDir: ctx.distDir, ...extraOpts });
     client = await connect(server, gateway.baseUrl);
   } catch (err) {
     if (server) await server.stop();

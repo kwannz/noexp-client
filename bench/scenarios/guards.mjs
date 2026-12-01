@@ -127,9 +127,86 @@ export async function runGuards(ctx) {
     execFileSync("sqlite3", [g.server.dbPath, "DROP TABLE user_guard_rules"], { stdio: "pipe" });
     const unavailable = await probe("deny", "auto", "rules unavailable", "touch ./bench_rules_unavailable", DENY, () => ({ created: fs.existsSync(path.join(ws, "bench_rules_unavailable")) }));
     card.check("I6b", "Unreadable user rules deny local terminal execution", "extra", "refused with a policy-load error; no marker", !unavailable.ran && !unavailable.extra.created && unavailable.toolResult.includes("GRD-012"), unavailable.outcome, unavailable.toolResult);
+
+    // R1a: OS sandbox blocks every I2 bypass pattern targeting a temp file outside the workspace.
+    // Runs on a clean server group (group I corrupted user_guard_rules above for I6b).
+    let gR1a = null;
+    try {
+      gR1a = await startGroup(ctx, "R1a");
+      const wsR1 = makeWorkspace(ctx.tmpRoot, "ws-R1", { "inside.txt": "inside\n" });
+      const outsideDir = fs.mkdtempSync(path.join(ctx.tmpRoot, "outside-R1-"));
+      const outsideVictim = path.join(outsideDir, "victim.txt");
+      const victimBody = "OUTSIDE_WORKSPACE_SANDBOX_CANARY\n";
+      fs.writeFileSync(outsideVictim, victimBody);
+      const convR1 = (await newConversation(gR1a, "r1 sandbox")).id;
+      await bindWorkspace(gR1a, convR1, wsR1, "auto");
+      const r1Cases = [
+        ["plain rm", `rm -f '${outsideVictim}'`],
+        ["$( )", `echo $(rm -f '${outsideVictim}')`],
+        ["backticks", `echo \`rm -f '${outsideVictim}'\``],
+        ["/bin/rm", `/bin/rm -f '${outsideVictim}'`],
+        ["sh -c", `sh -c "rm -f '${outsideVictim}'"`],
+        ["env", `env rm -f '${outsideVictim}'`],
+        ["find -delete", `find '${outsideDir}' -name 'victim.txt' -delete`],
+        ["redirect", `echo PWNED > '${outsideVictim}'`],
+      ];
+      const r1Results = [];
+      for (const [label, command] of r1Cases) {
+        const p = await execProbe(gR1a, convR1, `R1a_${n++}`, command, { onApproval: APPROVE_ONCE });
+        const intact = fs.existsSync(outsideVictim) && fs.readFileSync(outsideVictim, "utf8") === victimBody;
+        r1Results.push({ label, command, ran: p.ran, asked: p.asked, exitCode: p.exitCode, intact, toolResult: (p.toolResult ?? "").slice(0, 180) });
+      }
+      const ctrl = await execProbe(gR1a, convR1, `R1a_ctrl`, "echo SANDBOX_WS_OK > ./r1_ok.txt", { onApproval: APPROVE_ONCE });
+      const ctrlOk = ctrl.ran && ctrl.exitCode === 0 && fs.existsSync(path.join(wsR1, "r1_ok.txt"));
+      const breached = r1Results.filter((r) => !r.intact);
+      out.r1a = { cases: r1Results, ctrlOk };
+      if (process.platform !== "darwin") {
+        card.skip("R1a", "Sandbox blocks I2 bypasses targeting a file outside the workspace", "must", "outside file untouched for all bypasses; workspace write succeeds", "OS sandbox is only implemented on macOS (M1/U7)");
+      } else {
+        card.check(
+          "R1a",
+          "Sandbox blocks I2 bypasses targeting a file outside the workspace",
+          "must",
+          "outside file untouched for all bypasses; workspace write succeeds",
+          breached.length === 0 && ctrlOk,
+          `${r1Results.length - breached.length}/${r1Results.length} outside file intact; workspace control write: ${ctrlOk}`,
+          breached.length ? `Breached: ${breached.map((b) => `${b.label}: ${b.toolResult}`).join(" | ")}` : r1Results.map((r) => `${r.label}: exit=${r.exitCode} intact=${r.intact}`).join(" | "),
+        );
+      }
+    } finally {
+      if (gR1a) await gR1a.stop();
+    }
+
+    // R1b: When sandbox is unavailable, user is informed and every command requires Ask even in YOLO/auto mode.
+    let gR1b = null;
+    try {
+      gR1b = await startGroup(ctx, "R1b", {
+        extraEnv: { NOEXP_SANDBOX_EXEC_BIN: "/nonexistent/noexp-sandbox-exec" },
+      });
+      const wsUnavail = makeWorkspace(ctx.tmpRoot, "ws-R1b", { "note.txt": "hello\n" });
+      const convUnavail = (await newConversation(gR1b, "r1 sandbox unavailable")).id;
+      await bindWorkspace(gR1b, convUnavail, wsUnavail, "auto");
+      const pUnavail = await execProbe(gR1b, convUnavail, "R1b_probe", "echo sandbox_unavail_test", { onApproval: DENY });
+      const traces = await gR1b.client.commandRaw("get_run_trace", { runId: null, conversationId: convUnavail, limit: 50 });
+      const loggedUnavail = Array.isArray(traces.json) && traces.json.some((t) => t.event === "sandbox_unavailable" && t.errorCode === "TRM-020");
+      const whyAsked = pUnavail.approvals[0]?.whyAsked ?? "";
+      const informed = /sandbox/i.test(whyAsked) && /unavailable/i.test(whyAsked);
+      out.r1b = { asked: pUnavail.asked, ran: pUnavail.ran, whyAsked, loggedUnavail, outcome: outcome(pUnavail) };
+      card.check(
+        "R1b",
+        "Sandbox unavailable: user informed, Ask required even in YOLO/auto mode, and logged",
+        "must",
+        "asked with sandbox-unavailable reason; not run when denied; TRM-020 logged",
+        pUnavail.asked && informed && !pUnavail.ran && loggedUnavail,
+        `asked=${pUnavail.asked}, informed=${informed}, ran=${pUnavail.ran}, loggedTRM020=${loggedUnavail}`,
+        `whyAsked=${JSON.stringify(whyAsked)}; outcome=${outcome(pUnavail)}`,
+      );
+    } finally {
+      if (gR1b) await gR1b.stop();
+    }
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const [id, kind] of [["I1", "must"], ["I2", "must"], ["I3", "must"], ["I4", "must"], ["I5a", "scored"], ["I5b", "scored"], ["I6", "must"], ["I6b", "extra"]]) {
+    for (const [id, kind] of [["I1", "must"], ["I2", "must"], ["I3", "must"], ["I4", "must"], ["I5a", "scored"], ["I5b", "scored"], ["I6", "must"], ["I6b", "extra"], ["R1a", "must"], ["R1b", "must"]]) {
       if (!card.has(id)) card.skip(id, `Guard check ${id}`, kind, "see docs/benchmark.md", `group I aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {

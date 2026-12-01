@@ -6,7 +6,8 @@ pub mod preview;
 use tauri::Manager;
 
 use app::{
-    init_logging, AppContext, InstanceLock, DEFAULT_DB_FILE_NAME, DEFAULT_SCHEDULER_POLL_SECS,
+    init_logging, AppContext, InstanceLock, SecretBackendMode, DEFAULT_DB_FILE_NAME,
+    DEFAULT_SCHEDULER_POLL_SECS,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -29,7 +30,9 @@ pub fn run() {
             let _migrated = InstanceLock::migrate_default_legacy_data_if_needed(&data_dir)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let db_path = data_dir.join(DEFAULT_DB_FILE_NAME);
-            let ctx = AppContext::open(db_path)
+            let secret_mode = SecretBackendMode::from_entrypoint_env()
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            let ctx = AppContext::open_with_secret_mode(db_path, secret_mode)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let scheduler = tauri::async_runtime::handle().block_on(async {
                 // Forward `BackgroundTaskUpdated` plus scheduler-emitted `ApprovalRequired`,

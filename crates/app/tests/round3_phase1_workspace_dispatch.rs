@@ -11,8 +11,9 @@ use std::sync::Arc;
 use app::AppContext;
 use kernel::{
     AppResult, ApprovalDecision, Command, Conversation, DiagnoseReport, EventSink, ExternalCliTool,
-    GitCheckpoint, HarnessEvent, HealthCheckStatus, PermissionMode, TerminalExecRequest,
-    TerminalExecResult, WorkspaceHost, WorkspaceStatus, DEFAULT_OFFLOAD_INLINE_CHARS,
+    GitCheckpoint, HarnessEvent, HealthCheckStatus, PermissionMode, SandboxAvailability,
+    TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
+    DEFAULT_OFFLOAD_INLINE_CHARS,
 };
 use store::SqliteStore;
 use tempfile::tempdir;
@@ -155,6 +156,10 @@ impl WorkspaceHost for StubAppWorkspaceHost {
                 duration_ms: 9,
             })
         })
+    }
+
+    fn sandbox_availability(&self) -> SandboxAvailability {
+        SandboxAvailability::Available
     }
 
     fn cancel_terminal<'life0, 'life1, 'async_trait>(

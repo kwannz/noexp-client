@@ -364,6 +364,15 @@ impl AppContext {
 
     pub async fn flush_telemetry_now(&self) -> AppResult<bool> {
         let cfg = self.store.get_telemetry_config()?;
+        if cfg.mode != TelemetryMode::Off && !cfg.endpoint.trim().is_empty() {
+            let stored = self.store.get_config()?;
+            core::guard::site_policy::validate_outbound_url(
+                &cfg.endpoint,
+                Some(&stored.gateway_base_url),
+                "NET-040",
+                "NET-041",
+            )?;
+        }
         let traces = self
             .store
             .list_run_trace(None, None, MAX_TELEMETRY_TRACE_EVENTS)?;

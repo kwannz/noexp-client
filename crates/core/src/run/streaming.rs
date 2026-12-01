@@ -9,7 +9,7 @@ use kernel::{
     HarnessPhase, ModelStreamRequest, StreamAttemptOutput,
 };
 
-use crate::run::concurrency::is_rate_limit_error;
+use crate::run::concurrency::{is_rate_limit_error, CONCURRENCY_RECOVERY_SUCCESS_STREAK};
 use crate::run::events::{
     emit_app_error, emit_attempt_reset, emit_delta_pair, emit_phase, log_app_error,
     ReasoningTimer, RunTraceRecorder,
@@ -142,6 +142,24 @@ impl HarnessRunner {
 
             match attempt_result {
                 Ok(output) => {
+                    if !output.cancelled {
+                        let (prev_cap, next_cap) = self
+                            .concurrency
+                            .on_success_for_gateway(&config.gateway_base_url);
+                        if next_cap > prev_cap {
+                            trace.record(
+                                HarnessPhase::Streaming,
+                                turn,
+                                attempt,
+                                0,
+                                "concurrency_recovered",
+                                None,
+                                format!(
+                                    "Recovered tool concurrency cap from {prev_cap} to {next_cap} after {CONCURRENCY_RECOVERY_SUCCESS_STREAK} consecutive successes"
+                                ),
+                            );
+                        }
+                    }
                     trace.record(
                         HarnessPhase::Streaming,
                         turn,
@@ -172,7 +190,9 @@ impl HarnessRunner {
                     let err_code = attempt_err.error.code().to_string();
                     span.record("error_code", err_code.as_str());
                     if is_rate_limit_error(&attempt_err.error.to_string()) {
-                        let (prev_cap, next_cap) = self.concurrency.on_rate_limit();
+                        let (prev_cap, next_cap) = self
+                            .concurrency
+                            .on_rate_limit_for_gateway(&config.gateway_base_url);
                         if next_cap < prev_cap {
                             trace.record(
                                 HarnessPhase::SelfHealing,

@@ -1,13 +1,13 @@
-//! Same-turn concurrent tool execution primitives (Section 6.3):
+//! Same-turn concurrent tool execution primitives (Section 6.3 / Card 1 Item 4):
 //! - `AdaptiveConcurrency`: default concurrency cap = 3, automatically decrements by 1 down to 1
-//!   on HTTP 429 / rate-limit responses.
+//!   on HTTP 429 / rate-limit responses and increments by 1 after every 5 consecutive successes
+//!   back up to the default cap, tracked independently per gateway URL.
 //! - `KeyedResourceLocks`: serializes concurrent calls targeting the same BrowserSpace or same
 //!   SSH host while allowing independent targets to run in parallel.
 //! - `extract_resource_lock_key`: derives the resource serialization key for a tool call.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use serde_json::Value;
@@ -17,12 +17,33 @@ use kernel::ToolCallRequest;
 
 pub const DEFAULT_TOOL_CONCURRENCY: usize = 3;
 pub const MIN_TOOL_CONCURRENCY: usize = 1;
+pub const CONCURRENCY_RECOVERY_SUCCESS_STREAK: usize = 5;
+const DEFAULT_GATEWAY_KEY: &str = "__default__";
 
-/// Adaptive concurrency controller shared across a run (Section 6.3).
-/// Starts at `initial_cap` (default 3) and decrements by 1 down to 1 whenever rate-limited (429).
+#[derive(Debug, Clone, Copy)]
+struct GatewayConcurrencyState {
+    current_cap: usize,
+    consecutive_successes: usize,
+}
+
+fn normalize_gateway_key(gateway_url: &str) -> String {
+    let trimmed = gateway_url.trim().trim_end_matches('/').to_ascii_lowercase();
+    if trimmed.is_empty() {
+        DEFAULT_GATEWAY_KEY.to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// Adaptive concurrency controller shared across runs (Section 6.3 / M4).
+/// Starts at `default_cap` (default 3), decrements by 1 down to 1 on rate-limit (429),
+/// and recovers by +1 after every 5 consecutive successes up to `default_cap`, tracked
+/// independently per gateway address.
 #[derive(Debug)]
 pub struct AdaptiveConcurrency {
-    current_cap: AtomicUsize,
+    default_cap: usize,
+    per_gateway: StdMutex<HashMap<String, GatewayConcurrencyState>>,
+    last_gateway_key: StdMutex<String>,
 }
 
 impl Default for AdaptiveConcurrency {
@@ -34,33 +55,98 @@ impl Default for AdaptiveConcurrency {
 impl AdaptiveConcurrency {
     pub fn new(initial_cap: usize) -> Self {
         Self {
-            current_cap: AtomicUsize::new(initial_cap.max(MIN_TOOL_CONCURRENCY)),
+            default_cap: initial_cap.max(MIN_TOOL_CONCURRENCY),
+            per_gateway: StdMutex::new(HashMap::new()),
+            last_gateway_key: StdMutex::new(DEFAULT_GATEWAY_KEY.to_string()),
+        }
+    }
+
+    fn lock_map(&self) -> std::sync::MutexGuard<'_, HashMap<String, GatewayConcurrencyState>> {
+        match self.per_gateway.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn active_key(&self) -> String {
+        match self.last_gateway_key.lock() {
+            Ok(g) => g.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn set_active_key(&self, key: &str) {
+        let mut guard = match self.last_gateway_key.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if *guard != key {
+            *guard = key.to_string();
         }
     }
 
     pub fn current_cap(&self) -> usize {
-        self.current_cap.load(Ordering::SeqCst)
+        let key = self.active_key();
+        self.current_cap_for_gateway(&key)
+    }
+
+    pub fn current_cap_for_gateway(&self, gateway_url: &str) -> usize {
+        let key = normalize_gateway_key(gateway_url);
+        let map = self.lock_map();
+        match map.get(&key) {
+            Some(state) => state.current_cap,
+            None => self.default_cap,
+        }
     }
 
     /// Decrements concurrency cap by 1 down to `MIN_TOOL_CONCURRENCY` (1) on HTTP 429 / rate limit.
     /// Returns `(previous_cap, new_cap)`.
     pub fn on_rate_limit(&self) -> (usize, usize) {
-        let mut prev = self.current_cap.load(Ordering::SeqCst);
-        loop {
-            let next = prev.saturating_sub(1).max(MIN_TOOL_CONCURRENCY);
-            if next == prev {
-                return (prev, next);
-            }
-            match self.current_cap.compare_exchange(
-                prev,
-                next,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => return (prev, next),
-                Err(actual) => prev = actual,
-            }
+        let key = self.active_key();
+        self.on_rate_limit_for_gateway(&key)
+    }
+
+    /// Per-gateway rate-limit throttle: resets consecutive success streak to 0 and decrements cap
+    /// by 1 down to `MIN_TOOL_CONCURRENCY` (1).
+    pub fn on_rate_limit_for_gateway(&self, gateway_url: &str) -> (usize, usize) {
+        let key = normalize_gateway_key(gateway_url);
+        self.set_active_key(&key);
+        let mut map = self.lock_map();
+        let entry = map.entry(key).or_insert(GatewayConcurrencyState {
+            current_cap: self.default_cap,
+            consecutive_successes: 0,
+        });
+        let prev = entry.current_cap;
+        entry.consecutive_successes = 0;
+        let next = prev.saturating_sub(1).max(MIN_TOOL_CONCURRENCY);
+        entry.current_cap = next;
+        (prev, next)
+    }
+
+    /// Per-gateway success feedback: after every `CONCURRENCY_RECOVERY_SUCCESS_STREAK` (5)
+    /// consecutive successes while throttled, increments cap by 1 up to `default_cap`.
+    /// Returns `(previous_cap, new_cap)`.
+    pub fn on_success_for_gateway(&self, gateway_url: &str) -> (usize, usize) {
+        let key = normalize_gateway_key(gateway_url);
+        self.set_active_key(&key);
+        let mut map = self.lock_map();
+        let entry = map.entry(key).or_insert(GatewayConcurrencyState {
+            current_cap: self.default_cap,
+            consecutive_successes: 0,
+        });
+        let prev = entry.current_cap;
+        if prev >= self.default_cap {
+            entry.consecutive_successes = 0;
+            return (prev, prev);
         }
+        entry.consecutive_successes = entry.consecutive_successes.saturating_add(1);
+        if entry.consecutive_successes >= CONCURRENCY_RECOVERY_SUCCESS_STREAK {
+            entry.consecutive_successes = 0;
+            let next = prev.saturating_add(1).min(self.default_cap);
+            entry.current_cap = next;
+            return (prev, next);
+        }
+        (prev, prev)
     }
 }
 
@@ -221,4 +307,35 @@ pub fn is_rate_limit_error(message: &str) -> bool {
         || lower.contains("too many requests")
         || lower.contains("rate limit")
         || lower.contains("rate_limit")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_gateway_concurrency_tracks_independently_and_resets_streak_on_429() {
+        let ctrl = AdaptiveConcurrency::default();
+        let gw_a = "https://gateway-a.example/v1";
+        let gw_b = "https://gateway-b.example/v1";
+
+        assert_eq!(ctrl.on_rate_limit_for_gateway(gw_a), (3, 2));
+        assert_eq!(ctrl.on_rate_limit_for_gateway(gw_a), (2, 1));
+        assert_eq!(ctrl.current_cap_for_gateway(gw_a), 1);
+        assert_eq!(ctrl.current_cap_for_gateway(gw_b), 3);
+
+        // 4 successes on gw_a followed by a 429 resets streak to 0.
+        for _ in 0..4 {
+            assert_eq!(ctrl.on_success_for_gateway(gw_a), (1, 1));
+        }
+        assert_eq!(ctrl.on_rate_limit_for_gateway(gw_a), (1, 1));
+        assert_eq!(ctrl.on_success_for_gateway(gw_a), (1, 1));
+
+        // 4 more successes (total 5 consecutive after reset) recover 1 -> 2.
+        for _ in 0..3 {
+            assert_eq!(ctrl.on_success_for_gateway(gw_a), (1, 1));
+        }
+        assert_eq!(ctrl.on_success_for_gateway(gw_a), (1, 2));
+        assert_eq!(ctrl.current_cap_for_gateway(gw_b), 3);
+    }
 }
