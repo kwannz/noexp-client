@@ -159,9 +159,37 @@ async fn spawn_scripted_gateway(
     let counter_clone = Arc::clone(&call_counter);
     let handle = tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
-            let mut buf = vec![0u8; 65536];
-            let Ok(n) = sock.read(&mut buf).await else { continue; };
-            if n == 0 { continue; }
+            // Drain full HTTP/1.1 request (headers + Content-Length body) before closing
+            // so Linux loopback never sends TCP RST on unread request bytes.
+            let mut req_bytes = Vec::with_capacity(4096);
+            let mut chunk = [0u8; 4096];
+            let mut header_end: Option<usize> = None;
+            let mut content_len: usize = 0;
+            loop {
+                let Ok(n) = sock.read(&mut chunk).await else { break; };
+                if n == 0 { break; }
+                req_bytes.extend_from_slice(&chunk[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = req_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let end = pos + 4;
+                        header_end = Some(end);
+                        let hdr = String::from_utf8_lossy(&req_bytes[..pos]);
+                        for line in hdr.lines() {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    content_len = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(end) = header_end {
+                    if req_bytes.len() >= end + content_len {
+                        break;
+                    }
+                }
+            }
+            if req_bytes.is_empty() { continue; }
             let idx = counter_clone.fetch_add(1, Ordering::SeqCst);
             let sse_body = scripts.get(idx).cloned().unwrap_or_else(|| sse_text_reply("Fallback."));
             let resp = format!(
@@ -172,6 +200,7 @@ async fn spawn_scripted_gateway(
             if sock.write_all(resp.as_bytes()).await.is_err() {
                 continue;
             }
+            let _ = sock.shutdown().await;
         }
     });
     (format!("http://{addr}/v1"), call_counter, handle)
@@ -187,7 +216,10 @@ async fn wait_for_run_completed(port: u16, headers: &[(&str, &str)], run_id: &st
         .await;
         assert_eq!(resp.status, 200, "get_run_trace failed: {}", resp.body);
         let events: Vec<RunTraceEvent> = serde_json::from_str(&resp.body).expect("parse run trace");
-        if events.iter().any(|e| e.event == "run_completed" || e.phase == "failed") {
+        if events
+            .iter()
+            .any(|e| e.run_id == run_id && (e.event == "run_completed" || e.phase == "failed"))
+        {
             return events;
         }
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -310,7 +342,10 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
     assert_eq!(send2.status, 200, "send2 failed: {}", send2.body);
     let run2: RunStartedResponse = serde_json::from_str(&send2.body).expect("parse run2");
     let trace2 = wait_for_run_completed(port, &auth_headers, &run2.run_id).await;
-    assert!(trace2.iter().any(|t| t.event == "run_completed"));
+    assert!(
+        trace2.iter().any(|t| t.event == "run_completed"),
+        "trace2={trace2:#?}"
+    );
     assert!(trace2.iter().any(|t| t.event == "delegate_rework"
         && t.summary.contains("role=software_engineer")
         && t.summary.contains("rework=1")));

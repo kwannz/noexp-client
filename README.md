@@ -11,11 +11,12 @@ See [`docs/glossary.md`](docs/glossary.md) for the canonical terminology and err
 - **Node.js**: 22+
 - **pnpm**: 10+
 - **Rust**: stable toolchain (`rustup` + `cargo`)
-- **Linux desktop builds only** (Ubuntu 22.04 / Debian):
+- **Linux builds** (Ubuntu 22.04 / 24.04 / Debian — `libdbus-1-dev` + `pkg-config` + `libssl-dev` for `server`, plus WebKitGTK packages for desktop):
   ```bash
   sudo apt-get update && sudo apt-get install -y \
+    build-essential pkg-config libssl-dev libdbus-1-dev \
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-    librsvg2-dev patchelf libssl-dev pkg-config file wget libxdo-dev
+    librsvg2-dev patchelf file wget libxdo-dev
   ```
 - **Optional external tools**:
   - `ego-browser` (**ego lite**) for browser automation

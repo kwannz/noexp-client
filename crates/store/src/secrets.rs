@@ -29,8 +29,28 @@ pub trait KeyringProvider: Send + Sync {
 
 struct OsKeyringProvider;
 
+/// On Linux, D-Bus Secret Service (`gnome-keyring` / `kwallet`) blocks indefinitely
+/// waiting for a GUI unlock prompt when the session keyring is locked and no graphical
+/// display is attached (e.g. headless SSH or server deployments). Detect headless
+/// sessions immediately so `KeyringSecretStore` degrades cleanly to the explicit `0600`
+/// local secret file and surfaces `keychain_degraded = true`.
+#[cfg(target_os = "linux")]
+fn check_linux_secret_service_available() -> Result<(), String> {
+    let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    if !has_display && !has_wayland {
+        return Err(
+            "Headless Linux session without DISPLAY/WAYLAND_DISPLAY; skipping D-Bus Secret Service to prevent locked-keyring hang"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 impl KeyringProvider for OsKeyringProvider {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+        #[cfg(target_os = "linux")]
+        check_linux_secret_service_available()?;
         let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
         match entry.get_password() {
             Ok(secret) => Ok(Some(secret)),
@@ -40,11 +60,15 @@ impl KeyringProvider for OsKeyringProvider {
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        check_linux_secret_service_available()?;
         let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
         entry.set_password(secret).map_err(|e| e.to_string())
     }
 
     fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        check_linux_secret_service_available()?;
         let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

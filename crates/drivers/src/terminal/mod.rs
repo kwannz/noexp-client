@@ -381,12 +381,13 @@ async fn collect_stream_with_cap(mut handle: JoinHandle<String>) -> String {
 
 async fn terminate_child_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
     #[cfg(unix)]
-    if let Some(pgid) = pid {
-        // Send SIGKILL to the entire process group (-pgid) using safe std/tokio Command
-        // so grandchild processes (such as `sleep 30` spawned by `sh -c`) exit immediately.
+    if let Some(pgid) = pid.filter(|&p| p > 1) {
+        // Send SIGKILL to the isolated child process group (-pgid) with mandatory `--`
+        // end-of-options separator so Linux procps-ng `kill` never misparses `-<pgid>`
+        // as an option flag or PID -1 (which would terminate the user's entire session).
         let group_target = format!("-{pgid}");
         if let Ok(mut killer) = Command::new("kill")
-            .args(["-KILL", &group_target])
+            .args(["-s", "KILL", "--", &group_target])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
