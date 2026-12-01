@@ -238,6 +238,91 @@ impl SqliteStore {
         Ok(nodes)
     }
 
+    /// M13 #2: Loads ONLY the active branch path + stored per-message `token_count`
+    /// by following `root_message_id -> active_child_id` via primary-key lookups,
+    /// avoiding full-tree loads and inactive sibling branches on the Send hot path.
+    pub fn get_active_path_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>> {
+        let conn = self.lock_conn()?;
+        let root_id_opt: Option<Option<String>> = conn
+            .query_row(
+                "SELECT root_message_id FROM conversations WHERE id = ?1",
+                params![conversation_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .db()?;
+        let Some(root_id) = root_id_opt.ok_or_else(|| {
+            AppError::NotFound(format!("Conversation not found: {conversation_id}"))
+        })?
+        else {
+            return Ok(Vec::new());
+        };
+
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, conversation_id, parent_id, children_ids_json, active_child_id,
+                        role, model, content, reasoning, reasoning_duration_ms,
+                        muted_from_context, token_count, attachments_json, token_usage_json, created_at
+                 FROM message_nodes
+                 WHERE id = ?1 AND conversation_id = ?2",
+            )
+            .db()?;
+
+        let mut path: Vec<MessageNode> = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        let mut current = Some(root_id);
+
+        while let Some(id) = current {
+            if !visited.insert(id.clone()) {
+                break;
+            }
+            let raw = stmt
+                .query_row(params![id, conversation_id], row_to_raw_message)
+                .optional()
+                .db()?;
+            let raw_row = match raw {
+                Some(r) => r,
+                None => {
+                    // Dangling active_child_id fallback: try newest surviving sibling of previous node.
+                    let mut fallback = None;
+                    if let Some(prev) = path.last() {
+                        for cid in prev.children_ids.iter().rev() {
+                            if visited.contains(cid) {
+                                continue;
+                            }
+                            if let Some(found) = stmt
+                                .query_row(params![cid, conversation_id], row_to_raw_message)
+                                .optional()
+                                .db()?
+                            {
+                                visited.insert(cid.clone());
+                                fallback = Some(found);
+                                break;
+                            }
+                        }
+                    }
+                    match fallback {
+                        Some(r) => r,
+                        None => break,
+                    }
+                }
+            };
+            let node = raw_message_to_node(raw_row)?;
+
+            // Prefer `active_child_id` directly (0 extra queries in the common case);
+            // only fall back to scanning `children_ids` if `active_child_id` is None.
+            let next_id = if let Some(ref active_cid) = node.active_child_id {
+                Some(active_cid.clone())
+            } else {
+                node.children_ids.last().cloned()
+            };
+
+            path.push(node);
+            current = next_id;
+        }
+        Ok(path)
+    }
+
     pub fn set_active_child(
         &self,
         conversation_id: &str,

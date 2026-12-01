@@ -18,11 +18,13 @@ use kernel::{
 
 use crate::guard::grounding::RunGroundingLedger;
 use crate::guard::AskGate;
-use crate::prompt::compiler::is_loopback_gateway_url;
-use crate::prompt::compile_prompt_with_segments;
+use crate::prompt::compiler::{
+    build_base_system_prompt, compile_prompt_with_base_system, is_loopback_gateway_url,
+};
 use crate::run::concurrency::{AdaptiveConcurrency, KeyedResourceLocks};
 use crate::run::context_gather::{
-    gather_pre_request_context, GatherContextInput, PreRequestTimeouts,
+    gather_pre_request_context, maybe_schedule_post_turn_compaction, CompactionInFlightRegistry,
+    GatherContextInput, PostTurnCompactionJob, PreRequestTimeouts,
 };
 use crate::run::delegate_port::DelegateExecutor;
 use crate::run::events::{
@@ -119,6 +121,7 @@ pub struct RunEngine {
     pub(crate) delegate_executor: Option<Arc<dyn DelegateExecutor>>,
     pub(crate) active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) run_ledgers: RunLedgerRegistry,
+    pub(crate) compacting_conversations: CompactionInFlightRegistry,
     pub(crate) retry_base_backoff: Duration,
     pub(crate) max_run_duration: Duration,
 }
@@ -146,6 +149,7 @@ impl RunEngine {
             delegate_executor: None,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             run_ledgers: Arc::new(Mutex::new(HashMap::new())),
+            compacting_conversations: Arc::new(Mutex::new(HashMap::new())),
             retry_base_backoff: DEFAULT_RETRY_BASE_BACKOFF,
             max_run_duration: DEFAULT_RUN_MAX_DURATION,
         }
@@ -240,6 +244,7 @@ impl RunEngine {
             active_runs: Arc::clone(&self.active_runs),
             run_id: identity.run_id.clone(),
         };
+        let raw_sink = Arc::clone(&sink);
         let tracked_sink = Arc::new(TerminalTrackingSink::with_persistence(
             sink,
             &prepared,
@@ -250,7 +255,7 @@ impl RunEngine {
         let span = run_span(&identity.run_id, None, &identity.conversation_id);
         let started_at = Instant::now();
         let guarded = CatchUnwindFuture::new(
-            self.execute_run_inner(prepared, sink_trait, partial_buf.clone())
+            self.execute_run_inner(prepared, sink_trait, raw_sink, partial_buf.clone())
                 .instrument(span.clone()),
         )
         .await;
@@ -345,6 +350,7 @@ impl RunEngine {
         &self,
         mut prepared: PreparedRun,
         sink: Arc<dyn EventSink>,
+        raw_sink: Arc<dyn EventSink>,
         partial_buf: PartialOutputBuffer,
     ) -> AppResult<RunOutcome> {
         let t_pre_start = Instant::now();
@@ -411,8 +417,8 @@ impl RunEngine {
         }
 
         let t_hist = Instant::now();
-        let tree_view = self.store.get_tree_view(&prepared.conversation_id)?;
         let conversation = self.store.get_conversation(&prepared.conversation_id)?;
+        let active_path = self.store.get_active_path(&prepared.conversation_id)?;
         resume_handed_off_browser_if_needed(
             self.store.as_ref(),
             self.browser.as_ref(),
@@ -425,7 +431,7 @@ impl RunEngine {
         let (mounted_palace_ids, keyword_only_palaces) =
             load_mounted_palace_context(self.store.as_ref(), &prepared.conversation_id);
         let history_nodes =
-            slice_history_before_assistant(&tree_view.active_path, &prepared.assistant_message_id);
+            slice_history_before_assistant(&active_path, &prepared.assistant_message_id);
         let model_spec = self
             .model_client
             .find_model(&prepared.model_id)
@@ -439,13 +445,11 @@ impl RunEngine {
         let stored_outputs_count = self.store.count_stored_outputs()?;
         timings.read_history_ms = PreRequestTimings::elapsed_ms(t_hist);
 
-        let t_pre_compile = Instant::now();
-        let pre_compiled = compile_prompt_with_segments(
-            &config, preset.as_ref(), conversation.rolling_summary.as_deref(),
-            &[], &[], &[], stored_outputs_count, context_window, calibration_factor,
-            window_is_estimated, prepared.enable_thinking, prepared.enable_browser,
+        let t_compile_base = Instant::now();
+        let base_system = build_base_system_prompt(
+            &config, preset.as_ref(), prepared.enable_thinking, prepared.enable_browser,
         );
-        timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_pre_compile);
+        timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile_base);
 
         let gathered = gather_pre_request_context(
             GatherContextInput {
@@ -461,7 +465,7 @@ impl RunEngine {
                 conversation: &conversation,
                 prepared: &prepared,
                 model_spec: &model_spec,
-                base_system_prompt: &pre_compiled.system_prompt,
+                base_system_prompt: &base_system.system_prompt,
                 history_nodes: &history_nodes,
                 mounted_palace_ids: &mounted_palace_ids,
                 keyword_only_palaces: &keyword_only_palaces,
@@ -480,6 +484,7 @@ impl RunEngine {
         timings.memory_recall_ms = gathered.memory_recall_ms;
         timings.workspace_context_ms = gathered.workspace_context_ms;
         timings.tool_probe_ms = gathered.tool_probe_ms;
+        let defer_compaction_after_turn = gathered.defer_compaction_after_turn;
         let compact_report = gathered.compact_report;
         let recalled_memories = gathered.recalled_memories;
         let has_bound_workspace = gathered.has_bound_workspace;
@@ -490,60 +495,37 @@ impl RunEngine {
             return self.finalize_cancelled(&prepared, "", "", None, None, &trace, sink.as_ref());
         }
         if !compact_report.segments_created.is_empty() {
-            let saved: u32 = compact_report
-                .segments_created
-                .iter()
-                .fold(0_u32, |acc, s| acc.saturating_add(s.saved_tokens));
+            let saved: u32 = compact_report.segments_created.iter().fold(0_u32, |acc, s| acc.saturating_add(s.saved_tokens));
             trace.record(
-                RunPhase::CompilingPrompt,
-                0,
-                0,
-                0,
-                "context_compacted",
-                None,
-                format!(
-                    "segments={} saved_tokens={saved}",
-                    compact_report.segments_created.len()
-                ),
+                RunPhase::CompilingPrompt, 0, 0, 0, "context_compacted", None,
+                format!("segments={} saved_tokens={saved}", compact_report.segments_created.len()),
             );
             maybe_auto_distill_level4_after_compaction(
-                &mounted_palace_ids,
-                &keyword_only_palaces,
-                self.memory_store.as_ref(),
-                self.embedder.as_ref(),
-                &history_nodes,
-                &compact_report.segments_created,
-                &prepared,
-                &trace,
-                sink.as_ref(),
+                &mounted_palace_ids, &keyword_only_palaces, self.memory_store.as_ref(),
+                self.embedder.as_ref(), &history_nodes, &compact_report.segments_created,
+                &prepared, &trace, sink.as_ref(),
             )
             .await;
         }
         if let Some(warning) = compact_report.warning {
             trace.record(
-                RunPhase::CompilingPrompt,
-                0,
-                0,
-                0,
-                "compaction_failed_continuing",
-                Some("NET-001"),
-                warning.clone(),
+                RunPhase::CompilingPrompt, 0, 0, 0, "compaction_failed_continuing",
+                Some("NET-001"), warning.clone(),
             );
             emit_error(sink.as_ref(), &prepared, &warning, None, false);
         }
 
-        let t_compile2 = Instant::now();
-        let segments = self.store.list_compaction_segments(&prepared.conversation_id)?;
-        let mut compiled = compile_prompt_with_segments(
-            &config, preset.as_ref(), conversation.rolling_summary.as_deref(), &history_nodes,
-            &segments, &recalled_memories, stored_outputs_count, context_window,
-            calibration_factor, window_is_estimated, prepared.enable_thinking, prepared.enable_browser,
+        let t_compile = Instant::now();
+        let mut compiled = compile_prompt_with_base_system(
+            &base_system, conversation.rolling_summary.as_deref(), &history_nodes,
+            &gathered.segments, &recalled_memories, stored_outputs_count, context_window,
+            calibration_factor, window_is_estimated,
         );
         if let Some(block) = gathered.project_context_block {
             compiled.system_prompt.push_str("\n\n");
             compiled.system_prompt.push_str(&block);
         }
-        timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile2);
+        timings.prompt_compile_ms += PreRequestTimings::elapsed_ms(t_compile);
 
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
         let is_claude = should_use_native_claude_api(
@@ -658,18 +640,23 @@ impl RunEngine {
                     .await;
                 }
                 let dur = reasoning_timer.finish();
-                return self.finalize_completed_with_grounding(
-                    &prepared,
-                    &compiled,
-                    Some(&model_spec),
-                    total_content,
-                    total_reasoning,
-                    dur,
-                    total_reported_usage,
-                    grounding_warnings,
-                    &trace,
-                    sink.as_ref(),
+                let outcome = self.finalize_completed_with_grounding(
+                    &prepared, &compiled, Some(&model_spec), total_content, total_reasoning,
+                    dur, total_reported_usage, grounding_warnings, &trace, sink.as_ref(),
+                )?;
+                maybe_schedule_post_turn_compaction(
+                    defer_compaction_after_turn, compiled.budget.total_context_tokens, &outcome.content,
+                    PostTurnCompactionJob {
+                        store: Arc::clone(&self.store), model_client: Arc::clone(&self.model_client),
+                        memory_store: self.memory_store.clone(), embedder: self.embedder.clone(),
+                        registry: Arc::clone(&self.compacting_conversations), config: config.clone(),
+                        base_system_prompt: base_system.system_prompt.clone(), prepared: prepared.clone(),
+                        model_spec: model_spec.clone(), rolling_summary: conversation.rolling_summary.clone(),
+                        mounted_palace_ids, keyword_only_palaces, stored_outputs_count,
+                        context_window, calibration_factor, window_is_estimated, notice_sink: raw_sink,
+                    },
                 );
+                return Ok(outcome);
             }
 
             reasoning_timer.on_content_or_tool_after_reasoning();

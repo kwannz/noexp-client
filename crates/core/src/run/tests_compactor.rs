@@ -20,6 +20,7 @@ use store::SqliteStore;
 use crate::context::maybe_compact_context;
 use crate::guard::AskGate;
 use crate::prompt::compile_prompt_with_segments;
+use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::RunEngine;
 use crate::tools::SshManager;
 
@@ -250,22 +251,24 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
 
 #[tokio::test]
 async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
-    // Case A: ~88% of 128k window -> compaction fails, still fits (<100%) -> warns and continues, ZERO truncation!
+    // Case A: ~88% of 128k window -> fits (<100%), so M13 #4 sends main turn immediately
+    // and runs background compaction after the turn; when compaction fails, warns and creates
+    // ZERO fallback truncation segments!
     let client_a = Arc::new(SequenceClient::new(vec![
-        // Compaction call fails
-        Err(StreamAttemptError {
-            error: AppError::Gateway("Gateway returned HTTP 503: compaction down".to_string()),
-            retryable: true,
-            partial_content: String::new(),
-            partial_reasoning: String::new(),
-        }),
-        // Main chat turn succeeds with full uncompacted context
+        // Main chat turn succeeds immediately with full uncompacted context
         Ok(StreamAttemptOutput {
             content: "Continued without truncation.".to_string(),
             reasoning: String::new(),
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
+        }),
+        // Post-turn background compaction call fails
+        Err(StreamAttemptError {
+            error: AppError::Gateway("Gateway returned HTTP 503: compaction down".to_string()),
+            retryable: true,
+            partial_content: String::new(),
+            partial_reasoning: String::new(),
         }),
     ]));
     let (_dir_a, store_a, runner_a, conv_a) =
@@ -305,6 +308,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         .await
         .expect("should warn and continue when uncompacted prompt still fits");
     assert_eq!(out_a.content, "Continued without truncation.");
+    wait_for_post_turn_compaction(&runner_a.compacting_conversations, &conv_a).await;
     assert!(
         store_a
             .list_compaction_segments(&conv_a)
@@ -373,17 +377,17 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
 #[tokio::test]
 async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let client = Arc::new(SequenceClient::new(vec![
-        // Level 3 model summary response
+        // M13 #4: At ~89% (<100%), main chat turn sends immediately without blocking pre-turn.
         Ok(StreamAttemptOutput {
-            content: "## Goal & Constraints\n- Migrate SQLite schema.\n\n## Confirmed Facts\n- v005 landed.\n\n## Key State / Refs\n- ref_123\n\n## Open Questions\n- None.".to_string(),
+            content: "Proceeding with compacted context.".to_string(),
             reasoning: String::new(),
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
             cancelled: false,
         }),
-        // Main chat turn response
+        // Post-turn asynchronous Level 3 model summary response.
         Ok(StreamAttemptOutput {
-            content: "Proceeding with compacted context.".to_string(),
+            content: "## Goal & Constraints\n- Migrate SQLite schema.\n\n## Confirmed Facts\n- v005 landed.\n\n## Key State / Refs\n- ref_123\n\n## Open Questions\n- None.".to_string(),
             reasoning: String::new(),
             tool_calls: vec![],
             reported_usage: GatewayReportedUsage::default(),
@@ -426,8 +430,9 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let outcome = runner
         .execute_run(prepared, Arc::new(RecordingSink::new()))
         .await
-        .expect("run with auto-compaction");
+        .expect("run with deferred post-turn auto-compaction");
     assert_eq!(outcome.content, "Proceeding with compacted context.");
+    wait_for_post_turn_compaction(&runner.compacting_conversations, &conv_id).await;
 
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);
@@ -477,6 +482,78 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
         .any(|m| m.content.contains("[msg0]")));
 }
 
+#[tokio::test]
+async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
+    // 5 * 29k = 145k > 128k gpt-4.1 window (overflows >= 100%): MUST compact synchronously
+    // BEFORE the main chat turn and emit CompilingPrompt with detail "正在整理上下文".
+    let client = Arc::new(SequenceClient::new(vec![
+        // 1st call: synchronous Level 3 compaction summary
+        Ok(StreamAttemptOutput {
+            content: "## Summary\n- Compacted overflow turns.".to_string(),
+            reasoning: String::new(),
+            tool_calls: vec![],
+            reported_usage: GatewayReportedUsage::default(),
+            cancelled: false,
+        }),
+        // 2nd call: main chat turn using compacted prompt
+        Ok(StreamAttemptOutput {
+            content: "Main reply after sync overflow compaction.".to_string(),
+            reasoning: String::new(),
+            tool_calls: vec![],
+            reported_usage: GatewayReportedUsage::default(),
+            cancelled: false,
+        }),
+    ]));
+    let (_dir, store, runner, conv_id) =
+        setup_store_and_runner(client, "gpt-4.1", "http://127.0.0.1:1/v1");
+
+    let mut parent = None;
+    for i in 0..5 {
+        let role = if i % 2 == 0 {
+            MessageRole::User
+        } else {
+            MessageRole::Assistant
+        };
+        parent = Some(append_ascii_turn(
+            &store,
+            &conv_id,
+            parent,
+            role,
+            29_000,
+            &format!("ovsync{i}"),
+        ));
+    }
+
+    let sink = Arc::new(RecordingSink::new());
+    let (_started, prepared) = runner
+        .prepare_send_message(&SendMessageRequest {
+            conversation_id: conv_id.clone(),
+            parent_id: parent,
+            content: "Trigger overflow sync compaction".to_string(),
+            attachments: vec![],
+            model: Some("gpt-4.1".to_string()),
+            skill_id: None,
+            enable_thinking: false,
+            enable_browser: false,
+        })
+        .expect("prepare");
+
+    let outcome = runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect("overflow sync compaction + main turn must succeed");
+    assert_eq!(outcome.content, "Main reply after sync overflow compaction.");
+    assert!(
+        sink.events().iter().any(|ev| matches!(
+            ev,
+            RunEvent::Phase(p) if p.detail.as_deref() == Some(COMPACTING_STATUS_DETAIL)
+        )),
+        "M13 #4: synchronous overflow compaction must emit '正在整理上下文' phase detail"
+    );
+    let segments = store.list_compaction_segments(&conv_id).expect("segments");
+    assert_eq!(segments.len(), 1);
+}
+
 /// Stage 4 acceptance benchmark: 1,000,000-token model (`gemini-2.5-pro`) loaded with
 /// ~900,000 tokens of history against a real local fake HTTP gateway.
 /// Verifies:
@@ -491,9 +568,9 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
     let captured_clone = Arc::clone(&captured_bodies);
 
     let server = tokio::spawn(async move {
-        for req_idx in 0..2 {
+        for req_idx in 0..3 {
             let (mut socket, _) = listener.accept().await.expect("accept");
-            // Read full HTTP request respecting Content-Length (request #1 is ~3 MB!).
+            // Read full HTTP request respecting Content-Length (request #0 is ~3.6 MB!).
             let mut raw = Vec::new();
             let mut tmp = vec![0_u8; 65_536];
             let mut expected_total: Option<usize> = None;
@@ -535,10 +612,13 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
             captured_clone.lock().expect("cap").push(body_str);
 
             let reply = if req_idx == 0 {
-                // Compaction summary reply
+                // M13 #4: Turn 1 at ~90% (<100%) sends immediately without pre-turn blocking.
+                "Turn 1 completed immediately at 90% utilization."
+            } else if req_idx == 1 {
+                // Post-turn asynchronous Level-3 compaction summary reply.
                 "## Goal & Constraints\\n- Complete 1M-token architecture audit.\\n\\n## Confirmed Facts\\n- Verified 18 earlier turns totaling ~900k tokens.\\n\\n## Key State / Refs\\n- audit_ref_001\\n\\n## Open Questions\\n- Final deployment sign-off."
             } else {
-                // Main turn reply
+                // Next turn uses compacted summary (<50% utilization).
                 "1M-token benchmark turn completed cleanly after single compaction."
             };
             let sse = format!(
@@ -610,16 +690,15 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         })
         .expect("prepare");
 
-    let outcome = runner
+    let outcome_1 = runner
         .execute_run(prepared, Arc::new(RecordingSink::new()))
         .await
-        .expect("1M-token run should succeed via single compaction");
-    server.await.expect("server join");
-
+        .expect("1M-token turn 1 at 90% should send immediately and schedule post-turn compaction");
     assert_eq!(
-        outcome.content,
-        "1M-token benchmark turn completed cleanly after single compaction."
+        outcome_1.content,
+        "Turn 1 completed immediately at 90% utilization."
     );
+    wait_for_post_turn_compaction(&runner.compacting_conversations, &conv_id).await;
 
     let post_view = store.get_tree_view(&conv_id).expect("post view");
     assert_eq!(post_view.budget.active_compactions_count, 1);
@@ -634,21 +713,49 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
         post_view.budget.compacted_saved_tokens
     );
 
+    // Follow-up turn uses the compacted summary payload (<2.1 MB).
+    let (_started2, prepared2) = runner
+        .prepare_send_message(&SendMessageRequest {
+            conversation_id: conv_id.clone(),
+            parent_id: None,
+            content: "Confirm final deployment sign-off.".to_string(),
+            attachments: vec![],
+            model: Some("gemini-2.5-pro".to_string()),
+            skill_id: None,
+            enable_thinking: false,
+            enable_browser: false,
+        })
+        .expect("prepare 2");
+    let outcome_2 = runner
+        .execute_run(prepared2, Arc::new(RecordingSink::new()))
+        .await
+        .expect("follow-up turn should use compacted context");
+    server.await.expect("server join");
+
+    assert_eq!(
+        outcome_2.content,
+        "1M-token benchmark turn completed cleanly after single compaction."
+    );
+
     let reqs = captured_bodies.lock().expect("captured");
-    assert_eq!(reqs.len(), 2, "expected 1 compaction request + 1 main turn request");
-    assert!(reqs[0].contains("context compactor"));
-    assert!(reqs[1].contains("COMPACTED CONTEXT SUMMARY"));
+    assert_eq!(
+        reqs.len(),
+        3,
+        "expected Turn 1 main + post-turn compaction + Turn 2 compacted main"
+    );
+    assert!(reqs[1].contains("context compactor"));
+    assert!(reqs[2].contains("COMPACTED CONTEXT SUMMARY"));
     assert!(
-        !reqs[1].contains("[turn_00]"),
+        !reqs[2].contains("[turn_00]"),
         "compacted older turn [turn_00] must be replaced by summary"
     );
     assert!(
-        reqs[1].contains("[turn_17]"),
+        reqs[2].contains("[turn_17]"),
         "recent uncompacted turn [turn_17] must remain verbatim"
     );
     assert!(
-        reqs[1].len() < 2_100_000,
+        reqs[2].len() < 2_100_000,
         "post-compaction main turn payload (<50% of 1M tokens) should be <2.1 MB, got {} bytes",
-        reqs[1].len()
+        reqs[2].len()
     );
 }

@@ -133,6 +133,17 @@ fn message_tree_crud_and_sibling_branch_switching() {
     assert_eq!(view.active_path.len(), 2);
     assert_eq!(view.active_path[1].id, reply_gpt.id);
 
+    // M13 #2: active-path-only loader returns only the active branch + persisted token_count,
+    // excluding inactive sibling branches (`reply_claude`).
+    let active_only = store
+        .get_active_path_nodes(&conv.id)
+        .expect("get_active_path_nodes");
+    assert_eq!(active_only.len(), 2);
+    assert_eq!(active_only[0].id, user_msg.id);
+    assert_eq!(active_only[1].id, reply_gpt.id);
+    assert!(active_only.iter().all(|n| n.token_count > 0));
+    assert!(!active_only.iter().any(|n| n.id == reply_claude.id));
+
     // Switch back to branch 1/2 (Claude)
     let switched = tree
         .switch_branch(&conv.id, &user_msg.id, &reply_claude.id)
