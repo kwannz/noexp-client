@@ -16,8 +16,10 @@
 "最新内容"= 你开始工作时仓库工作树中这些文件的内容：
   AGENTS.md、CLAUDE.md、docs/repair-plan.md、docs/execution-manual.md、
   docs/execution-prompts.md、docs/benchmark.md、docs/executor-spec.md（本文）、docs/glossary.md。
-冲突时的优先级：AGENTS.md > 本文 > docs/execution-prompts.md > docs/execution-manual.md
-  > docs/repair-plan.md > docs/benchmark.md > 其余。
+冲突时的优先级：AGENTS.md > 本文（只管工作方式） > docs/repair-plan.md > docs/execution-manual.md
+  > docs/execution-prompts.md > docs/benchmark.md > 其余。
+  （规划方修订 2026-12-01：U0，主人指定三份核心文档按 repair-plan > execution-manual > execution-prompts 取舍；
+  规划方已把三份文档里互相冲突的说法改成一致，仍发现冲突时写进回报的"差异"。）
 同一文件内，标明"取代"的小节优先于被取代的小节（例：repair-plan.md 11.6 取代第 8 节的顺序）。
 文档与代码不一致：代码是现状，文档是目标。按文档改代码；若文档的描述与代码结构对不上
   （例如文档写的符号不存在），按文档意图在现有结构上实现，并在回报的"差异"一节写明。
@@ -33,6 +35,9 @@
 
 # 3. 范围
 - 只做本次指定的卡。不做后续卡的内容，即使看到了相关代码。
+- 在车道（.worktrees/<车道名> 下的独立工作树）里工作时：只改派发时写明的允许路径；需要改别的路径时
+  不改，写进回报"未解决"，交给合并方。车道的允许路径由规划方在派发前写进 docs/fix-ledger.md 的
+  规划方记录。（规划方修订 2026-12-01：U14）
 - 卡没有要求的改进、重构、新功能：一律不做。发现的问题追加到 docs/fix-ledger.md 末尾
   "## 执行方记录（不计入统计）"小节，每条一行：日期、位置、现象。
 - 规划文档（第 1 节列出的文件，除 docs/fix-ledger.md）：只读。发现文档错误，写进回报，
@@ -43,6 +48,9 @@
 2. 写先失败的检查，运行，保存失败输出。
 3. 改代码。卡的不变量逐条落到类型或断言上。
 4. 运行 pnpm check、pnpm test。失败则修到通过；不得修改检查阈值、不得删除或跳过测试。
+   唯一的授权例外（规划方修订 2026-12-01：U3，主人已批准）：合并车道之后删除
+   crates/server/tests/multitask_full_e2e.rs 里断言 ledger_closed == 86、ledger_total == 86 的两行，
+   不换成对别的常量的断言。
 5. 运行 node bench/run.mjs（需要构建时去掉 --skip-build）。
    必过项出现新的不通过：本项未完成，继续修。
 6. 运行 docs/execution-prompts.md E0"提交前自查"的两条命令，逐行处理输出。
@@ -58,13 +66,33 @@
 - 你有完全的文件系统和网络权限。权限大不代表允许：
   禁止 git tag、git push、git reset --hard、git stash drop、git branch -D、
   改写已有提交、删除 bench/results 下已有文件。
+- 系统钥匙串：整个任务里最多查询两次（开始一次、结束一次），只计数服务名 ai.noexp.workspace 的条目，
+  不读取密钥内容，不反复查询。基准 S1 运行时自己做的前后计数不算在这两次里，它同样只计数。
+  删除条目只在卡 1 第 3 项按卡里写明的条件做：只删账户名是 gateway_api_key: 加 16 位十六进制的遗留
+  测试条目，从不碰固定账户 gateway_api_key。（规划方修订 2026-12-01：U4、U5）
 - 自动化测试与基准：使用临时目录与测试配置；不得写系统钥匙串、不得连接用户 ~/.ssh/config
-  中的主机、不得启动用户的浏览器配置目录。
+  中的主机、不得启动用户的浏览器配置目录。唯一例外：卡 4 的 ego lite 契约测试使用专用 profile
+  noexp-contract：执行方在计划 P11 第 0 步按 ego lite 自带说明（ego-browser skill）新建，用环境变量
+  NOEXP_EGO_CONTRACT_PROFILE 指向；只在其中打开本机测试站点，结束关闭自己的空间；不读、不改、不删主人
+  日常 profile 的任何数据。建不了就记为未测，写出主人手动创建的步骤。（规划方修订 2026-12-01：U10，主人决定）
 - 人工验收（AGENTS.md"完成的定义"第 3 条）：
   · 应用以开发模式启动（桌面：pnpm tauri dev；浏览器形态：仓库已有的 server 启动方式）。
   · 可以使用你的电脑操作与浏览器能力实际点击和输入。
-  · 网关凭据只用应用已保存的配置；SSH 远端只用 NOEXP_ACCEPT_SSH_HOST 指定的别名。
-    不存在时该步骤记为"未测"。
+  · 网关相关验收直接调 API，不依赖应用里保存的密钥：用临时数据目录启动 server（带
+    NOEXP_SECRET_BACKEND=file），经 HTTP 命令接口（与基准相同的令牌、Cookie、CSRF 握手）调 save_config
+    写入网关地址和密钥，再走成功、失败（不存在的模型名）、取消；需要对照时用 curl 请求网关的 /v1/models。
+    密钥只复用本机已有配置：执行方进程的环境变量，或仓库里已有的 .env* 文件，只按名字找。不新增凭据；
+    找不到就记"未测：本机无可复用的网关密钥"。密钥不打印、不放进命令行参数（用环境变量传给脚本），
+    不写进日志、提交、回报，不写系统钥匙串；临时数据目录用完就删。
+    这条与 AGENTS.md:59"网关凭据只从应用已保存的配置读取"字面不同，以主人 2026-12-01 的决定为准。
+  · SSH 远端只用 NOEXP_ACCEPT_SSH_HOST 指定的别名；不存在时该步骤记为"未测"。
+  · 不删除、不改写应用已保存的网关配置和密钥。"未配网关"这个空状态用一个临时数据目录启动来走。
+  · SSH 相关验收暂缓：远程登录和 NOEXP_ACCEPT_SSH_HOST 都不会设置，SSH 各项记为"未测"，
+    不阻塞这张卡。
+  · 桌面形态用 orca computer 操作 pnpm tauri dev 的窗口，优先用元素序号和 set-value 这类不抢前台
+    的动作；不加 --restore-window。只能靠前台完成的步骤记为"未测"并写出复现步骤。
+    同一时间只运行一个 noexp 实例（数据锁），先停掉你启动过的其他 noexp 进程。
+  （规划方修订 2026-12-01：N5（主人决定：直接调 API）、N1、N2、U12、U9）
   · 成功、失败、取消、空状态四种情况都要走到，每种记一句看到的现象。
   · 无法进行的步骤记为"未测"，写出人工复现步骤（不超过 5 步）。
 - 任何密钥、令牌不得出现在代码、日志、提交、回报里。

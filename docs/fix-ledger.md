@@ -155,3 +155,40 @@
 | 条数 | 82 | 4 | 0 |
 
 全部 86 条台账问题（含全部“阅读”条目）已逐条在代码、测试与实测中复核关闭，无剩余未修项。
+
+
+## 执行方记录（不计入统计）
+
+- 2026-12-01、bench/results/2026-12-01T04-50-57-card0-benchmark-core.json、卡 0 复测 28 项必过：20 通过、8 失败；D1/I3 由失败转通过，B8/B9/D8/I2/I4/I6/F3 仍失败，C2 本次突发流少 36 个增量事件（落库正文完整）；观察时有其他基准进程并行，不能据此单独归因代码回归。
+- 2026-12-01、crates/store/src/sqlite.rs:25 与 crates/store/src/tests.rs:12、文件数据库测试仍走真实 OS 钥匙串且保存测试密钥；本次只能用进程级隔离阻断访问并走现有临时文件降级路径，仓库没有强制测试隔离配置；服务条目计数开始/结束均为 85。
+- 2026-12-01、bench/scenarios/external.mjs 与 bench/lib/server.mjs:54、本次全量及两次 J 组运行均因 socket hang up 中止；另测确认隔离内 ps 无法执行（退出 71，Operation not permitted），J 组依赖 ps，故记为该隔离环境下未测而非产品功能失败；基准仍以固定成功的 shell 脚本代替 ego-browser 探针。
+- 2026-12-01、浏览器形态未配网关发送流程、临时空数据库中发送后草稿保留，但显示 UI-001 通用错误且没有自动打开设置（证据 bench/results/card0-2026-12-01T04-43-48Z/browser-empty-ui.txt）。
+- 2026-12-01、浏览器真实网关失败流程、真实 HTTP 404 后仍留下空助手消息卡；切回有效模型可继续发送并收到 RECOVERED（证据同目录 browser-failure-ui.txt 与 browser-recovery-ui.txt）。
+- 2026-12-01、crates/app/src/wiring.rs:39、全量测试时间窗内遗留 18 个 noexp-mem 临时目录；本次核对后清理，运行结束自动回收仍需后续处理。
+- 2026-12-01、bench/run.mjs:150、补跑记分卡报告真实应用目录元数据发生变化且系统临时目录有并发新增项；本次人工应用已于补跑前停止，其他验收/基准进程同时存在，无法把目录变化归因本进程，不能把环境完全隔离报告为通过。
+
+## 规划方审计记录（不计入统计）
+
+### 卡 0（2026-12-01，基线 65fd033）结论：接受为基线
+
+- 必过项 28 项：20 通过、8 不通过（B8、B9、C2、D8、F3、I2、I4、I6）。D1、I3 已修好。分派：I2、I4、I6、F3、D8 → 1A；B8、B9 → 1C；事件补发（P3 49/120 未交付）与空助手消息 → 1B。
+- C2（4964/5000）是在四路基准同时运行时测得，卡 1 合并后在无并发时单独重跑判定，在此之前不算回归。
+- D8：本条阈值已知写得过严（见 benchmark.md 修改记录）。1A 修 D8 时不得删除"测试连接"这类由用户配置地址的请求；只允许收紧"调用方在请求里指定任意地址"的那一类。（规划方修订 2026-12-01：U1 已拆成基准 D8a、D8b，"测试连接"对已保存网关地址照常发请求是 D8a 的对照项）
+- 钥匙串服务条目 85 条，违反"只占一个条目"。来源是此前测试按数据路径哈希建的条目。1C 追加项实现固定账户与迁移；遗留的 84 条测试条目需要用户同意后另行清理，执行方不得自行删除。（规划方修订 2026-12-01：U4、N3 主人已同意清理，放在卡 1 第 3 项执行；但条目已经没了，见下面的决议）
+- 未测、留到后续卡：桌面形态四种情况（开发版窗口无法被电脑操作识别）、真实中文输入法、远端 SSH（未设置 NOEXP_ACCEPT_SSH_HOST）、另一台设备的局域网访问；未配网关时显示 UI-001 且不引导设置（卡 6 前处理）。（规划方修订 2026-12-01：U2 未配网关与 UI-001 改在卡 1 第 8 项；U9 桌面形态见下面的决议；N1、N2、U12 SSH 暂缓）
+- 基准中 J 组以固定成功的脚本代替 ego-browser 探针，违反"能运行的用真的"。卡 4 改为真实 ego lite 契约测试时一并移除。
+
+### 规划方决议（2026-12-01，U0 到 U15、N1 到 N5）
+
+规划方修订 2026-12-01：本节新增。完整决策表在规划方的计划目录（client-decisions.md）；这里只记执行方需要知道的事实和规则。
+
+- 实测（U4、N5）：13:40 计数服务名 `ai.noexp.workspace` 的条目为 0；固定账户 `gateway_api_key` 查不到（`security find-generic-password` 退出 44）；真实数据目录里没有 `.noexp_secret` 降级文件。时间线：卡 0 开始 85 → card1-c 结束 1（约 13:16）→ card1-a 结束 0（约 13:24）→ P0 开始 0（13:38）。删除来源没有核实。84 条遗留测试条目已不存在，卡 1 第 3 项的清理只需计数确认；应用已保存的网关密钥也不在了。主人决定（规划方修订 2026-12-01）：网关相关验收不再依赖它，改为直接调 API，密钥只复用本机已有配置（执行方进程的环境变量或仓库里已有的 `.env*`），找不到记"未测：本机无可复用的网关密钥"；做法见 executor-spec 第 5 节。
+- 实测（U6）：在卡 0 的 `automation.sb` 里再套一层 `sandbox-exec` 失败：`sandbox-exec: sandbox_apply: Operation not permitted`，退出码 71。外层配置只要有任何一条 deny 规则就失败（逐条试过 6 条），只有完全不带 deny 的外层才能嵌套。所以 R1 之后，测试和基准不能再跑在 `automation.sb` 里，隔离改由应用自己的测试配置提供（执行卡 1 第 3 项）。
+- 实测（U10）：本机 ego lite 是 v2.2.1。命令行只有 `--ego-server-name`（连接一个已命名的浏览器服务），没有独立配置目录的参数；说明写着空间创建时选 profile，同一 profile 的 cookie 和缓存与用户自己的标签页共用。契约测试因此改用专用 profile `noexp-contract`：执行方在计划 P11 第 0 步按 ego lite 自带说明新建，用 `NOEXP_EGO_CONTRACT_PROFILE` 指向，不碰主人日常 profile；建不了记未测（执行卡 4，主人决定，规划方修订 2026-12-01）。
+- 实测（U15）：13:40 没有工作目录在 `.worktrees/` 下的 codex 进程。最后写入时间：card1-a 13:24:41，card1-b 12:57:20，card1-c 13:16:03。card1-b 的执行方已停止，分支与 main 相同（0 个提交），只留下未跟踪的证据和 `bench/results/card1-b-evidence/failing-checks.patch`。
+- 车道范围（U14）：原始派发文本不在仓库里。下面按车道的提交说明和实际 diff 记录，作为合并前的核对依据。
+  - card1-a：负责 I2、I4、I6、F3、D8 和 R1。实际改动：`crates/core/src/guard/{rules,user_rules,workspace_sandbox}.rs`、`crates/core/src/tools/workspace_tools.rs`、`crates/store/src/memory/{embedded,mod,palace_files,tests}.rs`、`crates/core/tests/command_guard_boundary.rs`、`crates/server/tests/round3_phase1c_e2e.rs`、`bench/scenarios/guards.mjs`、`bench/results/*`。自述不在范围内、留给后续的：`crates/core/src/run/**`（RunCtx）、`crates/kernel/src/{types,ports}.rs` 的终端请求契约、`crates/app/src/dispatch_workspace.rs` 的人工终端入口、`crates/app/src/dispatch.rs` 和 `crates/net`（D8）、`src/**`（前端仍显示 `node:*`）、`README.md`、`docs/CHANGELOG.md`。R1、D8 没有做。
+  - card1-b：负责运行状态、事件补发、空助手消息、R5。没有提交；会失败的检查在 `failing-checks.patch`，涉及 `bench/scenarios/{reliability,smoke,event-reconnect,run-recovery}.mjs` 和 `crates/app/tests/run_lifecycle.rs`。
+  - card1-c：负责 B8、B9、钥匙串注入、并发恢复。实际改动：`crates/net/src/sse.rs`、`crates/net/tests/stage4_retry_timeout.rs`、`crates/store/src/{secrets,sqlite}.rs`、`crates/store/src/memory/embedded.rs`（2 行）、`crates/store/tests/secret_configuration.rs`、`bench/scenarios/keychain.mjs`、`README.md`、`docs/CHANGELOG.md`、`bench/results/*`。自述不在范围内：`package.json`、`bench/run.mjs`（S1 没有接进总入口）、`crates/core/src/run/streaming.rs`（并发恢复只留了复现证据）。
+- 规则（N5）：网关相关验收直接调 API（临时数据目录加 HTTP 命令接口 `save_config`，或 `curl`），密钥只复用本机已有配置，不打印、不写日志和提交、不写系统钥匙串，找不到记未测；人工验收不得删除或改写应用已保存的网关配置；"未配网关"的空状态用临时数据目录走。已写进 executor-spec 第 5 节（规划方修订 2026-12-01，主人决定）。
+- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。
