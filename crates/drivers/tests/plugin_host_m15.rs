@@ -610,3 +610,281 @@ async fn m15_card5_3_startup_only_integrity_check_tool_cache_and_tamper_detectio
         "tamper detection must invalidate cached tools snapshot"
     );
 }
+
+/// Card 5.4: `tools/list` MUST follow `nextCursor` across all pages until exhausted.
+#[tokio::test]
+async fn m15_card5_4_tools_list_pagination_follows_next_cursor() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-pages", &entry);
+
+    let host = McpStdioPluginHost::new();
+    let tools = host
+        .start_and_discover(&manifest)
+        .await
+        .expect("paginated tools/list");
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        tools.len(),
+        4,
+        "tools/list must follow nextCursor across all pages; got {names:?}"
+    );
+    assert!(names.contains(&"echo_text"));
+    assert!(names.contains(&"slow_work"));
+    assert!(names.contains(&"fail_tool"));
+    assert!(names.contains(&"protocol_anomaly"));
+
+    host.stop_plugin("m15-pages").await.expect("stop");
+}
+
+/// Card 5.4: `result.isError == true` MUST map to an explicit `Err(AppError)` (never success).
+#[tokio::test]
+async fn m15_card5_4_is_error_true_maps_to_explicit_app_error() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-is-error", &entry);
+
+    let host = McpStdioPluginHost::new();
+    let err = host
+        .call_tool_with_options(
+            &manifest,
+            "fail_tool",
+            json!({ "message": "remote quota exceeded" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect_err("isError=true must return Err, never Ok");
+    assert_eq!(err.code(), "PLG-008");
+    assert!(
+        err.to_string().contains("remote quota exceeded"),
+        "error message should preserve tool error text: {err}"
+    );
+
+    host.stop_plugin("m15-is-error").await.expect("stop");
+}
+
+/// Card 5.4: Cancellation sends `notifications/cancelled` with matching `requestId`, returns
+/// within < 1s for cooperative plugins (leaving process alive), and kills unresponsive plugins
+/// within < 1s. Stderr and `notifications/progress` are captured into structured logs.
+#[tokio::test]
+async fn m15_card5_4_cancel_under_1s_stderr_capture_and_progress_logging() {
+    use kernel::{AppError, LogSink};
+    use std::sync::{Arc, Mutex as StdMutex};
+    use tokio::sync::watch;
+
+    struct CaptureLogSink {
+        records: StdMutex<Vec<(String, String, String)>>,
+    }
+    impl CaptureLogSink {
+        fn new() -> Self {
+            Self {
+                records: StdMutex::new(Vec::new()),
+            }
+        }
+        fn snapshot(&self) -> Vec<(String, String, String)> {
+            self.records.lock().expect("lock").clone()
+        }
+    }
+    impl LogSink for CaptureLogSink {
+        fn write_record(&self, level: &str, module: &str, message: &str) {
+            self.records.lock().expect("lock").push((
+                level.to_string(),
+                module.to_string(),
+                message.to_string(),
+            ));
+        }
+    }
+
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+
+    // 1. Stderr capture + server-initiated `notifications/progress` logging
+    {
+        let manifest = make_manifest("m15-logs", &entry);
+        let sink = Arc::new(CaptureLogSink::new());
+        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+
+        let res = host
+            .call_tool_with_options(
+                &manifest,
+                "echo_text",
+                json!({
+                    "text": "log-check",
+                    "emitStderr": "stderr-sentinel-m15",
+                    "emitProgress": true
+                }),
+                Some(Duration::from_secs(5)),
+                None,
+            )
+            .await
+            .expect("echo_text with stderr and progress");
+        assert_eq!(parse_tool_json(&res)["echo"], json!("log-check"));
+
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let logs = sink.snapshot();
+        assert!(
+            logs.iter().any(|(_lvl, m, msg)| m == "PLG"
+                && msg.contains("m15-logs")
+                && msg.contains("stderr")
+                && msg.contains("stderr-sentinel-m15")),
+            "stderr line must be captured into structured logs tagged with plugin name; got: {logs:?}"
+        );
+        assert!(
+            logs.iter().any(|(_lvl, m, msg)| m == "PLG"
+                && msg.contains("m15-logs")
+                && msg.contains("notifications/progress")),
+            "server progress notification must be logged cleanly; got: {logs:?}"
+        );
+        host.stop_plugin("m15-logs").await.expect("stop");
+    }
+
+    // 2. Cooperative cancellation: sends notifications/cancelled, returns < 1s, process stays alive
+    {
+        let manifest = make_manifest("m15-cancel-coop", &entry);
+        let sink = Arc::new(CaptureLogSink::new());
+        let host = McpStdioPluginHost::new().with_log_sink(Arc::clone(&sink) as Arc<dyn LogSink>);
+
+        // Warm up
+        host.call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "warm" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect("warm");
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let _ = cancel_tx.send(true);
+        });
+
+        let t0 = Instant::now();
+        let err = host
+            .call_tool_with_options(
+                &manifest,
+                "slow_work",
+                json!({ "delayMs": 10_000, "ignoreCancel": false }),
+                Some(Duration::from_secs(10)),
+                Some(cancel_rx),
+            )
+            .await
+            .expect_err("cancelled call must return Err(Cancelled)");
+        let elapsed = t0.elapsed();
+        assert!(
+            matches!(err, AppError::Cancelled(_)),
+            "expected AppError::Cancelled, got {err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "cooperative cancel took {:?}, must finish < 1s",
+            elapsed
+        );
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let logs = sink.snapshot();
+        assert!(
+            logs.iter().any(|(_lvl, _m, msg)| msg.contains("cancelled:")),
+            "plugin must have received notifications/cancelled with matching requestId; stderr logs: {logs:?}"
+        );
+        assert!(
+            host.is_running("m15-cancel-coop").await,
+            "cooperative cancelled plugin should remain alive and reusable"
+        );
+        host.stop_plugin("m15-cancel-coop").await.expect("stop");
+    }
+
+    // 3. Unresponsive cancellation: kills process and returns < 1s
+    {
+        let manifest = make_manifest("m15-cancel-hang", &entry);
+        let host = McpStdioPluginHost::new();
+        host.call_tool_with_options(
+            &manifest,
+            "echo_text",
+            json!({ "text": "warm" }),
+            Some(Duration::from_secs(5)),
+            None,
+        )
+        .await
+        .expect("warm");
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let _ = cancel_tx.send(true);
+        });
+
+        let t0 = Instant::now();
+        let err = host
+            .call_tool_with_options(
+                &manifest,
+                "slow_work",
+                json!({ "delayMs": 10_000, "ignoreCancel": true }),
+                Some(Duration::from_secs(10)),
+                Some(cancel_rx),
+            )
+            .await
+            .expect_err("unresponsive cancelled call must return Err(Cancelled)");
+        let elapsed = t0.elapsed();
+        assert!(matches!(err, AppError::Cancelled(_)));
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "unresponsive plugin cancel + kill took {:?}, must finish < 1s",
+            elapsed
+        );
+        assert!(
+            !host.is_running("m15-cancel-hang").await,
+            "unresponsive plugin must be killed on cancel"
+        );
+    }
+}
+
+/// Card 5.4: Timeout sends `notifications/cancelled`, kills an unresponsive plugin process,
+/// and returns `PLG-007` promptly without leaving wedged processes behind.
+#[tokio::test]
+async fn m15_card5_4_timeout_kills_unresponsive_plugin_and_returns_plg_007() {
+    let tmp = tempdir().expect("tempdir");
+    let entry = tmp.path().join("m15-server.mjs");
+    fs::copy(m15_plugin_script_path(), &entry).expect("copy m15 server");
+    let manifest = make_manifest("m15-timeout-hang", &entry);
+
+    let host = McpStdioPluginHost::new();
+    host.call_tool_with_options(
+        &manifest,
+        "echo_text",
+        json!({ "text": "warm" }),
+        Some(Duration::from_secs(5)),
+        None,
+    )
+    .await
+    .expect("warm");
+
+    let t0 = Instant::now();
+    let err = host
+        .call_tool_with_options(
+            &manifest,
+            "slow_work",
+            json!({ "delayMs": 10_000, "ignoreCancel": true }),
+            Some(Duration::from_millis(180)),
+            None,
+        )
+        .await
+        .expect_err("timed-out unresponsive call must return PLG-007");
+    let elapsed = t0.elapsed();
+    assert_eq!(err.code(), "PLG-007");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "timeout + unresponsive kill took {:?}, expected < 1s",
+        elapsed
+    );
+    assert!(
+        !host.is_running("m15-timeout-hang").await,
+        "unresponsive timed-out plugin must be killed"
+    );
+}

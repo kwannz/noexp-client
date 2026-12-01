@@ -529,9 +529,8 @@ pub async fn execute_plugin_tool(
         }
     }
 
-    // 3. Call the out-of-process MCP plugin host while tracking it in BackgroundTaskTracker.
-    //    MCP stdio tool calls cannot be aborted mid-flight; if cancelled while running, report
-    //    `MayStillBeRunning` honestly instead of claiming `Cancelled`.
+    // 3. Call the out-of-process MCP plugin host with real cancellation (`notifications/cancelled`,
+    //    < 1s cancel/kill guarantee) while tracking it in BackgroundTaskTracker (M15 Card 5.4).
     let bg_task_id = format!(
         "plugin:{}:{}:{}",
         snap_tool.plugin_id,
@@ -556,7 +555,7 @@ pub async fn execute_plugin_tool(
             log_summary: summary,
             started_at: started_at.clone(),
             updated_at: Utc::now().to_rfc3339(),
-            cancellable: false,
+            cancellable: true,
         }));
     };
     emit_plugin_bg(
@@ -565,39 +564,15 @@ pub async fn execute_plugin_tool(
         format!("Calling plugin tool '{}'", snap_tool.qualified_name),
     );
 
-    let call_outcome = {
-        let call_fut = plugin_host.call_tool_with_options(
+    let call_res = plugin_host
+        .call_tool_with_options(
             &run_record.manifest,
             &snap_tool.tool_name,
             args,
             None,
             Some(cancel_rx.clone()),
-        );
-        let mut local_cancel = cancel_rx.clone();
-        if *local_cancel.borrow() {
-            None
-        } else {
-            tokio::select! {
-                res = call_fut => Some(res),
-                changed = local_cancel.changed() => {
-                    if changed.is_ok() && *local_cancel.borrow() {
-                        None
-                    } else {
-                        Some(Err(AppError::Cancelled("Plugin tool call cancelled".to_string())))
-                    }
-                }
-            }
-        }
-    };
-
-    let Some(call_res) = call_outcome else {
-        emit_plugin_bg(
-            BackgroundTaskStatus::MayStillBeRunning,
-            "may_still_be_running",
-            "Plugin step cannot be aborted mid-flight; may still be running".to_string(),
-        );
-        return Ok(PluginToolOutcome::Cancelled);
-    };
+        )
+        .await;
 
     match call_res {
         Ok(result) => {
@@ -613,6 +588,14 @@ pub async fn execute_plugin_tool(
                 "result": result,
             });
             Ok(PluginToolOutcome::Output(serde_json::to_string(&payload)?))
+        }
+        Err(AppError::Cancelled(_)) => {
+            emit_plugin_bg(
+                BackgroundTaskStatus::Cancelled,
+                "cancelled",
+                format!("Plugin tool '{}' cancelled", snap_tool.qualified_name),
+            );
+            Ok(PluginToolOutcome::Cancelled)
         }
         Err(err) => {
             emit_plugin_bg(BackgroundTaskStatus::Failed, "failed", err.to_string());

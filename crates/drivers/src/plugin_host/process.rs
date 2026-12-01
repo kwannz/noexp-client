@@ -16,13 +16,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{oneshot, watch, Mutex};
 
 use kernel::{AppError, AppResult, ErrorClass, LogSink, PluginManifest};
 
-use super::hash::EntryFileStamp;
-use super::rpc::{emit_plugin_log, parse_untrusted_stdout_line, ParsedInboundLine};
+use super::hash::{sanitize_plugin_tool_description, EntryFileStamp};
+use super::rpc::{emit_plugin_log, parse_untrusted_stdout_line, ParsedInboundLine, ToolsListPage};
+use kernel::PluginToolInfo;
+
+const CANCEL_GRACE_MS: u64 = 350;
+const MAX_TOOLS_LIST_PAGES: usize = 100;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ClosedErrorInfo {
@@ -95,6 +99,7 @@ pub(crate) fn touch_instant(cell: &StdMutex<Instant>) {
 }
 
 impl PluginProcess {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_multiplexed(
         instance_id: u64,
         manifest: PluginManifest,
@@ -103,11 +108,14 @@ impl PluginProcess {
         child: Child,
         stdin: ChildStdin,
         stdout: ChildStdout,
+        stderr: ChildStderr,
         log_sink: Option<Arc<dyn LogSink>>,
         on_defect: DefectCallback,
         on_exit: ExitCallback,
     ) -> Arc<Self> {
         let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+        let plugin_id = manifest.id.clone();
+        let stderr_sink = log_sink.clone();
         let proc = Arc::new(Self {
             instance_id,
             manifest,
@@ -125,8 +133,47 @@ impl PluginProcess {
             log_sink,
         });
 
+        Self::spawn_stderr_reader(plugin_id, stderr, stderr_sink);
         Self::spawn_stdout_reader(Arc::clone(&proc), stdout, on_defect, on_exit);
         proc
+    }
+
+    fn spawn_stderr_reader(
+        plugin_id: String,
+        stderr: ChildStderr,
+        log_sink: Option<Arc<dyn LogSink>>,
+    ) {
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Err(err) => {
+                        emit_plugin_log(
+                            log_sink.as_ref(),
+                            "debug",
+                            &plugin_id,
+                            &format!("[stderr] stream closed: {err}"),
+                        );
+                        break;
+                    }
+                    Ok(_bytes) => {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        emit_plugin_log(
+                            log_sink.as_ref(),
+                            "warn",
+                            &plugin_id,
+                            &format!("[stderr] {trimmed}"),
+                        );
+                    }
+                }
+            }
+        });
     }
 
     fn lock_pending(&self) -> std::sync::MutexGuard<'_, PendingRpcState> {
@@ -275,12 +322,96 @@ impl PluginProcess {
         self.write_json_line(&msg).await
     }
 
+    async fn wait_for_cancel(cancel_rx: &mut Option<watch::Receiver<bool>>) {
+        match cancel_rx {
+            Some(rx) => {
+                if *rx.borrow() {
+                    return;
+                }
+                while rx.changed().await.is_ok() {
+                    if *rx.borrow() {
+                        return;
+                    }
+                }
+                std::future::pending::<()>().await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+    }
+
+    async fn abort_inflight_with_cancel_notification(
+        &self,
+        rpc_id: u64,
+        reason: &str,
+        rx: oneshot::Receiver<AppResult<Value>>,
+    ) {
+        if let Err(err) = self
+            .send_notification(
+                "notifications/cancelled",
+                json!({ "requestId": rpc_id, "reason": reason }),
+            )
+            .await
+        {
+            emit_plugin_log(
+                self.log_sink.as_ref(),
+                "warn",
+                &self.manifest.id,
+                &format!("Failed to send notifications/cancelled for id {rpc_id}: {err}"),
+            );
+        }
+
+        // Wait up to CANCEL_GRACE_MS (< 1s total) for cooperative acknowledgement; kill if unresponsive.
+        let grace = Duration::from_millis(CANCEL_GRACE_MS);
+        match tokio::time::timeout(grace, rx).await {
+            Ok(_ack) => {
+                // Cooperative plugin acknowledged cancellation cleanly; process stays reusable.
+            }
+            Err(_unresponsive) => {
+                emit_plugin_log(
+                    self.log_sink.as_ref(),
+                    "warn",
+                    &self.manifest.id,
+                    &format!(
+                        "Plugin unresponsive after notifications/cancelled (id={rpc_id}, reason='{reason}'); killing process"
+                    ),
+                );
+                {
+                    let mut state = self.lock_pending();
+                    state.inflight.remove(&rpc_id);
+                    state.resolved_ids.insert(rpc_id);
+                }
+                self.stop_and_kill(
+                    true,
+                    Some(ClosedErrorInfo::new(
+                        "PLG-004",
+                        ErrorClass::Transient,
+                        format!(
+                            "Plugin '{}' killed after failing to respond to cancellation ({reason})",
+                            self.manifest.id
+                        ),
+                    )),
+                )
+                .await;
+            }
+        }
+    }
+
     pub(crate) async fn send_request(
         &self,
         method: &str,
         params: Value,
         timeout: Duration,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<Value> {
+        if let Some(ref rx) = cancel_rx {
+            if *rx.borrow() {
+                return Err(AppError::Cancelled(format!(
+                    "Plugin '{}' MCP '{method}' cancelled before dispatch",
+                    self.manifest.id
+                )));
+            }
+        }
+
         if !self.alive.load(Ordering::Acquire) {
             let err = {
                 let state = self.lock_pending();
@@ -297,7 +428,7 @@ impl PluginProcess {
         }
 
         let rpc_id = self.next_rpc_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
+        let (tx, mut rx) = oneshot::channel();
         {
             let mut state = self.lock_pending();
             if let Some(ref closed) = state.closed_error {
@@ -325,28 +456,39 @@ impl PluginProcess {
             return Err(write_err);
         }
 
-        let outcome = match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(res)) => res,
-            Ok(Err(_closed)) => {
-                let state = self.lock_pending();
-                match &state.closed_error {
-                    Some(existing) => Err(existing.to_app_error()),
-                    None => Err(AppError::coded(
-                        "PLG-004",
-                        ErrorClass::Transient,
-                        format!(
-                            "Plugin '{}' terminated while awaiting MCP '{method}'",
-                            self.manifest.id
-                        ),
-                    )),
+        let sleep_fut = tokio::time::sleep(timeout);
+        tokio::pin!(sleep_fut);
+
+        let outcome = tokio::select! {
+            biased;
+            () = Self::wait_for_cancel(&mut cancel_rx) => {
+                self.abort_inflight_with_cancel_notification(rpc_id, "Cancelled by user", rx).await;
+                Err(AppError::Cancelled(format!(
+                    "Plugin '{}' MCP '{method}' cancelled",
+                    self.manifest.id
+                )))
+            }
+            recv_res = &mut rx => {
+                match recv_res {
+                    Ok(res) => res,
+                    Err(_closed) => {
+                        let state = self.lock_pending();
+                        match &state.closed_error {
+                            Some(existing) => Err(existing.to_app_error()),
+                            None => Err(AppError::coded(
+                                "PLG-004",
+                                ErrorClass::Transient,
+                                format!(
+                                    "Plugin '{}' terminated while awaiting MCP '{method}'",
+                                    self.manifest.id
+                                ),
+                            )),
+                        }
+                    }
                 }
             }
-            Err(_elapsed) => {
-                {
-                    let mut state = self.lock_pending();
-                    state.inflight.remove(&rpc_id);
-                    state.resolved_ids.insert(rpc_id);
-                }
+            () = &mut sleep_fut => {
+                self.abort_inflight_with_cancel_notification(rpc_id, "Request timed out", rx).await;
                 Err(AppError::coded(
                     "PLG-007",
                     ErrorClass::Transient,
@@ -362,6 +504,85 @@ impl PluginProcess {
         self.in_flight.fetch_sub(1, Ordering::AcqRel);
         touch_instant(&self.last_activity);
         outcome
+    }
+
+    /// Discovers all plugin tools via MCP `tools/list`, following `nextCursor` across all pages
+    /// until exhausted (M15 Card 5.4).
+    pub(crate) async fn discover_tools_paginated(
+        &self,
+        timeout: Duration,
+    ) -> AppResult<Vec<PluginToolInfo>> {
+        let plugin_id = self.manifest.id.trim();
+        let mut cursor: Option<String> = None;
+        let mut seen_cursors: HashSet<String> = HashSet::new();
+        let mut seen_names: HashSet<String> = HashSet::new();
+        let mut tools: Vec<PluginToolInfo> = Vec::new();
+
+        for _page_idx in 0..MAX_TOOLS_LIST_PAGES {
+            let params = match &cursor {
+                Some(cur) => json!({ "cursor": cur }),
+                None => json!({}),
+            };
+            let list_result = self.send_request("tools/list", params, timeout, None).await?;
+            let page: ToolsListPage = serde_json::from_value(list_result).map_err(|err| {
+                AppError::coded(
+                    "PLG-005",
+                    ErrorClass::UserFixable,
+                    format!("Plugin '{plugin_id}' returned invalid tools/list payload: {err}"),
+                )
+            })?;
+
+            for raw in page.tools {
+                let name = raw.name.trim();
+                if name.is_empty() || !seen_names.insert(name.to_string()) {
+                    continue;
+                }
+                let raw_desc = match raw.description.as_deref() {
+                    Some(desc) => desc,
+                    None => "Plugin-provided MCP tool",
+                };
+                let safe_desc = sanitize_plugin_tool_description(raw_desc);
+                let input_schema = match raw.input_schema.filter(|v| v.is_object()) {
+                    Some(schema) => schema,
+                    None => json!({ "type": "object", "properties": {} }),
+                };
+                tools.push(PluginToolInfo {
+                    plugin_id: plugin_id.to_string(),
+                    name: name.to_string(),
+                    description: safe_desc,
+                    input_schema,
+                    auto_approve: false,
+                });
+            }
+
+            let next = page
+                .next_cursor
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty());
+            match next {
+                Some(next_cur) => {
+                    if !seen_cursors.insert(next_cur.clone()) {
+                        return Err(AppError::coded(
+                            "PLG-005",
+                            ErrorClass::UserFixable,
+                            format!(
+                                "Plugin '{plugin_id}' tools/list returned cyclic nextCursor '{next_cur}'"
+                            ),
+                        ));
+                    }
+                    cursor = Some(next_cur);
+                }
+                None => return Ok(tools),
+            }
+        }
+
+        Err(AppError::coded(
+            "PLG-005",
+            ErrorClass::UserFixable,
+            format!(
+                "Plugin '{plugin_id}' tools/list exceeded maximum {MAX_TOOLS_LIST_PAGES} pages"
+            ),
+        ))
     }
 
     fn spawn_stdout_reader(

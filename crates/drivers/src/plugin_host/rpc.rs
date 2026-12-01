@@ -55,6 +55,55 @@ pub(crate) struct RawToolDescriptor {
     pub(crate) input_schema: Option<Value>,
 }
 
+#[derive(Debug, Deserialize)]
+struct ToolCallResultPayload {
+    #[serde(default, rename = "isError", alias = "is_error")]
+    is_error: bool,
+    #[serde(default)]
+    content: Vec<ToolContentItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ToolContentItem {
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// Inspects an MCP `tools/call` result payload; maps `isError == true` to an explicit `PLG-008`
+/// `AppError` so tool errors are never returned as success (M15 Card 5.4).
+pub(crate) fn extract_tool_call_error(
+    plugin_id: &str,
+    tool_name: &str,
+    result: &Value,
+) -> Option<AppError> {
+    let payload: ToolCallResultPayload = match serde_json::from_value(result.clone()) {
+        Ok(p) => p,
+        Err(_) => return None,
+    };
+    if !payload.is_error {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for item in payload.content {
+        if let Some(text) = item.text {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        }
+    }
+    let detail = if parts.is_empty() {
+        "Plugin tool returned isError=true".to_string()
+    } else {
+        parts.join("; ")
+    };
+    Some(AppError::coded(
+        "PLG-008",
+        ErrorClass::UserFixable,
+        format!("Plugin '{plugin_id}' tool '{tool_name}' failed: {detail}"),
+    ))
+}
+
 #[derive(Debug)]
 pub(crate) enum ParsedInboundLine {
     Notification {

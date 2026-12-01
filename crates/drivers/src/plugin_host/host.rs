@@ -26,13 +26,10 @@ use kernel::{
     PluginHost, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
 };
 
-use super::hash::{
-    sanitize_plugin_tool_description, stamp_manifest_hashes, verify_entry_with_stamp_blocking,
-    IntegrityCheck,
-};
+use super::hash::{stamp_manifest_hashes, verify_entry_with_stamp_blocking, IntegrityCheck};
 pub use super::process::{baseline_env_keys_for_platform, build_plugin_env};
 use super::process::{lock_instant, touch_instant, DefectCallback, ExitCallback, PluginProcess};
-use super::rpc::ToolsListPage;
+use super::rpc::extract_tool_call_error;
 
 pub const DEFAULT_PLUGIN_RPC_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS: u64 = 600;
@@ -552,7 +549,7 @@ impl McpStdioPluginHost {
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
 
         for (key, val) in build_plugin_env(&effective_manifest, &self.env_overrides) {
             cmd.env(key, val);
@@ -584,6 +581,13 @@ impl McpStdioPluginHost {
                 format!("Failed to capture stdout for plugin '{plugin_id}'"),
             )
         })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            AppError::coded(
+                "PLG-002",
+                ErrorClass::Bug,
+                format!("Failed to capture stderr for plugin '{plugin_id}'"),
+            )
+        })?;
 
         let instance_id = self.next_instance_id.fetch_add(1, Ordering::Relaxed);
         let (on_defect, on_exit) = self.build_process_callbacks();
@@ -595,6 +599,7 @@ impl McpStdioPluginHost {
             child,
             stdin,
             stdout,
+            stderr,
             self.log_sink.clone(),
             on_defect,
             on_exit,
@@ -606,7 +611,7 @@ impl McpStdioPluginHost {
             "clientInfo": { "name": "noexp", "version": "0.1.0" },
         });
         if let Err(err) = proc
-            .send_request("initialize", init_params, self.rpc_timeout)
+            .send_request("initialize", init_params, self.rpc_timeout, None)
             .await
         {
             proc.stop_and_kill(true, None).await;
@@ -621,59 +626,19 @@ impl McpStdioPluginHost {
             return Err(err);
         }
 
-        let list_result = match proc
-            .send_request("tools/list", json!({}), self.rpc_timeout)
-            .await
-        {
-            Ok(val) => val,
+        let tools = match proc.discover_tools_paginated(self.rpc_timeout).await {
+            Ok(list) => list,
             Err(err) => {
                 proc.stop_and_kill(true, None).await;
                 return Err(err);
             }
         };
 
-        let page: ToolsListPage = match serde_json::from_value(list_result) {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                proc.stop_and_kill(true, None).await;
-                return Err(AppError::coded(
-                    "PLG-005",
-                    ErrorClass::UserFixable,
-                    format!("Plugin '{plugin_id}' returned invalid tools/list payload: {err}"),
-                ));
-            }
-        };
-        let _next_cursor = page.next_cursor;
-
-        let mut tools = Vec::with_capacity(page.tools.len());
-        for raw in page.tools {
-            let name = raw.name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            let raw_desc = match raw.description.as_deref() {
-                Some(desc) => desc,
-                None => "Plugin-provided MCP tool",
-            };
-            let safe_desc = sanitize_plugin_tool_description(raw_desc);
-            let input_schema = match raw.input_schema.filter(|v| v.is_object()) {
-                Some(schema) => schema,
-                None => json!({ "type": "object", "properties": {} }),
-            };
-
-            tools.push(PluginToolInfo {
-                plugin_id: plugin_id.to_string(),
-                name: name.to_string(),
-                description: safe_desc,
-                input_schema,
-                auto_approve: false,
-            });
-        }
-
         touch_instant(&proc.last_activity);
         Ok((proc, tools))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_on_process(
         &self,
         plugin_id: &str,
@@ -681,6 +646,7 @@ impl McpStdioPluginHost {
         tool_name: &str,
         args: Value,
         timeout: Duration,
+        cancel_rx: Option<watch::Receiver<bool>>,
         was_crash_restart: bool,
     ) -> AppResult<Value> {
         if let Some(reason) = self.defect_disabled_reason(plugin_id) {
@@ -715,17 +681,29 @@ impl McpStdioPluginHost {
             "name": tool_name,
             "arguments": args,
         });
-        let result = proc.send_request("tools/call", params, timeout).await;
+        let result = proc
+            .send_request("tools/call", params, timeout, cancel_rx)
+            .await;
 
         match result {
             Ok(val) => {
                 self.clear_crash_flags(plugin_id);
+                if let Some(tool_err) = extract_tool_call_error(plugin_id, tool_name, &val) {
+                    return Err(tool_err);
+                }
                 Ok(val)
             }
             Err(err) => {
+                let is_cancelled = matches!(err, AppError::Cancelled(_));
+                let is_timeout = err.code() == "PLG-007";
                 let is_defect = err.code() == "PLG-011";
+                if (is_cancelled || is_timeout) && !proc.is_alive_flag() {
+                    self.remove_if_same(plugin_id, proc).await;
+                    self.invalidate_cached_tools(plugin_id).await;
+                    return Err(err);
+                }
                 let crashed =
-                    !is_defect && (err.code() == "PLG-004" || !proc.is_alive_flag());
+                    !is_defect && !is_cancelled && !is_timeout && (err.code() == "PLG-004" || !proc.is_alive_flag());
                 if crashed {
                     proc.stop_and_kill(false, None).await;
                     self.remove_if_same(plugin_id, proc).await;
@@ -797,8 +775,16 @@ impl PluginHost for McpStdioPluginHost {
             )
         })?;
 
-        self.execute_on_process(plugin_id, &proc, tool_name, args, self.rpc_timeout, false)
-            .await
+        self.execute_on_process(
+            plugin_id,
+            &proc,
+            tool_name,
+            args,
+            self.rpc_timeout,
+            None,
+            false,
+        )
+        .await
     }
 
     async fn call_tool_with_options(
@@ -807,7 +793,7 @@ impl PluginHost for McpStdioPluginHost {
         tool_name: &str,
         args: Value,
         timeout: Option<Duration>,
-        _cancel_rx: Option<watch::Receiver<bool>>,
+        cancel_rx: Option<watch::Receiver<bool>>,
     ) -> AppResult<Value> {
         let effective_timeout = match timeout {
             Some(dur) => dur,
@@ -820,6 +806,7 @@ impl PluginHost for McpStdioPluginHost {
             tool_name,
             args,
             effective_timeout,
+            cancel_rx,
             was_crash_restart,
         )
         .await
