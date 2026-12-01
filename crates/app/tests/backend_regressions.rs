@@ -435,6 +435,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
                 enabled: true,
                 conversation_id: None,
                 model: Some("gpt-4.1".to_string()),
+                timeout_secs: None,
                 skill_id: None,
                 role_id: None,
                 tags: Vec::new(),
@@ -455,7 +456,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
         )
         .await
         .expect("schedule timeout returns record");
-        assert_eq!(rec.status, "failed");
+        assert_eq!(rec.status, "timed_out");
         assert_eq!(rec.error_code.as_deref(), Some("SCH-011"));
         assert!(started.elapsed() < Duration::from_secs(2));
 

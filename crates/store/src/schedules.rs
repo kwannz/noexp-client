@@ -15,7 +15,8 @@ impl SqliteStore {
         let mut stmt = conn
             .prepare(
                 "SELECT id, name, prompt, skill_id, role_id, conversation_id, model, trigger_json,
-                        enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at
+                        enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at,
+                        timeout_secs
                  FROM schedule_jobs
                  ORDER BY updated_at DESC, id ASC",
             )
@@ -32,7 +33,8 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT id, name, prompt, skill_id, role_id, conversation_id, model, trigger_json,
-                    enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at
+                    enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at,
+                    timeout_secs
              FROM schedule_jobs WHERE id = ?1",
             params![job_id],
             row_to_schedule_job,
@@ -49,6 +51,11 @@ impl SqliteStore {
                 "Schedule job name and prompt cannot be empty".to_string(),
             ));
         }
+        if job.timeout_secs == Some(0) {
+            return Err(AppError::InvalidInput(
+                "Schedule job timeout_secs must be at least 1 second".to_string(),
+            ));
+        }
         let id = if job.id.trim().is_empty() {
             format!("job-{}", Uuid::new_v4().simple())
         } else {
@@ -62,8 +69,9 @@ impl SqliteStore {
         conn.execute(
             "INSERT INTO schedule_jobs (
                 id, name, prompt, skill_id, role_id, conversation_id, model, trigger_json,
-                enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                enabled, tags_json, next_run_at, last_run_at, last_status, run_count, updated_at,
+                timeout_secs
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 prompt = excluded.prompt,
@@ -78,7 +86,8 @@ impl SqliteStore {
                 last_run_at = excluded.last_run_at,
                 last_status = excluded.last_status,
                 run_count = excluded.run_count,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                timeout_secs = excluded.timeout_secs",
             params![
                 id,
                 name,
@@ -95,6 +104,7 @@ impl SqliteStore {
                 job.last_status.as_deref(),
                 i64::from(job.run_count),
                 now,
+                job.timeout_secs.map(i64::from),
             ],
         )
         .db()?;
@@ -204,6 +214,14 @@ fn row_to_schedule_job(row: &Row<'_>) -> rusqlite::Result<ScheduleJob> {
     let enabled_i: i64 = row.get(8)?;
     let tags_raw: String = row.get(9)?;
     let count_i: i64 = row.get(13)?;
+    let timeout_i: Option<i64> = row.get(15)?;
+    let timeout_secs = match timeout_i {
+        Some(v) => match u32::try_from(v) {
+            Ok(secs @ 1..=u32::MAX) => Some(secs),
+            Ok(0) | Err(_) => None,
+        },
+        None => None,
+    };
     Ok(ScheduleJob {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -212,6 +230,7 @@ fn row_to_schedule_job(row: &Row<'_>) -> rusqlite::Result<ScheduleJob> {
         role_id: row.get(4)?,
         conversation_id: row.get(5)?,
         model: row.get(6)?,
+        timeout_secs,
         trigger,
         enabled: enabled_i != 0,
         tags: parse_str_list(&tags_raw, "schedule_jobs.tags_json"),

@@ -354,6 +354,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
                 role_id: None,
                 conversation_id: None,
                 model: None,
+                timeout_secs: None,
                 trigger: ScheduleTrigger::Cron {
                     expr: "0 9 * *".to_string(), // invalid 4-field cron
                 },
@@ -386,6 +387,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
                 role_id: Some("research_scientist".to_string()),
                 conversation_id: None,
                 model: Some("gpt-4.1".to_string()),
+                timeout_secs: None,
                 trigger: ScheduleTrigger::Cron {
                     expr: "*/5 * * * *".to_string(),
                 },
@@ -438,6 +440,7 @@ async fn phase2b_skill_import_cron_scheduler_specialist_delegate_verifier_e2e() 
                 role_id: Some("research_scientist".to_string()),
                 conversation_id: None,
                 model: Some("gpt-4.1".to_string()),
+                timeout_secs: None,
                 trigger: ScheduleTrigger::Interval { secs: 3600 },
                 enabled: true,
                 tags: vec!["research".to_string(), "e2e".to_string()],

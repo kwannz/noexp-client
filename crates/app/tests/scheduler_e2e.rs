@@ -100,6 +100,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                         role_id: Some("operations_specialist".to_string()),
                         conversation_id: None,
                         model: Some("gpt-4.1".to_string()),
+                        timeout_secs: None,
                         trigger: ScheduleTrigger::Interval { secs: 3600 },
                         enabled: true,
                         tags: vec!["ops".to_string(), "nightly".to_string()],
@@ -235,6 +236,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
                         role_id: Some("research_scientist".to_string()),
                         conversation_id: None,
                         model: Some("gpt-4.1".to_string()),
+                        timeout_secs: None,
                         trigger: ScheduleTrigger::Once { run_at: future_ts },
                         enabled: true,
                         tags: vec!["once".to_string()],
@@ -271,6 +273,132 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             .expect("get once job after run");
         assert!(!after_once.enabled, "Once trigger must auto-disable after firing");
         assert!(after_once.next_run_at.is_none());
+
+        gw_task.abort();
+    });
+}
+
+#[test]
+fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_terminal_event() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let dir = tempdir().expect("tempdir");
+        let ctx = AppContext::open(dir.path().join("sched-timeout.db")).expect("open AppContext");
+
+        // Hanging SSE gateway: accepts connection, sends headers, never finishes
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind hanging gateway");
+        let addr = listener.local_addr().expect("addr");
+        let gw_task = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let headers =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let _ = sock.write_all(headers.as_bytes()).await;
+                let _ = sock.flush().await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+        let mut cfg: GlobalConfig = serde_json::from_value(
+            ctx.dispatch(Command::GetConfig, Arc::clone(&sink))
+                .await
+                .expect("get config"),
+        )
+        .expect("parse config");
+        cfg.gateway_base_url = format!("http://{addr}/v1");
+        cfg.max_self_heal_retries = 0;
+        ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink))
+            .await
+            .expect("save config");
+
+        let mut events_rx = ctx.subscribe_events_from(None).rx;
+
+        let job = ctx
+            .store
+            .save_schedule_job(&ScheduleJob {
+                id: String::new(),
+                name: "Timeout Truth Job".to_string(),
+                prompt: "hang until timeout".to_string(),
+                skill_id: None,
+                role_id: None,
+                conversation_id: None,
+                model: Some("gpt-4.1".to_string()),
+                timeout_secs: Some(1),
+                trigger: ScheduleTrigger::Interval { secs: 60 },
+                enabled: true,
+                tags: Vec::new(),
+                next_run_at: Some("2026-01-01T00:00:00Z".to_string()),
+                last_run_at: None,
+                last_status: None,
+                run_count: 0,
+                updated_at: String::new(),
+            })
+            .expect("save schedule job");
+
+        let started = std::time::Instant::now();
+        let rec: ScheduleRunRecord = serde_json::from_value(
+            ctx.dispatch(
+                Command::RunScheduleJobNow {
+                    job_id: job.id.clone(),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("schedule timeout returns record"),
+        )
+        .expect("parse timeout record");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed >= Duration::from_millis(900) && elapsed < Duration::from_secs(3),
+            "1s configured timeout must fire and stop within <= 2s after timeout, took {:?}",
+            elapsed
+        );
+        assert_eq!(rec.status, "timed_out", "scheduled run status must be timed_out");
+        assert_eq!(rec.error_code.as_deref(), Some("SCH-011"));
+
+        let saved_job = ctx.store.get_schedule_job(&job.id).expect("reload job");
+        assert_eq!(saved_job.last_status.as_deref(), Some("timed_out"));
+
+        let run_id = rec.run_id.as_deref().expect("run_id recorded");
+        assert!(
+            !ctx.runner.cancel_run(run_id),
+            "underlying run must already be terminated and removed from active_runs"
+        );
+
+        // Drain broadcast events and count terminal run events for this run_id
+        let mut terminal_events = 0usize;
+        while let Ok(seq_ev) = events_rx.try_recv() {
+            match seq_ev.event {
+                RunEvent::Done(d) if d.run_id == run_id => terminal_events += 1,
+                RunEvent::Error(e) if e.run_id == run_id && e.terminal => terminal_events += 1,
+                RunEvent::Phase(p)
+                    if p.run_id == run_id
+                        && matches!(
+                            p.phase,
+                            kernel::RunPhase::Completed
+                                | kernel::RunPhase::Cancelled
+                                | kernel::RunPhase::Failed
+                                | kernel::RunPhase::Interrupted
+                        ) =>
+                {
+                    terminal_events += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            terminal_events, 1,
+            "timed-out scheduled job must emit exactly one terminal event"
+        );
 
         gw_task.abort();
     });

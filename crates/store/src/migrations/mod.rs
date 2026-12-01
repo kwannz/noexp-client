@@ -15,6 +15,7 @@ mod v008_feedback_skills_schedules_tasks;
 mod v009_workspace_permissions_workflows;
 mod v010_run_lifecycle;
 mod v011_drop_legacy_ssh_profiles;
+mod v012_schedule_timeout;
 
 pub struct Migration {
     pub version: u32,
@@ -78,9 +79,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop_legacy_ssh_profiles",
         apply: v011_drop_legacy_ssh_profiles::apply,
     },
+    Migration {
+        version: 12,
+        name: "schedule_timeout",
+        apply: v012_schedule_timeout::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 11;
+pub const LATEST_SCHEMA_VERSION: u32 = 12;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -442,6 +448,7 @@ mod tests {
                 role_id: Some("research_scientist".to_string()),
                 conversation_id: None,
                 model: None,
+                timeout_secs: None,
                 trigger: kernel::ScheduleTrigger::Interval { secs: 300 },
                 enabled: true,
                 tags: vec!["daily".to_string()],

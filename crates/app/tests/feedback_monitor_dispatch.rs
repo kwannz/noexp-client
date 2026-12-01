@@ -151,6 +151,7 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
                         role_id: Some("operations_specialist".to_string()),
                         conversation_id: Some(conv.id.clone()),
                         model: None,
+                        timeout_secs: None,
                         trigger: ScheduleTrigger::Cron {
                             expr: "0 * * * *".to_string(),
                         },

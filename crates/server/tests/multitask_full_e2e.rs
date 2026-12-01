@@ -363,7 +363,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
             id: String::new(), name: "Ops SLO 5-min Audit".to_string(),
             prompt: "Audit production SLO metrics from ref_ops_metrics_01.".to_string(),
             skill_id: None, role_id: Some("operations_specialist".to_string()),
-            conversation_id: None, model: Some("gpt-4.1".to_string()),
+            conversation_id: None, model: Some("gpt-4.1".to_string()), timeout_secs: None,
             trigger: ScheduleTrigger::Cron { expr: "*/5 * * * *".to_string() },
             enabled: true, tags: vec!["ops".to_string(), "cron".to_string()],
             next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
