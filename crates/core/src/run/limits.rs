@@ -10,7 +10,6 @@ pub const MAX_SELF_HEAL_RETRIES: u32 = 3;
 pub const DEFAULT_RETRY_BASE_BACKOFF: Duration = Duration::from_millis(500);
 pub const DEFAULT_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(30);
 pub const MAX_HONORED_RETRY_AFTER: Duration = Duration::from_secs(120);
-pub const SPAWN_START_DEFER_MS: u64 = 15;
 
 /// Extracts a server-provided `Retry-After` duration encoded in a gateway error message
 /// (e.g. `(retry-after: 3s)`, `(retry-after: 250ms)`, or `retry-after: 2`).

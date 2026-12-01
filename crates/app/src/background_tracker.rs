@@ -600,11 +600,14 @@ impl AppContext {
             title
         };
         let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
-        let started = self.runner.spawn_send_message(req, tracked_sink)?;
-        let mut guard = root_slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = Some(started.run_id.clone());
+        let (started, start_gate) = self.runner.spawn_send_message_gated(req, tracked_sink)?;
+        {
+            let mut guard = root_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(started.run_id.clone());
+        }
+        start_gate.release();
         Ok(started)
     }
 
@@ -615,11 +618,14 @@ impl AppContext {
     ) -> AppResult<RunStartedResponse> {
         let label = format!("Retry ({})", req.model);
         let (tracked_sink, root_slot) = self.wrap_run_tracking_sink(sink, label);
-        let started = self.runner.spawn_retry_message(req, tracked_sink)?;
-        let mut guard = root_slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = Some(started.run_id.clone());
+        let (started, start_gate) = self.runner.spawn_retry_message_gated(req, tracked_sink)?;
+        {
+            let mut guard = root_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(started.run_id.clone());
+        }
+        start_gate.release();
         Ok(started)
     }
 

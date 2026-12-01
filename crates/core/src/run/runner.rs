@@ -31,7 +31,7 @@ use crate::run::finalize::{CatchUnwindFuture, PartialOutputBuffer};
 use crate::run::latency::PreRequestTimings;
 use crate::run::limits::{
     DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, DEFAULT_LOOP_MAX_STEPS, DEFAULT_RETRY_BASE_BACKOFF,
-    DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES, SPAWN_START_DEFER_MS,
+    DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES,
 };
 use crate::run::loop_guard::LoopGuard;
 use crate::run::protocol_helpers::{
@@ -305,10 +305,17 @@ impl RunEngine {
     }
 
     /// Runs a background spawned execution whose outcome is delivered entirely through `sink`.
-    /// Defers execution briefly so the IPC caller receives `RunStartedResponse` before any
-    /// fast-fail error emits terminal events on another Tokio worker thread.
-    pub(crate) async fn run_spawned(self, prepared: PreparedRun, sink: Arc<dyn EventSink>) {
-        tokio::time::sleep(Duration::from_millis(SPAWN_START_DEFER_MS)).await;
+    /// Waits on an explicit oneshot `start_gate` (zero artificial sleep; Card 3 / M13 #6) so the
+    /// caller can finish binding response metadata before any run events are emitted.
+    pub(crate) async fn run_spawned(
+        self,
+        prepared: PreparedRun,
+        sink: Arc<dyn EventSink>,
+        start_gate: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        match start_gate.await {
+            Ok(()) | Err(_) => {}
+        }
         if let Err(err) = self.execute_run(prepared, sink).await {
             tracing::debug!(error = %err, "Spawned run terminated with error (terminal event emitted)");
         }

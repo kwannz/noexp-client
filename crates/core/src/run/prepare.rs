@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use kernel::{
@@ -12,6 +13,45 @@ use kernel::{
 
 use crate::run::protocol_helpers::derive_conversation_title;
 use crate::run::runner::{RunEngine, PreparedRun};
+
+/// Explicit RAII ordering gate for spawned runs (Card 3 / M13 #6).
+/// Holds the spawned task at a zero-sleep `oneshot` barrier until the caller finishes
+/// registering run metadata or dispatching the response, then releases immediately on
+/// [`SpawnStartGate::release`] or `Drop`.
+pub struct SpawnStartGate {
+    tx: Option<oneshot::Sender<()>>,
+}
+
+impl SpawnStartGate {
+    fn new(tx: oneshot::Sender<()>) -> Self {
+        Self { tx: Some(tx) }
+    }
+
+    /// Explicitly signals the spawned run task to begin executing immediately.
+    pub fn release(mut self) {
+        if let Some(tx) = self.tx.take() {
+            if tx.send(()).is_err() {
+                tracing::debug!(
+                    code = "RUN-019",
+                    "Spawned run task dropped before start gate was released"
+                );
+            }
+        }
+    }
+}
+
+impl Drop for SpawnStartGate {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            if tx.send(()).is_err() {
+                tracing::debug!(
+                    code = "RUN-019",
+                    "Spawned run task dropped before start gate auto-released"
+                );
+            }
+        }
+    }
+}
 
 impl RunEngine {
     /// Persists the user message + placeholder assistant node and registers the run so the
@@ -212,13 +252,13 @@ impl RunEngine {
         Ok((response, prepared))
     }
 
-    /// Spawns `send_message` execution on the Tokio runtime and returns `RunStartedResponse`
-    /// immediately so Tauri IPC never blocks during streaming.
-    pub fn spawn_send_message(
+    /// Spawns `send_message` behind an explicit zero-sleep [`SpawnStartGate`] so callers can
+    /// finish binding run tracking state before the spawned task emits its first event.
+    pub fn spawn_send_message_gated(
         &self,
         req: SendMessageRequest,
         sink: Arc<dyn EventSink>,
-    ) -> AppResult<RunStartedResponse> {
+    ) -> AppResult<(RunStartedResponse, SpawnStartGate)> {
         let handle = tokio::runtime::Handle::try_current().map_err(|_| {
             AppError::Internal(
                 "Tokio runtime is unavailable; spawn_send_message must be called inside an active Tokio runtime"
@@ -226,9 +266,41 @@ impl RunEngine {
             )
         })?;
         let (response, prepared) = self.prepare_send_message(&req)?;
+        let (gate_tx, gate_rx) = oneshot::channel();
         let runner = self.clone();
-        handle.spawn(runner.run_spawned(prepared, sink));
+        handle.spawn(runner.run_spawned(prepared, sink, gate_rx));
+        Ok((response, SpawnStartGate::new(gate_tx)))
+    }
+
+    /// Spawns `send_message` execution on the Tokio runtime and returns `RunStartedResponse`
+    /// immediately so Tauri IPC never blocks during streaming.
+    pub fn spawn_send_message(
+        &self,
+        req: SendMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        let (response, gate) = self.spawn_send_message_gated(req, sink)?;
+        gate.release();
         Ok(response)
+    }
+
+    /// Spawns `retry_message_with_model` behind an explicit zero-sleep [`SpawnStartGate`].
+    pub fn spawn_retry_message_gated(
+        &self,
+        req: RetryMessageRequest,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<(RunStartedResponse, SpawnStartGate)> {
+        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+            AppError::Internal(
+                "Tokio runtime is unavailable; spawn_retry_message must be called inside an active Tokio runtime"
+                    .to_string(),
+            )
+        })?;
+        let (response, prepared) = self.prepare_retry_message(&req)?;
+        let (gate_tx, gate_rx) = oneshot::channel();
+        let runner = self.clone();
+        handle.spawn(runner.run_spawned(prepared, sink, gate_rx));
+        Ok((response, SpawnStartGate::new(gate_tx)))
     }
 
     /// Spawns `retry_message_with_model` execution on the Tokio runtime and returns immediately.
@@ -237,15 +309,8 @@ impl RunEngine {
         req: RetryMessageRequest,
         sink: Arc<dyn EventSink>,
     ) -> AppResult<RunStartedResponse> {
-        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
-            AppError::Internal(
-                "Tokio runtime is unavailable; spawn_retry_message must be called inside an active Tokio runtime"
-                    .to_string(),
-            )
-        })?;
-        let (response, prepared) = self.prepare_retry_message(&req)?;
-        let runner = self.clone();
-        handle.spawn(runner.run_spawned(prepared, sink));
+        let (response, gate) = self.spawn_retry_message_gated(req, sink)?;
+        gate.release();
         Ok(response)
     }
 }

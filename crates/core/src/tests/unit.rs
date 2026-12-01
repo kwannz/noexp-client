@@ -454,8 +454,8 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
         }
     });
 
-    let started = runner
-        .spawn_send_message(
+    let (started, start_gate) = runner
+        .spawn_send_message_gated(
             SendMessageRequest {
                 conversation_id: conv.id,
                 parent_id: None,
@@ -468,10 +468,10 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
             },
             sink,
         )
-        .expect("spawn_send_message should return RunStartedResponse");
+        .expect("spawn_send_message_gated should return RunStartedResponse");
 
     // Simulate IPC response marshalling/delivery window on the caller thread before
-    // the frontend sets `activeRunId = started.runId`.
+    // releasing the explicit start gate (zero artificial sleep on the send hot path).
     std::thread::sleep(Duration::from_millis(2));
     {
         let immediate = events.lock().unwrap();
@@ -480,13 +480,20 @@ async fn spawn_send_message_defers_fast_fail_terminal_events_past_return() {
                 matches!(ev, RunEvent::Error(p) if p.terminal)
                     || matches!(ev, RunEvent::Phase(p) if p.phase == RunPhase::Failed)
             }),
-            "spawn_send_message must defer fast-fail terminal events until after RunStartedResponse returns"
+            "spawn_send_message_gated must hold fast-fail terminal events until start_gate is released"
         );
     }
+
+    let released_at = std::time::Instant::now();
+    start_gate.release();
 
     tokio::time::timeout(Duration::from_secs(2), terminal_notify.notified())
         .await
         .expect("terminal Failed phase must arrive asynchronously");
+    assert!(
+        released_at.elapsed() < Duration::from_millis(100),
+        "terminal Failed phase should fire promptly once start_gate releases"
+    );
 
     let recorded = events.lock().unwrap().clone();
     assert_eq!(

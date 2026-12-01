@@ -19,8 +19,14 @@ import { fileURLToPath } from "node:url";
 import { checkGlossaryCodeTerms } from "./check-glossary.mjs";
 import { checkTestOnlyPublicExports } from "./check-exports.mjs";
 import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
+import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
 
-export { checkGlossaryCodeTerms, checkTestOnlyPublicExports, checkTestTruthfulness };
+export {
+  checkGlossaryCodeTerms,
+  checkTestOnlyPublicExports,
+  checkTestTruthfulness,
+  checkHotpathSleep,
+};
 
 const MAX_FILE_LINES = 1000;
 
@@ -721,6 +727,7 @@ export async function runAllChecks(rootDir) {
     "glossary-terms": await checkGlossaryCodeTerms(rootDir),
     "test-only-exports": await checkTestOnlyPublicExports(rootDir, stripRustTestModules),
     "test-truthfulness": await checkTestTruthfulness(rootDir),
+    "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
   };
 
   let totalErrors = 0;
@@ -757,6 +764,7 @@ function printReport(report) {
     "glossary-terms": "9. Glossary code terminology alignment (M12 #2 / docs/glossary.md) [ENFORCED]",
     "test-only-exports": "10. Unused / test-only public exports (Item 2.5 / M12 #5) [ENFORCED]",
     "test-truthfulness": "11. Test truthfulness: no source-file (.ts/.tsx/.rs) reading in tests/ (Card 2.5 #1) [ENFORCED]",
+    "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);
