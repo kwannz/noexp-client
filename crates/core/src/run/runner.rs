@@ -168,11 +168,6 @@ impl HarnessRunner {
         self
     }
 
-    pub fn with_tool_concurrency(mut self, initial_cap: usize) -> Self {
-        self.concurrency = Arc::new(AdaptiveConcurrency::new(initial_cap));
-        self
-    }
-
     pub fn with_delegate_executor(mut self, executor: Arc<dyn DelegateExecutor>) -> Self {
         self.delegate_executor = Some(executor);
         self
@@ -184,11 +179,6 @@ impl HarnessRunner {
 
     pub fn with_retry_base_backoff(mut self, base: Duration) -> Self {
         self.retry_base_backoff = base;
-        self
-    }
-
-    pub fn with_max_run_duration(mut self, max_duration: Duration) -> Self {
-        self.max_run_duration = max_duration;
         self
     }
 

@@ -3,7 +3,7 @@
 //! Strictly positioned at Layer 3 (AFTER immutable Layer 1 protocol and Layer 2 user rules).
 //! Never weakens fixed safety guardrails or L1 untrusted-boundary rules.
 
-use kernel::{ScenarioPreset, SkillCategory};
+use kernel::ScenarioPreset;
 
 /// Composes a Layer 3 instruction block combining an optional Skill template, its default
 /// checklist, and optional specialist role guidance.
@@ -75,83 +75,10 @@ pub fn compose_skill_and_role_prompt(
     sections.join("\n\n")
 }
 
-/// Filters a skill catalog by optional category, tag (case-insensitive), and keyword query.
-pub fn filter_skills<'a>(
-    skills: &'a [ScenarioPreset],
-    category: Option<SkillCategory>,
-    tag: Option<&str>,
-    query: Option<&str>,
-) -> Vec<&'a ScenarioPreset> {
-    let tag_norm = tag.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
-    let q_norm = query
-        .map(|q| q.trim().to_lowercase())
-        .filter(|q| !q.is_empty());
-
-    skills
-        .iter()
-        .filter(|s| {
-            if let Some(cat) = category {
-                if s.category != cat {
-                    return false;
-                }
-            }
-            if let Some(ref tn) = tag_norm {
-                if !s.tags.iter().any(|t| t.eq_ignore_ascii_case(tn)) {
-                    return false;
-                }
-            }
-            if let Some(ref qn) = q_norm {
-                let hay = format!(
-                    "{} {} {} {}",
-                    s.title.to_lowercase(),
-                    s.subtitle.to_lowercase(),
-                    s.tags.join(" ").to_lowercase(),
-                    s.recommended_role
-                        .as_deref()
-                        .unwrap_or("")
-                        .to_lowercase()
-                );
-                if !hay.contains(qn) {
-                    return false;
-                }
-            }
-            true
-        })
-        .collect()
-}
-
-/// Renders a Skill Library slice into portable Markdown documentation for export.
-pub fn export_skills_as_markdown(skills: &[ScenarioPreset]) -> String {
-    let mut out = String::from("# noexp Skill Library Export\n");
-    for s in skills {
-        out.push_str(&format!(
-            "\n## {} (`{}` · v{})\n",
-            s.title,
-            s.id,
-            if s.version.is_empty() { "1.0.0" } else { &s.version }
-        ));
-        if !s.subtitle.is_empty() {
-            out.push_str(&format!("{}\n", s.subtitle));
-        }
-        if !s.tags.is_empty() {
-            out.push_str(&format!("- **Tags**: {}\n", s.tags.join(", ")));
-        }
-        if let Some(ref role) = s.recommended_role {
-            out.push_str(&format!("- **Recommended Role**: `{role}`\n"));
-        }
-        if !s.checklist.is_empty() {
-            out.push_str("- **Checklist**:\n");
-            for item in &s.checklist {
-                out.push_str(&format!("  - [ ] {item}\n"));
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kernel::SkillCategory;
 
     fn sample_skill() -> ScenarioPreset {
         ScenarioPreset {
@@ -186,18 +113,5 @@ mod tests {
         assert!(prompt.contains("[RECOMMENDED SPECIALIST ROLE: research_scientist]"));
         assert!(prompt.contains("1. Check DOI"));
         assert!(prompt.contains("2. List limitations"));
-    }
-
-    #[test]
-    fn filters_skills_by_category_tag_and_query_and_exports_markdown() {
-        let skills = vec![sample_skill()];
-        assert_eq!(
-            filter_skills(&skills, Some(SkillCategory::Research), Some("PAPERS"), Some("citation")).len(),
-            1
-        );
-        assert!(filter_skills(&skills, Some(SkillCategory::Operations), None, None).is_empty());
-        let md = export_skills_as_markdown(&skills);
-        assert!(md.contains("## Literature Review (`lit-review` · v1.2.0)"));
-        assert!(md.contains("- [ ] Check DOI"));
     }
 }

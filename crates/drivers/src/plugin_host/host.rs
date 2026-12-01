@@ -37,6 +37,7 @@ struct RunningPlugin {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_rpc_id: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
     pid: Option<u32>,
 }
 
@@ -282,19 +283,22 @@ impl McpStdioPluginHost {
         }
     }
 
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_timeout(mut self, timeout: Duration) -> Self {
         self.rpc_timeout = timeout.max(Duration::from_millis(200));
         self
     }
 
     /// Provides deterministic environment values for allowlist testing without mutating global env.
-    pub fn with_env_overrides(mut self, overrides: HashMap<String, String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_env_overrides(mut self, overrides: HashMap<String, String>) -> Self {
         self.env_overrides = Arc::new(overrides);
         self
     }
 
     /// Returns the OS PID of a currently tracked running plugin subprocess, if available.
-    pub async fn process_pid(&self, plugin_id: &str) -> Option<u32> {
+    #[cfg(test)]
+    pub(crate) async fn process_pid(&self, plugin_id: &str) -> Option<u32> {
         let handle = {
             let guard = self.processes.read().await;
             guard.get(plugin_id).cloned()

@@ -241,10 +241,6 @@ impl Drop for StartedServer {
     }
 }
 
-pub fn init_context(db_path: impl AsRef<Path>) -> AppResult<AppContext> {
-    AppContext::open(db_path)
-}
-
 /// Acquires the single-instance lock for `config.db_path`, opens `AppContext`,
 /// binds to `config.effective_bind_ip():<port>` (loopback by default, `0.0.0.0` in LAN mode),
 /// and starts serving.

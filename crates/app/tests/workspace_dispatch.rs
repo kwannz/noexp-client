@@ -15,7 +15,6 @@ use kernel::{
     TerminalExecRequest, TerminalExecResult, WorkspaceHost, WorkspaceStatus,
     DEFAULT_OFFLOAD_INLINE_CHARS,
 };
-use store::SqliteStore;
 use tempfile::tempdir;
 
 type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -210,11 +209,12 @@ fn app_dispatch_workspace_permissions_streaming_offload_and_diagnose_probe() {
     rt.block_on(async {
         let dir = tempdir().expect("workspace dir");
         let root_str = dir.path().to_string_lossy().to_string();
-        let store = Arc::new(SqliteStore::open_in_memory().expect("sqlite"));
         let ctx = Arc::new(
-            AppContext::from_store(store).with_workspace_host(Arc::new(StubAppWorkspaceHost {
-                output_len: DEFAULT_OFFLOAD_INLINE_CHARS + 256,
-            })),
+            AppContext::open_in_memory()
+                .expect("in-memory AppContext")
+                .with_workspace_host(Arc::new(StubAppWorkspaceHost {
+                    output_len: DEFAULT_OFFLOAD_INLINE_CHARS + 256,
+                })),
         );
         let sink: Arc<dyn EventSink> = ctx.broadcast_sink();
 

@@ -219,12 +219,14 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub fn schema_version(&self) -> AppResult<u32> {
+    #[cfg(test)]
+    pub(crate) fn schema_version(&self) -> AppResult<u32> {
         let conn = self.lock_conn()?;
         crate::migrations::current_schema_version(&conn)
     }
 
-    pub fn applied_migrations(&self) -> AppResult<Vec<(u32, String)>> {
+    #[cfg(test)]
+    pub(crate) fn applied_migrations(&self) -> AppResult<Vec<(u32, String)>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version ASC")

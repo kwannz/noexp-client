@@ -347,18 +347,6 @@ impl HttpModelClient {
         }
     }
 
-    pub fn with_timeouts(
-        client: reqwest::Client,
-        first_byte_timeout: Duration,
-        chunk_idle_timeout: Duration,
-    ) -> Self {
-        Self {
-            client,
-            first_byte_timeout,
-            chunk_idle_timeout,
-        }
-    }
-
     pub fn with_default_client_timeouts(
         first_byte_timeout: Duration,
         chunk_idle_timeout: Duration,

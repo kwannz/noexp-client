@@ -22,5 +22,7 @@ pub use delegate_runner::{
 };
 pub use scheduler::{
     extract_resource_lock_key, is_rate_limit_error, run_indexed_batch, AdaptiveConcurrency,
-    BatchToolScheduler, KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
+    KeyedResourceLocks, DEFAULT_TOOL_CONCURRENCY, MIN_TOOL_CONCURRENCY,
 };
+#[cfg(test)]
+pub(crate) use scheduler::BatchToolScheduler;

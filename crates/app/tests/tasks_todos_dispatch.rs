@@ -105,25 +105,21 @@ fn phase3a_todolist_crud_validation_filtering_and_toggle() {
         let all = ctx.list_todos(true, None).expect("list all");
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].id, t1.id);
-
-        let urgent_only = ctx
-            .list_todos_filtered(true, None, Some(TodoPriority::Urgent))
-            .expect("urgent filter");
-        assert_eq!(urgent_only.len(), 1);
-        assert_eq!(urgent_only[0].id, t1.id);
+        assert_eq!(all[0].priority, TodoPriority::Urgent);
+        assert_eq!(all[1].priority, TodoPriority::Low);
 
         let docs_only = ctx.list_todos(true, Some("DOCS")).expect("tag filter");
         assert_eq!(docs_only.len(), 1);
         assert_eq!(docs_only[0].id, t2.id);
 
-        // Toggle done & filter include_done=false
-        let toggled = ctx.toggle_todo(&t1.id, true).expect("toggle t1 done");
+        // Toggle done via save_todo & filter include_done=false
+        let mut t1_update = t1.clone();
+        t1_update.done = true;
+        let toggled = ctx.save_todo(t1_update).expect("mark t1 done");
         assert!(toggled.done);
         let open_only = ctx.list_todos(false, None).expect("open only");
         assert_eq!(open_only.len(), 1);
         assert_eq!(open_only[0].id, t2.id);
-
-        assert!(ctx.toggle_todo("missing-todo-id", true).is_err());
 
         // Delete
         assert!(ctx.delete_todo(&t1.id).expect("delete t1"));
@@ -185,39 +181,31 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
     let leaf3 = ctx.save_work_task(leaf3_in).expect("save leaf3");
 
     // 1. Mark leaf1 Done -> BranchA rolls up to 50%, Root rolls up to 25%
-    let leaf1_done = ctx
-        .update_work_task_status(&leaf1.id, WorkTaskStatus::Done, None, false)
-        .expect("leaf1 done");
+    let mut leaf1_upd = leaf1.clone();
+    leaf1_upd.status = WorkTaskStatus::Done;
+    let leaf1_done = ctx.save_work_task(leaf1_upd).expect("leaf1 done");
     assert_eq!(leaf1_done.progress_pct, 100);
     assert_eq!(ctx.get_work_task(&branch_a.id).expect("branch A").progress_pct, 50);
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 25);
 
     // 2. Mark leaf3 Done -> BranchB = 100%, Root = avg(50, 100) = 75%
-    let _leaf3_done = ctx
-        .update_work_task_status(&leaf3.id, WorkTaskStatus::Done, None, false)
-        .expect("leaf3 done");
+    let mut leaf3_upd = leaf3.clone();
+    leaf3_upd.status = WorkTaskStatus::Done;
+    let _leaf3_done = ctx.save_work_task(leaf3_upd).expect("leaf3 done");
     assert_eq!(ctx.get_work_task(&branch_b.id).expect("branch B").progress_pct, 100);
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 75);
 
-    // 3. Acceptance-criteria gate: leaf2 cannot be marked Done without evidence or explicit verification
+    // 3. Acceptance-criteria gate: leaf2 cannot be marked Done without evidence
+    let mut direct_done = ctx.get_work_task(&leaf2.id).expect("leaf2");
+    direct_done.status = WorkTaskStatus::Done;
     let gate_err = ctx
-        .update_work_task_status(&leaf2.id, WorkTaskStatus::Done, None, false)
+        .save_work_task(direct_done.clone())
         .expect_err("criteria task without evidence must be rejected");
     assert!(gate_err.to_string().contains("evidence"));
 
-    let mut direct_done = ctx.get_work_task(&leaf2.id).expect("leaf2");
-    direct_done.status = WorkTaskStatus::Done;
-    assert!(ctx.save_work_task(direct_done).is_err());
-
     // Supplying real evidence_refs passes gate -> BranchA = 100%, Root = 100%
-    let leaf2_done = ctx
-        .update_work_task_status(
-            &leaf2.id,
-            WorkTaskStatus::Done,
-            Some(vec!["ref_citation_001".to_string()]),
-            false,
-        )
-        .expect("leaf2 done with evidence");
+    direct_done.evidence_refs = vec!["ref_citation_001".to_string()];
+    let leaf2_done = ctx.save_work_task(direct_done).expect("leaf2 done with evidence");
     assert_eq!(leaf2_done.progress_pct, 100);
     assert_eq!(leaf2_done.evidence_refs, vec!["ref_citation_001".to_string()]);
     assert_eq!(ctx.get_work_task(&branch_a.id).expect("branch A").progress_pct, 100);
@@ -251,9 +239,12 @@ fn phase3a_hierarchical_tasklist_rollup_cycle_guard_and_acceptance_gate() {
     assert_eq!(ctx.get_work_task(&branch_b.id).expect("branch B").progress_pct, 50);
     assert_eq!(ctx.get_work_task(&root.id).expect("root").progress_pct, 75);
 
-    // Explicit verification flag allows completing acceptance-criteria task
+    // Explicit verification evidence ref allows completing acceptance-criteria task
+    let mut extra_done = ctx.get_work_task(&extra.id).expect("extra");
+    extra_done.status = WorkTaskStatus::Done;
+    extra_done.evidence_refs = vec!["verified:explicit".to_string()];
     let extra_verified = ctx
-        .update_work_task_status(&extra.id, WorkTaskStatus::Done, None, true)
+        .save_work_task(extra_done)
         .expect("explicit verification allowed");
     assert_eq!(extra_verified.progress_pct, 100);
     assert_eq!(ctx.get_work_task(&branch_b.id).expect("branch B").progress_pct, 100);

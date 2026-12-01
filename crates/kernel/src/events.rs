@@ -145,22 +145,6 @@ impl HarnessEvent {
             | Self::TerminalStreamChunk(_) => None,
         }
     }
-    pub fn set_seq(&mut self, seq: u64) {
-        match self {
-            Self::Phase(p) => p.seq = Some(seq),
-            Self::Reasoning(p) | Self::Delta(p) => p.seq = Some(seq),
-            Self::AttemptReset(p) => p.seq = Some(seq),
-            Self::Done(p) => p.seq = Some(seq),
-            Self::Error(p) => p.seq = Some(seq),
-            Self::ApprovalRequired(_)
-            | Self::ApprovalResolved(_)
-            | Self::BrowserSpaceUpdated(_)
-            | Self::SshStatusUpdated(_)
-            | Self::MemoryRemembered(_)
-            | Self::BackgroundTaskUpdated(_)
-            | Self::TerminalStreamChunk(_) => {}
-        }
-    }
 }
 
 /// Sink abstraction decoupling `core` and `app` from both Tauri and HTTP shells.

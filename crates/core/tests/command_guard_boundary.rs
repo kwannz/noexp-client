@@ -8,7 +8,7 @@ fn invalid_persisted_user_rules_deny_browser_ssh_and_plugin() {
     use core::guard::{assess_ssh_command_with_policy, evaluate_browser_risk_with_policy};
     use core::guard::user_rules::load_guard_policy_for_target;
     use core::tools::plugin_tool::assess_plugin_tool_call;
-    use kernel::{BrowserAction, Store, UserGuardRule, UserRuleAction};
+    use kernel::{BrowserAction, UserGuardRule, UserRuleAction};
 
     let store = store::SqliteStore::open_in_memory().unwrap();
     store.save_user_guard_rule(&UserGuardRule {

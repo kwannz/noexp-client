@@ -125,16 +125,6 @@ impl SshManager {
 
     /// Executes a command over SSH and automatically offloads oversized stdout/stderr
     /// into SQLite `offloaded_refs` so large logs never bloat active LLM context.
-    pub async fn execute_command(
-        &self,
-        profile_id: &str,
-        command: &str,
-        max_inline_chars: usize,
-    ) -> AppResult<SshExecResult> {
-        self.execute_command_for_conversation(None, profile_id, command, max_inline_chars, None)
-            .await
-    }
-
     pub async fn execute_command_for_conversation(
         &self,
         conversation_id: Option<&str>,

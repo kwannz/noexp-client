@@ -14,6 +14,7 @@ mod v007_plugins_rules_roles;
 mod v008_feedback_skills_schedules_tasks;
 mod v009_workspace_permissions_workflows;
 mod v010_run_lifecycle;
+mod v011_drop_legacy_ssh_profiles;
 
 pub struct Migration {
     pub version: u32,
@@ -72,9 +73,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_lifecycle",
         apply: v010_run_lifecycle::apply,
     },
+    Migration {
+        version: 11,
+        name: "drop_legacy_ssh_profiles",
+        apply: v011_drop_legacy_ssh_profiles::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 10;
+pub const LATEST_SCHEMA_VERSION: u32 = 11;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.
@@ -588,6 +594,20 @@ mod tests {
                 .expect("list terminal history")
                 .len(),
             1
+        );
+
+        // v011: legacy `ssh_profiles` table must be dropped after migration.
+        let verify_conn = Connection::open(&db_path).expect("reopen raw db for v011 check");
+        let ssh_profiles_count: i64 = verify_conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ssh_profiles'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query sqlite_master");
+        assert_eq!(
+            ssh_profiles_count, 0,
+            "v011 must drop legacy ssh_profiles table"
         );
     }
 }

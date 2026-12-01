@@ -82,13 +82,6 @@ impl AppContext {
         Ok(Self::with_ports(store, model_client, browser, ssh_driver))
     }
 
-    pub fn from_store(store: Arc<dyn Store>) -> Self {
-        let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::default());
-        let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
-        let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        Self::with_ports(store, model_client, browser, ssh_driver)
-    }
-
     pub fn with_ports(
         store: Arc<dyn Store>,
         model_client: Arc<dyn ModelClient>,

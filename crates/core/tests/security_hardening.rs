@@ -499,17 +499,4 @@ fn p1_grounding_rejects_spoofed_or_dryrun_commands_and_invalidates_after_edit() 
     ledger.record_command_result("cargo test -p core", 0, "121 passed");
     assert!(ledger.has_verified_test_run());
     assert!(!ledger.has_verified_build_or_check());
-
-    // `merge_from`: child edit without post-edit test invalidates parent; child with post-edit test preserves validity
-    let mut child_only_edit = RunGroundingLedger::new();
-    child_only_edit.record_edited_rel("crates/core/src/a.rs");
-    ledger.merge_from(&child_only_edit);
-    assert!(!ledger.has_verified_test_run());
-
-    let mut child_verified = RunGroundingLedger::new();
-    child_verified.record_edited_rel("crates/core/src/b.rs");
-    child_verified.record_command_result("cargo test -p core", 0, "ok");
-    ledger.merge_from(&child_verified);
-    assert!(ledger.has_verified_test_run());
-    assert!(ledger.has_edited("crates/core/src/b.rs"));
 }

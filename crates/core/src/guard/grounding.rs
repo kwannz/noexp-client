@@ -233,28 +233,6 @@ impl RunGroundingLedger {
         out
     }
 
-    /// Merges a delegated child sub-run's grounding ledger into this parent ledger while
-    /// preserving post-edit verification sequence ordering (Rule 5 / #221).
-    pub fn merge_from(&mut self, child: &Self) {
-        for rel in &child.read_files {
-            self.record_read_rel(rel);
-        }
-        for rel in &child.edited_files {
-            self.record_edited_rel(rel);
-        }
-        for receipt in &child.failed_commands {
-            self.failed_commands.push(receipt.clone());
-        }
-        for receipt in &child.verified_commands {
-            self.verified_commands.push(receipt.clone());
-        }
-        if child.has_verified_test_run() {
-            self.last_verified_test_seq = Some(self.bump_seq());
-        }
-        if child.has_verified_build_or_check() {
-            self.last_verified_build_seq = Some(self.bump_seq());
-        }
-    }
 }
 
 /// Normalizes a relative path string (`\` -> `/`, trims leading `./` and redundant slashes).

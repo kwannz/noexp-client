@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::Duration;
 
 use chrono::Utc;
@@ -204,7 +205,8 @@ impl AskGate {
     }
 
     /// Backwards-compatible registration helper returning `(ApprovalRequest, Receiver)`.
-    pub fn request_approval(
+    #[cfg(test)]
+    pub(crate) fn request_approval(
         &self,
         req: ApprovalRequest,
     ) -> (ApprovalRequest, oneshot::Receiver<ApprovalDecision>) {
@@ -401,12 +403,6 @@ impl AskGate {
             .unwrap_or_else(Vec::new)
     }
 
-    /// Returns true if `command` is covered by a session-level `AllowSessionPrefix` decision.
-    pub fn is_prefix_allowed_for_session(&self, conversation_id: &str, command: &str) -> bool {
-        let prefixes = self.session_allowed_prefixes(conversation_id);
-        crate::guard::workspace_sandbox::matches_any_command_prefix(command, &prefixes, true)
-    }
-
     /// Clears session-level `AllowSessionPrefix` approvals for a conversation.
     pub fn clear_session_prefixes(&self, conversation_id: &str) {
         let mut state = self
@@ -483,17 +479,9 @@ impl AskGate {
         state.pending.remove(request_id).is_some()
     }
 
-    /// Releases any `ApproveForRun` grants once a run finishes.
-    pub fn clear_run_grants(&self, run_id: &str) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.approved_for_run.retain(|(rid, _, _)| rid != run_id);
-    }
-
-    /// Legacy timeout-based helper kept for `crates/app` compatibility until 4C unification.
-    pub async fn await_decision(
+    /// Legacy timeout-based helper kept for unit tests.
+    #[cfg(test)]
+    pub(crate) async fn await_decision(
         rx: oneshot::Receiver<ApprovalDecision>,
         timeout: Duration,
     ) -> Result<(), AppError> {

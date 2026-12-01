@@ -603,7 +603,10 @@ fn workspace_tools_ask_gate_allow_session_prefix_and_spec_parity() {
         );
 
         // Second matching command in SAME conversation passes immediately WITHOUT AskGate!
-        assert!(gate.is_prefix_allowed_for_session(&conv.id, "cargo check --workspace"));
+        assert!(gate
+            .session_allowed_prefixes(&conv.id)
+            .iter()
+            .any(|p| p == "cargo check:*"));
         let res2 = execute_workspace_terminal_exec(
             &sup_ctx,
             WorkspaceTerminalArgs {
