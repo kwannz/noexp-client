@@ -240,6 +240,9 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
                 .expect("list version milestones"),
         )
         .expect("parse milestones");
-        assert!(!milestones.is_empty());
+        assert!(
+            milestones.is_empty(),
+            "fresh DB must not seed hardcoded version milestones"
+        );
     });
 }

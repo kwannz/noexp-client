@@ -220,6 +220,6 @@ impl AppContext {
     }
 
     pub fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> {
-        self.list_seeded_version_milestones()
+        self.store.list_version_milestones()
     }
 }

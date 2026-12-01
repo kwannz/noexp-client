@@ -624,7 +624,7 @@ export function SettingsDrawer({
           </div>
         )}
 
-        {/* Permissions Mode & Command Sandbox (Round 3 v0.4.0) */}
+        {/* Permissions Mode & Command Sandbox */}
         <PermissionsSection
           draft={draft}
           onChange={(patch) =>

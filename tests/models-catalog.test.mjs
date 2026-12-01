@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
@@ -218,6 +218,49 @@ test("[2.5.4f] Model catalog UI renders live gateway models, updates on change, 
     );
     assert.ok(settingsHtml.includes("Unable to fetch model list") || settingsHtml.includes("无法获取模型列表"));
     assert.ok(settingsHtml.includes("NET-011: HTTP 500"));
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("[2.5.4g] README.md and UI i18n align strictly with verified code (no remote telemetry claims or hardcoded milestone copy)", async () => {
+  try {
+    const [readme, i18nMod] = await Promise.all([
+      readFile(path.join(rootDir, "README.md"), "utf8"),
+      loadTs("src/core/i18n/index.ts", "i18n-254g.mjs"),
+    ]);
+
+    assert.doesNotMatch(
+      readme,
+      /opt-in remote telemetry/i,
+      "README.md must not claim deleted opt-in remote telemetry",
+    );
+    assert.doesNotMatch(
+      readme,
+      /Remote reporting.*disabled by default/i,
+      "README.md must not claim deleted remote reporting tiers",
+    );
+    assert.doesNotMatch(
+      readme,
+      /Activity Monitor & Telemetry/i,
+      "README.md heading must not advertise deleted Telemetry",
+    );
+    assert.match(
+      readme,
+      /10 enforced/,
+      "README.md must accurately document all 10 enforced pnpm check gates",
+    );
+    assert.match(
+      readme,
+      /\/v1\/models/,
+      "README.md must document dynamic gateway /v1/models discovery",
+    );
+
+    const tZhCn = i18nMod.createTranslator("zh-CN");
+    assert.ok(
+      !tZhCn("feedback.drawerTitle").includes("上报"),
+      "zh-CN feedback.drawerTitle must not imply remote telemetry upload",
+    );
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }

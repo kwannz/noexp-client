@@ -26,7 +26,7 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "auth.localOnlyNote":
     "访问口令仅在 127.0.0.1 本机校验，并通过 HttpOnly 会话 Cookie 维持登录态。",
 
-  "feedback.drawerTitle": "问题反馈与上报",
+  "feedback.drawerTitle": "问题反馈与记录",
   "feedback.title": "反馈与报错收件箱",
   "feedback.subtitle": "提交附带脱敏诊断信息的报错反馈，并跟踪分诊与解决进度",
   "feedback.reportButton": "一键报错",

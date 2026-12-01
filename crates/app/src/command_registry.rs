@@ -278,7 +278,7 @@ pub static COMMAND_TABLE: &[CommandEntry] = &[
     sync_cmd!("revoke_site_permission", Command::RevokeSitePermission { conversation_id, origin } => |ctx| ctx.revoke_site_permission(&conversation_id, &origin)?),
     sync_cmd!("list_conversation_capabilities", Command::ListConversationCapabilities { conversation_id } => |ctx| ctx.list_conversation_capabilities(&conversation_id)?),
     sync_cmd!("revoke_conversation_capability", Command::RevokeConversationCapability { conversation_id, capability } => |ctx| ctx.revoke_conversation_capability(&conversation_id, capability)?),
-    // --- MCP Plugins, Guard Rules, Roles, Telemetry & Diagnose ---
+    // --- MCP Plugins, Guard Rules, Roles & Diagnose ---
     sync_cmd!("list_plugins", Command::ListPlugins => |ctx| ctx.list_plugins()?),
     sync_cmd!("register_plugin_manifest", Command::RegisterPluginManifest { manifest } => |ctx| ctx.register_plugin_manifest(manifest)?),
     async_cmd!("approve_plugin_start", Command::ApprovePluginStart { plugin_id } => |ctx| ctx.approve_plugin_start(&plugin_id).await?),

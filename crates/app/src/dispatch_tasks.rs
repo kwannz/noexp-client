@@ -78,19 +78,7 @@ impl AppContext {
         self.store.delete_work_task(task_id)
     }
 
-    // --- Version Milestones (Idempotent Default Seeding + SemVer Validation) ---
-
-    pub fn list_seeded_version_milestones(&self) -> AppResult<Vec<VersionMilestone>> {
-        let existing = self.store.list_version_milestones()?;
-        let existing_versions: Vec<String> =
-            existing.iter().map(|m| m.version.clone()).collect();
-        for def in default_version_milestones() {
-            if !existing_versions.iter().any(|v| v == &def.version) {
-                let _saved = self.store.save_version_milestone(&def)?;
-            }
-        }
-        self.store.list_version_milestones()
-    }
+    // --- Version Milestones (Persisted Records Only + SemVer Validation; zero hardcoded copy) ---
 
     pub fn save_version_milestone(
         &self,
@@ -177,24 +165,6 @@ pub fn validate_semver_tag(tag: &str) -> AppResult<()> {
         }
     }
     Ok(())
-}
-
-fn default_version_milestones() -> Vec<VersionMilestone> {
-    vec![VersionMilestone {
-        version: "0.1.0".to_string(),
-        tag: "v0.1.0".to_string(),
-        title: "noexp Unified Release Baseline (Stages 0–7, Multi-Task Workbench, Local Code Workspace & Security Hardening)".to_string(),
-        summary: "8-crate clean workspace (86/86 ledger closed), ts-rs single-source bindings, unified AskGate, Memory Palaces, ego lite browser, OpenSSH, MCP stdio plugins, Skills/Cron scheduler, Todo/TaskList & LOC metrics, T3 Git Worktree/Diff/Checkpoint workspace, managed terminal (<1s cancel), 4-tier permissions, code-level Grounding Trio, Plan-First workflows, Local+LAN dual-mode HTTP shell, and deep security/audit hardening.".to_string(),
-        released_at: "2026-12-01T12:00:00Z".to_string(),
-        changes: vec![
-            "8-crate workspace with strict Rule 1–4 boundaries, 8/8 ENFORCED pnpm check, 0 Clippy warnings, and ts-rs single-source bindings (0 bigint)".to_string(),
-            "Reliable Run Engine (H1–H5), L1–L7 prompt isolation, 4-level context compaction, unified AskGate, and 86/86 repair-ledger closure".to_string(),
-            "ego lite browser automation (SSRF + HandOff), isolated Memory Palaces (SQLite FTS5/vector + Qdrant), OpenSSH aliases, and SHA-256 verified MCP stdio plugins (`plugin__` schema-safe names)".to_string(),
-            "Curated Skills Library, 5-field Cron background scheduler loop, specialist agent roles, TodoList & hierarchical TaskList, Monitor/Feedback/LOC metrics".to_string(),
-            "T3 Local Code Workspace (Worktree/Diff/non-destructive Checkpoint + claude/codex probes), managed local terminal (<1s cancel), 4-tier permission sandbox + Shift+Tab + AllowSessionPrefix".to_string(),
-            "Code-level Grounding Trio (Read-Before-Edit GRD-040, post-edit verified Completion Gate, CLAUDE.md/AGENTS.md anchoring), Plan-First workflows, 7-kind real-time Background Tasks center, and Local+LAN dual-mode HTTP server".to_string(),
-        ],
-    }]
 }
 
 fn normalize_task_role_alias(raw: &str) -> String {
