@@ -360,64 +360,6 @@ fn normalize_project_context_user_block(raw: &str) -> Option<String> {
     Some(wrap_untrusted_block(PROJECT_CONTEXT_TAG, r#"layer="L4""#, trimmed))
 }
 
-/// Compiles the final prompt payload and layered `TokenBudget` using the fixed 4-layer hierarchy
-/// without additional RAG candidates (compatibility wrapper around `compile_prompt_with_rag`).
-pub fn compile_prompt(
-    config: &GlobalConfig,
-    preset: Option<&Skill>,
-    rolling_summary: Option<&str>,
-    active_path: &[MessageNode],
-    context_window: u32,
-    enable_thinking: bool,
-    enable_browser: bool,
-) -> CompiledPrompt {
-    compile_prompt_with_rag(
-        config,
-        preset,
-        rolling_summary,
-        active_path,
-        &[],
-        0,
-        context_window,
-        enable_thinking,
-        enable_browser,
-    )
-}
-
-/// Compiles the final prompt payload and layered `TokenBudget` with recalled memories.
-#[allow(clippy::too_many_arguments)]
-pub fn compile_prompt_with_rag(
-    config: &GlobalConfig,
-    preset: Option<&Skill>,
-    rolling_summary: Option<&str>,
-    active_path: &[MessageNode],
-    rag_docs: &[MemorySearchHit],
-    stored_outputs_count: usize,
-    context_window: u32,
-    enable_thinking: bool,
-    enable_browser: bool,
-) -> CompiledPrompt {
-    let input = PromptCompileInput {
-        config,
-        preset,
-        rolling_summary,
-        active_path,
-        segments: &[],
-        rag_docs,
-        stored_outputs_count,
-        context_window,
-        calibration_factor: 1.0,
-        window_is_estimated: false,
-        enable_thinking,
-        enable_browser,
-        mode: config.default_permission_mode,
-        runtime_info: "",
-        project_context: None,
-        active_plan: None,
-    };
-    compile_prompt_with_segments(&input)
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct BaseSystemPrompt {
     pub(crate) layer1: String,

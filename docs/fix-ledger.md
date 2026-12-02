@@ -566,3 +566,8 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+<a id="core-06"></a>
+
+### CORE-06：删除只被测试调用的 `compile_prompt` 与 `compile_prompt_with_rag`
+
+`crates/core` 的 `compile_prompt`（注释自称兼容包装）与 `compile_prompt_with_rag` 只是把位置参数填进 `PromptCompileInput` 再调用 `compile_prompt_with_segments`，产品代码中没有调用者（`grep` 全部 crates：仅 `prompt/tests_compiler.rs` 与 `crates/app/tests/run_lifecycle.rs` 使用，`lib.rs`、`prompt/mod.rs` 的 `pub use` 只是再导出）。同一件事因此有三个入口。两个函数及其再导出删除；`compile_prompt_with_segments`（产品调用者 `run/workspace_hooks.rs`）与 `compile_prompt_with_skills` 保留。原有四个测试改为经 `compile_prompt_with_segments` 走真实路径，输入与被删包装填入的值逐项相同（无分段、无项目上下文、无计划、`runtime_info` 为空、`mode` 取配置的默认权限模式、`calibration_factor` 1.0），断言一字未改；`compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget` 改名为 `recalled_memories_are_packed_as_untrusted_l5_and_tracked_in_budget`，因为被测入口已不是该函数。纯删除，行为不变，无需先红后绿；`cargo test -p core --lib prompt::`（20 项）与 `cargo test -p app --test run_lifecycle`（4 项）通过。真机验收不适用（无行为变化）。

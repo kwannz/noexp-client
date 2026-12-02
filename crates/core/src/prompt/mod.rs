@@ -12,8 +12,7 @@ mod tests_compiler;
 mod tests_memory_prompt;
 
 pub use compiler::{
-    build_layer1_protocol, compile_prompt, compile_prompt_with_rag, compile_prompt_with_segments,
-    enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt, PromptCompileInput,
+    build_layer1_protocol, compile_prompt_with_segments, enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt, PromptCompileInput,
 };
 pub use project_context::{
     build_project_context_block, build_project_context_block_with_limit,

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 mod support;
 #[path = "../../../tests/support/responses.rs"]
 mod responses;
-use core::compile_prompt;
+use core::{compile_prompt_with_segments, PromptCompileInput};
 use kernel::{
     EventSink, GlobalConfig, RunEvent, RunPhase, MessageNode, MessageRole,
     SendMessageRequest, Store, DEFAULT_MODEL_ID,
@@ -208,15 +208,25 @@ fn mid_stream_cancel_preserves_received_chunks_while_compiler_filters_empty_assi
                 created_at: "2026-01-01T00:00:02Z".into(),
             },
         ];
-        let compiled = compile_prompt(
-            &GlobalConfig::default(),
-            None,
-            None,
-            &history,
-            128_000,
-            false,
-            false,
-        );
+        let config = GlobalConfig::default();
+        let compiled = compile_prompt_with_segments(&PromptCompileInput {
+            config: &config,
+            preset: None,
+            rolling_summary: None,
+            active_path: &history,
+            segments: &[],
+            rag_docs: &[],
+            stored_outputs_count: 0,
+            context_window: 128_000,
+            calibration_factor: 1.0,
+            window_is_estimated: false,
+            enable_thinking: false,
+            enable_browser: false,
+            mode: config.default_permission_mode,
+            runtime_info: "",
+            project_context: None,
+            active_plan: None,
+        });
         assert!(
             !compiled
                 .messages
