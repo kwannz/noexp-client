@@ -404,8 +404,10 @@ pub(crate) struct PostTurnCompactionJob {
 
 /// The check after the run (CTX-TRIG-01, pi `_checkCompaction` after `agent_end`): when the
 /// context the run leaves behind passes `kernel::should_compact`, compacts in the background.
-/// `context_tokens` is the last request's reported context, or the estimate when the gateway
-/// reported none. A run whose own automatic compaction already failed does not try again.
+/// `context_tokens` is the last request's reported context less the estimate of this run's own
+/// function calls and tool outputs (not stored, so not sent again until CTX-ITEMS-01), or the
+/// estimate when the gateway reported none. A run whose own automatic compaction already failed
+/// does not try again.
 pub(crate) fn maybe_schedule_post_turn_compaction(
     context_tokens: u32,
     compaction_failed_this_run: bool,

@@ -14,7 +14,7 @@ use kernel::{
 };
 use store::SqliteStore;
 
-use crate::run::context_gather::COMPACTING_STATUS_DETAIL;
+use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::group_turn::BotTurn;
 use crate::run::sub_run::SubRunSpec;
 use crate::run::RunEngine;
@@ -373,4 +373,112 @@ async fn a_group_member_compacts_against_its_own_models_threshold() {
             .len(),
         1
     );
+}
+
+/// The check after the run (pi `_checkCompaction` after `agent_end`): a reply whose reported
+/// context ends past the threshold schedules exactly one compaction in the background, after
+/// the run has already finished without one.
+#[tokio::test]
+async fn a_run_that_ends_past_the_threshold_compacts_once_in_the_background() {
+    let (_dir, store, runner, requests, peer) = gateway(
+        &[kernel::DEFAULT_MODEL_ID],
+        vec![
+            with_usage(
+                "resp_done",
+                responses::message("Answered before compaction."),
+                31_000,
+            ),
+            responses::completed("resp_summary", responses::message("## Goal\n- Earlier.")),
+        ],
+    )
+    .await;
+    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    let conversation = store
+        .create_conversation(Some("After".into()), None, None)
+        .expect("conversation")
+        .id;
+    let parent = history(&store, &conversation, 4, 5_000);
+    let mut request = message_request(&conversation, "Answer it.");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let sink = Arc::new(RecordingSink::default());
+    let outcome = runner
+        .execute_run(prepared, sink.clone())
+        .await
+        .expect("run finishes before compacting");
+    assert_eq!(outcome.content, "Answered before compaction.");
+    assert_eq!(
+        sink.compacting_phases(),
+        0,
+        "nothing compacted before the reply"
+    );
+    wait_for_post_turn_compaction(&runner.compacting_conversations, &conversation).await;
+    tokio::time::timeout(Duration::from_secs(10), peer)
+        .await
+        .expect("the background compaction asked the gateway")
+        .expect("gateway served every request");
+    let requests = requests.lock().expect("requests").clone();
+    assert_eq!(requests.len(), 2, "the reply, then one compaction");
+    assert!(input_text(&requests[0]).contains("[h0]"));
+    assert!(requests[1]["instructions"]
+        .as_str()
+        .expect("compactor instructions")
+        .contains("SUMMARISE"));
+    let mut segments = Vec::new();
+    for _ in 0..100 {
+        segments = store
+            .list_compaction_segments(&conversation)
+            .expect("segments");
+        if !segments.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(segments.len(), 1, "exactly one background compaction");
+}
+
+/// Until CTX-ITEMS-01 stores them, this run's function calls and tool outputs are not sent
+/// again, so the check after the run leaves them out of the last request's reported context.
+#[tokio::test]
+async fn the_check_after_the_run_leaves_out_the_tool_items_the_next_request_will_not_carry() {
+    // About 9,000 estimated tokens of arguments that only this run's requests carry.
+    let arguments = json!({"q": "abcd ".repeat(7_200)}).to_string();
+    let big_call = json!([{"type":"function_call","status":"completed","id":"fc_call_big",
+        "call_id":"call_big","name":"no_such_tool","arguments":arguments}]);
+    let (_dir, store, runner, requests, peer) = gateway(
+        &[kernel::DEFAULT_MODEL_ID],
+        vec![
+            with_usage("resp_tools", big_call, 19_000),
+            with_usage(
+                "resp_done",
+                responses::message("Done with the tool."),
+                31_000,
+            ),
+            responses::completed("resp_summary", responses::message("## Goal\n- Earlier.")),
+        ],
+    )
+    .await;
+    compact_above(&store, kernel::DEFAULT_MODEL_ID, 30_000, 2_000);
+    let conversation = store
+        .create_conversation(Some("Items".into()), None, None)
+        .expect("conversation")
+        .id;
+    let parent = history(&store, &conversation, 4, 5_000);
+    let mut request = message_request(&conversation, "Look it up.");
+    request.parent_id = Some(parent);
+    let (_, prepared) = runner.prepare_send_message(&request).expect("prepare");
+    let outcome = runner
+        .execute_run(prepared, Arc::new(RecordingSink::default()))
+        .await
+        .expect("run");
+    assert_eq!(outcome.content, "Done with the tool.");
+    wait_for_post_turn_compaction(&runner.compacting_conversations, &conversation).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let served = requests.lock().expect("requests").clone();
+    peer.abort();
+    assert_eq!(served.len(), 2, "no compaction after the run");
+    assert!(store
+        .list_compaction_segments(&conversation)
+        .expect("segments")
+        .is_empty());
 }

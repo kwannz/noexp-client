@@ -697,9 +697,10 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
 }
 
 #[tokio::test]
-async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
-    // 5 turns of 22.6% = 113% of the published window (overflows >= 100%): MUST compact synchronously
-    // BEFORE the main chat turn and emit CompilingPrompt with detail "正在整理上下文".
+async fn compaction_before_the_request_emits_the_compacting_status_past_the_window() {
+    // 5 turns of 22.6% = 113% of the published window, past the threshold (CTX-TRIG-01: any
+    // crossing, not only an overflow): compacts BEFORE the main chat turn and emits
+    // CompilingPrompt with detail "正在整理上下文".
     let CompactionCase {
         _directory: _dir,
         store,
@@ -760,7 +761,7 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
             ev,
             RunEvent::Phase(p) if p.detail.as_deref() == Some(COMPACTING_STATUS_DETAIL)
         )),
-        "M13 #4: synchronous overflow compaction must emit '正在整理上下文' phase detail"
+        "compaction before the request must emit '正在整理上下文' phase detail"
     );
     let segments = store.list_compaction_segments(&conv_id).expect("segments");
     assert_eq!(segments.len(), 1);

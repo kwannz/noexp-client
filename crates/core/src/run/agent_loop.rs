@@ -271,10 +271,15 @@ impl RunEngine {
                     trace,
                     tracked_sink.as_ref(),
                 )?;
+                // This run's function calls and tool outputs are in the last request's reported
+                // context but are not stored, so the next request will not carry them
+                // (until CTX-ITEMS-01): leave their estimate out of what the run leaves behind.
+                let in_run_tokens = estimate_response_items_tokens(&input[prompt_len..]);
                 let left_behind = output
                     .request_usages
                     .last()
                     .and_then(GatewayReportedUsage::context_tokens)
+                    .map(|reported| reported.saturating_sub(in_run_tokens))
                     .unwrap_or_else(|| {
                         compiled
                             .budget
