@@ -186,18 +186,8 @@ impl HttpModelClient {
             ));
         }
         let mut client = Self::production()?;
-        if let Some(value) = std::env::var_os("NOEXP_TEST_GATEWAY_FIRST_BYTE_MS") {
-            let millis = value
-                .to_str()
-                .ok_or_else(|| {
-                    AppError::InvalidInput("Invalid test gateway timeout encoding".into())
-                })?
-                .parse::<u64>()
-                .map_err(|_| {
-                    AppError::InvalidInput("Invalid test gateway first-byte milliseconds".into())
-                })?;
-            client.first_byte_timeout = Duration::from_millis(millis);
-        }
+        client.first_byte_timeout =
+            Duration::from_millis(kernel::env::TEST_GATEWAY_FIRST_BYTE_MS.get()?);
         client.test_origin = Some(format!("http://{address}/v1"));
         Ok(client)
     }

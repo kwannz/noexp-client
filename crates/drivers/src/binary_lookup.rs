@@ -32,11 +32,11 @@ pub(crate) struct BinarySpec<'a> {
     pub candidates: Vec<PathBuf>,
 }
 
-/// Resolves `spec` against the process environment and `kernel::test_mode()`.
+/// Resolves `spec` against the process environment and `NOEXP_TEST_MODE`.
 pub(crate) fn resolve_binary(spec: &BinarySpec<'_>) -> AppResult<PathBuf> {
     let override_value = std::env::var_os(spec.env_var);
     let test_mode = match spec.test_mode_block_code {
-        Some(_) => cfg!(test) || kernel::test_mode()?,
+        Some(_) => cfg!(test) || kernel::env::TEST_MODE.get()?,
         None => false,
     };
     resolve_binary_with(spec, override_value, test_mode)

@@ -936,3 +936,17 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 
 `tests/side-chat-real.test.mjs` 的 "closing Settings on the narrow main pane restores input to the main draft" 在 `b937a9e6` 全量运行中 7.9 ms 即断言失败，单独运行 20/20 通过。失败极快，疑为焦点回归与抽屉关闭之间的时序竞态（可能与 UI-04-REG 的焦点回归改动相关），待查；修复前不计为回归。
 
+
+<a id="xc-10"></a>
+
+### XC-10（审计 XC-10）：唯一的 `NOEXP_*` 环境变量登记表，严格解析，`pnpm check` 规则 19 禁止散落
+
+复核（2026-12-02，基于 `69b8d324`）：Rust 产品代码在 9 个文件里直接读 16 个 `NOEXP_*` 变量（审计时约 28 个，此后 `NOEXP_ALLOW_LAN`、`NOEXP_BIND_ADDR` 等已删除）。布尔变量已经走 `kernel::env_flag`（GOV-011），其余各写一套：`NOEXP_LOG_RETENTION_DAYS`、`NOEXP_LOG_MAX_BYTES` 取值非法（`lots`、`-1`、`0`）时静默回到 14 天 / 200 MiB；`NOEXP_LOG` 过滤语法错误时静默变成 `RUST_LOG` 或 `info`；`NOEXP_ALLOWED_HOSTS` 非 UTF-8 时静默忽略；`NOEXP_SECRET_BACKEND` 非法报 `STO-016`（与"测试触达钥匙串"共用一个码），测试网关两个变量报 `InvalidInput`。变量名与默认值散在 app、net、store、server、drivers、core、desktop 七个 crate，没有清单。
+
+改动：`crates/kernel/src/env_flag.rs` 并入新的 `crates/kernel/src/env.rs`（同一含义，不并存），每个变量只声明一次：名字、类型、默认值、解析规则与一行说明。类型各有一个结构：`FlagVar`（`1`/`true`、`0`/`false`）、`CountVar`（只接受 ASCII 数字，含上下界）、`ChoiceVar`（固定词表）、`TextVar`（UTF-8 文本，读取方用 `invalid()` 报同一个码）、`ListVar`（逗号分隔）、`PathVar`（原样读取，路径规则由读取方检查）、`BuildVar`（`option_env!` 编译期值）。不符合规则一律 `CFG-001`（UserFixable）并写出变量名，绝不回落默认值。迁移全部调用方：`kernel::env_flag`/`kernel::test_mode` 删除，`HOOK_ACTIVE_ENV`、`ENV_SANDBOX_EXEC_BIN`、`ENV_NOEXP_DIST_DIR`、`ENV_NOEXP_ALLOWED_HOSTS` 常量删除；`ServerConfig::from_env`（只有 `from_entrypoint_env` 一个调用方）并入后者。行为变化：日志保留天数、总字节数非法或越界（含 `0` 字节、带空格）与 `NOEXP_LOG` 过滤语法错误现在让 `init_logging` 以 `CFG-001` 失败、阻止启动；`NOEXP_SECRET_BACKEND` 非法改报 `CFG-001`，`STO-016` 只剩"测试触达钥匙串"一个含义；`NOEXP_ALLOWED_HOSTS` 非 UTF-8 报 `CFG-001`；测试网关地址解析失败与首字节毫秒数非法改报 `CFG-001`。`NOEXP_LOG` 未设置时仍按 `RUST_LOG`、再 `info`（`RUST_LOG` 不属于本登记表，其非法值仍回落 `info`，未改）。`NOEXP_DIST_DIR` 为空仍视为未设置（已写入说明）。
+
+新增 `pnpm check` 规则 19（`scripts/check-env-registry.mjs`）：`crates/*/src` 的产品 Rust（排除 `tests/`、`tests.rs` 与 `#[cfg(test)]` 模块）出现字面量 `"NOEXP_` 即失败，须经登记表条目取名（`kernel::env::X.name`）；登记表条目读不出或一个也没有即失败；README "Environment variables" 表格由登记表生成（`node scripts/check-env-registry.mjs --write`），不一致即失败。树里没有登记表文件时（检查夹具）报 reserved，但其中的 `"NOEXP_` 字面量照样失败。
+
+Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一致；只在它们里出现的变量：`NOEXP_TEST_CHROMIUM_BIN`、`NOEXP_GATEWAY_URL`、`NOEXP_UPDATE_BASE_URL`、`NOEXP_SERVER_BIN`、`NOEXP_PAGES`、`NOEXP_EGO_CONTRACT_PROFILE`、`NOEXP_CI_SIGNING`、`NOEXP_TEST_DATA_DIR`、`NOEXP_UPDATER_QA_{VERSION,URL,SLOW,FROM_VERSION,DIR}`；Rust 测试另用 `NOEXP_TEST_QDRANT_ADDR`、`NOEXP_ACCEPT_*` 与若干子进程标记。
+
+测试：`crates/app/tests/env_strict_log_settings.rs` "invalid_log_settings_are_reported_instead_of_replaced_by_defaults" 依次设 `NOEXP_LOG_MAX_BYTES=lots`/`0`/` 1024`、`NOEXP_LOG_RETENTION_DAYS=-1`/`two weeks`、`NOEXP_LOG=app=loudest` 调真实的 `app::init_logging`：改动前失败（`lots` 被静默换成 200 MiB，`init_logging` 返回成功），改动后每个都以 `CFG-001` 失败且错误里有变量名。`crates/kernel/tests/env_registry.rs`（由 `env_flag.rs` 改名）覆盖五种运行期类型的接受与拒绝，`NOEXP_TEST_MODE=on` 在子进程里报 `CFG-001`。`tests/check-env-registry.test.mjs`：真实仓库零发现；红夹具里 `crates/app/src/logging.rs` 的 `std::env::var("NOEXP_…")` 与过期 README 表各报一条、`pnpm check` 非零退出，`tests/`、`tests.rs`、`#[cfg(test)]` 里的同样字面量不报；`--write` 生成表后规则通过；读不出的条目失败。真机验收：未在运行中的桌面/浏览器应用里手动走查（本步为自动化修复任务，未启动应用），记为"未测"。

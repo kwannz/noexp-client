@@ -13,6 +13,7 @@
  *   - UI text catalog complete in en / zh-CN / zh-TW (HOTSPOT-I18N-01, scripts/check-i18n.mjs)
  *   - Rust workspace formatted: `cargo fmt --all -- --check` (LINT-FMT-01, scripts/check-rustfmt.mjs)
  *   - Kernel port traits carry no fabricating default method bodies (INFRA-01, scripts/check-port-defaults.mjs)
+ *   - `NOEXP_*` variables only in the kernel env registry, README table generated from it (XC-10, scripts/check-env-registry.mjs)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -33,6 +34,7 @@ import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from 
 import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkCrateManifests } from "./check-crate-deps.mjs";
 import { checkPortDefaults } from "./check-port-defaults.mjs";
+import { checkEnvRegistry } from "./check-env-registry.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -836,6 +838,7 @@ export async function runAllChecks(rootDir) {
     "i18n-catalog": await checkI18nCatalog(rootDir),
     rustfmt: await checkRustFormatting(rootDir),
     "port-defaults": await checkPortDefaults(rootDir),
+    "env-registry": await checkEnvRegistry(rootDir, stripRustTestModules),
   };
 
   let totalErrors = 0;
@@ -879,6 +882,7 @@ function printReport(report) {
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
     "port-defaults": "18. No kernel port trait method in any .rs file under crates/kernel/src (subdirectories included) has a default body that never uses self, or that returns a literal or literal-wrapped value (Ok(\"p1\".into()), format!(\"p1\"), vec![], false) in any return position (tail, any return, if/else and match arm tails); finding no trait at all fails; let-bound literals and argument-dropping delegation are not traced, review those by hand (INFRA-01, INFRA-01c) [ENFORCED]",
+    "env-registry": "19. No \"NOEXP_ literal in production Rust under crates/*/src outside crates/kernel/src/env.rs (tests/, tests.rs and #[cfg(test)] modules exempt), every registry entry readable, and the README environment variable table equal to the one generated from the registry (XC-10) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);
