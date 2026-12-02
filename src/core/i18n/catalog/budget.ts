@@ -151,6 +151,21 @@ export const budgetCatalog = {
     zhCN: "估算值：上下文最近一次变动后，网关还没有返回用量",
     zhTW: "估算值：上下文最近一次變動後，閘道還沒有回傳用量",
   },
+  "budget.cacheLastRequest": {
+    en: "Last request: {cached} of {input} input tokens read from the gateway cache",
+    zhCN: "上次请求：输入 {input} 中缓存命中 {cached}",
+    zhTW: "上次請求：輸入 {input} 中快取命中 {cached}",
+  },
+  "budget.cacheNotReported": {
+    en: "Last request: the gateway did not report cached tokens",
+    zhCN: "上次请求：网关没有返回缓存命中数",
+    zhTW: "上次請求：閘道沒有回傳快取命中數",
+  },
+  "budget.cacheKeyRejected": {
+    en: "The gateway does not support a prompt cache key; requests are sent without it",
+    zhCN: "网关不支持缓存键，请求不再携带它",
+    zhTW: "閘道不支援快取鍵，請求不再攜帶它",
+  },
   "budget.compactionTitle": {
     en: "Automatic Compaction",
     zhCN: "自动压缩明细",

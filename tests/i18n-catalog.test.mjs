@@ -36,6 +36,8 @@ test.after(async () => {
 // and error.contextSilentOverflow* for the context overflow codes NET-018 and CTX-019 to CTX-021.
 // Its follow-up reworded error.contextOverflow.next, error.contextOverflowFailed.* and
 // error.contextSilentOverflow.next so they claim no retry or context exclusion that did not happen.
+// CTX-CACHE-01 added budget.cacheLastRequest, budget.cacheNotReported and budget.cacheKeyRejected for
+// the drawer's prompt cache line, and error.cacheKeyRejected* for the refused cache key (NET-024).
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

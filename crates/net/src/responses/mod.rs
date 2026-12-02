@@ -77,6 +77,7 @@ impl EventStream {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn stream_http(
     client: &HttpModelClient,
     req: &ModelStreamRequest<'_>,
@@ -85,12 +86,13 @@ pub(crate) async fn stream_http(
     idle: Duration,
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
+    send_cache_key: bool,
 ) -> Result<StreamAttemptOutput, StreamAttemptError> {
     let mut state = Accumulator::new(req.on_accepted);
     if *cancel.borrow() {
         return state.finish(true);
     }
-    let body = CreateResponse::from(req);
+    let body = CreateResponse::new(req, send_cache_key);
     let mut request = client
         .client()
         .post(format!("{origin}/responses"))
@@ -235,6 +237,7 @@ pub(crate) async fn stream(
             reasoning_effort: req.reasoning_effort,
             on_accepted: None,
             on_notice: req.on_notice,
+            prompt_cache_key: req.prompt_cache_key,
         };
         let next = match attempt(client, &next_req, origin, cancel, emit).await {
             Ok(next) => next,
@@ -253,6 +256,7 @@ pub(crate) async fn stream(
         merged.cancelled = next.cancelled;
         merged.output_limited = next.output_limited;
         merged.context_overflow = next.context_overflow;
+        merged.prompt_cache_key = next.prompt_cache_key;
     }
     Ok(merged)
 }
@@ -292,29 +296,39 @@ async fn attempt(
                 .transport_error("Gateway first-byte timeout while verifying model availability"))
         }
     };
-    let mut output = match req.config.gateway_transport {
-        kernel::GatewayTransport::Http => {
-            stream_http(client, req, origin, deadline, idle, cancel, emit).await
-        }
-        kernel::GatewayTransport::Websocket => {
-            match websocket::stream(&client.sessions, req, origin, deadline, idle, cancel, emit)
-                .await?
-            {
-                websocket::Outcome::Finished(output) => Ok(output),
-                websocket::Outcome::UseHttp { notify } => {
-                    if notify {
-                        let notice =
-                            "WebSocket upgrade unavailable. Switching to Responses over HTTP.";
-                        tracing::warn!(code = "NET-015", notice);
-                        if let Some(observer) = req.on_notice {
-                            observer("NET-015", notice);
-                        }
-                    }
-                    stream_http(client, req, origin, deadline, idle, cancel, emit).await
-                }
+    let mut send_cache_key = req.prompt_cache_key.is_some() && !client.cache_key_rejected();
+    let result = transport(
+        client,
+        req,
+        origin,
+        deadline,
+        idle,
+        cancel,
+        emit,
+        send_cache_key,
+    )
+    .await;
+    let mut output = match result {
+        Err(error) if send_cache_key && rejects_prompt_cache_key(&error) => {
+            client.reject_cache_key();
+            send_cache_key = false;
+            tracing::warn!(
+                code = "NET-024",
+                error = %error.error,
+                "The gateway refused prompt_cache_key; sending requests without it from now on"
+            );
+            if let Some(observer) = req.on_notice {
+                observer("NET-024", CACHE_KEY_REJECTED_NOTICE);
             }
+            transport(client, req, origin, deadline, idle, cancel, emit, false).await
         }
+        result => result,
     }?;
+    output.prompt_cache_key = match (req.prompt_cache_key, send_cache_key) {
+        (None, _) => kernel::PromptCacheKey::NotSent,
+        (Some(_), true) => kernel::PromptCacheKey::Sent,
+        (Some(_), false) => kernel::PromptCacheKey::Rejected,
+    };
     output.context_overflow = !output.cancelled
         && output
             .request_usages
@@ -330,6 +344,83 @@ async fn attempt(
         );
     }
     Ok(output)
+}
+
+const CACHE_KEY_REJECTED_NOTICE: &str =
+    "The gateway does not support a prompt cache key. Requests are sent without it.";
+
+/// pi `promptCacheKeyMode: "disabled"` for proxies that reject the field: a request the gateway
+/// refused as invalid while naming `prompt_cache_key`. Overflows and throttling are not this.
+fn rejects_prompt_cache_key(error: &StreamAttemptError) -> bool {
+    error.upstream_response_class == Some(kernel::ErrorClass::UserFixable)
+        && error.error.code() != kernel::CONTEXT_OVERFLOW_CODE
+        && error.error.to_string().contains("prompt_cache_key")
+}
+
+/// Sends one request over the configured transport, falling back from WebSocket to HTTP.
+#[allow(clippy::too_many_arguments)]
+async fn transport(
+    client: &HttpModelClient,
+    req: &ModelStreamRequest<'_>,
+    origin: &str,
+    deadline: Instant,
+    idle: Duration,
+    cancel: &mut watch::Receiver<bool>,
+    emit: OnDelta<'_>,
+    send_cache_key: bool,
+) -> Result<StreamAttemptOutput, StreamAttemptError> {
+    match req.config.gateway_transport {
+        kernel::GatewayTransport::Http => {
+            stream_http(
+                client,
+                req,
+                origin,
+                deadline,
+                idle,
+                cancel,
+                emit,
+                send_cache_key,
+            )
+            .await
+        }
+        kernel::GatewayTransport::Websocket => {
+            match websocket::stream(
+                &client.sessions,
+                req,
+                origin,
+                deadline,
+                idle,
+                cancel,
+                emit,
+                send_cache_key,
+            )
+            .await?
+            {
+                websocket::Outcome::Finished(output) => Ok(output),
+                websocket::Outcome::UseHttp { notify } => {
+                    if notify {
+                        let notice =
+                            "WebSocket upgrade unavailable. Switching to Responses over HTTP.";
+                        tracing::warn!(code = "NET-015", notice);
+                        if let Some(observer) = req.on_notice {
+                            observer("NET-015", notice);
+                        }
+                    }
+                    stream_http(
+                        client,
+                        req,
+                        origin,
+                        deadline,
+                        idle,
+                        cancel,
+                        emit,
+                        send_cache_key,
+                    )
+                    .await
+                }
+            }
+        }
+    }
 }
 
 enum Wait<T> {

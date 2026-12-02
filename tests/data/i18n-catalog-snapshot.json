@@ -1590,7 +1590,12 @@
   "settings.compactionOverrideReserve": "Reserve for {model}",
   "settings.compactionRemoveOverride": "Remove the reserve for {model}",
   "settings.compactionAddOverride": "Add a model…",
-  "settings.compactionNoModels": "Sync models to set a reserve for one model."
+  "settings.compactionNoModels": "Sync models to set a reserve for one model.",
+  "budget.cacheLastRequest": "Last request: {cached} of {input} input tokens read from the gateway cache",
+  "budget.cacheNotReported": "Last request: the gateway did not report cached tokens",
+  "budget.cacheKeyRejected": "The gateway does not support a prompt cache key; requests are sent without it",
+  "error.cacheKeyRejected.summary": "The gateway does not support a prompt cache key.",
+  "error.cacheKeyRejected.next": "The request was sent again without it, and later requests leave it out. Nothing else changes."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3183,7 +3188,12 @@
   "settings.compactionOverrideReserve": "{model} 的预留",
   "settings.compactionRemoveOverride": "删除 {model} 的预留",
   "settings.compactionAddOverride": "添加模型…",
-  "settings.compactionNoModels": "同步模型后可以为单个模型设置预留。"
+  "settings.compactionNoModels": "同步模型后可以为单个模型设置预留。",
+  "budget.cacheLastRequest": "上次请求：输入 {input} 中缓存命中 {cached}",
+  "budget.cacheNotReported": "上次请求：网关没有返回缓存命中数",
+  "budget.cacheKeyRejected": "网关不支持缓存键，请求不再携带它",
+  "error.cacheKeyRejected.summary": "网关不支持缓存键。",
+  "error.cacheKeyRejected.next": "这次请求已去掉它重新发送，之后的请求也不再携带。其他不受影响。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -4776,6 +4786,11 @@
   "settings.compactionOverrideReserve": "{model} 的預留",
   "settings.compactionRemoveOverride": "刪除 {model} 的預留",
   "settings.compactionAddOverride": "新增模型…",
-  "settings.compactionNoModels": "同步模型後可以為單一模型設定預留。"
+  "settings.compactionNoModels": "同步模型後可以為單一模型設定預留。",
+  "budget.cacheLastRequest": "上次請求：輸入 {input} 中快取命中 {cached}",
+  "budget.cacheNotReported": "上次請求：閘道沒有回傳快取命中數",
+  "budget.cacheKeyRejected": "閘道不支援快取鍵，請求不再攜帶它",
+  "error.cacheKeyRejected.summary": "閘道不支援快取鍵。",
+  "error.cacheKeyRejected.next": "這次請求已去掉它重新傳送，之後的請求也不再攜帶。其他不受影響。"
  }
 }

@@ -1,5 +1,7 @@
 #[path = "tests/availability.rs"]
 mod availability;
+#[path = "tests/cache_key.rs"]
+mod cache_key;
 #[path = "tests/continuation.rs"]
 mod continuation;
 #[path = "../../tests/http/mod.rs"]
@@ -36,6 +38,7 @@ fn request<'a>(
         reasoning_effort: ReasoningEffort::High,
         input: messages.into(),
         tools,
+        prompt_cache_key: None,
     }
 }
 

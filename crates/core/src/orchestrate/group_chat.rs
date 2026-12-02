@@ -662,6 +662,7 @@ impl Round {
             reasoning_effort: moderator.reasoning_effort,
             on_accepted: None,
             on_notice: None,
+            prompt_cache_key: None,
         };
         let mut cancel = self.cancel.clone();
         let output = self

@@ -440,6 +440,7 @@ impl RunEngine {
             reported_context_tokens: None,
             trailing_estimate_tokens: 0,
             window_is_estimated,
+            last_request_cache: None,
         };
         synth_budget.settle_total();
         let synth_compiled = CompiledPrompt {

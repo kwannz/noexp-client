@@ -7,7 +7,8 @@ use tokio::sync::watch;
 use crate::effective_context::ReportedContext;
 use crate::error::{AppError, AppResult};
 use crate::events::{
-    GatewayReportedUsage, ModelStreamRequest, SshRawOutput, StreamAttemptError, StreamAttemptOutput,
+    GatewayReportedUsage, ModelStreamRequest, PromptCacheKey, SshRawOutput, StreamAttemptError,
+    StreamAttemptOutput,
 };
 use crate::group::GroupBot;
 use crate::trace::RunTraceEvent;
@@ -132,6 +133,7 @@ pub trait Store: Send + Sync {
         message_id: &str,
         context_epoch: i64,
         usage: &GatewayReportedUsage,
+        cache_key: PromptCacheKey,
     ) -> AppResult<()>;
     /// For each message, the context its last recorded request reported, when that request was
     /// made in the conversation's current context epoch (no compaction, restore or mute since).

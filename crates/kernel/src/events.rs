@@ -317,6 +317,29 @@ impl GatewayReportedUsage {
             .or((parts > 0).then_some(parts))
     }
 }
+/// Whether a model request carried `prompt_cache_key` (CTX-CACHE-01, pi `prompt_cache_key =
+/// sessionId`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptCacheKey {
+    /// The caller asked for no key: sub-runs, side tasks and the group moderator.
+    #[default]
+    NotSent,
+    Sent,
+    /// The gateway refused a request carrying the key, so the client stopped sending it.
+    Rejected,
+}
+/// The prompt cache figures of the conversation's last recorded request, shown in the budget
+/// drawer (CTX-CACHE-01). `None` figures were not reported by the gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LastRequestCache {
+    #[ts(type = "number | null")]
+    pub input_tokens: Option<u32>,
+    #[ts(type = "number | null")]
+    pub cached_tokens: Option<u32>,
+    pub cache_key: PromptCacheKey,
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolCallRequest {
     pub id: String,
@@ -354,6 +377,8 @@ pub struct StreamAttemptOutput {
     /// pi's silent overflow: the gateway answered, but reported more input tokens for the last
     /// request than the model's published window holds, so it may have dropped part of it.
     pub context_overflow: bool,
+    /// Whether the last request carried `prompt_cache_key`.
+    pub prompt_cache_key: PromptCacheKey,
 }
 pub struct ModelStreamRequest<'a> {
     pub directory_wait: std::time::Duration,
@@ -366,6 +391,9 @@ pub struct ModelStreamRequest<'a> {
     pub reasoning_effort: ReasoningEffort,
     pub on_accepted: Option<&'a (dyn Fn() -> AppResult<()> + Send + Sync)>,
     pub on_notice: Option<&'a (dyn Fn(&'static str, &'static str) + Send + Sync)>,
+    /// Sent as `prompt_cache_key` (cut to 64 characters) so the gateway can route requests that
+    /// share a prefix to the same cache: the conversation id for a conversation's own requests.
+    pub prompt_cache_key: Option<&'a str>,
 }
 
 impl<'a> ModelStreamRequest<'a> {
@@ -385,6 +413,7 @@ impl<'a> ModelStreamRequest<'a> {
             reasoning_effort: ReasoningEffort::Default,
             on_accepted: None,
             on_notice: None,
+            prompt_cache_key: None,
         }
     }
 }

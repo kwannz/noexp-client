@@ -40,6 +40,7 @@ mod v043_group_bots;
 mod v044_drop_rolling_summary;
 mod v045_run_request_usage;
 mod v048_compaction_settings;
+mod v049_request_cache_key;
 
 pub struct Migration {
     pub version: u32,
@@ -230,9 +231,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "compaction_settings",
         apply: v048_compaction_settings::apply,
     },
+    Migration {
+        version: 49,
+        name: "request_cache_key",
+        apply: v049_request_cache_key::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 48;
+pub const LATEST_SCHEMA_VERSION: u32 = 49;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

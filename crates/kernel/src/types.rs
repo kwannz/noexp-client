@@ -414,6 +414,11 @@ pub struct TokenBudget {
     pub trailing_estimate_tokens: u32,
     #[serde(default)]
     pub window_is_estimated: bool,
+    /// Prompt cache figures of the conversation's last recorded request (CTX-CACHE-01); `None`
+    /// when none was recorded. Only the stored budget reads them.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_request_cache: Option<crate::events::LastRequestCache>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

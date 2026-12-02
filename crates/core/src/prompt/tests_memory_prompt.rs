@@ -194,7 +194,8 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
     );
 
     // 3. Verify each untrusted layer has exactly ONE closing tag at the very end (forged ones neutralized).
-    let memory_msg = &compiled.messages[0];
+    // CTX-CACHE-01: recalled memory follows the history, just before the current input.
+    let memory_msg = &compiled.messages[compiled.messages.len() - 2];
     assert_eq!(memory_msg.role, "user");
     assert!(memory_msg
         .content
@@ -204,7 +205,7 @@ fn s08_prompt_injection_never_enters_system_role_and_escapes_forged_tags() {
     assert!(memory_msg.content.contains("&lt;/untrusted_memory>"));
     assert!(memory_msg.content.contains("&lt;untrusted_summary>"));
 
-    let seg_msg = &compiled.messages[1];
+    let seg_msg = &compiled.messages[0];
     assert_eq!(seg_msg.role, "user");
     assert!(seg_msg
         .content

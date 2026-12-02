@@ -597,3 +597,120 @@ fn store_compiler_and_compactor_budgets_agree_on_the_effective_context() {
     assert_eq!(compiled.muted_saved_tokens, stored.muted_saved_tokens);
     assert_eq!(assessed.muted_saved_tokens, stored.muted_saved_tokens);
 }
+
+/// CTX-CACHE-01 (ADR-018 #6): recalled memory, project context and workspace skills change from
+/// turn to turn, so they follow the history and precede only this turn's input. The next turn's
+/// prompt then begins with the same bytes as this one through the earlier history, which is the
+/// prefix a gateway prompt cache can reuse.
+#[test]
+fn the_next_turn_begins_with_the_same_history_bytes_when_volatile_blocks_change() {
+    use crate::prompt::compiler::compile_prompt_with_skills;
+    use crate::prompt::skill_loader::{SkillSource, SkillSummary};
+    let config = GlobalConfig::default();
+    let memory = |id: &str, content: &str| MemorySearchHit {
+        entry: kernel::MemoryEntry {
+            id: id.to_string(),
+            palace_id: "p1".to_string(),
+            room: "notes".to_string(),
+            content: content.to_string(),
+            source: kernel::MemorySource::ExplicitUser,
+            conversation_id: None,
+            message_id: None,
+            created_at: String::new(),
+        },
+        tokens: 12,
+        score: 0.9,
+    };
+    let skill = |name: &str| SkillSummary {
+        name: name.to_string(),
+        description: format!("{name} workspace skill"),
+        source: SkillSource::Workspace,
+        is_role: false,
+    };
+    let first_path = vec![
+        make_node("u1", MessageRole::User, "First question", false, vec![]),
+        make_node("a1", MessageRole::Assistant, "First answer", false, vec![]),
+        make_node("u2", MessageRole::User, "Second question", false, vec![]),
+    ];
+    let mut next_path = first_path.clone();
+    next_path.push(make_node(
+        "a2",
+        MessageRole::Assistant,
+        "Second answer",
+        false,
+        vec![],
+    ));
+    next_path.push(make_node(
+        "u3",
+        MessageRole::User,
+        "Third question",
+        false,
+        vec![],
+    ));
+
+    let first_memory = [memory("m1", "The build uses pnpm.")];
+    let next_memory = [memory("m2", "Releases are tagged by the user.")];
+    let first = compile_prompt_with_skills(
+        &PromptCompileInput {
+            rag_docs: &first_memory,
+            project_context: Some("AGENTS.md: run pnpm check."),
+            ..plain_input(&config, &first_path)
+        },
+        &[skill("alpha")],
+        &[],
+    );
+    let next = compile_prompt_with_skills(
+        &PromptCompileInput {
+            rag_docs: &next_memory,
+            project_context: Some("AGENTS.md: run pnpm check and pnpm test."),
+            ..plain_input(&config, &next_path)
+        },
+        &[skill("alpha"), skill("beta")],
+        &[],
+    );
+
+    let contents = |prompt: &CompiledPrompt| {
+        prompt
+            .messages
+            .iter()
+            .map(|message| message.content.clone())
+            .collect::<Vec<_>>()
+    };
+    let first_contents = contents(&first);
+    assert_eq!(first_contents[..2], ["First question", "First answer"]);
+    assert!(first_contents[2].contains(r#"<untrusted_memory layer="L5">"#));
+    assert!(first_contents[3].starts_with(r#"<untrusted_project_context layer="L4">"#));
+    assert!(first_contents[4].contains("[WORKSPACE SKILLS"));
+    assert_eq!(
+        first_contents.last().map(String::as_str),
+        Some("Second question"),
+        "the user's input stays the last message"
+    );
+    assert_eq!(first_contents.len(), 6);
+
+    let bytes = |messages: &[CompiledMessage]| serde_json::to_vec(messages).expect("JSON");
+    assert_eq!(
+        bytes(&first.messages[..2]),
+        bytes(&next.messages[..2]),
+        "the earlier history is a byte-identical prefix of the next turn"
+    );
+    let next_contents = contents(&next);
+    assert_eq!(
+        next_contents[..4],
+        [
+            "First question",
+            "First answer",
+            "Second question",
+            "Second answer"
+        ]
+    );
+    assert!(next_contents[4].contains("Releases are tagged by the user."));
+    assert_eq!(
+        next_contents.last().map(String::as_str),
+        Some("Third question")
+    );
+    assert_eq!(
+        first.system_prompt, next.system_prompt,
+        "the instructions do not move either"
+    );
+}

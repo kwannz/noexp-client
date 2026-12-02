@@ -1188,9 +1188,23 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 <a id="ctx-cache-01"></a>
 
-### CTX-CACHE-01（ADR-018 P1，未完成）：稳定前缀与 `prompt_cache_key`
+### CTX-CACHE-01（ADR-018 P1，待真机验收）：稳定前缀与 `prompt_cache_key`
 
-缺陷 #6。易变块（记忆召回、项目上下文、工作区技能）移到历史之后；请求带 `prompt_cache_key`（会话 id，截到 64 字符，pi）；预算抽屉显示缓存命中；网关拒绝该字段时停发、告知用户并记日志。真机实测第二次请求 `cached_tokens` 是否大于 0，缺凭据记未测。排在 CTX-ITEMS-01 之前，同一分支串行。
+缺陷 #6。来源：pi `prompt_cache_key = sessionId`（`packages/ai/src/api/openai-responses.ts` `buildParams`、`openai-prompt-cache.ts` 的 64 字符截断，MIT），opencode-instruction-baseline-order 只取“易变内容不放在稳定前缀里”的重排。
+
+- **重排。** `prompt/compiler.rs` 原来把记忆召回（L5）、项目上下文（L4）、工作区技能三块放在全部历史之前，每回合内容一变，从第一条消息起整个前缀都变，网关缓存无从命中。现在三块放在历史之后、本回合用户输入之前（历史末尾连续的用户消息之前；侧聊引用仍在最前）。这样上一回合发送的历史字节原样成为下一回合的前缀，用户的输入仍是模型读到的最后一条消息。与计划原文“移到历史之后”的差别：完全放在最后会让一段不可信的数据块成为最后一条消息，模型可能把它当成请求；放在本回合输入之前，缓存前缀只少上一回合的一条用户消息。系统提示词（L1–L3）本来就不含这三块，不动。
+- **缓存键。** `kernel::ModelStreamRequest` 新增 `prompt_cache_key`。根运行（`PreparedRun::sends_conversation_context()` 为真，与 CTX-ACCT-01 记录用量的条件相同）传会话 id；子运行、直接委派合成、群聊主持、辅助任务不传（它们的前缀与会话不同）。`net/responses/request.rs` 按 pi 截到前 64 个字符后写入请求体，HTTP 与 WebSocket 两种传输共用。
+- **网关拒绝。** 请求被网关以用户可修复的错误拒绝、且错误文字提到 `prompt_cache_key`（超窗 `NET-018` 除外）时，`responses::attempt` 去掉该字段立即重发一次，记 `NET-024` 警告，并通过 `on_notice` 给用户一条非终止提示（三语 `error.cacheKeyRejected*`）；`HttpModelClient` 记住拒绝，本进程之后的请求都不再携带，重启后会再试一次。其他 400 照常报错、不重发。
+- **记录与抽屉。** `StreamAttemptOutput.prompt_cache_key`（`not_sent`/`sent`/`rejected`）随每次请求的用量写入 `request_usage.prompt_cache_key`（迁移 **v049**，旧行读作 `not_sent`，它们确实没有发送）。`TokenBudget.lastRequestCache` 取会话最近一次请求的输入 token、缓存命中 token 与缓存键状态（不按上下文纪元过滤：缓存说的是发出去的字节）。预算抽屉显示“上次请求：输入 N 中缓存命中 M”，网关没报缓存数时如实说没报；缓存键被拒时另起一行“网关不支持缓存键，请求不再携带它”。
+
+**测试（先失败后修）：**
+
+- `prompt::tests_compiler::the_next_turn_begins_with_the_same_history_bytes_when_volatile_blocks_change`：两回合记忆、项目上下文、工作区技能都不同，断言第一回合的历史序列化字节是下一回合的前缀、用户输入在最后。修前失败（第一条消息是记忆块）。`tests_memory_prompt` 的 S-08 用例按新位置取记忆块。
+- `net` `responses::tests::cache_key`（真实 HTTP）：键截到 64 字符；第二次请求被 400 拒绝后去掉字段重发成功并标记 `rejected`，之后不再发送，提示只出现一次；不传键的请求标记 `not_sent`；提到别的参数的 400 不重发、不标记。
+- `run::tests_prompt_cache::the_conversation_id_is_the_cache_key_and_the_drawer_shows_the_last_request_cache`：三次真实运行对回环 Responses 对端；请求体的键等于会话 id，被拒后不再发送，`NET-024` 只在第二次运行出现且非终止；存储预算的 `lastRequestCache` 先为 `sent`、最后为 `rejected` 且带缓存命中数。
+- `store` v049 升级真实 v048 SQLite 文件；`tests/token_budget.rs` 断言抽屉字段；`tests/context-virtual-ask.test.mjs` 渲染抽屉三种状态（无记录、已发送、被拒且未报）；`tests/errors.test.mjs` 覆盖 `NET-024`；i18n 快照与出处注释更新。
+
+**未测：** 真机验收未做。没有在运行中的应用里对 ai.noexp.net 以同一会话连发两次前缀相同的请求、看第二次的 `cached_tokens` 是否大于 0，也没有确认网关是否接受 `prompt_cache_key`（本次为无界面的子代理，未读取应用保存的凭据）。抽屉的缓存行在桌面版和浏览器版都还没看过。状态为“代码完成，待真机验收”。
 
 <a id="ctx-items-01"></a>
 

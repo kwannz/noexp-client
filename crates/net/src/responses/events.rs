@@ -567,6 +567,7 @@ impl<'a> Accumulator<'a> {
             cancelled,
             output_limited: self.output_limited,
             context_overflow: false,
+            prompt_cache_key: kernel::PromptCacheKey::NotSent,
         })
     }
 }

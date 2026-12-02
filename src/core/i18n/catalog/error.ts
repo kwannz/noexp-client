@@ -226,6 +226,16 @@ export const errorCatalog = {
     zhCN: "这条回复中已完成步骤的文字会保留，之后的请求仍会发送。请把较长的消息排除出上下文、开启新对话，或换用窗口更大的模型。",
     zhTW: "這則回覆中已完成步驟的文字會保留，之後的請求仍會傳送。請把較長的訊息排除出上下文、開啟新對話，或換用視窗更大的模型。",
   },
+  "error.cacheKeyRejected.summary": {
+    en: "The gateway does not support a prompt cache key.",
+    zhCN: "网关不支持缓存键。",
+    zhTW: "閘道不支援快取鍵。",
+  },
+  "error.cacheKeyRejected.next": {
+    en: "The request was sent again without it, and later requests leave it out. Nothing else changes.",
+    zhCN: "这次请求已去掉它重新发送，之后的请求也不再携带。其他不受影响。",
+    zhTW: "這次請求已去掉它重新傳送，之後的請求也不再攜帶。其他不受影響。",
+  },
   "error.contextSilentOverflow.summary": {
     en: "The gateway reported more input for this request than the model's context window holds.",
     zhCN: "网关回报这次请求的输入量超过了模型的上下文窗口。",

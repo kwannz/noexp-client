@@ -484,7 +484,8 @@ pub fn compile_prompt_with_skills(
 
 /// Single-pass prompt & layered `TokenBudget` compiler taking [`PromptCompileInput`] (M20 §1-2).
 /// Guarantees `<untrusted_project_context>` NEVER enters `system_prompt`, appears strictly as a
-/// `role: "user"` message after L4/L5 blocks and before history, and is counted in `TokenBudget`.
+/// `role: "user"` message after the history and before this turn's input (CTX-CACHE-01), and is
+/// counted in `TokenBudget`.
 pub fn compile_prompt_with_segments(input: &PromptCompileInput<'_>) -> CompiledPrompt {
     compile_prompt_with_skills(input, &[], &[])
 }
@@ -548,7 +549,10 @@ pub(crate) fn compile_prompt_with_base_system(
 
     // L5 (recalled memory), L4 project context, and compacted segments
     // MUST NEVER be emitted as `role: "system"` (Section 6.4 / S-08 / M20 §1).
-    let mut messages: Vec<CompiledMessage> = Vec::new();
+    // CTX-CACHE-01: recalled memory, project context and workspace skills change from turn to
+    // turn, so they go after the history, just before this turn's input. The earlier history
+    // then keeps the same bytes from one request to the next, which a prompt cache can reuse.
+    let mut volatile: Vec<CompiledMessage> = Vec::new();
 
     let mut rag_tokens: usize = 0;
     if !rag_docs.is_empty() && rag_budget_tokens > 0 {
@@ -556,7 +560,7 @@ pub(crate) fn compile_prompt_with_base_system(
         if !selected_rag.is_empty() {
             let rag_block = format_rag_section(&selected_rag);
             rag_tokens = estimate_tokens(&rag_block) as usize;
-            messages.push(CompiledMessage {
+            volatile.push(CompiledMessage {
                 role: "user".to_string(),
                 content: rag_block,
                 attachments: Vec::new(),
@@ -565,7 +569,7 @@ pub(crate) fn compile_prompt_with_base_system(
     }
 
     if let Some(pc_block) = project_context_msg {
-        messages.push(CompiledMessage {
+        volatile.push(CompiledMessage {
             role: "user".to_string(),
             content: pc_block,
             attachments: Vec::new(),
@@ -573,16 +577,19 @@ pub(crate) fn compile_prompt_with_base_system(
     }
 
     if let Some(ref ws_skills_block) = base.untrusted_workspace_skills {
-        messages.push(CompiledMessage {
+        volatile.push(CompiledMessage {
             role: "user".to_string(),
             content: ws_skills_block.clone(),
             attachments: Vec::new(),
         });
     }
 
+    let mut messages: Vec<CompiledMessage> = Vec::new();
     if let Some(reference) = side_reference {
         messages.push(reference.message);
     }
+    // Where this turn's input begins: after the last message that is not the user's own.
+    let mut input_start = messages.len();
     for entry in &context.entries {
         let node = match *entry {
             ContextEntry::Summary(seg) => {
@@ -602,6 +609,7 @@ pub(crate) fn compile_prompt_with_base_system(
                     ),
                     attachments: Vec::new(),
                 });
+                input_start = messages.len();
                 continue;
             }
             ContextEntry::Message(node) => node,
@@ -639,7 +647,11 @@ pub(crate) fn compile_prompt_with_base_system(
             content,
             attachments: node.attachments.clone(),
         });
+        if node.role != MessageRole::User {
+            input_start = messages.len();
+        }
     }
+    messages.splice(input_start..input_start, volatile);
 
     budget.rag_tokens = rag_tokens;
     budget.settle_total();

@@ -76,6 +76,7 @@ impl RunEngine {
                 &prepared.assistant_message_id,
                 context_epoch,
                 usage,
+                output.prompt_cache_key,
             ) {
                 tracing::warn!(
                     code = "CTX-014",
@@ -167,6 +168,7 @@ impl RunEngine {
                     output_limited: false,
                     responses_output: Vec::new(),
                     context_overflow: false,
+                    prompt_cache_key: kernel::PromptCacheKey::NotSent,
                 });
             }
 
@@ -228,6 +230,11 @@ impl RunEngine {
                 input: input.into(),
                 tools,
                 reasoning_effort: prepared.reasoning_effort,
+                // pi `prompt_cache_key = sessionId`: only requests that send this conversation's
+                // own context share its prefix, so sub-runs and synthesis send no key.
+                prompt_cache_key: prepared_snapshot
+                    .sends_conversation_context()
+                    .then_some(prepared_snapshot.conversation_id.as_str()),
             };
 
             let on_parsed = |reasoning: &str, content: &str| {
@@ -386,24 +393,25 @@ impl RunEngine {
                         );
 
                         tokio::select! {
-                            biased;
-                            _ = prepared.cancel_rx.changed() => {
-                                if *prepared.cancel_rx.borrow() {
-                                    return Ok(StreamAttemptOutput {
-                                        content: attempt_err.partial_content,
-                                        reasoning: attempt_err.partial_reasoning,
-                                        tool_calls: Vec::new(),
-                                        reported_usage: GatewayReportedUsage::default(),
-                                        request_usages: Vec::new(),
-                                        cancelled: true,
-                                        output_limited: false,
-                                        responses_output: Vec::new(),
-                                        context_overflow: false,
-                                    });
+                                biased;
+                                _ = prepared.cancel_rx.changed() => {
+                                    if *prepared.cancel_rx.borrow() {
+                                        return Ok(StreamAttemptOutput {
+                                            content: attempt_err.partial_content,
+                                            reasoning: attempt_err.partial_reasoning,
+                                            tool_calls: Vec::new(),
+                                            reported_usage: GatewayReportedUsage::default(),
+                                            request_usages: Vec::new(),
+                                            cancelled: true,
+                                            output_limited: false,
+                                            responses_output: Vec::new(),
+                                            context_overflow: false,
+                        prompt_cache_key: kernel::PromptCacheKey::NotSent,
+                                        });
+                                    }
                                 }
+                                _ = tokio::time::sleep(backoff) => {}
                             }
-                            _ = tokio::time::sleep(backoff) => {}
-                        }
                         continue;
                     }
 

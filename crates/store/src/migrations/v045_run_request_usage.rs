@@ -126,6 +126,7 @@ mod tests {
                 "a1",
                 store.context_epoch("chat").expect("epoch"),
                 &usage,
+                kernel::PromptCacheKey::Sent,
             )
             .expect("record");
         let reported = store.reported_context("chat").expect("reported");

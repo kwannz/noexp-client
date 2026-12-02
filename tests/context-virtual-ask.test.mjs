@@ -251,6 +251,41 @@ test("[GOV-045] stored budget shows the system protocol as unmeasured; a run bud
   assert.doesNotMatch(reportedHtml, /Excludes the system protocol|Estimated: the gateway/);
 });
 
+test("[CTX-CACHE-01] the context drawer shows the last request's cached tokens and a refused cache key", async () => {
+  const drawerMod = await loadTsModule(
+    "src/features/context/TokenBudgetDrawer.tsx",
+    "tokenBudgetDrawer-cache.mjs",
+  );
+  const base = {
+    systemProtocolTokens: 0, globalRulesTokens: 13, skillTokens: 53, historyTokens: 356,
+    mutedSavedTokens: 0, compactedSavedTokens: 0, activeCompactionsCount: 0, summaryTokens: 20,
+    ragTokens: 0, storedOutputsCount: 0, contextWindow: 128000, windowIsEstimated: false,
+    reportedContextTokens: 1510, trailingEstimateTokens: 0, totalContextTokens: 1510,
+    utilizationPct: 1.18,
+  };
+  const render = (budget) =>
+    renderToStaticMarkup(
+      React.createElement(drawerMod.TokenBudgetDrawer, {
+        open: true, onClose: () => {}, budget, activePath: [],
+        onToggleMute: () => {}, onCompactHistory: async () => {},
+      }),
+    );
+  const none = render({ ...base, lastRequestCache: null });
+  assert.doesNotMatch(none, /Last request|prompt cache key/);
+  const sent = render({
+    ...base,
+    lastRequestCache: { inputTokens: 1500, cachedTokens: 1152, cacheKey: "sent" },
+  });
+  assert.match(sent, /Last request: 1\.2k of 1\.5k input tokens read from the gateway cache|Last request: 1,152 of 1,500 input tokens read from the gateway cache/);
+  assert.doesNotMatch(sent, /does not support a prompt cache key/);
+  const refused = render({
+    ...base,
+    lastRequestCache: { inputTokens: 1500, cachedTokens: null, cacheKey: "rejected" },
+  });
+  assert.match(refused, /Last request: the gateway did not report cached tokens/);
+  assert.match(refused, /The gateway does not support a prompt cache key; requests are sent without it/);
+});
+
 test("[C-05] context drawer summarizes per-level compaction savings and provides 1-click segment restore", async () => {
   const { summarizeCompactionSegments } = await loadTsModule(
     "src/features/context/contextLogic.ts",

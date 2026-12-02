@@ -164,6 +164,8 @@ pub struct HttpModelClient {
     metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, Vec<ModelSpec>)>>>,
     pub(crate) first_byte_timeout: Duration,
     pub(crate) chunk_idle_timeout: Duration,
+    /// Set once the gateway refused `prompt_cache_key` (CTX-CACHE-01); kept for the process.
+    cache_key_rejected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, feature = "test-gateway"))]
     test_origin: Option<String>,
 }
@@ -212,6 +214,7 @@ impl HttpModelClient {
             metadata: Default::default(),
             first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
             chunk_idle_timeout: DEFAULT_CHUNK_IDLE_TIMEOUT,
+            cache_key_rejected: Default::default(),
             #[cfg(any(test, feature = "test-gateway"))]
             test_origin: None,
         })
@@ -249,6 +252,16 @@ impl HttpModelClient {
             ));
         }
         Ok(kernel::DEFAULT_GATEWAY_URL)
+    }
+
+    pub(crate) fn cache_key_rejected(&self) -> bool {
+        self.cache_key_rejected
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn reject_cache_key(&self) {
+        self.cache_key_rejected
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn client(&self) -> &reqwest::Client {

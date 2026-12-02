@@ -623,6 +623,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.contextOverflowFailed.next"),
     };
   }
+  if (code === "NET-024") {
+    return {
+      summary: t("error.cacheKeyRejected.summary"),
+      nextStep: t("error.cacheKeyRejected.next"),
+    };
+  }
   if (code === "CTX-021") {
     return {
       summary: t("error.contextSilentOverflow.summary"),

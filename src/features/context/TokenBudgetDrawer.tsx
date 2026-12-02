@@ -87,6 +87,8 @@ export function TokenBudgetDrawer({
     budget?.compactedSavedTokens ?? compactionBreakdown.totalSavedTokens;
 
   const budgetDisplay = resolveBudgetWindowDisplay(budget);
+  // CTX-CACHE-01: the prompt cache figures of the conversation's last request.
+  const lastRequestCache = budget?.lastRequestCache ?? null;
   const total = budgetDisplay.totalTokens;
   const pct = budgetDisplay.utilizationPct;
 
@@ -288,6 +290,22 @@ export function TokenBudgetDrawer({
               )}
             </div>
           ))}
+
+          {lastRequestCache && (
+            <div className="pt-2 mt-2 border-t border-hairline space-y-0.5 text-[11px] text-ink-muted">
+              <div>
+                {lastRequestCache.cachedTokens !== null && lastRequestCache.inputTokens !== null
+                  ? t("budget.cacheLastRequest", {
+                      cached: formatTokens(lastRequestCache.cachedTokens),
+                      input: formatTokens(lastRequestCache.inputTokens),
+                    })
+                  : t("budget.cacheNotReported")}
+              </div>
+              {lastRequestCache.cacheKey === "rejected" && (
+                <div className="text-accent-warm">{t("budget.cacheKeyRejected")}</div>
+              )}
+            </div>
+          )}
 
           <div className="pt-2 mt-2 border-t border-hairline space-y-1.5 text-[12px]">
             <div className="flex items-center justify-between">

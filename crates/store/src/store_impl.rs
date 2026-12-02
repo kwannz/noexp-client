@@ -1,7 +1,7 @@
 use kernel::{
     AppResult, Attachment, CompactionSegment, Conversation, ConversationTreeView,
-    GatewayReportedUsage, GlobalConfig, MessageNode, MessageRole, ReportedContext, RunTraceEvent,
-    Skill, SshHostConfig, Store, StoredOutput, TokenBudget, TokenUsage,
+    GatewayReportedUsage, GlobalConfig, MessageNode, MessageRole, PromptCacheKey, ReportedContext,
+    RunTraceEvent, Skill, SshHostConfig, Store, StoredOutput, TokenBudget, TokenUsage,
 };
 
 use crate::sqlite::SqliteStore;
@@ -195,6 +195,7 @@ impl Store for SqliteStore {
         message_id: &str,
         context_epoch: i64,
         usage: &GatewayReportedUsage,
+        cache_key: PromptCacheKey,
     ) -> AppResult<()> {
         SqliteStore::record_request_usage(
             self,
@@ -203,6 +204,7 @@ impl Store for SqliteStore {
             message_id,
             context_epoch,
             usage,
+            cache_key,
         )
     }
 

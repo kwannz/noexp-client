@@ -181,6 +181,7 @@ impl<'a> EffectiveContext<'a> {
             reported_context_tokens: measured.map(|(reported, _)| reported),
             trailing_estimate_tokens: measured.map_or(0, |(_, trailing)| trailing),
             window_is_estimated: layers.window_is_estimated,
+            last_request_cache: None,
         };
         budget.settle_total();
         budget

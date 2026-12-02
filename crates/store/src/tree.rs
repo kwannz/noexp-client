@@ -277,17 +277,17 @@ impl TreeEngine {
             .count_stored_outputs_for_conversation(&conversation.id)?;
         let segments = self.store.list_compaction_segments(&conversation.id)?;
         let reported = self.store.reported_context(&conversation.id)?;
-        Ok(
-            effective_context(active_path, &segments).budget(BudgetLayers {
-                system_protocol_tokens: 0,
-                global_rules_tokens: estimate_tokens(&config.global_user_rules),
-                skill_tokens: preset_prompt.as_deref().map_or(0, estimate_tokens),
-                stored_outputs_count,
-                context_window,
-                window_is_estimated,
-                reported: &reported,
-            }),
-        )
+        let mut budget = effective_context(active_path, &segments).budget(BudgetLayers {
+            system_protocol_tokens: 0,
+            global_rules_tokens: estimate_tokens(&config.global_user_rules),
+            skill_tokens: preset_prompt.as_deref().map_or(0, estimate_tokens),
+            stored_outputs_count,
+            context_window,
+            window_is_estimated,
+            reported: &reported,
+        });
+        budget.last_request_cache = self.store.last_request_cache(&conversation.id)?;
+        Ok(budget)
     }
 }
 

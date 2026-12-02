@@ -98,6 +98,7 @@ pub(super) async fn stream(
     idle: Duration,
     cancel: &mut watch::Receiver<bool>,
     emit: OnDelta<'_>,
+    send_cache_key: bool,
 ) -> Result<Outcome, StreamAttemptError> {
     let deadline = tokio::time::Instant::from_std(first);
     let mut acc = Accumulator::new(req.on_accepted);
@@ -113,7 +114,7 @@ pub(super) async fn stream(
     if lane.http_only {
         return Ok(Outcome::UseHttp { notify: false });
     }
-    let mut body = CreateResponse::from(req);
+    let mut body = CreateResponse::new(req, send_cache_key);
     let full = body.input.clone();
     let scope = kernel::sha256_hex(req.config.api_key.as_bytes());
     if lane

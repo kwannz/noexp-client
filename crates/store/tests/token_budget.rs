@@ -1,7 +1,8 @@
 //! GOV-013: `get_token_budget` through a real SQLite file, pinned to the values the store
 //! produced before the counting rules moved to `kernel::text`, so the move is behaviour-neutral.
 use kernel::{
-    Attachment, CompactionLevel, CompactionSegment, GatewayReportedUsage, GlobalConfig, MessageRole,
+    Attachment, CompactionLevel, CompactionSegment, GatewayReportedUsage, GlobalConfig,
+    LastRequestCache, MessageRole, PromptCacheKey,
 };
 use store::{SecretBackendMode, SqliteStore, TreeEngine};
 
@@ -125,6 +126,7 @@ fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
     let expected = serde_json::json!({
         "activeCompactionsCount": 1, "compactedSavedTokens": 31,
         "contextWindow": 1050000, "globalRulesTokens": 13, "historyTokens": 363,
+        "lastRequestCache": null,
         "mutedSavedTokens": 87, "ragTokens": 0, "reportedContextTokens": null,
         "skillTokens": 53, "storedOutputsCount": 0, "summaryTokens": 9,
         "systemProtocolTokens": 0, "totalContextTokens": 438, "trailingEstimateTokens": 0,
@@ -146,6 +148,7 @@ fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
                 cached_tokens: Some(4_096),
                 reasoning_tokens: Some(64),
             },
+            PromptCacheKey::Sent,
         )
         .expect("request usage");
     let measured = tree.get_token_budget(&conv.id).expect("measured budget");
@@ -157,5 +160,14 @@ fn token_budget_with_attachments_segments_and_reported_usage_is_stable() {
             measured.history_tokens
         ),
         (Some(5_250), 0, 5_250, 363)
+    );
+    // CTX-CACHE-01: the drawer shows the cache figures of that last request.
+    assert_eq!(
+        measured.last_request_cache,
+        Some(LastRequestCache {
+            input_tokens: Some(5_000),
+            cached_tokens: Some(4_096),
+            cache_key: PromptCacheKey::Sent,
+        })
     );
 }

@@ -24,10 +24,11 @@ pub use env::home_dir;
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
     AskResolvedPayload, ComputerControlPayload, ConversationTitleUpdatedPayload,
-    ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage, MemoryRememberedPayload,
-    ModelStreamRequest, RunAttemptResetPayload, RunDeltaPayload, RunDonePayload, RunErrorPayload,
-    RunEvent, RunPhasePayload, RunUsagePayload, SshRawOutput, StreamAttemptError,
-    StreamAttemptOutput, TerminalStreamChunkPayload, ToolCallRequest, CONTEXT_OVERFLOW_CODE,
+    ConversationWorkspaceCreatedPayload, EventSink, GatewayReportedUsage, LastRequestCache,
+    MemoryRememberedPayload, ModelStreamRequest, PromptCacheKey, RunAttemptResetPayload,
+    RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhasePayload, RunUsagePayload,
+    SshRawOutput, StreamAttemptError, StreamAttemptOutput, TerminalStreamChunkPayload,
+    ToolCallRequest, CONTEXT_OVERFLOW_CODE,
 };
 pub use group::*;
 pub use ports::{
