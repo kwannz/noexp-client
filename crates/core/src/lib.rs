@@ -17,8 +17,7 @@ pub use guard::{
     AskGate, AskOutcome,
 };
 pub use prompt::{
-    compile_prompt, compile_prompt_with_rag, compile_prompt_with_segments,
-    enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt, PromptCompileInput,
+    compile_prompt_with_segments, enhance_prompt_via_gateway, CompiledMessage, CompiledPrompt, PromptCompileInput,
 };
 pub use run::{
     RunEngine, LoopGuard, PreparedRun, RunOutcome, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,

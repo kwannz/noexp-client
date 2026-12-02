@@ -35,6 +35,29 @@ fn make_node(
     }
 }
 
+/// Production-path input with no segments, recall, project context, plan or runtime info,
+/// using the config's default permission mode; each test overrides only what it exercises.
+fn plain_input<'a>(config: &'a GlobalConfig, active_path: &'a [MessageNode]) -> PromptCompileInput<'a> {
+    PromptCompileInput {
+        config,
+        preset: None,
+        rolling_summary: None,
+        active_path,
+        segments: &[],
+        rag_docs: &[],
+        stored_outputs_count: 0,
+        context_window: 128_000,
+        calibration_factor: 1.0,
+        window_is_estimated: false,
+        enable_thinking: false,
+        enable_browser: false,
+        mode: config.default_permission_mode,
+        runtime_info: "",
+        project_context: None,
+        active_plan: None,
+    }
+}
+
 #[test]
 fn four_layer_priority_muted_filter_summary_and_attachments() {
     let config = GlobalConfig {
@@ -83,15 +106,13 @@ fn four_layer_priority_muted_filter_summary_and_attachments() {
         ),
     ];
 
-    let compiled = compile_prompt(
-        &config,
-        Some(code_review),
-        Some("Earlier we agreed on SQLite WAL mode."),
-        &nodes,
-        200_000,
-        true,
-        false,
-    );
+    let compiled = compile_prompt_with_segments(&PromptCompileInput {
+        preset: Some(code_review),
+        rolling_summary: Some("Earlier we agreed on SQLite WAL mode."),
+        context_window: 200_000,
+        enable_thinking: true,
+        ..plain_input(&config, &nodes)
+    });
 
     let idx_l1 = compiled
         .system_prompt
@@ -279,7 +300,7 @@ fn prompt_compile_input_isolates_project_context_counts_budget_and_injects_activ
 }
 
 #[test]
-fn compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget() {
+fn recalled_memories_are_packed_as_untrusted_l5_and_tracked_in_budget() {
     let config = GlobalConfig::default();
     let nodes = vec![make_node(
         "m1",
@@ -322,17 +343,12 @@ fn compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget() {
         },
     ];
 
-    let compiled = compile_prompt_with_rag(
-        &config,
-        None,
-        Some("Goal: tune SQLite storage."),
-        &nodes,
-        &rag_docs,
-        3,
-        128_000,
-        false,
-        false,
-    );
+    let compiled = compile_prompt_with_segments(&PromptCompileInput {
+        rolling_summary: Some("Goal: tune SQLite storage."),
+        rag_docs: &rag_docs,
+        stored_outputs_count: 3,
+        ..plain_input(&config, &nodes)
+    });
 
     assert_eq!(compiled.messages.len(), 3);
     assert_eq!(compiled.messages[0].role, "user");
@@ -348,12 +364,15 @@ fn compile_prompt_with_rag_packs_mmr_docs_and_tracks_budget() {
 #[test]
 fn on_demand_tool_disclosure_activates_for_browser_flag_or_preset() {
     let config = GlobalConfig::default();
-    let compiled_disabled = compile_prompt(&config, None, None, &[], 128_000, false, false);
+    let compiled_disabled = compile_prompt_with_segments(&plain_input(&config, &[]));
     assert!(!compiled_disabled
         .system_prompt
         .contains("Disclosed Tools (on-demand only):"));
 
-    let compiled_enabled = compile_prompt(&config, None, None, &[], 128_000, false, true);
+    let compiled_enabled = compile_prompt_with_segments(&PromptCompileInput {
+        enable_browser: true,
+        ..plain_input(&config, &[])
+    });
     assert!(compiled_enabled
         .system_prompt
         .contains("Disclosed Tools (on-demand only):"));
