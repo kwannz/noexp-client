@@ -15,7 +15,8 @@ async function loadUiHarness() {
     OUT_DIR,
     "motion-smoothness-harness",
     [
-      `export { Button, Dialog, Meter, prefersReducedMotion, runAnimatedMountEffect } from "@/ui/primitives";`,
+      `export { Button, Dialog, Meter } from "@/ui/primitives";`,
+      `export { prefersReducedMotion, runAnimatedMountEffect } from "@/ui/motion";`,
       `export { SplitWorkspace } from "@/app/SplitWorkspace";`,
       `export { TopNav } from "@/app/TopNav";`,
       `export { I18nProvider } from "@/core/i18n";`,
