@@ -545,13 +545,20 @@ impl KeyringSecretStore {
             },
         };
         // Keychain is healthy; a fallback file left by a degraded run is folded into the entry
-        // (slot by slot) and removed once the entry is written.
-        let fallback = match self.read_fallback_file()? {
-            Some(raw) => Some(
-                self.parse_document(&raw, GATEWAY_ORIGIN, "fallback file")?
-                    .document,
-            ),
-            None => None,
+        // (slot by slot) and removed once the entry is written. A fallback file that cannot be
+        // read holds nothing this build can use: it is reported, left as it is, and the
+        // keychain entry is used.
+        let (fallback, ignored) = match self.fallback_document() {
+            Ok(fallback) => (fallback, None),
+            Err(err) => {
+                tracing::error!(
+                    code = %err.code(),
+                    error = %err,
+                    fallback = %self.fallback_path.display(),
+                    "The local 0600 secret fallback file cannot be read; it was left unchanged and the OS keychain entry is used"
+                );
+                (None, Some(err))
+            }
         };
         if let Some(fallback) = &fallback {
             parsed.document.absorb_fallback(fallback, GATEWAY_ORIGIN);
@@ -559,10 +566,13 @@ impl KeyringSecretStore {
         let content = (!parsed.document.is_empty()).then(|| Secret::new(parsed.document.encode()));
         if !parsed.legacy && fallback.is_none() {
             self.degraded.store(false, Ordering::Relaxed);
-            self.record_op(SecretLastOp::Succeeded {
-                op: "read".to_string(),
-                backend: "os_keychain".to_string(),
-            });
+            match &ignored {
+                Some(err) => self.record_failure("read", err),
+                None => self.record_op(SecretLastOp::Succeeded {
+                    op: "read".to_string(),
+                    backend: "os_keychain".to_string(),
+                }),
+            }
             return Ok(content);
         }
 
@@ -577,6 +587,8 @@ impl KeyringSecretStore {
                     op: "write".to_string(),
                     backend: "os_keychain".to_string(),
                 });
+                // The file left behind holds the same slot the entry now holds, so it does
+                // not override anything on the next start; the next write removes it again.
                 if fallback.is_some() {
                     if let Err(err) = self.remove_fallback_file() {
                         tracing::warn!(
@@ -584,7 +596,11 @@ impl KeyringSecretStore {
                             error = %err,
                             "Moved the fallback secret into the OS keychain entry but failed to remove the fallback file"
                         );
+                        self.record_failure("write", &err);
                     }
+                }
+                if let Some(err) = &ignored {
+                    self.record_failure("read", err);
                 }
             }
             Err(err) => {
@@ -632,12 +648,13 @@ impl KeyringSecretStore {
                     op: op.to_string(),
                     backend: "os_keychain".to_string(),
                 });
-                if let Err(err) = self.remove_fallback_file() {
-                    tracing::warn!(
-                        code = "STO-014",
-                        error = %err,
-                        "Stored the key entry in the OS keychain but failed to remove the old fallback file"
-                    );
+                if let Err(err) = self.retire_fallback_file() {
+                    // The entry holds the change, but the file left behind would bring the old
+                    // slot back on the next start: the change is not reported as done.
+                    *guard = SecretCache::Loaded(content);
+                    self.degraded.store(true, Ordering::Relaxed);
+                    self.record_failure(op, &err);
+                    return Err(err);
                 }
             }
             Err(err) => {
@@ -649,6 +666,48 @@ impl KeyringSecretStore {
             }
         }
         *guard = SecretCache::Loaded(content);
+        Ok(())
+    }
+
+    /// The fallback file as a slot document, `None` when there is none.
+    fn fallback_document(&self) -> AppResult<Option<GatewayDocument>> {
+        match self.read_fallback_file()? {
+            Some(raw) => Ok(Some(
+                self.parse_document(&raw, GATEWAY_ORIGIN, "fallback file")?
+                    .document,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// Removes the fallback file after the keychain entry was written. Failing to remove a file
+    /// that is still a readable slot document is an error: it is folded over the entry on the
+    /// next start. A path that holds no readable document (a directory, unreadable bytes) is
+    /// never folded in, so failing to remove it is only logged.
+    fn retire_fallback_file(&self) -> AppResult<()> {
+        let Err(err) = self.remove_fallback_file() else {
+            return Ok(());
+        };
+        let still_folded_in = matches!(
+            self.read_fallback_file()
+                .map(|raw| raw.map(|raw| GatewayDocument::parse(&raw, GATEWAY_ORIGIN).is_ok())),
+            Ok(Some(true))
+        );
+        if still_folded_in {
+            tracing::error!(
+                code = "STO-014",
+                error = %err,
+                fallback = %self.fallback_path.display(),
+                "Stored the key entry in the OS keychain but the old fallback file could not be removed and would replace it on the next start"
+            );
+            return Err(err);
+        }
+        tracing::warn!(
+            code = "STO-014",
+            error = %err,
+            fallback = %self.fallback_path.display(),
+            "Stored the key entry in the OS keychain; the unreadable fallback path could not be removed and is ignored"
+        );
         Ok(())
     }
 

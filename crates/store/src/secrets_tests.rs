@@ -615,3 +615,112 @@ fn a_temporary_copy_left_by_a_crash_is_removed_on_delete_and_on_keychain_load() 
     assert_eq!(store.get_api_key().unwrap(), None);
     assert!(leftover_temporary_copies(root.path()).is_empty());
 }
+
+#[test]
+fn an_entry_the_other_build_made_newer_or_unreadable_after_loading_is_never_overwritten() {
+    for (stored, code) in [
+        (r#"{"v":2,"gateways":{}}"#, "STO-025"),
+        ("{broken", "STO-026"),
+    ] {
+        let root = tempdir().expect("tempdir");
+        let keychain = Keychain::holding(
+            &serde_json::json!({"v": 1, "gateways": {
+                kernel::GATEWAY_ORIGIN: {"api_key": "sk-loaded"},
+            }})
+            .to_string(),
+        );
+        let store = store_on(&keychain, root.path());
+        assert_eq!(store.get_api_key().unwrap().as_deref(), Some("sk-loaded"));
+
+        // The other build, running at the same time, upgrades or corrupts the shared entry.
+        keychain
+            .inner
+            .set_password(KEYRING_SERVICE, DEFAULT_KEYRING_ACCOUNT, stored)
+            .unwrap();
+        assert_eq!(store.set_api_key("sk-new").unwrap_err().code(), code);
+        assert_eq!(keychain.value().as_deref(), Some(stored));
+        assert_eq!(store.delete_api_key().unwrap_err().code(), code);
+        assert_eq!(keychain.value().as_deref(), Some(stored));
+        // The cached older copy is no longer handed out.
+        assert_eq!(store.get_api_key().unwrap_err().code(), code);
+        assert!(!root.path().join(FALLBACK_SECRET_FILE_NAME).exists());
+    }
+}
+
+#[test]
+fn an_unreadable_fallback_file_never_blocks_a_working_keychain_key() {
+    let entry = serde_json::json!({"v": 1, "gateways": {
+        kernel::GATEWAY_ORIGIN: {"api_key": "sk-keychain"},
+    }})
+    .to_string();
+    let cases: [(&str, fn(&Path)); 3] = [
+        ("not JSON", |path| std::fs::write(path, "{broken").unwrap()),
+        ("newer document", |path| {
+            std::fs::write(path, r#"{"v":2,"gateways":{}}"#).unwrap()
+        }),
+        ("directory", |path| {
+            std::fs::create_dir(path).unwrap();
+            std::fs::write(path.join("keep"), "x").unwrap();
+        }),
+    ];
+    for (case, make) in cases {
+        let root = tempdir().expect("tempdir");
+        make(&root.path().join(FALLBACK_SECRET_FILE_NAME));
+        let keychain = Keychain::holding(&entry);
+        let store = store_on(&keychain, root.path());
+        assert_eq!(
+            store.get_api_key().unwrap().as_deref(),
+            Some("sk-keychain"),
+            "{case}"
+        );
+        assert!(
+            matches!(store.last_op(), SecretLastOp::Failed { op, .. } if op == "read"),
+            "{case}: the ignored file is reported"
+        );
+        store.set_api_key("sk-replaced").unwrap();
+        assert_eq!(
+            keychain.document()["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
+            "sk-replaced",
+            "{case}"
+        );
+        assert_eq!(
+            store.get_api_key().unwrap().as_deref(),
+            Some("sk-replaced"),
+            "{case}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fallback_file_left_behind_by_a_keychain_write_is_reported_not_hidden() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempdir().expect("tempdir");
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let keychain = Arc::new(Keychain::default());
+    let store = store_on(&keychain, &data);
+    assert_eq!(store.get_api_key().unwrap(), None);
+
+    // A read-before-write failure sends the key only to this build's fallback file.
+    keychain.refuse_reads.store(true, Ordering::SeqCst);
+    store.set_api_key("sk-old").unwrap();
+    keychain.refuse_reads.store(false, Ordering::SeqCst);
+    assert!(data.join(FALLBACK_SECRET_FILE_NAME).exists());
+
+    // The keychain works again but the fallback file can no longer be removed.
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let deleted = store.delete_api_key();
+    let replaced = store.set_api_key("sk-new");
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // The stale file would bring the old key back on the next start, so neither change is
+    // reported as done.
+    assert_eq!(deleted.unwrap_err().code(), "STO-014");
+    assert_eq!(replaced.unwrap_err().code(), "STO-014");
+    assert!(store.is_degraded());
+    assert!(matches!(
+        store.last_op(),
+        SecretLastOp::Failed { error_code, .. } if error_code == "STO-014"
+    ));
+}
