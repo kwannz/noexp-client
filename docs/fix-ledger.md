@@ -536,3 +536,9 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 ### STALE-PAGE-01（UI-001）：服务端升级后，仍开着的旧页面用旧包渲染新后端的响应
 
 服务端升级后，之前打开的 Web 页面仍运行旧前端包，事件流重连到新后端后白屏，控制台报 `Cannot read properties of undefined (reading 'slice')`，记为 UI-001。出错处是旧包顶栏的 `activeModel.tags.slice(0, 2)`：GW-MODELS（b6cee7bc）从 `ModelSpec` 删除了 `tags`，新后端的模型不再带这个字段；当前源码已不再读取它，`src/core/bindings` 中也没有可选的列表字段被 `.slice` 读取，因此不加防御代码。旧包无法事后修复，修复针对当前及以后的前端：服务端此前没有任何构建标识（`CARGO_PKG_VERSION` 固定为 0.1.0，不能区分构建）。现在每次 `vite build` 生成一个构建标识，编译进前端包（`__NOEXP_BUILD__`）并写入 `dist/build-id.txt`；服务端在每次 `/api/events` 连接时读取它并放在 `x-noexp-build` 响应头里；页面在事件流每次（重新）连接时比较，不一致即停止事件流、不再重连，并显示不可关闭的"noexp 已更新，请重新加载后继续"横幅和重新加载按钮（三种语言）。开发服务器和不是 `vite build` 产出的 dist 没有标识，此时不比较并记一条警告。失败测试 `tests/stale-page-build.test.mjs`：真实服务端提供 `build-new`，构建相同的页面保持连接、无横幅；构建为 `build-old` 的页面出现横幅且事件流只连一次。修前因横幅组件与比较逻辑不存在而失败，修后通过；`tests/http-resync-real.test.mjs` 与 `cargo test -p server --test http_shell` 仍通过。真机双形态验收未做（本卡在隔离工作树中运行，无运行中的应用）。
+
+<a id="merge-fix-01"></a>
+
+### MERGE-FIX-01：`[SSH-01-UI]`（390px）在合并后的树上间歇失败
+
+合并 LAN-HARDEN-01、B7-01、PICKER-RACE-01、SCHED-ERR-02、TEST-NAME-01、STALE-PAGE-01 后复查，`tests/ssh-environment-real.test.mjs` 的 390px 用例 12 次中失败 5 次，产品代码无误，是测试自身的两处等待不足。其一：PICKER-RACE-01 之后用户输入的路径不再被首次列表改写，旧的等待条件"路径框以文件夹名结尾"在"浏览"应答之前就已成立；测试随即删除该文件夹，浏览以 APP-502 失败，"打开此文件夹"一直禁用（插桩确认删除时选择器 5/5 仍在加载）。其二：测试在选择器的首次列表加载期间就全选并输入，列表应答落在全选与输入之间，路径框变成主目录接上所输入的路径。修复只改测试：输入前等待选择器结束首次加载，浏览后等待加载结束且"打开此文件夹"可用。修后该用例连跑 10 次通过。LAN-HARDEN-01 与 STALE-PAGE-01 在 `httpShell.ts` 与会话路由上的组合未发现问题（`lanMode` 只在 `ensureSession` 读取，构建号只在事件流连接时比对，互不依赖）。

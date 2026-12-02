@@ -388,6 +388,20 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
       await page.call("Input.insertText", { text });
     };
     const trigger = () => page.evaluate('document.querySelector("[data-testid=environment-switcher]")?.textContent ?? ""');
+    // Typing while the picker's opening listing is in flight races that listing for the field.
+    const pickerIdle = () => until(() => page.evaluate(`(() => {
+      const dialog = document.querySelector("[role=dialog][aria-label=Workspace]");
+      return Boolean(dialog?.checkVisibility() && !dialog.querySelector("[role=status]") && dialog.querySelector("input[aria-label='Folder path']")?.value);
+    })()`), "the picker finishes its first listing");
+    // The typed path is already in the field before Browse answers (PICKER-RACE-01), so the field
+    // alone does not show the listing arrived: wait until loading ends and the picker offers the folder.
+    const browsed = (name) => until(() => page.evaluate(`(() => {
+      const dialog = document.querySelector("[role=dialog][aria-label=Workspace]");
+      if (!dialog || dialog.querySelector("[role=status]")) return false;
+      const field = dialog.querySelector("input[aria-label='Folder path']");
+      const open = [...dialog.querySelectorAll("button")].find((b) => b.textContent.includes("Open this folder"));
+      return Boolean(field?.value.endsWith(${JSON.stringify(name)}) && open && !open.disabled);
+    })()`), `the picker browses ${name}`);
     await page.call("Page.navigate", { url: server.baseUrl });
 
     // The app opens its first conversation after loading; the switcher belongs to that conversation.
@@ -431,9 +445,10 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await click("[data-testid=environment-popover] button", "Open folder");
     const vanishing = path.join(dir, "vanishing folder");
     await mkdir(vanishing);
+    await pickerIdle();
     await type("[role=dialog][aria-label=Workspace] input[aria-label='Folder path']", vanishing);
     await click("[role=dialog][aria-label=Workspace] button[type=submit]", "Browse");
-    await until(() => page.evaluate(`[...document.querySelectorAll("[role=dialog][aria-label=Workspace] input")].some((el) => el.value.endsWith("vanishing folder"))`), "the picker browses the folder");
+    await browsed("vanishing folder");
     await rm(vanishing, { recursive: true });
     await click("[role=dialog][aria-label=Workspace] button", "Open this folder");
     await until(() => page.evaluate('[...document.querySelectorAll("[role=dialog][aria-label=Workspace] [role=alert]")].some((el) => el.checkVisibility() && el.textContent.trim())'),
@@ -464,9 +479,10 @@ test("[SSH-01-UI] at 390px the real app switches a conversation to an SSH host a
     await click("[data-testid=environment-popover] button", "Open folder");
     const local = path.join(dir, "local project");
     await mkdir(local);
+    await pickerIdle();
     await type("[role=dialog][aria-label=Workspace] input[aria-label='Folder path']", local);
     await click("[role=dialog][aria-label=Workspace] button[type=submit]", "Browse");
-    await until(() => page.evaluate(`[...document.querySelectorAll("[role=dialog][aria-label=Workspace] input")].some((el) => el.value.endsWith("local project"))`), "the picker browses the local folder");
+    await browsed("local project");
     await click("[role=dialog][aria-label=Workspace] button", "Open this folder");
     await until(async () => (await trigger()).includes("local project"), "the trigger shows the local folder again");
     // Opening a folder ends on the local Files pane; the conversation pane carries the release notice.
