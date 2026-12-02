@@ -114,7 +114,15 @@ export function useRunEvents({
       const openTree = useChatStore.getState().trees[ev.conversationId];
       if (openTree && ev.messageId && !openTree.nodes[ev.messageId] && !hydratedMessages.has(ev.messageId)) {
         hydratedMessages.add(ev.messageId);
-        resyncTreeForConversation(ev.conversationId, "run started outside this view");
+        const { conversationId, messageId } = ev;
+        // CREAO-12: the load lands mid-stream; reconcile it with the text this window received.
+        void refreshOpenChatTree(conversationId)
+          .then((view) => {
+            if (view && !cancelled) coordinatorRef?.adoptLoadedReply(conversationId, messageId);
+          })
+          .catch((treeErr) => {
+            logWarn("run-events", "tree_resync_failed (run started outside this view)", treeErr);
+          });
       }
 
       if (

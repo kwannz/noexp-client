@@ -31,6 +31,11 @@ export const wfCatalog = {
     zhCN: "执行",
     zhTW: "執行",
   },
+  "wf.stage.dispatched": {
+    en: "Started",
+    zhCN: "已开始执行",
+    zhTW: "已開始執行",
+  },
   "wf.stage.verify": {
     en: "Verify",
     zhCN: "验证",
@@ -117,9 +122,49 @@ export const wfCatalog = {
     zhTW: "取消工作流",
   },
   "wf.planApprovedNotice": {
-    en: "Plan approved. Checkpoint created and workflow entered Execute.",
-    zhCN: "计划已批准，已自动创建检查点并进入执行阶段。",
-    zhTW: "計畫已核准，已自動建立檢查點並進入執行階段。",
+    en: "Plan approved and a checkpoint was created. Choose Run approved plan to send it to the chat.",
+    zhCN: "计划已批准，已自动创建检查点。点击“执行已批准的计划”把它发到对话里执行。",
+    zhTW: "計畫已核准，已自動建立檢查點。點擊「執行已核准的計畫」把它送到對話裡執行。",
+  },
+  "wf.useMainDraft": {
+    en: "Use the chat draft",
+    zhCN: "采用对话草稿",
+    zhTW: "採用對話草稿",
+  },
+  "wf.runApproved": {
+    en: "Run approved plan",
+    zhCN: "执行已批准的计划",
+    zhTW: "執行已核准的計畫",
+  },
+  "wf.runStarted": {
+    en: "The plan was sent to this chat. Follow the reply there, or stop it under Background Tasks.",
+    zhCN: "计划已发到这个对话。可在对话里查看回复，或在实时后台任务里停止它。",
+    zhTW: "計畫已送到這個對話。可在對話裡查看回覆，或在即時背景任務裡停止它。",
+  },
+  "wf.configureGateway": {
+    en: "Set up the model gateway in Settings before running the plan.",
+    zhCN: "请先在设置里配置模型网关，再执行计划。",
+    zhTW: "請先在設定裡設定模型閘道，再執行計畫。",
+  },
+  "wf.runBusy": {
+    en: "A reply is still running in this chat. Stop it or wait for it to finish.",
+    zhCN: "这个对话里还有回复在进行。请先停止它或等它结束。",
+    zhTW: "這個對話裡還有回覆在進行。請先停止它或等它結束。",
+  },
+  "wf.runUnsaved": {
+    en: "You changed the plan. Save it and approve it again before running it.",
+    zhCN: "计划已改动。请保存并重新批准后再执行。",
+    zhTW: "計畫已改動。請儲存並重新核准後再執行。",
+  },
+  "wf.reviewAgain": {
+    en: "Review again before another run",
+    zhCN: "再次执行前重新审核",
+    zhTW: "再次執行前重新審核",
+  },
+  "wf.runNeedsApproval": {
+    en: "This chat has no approved plan to run. Review and approve it in Workflows first.",
+    zhCN: "这个对话没有可执行的已批准计划。请先在工作流里审核并批准。",
+    zhTW: "這個對話沒有可執行的已核准計畫。請先在工作流裡審核並核准。",
   },
   "wf.cardTitle": {
     en: "Structured Plan Awaiting Approval",

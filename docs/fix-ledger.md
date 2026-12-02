@@ -1329,3 +1329,34 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 验收（浏览器形态，已走）：真实 `server` 进程、临时数据目录、本机协议对端，界面中文，800×600 视口。在「恢复目标」发送得到两个版本并打开 v1；在「另一个对话」把回复做成幻灯片、输入未发送正文、附加 notes.md 与 plan.txt（面板无法打开系统文件选择器，用页面脚本设置真实文件输入）。刷新：仍是「另一个对话」，预览打开在幻灯片，正文还在，提示「刷新前附加的文件已不在草稿中：2 个。发送前请重新附加。」；切到「恢复目标」预览为「v1 · 版本一」并提示有较新版本 v2。关闭预览后刷新，预览保持关闭（取消）。新源地址的标签页打开最新对话、预览关闭（空状态）。把 `Storage.prototype.setItem` 改为抛 `QuotaExceededError` 后打开预览，显示失败提示；三处提示合并为同一句 `app.tabMemoryFailed` 后，在新起的服务器上让 `setItem` 抛错再切换对话，复验显示「当前标签页无法记住打开的对话、预览或附件，刷新后可能无法恢复。」，控制台有 `tab_value_unwritable` 警告（失败）。走查中误点工作区菜单里的一个 SSH 主机（来自本机 SSH 配置），弹出信任主机指纹的确认，已点「拒绝并中止」，未信任、未连接。
 未测：记住的对话已被删除时的回退（代码只在列表里找得到时才用，否则打开最新对话）；桌面（Tauri）形态未启动；真实 ai.noexp.net 网关与远端 SSH 与本功能无关，未测。
+
+<a id="creao-12"></a>
+### CREAO-12（来源 codex/creao-home-visual b3ae7675，补充 8d67a1c1）：已批准的计划交给对话里的代理执行，`/workflow run` 启动它
+
+来源分支的做法按今天的结构重做，不照搬：来源在 `kernel::events::Command` 加变体、在 `dispatch_workspace.rs` 加分支、在桌面壳加 Tauri 命令、在 kernel `Store` 端口加两个方法；今天改为命令注册表的 workspace 领域（新增 `run_approved_workflow`，`approve_workflow_plan` 增加可选 `expectedUpdatedAt`），两个壳都经同一个 `invoke_command`。`transition_reviewed_workflow` 只是 store crate 的方法（app 直接用 store），kernel `Store` 端口只加 `save_workflow_evidence`，因为 core 的取证同步要用它。来源把 `/workflow run` 当作 `/workflow` 的别名（只打开工作流）；今天它真的执行已批准的计划，没有已批准的计划时说明并打开工作流，避免同一个入口出现两次。来源把「执行」阶段改成排队状态，今天不改，只新增 `Dispatched`（已开始执行）。没有移植 U-20 的任何内容，没有迁移。
+
+改动：
+- kernel：`WorkflowStage` 新增 `Dispatched`（`types.rs` 1 行）；`Store` 端口新增 `save_workflow_evidence`。
+- store `workflows.rs`：阶段 `dispatched` 的读写；`transition_reviewed_workflow` 先比较「阶段 + 修订号 `updated_at`」再改，同一修订的两次请求只有一次成功；`save_workflow_evidence` 只写已读文件、验证命令与警告三列，不改阶段、摘要、步骤与修订号。
+- core：`workspace_hooks.rs` 的取证同步改用 `save_workflow_evidence`，运行结束时不会用运行前读到的旧计划覆盖用户之后的审核；`compiler.rs` 的「已批准计划」段与 `plan_tools.rs` 的 `update_plan_step` 在 `Dispatched` 阶段同样生效，执行中的代理看得到计划并能勾选步骤。
+- app `dispatch_workflows.rs`：
+  - `approve_workflow_plan` 带修订号时只批准这一修订；空计划（无摘要无步骤）拒绝批准；批准改用先比较再改。
+  - `save_workflow_plan`：已批准、已开始或验证中的计划，摘要或步骤（标题、验证命令；已批准未开始时还包括勾选）有改动，或编辑器里的阶段已过时，就回到待审。
+  - `advance_workflow_stage`：不能从别的阶段直接跳回「执行」，也不能手动进入 `Dispatched`。
+  - 新增 `run_approved_workflow`：只接受仍处于「执行」且修订号一致的计划；本对话有回复在进行（运行引擎里有活动运行，或后台任务里有排队、运行中、等待确认的主运行）时拒绝；把摘要和未完成步骤（编号，不含验证命令）作为一条用户消息经 `send_message` 发给本对话的代理（对话自己的模型与技能），运行像普通回复一样进入后台任务、可停止；发出前把计划改为 `Dispatched`，运行没能开始时改回「执行」并记 `WFL-012` 警告，原错误返回给用户。
+  - 后台任务里 `Dispatched` 显示为运行中的 `dispatched`。
+- 前端：
+  - `workspaceCommands.ts` 新增 `runApprovedWorkflow`，`approveWorkflowPlan` 带修订号；工作流 store 的 `approveWorkflowPlan`、`runApprovedWorkflow` 都按传入的那一修订操作，失败后重新读取计划并显示原因。
+  - `WorkflowDrawer.tsx`：计划摘要改为多行，规划阶段可「采用对话草稿」；「执行」阶段显示「执行已批准的计划」（没配置网关、本对话有回复在进行、或计划有未保存改动时禁用，并说明原因）；开始后进度条显示「已开始执行」，回复结束后可「再次执行前重新审核」；回复进行时验证按钮禁用。草稿与网关状态由 app 层 `TasksHubDrawer` 传入，features 之间不互相引用。
+  - `/workflow run`：`composerCommands.ts` 支持两个词的命令（取最长匹配，`/workflow runner` 仍是 `/workflow`）；`useCodeWorkspaceActions.handleRunApprovedPlan` 没配置网关时打开设置，没有已批准计划时提示并打开工作流，否则直接执行；只在主对话提供。
+  - 内联计划卡片批准时带上卡片显示的修订号。
+- 运行流修复（手动验收发现）：从输入框以外启动的运行（已批准的计划，也包括排队消息与群成员）在打开的对话里还没有回复节点，`useRunEvents` 在第一个事件时从服务端加载。加载前收到的文字原先被丢掉（回复开头缺一句）；加载结果已含、但本窗口仍在缓冲的文字又会被重复追加。`runStreamBuffer.ts` 新增 `adoptLoadedReply`：加载后，回复取「已加载文字」与「本窗口收到的文字」中包含另一方的那份，缓冲的正文不再追加。另外启动计划后不再整棵重载对话（原先调用 `workflowChanged`，流式中途重载会导致重复）。
+- i18n 三语新增 `wf.stage.dispatched`、`wf.useMainDraft`、`wf.runApproved`、`wf.runStarted`、`wf.configureGateway`、`wf.runBusy`、`wf.runUnsaved`、`wf.reviewAgain`、`wf.runNeedsApproval`、`composer.commandWorkflowRun`，`wf.planApprovedNotice` 改为说明如何执行；快照经真实翻译器重写，目录测试注释同步。术语表 `WFL` 行扩到 `WFL-012`。
+
+测试（改动前都失败：Rust 测试不能编译，`/workflow run` 不存在，运行流修复的两项在修复前分别报 `actual 1`（缺开头）与 `actual 2`（重复））：
+- `crates/app/tests/approved_workflow_run.rs` 两条，真实 SQLite 文件、真实运行引擎、经真实套接字的本机 Responses 协议对端：未批准、批准前的旧修订、批准后改过的计划都不能执行，旧修订也不能批准；同一修订同时点两次只启动一次；网关收到摘要与未完成步骤，不含已完成步骤与验证命令，系统提示里有「已批准计划」段；运行进入后台任务；运行进行中重新批准后执行被拒（「active reply」）且计划仍为「执行」；停止运行后轨迹为 cancelled；用旧副本写取证不改阶段、步骤与修订号；已开始的计划不能手动跳到「执行」或 `Dispatched`；模型已退役时运行没能开始，计划回到「执行」、对话里没有消息、旧修订不能再用；空计划不能批准。
+- `tests/creao-workflow-run-real.test.mjs` 三条 `[CREAO-12]`：Node 里运行真实 `composerCommands.ts`（大小写、缩进、`/workflow runner`、句中不算、没有对话时找到但不能运行）；真实 `runStreamBuffer.ts` 协调器：加载前收到的文字保留，加载结果已含的缓冲文字不重复；构建真实应用，在隔离的无头 Chromium 里对真实 `server` 进程（临时数据目录）与本机协议对端操作：`/workflow run` 在没有计划时提示并打开工作流、什么也不发；采用草稿、加带验证命令的步骤、保存、批准、执行，网关只收到一次且内容正确，回复进行中不能重新审核，同修订再次执行被拒；回复完整且只出现一次；重新审核、批准后用 `/workflow run` 再执行一次，草稿保留其余文字；批准后编辑摘要时执行按钮禁用并说明，保存后回到待审，没有多余运行。连续运行三次都通过。
+- 相关回归：`cargo test -p kernel -p store -p core -p app` 与 `server` 的 `workflows_background_e2e` 全部通过；`grounding-workflows`、`web-session-csp-grounding`、`creao-composer-commands`、`i18n-catalog`、`motion-app-real`、`side-context-real`、`streaming-raf-coalescing` 通过。
+
+验收（浏览器形态，已走）：真实 `server` 进程（test-gateway 构建）、临时数据目录、本机协议对端，界面中文。空状态：输入草稿后另起一行 `/workflow run` + 回车，提示「这个对话没有可执行的已批准计划。请先在工作流里审核并批准。」，工作流打开，草稿只剩原文，没有发送。成功：「采用对话草稿」填入摘要，添加步骤（含 `echo verify-marker` 验证命令）、提交审核、批准，点「执行已批准的计划」，网关收到「摘要 + 1. 2. 步骤」且没有验证命令，进度条显示「已开始执行」，后台任务里主运行可停止，「进入验证阶段」禁用，「再次执行前重新审核」隐藏；回复结束后出现「再次执行前重新审核」。失败：批准后改摘要不保存，执行按钮禁用并显示「计划已改动。请保存并重新批准后再执行。」，保存后回到待审。取消：执行后在实时后台任务里点停止，主运行显示「已取消」，计划仍为已开始并可重新审核。第一次验收发现回复开头一句在实时视图里缺失（刷新后才完整），修复后又发现 `/workflow run` 路径在流式中途重复第一句；两处都按上文修复，并在新起的服务上重走：每秒抽样 11–12 次，抽屉与 `/workflow run` 两条路径的实时文字都完整且只出现一次，「计划已发到这个对话……」提示出现，控制台没有错误。
+未测：桌面（Tauri）形态未启动，命令经同一个 `invoke_command` 与注册表；真实 `ai.noexp.net` 网关未测（没有读取已保存的凭据）；远端 SSH 不涉及。运行没能开始（模型退役）只在 Rust 测试里覆盖，界面上会显示后端原因并重新读取计划，未手动走。

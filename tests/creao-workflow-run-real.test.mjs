@@ -1,0 +1,206 @@
+// CREAO-12: an approved plan runs through the conversation's own agent, and `/workflow run` in the
+// composer starts it. The first test drives the real command lookup in Node; the second drives the
+// built app in an isolated headless Chromium against a real `server` process (temporary data
+// directory, real SQLite) and the local Responses-protocol test gateway, with real key and mouse input.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { build } from "vite";
+import { connect } from "../bench/lib/client.mjs";
+import { BENCH_MODEL, createGateway } from "../bench/lib/gateway.mjs";
+import { startServer } from "../bench/lib/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { chromiumExecutable, clickElement, pressKey, selectHistoryItem, startTestChromium, until } from "./helpers/chromium.mjs";
+import { bundleAndImport } from "./helpers/ssr.mjs";
+
+const OUT_DIR = path.resolve(".test-cache/creao-workflow-run");
+
+test.after(async () => {
+  await rm(OUT_DIR, { recursive: true, force: true });
+});
+
+test("[CREAO-12] `/workflow run` is found as one command and leaves the rest of the line in the draft", async () => {
+  const { composerCommands, findDraftCommand } = await bundleAndImport(
+    OUT_DIR, "src/features/chat/composerCommands.ts", "composerCommands.mjs");
+  const commands = composerCommands({ onOpenWorkflows: () => {}, onRunWorkflow: () => {} });
+  const run = findDraftCommand("Draft\n  /WORKFLOW RUN Review release notes", commands);
+  assert.equal(run.command.name, "/workflow run");
+  assert.equal(run.remainingDraft, "Draft\n  Review release notes");
+  assert.equal(findDraftCommand("/workflow run", commands).remainingDraft, "");
+  // A longer word is not the two-word command: `/workflow` takes the line and `runner` stays.
+  const runner = findDraftCommand("/workflow runner", commands);
+  assert.equal(runner.command.name, "/workflow");
+  assert.equal(runner.remainingDraft, "runner");
+  assert.equal(findDraftCommand("/workflow", commands).command.name, "/workflow");
+  assert.equal(findDraftCommand("Please /workflow run it", commands), null);
+  assert.equal(findDraftCommand("/workflow run", composerCommands({})).command.run, undefined,
+    "without a chat the command is found but cannot run");
+});
+
+test("[CREAO-12] a run started outside the composer keeps text streamed before the open chat loaded its reply, once", async () => {
+  const [{ createRunStreamCoordinator, insertSendPlaceholderNodes }, { useRunStore }] = await Promise.all([
+    bundleAndImport(OUT_DIR, "src/app/runStreamBuffer.ts", "runStreamBuffer.mjs"),
+    bundleAndImport(OUT_DIR, "src/core/runStore.ts", "runStore.mjs"),
+  ]);
+  useRunStore.getState().resetAll();
+  const conversation = { id: "conv-plan", title: "Plan chat", activeModel: BENCH_MODEL, skillId: null, rootMessageId: null,
+    createdAt: "2026-12-03T00:00:00Z", updatedAt: "2026-12-03T00:00:00Z", tags: [] };
+  const emptyTree = { conversation, nodes: {}, activePath: [], budget: { totalContextTokens: 0 }, interruptedRuns: [] };
+  // What the server answers once the run has started: the request and an empty reply node.
+  const serverTree = () => insertSendPlaceholderNodes(emptyTree, { conversation, conversationId: "conv-plan", parentId: null,
+    userMessageId: "u-1", assistantMessageId: "a-1", userContent: "Plan summary", attachments: [], model: BENCH_MODEL });
+  let tree = emptyTree;
+  const frames = [];
+  const coordinator = createRunStreamCoordinator({
+    setTreeView: (update) => { tree = typeof update === "function" ? update(tree) : update; },
+    onSequenceGap: () => assert.fail("no sequence gap"),
+    scheduleFrame: (cb) => frames.push(cb),
+    cancelFrame: () => {},
+  });
+  const ids = { runId: "run-plan", conversationId: "conv-plan", messageId: "a-1" };
+  const flush = () => { while (frames.length) frames.shift()(); };
+  coordinator.handlePhase({ ...ids, phase: "streaming", detail: null, seq: 1, terminal: false });
+  // The first text arrives while the chat has no node for the reply yet...
+  coordinator.handleDelta({ ...ids, delta: "Plan step opens.", seq: 2 });
+  flush();
+  // ...then the chat loads the reply node from the server (still empty) and reconciles it.
+  tree = serverTree();
+  coordinator.adoptLoadedReply("conv-plan", "a-1");
+  assert.equal(tree.nodes["a-1"].content, "Plan step opens.", "text received before the load is kept");
+  coordinator.handleDelta({ ...ids, delta: " Plan step done.", seq: 3 });
+  // The next text is still buffered when a second load arrives that already contains it.
+  tree = { ...tree, nodes: { ...tree.nodes, "a-1": { ...tree.nodes["a-1"], content: "Plan step opens. Plan step done." } } };
+  tree.activePath = tree.activePath.map((n) => tree.nodes[n.id]);
+  coordinator.adoptLoadedReply("conv-plan", "a-1");
+  flush();
+  assert.equal(tree.nodes["a-1"].content, "Plan step opens. Plan step done.", "buffered text the load already holds is not applied twice");
+  assert.equal(coordinator.handleDone({ ...ids, usage: null, budget: tree.budget, groundingWarnings: [], seq: 4, terminal: true }).applied, true);
+  assert.equal(tree.nodes["a-1"].content, "Plan step opens. Plan step done.");
+  coordinator.dispose();
+});
+
+test("[CREAO-12] in the running app an approved plan runs once in its chat, edits need a new review, and /workflow run starts it", { timeout: 300_000 }, async (t) => {
+  const executable = chromiumExecutable();
+  if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-workflow-run-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const distDir = path.join(dir, "dist");
+  await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const gateway = await createGateway();
+  let server, client;
+  t.after(async () => {
+    client?.close();
+    await server?.stop();
+    await gateway.close();
+  });
+  server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata"), gatewayPort: gateway.port });
+  client = await connect(server, gateway.baseUrl);
+  let release = null;
+  // The first text goes out at once, before the open chat has loaded the reply's node; the rest waits.
+  gateway.on("WF_RUN", () => ({ chunks: ["Plan step opens.", " Plan step done."], pauseBeforeChunk: { index: 1, resume: new Promise((r) => { release = r; }) } }));
+  const conv = await client.command("create_conversation", { title: "Plan chat", activeModel: BENCH_MODEL });
+
+  const browser = await startTestChromium(executable, path.join(dir, "chromium"));
+  t.after(() => browser.stop());
+  const page = await browser.open("about:blank");
+  const errors = [];
+  page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));
+  await page.call("Runtime.enable");
+  await page.call("Page.enable");
+  await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+  await page.call("Page.navigate", { url: server.baseUrl });
+  const js = (expression) => page.evaluate(expression);
+  const text = () => js(`document.body.textContent`);
+  const typeIn = async (selector, value) => {
+    await js(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    await page.call("Input.insertText", { text: value });
+  };
+  const composer = ".workspace-composer textarea";
+  const disabled = (testId) => js(`document.querySelector('[data-testid="${testId}"]')?.disabled ?? null`);
+  const stage = () => client.command("get_workflow_state", { conversationId: conv.id }).then((s) => s.stage);
+  const runRequests = () => gateway.byTag("WF_RUN");
+
+  await selectHistoryItem(page, "Plan chat");
+  await until(() => js(`!!document.querySelector(${JSON.stringify(composer)})`), "The composer is ready");
+
+  // Empty state: no approved plan, so `/workflow run` says so, sends nothing and opens Workflows.
+  await typeIn(composer, "[[WF_RUN]] Tighten keyboard focus");
+  await typeIn(composer, "\n/workflow run");
+  await pressKey(page, "Enter", "Enter");
+  await until(async () => (await text()).includes("This chat has no approved plan to run"), "The command explains there is no approved plan");
+  await until(() => js(`!!document.querySelector('[data-testid="workflow-summary-input"]')`), "Workflows opens to review a plan");
+  assert.equal(await js(`document.querySelector(${JSON.stringify(composer)}).value`), "[[WF_RUN]] Tighten keyboard focus\n");
+  assert.equal(runRequests().length, 0, "nothing was sent to the model");
+
+  // The chat draft becomes the plan summary; a step with a verify command is added and saved.
+  await clickElement(page, '[data-testid="workflow-use-draft"]');
+  await until(async () => (await js(`document.querySelector('[data-testid="workflow-summary-input"]').value`)) === "[[WF_RUN]] Tighten keyboard focus",
+    "The summary takes the chat draft");
+  await typeIn('[data-testid="workflow-step-title-input"]', "Restore focus on close");
+  await typeIn('[data-testid="workflow-step-verify-input"]', "echo verify-marker");
+  await clickElement(page, '[data-testid="workflow-step-add-button"]');
+  await clickElement(page, '[data-testid="workflow-save-button"]');
+  await until(async () => (await stage()) === "awaiting_approval", "Saving a plan with steps sends it to review");
+
+  // Approve in the drawer, then run it: one run in the chat, held at the gateway.
+  await until(() => js(`!!document.querySelector('[data-testid="workflow-plan-section"] [data-testid="workflow-approve-button"]')`), "The drawer offers approval");
+  await clickElement(page, '[data-testid="workflow-plan-section"] [data-testid="workflow-approve-button"]');
+  await until(async () => (await disabled("workflow-run-approved")) === false, "An approved plan can be run");
+  await clickElement(page, '[data-testid="workflow-run-approved"]');
+  await until(() => runRequests().length === 1, "The model receives the plan");
+  const sent = runRequests()[0].lastUserText;
+  assert.ok(sent.includes("Tighten keyboard focus") && sent.includes("\n\n1. Restore focus on close"), sent);
+  assert.ok(!sent.includes("verify-marker"), "verification commands are not sent");
+  await until(async () => (await text()).includes("The plan was sent to this chat"), "The drawer says the plan was sent");
+  assert.equal(await stage(), "dispatched");
+  await until(async () => (await disabled("workflow-review-again")) === null, "While the reply runs, the plan cannot be reviewed for another run");
+
+  // Two runs at once are impossible: the server refuses the same revision again.
+  const wf = await client.command("get_workflow_state", { conversationId: conv.id });
+  await assert.rejects(client.command("run_approved_workflow", { conversationId: conv.id, expectedUpdatedAt: wf.updatedAt }));
+
+  release();
+  await until(async () => (await text()).includes("Plan step done."), "The reply lands in the chat");
+  await until(async () => (await text()).includes("Plan step opens. Plan step done."),
+    "the whole streamed reply shows, including text sent before the chat loaded its node");
+  assert.equal((await text()).split("Plan step opens.").length - 1, 1, "the streamed text shows once, not twice");
+  await until(() => js(`!!document.querySelector('[data-testid="workflow-review-again"]')`), "After the reply, the plan can be reviewed again");
+
+  // Review again, approve, then start it from the composer with `/workflow run`.
+  await clickElement(page, '[data-testid="workflow-review-again"]');
+  await until(async () => (await stage()) === "awaiting_approval", "The plan is back in review");
+  await clickElement(page, '[data-testid="workflow-plan-section"] [data-testid="workflow-approve-button"]');
+  await until(async () => (await stage()) === "execute", "The plan is approved again");
+  // Streamed straight away: the first text arrives before the chat has loaded the reply's node,
+  // and the finished reply must still show all of it without a reload.
+  gateway.on("WF_RUN", () => ({ chunks: ["Second pass opens.", " Second pass done."], chunkDelayMs: 1500 }));
+  await js(`document.querySelector(${JSON.stringify(composer)}).focus()`);
+  await pressKey(page, "Escape", "Escape");
+  await typeIn(composer, "/workflow run");
+  await pressKey(page, "Enter", "Enter");
+  await until(() => runRequests().length === 2, "/workflow run starts the approved plan");
+  await until(async () => (await text()).includes("Second pass done."), "The second reply lands in the chat");
+  await until(async () => (await text()).includes("Second pass opens. Second pass done."),
+    "the whole streamed reply shows, including text sent before the chat loaded its node");
+  assert.equal((await text()).split("Second pass opens.").length - 1, 1, "the streamed text shows once, not twice");
+  assert.equal(await js(`document.querySelector(${JSON.stringify(composer)}).value`), "[[WF_RUN]] Tighten keyboard focus\n",
+    "the command leaves the rest of the draft");
+
+  // Failure: an edit after approval needs a new review; the run button stays disabled and says why.
+  await client.command("advance_workflow_stage", { conversationId: conv.id, stage: "awaiting_approval" });
+  const reviewed = await client.command("get_workflow_state", { conversationId: conv.id });
+  await client.command("approve_workflow_plan", { conversationId: conv.id, expectedUpdatedAt: reviewed.updatedAt });
+  // Escape closed the drawer above; `/workflow` opens it again and it reads the stored plan.
+  await typeIn(composer, "/workflow");
+  await pressKey(page, "Enter", "Enter");
+  await until(async () => (await disabled("workflow-run-approved")) === false, "The drawer shows the approved plan");
+  await typeIn('[data-testid="workflow-summary-input"]', " and tab order");
+  await until(async () => (await text()).includes("You changed the plan. Save it and approve it again"), "An unsaved edit blocks the run with a reason");
+  assert.equal(await disabled("workflow-run-approved"), true);
+  await clickElement(page, '[data-testid="workflow-save-button"]');
+  await until(async () => (await stage()) === "awaiting_approval", "Saving the edit sends the plan back to review");
+  assert.equal(runRequests().length, 2, "no extra run was started");
+  assert.deepEqual(errors, []);
+});

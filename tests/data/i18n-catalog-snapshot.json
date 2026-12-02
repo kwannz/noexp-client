@@ -1487,7 +1487,7 @@
   "wf.markCompleted": "Complete Workflow",
   "wf.noConversation": "Select a conversation to inspect or configure its structured workflow.",
   "wf.openQuestionsTitle": "Open Questions",
-  "wf.planApprovedNotice": "Plan approved. Checkpoint created and workflow entered Execute.",
+  "wf.planApprovedNotice": "Plan approved and a checkpoint was created. Choose Run approved plan to send it to the chat.",
   "wf.planSaved": "Plan saved.",
   "wf.savePlan": "Save Plan",
   "wf.sectionTitle": "Plan-First Workflow",
@@ -1708,7 +1708,17 @@
   "transcription.noAudio": "The file holds no audio.",
   "transcription.unreadable": "This window cannot decode the audio file. Use a common format such as WAV, MP3 or M4A.",
   "chat.attachmentsLostAtReload": "Files attached before the reload are no longer attached: {count}. Attach them again before sending.",
-  "app.tabMemoryFailed": "This tab could not remember the open chat, Preview or attached files, so a reload may not bring them back."
+  "app.tabMemoryFailed": "This tab could not remember the open chat, Preview or attached files, so a reload may not bring them back.",
+  "composer.commandWorkflowRun": "Run this chat's approved plan",
+  "wf.configureGateway": "Set up the model gateway in Settings before running the plan.",
+  "wf.reviewAgain": "Review again before another run",
+  "wf.runApproved": "Run approved plan",
+  "wf.runBusy": "A reply is still running in this chat. Stop it or wait for it to finish.",
+  "wf.runNeedsApproval": "This chat has no approved plan to run. Review and approve it in Workflows first.",
+  "wf.runStarted": "The plan was sent to this chat. Follow the reply there, or stop it under Background Tasks.",
+  "wf.runUnsaved": "You changed the plan. Save it and approve it again before running it.",
+  "wf.stage.dispatched": "Started",
+  "wf.useMainDraft": "Use the chat draft"
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3198,7 +3208,7 @@
   "wf.markCompleted": "标记完成",
   "wf.noConversation": "请先选择一个对话以查看或配置结构化工作流。",
   "wf.openQuestionsTitle": "待确认事项",
-  "wf.planApprovedNotice": "计划已批准，已自动创建检查点并进入执行阶段。",
+  "wf.planApprovedNotice": "计划已批准，已自动创建检查点。点击“执行已批准的计划”把它发到对话里执行。",
   "wf.planSaved": "计划已保存。",
   "wf.savePlan": "保存计划",
   "wf.sectionTitle": "Plan-First 分阶段工作流",
@@ -3419,7 +3429,17 @@
   "transcription.noAudio": "这个文件里没有音频。",
   "transcription.unreadable": "此窗口无法解码这个音频文件。请使用 WAV、MP3、M4A 等常见格式。",
   "chat.attachmentsLostAtReload": "刷新前附加的文件已不在草稿中：{count} 个。发送前请重新附加。",
-  "app.tabMemoryFailed": "当前标签页无法记住打开的对话、预览或附件，刷新后可能无法恢复。"
+  "app.tabMemoryFailed": "当前标签页无法记住打开的对话、预览或附件，刷新后可能无法恢复。",
+  "composer.commandWorkflowRun": "执行这个对话已批准的计划",
+  "wf.configureGateway": "请先在设置里配置模型网关，再执行计划。",
+  "wf.reviewAgain": "再次执行前重新审核",
+  "wf.runApproved": "执行已批准的计划",
+  "wf.runBusy": "这个对话里还有回复在进行。请先停止它或等它结束。",
+  "wf.runNeedsApproval": "这个对话没有可执行的已批准计划。请先在工作流里审核并批准。",
+  "wf.runStarted": "计划已发到这个对话。可在对话里查看回复，或在实时后台任务里停止它。",
+  "wf.runUnsaved": "计划已改动。请保存并重新批准后再执行。",
+  "wf.stage.dispatched": "已开始执行",
+  "wf.useMainDraft": "采用对话草稿"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -4909,7 +4929,7 @@
   "wf.markCompleted": "標記完成",
   "wf.noConversation": "請先選擇一個對話以檢視或設定結構化工作流。",
   "wf.openQuestionsTitle": "待確認事項",
-  "wf.planApprovedNotice": "計畫已核准，已自動建立檢查點並進入執行階段。",
+  "wf.planApprovedNotice": "計畫已核准，已自動建立檢查點。點擊「執行已核准的計畫」把它送到對話裡執行。",
   "wf.planSaved": "計畫已儲存。",
   "wf.savePlan": "儲存計畫",
   "wf.sectionTitle": "Plan-First 分階段工作流",
@@ -5130,6 +5150,16 @@
   "transcription.noAudio": "這個檔案中沒有音訊。",
   "transcription.unreadable": "此視窗無法解碼這個音訊檔案。請使用 WAV、MP3、M4A 等常見格式。",
   "chat.attachmentsLostAtReload": "重新整理前附加的檔案已不在草稿中：{count} 個。傳送前請重新附加。",
-  "app.tabMemoryFailed": "目前分頁無法記住開啟的對話、預覽或附件，重新整理後可能無法還原。"
+  "app.tabMemoryFailed": "目前分頁無法記住開啟的對話、預覽或附件，重新整理後可能無法還原。",
+  "composer.commandWorkflowRun": "執行這個對話已核准的計畫",
+  "wf.configureGateway": "請先在設定裡設定模型閘道，再執行計畫。",
+  "wf.reviewAgain": "再次執行前重新審核",
+  "wf.runApproved": "執行已核准的計畫",
+  "wf.runBusy": "這個對話裡還有回覆在進行。請先停止它或等它結束。",
+  "wf.runNeedsApproval": "這個對話沒有可執行的已核准計畫。請先在工作流裡審核並核准。",
+  "wf.runStarted": "計畫已送到這個對話。可在對話裡查看回覆，或在即時背景任務裡停止它。",
+  "wf.runUnsaved": "計畫已改動。請儲存並重新核准後再執行。",
+  "wf.stage.dispatched": "已開始執行",
+  "wf.useMainDraft": "採用對話草稿"
  }
 }

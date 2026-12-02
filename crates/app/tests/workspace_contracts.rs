@@ -182,6 +182,7 @@ fn round3_phase1a_contracts_dispatch_and_events() {
             ctx.dispatch(
                 Command::ApproveWorkflowPlan {
                     conversation_id: conv.id.clone(),
+                    expected_updated_at: None,
                 },
                 Arc::clone(&sink),
             )

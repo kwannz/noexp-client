@@ -396,6 +396,9 @@ impl Store for SqliteStore {
     ) -> AppResult<kernel::WorkflowState> {
         SqliteStore::save_workflow_state(self, state)
     }
+    fn save_workflow_evidence(&self, state: &kernel::WorkflowState) -> AppResult<()> {
+        SqliteStore::save_workflow_evidence(self, state)
+    }
     fn save_terminal_history(
         &self,
         conversation_id: Option<&str>,

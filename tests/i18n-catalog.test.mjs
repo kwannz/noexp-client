@@ -49,6 +49,9 @@ test.after(async () => {
 // composer.commandTranscribe and error.stt.summary/next for transcription (STT-*) failures.
 // CREAO-11 added chat.attachmentsLostAtReload and app.tabMemoryFailed for
 // what a reload of the same tab brings back.
+// CREAO-12 added the Workflows tab's wf.stage.dispatched, wf.useMainDraft, wf.runApproved, wf.runStarted,
+// wf.configureGateway, wf.runBusy, wf.runUnsaved, wf.reviewAgain and wf.runNeedsApproval, the slash menu's
+// composer.commandWorkflowRun, and said in wf.planApprovedNotice how to run the approved plan.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

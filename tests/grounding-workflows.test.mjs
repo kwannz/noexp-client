@@ -147,6 +147,7 @@ test("[R3-2A-2] Plan-First workflow stages, step creation, and Drawer/Pill/Card 
   ]);
   assert.equal(wfMod.getWorkflowStageIndex("plan"), 0);
   assert.equal(wfMod.getWorkflowStageIndex("execute"), 2);
+  assert.equal(wfMod.getWorkflowStageIndex("dispatched"), 2, "a started plan stays in the Execute step");
   assert.equal(wfMod.getWorkflowStageIndex("cancelled"), -1);
 
   assert.equal(wfMod.createWorkflowStep("   "), null);
@@ -290,6 +291,8 @@ test("[R3-2A-2] Plan-First workflow stages, step creation, and Drawer/Pill/Card 
         open: true,
         onClose: () => {},
         conversationId: "conv-1",
+        mainDraft: "",
+        gatewayReady: true,
       }),
     ),
   );

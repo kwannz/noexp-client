@@ -570,6 +570,16 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     ApproveWorkflowPlan {
         conversation_id: String,
+        /// CREAO-12: the revision (`updatedAt`) the user reviewed; a changed plan is refused.
+        #[serde(default)]
+        expected_updated_at: Option<String>,
+    },
+    /// CREAO-12: sends the approved plan's summary and unfinished steps to the conversation's
+    /// agent as one tracked, cancellable run.
+    #[serde(rename_all = "camelCase")]
+    RunApprovedWorkflow {
+        conversation_id: String,
+        expected_updated_at: String,
     },
     #[serde(rename_all = "camelCase")]
     AdvanceWorkflowStage {

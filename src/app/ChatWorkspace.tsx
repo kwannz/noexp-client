@@ -46,6 +46,8 @@ interface ChatWorkspaceProps {
   onOpenSkillsDrawer: (conversationId: string | null) => void;
   /** CREAO-03: `/workflow` in the composer. */
   onOpenWorkflows?: () => void;
+  /** CREAO-12: `/workflow run` in the composer runs this conversation's approved plan. */
+  onRunWorkflow?: (conversationId: string) => void;
   onSelectSpace?: (id: string) => void;
   onChangePermissionMode?: (mode: PermissionMode) => void;
   showToast: Parameters<typeof useQueueState>[0]["showToast"];
@@ -55,7 +57,7 @@ export function ChatWorkspace({
   welcomeActions,
   conversationId, actions, config, presets, spaces, selectedPresetId, gatewayConnected, gatewayHostLabel,
   dismissPopovers, usage, approvals, groundingWarningsByMessage, inputRef, autoFocus, workflowPlanSlot,
-  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onSelectSpace, onChangePermissionMode, showToast,
+  onForkFromMessage, onReturnToParent, onPreviewArtifact, onOpenSettings, onOpenSkillsDrawer, onOpenWorkflows, onRunWorkflow, onSelectSpace, onChangePermissionMode, showToast,
 }: ChatWorkspaceProps) {
   const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
   const draft = useChatStore((state) => selectChatDraft(state, conversationId));
@@ -130,6 +132,7 @@ export function ChatWorkspace({
       onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
       onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
       onOpenSlides={openLatestReplyDeck} onOpenNarration={openLatestReplyNarration} onOpenVideo={openVideoStudio} onOpenTranscription={openTranscription} onDraftImage={draftImage} onOpenWorkflows={onOpenWorkflows}
+      onRunWorkflow={conversationId && onRunWorkflow ? () => onRunWorkflow(conversationId) : undefined}
       onSelectSpace={onSelectSpace} isStreaming={run.isStreaming || roundRunning} isEnhancing={draft.enhancing}
       groupBots={group?.bots}
       harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}

@@ -12,6 +12,7 @@ import { cyclePermissionMode } from "@/core/permissionHelpers";
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { isImeComposing } from "@/ui/ime";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { openSettingsForGateway } from "@/app/toolRegistry";
 import { useChatStore } from "@/features/chat/store";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
@@ -166,6 +167,7 @@ export function useCodeWorkspaceActions({
   const workflowMutating = useWorkflowStore((s) => s.mutating);
   const refreshWorkflow = useWorkflowStore((s) => s.refreshWorkflow);
   const approveWorkflowPlan = useWorkflowStore((s) => s.approveWorkflowPlan);
+  const runApprovedWorkflow = useWorkflowStore((s) => s.runApprovedWorkflow);
   const advanceWorkflowStage = useWorkflowStore((s) => s.advanceWorkflowStage);
 
   const [groundingWarningsByMessage, setGroundingWarningsByMessage] = useState<
@@ -219,13 +221,50 @@ export function useCodeWorkspaceActions({
   );
 
   const handleApproveInlinePlan = useCallback(async () => {
-    if (!activeConvId) return;
-    const updated = await approveWorkflowPlan(activeConvId);
+    // Approve the revision the inline card shows; a plan changed since is refused.
+    if (!activeWorkflow) return;
+    const updated = await approveWorkflowPlan(activeWorkflow);
     if (updated) {
       handleWorkflowChanged(updated);
       showToast(t("wf.planApprovedNotice"));
+    } else {
+      showToast(useWorkflowStore.getState().error, "error");
     }
-  }, [activeConvId, approveWorkflowPlan, handleWorkflowChanged, showToast, t]);
+  }, [activeWorkflow, approveWorkflowPlan, handleWorkflowChanged, showToast, t]);
+
+  /**
+   * CREAO-12: `/workflow run`. Runs the conversation's stored plan when it is approved and not yet
+   * started. Answers "review" when the caller should open Workflows (no approved plan, or the run
+   * was refused, with the reason shown), "handled" otherwise.
+   */
+  const handleRunApprovedPlan = useCallback(
+    async (conversationId: string): Promise<"review" | "handled"> => {
+      if (!isGatewayConfigured(config)) {
+        openSettingsForGateway();
+        return "handled";
+      }
+      const plan = await refreshWorkflow(conversationId);
+      if (!plan) {
+        showToast(useWorkflowStore.getState().error, "error");
+        return "handled";
+      }
+      if (plan.stage !== "execute") {
+        showToast(t("wf.runNeedsApproval"), "info");
+        return "review";
+      }
+      // The chat loads the reply from the run's own events; reloading the open tree here, while
+      // the reply streams, would apply its first text twice.
+      const updated = await runApprovedWorkflow(plan);
+      if (!updated) {
+        showToast(useWorkflowStore.getState().error, "error");
+        return "review";
+      }
+      showToast(t("wf.runStarted"));
+      return "handled";
+    },
+    [config, refreshWorkflow, runApprovedWorkflow, showToast, t],
+  );
+
 
   const handleCancelInlinePlan = useCallback(async () => {
     if (!activeConvId) return;
@@ -365,6 +404,7 @@ export function useCodeWorkspaceActions({
     handleRunFinishedForConv,
     handleWorkflowChanged,
     handleApproveInlinePlan,
+    handleRunApprovedPlan,
     handleCancelInlinePlan,
   };
 }

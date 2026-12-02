@@ -185,7 +185,7 @@ fn workflow_save_aligns_plan_mode_verify_uses_ask_gate_and_unbound_terminal_pref
 
         // 2. Approve upgrades from Plan -> Supervised (default_permission_mode)
         let approved = ctx
-            .approve_workflow_plan(&conv.id)
+            .approve_workflow_plan(&conv.id, None)
             .await
             .expect("approve plan");
         assert_eq!(approved.stage, WorkflowStage::Execute);

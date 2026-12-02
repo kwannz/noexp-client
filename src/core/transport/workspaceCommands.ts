@@ -4,6 +4,7 @@ import type {
   Conversation,
   FanoutSessionView,
   GitCheckpoint,
+  RunStartedResponse,
   StructuredDiff,
   TerminalExecResult,
   WorkflowState,
@@ -206,12 +207,25 @@ export function createWorkspaceTransport(callCommand: CommandInvoker) {
       });
     },
 
+    /** CREAO-12: approves only the revision the user reviewed (`expectedUpdatedAt`). */
     async approveWorkflowPlan(
       conversationId: Args<"approve_workflow_plan">["conversationId"],
+      expectedUpdatedAt: string,
     ): Promise<WorkflowState> {
       return callCommand({
         cmd: "approve_workflow_plan",
-        args: { conversationId },
+        args: { conversationId, expectedUpdatedAt },
+      });
+    },
+
+    /** CREAO-12: sends the approved revision to the conversation's agent as one run. */
+    runApprovedWorkflow(
+      conversationId: Args<"run_approved_workflow">["conversationId"],
+      expectedUpdatedAt: Args<"run_approved_workflow">["expectedUpdatedAt"],
+    ): Promise<RunStartedResponse> {
+      return callCommand({
+        cmd: "run_approved_workflow",
+        args: { conversationId, expectedUpdatedAt },
       });
     },
 

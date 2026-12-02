@@ -195,6 +195,7 @@ export type CommandResultMap = {
   revoke_conversation_capability: boolean,
   revoke_site_permission: boolean,
   rollback_checkpoint: string,
+  run_approved_workflow: RunStartedResponse,
   run_diagnose: DiagnoseReport,
   run_schedule_job_now: ScheduleRunRecord,
   save_config: GlobalConfig,

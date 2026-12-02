@@ -132,7 +132,7 @@ fn r14a_approve_workflow_plan_blocks_on_git_checkpoint_failure() {
         .expect("save workflow");
 
         let error = ctx
-            .approve_workflow_plan(&conv.id)
+            .approve_workflow_plan(&conv.id, None)
             .await
             .expect_err("the checkpoint ref cannot be written");
         assert_eq!(error.code(), "WFL-002");
@@ -281,7 +281,7 @@ fn r14a_plan_mode_submit_plan_approve_and_update_plan_step_e2e() {
 
         // --- Approve Plan on committed Git repo -> creates checkpoint & enters Execute ---
         let wf_exec = ctx
-            .approve_workflow_plan(&conv.id)
+            .approve_workflow_plan(&conv.id, None)
             .await
             .expect("approve succeeds on committed git repo");
         assert_eq!(wf_exec.stage, WorkflowStage::Execute);

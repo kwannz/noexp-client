@@ -690,6 +690,37 @@ export function createRunStreamCoordinator({
     return applied;
   };
 
+  /**
+   * CREAO-12: a run started outside the composer (an approved plan, a queued message, a group
+   * member) has no reply node until the open chat loads it from the server, mid-stream. Text this
+   * window received before that was never applied, and the loaded node may already contain text
+   * still buffered here. Call right after the load: the reply becomes whichever of the loaded text
+   * and the received text contains the other, and the buffered text is not applied again.
+   */
+  const adoptLoadedReply = (conversationId: string, messageId: string) => {
+    const received = latestContentByMessage.get(messageId);
+    if (received === undefined) return;
+    const pending = pendingByKey.get(`${conversationId}\0${messageId}`);
+    setTreeView((prev) => {
+      const node = prev?.conversation.id === conversationId ? prev.nodes[messageId] : undefined;
+      if (!prev || !node) return prev;
+      const content = received.startsWith(node.content)
+        ? received
+        : node.content.startsWith(received)
+          ? node.content
+          : null;
+      if (content === null) return prev;
+      if (pending) pending.contentDelta = "";
+      if (content === node.content) return prev;
+      const updated: MessageNode = { ...node, content };
+      return {
+        ...prev,
+        nodes: { ...prev.nodes, [messageId]: updated },
+        activePath: prev.activePath.map((n) => (n.id === messageId ? updated : n)),
+      };
+    }, conversationId);
+  };
+
   const dispose = () => {
     if (rafId !== null) {
       cancelFrame(rafId);
@@ -709,6 +740,7 @@ export function createRunStreamCoordinator({
     handleAttemptReset,
     handleDone,
     handleError,
+    adoptLoadedReply,
     dispose,
   };
 }

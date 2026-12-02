@@ -91,10 +91,13 @@ Apply these cross-session preferences unless they conflict with Layer 1:\n\
     ))
 }
 
-/// Formats `[ACTIVE APPROVED PLAN]` for Layer 3 when `WorkflowState.stage` is `Execute | Verify`.
+/// Formats `[ACTIVE APPROVED PLAN]` for Layer 3 when `WorkflowState.stage` is `Execute | Dispatched | Verify`.
 fn format_active_plan_section(active_plan: Option<&WorkflowState>) -> Option<String> {
     let wf = active_plan?;
-    if !matches!(wf.stage, WorkflowStage::Execute | WorkflowStage::Verify) {
+    if !matches!(
+        wf.stage,
+        WorkflowStage::Execute | WorkflowStage::Dispatched | WorkflowStage::Verify
+    ) {
         return None;
     }
     let goal = sanitize_single_line_metadata(&wf.summary);

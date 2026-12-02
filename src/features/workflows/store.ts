@@ -13,6 +13,7 @@ import type {
   WorkflowState,
 } from "@/core/bindings";
 import { ipc } from "@/core/transport";
+import { useRunStore } from "@/core/runStore";
 import { randomUuid } from "@/core/randomId";
 
 export const WORKFLOW_PROGRESS_STAGES: readonly WorkflowStage[] = [
@@ -125,8 +126,9 @@ export function createEmptyWorkflowState(conversationId: string): WorkflowState 
   };
 }
 
+/** A plan whose run has started (`dispatched`) is still in the Execute step of the progress bar. */
 export function getWorkflowStageIndex(stage: WorkflowStage): number {
-  return WORKFLOW_PROGRESS_STAGES.indexOf(stage);
+  return WORKFLOW_PROGRESS_STAGES.indexOf(stage === "dispatched" ? "execute" : stage);
 }
 
 /**
@@ -191,7 +193,10 @@ interface WorkflowStoreState {
   cancelBackgroundJob: (jobId: string) => Promise<boolean>;
   refreshWorkflow: (conversationId: string) => Promise<WorkflowState | null>;
   saveWorkflowPlan: (state: WorkflowState) => Promise<WorkflowState | null>;
-  approveWorkflowPlan: (conversationId: string) => Promise<WorkflowState | null>;
+  /** Approves exactly the revision `plan` (its `updatedAt`); a plan changed since is refused. */
+  approveWorkflowPlan: (plan: WorkflowState) => Promise<WorkflowState | null>;
+  /** CREAO-12: starts the approved revision `plan` as one run in its conversation. */
+  runApprovedWorkflow: (plan: WorkflowState) => Promise<WorkflowState | null>;
   advanceWorkflowStage: (
     conversationId: string,
     stage: WorkflowStage,
@@ -200,7 +205,7 @@ interface WorkflowStoreState {
   clearError: () => void;
 }
 
-export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
+export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
   backgroundJobs: [],
   workflowByConversation: {},
   loadingBackgroundJobs: false,
@@ -292,11 +297,11 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
     }
   },
 
-  async approveWorkflowPlan(conversationId) {
-    if (!conversationId) return null;
+  async approveWorkflowPlan(plan) {
+    const conversationId = plan.conversationId;
     set({ mutating: true, error: null });
     try {
-      const updated = await ipc.approveWorkflowPlan(conversationId);
+      const updated = await ipc.approveWorkflowPlan(conversationId, plan.updatedAt);
       set((state) => ({
         workflowByConversation: {
           ...state.workflowByConversation,
@@ -307,6 +312,33 @@ export const useWorkflowStore = create<WorkflowStoreState>((set) => ({
       return updated;
     } catch (err) {
       set({ mutating: false, error: err });
+      return null;
+    }
+  },
+
+  async runApprovedWorkflow(plan) {
+    if (get().mutating) return null;
+    const conversationId = plan.conversationId;
+    set({ mutating: true, error: null });
+    try {
+      const run = await ipc.runApprovedWorkflow(conversationId, plan.updatedAt);
+      // The chat shows the reply as streaming (with Stop) before its first event arrives.
+      useRunStore.getState().onSendResponse({
+        runId: run.runId,
+        conversationId,
+        assistantMessageId: run.assistantMessageId,
+      });
+      const updated = await ipc.getWorkflowState(conversationId);
+      set((state) => ({
+        workflowByConversation: { ...state.workflowByConversation, [conversationId]: updated },
+        mutating: false,
+      }));
+      return updated;
+    } catch (err) {
+      set({ mutating: false, error: err });
+      // The stored plan may have moved on (edited, started elsewhere); show what it is now.
+      await get().refreshWorkflow(conversationId);
+      set({ error: err });
       return null;
     }
   },

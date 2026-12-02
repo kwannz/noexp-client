@@ -641,7 +641,7 @@ pub(crate) fn sync_ledger_to_workflow_state(
     }
     wf.grounding_warnings = warnings.to_vec();
 
-    if let Err(err) = store.save_workflow_state(&wf) {
+    if let Err(err) = store.save_workflow_evidence(&wf) {
         tracing::warn!(
             code = "WFL-011",
             conversation_id,

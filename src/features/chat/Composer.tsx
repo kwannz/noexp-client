@@ -60,6 +60,8 @@ interface ComposerProps {
   onDraftImage?: () => void;
   /** CREAO-03: `/workflow` opens the workflows tab; offered only when given. */
   onOpenWorkflows?: () => void;
+  /** CREAO-12: `/workflow run` runs this chat's approved plan; offered only when given. */
+  onRunWorkflow?: () => void;
   onSelectSpace?: (spaceId: string) => void;
   permissionMode?: PermissionMode;
   onChangePermissionMode?: (mode: PermissionMode) => void;
@@ -105,6 +107,7 @@ export function Composer({
   onOpenTranscription,
   onDraftImage,
   onOpenWorkflows,
+  onRunWorkflow,
   onSelectSpace,
   permissionMode = "collaborate",
   onChangePermissionMode,
@@ -200,8 +203,8 @@ export function Composer({
   }, [value, resolvedRef]);
 
   const commands = useMemo(
-    () => composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows }),
-    [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows],
+    () => composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow }),
+    [onOpenSlides, onOpenNarration, onOpenVideo, onOpenTranscription, onDraftImage, onOpenWorkflows, onRunWorkflow],
   );
   const mcp = useMcpMentionTools(trigger?.marker === "@");
   const mentionItems = useMemo<MentionItem[]>(() => {

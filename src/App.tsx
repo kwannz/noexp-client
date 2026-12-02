@@ -460,6 +460,7 @@ export function App() {
     handleRunFinishedForConv,
     handleWorkflowChanged,
     handleApproveInlinePlan,
+    handleRunApprovedPlan,
     handleCancelInlinePlan,
     handleWorkspaceCreated,
   } = useCodeWorkspaceActions({
@@ -678,6 +679,9 @@ export function App() {
                   }}>{t("chat.retry")}</button>
                 </div>
               ) : <ChatWorkspace key={activeConvId ?? ""} {...commonChat} conversationId={activeConvId}
+                onRunWorkflow={(id) => void handleRunApprovedPlan(id).then((next) => {
+                  if (next === "review") commonChat.onOpenWorkflows();
+                })}
                 welcomeActions={welcome ? <WorkspaceHomeActions bound={Boolean(activeWorkspaceCwd)}
                   onFiles={() => {
                     if (!activeWorkspaceCwd) { setFolderPickerOpen(true); return; }

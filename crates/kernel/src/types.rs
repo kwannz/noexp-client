@@ -1206,6 +1206,7 @@ pub enum WorkflowStage {
     Plan,
     AwaitingApproval,
     Execute,
+    Dispatched,
     Verify,
     Completed,
     Cancelled,

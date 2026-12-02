@@ -435,6 +435,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
             ctx.dispatch(
                 Command::ApproveWorkflowPlan {
                     conversation_id: conv.id.clone(),
+                    expected_updated_at: None,
                 },
                 Arc::clone(&sink),
             )
@@ -599,6 +600,7 @@ fn plan_first_workflow_state_machine_auto_checkpoint_verify_and_cancel() {
             .dispatch(
                 Command::ApproveWorkflowPlan {
                     conversation_id: conv2.id.clone(),
+                    expected_updated_at: None,
                 },
                 Arc::clone(&sink),
             )

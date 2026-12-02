@@ -33,6 +33,9 @@ impl AppContext {
                 true,
             ),
             WorkflowStage::Execute => (BackgroundTaskStatus::Running, Some(55), "execute", true),
+            WorkflowStage::Dispatched => {
+                (BackgroundTaskStatus::Running, Some(65), "dispatched", true)
+            }
             WorkflowStage::Verify => (BackgroundTaskStatus::Running, Some(80), "verify", true),
             WorkflowStage::Completed => (
                 BackgroundTaskStatus::Completed,

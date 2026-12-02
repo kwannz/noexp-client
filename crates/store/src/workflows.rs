@@ -13,6 +13,7 @@ fn workflow_stage_str(stage: WorkflowStage) -> &'static str {
         WorkflowStage::Plan => "plan",
         WorkflowStage::AwaitingApproval => "awaiting_approval",
         WorkflowStage::Execute => "execute",
+        WorkflowStage::Dispatched => "dispatched",
         WorkflowStage::Verify => "verify",
         WorkflowStage::Completed => "completed",
         WorkflowStage::Cancelled => "cancelled",
@@ -23,6 +24,7 @@ fn parse_workflow_stage(raw: &str) -> WorkflowStage {
     match raw.trim().to_ascii_lowercase().as_str() {
         "awaiting_approval" => WorkflowStage::AwaitingApproval,
         "execute" => WorkflowStage::Execute,
+        "dispatched" => WorkflowStage::Dispatched,
         "verify" => WorkflowStage::Verify,
         "completed" => WorkflowStage::Completed,
         "cancelled" => WorkflowStage::Cancelled,
@@ -43,6 +45,82 @@ impl SqliteStore {
         )
         .optional()
         .db()
+    }
+
+    /// CREAO-12: moves the plan to `next` only if it is still at the stage and revision the
+    /// caller reviewed. Two simultaneous requests for the same revision: one wins, the other is
+    /// refused.
+    pub fn transition_reviewed_workflow(
+        &self,
+        state: &WorkflowState,
+        next: WorkflowStage,
+    ) -> AppResult<WorkflowState> {
+        let now = Utc::now().to_rfc3339();
+        let changed = self
+            .lock_conn()?
+            .execute(
+                "UPDATE workflow_states SET stage = ?1, updated_at = ?2
+                 WHERE conversation_id = ?3 AND stage = ?4 AND updated_at = ?5",
+                params![
+                    workflow_stage_str(next),
+                    now,
+                    state.conversation_id,
+                    workflow_stage_str(state.stage),
+                    state.updated_at
+                ],
+            )
+            .db()?;
+        if changed == 0 {
+            return Err(AppError::InvalidInput(
+                "This plan changed or was already started. Refresh it and review it again."
+                    .to_string(),
+            ));
+        }
+        Ok(WorkflowState {
+            stage: next,
+            updated_at: now,
+            ..state.clone()
+        })
+    }
+
+    /// CREAO-12: grounding evidence from a run. Writes only the evidence columns, so a copy of
+    /// the plan read before the run never rewrites the stage, steps or revision reviewed since.
+    pub fn save_workflow_evidence(&self, state: &WorkflowState) -> AppResult<()> {
+        let conv_id = state.conversation_id.trim();
+        if conv_id.is_empty() {
+            return Err(AppError::InvalidInput(
+                "WorkflowState conversation_id cannot be empty".to_string(),
+            ));
+        }
+        let warnings_json = serde_json::to_string(&state.grounding_warnings)?;
+        let read_files_json = serde_json::to_string(&state.read_files)?;
+        let verified_cmds_json = serde_json::to_string(&state.verified_commands)?;
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO workflow_states (
+                conversation_id, stage, summary, steps_json, grounding_warnings_json,
+                read_files_json, verified_commands_json, updated_at,
+                verification_json, open_questions_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(conversation_id) DO UPDATE SET
+                grounding_warnings_json = excluded.grounding_warnings_json,
+                read_files_json = excluded.read_files_json,
+                verified_commands_json = excluded.verified_commands_json",
+            params![
+                conv_id,
+                workflow_stage_str(state.stage),
+                state.summary,
+                serde_json::to_string(&state.steps)?,
+                warnings_json,
+                read_files_json,
+                verified_cmds_json,
+                Utc::now().to_rfc3339(),
+                serde_json::to_string(&state.verification)?,
+                serde_json::to_string(&state.open_questions)?,
+            ],
+        )
+        .db()?;
+        Ok(())
     }
 
     pub fn save_workflow_state(&self, state: &WorkflowState) -> AppResult<WorkflowState> {

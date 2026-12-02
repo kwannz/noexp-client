@@ -207,6 +207,9 @@ pub trait Store: Send + Sync {
     fn save_git_checkpoint(&self, cp: &GitCheckpoint) -> AppResult<GitCheckpoint>;
     fn get_workflow_state(&self, conversation_id: &str) -> AppResult<Option<WorkflowState>>;
     fn save_workflow_state(&self, state: &WorkflowState) -> AppResult<WorkflowState>;
+    /// CREAO-12: writes only the grounding evidence (read files, verified commands, warnings);
+    /// the reviewed stage, summary, steps and revision stay as stored.
+    fn save_workflow_evidence(&self, state: &WorkflowState) -> AppResult<()>;
     fn save_terminal_history(
         &self,
         conversation_id: Option<&str>,

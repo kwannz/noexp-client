@@ -3,7 +3,7 @@
 //! - `submit_plan`: Registered ONLY in `PermissionMode::Plan`. Persists structured `WorkflowState`
 //!   at `WorkflowStage::AwaitingApproval` and returns `ToolExecOutcome::PlanSubmitted` so the
 //!   active run ends cleanly without issuing further tool calls.
-//! - `update_plan_step`: Registered ONLY in `WorkflowStage::Execute | Verify`. Updates step
+//! - `update_plan_step`: Registered ONLY in `WorkflowStage::Execute | Dispatched | Verify`. Updates step
 //!   progress and enforces non-empty verifiable `evidence` whenever marking a step `done`.
 
 use std::collections::HashSet;
@@ -154,13 +154,16 @@ pub fn update_plan_step_schema() -> Value {
 
 /// Returns plan lifecycle `ToolSpec` declarations gated strictly by `PermissionMode` and `WorkflowStage`:
 /// - `submit_plan`: ONLY in `PermissionMode::Plan`.
-/// - `update_plan_step`: ONLY in `WorkflowStage::Execute | Verify` (and never in `Plan` mode).
+/// - `update_plan_step`: ONLY in `WorkflowStage::Execute | Dispatched | Verify` (and never in `Plan` mode).
 pub fn plan_tool_specs(mode: PermissionMode, workflow: Option<&WorkflowState>) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
     if mode == PermissionMode::Plan {
         specs.push(SUBMIT_PLAN.spec(&ActiveToolFlags::default()));
     } else if let Some(wf) = workflow {
-        if matches!(wf.stage, WorkflowStage::Execute | WorkflowStage::Verify) {
+        if matches!(
+            wf.stage,
+            WorkflowStage::Execute | WorkflowStage::Dispatched | WorkflowStage::Verify
+        ) {
             specs.push(UPDATE_PLAN_STEP.spec(&ActiveToolFlags::default()));
         }
     }
@@ -426,7 +429,10 @@ fn execute_update_plan_step(
             "No active workflow plan exists for this conversation.",
         )
     })?;
-    if !matches!(wf.stage, WorkflowStage::Execute | WorkflowStage::Verify) {
+    if !matches!(
+        wf.stage,
+        WorkflowStage::Execute | WorkflowStage::Dispatched | WorkflowStage::Verify
+    ) {
         return Err(AppError::coded(
             "WFL-021",
             ErrorClass::UserFixable,
@@ -470,6 +476,7 @@ fn execute_update_plan_step(
                 WorkflowStage::Plan => "plan",
                 WorkflowStage::AwaitingApproval => "awaiting_approval",
                 WorkflowStage::Execute => "execute",
+                WorkflowStage::Dispatched => "dispatched",
                 WorkflowStage::Verify => "verify",
                 WorkflowStage::Completed => "completed",
                 WorkflowStage::Cancelled => "cancelled",

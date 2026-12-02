@@ -471,6 +471,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
             &auth_headers,
             &Command::ApproveWorkflowPlan {
                 conversation_id: conv.id.clone(),
+                expected_updated_at: None,
             },
         )
         .await

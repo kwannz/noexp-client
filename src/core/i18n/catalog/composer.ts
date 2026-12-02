@@ -251,6 +251,11 @@ export const composerCatalog = {
     zhCN: "打开工作流",
     zhTW: "開啟工作流",
   },
+  "composer.commandWorkflowRun": {
+    en: "Run this chat's approved plan",
+    zhCN: "执行这个对话已批准的计划",
+    zhTW: "執行這個對話已核准的計畫",
+  },
   "composer.commandUnavailable": {
     en: "{command} is not available here. Nothing was sent.",
     zhCN: "{command} 在这里不可用，未发送任何内容。",

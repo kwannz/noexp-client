@@ -4,7 +4,8 @@ import { useLayoutStore, type TasksHubTab } from "@/core/layoutStore";
 import { Drawer, SegmentedControl } from "@/ui/primitives";
 import { SchedulesDrawer } from "@/features/schedules/SchedulesDrawer";
 import { TasksDrawer } from "@/features/tasks/TasksDrawer";
-import { useChatStore } from "@/features/chat/store";
+import { selectChatDraft, useChatStore } from "@/features/chat/store";
+import { isGatewayConfigured } from "@/core/transport";
 import { WorkflowDrawer } from "@/features/workflows/WorkflowDrawer";
 import {
   partitionBackgroundJobs,
@@ -28,6 +29,9 @@ export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
   const { t } = useI18n();
   const activeConvId = useShellStore(selectActiveConversationId);
   const activeTree = useChatStore((s) => (activeConvId ? s.trees[activeConvId] ?? null : null));
+  // CREAO-12: the open chat's unsent text can start a plan, and a plan runs only with a gateway.
+  const mainDraft = useChatStore((s) => selectChatDraft(s, activeConvId).text);
+  const gatewayReady = useShellStore((s) => isGatewayConfigured(s.config));
   const { workflowChanged, catalog } = useToolServices();
   const activeTab = useLayoutStore((s) => s.tasksTab);
   const setTasksTab = useLayoutStore((s) => s.setTasksTab);
@@ -86,6 +90,8 @@ export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
             open={open}
             onClose={onClose}
             conversationId={activeConvId}
+            mainDraft={mainDraft}
+            gatewayReady={gatewayReady}
             onOpenTrace={inspectRun}
             onWorkflowChanged={() => workflowChanged()}
           />

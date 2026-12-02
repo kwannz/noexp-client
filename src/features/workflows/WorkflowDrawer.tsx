@@ -13,6 +13,7 @@ import {
   GitBranch,
   ListChecks,
   Loader2,
+  Play,
   Plug,
   Plus,
   RefreshCw,
@@ -55,6 +56,10 @@ export interface WorkflowDrawerProps {
   onClose: () => void;
   embedded?: boolean;
   conversationId: string | null;
+  /** CREAO-12: the open conversation's unsent draft, offered as the plan summary. */
+  mainDraft: string;
+  /** CREAO-12: whether a model gateway is configured, so the approved plan can run. */
+  gatewayReady: boolean;
   onOpenTrace?: (runId: string | null, conversationId: string | null) => void;
   onWorkflowChanged?: (workflow: WorkflowState) => void;
 }
@@ -74,6 +79,8 @@ export function WorkflowDrawer({
   onClose,
   embedded = false,
   conversationId,
+  mainDraft,
+  gatewayReady,
   onOpenTrace,
   onWorkflowChanged,
 }: WorkflowDrawerProps) {
@@ -92,6 +99,7 @@ export function WorkflowDrawer({
   const refreshWorkflow = useWorkflowStore((s) => s.refreshWorkflow);
   const saveWorkflowPlan = useWorkflowStore((s) => s.saveWorkflowPlan);
   const approveWorkflowPlan = useWorkflowStore((s) => s.approveWorkflowPlan);
+  const runApprovedWorkflow = useWorkflowStore((s) => s.runApprovedWorkflow);
   const advanceWorkflowStage = useWorkflowStore((s) => s.advanceWorkflowStage);
 
   const activeWorkflow = conversationId
@@ -141,7 +149,15 @@ export function WorkflowDrawer({
   const { active: activeTasks, recent: recentTasks } =
     partitionBackgroundJobs(backgroundJobs);
 
+  // CREAO-12: a reply running in this chat (the plan's run or any other) blocks another run.
+  const agentBusy = backgroundJobs.some(
+    (job) =>
+      job.conversationId === conversationId &&
+      job.kind === "agent_run" &&
+      isBackgroundJobActive(job.status),
+  );
   const currentStage = activeWorkflow?.stage ?? "plan";
+  const draftDirty = isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft);
   const currentStageIdx = getWorkflowStageIndex(currentStage);
   const doneSteps = stepsDraft.filter((s) => s.done).length;
 
@@ -172,21 +188,32 @@ export function WorkflowDrawer({
   const handleApprove = async () => {
     if (!conversationId || mutating) return;
     setNotice(null);
-    if (isWorkflowDraftDirty(activeWorkflow, summaryDraft, stepsDraft)) {
+    // Approve exactly what is on screen: the saved edit, or the stored revision shown.
+    let reviewed = activeWorkflow;
+    if (draftDirty) {
       const payload = buildWorkflowPlanPayload(
         activeWorkflow,
         conversationId,
         summaryDraft,
         stepsDraft,
       );
-      const saved = await saveWorkflowPlan(payload);
-      if (!saved) return;
+      reviewed = await saveWorkflowPlan(payload);
     }
-    const updated = await approveWorkflowPlan(conversationId);
+    if (!reviewed) return;
+    const updated = await approveWorkflowPlan(reviewed);
     if (updated) {
       setNotice(tr("wf.planApprovedNotice"));
       onWorkflowChanged?.(updated);
     }
+  };
+
+  const handleRunApproved = async () => {
+    if (!activeWorkflow || mutating) return;
+    setNotice(null);
+    // No `onWorkflowChanged` here: it reloads the open chat, and doing that while the reply
+    // streams would apply its first text twice. The chat loads the reply from the run's events.
+    const updated = await runApprovedWorkflow(activeWorkflow);
+    if (updated) setNotice(tr("wf.runStarted"));
   };
 
   const handleAdvance = async (
@@ -345,7 +372,10 @@ export function WorkflowDrawer({
               {/* 5-Stage Progress Bar */}
               <div className="grid grid-cols-5 gap-1.5">
                 {WORKFLOW_PROGRESS_STAGES.map((stage, idx) => {
-                  const isCurrent = currentStage === stage;
+                  // A started plan (`dispatched`) shows in the Execute step under its own name.
+                  const isCurrent =
+                    currentStage === stage ||
+                    (stage === "execute" && currentStage === "dispatched");
                   const isCompleted =
                     currentStageIdx > idx || currentStage === "completed";
                   return (
@@ -360,7 +390,7 @@ export function WorkflowDrawer({
                             : "border-hairline bg-elevated/40 text-ink-muted",
                       )}
                     >
-                      {tr(`wf.stage.${stage}`)}
+                      {tr(`wf.stage.${isCurrent ? currentStage : stage}`)}
                     </div>
                   );
                 })}
@@ -384,23 +414,33 @@ export function WorkflowDrawer({
 
               {/* Editable Plan Summary */}
               <div className="space-y-1.5">
-                <label className="block text-[11.5px] font-medium text-ink-secondary">
-                  {tr("wf.summaryLabel")}
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="workflow-summary-input"
+                    className="block text-[11.5px] font-medium text-ink-secondary"
+                  >
+                    {tr("wf.summaryLabel")}
+                  </label>
+                  {currentStage === "plan" && mainDraft.trim() && !summaryDraft.trim() && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="workflow-use-draft"
+                      onClick={() => setSummaryDraft(mainDraft.trim())}
+                    >
+                      {tr("wf.useMainDraft")}
+                    </Button>
+                  )}
+                </div>
+                <textarea
+                  id="workflow-summary-input"
+                  rows={3}
                   data-testid="workflow-summary-input"
                   value={summaryDraft}
                   onChange={(e) => setSummaryDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (isImeComposing(e)) return;
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void handleSavePlan();
-                    }
-                  }}
                   placeholder={tr("wf.summaryPlaceholder")}
-                  className="w-full h-8 rounded-lg border border-hairline bg-elevated px-2.5 text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
+                  className="w-full resize-y rounded-lg border border-hairline bg-elevated px-2.5 py-1.5 text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:border-accent-warm/50 focus:outline-none"
                 />
               </div>
 
@@ -559,12 +599,44 @@ export function WorkflowDrawer({
                   </Button>
                 )}
 
-                {currentStage === "execute" && (
+                {currentStage === "execute" && activeWorkflow && (
                   <Button
                     type="button"
                     variant="accent"
                     size="sm"
+                    data-testid="workflow-run-approved"
+                    disabled={mutating || agentBusy || !gatewayReady || draftDirty}
+                    onClick={() => {
+                      void handleRunApproved();
+                    }}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>{tr("wf.runApproved")}</span>
+                  </Button>
+                )}
+
+                {currentStage === "dispatched" && !agentBusy && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="workflow-review-again"
                     disabled={mutating}
+                    onClick={() => {
+                      void handleAdvance("awaiting_approval");
+                    }}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>{tr("wf.reviewAgain")}</span>
+                  </Button>
+                )}
+
+                {(currentStage === "execute" || currentStage === "dispatched") && (
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    disabled={mutating || agentBusy}
                     onClick={() => {
                       void handleAdvance("verify");
                     }}
@@ -605,6 +677,16 @@ export function WorkflowDrawer({
                     </Button>
                   )}
               </div>
+
+              {currentStage === "execute" && (!gatewayReady || agentBusy || draftDirty) && (
+                <p data-testid="workflow-run-hint" className="text-[11.5px] text-ink-muted">
+                  {!gatewayReady
+                    ? tr("wf.configureGateway")
+                    : agentBusy
+                      ? tr("wf.runBusy")
+                      : tr("wf.runUnsaved")}
+                </p>
+              )}
 
               {/* Grounding Evidence Ledger */}
               <div

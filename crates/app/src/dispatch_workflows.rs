@@ -1,5 +1,5 @@
 //! Plan-first workflow commands: read and save a conversation's workflow plan, approve it, and
-//! advance it through its stages, keeping the workflow's background task entry in step.
+//! advance it through its stages, run the approved plan (CREAO-12), keeping the workflow's background task entry in step.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,9 +8,10 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use core::guard::{evaluate_workspace_action, PermissionVerdict, WorkspaceAction};
+use core::run::prepare::RunStartedResponse;
 use kernel::{
-    AppError, AppResult, EventSink, PermissionMode, RunTraceEvent, TerminalExecRequest,
-    WorkflowStage, WorkflowState,
+    AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, EventSink, PermissionMode,
+    RunTraceEvent, SendMessageRequest, TerminalExecRequest, WorkflowStage, WorkflowState,
 };
 
 use crate::wiring::AppContext;
@@ -42,6 +43,26 @@ impl AppContext {
         }
         state.steps.retain(|s| !s.title.is_empty());
 
+        // CREAO-12: an approved or started plan whose summary or steps change (or whose editor
+        // holds an outdated stage) goes back to review, so only a reviewed revision can run.
+        // Ticking steps off stays allowed once the plan has been started.
+        if matches!(
+            state.stage,
+            WorkflowStage::Execute | WorkflowStage::Dispatched | WorkflowStage::Verify
+        ) {
+            let previous = self.get_workflow_state(&state.conversation_id)?;
+            let steps_changed = previous.steps.len() != state.steps.len()
+                || previous.steps.iter().zip(&state.steps).any(|(a, b)| {
+                    a.id != b.id
+                        || a.title != b.title
+                        || a.verify_cmd != b.verify_cmd
+                        || (previous.stage == WorkflowStage::Execute && a.done != b.done)
+                });
+            if previous.stage != state.stage || previous.summary != state.summary || steps_changed {
+                state.stage = WorkflowStage::AwaitingApproval;
+            }
+        }
+
         // Plan-First discipline: while in `Plan` or `AwaitingApproval` (before human sign-off),
         // always align the conversation to read-only `PermissionMode::Plan`; once structured
         // steps are present in `Plan`, advance to `AwaitingApproval`.
@@ -72,9 +93,13 @@ impl AppContext {
         Ok(saved)
     }
 
-    pub async fn approve_workflow_plan(&self, conversation_id: &str) -> AppResult<WorkflowState> {
+    pub async fn approve_workflow_plan(
+        &self,
+        conversation_id: &str,
+        expected_updated_at: Option<&str>,
+    ) -> AppResult<WorkflowState> {
         let conv = self.store.get_conversation(conversation_id)?;
-        let mut state = self.get_workflow_state(conversation_id)?;
+        let state = self.get_workflow_state(conversation_id)?;
         if !matches!(
             state.stage,
             WorkflowStage::Plan | WorkflowStage::AwaitingApproval
@@ -83,6 +108,16 @@ impl AppContext {
                 "Cannot approve workflow in stage '{:?}'",
                 state.stage
             )));
+        }
+        if expected_updated_at.is_some_and(|revision| revision != state.updated_at) {
+            return Err(AppError::InvalidInput(
+                "This plan changed. Refresh it and review it again.".to_string(),
+            ));
+        }
+        if state.summary.trim().is_empty() && state.steps.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Add a summary or steps before approving the plan.".to_string(),
+            ));
         }
 
         // Hard Checkpoint Gate (M5 / M20 §2): in a Git workspace, pre-execution checkpoint MUST
@@ -158,6 +193,10 @@ impl AppContext {
             }
         }
 
+        // CREAO-12: approve exactly the revision checked above; an edit saved meanwhile wins.
+        let saved = self
+            .store
+            .transition_reviewed_workflow(&state, WorkflowStage::Execute)?;
         // Upgrade read-only `Plan` mode back to user's configured execution mode upon approval.
         if conv.permission_mode == PermissionMode::Plan {
             let cfg = self.store.get_config()?;
@@ -193,8 +232,6 @@ impl AppContext {
             }
         }
 
-        state.stage = WorkflowStage::Execute;
-        let saved = self.store.save_workflow_state(&state)?;
         let sink = self.broadcast_sink();
         self.sync_workflow_background_task(&saved, sink.as_ref());
         if let Err(err) = self.store.append_run_trace(&RunTraceEvent {
@@ -243,9 +280,18 @@ impl AppContext {
                     state.stage,
                     WorkflowStage::Plan | WorkflowStage::AwaitingApproval
                 ) {
-                    return self.approve_workflow_plan(conversation_id).await;
+                    return self.approve_workflow_plan(conversation_id, None).await;
                 }
-                state.stage = WorkflowStage::Execute;
+                if state.stage != WorkflowStage::Execute {
+                    return Err(AppError::InvalidInput(
+                        "Submit the plan for review again before it can run.".to_string(),
+                    ));
+                }
+            }
+            WorkflowStage::Dispatched => {
+                return Err(AppError::InvalidInput(
+                    "Use Run approved plan to start the plan.".to_string(),
+                ));
             }
             WorkflowStage::Verify => {
                 if state.stage == WorkflowStage::Cancelled {
@@ -349,5 +395,91 @@ impl AppContext {
         let saved = self.store.save_workflow_state(&state)?;
         self.sync_workflow_background_task(&saved, sink.as_ref());
         Ok(saved)
+    }
+    /// CREAO-12: sends the approved plan to the conversation's own agent as one run, tracked
+    /// and cancellable like any reply. Only the revision the user reviewed (`expected_updated_at`)
+    /// starts it, once: the plan moves to `Dispatched` by compare-and-set before the run starts,
+    /// and back to `Execute` if the run cannot start. Verification commands are not sent; they
+    /// stay with the separate verification stage.
+    pub fn run_approved_workflow(
+        &self,
+        conversation_id: &str,
+        expected_updated_at: &str,
+        sink: Arc<dyn EventSink>,
+    ) -> AppResult<RunStartedResponse> {
+        let plan = self.get_workflow_state(conversation_id)?;
+        if plan.stage != WorkflowStage::Execute || plan.updated_at != expected_updated_at {
+            return Err(AppError::InvalidInput(
+                "Review the current plan and approve it before running it.".to_string(),
+            ));
+        }
+        let reply_active = self.runner.is_conversation_active(conversation_id)
+            || self.list_background_tasks()?.iter().any(|task| {
+                task.conversation_id.as_deref() == Some(conversation_id)
+                    && task.kind == BackgroundTaskKind::AgentRun
+                    && matches!(
+                        task.status,
+                        BackgroundTaskStatus::Queued
+                            | BackgroundTaskStatus::Running
+                            | BackgroundTaskStatus::AwaitingApproval
+                    )
+            });
+        if reply_active {
+            return Err(AppError::InvalidInput(
+                "Stop the active reply in this chat or wait for it to finish first.".to_string(),
+            ));
+        }
+        let remaining: Vec<String> = plan
+            .steps
+            .iter()
+            .filter(|step| !step.done)
+            .enumerate()
+            .map(|(i, step)| format!("{}. {}", i + 1, step.title))
+            .collect();
+        if remaining.is_empty() && (!plan.steps.is_empty() || plan.summary.trim().is_empty()) {
+            return Err(AppError::InvalidInput(
+                "The approved plan has no unfinished work.".to_string(),
+            ));
+        }
+        let content = [plan.summary.trim().to_string(), remaining.join("\n")]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let dispatched = self
+            .store
+            .transition_reviewed_workflow(&plan, WorkflowStage::Dispatched)?;
+        let request = SendMessageRequest {
+            conversation_id: conversation_id.to_string(),
+            parent_id: None,
+            content,
+            model: None,
+            skill_id: None,
+            attachments: Vec::new(),
+            enable_thinking: false,
+            enable_browser: false,
+            reasoning_effort: None,
+            direct_delegations: Vec::new(),
+            preload_skills: Vec::new(),
+        };
+        match self.send_message(request, Arc::clone(&sink)) {
+            Ok(started) => {
+                self.sync_workflow_background_task(&dispatched, sink.as_ref());
+                Ok(started)
+            }
+            Err(err) => {
+                tracing::warn!(
+                    code = "WFL-012",
+                    conversation_id,
+                    error = %err,
+                    "Approved plan run did not start; plan returned to approved"
+                );
+                let restored = self
+                    .store
+                    .transition_reviewed_workflow(&dispatched, WorkflowStage::Execute)?;
+                self.sync_workflow_background_task(&restored, sink.as_ref());
+                Err(err)
+            }
+        }
     }
 }
