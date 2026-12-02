@@ -1,42 +1,9 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
 use kernel::{MemoryEntry, MemorySource, MemoryStore};
 use tempfile::tempdir;
 
 use crate::memory::{
     decode_embedding_le, encode_embedding_le, EmbeddedSqliteMemoryStore, PalaceSecretStore,
 };
-use crate::secrets::KeyringProvider;
-
-#[derive(Default)]
-struct FakeKeyringProvider {
-    entries: Mutex<HashMap<(String, String), String>>,
-}
-
-impl KeyringProvider for FakeKeyringProvider {
-    fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
-        let guard = self.entries.lock().expect("lock fake keyring");
-        Ok(guard
-            .get(&(service.to_string(), account.to_string()))
-            .cloned())
-    }
-
-    fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
-        let mut guard = self.entries.lock().expect("lock fake keyring");
-        guard.insert(
-            (service.to_string(), account.to_string()),
-            secret.to_string(),
-        );
-        Ok(())
-    }
-
-    fn delete_password(&self, service: &str, account: &str) -> Result<(), String> {
-        let mut guard = self.entries.lock().expect("lock fake keyring");
-        guard.remove(&(service.to_string(), account.to_string()));
-        Ok(())
-    }
-}
 
 fn make_entry(
     palace_id: &str,
@@ -348,8 +315,7 @@ fn embedding_le_roundtrip_and_palace_secret_store_work_safely() {
     assert!(decode_embedding_le(&[1, 2, 3]).is_err());
 
     let dir = tempdir().expect("tempdir");
-    let provider = Arc::new(FakeKeyringProvider::default());
-    let secrets = PalaceSecretStore::with_provider(dir.path(), provider);
+    let secrets = PalaceSecretStore::new(dir.path());
     assert!(secrets.get_api_key("palace-qdrant").unwrap().is_none());
     secrets
         .set_api_key("palace-qdrant", "qdr-secret-key-999")
@@ -360,8 +326,29 @@ fn embedding_le_roundtrip_and_palace_secret_store_work_safely() {
         .expect("secret present");
     assert_eq!(loaded.expose(), "qdr-secret-key-999");
     assert_eq!(format!("{loaded:?}"), "[REDACTED]");
+
+    let files: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "one secret file per palace: {files:?}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&files[0]).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let reopened = PalaceSecretStore::new(dir.path());
+    assert_eq!(
+        reopened.get_api_key("palace-qdrant").unwrap().unwrap().expose(),
+        "qdr-secret-key-999"
+    );
+    assert!(reopened.get_api_key("palace-other").unwrap().is_none());
+
     secrets
         .delete_api_key("palace-qdrant")
         .expect("delete secret");
     assert!(secrets.get_api_key("palace-qdrant").unwrap().is_none());
+    assert!(reopened.get_api_key("palace-qdrant").unwrap().is_none());
+    assert!(!files[0].exists());
 }
