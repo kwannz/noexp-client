@@ -427,3 +427,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 #### 2026-12-02 AUTH-OPEN-01 结果
 
 失败测试 `tests/web-open-session.test.mjs`：修前直接打开出现解锁页，修后进入应用、签发会话可执行命令、缺 CSRF 仍 403。会话相关 Node 与 server Rust 测试通过（server 另有 2 项卡在旧网关契约：回环网关地址、`gpt-4.1` 建对话，未到会话步骤之外）。全量：check 12/12、Node 234/234；Rust 仍为 `backend_regressions` 4 项已知旧契约失败。基准必过 51/2/2（W1、S1，同基线），D1 改口径、D5 删除。真机：重启后带旧 Cookie 的标签页直接进入，32 个请求 200，真实网关回复 `OPEN_SESSION_OK`。[记录](../bench/results/integration-2026-12-02/auth-open-live.json)。局域网第二台设备未测。
+
+<a id="merge-main-01"></a>
+
+### MERGE-MAIN-01（GW-01）：合并主线后自动续写请求不带会话模型
+
+主线 OUT-CONT-01 按主线的 `ModelStreamRequest`（没有 `model` 字段）和 `StreamAttemptError`（没有 `retry_after`）构造续写请求与 NET-017 错误；本分支的请求带会话自己的目录模型（ADR-013），错误带网关 Retry-After（GOV-018）。合并后 `net` 不能编译；若续写请求照常写成默认模型，选了其他目录模型的会话在续写时会换成 `gpt-6.1-terra`。修复：续写请求沿用原请求的 `model`，NET-017 不带 Retry-After。`crates/net/src/responses/tests/continuation.rs` 的续写用例改为非默认模型 `gpt-6-luna`（本地对端提供含该模型的目录），断言两次请求都用它；以默认模型构造续写时该断言失败。

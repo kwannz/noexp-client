@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::http::spawn_mock_http_server;
+use super::http::{gateway, spawn_mock_http_server, write_response};
 use super::request;
 use crate::HttpModelClient;
 use kernel::{GlobalConfig, ModelClient, ModelStreamRequest};
@@ -41,9 +41,14 @@ fn http_config() -> GlobalConfig {
 async fn output_limit_continues_into_one_reply_with_summed_usage_and_a_visible_notice() {
     let received = Arc::new(Mutex::new(Vec::<Value>::new()));
     let store = Arc::clone(&received);
-    let (port, shutdown) = spawn_mock_http_server(true, move |req, mut socket| {
+    let (port, shutdown) = spawn_mock_http_server(false, move |req, mut socket| {
         let store = Arc::clone(&store);
         async move {
+            if req.method == "GET" && req.path == "/v1/models" {
+                let directory = gateway::directory(&[kernel::DEFAULT_MODEL_ID, "gpt-6-luna"]);
+                write_response(&mut socket, "200 OK", "application/json", &directory).await;
+                return;
+            }
             let body: Value = serde_json::from_str(&req.body).expect("request JSON");
             let round = {
                 let mut seen = store.lock().expect("capture");
@@ -65,7 +70,8 @@ async fn output_limit_continues_into_one_reply_with_summed_usage_and_a_visible_n
     let shown = Mutex::new(String::new());
     let (_tx, mut rx) = watch::channel(false);
     let result = tokio::time::timeout(Duration::from_secs(5), client.stream_turn(
-        ModelStreamRequest { on_notice: Some(&on_notice), ..request(&cfg, &input, &[]) },
+        // A non-default directory model: the continuation must name the run's model, not Terra.
+        ModelStreamRequest { on_notice: Some(&on_notice), model: "gpt-6-luna", ..request(&cfg, &input, &[]) },
         &mut rx,
         &|_, text| shown.lock().expect("shown").push_str(text),
     )).await.expect("concludes").expect("continued reply");
@@ -80,6 +86,8 @@ async fn output_limit_continues_into_one_reply_with_summed_usage_and_a_visible_n
 
     let captured = received.lock().expect("requests");
     assert_eq!(captured.len(), 2, "exactly one continuation request");
+    assert_eq!(captured[0]["model"], "gpt-6-luna");
+    assert_eq!(captured[1]["model"], "gpt-6-luna", "the continuation carries the run's model");
     let second = captured[1]["input"].as_array().expect("continuation input");
     assert_eq!(second[0], input[0], "the original input is sent again unchanged");
     assert_eq!(second[1]["content"][0]["text"], "<html><body>Part", "the cut-off output is replayed");

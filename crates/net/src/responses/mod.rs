@@ -208,6 +208,7 @@ pub(crate) async fn stream(
                 ),
                 retryable: false,
                 upstream_response_class: Some(kernel::ErrorClass::Transient),
+                retry_after: None,
                 partial_content: merged.content,
                 partial_reasoning: merged.reasoning,
             });
@@ -223,6 +224,7 @@ pub(crate) async fn stream(
         let next_req = ModelStreamRequest {
             directory_wait: Duration::ZERO,
             config: req.config,
+            model: req.model,
             instructions: req.instructions,
             input: input.into(),
             tools: req.tools,
