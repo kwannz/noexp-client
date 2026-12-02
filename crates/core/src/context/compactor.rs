@@ -524,13 +524,10 @@ async fn generate_summary(
         kind = kind.label(),
         "Compaction summary missed its template; sending one reminder"
     );
+    // opencode resends the prompted request with only the reminder appended; the rejected
+    // reply is not sent back, so the retry does not pay for its tokens again.
     let mut nudged = request();
     let mut input = nudged.input.to_vec();
-    if !first.content.is_empty() {
-        input.push(
-            json!({"role":"assistant","content":[{"type":"input_text","text":first.content}]}),
-        );
-    }
     input.push(json!({"role":"user","content":[{"type":"input_text","text":NUDGE}]}));
     nudged.input = input.into();
     let retry = match aux_request(

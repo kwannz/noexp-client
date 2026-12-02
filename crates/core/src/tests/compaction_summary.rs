@@ -303,7 +303,7 @@ async fn a_cut_inside_a_turn_summarises_the_turn_start_separately() {
     assert!(!history.contains("Explain the index"));
     let prefix = input_text(&requests[1]);
     assert!(
-        prefix.starts_with("# Conversation\n[User]: Explain the index\n\n# Instructions\n"),
+        prefix.starts_with("<conversation>\n[User]: Explain the index\n</conversation>\n\n"),
         "{prefix}"
     );
     assert!(prefix.contains("## Original Request"));
@@ -355,10 +355,12 @@ async fn a_summary_without_the_template_gets_one_reminder() {
     let requests = gw.requests.lock().expect("requests").clone();
     assert_eq!(requests.len(), 2);
     let input = requests[1]["input"].as_array().expect("input");
-    assert_eq!(input.len(), 3, "prompt, the reply, the reminder");
-    assert_eq!(input[1]["role"], "assistant");
-    assert_eq!(input[1]["content"][0]["text"], "We added an index.");
-    assert!(input[2]["content"][0]["text"]
+    // opencode resends the prompted request with only the reminder appended; the rejected
+    // reply is not sent back.
+    assert_eq!(input.len(), 2, "the prompt, then the reminder");
+    assert_eq!(input[0], requests[0]["input"][0]);
+    assert_eq!(input[1]["role"], "user");
+    assert!(input[1]["content"][0]["text"]
         .as_str()
         .expect("reminder")
         .starts_with("The previous response did not fill in the required summary template."));

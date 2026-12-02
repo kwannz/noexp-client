@@ -72,7 +72,6 @@ export interface CompactionBreakdown {
   totalSavedTokens: number;
   activeSegmentsCount: number;
   restoredSegmentsCount: number;
-  supersededSegmentsCount: number;
 }
 
 export type CompactionSegmentState = "active" | "restored" | "superseded";
@@ -102,7 +101,6 @@ export function summarizeCompactionSegments(
   let totalSavedTokens = 0;
   let activeSegmentsCount = 0;
   let restoredSegmentsCount = 0;
-  let supersededSegmentsCount = 0;
 
   for (const seg of segments) {
     const state = compactionSegmentState(seg, supersededIds);
@@ -110,10 +108,7 @@ export function summarizeCompactionSegments(
       restoredSegmentsCount += 1;
       continue;
     }
-    if (state === "superseded") {
-      supersededSegmentsCount += 1;
-      continue;
-    }
+    if (state === "superseded") continue;
     activeSegmentsCount += 1;
     const saved = Math.max(0, Number.isFinite(seg.savedTokens) ? seg.savedTokens : 0);
     totalSavedTokens += saved;
@@ -123,6 +118,5 @@ export function summarizeCompactionSegments(
     totalSavedTokens,
     activeSegmentsCount,
     restoredSegmentsCount,
-    supersededSegmentsCount,
   };
 }

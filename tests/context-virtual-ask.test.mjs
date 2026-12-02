@@ -339,7 +339,6 @@ test("[C-05] context drawer summarizes per-level compaction savings and provides
 
   assert.equal(summary.activeSegmentsCount, 2);
   assert.equal(summary.restoredSegmentsCount, 1);
-  assert.equal(summary.supersededSegmentsCount, 0);
   assert.equal(summary.totalSavedTokens, 152000);
 
   const transportMod = await loadTsModule(
@@ -364,7 +363,6 @@ test("[CTX-SUM-01] a segment folded into a newer summary saves nothing on its ow
   const newer = segment("seg-new", 3000);
   const summary = summarizeCompactionSegments([older, newer], ["seg-old"]);
   assert.equal(summary.activeSegmentsCount, 1);
-  assert.equal(summary.supersededSegmentsCount, 1);
   assert.equal(summary.totalSavedTokens, 3000);
   assert.equal(compactionSegmentState(older, ["seg-old"]), "superseded");
   assert.equal(compactionSegmentState(newer, ["seg-old"]), "active");
