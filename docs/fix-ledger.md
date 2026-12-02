@@ -23,6 +23,16 @@
 | ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)、[NC-CL-05-CALLBACK](#nc-cl-05-callback)、[NC-CL-06](#nc-cl-06)、[NC-CL-10](#nc-cl-10)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
+<a id="nc-cl-09-lan-01"></a>
+
+### NC-CL-09-LAN-01（UX-01、GATE-01）：普通 HTTP 局域网页面的随机 ID 不依赖安全上下文
+
+NC-CL-09 真机验收在非 localhost 的局域网 HTTP 页面发现白屏：浏览器的 `isSecureContext=false`、`crypto.randomUUID` 不存在，`GroupMembersBar` 首次渲染预建成员行时直接调用它并抛异常。仓库另有终端和工作流各自的 ID 回退：时间戳/计数器及 `Math.random`，没有可复用的公共随机 UUID 入口。
+
+修复：新增公共 `core/randomId.ts`，统一用普通 HTTP 仍提供的 Web Crypto `getRandomValues` 生成 16 个随机字节并设置 UUID v4 的版本与变体位；群成员、终端执行和工作流步骤三处全部迁入，删除各自的 `randomUUID` 检测及时间戳/弱随机回退。保留终端 `term-`、工作流 `step-` 与原有短后缀形态，已存 ID 不变。不修改浏览器安全策略，不把局域网地址声明为安全来源。
+
+回归 `tests/lan-random-id.test.mjs` 在真实私网 IPv4 地址上起临时 HTTP 服务，用独立 Chromium 配置运行真实 `GroupMembersBar`（未选择对话的首次渲染路径）以及终端/工作流 ID 函数；先确认非安全上下文、`randomUUID` 缺失、`getRandomValues` 存在，再检查页面无运行异常、周围应用仍挂载，以及各 128 个新 ID 的唯一性与 UUID 形态。原实现先失败并实际捕获 `TypeError: crypto.randomUUID is not a function`；修复后通过。无私网 IPv4 或 Chromium 的环境明确跳过，不把 localhost 当作 LAN 覆盖。Windows/Linux 未执行；全量门禁与完整应用的 LAN 复验由集成树执行。
+
 <a id="nc-cl-10-browser-01"></a>
 
 ### NC-CL-10-BROWSER-01（GATE-01）：等待隔离 Chromium 完整退出后再清理配置目录
