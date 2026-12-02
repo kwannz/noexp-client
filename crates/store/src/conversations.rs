@@ -5,7 +5,7 @@ use uuid::Uuid;
 use kernel::{AppError, AppResult, BrowserControlState, Conversation, ReasoningEffort};
 use crate::palaces_permissions::parse_control_state;
 use crate::sqlite::SqliteStore;
-use crate::workspace::parse_permission_mode;
+use crate::workspace::{bind_conversation_workspace, parse_permission_mode};
 use crate::json_column::decode_or;
 use crate::DbResultExt;
 
@@ -47,8 +47,8 @@ impl SqliteStore {
         self.insert_new_conversation(title, active_model, preset_id, None)
     }
 
-    /// Creates a conversation bound to `workspace_root` in the same insert, so a conversation
-    /// started from a workspace never exists unbound. The caller validates the directory.
+    /// Creates a conversation and binds it to `workspace_root` through the same binding path as
+    /// rebinding, in one transaction, so it never exists unbound. The caller validates the directory.
     pub fn create_conversation_in_workspace(
         &self,
         title: Option<String>,
@@ -56,7 +56,7 @@ impl SqliteStore {
         preset_id: Option<String>,
         workspace_root: &str,
     ) -> AppResult<Conversation> {
-        self.insert_new_conversation(title, active_model, preset_id, Some(workspace_root.to_owned()))
+        self.insert_new_conversation(title, active_model, preset_id, Some(workspace_root))
     }
 
     fn insert_new_conversation(
@@ -64,7 +64,7 @@ impl SqliteStore {
         title: Option<String>,
         active_model: Option<String>,
         preset_id: Option<String>,
-        workspace_root: Option<String>,
+        workspace_root: Option<&str>,
     ) -> AppResult<Conversation> {
         let config = self.get_config()?;
         let preset = match preset_id.as_deref() {
@@ -115,7 +115,7 @@ impl SqliteStore {
             tags: Vec::new(),
             permission_mode: default_perm,
             reasoning_effort: default_effort,
-            workspace_root,
+            workspace_root: None,
             worktree_path: None,
             worktree_branch: None,
             created_at: now.clone(),
@@ -125,8 +125,14 @@ impl SqliteStore {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
         insert_conversation(&tx, &conversation)?;
+        let Some(root) = workspace_root else {
+            tx.commit().db()?;
+            return Ok(conversation);
+        };
+        bind_conversation_workspace(&tx, &conversation.id, Some(root), None, None)?;
         tx.commit().db()?;
-        Ok(conversation)
+        drop(conn);
+        self.get_conversation(&conversation.id)
     }
 
     pub fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>> {

@@ -97,6 +97,55 @@ pub(crate) fn preserve_related_workspace(tx: &Transaction<'_>, id: &str) -> AppR
     Ok(())
 }
 
+/// The one binding path: sets the owner's folder, resets stale worktrees, retires a pending
+/// receipt and records the folder as recently visited. Creation-with-folder and rebinding share it.
+pub(crate) fn bind_conversation_workspace(
+    tx: &Transaction<'_>,
+    conversation_id: &str,
+    workspace_root: Option<&str>,
+    worktree_path: Option<&str>,
+    worktree_branch: Option<&str>,
+) -> AppResult<()> {
+    let root = workspace_root.map(str::trim).filter(|s| !s.is_empty());
+    let wt_path = worktree_path.map(str::trim).filter(|s| !s.is_empty());
+    let wt_branch = worktree_branch.map(str::trim).filter(|s| !s.is_empty());
+    let now = Utc::now().to_rfc3339();
+    let owner = workspace_owner(tx, conversation_id)?;
+    let previous_root: Option<String> = tx.query_row(
+        "SELECT workspace_root FROM conversations WHERE id = ?1", [&owner], |row| row.get(0),
+    ).db()?;
+    if wt_path.is_some() && (root.is_none() || previous_root.as_deref() != root) {
+        return Err(AppError::coded(
+            "WKS-033", kernel::ErrorClass::UserFixable,
+            "The workspace binding changed while creating the worktree. The current folder was kept; retry from that folder.",
+        ));
+    }
+    if previous_root.as_deref() != root || wt_path.is_none() {
+        tx.execute(
+            "UPDATE conversations SET worktree_path = NULL, worktree_branch = NULL, updated_at = ?2
+             WHERE id = ?1 OR workspace_owner_id = ?1", params![owner, now],
+        ).db()?;
+    }
+    retain_abandoned_receipt(tx, &owner)?;
+    tx.execute(
+        "UPDATE conversations SET workspace_creation_pending = 0, workspace_creation_token = NULL, workspace_root = ?1, updated_at = ?2 WHERE id = ?3",
+        params![root, now, owner],
+    ).db()?;
+    let affected = tx.execute(
+        "UPDATE conversations SET worktree_path = ?1, worktree_branch = ?2, updated_at = ?3 WHERE id = ?4",
+        params![wt_path, wt_branch, now, conversation_id],
+    ).db()?;
+    if affected == 0 {
+        return Err(AppError::NotFound(format!(
+            "Conversation not found: {conversation_id}"
+        )));
+    }
+    if let Some(path) = root {
+        record_workspace_visit(tx, path)?;
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub fn update_conversation_workspace(
         &self,
@@ -105,45 +154,9 @@ impl SqliteStore {
         worktree_path: Option<&str>,
         worktree_branch: Option<&str>,
     ) -> AppResult<Conversation> {
-        let root = workspace_root.map(str::trim).filter(|s| !s.is_empty());
-        let wt_path = worktree_path.map(str::trim).filter(|s| !s.is_empty());
-        let wt_branch = worktree_branch.map(str::trim).filter(|s| !s.is_empty());
-        let now = Utc::now().to_rfc3339();
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
-        let owner = workspace_owner(&tx, conversation_id)?;
-        let previous_root: Option<String> = tx.query_row(
-            "SELECT workspace_root FROM conversations WHERE id = ?1", [&owner], |row| row.get(0),
-        ).db()?;
-        if wt_path.is_some() && (root.is_none() || previous_root.as_deref() != root) {
-            return Err(AppError::coded(
-                "WKS-033", kernel::ErrorClass::UserFixable,
-                "The workspace binding changed while creating the worktree. The current folder was kept; retry from that folder.",
-            ));
-        }
-        if previous_root.as_deref() != root || wt_path.is_none() {
-            tx.execute(
-                "UPDATE conversations SET worktree_path = NULL, worktree_branch = NULL, updated_at = ?2
-                 WHERE id = ?1 OR workspace_owner_id = ?1", params![owner, now],
-            ).db()?;
-        }
-        retain_abandoned_receipt(&tx, &owner)?;
-        tx.execute(
-            "UPDATE conversations SET workspace_creation_pending = 0, workspace_creation_token = NULL, workspace_root = ?1, updated_at = ?2 WHERE id = ?3",
-            params![root, now, owner],
-        ).db()?;
-        let affected = tx.execute(
-            "UPDATE conversations SET worktree_path = ?1, worktree_branch = ?2, updated_at = ?3 WHERE id = ?4",
-            params![wt_path, wt_branch, now, conversation_id],
-        ).db()?;
-        if affected == 0 {
-            return Err(AppError::NotFound(format!(
-                "Conversation not found: {conversation_id}"
-            )));
-        }
-        if let Some(path) = root {
-            record_workspace_visit(&tx, path)?;
-        }
+        bind_conversation_workspace(&tx, conversation_id, workspace_root, worktree_path, worktree_branch)?;
         tx.commit().db()?;
         drop(conn);
         self.get_conversation(conversation_id)

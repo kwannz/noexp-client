@@ -100,8 +100,8 @@ impl AppContext {
         self.store.create_conversation(title, model, skill_id)
     }
 
-    /// Creates a conversation bound to `workspace_root` in one insert. The folder passes the same
-    /// check as `bind_workspace`; a folder that fails it creates nothing.
+    /// Creates a conversation bound to `workspace_root` in one transaction. The folder passes the
+    /// same check as `bind_workspace`; a blank or failing folder is an error and creates nothing.
     pub fn create_conversation_in_workspace(
         &self,
         title: Option<String>,
@@ -109,6 +109,9 @@ impl AppContext {
         skill_id: Option<String>,
         workspace_root: &str,
     ) -> AppResult<Conversation> {
+        if workspace_root.trim().is_empty() {
+            return Err(AppError::InvalidInput("Choose a folder for the new conversation, or leave the folder out".to_string()));
+        }
         let root = core::guard::workspace_files::bindable_directory(workspace_root.trim())?;
         let created = self.store.create_conversation_in_workspace(title, model, skill_id, &root)?;
         tracing::info!(module = "WKS", conversation_id = %created.id, workspace_root = %root, "Created conversation bound to its workspace");
