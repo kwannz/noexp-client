@@ -184,10 +184,10 @@
 
 以下保留当时的失败、决议与阶段数据。历史上关于从环境或仓库 `.env` 寻找网关密钥、暂缓本机 sshd、多供应商模型和阶段验收的指令已由当前契约取代。真实网关验收只使用应用中已保存的配置，真实远端 SSH 只使用显式指定的 `NOEXP_ACCEPT_SSH_HOST`。[当前实现契约](repair-plan.md#current-contract)
 
-- 2026-12-01、bench/results/2026-12-01T04-50-57-card0-benchmark-core.json、卡 0 复测 28 项必过：20 通过、8 失败；D1/I3 由失败转通过，B8/B9/D8/I2/I4/I6/F3 仍失败，C2 本次突发流少 36 个增量事件（落库正文完整）；观察时有其他基准进程并行，不能据此单独归因代码回归。
+- 2026-12-01、bench/results/2026-12-01T04-50-57-card0-benchmark-core.json（存档 `client@bd7762a:bench/results/2026-12-01T04-50-57-card0-benchmark-core.json`）、卡 0 复测 28 项必过：20 通过、8 失败；D1/I3 由失败转通过，B8/B9/D8/I2/I4/I6/F3 仍失败，C2 本次突发流少 36 个增量事件（落库正文完整）；观察时有其他基准进程并行，不能据此单独归因代码回归。
 - 2026-12-01、crates/store/src/sqlite.rs:25 与 crates/store/src/tests.rs:12、文件数据库测试仍走真实 OS 钥匙串且保存测试密钥；本次只能用进程级隔离阻断访问并走现有临时文件降级路径，仓库没有强制测试隔离配置；服务条目计数开始/结束均为 85。
 - 2026-12-01、bench/scenarios/external.mjs 与 bench/lib/server.mjs:54、本次全量及两次 J 组运行均因 socket hang up 中止；另测确认隔离内 ps 无法执行（退出 71，Operation not permitted），J 组依赖 ps，故记为该隔离环境下未测而非产品功能失败；基准仍以固定成功的 shell 脚本代替 ego-browser 探针。
-- 2026-12-01、浏览器形态未配网关发送流程、临时空数据库中发送后草稿保留，但显示 UI-001 通用错误且没有自动打开设置（证据 bench/results/card0-2026-12-01T04-43-48Z/browser-empty-ui.txt）。
+- 2026-12-01、浏览器形态未配网关发送流程、临时空数据库中发送后草稿保留，但显示 UI-001 通用错误且没有自动打开设置（证据存档 `client@bd7762a:bench/results/card0-2026-12-01T04-43-48Z/browser-empty-ui.txt`）。
 - 2026-12-01、浏览器真实网关失败流程、真实 HTTP 404 后仍留下空助手消息卡；切回有效模型可继续发送并收到 RECOVERED（证据同目录 browser-failure-ui.txt 与 browser-recovery-ui.txt）。
 - 2026-12-01、crates/app/src/wiring.rs:39、全量测试时间窗内遗留 18 个 noexp-mem 临时目录；本次核对后清理，运行结束自动回收仍需后续处理。
 - 2026-12-01、bench/run.mjs:150、补跑记分卡报告真实应用目录元数据发生变化且系统临时目录有并发新增项；本次人工应用已于补跑前停止，其他验收/基准进程同时存在，无法把目录变化归因本进程，不能把环境完全隔离报告为通过。
@@ -228,7 +228,7 @@
 
 - 计划 P1 完成情况：`3a8ba2d` 已解除 `crates/server/tests/multitask_full_e2e.rs` 中 `ledger_closed == 86` / `ledger_total == 86` 断言（U3）；`03892ee` 已接入测试隔离配置 `NOEXP_TEST_MODE=1 NOEXP_SECRET_BACKEND=file`。
 - 执行卡 1（1.1–1.8）全部合入 `main`（合并提交 `6eed2a7`、`55e8fd2`、`2c3c210`、`9f72cec`），覆盖 D8a/D8b、B8/B9（0 次重试）、B12/B13、S1 单账户钥匙串与测试隔离、P2 并发上限恢复、P5 空助手消息清理、R1 macOS `sandbox-exec` 沙箱与非 macOS 显式 `Unavailable`（`TRM-020`）拒绝（`R1a`/`R1b`）、R5 启动崩溃恢复（`A5`）及 M4 报错文案/未配网关引导（`K3`/`K4`）。
-- 实测基准（`bench/results/2026-12-01T07-19-17.json`）：**必过项 37/37 全部通过（0 FAIL / 0 SKIP）**；计分项 25 通过、1 不通过（`I5a`，逐步确认模式按设计每条都问，已于 U23 退出计分改为仅记录 `record`、由 `I5b` 唯一承担自动/YOLO 模式免询问计分）、2 未测（`J4` 真实 ego lite 契约测试排卡 4，`J5` OpenSSH 按 N1/N2 暂缓）；扩展项 9 通过、3 不通过。
+- 实测基准（存档 `client@bd7762a:bench/results/2026-12-01T07-19-17.json`）：**必过项 37/37 全部通过（0 FAIL / 0 SKIP）**；计分项 25 通过、1 不通过（`I5a`，逐步确认模式按设计每条都问，已于 U23 退出计分改为仅记录 `record`、由 `I5b` 唯一承担自动/YOLO 模式免询问计分）、2 未测（`J4` 真实 ego lite 契约测试排卡 4，`J5` OpenSSH 按 N1/N2 暂缓）；扩展项 9 通过、3 不通过。
 - 残留问题统一转入卡 2.5 第 5 项，避免闭环遗漏：`P1`（跨对话 `fetch_ref` 归属校验）、`F4b`（受污运行中模型调用 `remember` 触发 Ask）、`X2`（回环无密钥网关 `sync_gateway_models` 放行），以及 `I5a` 测法同步与 `bench/lib/scorecard.mjs` 补齐 `K`/`R`/`S` 分组渲染。
 - 事实纠偏：`docs/CHANGELOG.md` 第 17 行误称支持 `bwrap on Linux`，与 `crates/drivers/src/terminal/sandbox.rs` 按 M1/U7 仅支持 macOS `sandbox-exec`、非 macOS 返回 `Unavailable`（`TRM-020`）不符，已在 U16 同步更正。
 

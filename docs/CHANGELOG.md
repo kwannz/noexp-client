@@ -416,7 +416,7 @@ UI/设计系统、领域逻辑、API 契约、状态数据流、存储缓存、�
 
 在独立临时数据目录运行真实 Rust server 与 Vite 构建产物，用 ego-browser 完成 Web 口令解锁和系统菜单进入诊断面板，空轨迹正常展示。浏览器复现1024px旧分栏比例使聊天区仅212.8px；补充渲染层最小宽度后实测360px。未激活 Review 面板已补 inert 与 visibility，防止隐藏内容仍被访问。390px文档没有横向溢出。
 
-尚未通过的真实界面项：360px聊天区的Composer控件仍有竖排挤压和重叠；未绑定工作区时Diff同时显示英文错误和“0个变更”，空态与失败态混淆。截图与结构化记录见 `bench/results/integration-2026-12-02/browser-ui.json`。
+尚未通过的真实界面项：360px聊天区的Composer控件仍有竖排挤压和重叠；未绑定工作区时Diff同时显示英文错误和“0个变更”，空态与失败态混淆。截图与结构化记录见存档 `client@bd7762a:bench/results/integration-2026-12-02/browser-ui.json`。
 
 #### 第三轮：用户收口与独立并行补丁（进行中）
 
