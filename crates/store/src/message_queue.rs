@@ -6,6 +6,7 @@ use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
+use crate::message_tree::{load_branches, write_branches};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 use kernel::{
@@ -374,13 +375,11 @@ impl SqliteStore {
             "SELECT conversation_id, parent_id FROM message_nodes WHERE id = ?1 AND role = 'assistant'",
             [assistant_id], |row| Ok((row.get(0)?, row.get(1)?)),
         ).db()?;
-        let (children_json, active): (String, Option<String>) = tx.query_row(
-            "SELECT children_ids_json, active_child_id FROM message_nodes WHERE id = ?1",
-            [&old_parent], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).db()?;
-        let mut children: Vec<String> = serde_json::from_str(&children_json)?;
-        let slot = children.iter_mut().find(|id| id.as_str() == assistant_id)
-            .ok_or_else(|| AppError::Storage("Running assistant is missing from its parent's branches".into()))?;
+        let mut parent_branches = load_branches(&tx, &old_parent)?
+            .ok_or_else(|| AppError::Storage(format!("Parent message not found: {old_parent}")))?;
+        if !parent_branches.contains(assistant_id) {
+            return Err(AppError::Storage("Running assistant is missing from its parent's branches".into()));
+        }
         let mut parent = old_parent.clone();
         let mut first = None;
         let now = Utc::now().to_rfc3339();
@@ -412,12 +411,12 @@ impl SqliteStore {
             parent = node.id;
         }
         let Some(first) = first else { return Ok(false); };
-        *slot = first.clone();
-        let selected = if active.as_deref() == Some(assistant_id) { Some(first) } else { active };
-        tx.execute("UPDATE message_nodes SET children_ids_json = ?1, active_child_id = ?2 WHERE id = ?3",
-            params![serde_json::to_string(&children)?, selected, old_parent]).db()?;
-        tx.execute("UPDATE message_nodes SET children_ids_json = ?1, active_child_id = ?2 WHERE id = ?3",
-            params![serde_json::to_string(&[assistant_id])?, assistant_id, parent]).db()?;
+        parent_branches.replace(assistant_id, &first);
+        write_branches(&tx, &old_parent, &parent_branches)?;
+        let mut last_input = load_branches(&tx, &parent)?
+            .ok_or_else(|| AppError::Storage(format!("Confirmed input not found: {parent}")))?;
+        last_input.attach(assistant_id);
+        write_branches(&tx, &parent, &last_input)?;
         tx.execute("UPDATE message_nodes SET parent_id = ?1 WHERE id = ?2", params![parent, assistant_id]).db()?;
         tx.commit().db()?;
         Ok(true)

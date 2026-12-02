@@ -6,6 +6,7 @@ mod feedback_monitor;
 pub mod instance_lock;
 pub mod memory;
 mod message_queue;
+mod message_tree;
 mod messages;
 pub mod migrations;
 mod palaces_permissions;
@@ -47,3 +48,5 @@ impl<T> DbResultExt<T> for Result<T, rusqlite::Error> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod message_tree_tests;

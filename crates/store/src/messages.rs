@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use kernel::{estimate_message_tokens, message_token_count, AppError, AppResult};
 use kernel::{Attachment, MessageNode, MessageRole, TokenUsage};
+use crate::message_tree::{load_branches, touch_conversation, write_branches};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
 
@@ -73,10 +74,7 @@ impl SqliteStore {
                 message_id
             ],
         ).db()?;
-        tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, conv_id],
-        ).db()?;
+        touch_conversation(&tx, &conv_id, &now)?;
         tx.commit().db()?;
         drop(conn);
 
@@ -219,38 +217,17 @@ impl SqliteStore {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;
 
-        let parent_row: Option<(String, String)> = tx
-            .query_row(
-                "SELECT conversation_id, children_ids_json
-                 FROM message_nodes WHERE id = ?1",
-                params![parent_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional().db()?;
-        let (parent_conv, children_json) = parent_row
+        let mut branches = load_branches(&tx, parent_id)?
             .ok_or_else(|| AppError::NotFound(format!("Parent message not found: {parent_id}")))?;
-        if parent_conv != conversation_id {
+        if branches.conversation_id != conversation_id {
             return Err(AppError::InvalidInput(
                 "Parent message does not belong to specified conversation".to_string(),
             ));
         }
+        branches.select(parent_id, child_id)?;
 
-        let children: Vec<String> = serde_json::from_str(&children_json)?;
-        if !children.iter().any(|c| c == child_id) {
-            return Err(AppError::InvalidInput(format!(
-                "Child message {child_id} is not a child of {parent_id}"
-            )));
-        }
-
-        let now = Utc::now().to_rfc3339();
-        tx.execute(
-            "UPDATE message_nodes SET active_child_id = ?1 WHERE id = ?2",
-            params![child_id, parent_id],
-        ).db()?;
-        tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, conversation_id],
-        ).db()?;
+        write_branches(&tx, parent_id, &branches)?;
+        touch_conversation(&tx, conversation_id, &Utc::now().to_rfc3339())?;
         tx.commit().db()?;
         Ok(())
     }
@@ -283,31 +260,9 @@ impl SqliteStore {
 
         let now = Utc::now().to_rfc3339();
         if let Some(pid) = parent_id {
-            let parent_row: Option<(String, Option<String>)> = tx
-                .query_row(
-                    "SELECT children_ids_json, active_child_id
-                     FROM message_nodes WHERE id = ?1",
-                    params![pid],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .db()?;
-            if let Some((parent_children_json, active_child)) = parent_row {
-                let mut children: Vec<String> = serde_json::from_str(&parent_children_json)?;
-                children.retain(|cid| cid != message_id);
-                let next_active = if active_child.as_deref() == Some(message_id) {
-                    children.last().cloned()
-                } else {
-                    active_child
-                };
-                let updated_children_json = serde_json::to_string(&children)?;
-                tx.execute(
-                    "UPDATE message_nodes
-                     SET children_ids_json = ?1, active_child_id = ?2
-                     WHERE id = ?3",
-                    params![updated_children_json, next_active, pid],
-                )
-                .db()?;
+            if let Some(mut branches) = load_branches(&tx, &pid)? {
+                branches.detach(message_id);
+                write_branches(&tx, &pid, &branches)?;
             }
         } else {
             tx.execute(
@@ -324,11 +279,7 @@ impl SqliteStore {
             params![message_id],
         )
         .db()?;
-        tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, conversation_id],
-        )
-        .db()?;
+        touch_conversation(&tx, &conversation_id, &now)?;
         tx.commit().db()?;
         Ok(true)
     }
@@ -362,10 +313,7 @@ impl SqliteStore {
             "UPDATE message_nodes SET muted_from_context = ?1 WHERE id = ?2",
             params![if muted { 1_i64 } else { 0_i64 }, message_id],
         ).db()?;
-        tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, conversation_id],
-        ).db()?;
+        touch_conversation(&tx, conversation_id, &now)?;
         tx.commit().db()?;
         drop(conn);
 
@@ -488,40 +436,19 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
 
     let now = Utc::now().to_rfc3339();
     if let Some(parent_id) = &node.parent_id {
-        let parent_row: Option<(String, String)> = tx
-            .query_row(
-                "SELECT conversation_id, children_ids_json
-                 FROM message_nodes WHERE id = ?1",
-                params![parent_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional().db()?;
-
-        let (parent_conv_id, parent_children_json) = parent_row.ok_or_else(|| {
+        let mut branches = load_branches(tx, parent_id)?.ok_or_else(|| {
             AppError::NotFound(format!("Parent message not found: {parent_id}"))
         })?;
 
-        if parent_conv_id != node.conversation_id {
+        if branches.conversation_id != node.conversation_id {
             return Err(AppError::InvalidInput(
                 "Parent message belongs to a different conversation".to_string(),
             ));
         }
 
-        let mut children: Vec<String> = serde_json::from_str(&parent_children_json)?;
-        if !children.iter().any(|c| c == &node.id) {
-            children.push(node.id.clone());
-        }
-        let updated_children_json = serde_json::to_string(&children)?;
-        tx.execute(
-            "UPDATE message_nodes
-             SET children_ids_json = ?1, active_child_id = ?2
-             WHERE id = ?3",
-            params![updated_children_json, node.id, parent_id],
-        ).db()?;
-        tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, node.conversation_id],
-        ).db()?;
+        branches.attach(&node.id);
+        write_branches(tx, parent_id, &branches)?;
+        touch_conversation(tx, &node.conversation_id, &now)?;
     } else if existing_root.is_none() {
         tx.execute(
             "UPDATE conversations
@@ -530,10 +457,7 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
             params![node.id, now, node.conversation_id],
         ).db()?;
     } else {
-        tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, node.conversation_id],
-        ).db()?;
+        touch_conversation(tx, &node.conversation_id, &now)?;
     }
 
     let mut persisted = node.clone();
