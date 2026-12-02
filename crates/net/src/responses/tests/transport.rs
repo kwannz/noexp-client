@@ -36,8 +36,8 @@ async fn business_errors_and_unknown_usage_cross_real_http_for_both_response_for
     let accept = || { receipts.fetch_add(1, Ordering::SeqCst); Ok(()) };
     for (class, retryable, partial) in [
         (ErrorClass::UserFixable, false, ""),
-        (ErrorClass::Transient, true, ""),
-        (ErrorClass::Transient, true, ""),
+        (ErrorClass::Transient, false, ""),
+        (ErrorClass::Transient, false, ""),
         (ErrorClass::Bug, false, "received"),
     ] {
         let before = receipts.load(Ordering::SeqCst);

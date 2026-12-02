@@ -504,3 +504,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 
 群聊分支新增的日志码与集成线在其分叉后分配的码重号，违反"一个码一个含义"（check 规则 13）。合并时改号：RUN-073..076 改为 RUN-080..083，工具拒绝 RUN-077 改为 RUN-084，成员记忆提炼 MEM-021 改为 MEM-024；改号在合并提交 d225e782 中完成，规则 13 通过。
 
+<a id="b7-01"></a>
+
+### B7-01（B7）：HTTP 200 且内容是错误时不再自动重发
+
+基准 B7（网关以 HTTP 200 返回 `{"error":{"code":"overloaded","type":"server_error",...}}`）期望“以失败终止，请求 1 次”，main 与集成线上都发出 3 次请求、1.5 秒后失败。原因：`crates/net/src/protocol.rs` 的 `gateway_response_error` 按错误体里的代码（overloaded、server_error、rate_limit 等）把这类错误标为可重试，运行循环随即退避重发；SSE 里第一段文字之前出现的同类错误事件同样会重发。修复：网关已经以 200 作答、只在内容里报告错误时，该次尝试一律不自动重发；代码只决定错误类别（暂时性或需用户处理），网关原文照常交给用户。自动重试只留给 HTTP 状态码本身表示的失败（5xx、429 按原规则，401 不重试）。`events.rs` 里“已接收后才不重试”的分支并入同一规则。失败测试 `crates/app/tests/run_lifecycle.rs` 的 `http_200_json_error_body_fails_once_without_resending` 用真实回环 Responses 网关与真实运行器：修前请求 3 次（红灯），修后 1 次、恰好一个失败终态、错误原文保留。`responses/tests/transport.rs` 中两条 200 业务错误的期望由“暂时性、可重试”改为“暂时性、不重试”。`node bench/run.mjs --only=B --quick`：B7 通过（1 次请求，0.01 秒失败），B1–B6、B10–B13 通过，B8/B9 因 --quick 跳过。
+

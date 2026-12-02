@@ -224,12 +224,7 @@ impl<'a> Accumulator<'a> {
     }
     fn gateway_error(&self, envelope: Value) -> StreamAttemptError {
         match gateway_response_error(&envelope, &self.content, &self.reasoning) {
-            Some(mut error) => {
-                if self.accepted {
-                    error.retryable = false;
-                }
-                error
-            }
+            Some(error) => error,
             None => self.error("Gateway sent a Responses error without a readable reason"),
         }
     }
