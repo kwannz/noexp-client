@@ -580,6 +580,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                         retry_attempt: None,
                         terminal: false,
                         seq: None,
+                        error_class: None,
                     }));
                 }
             }

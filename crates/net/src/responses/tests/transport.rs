@@ -171,6 +171,7 @@ async fn http_429_retains_real_retry_after_and_redirect_keeps_bearer_at_its_orig
         .await
         .expect_err("429");
     assert!(error.retryable);
+    assert_eq!(error.retry_after, Some(Duration::from_secs(3)));
     assert!(error.error.detail().contains("retry-after: 3s"));
     let e = client
         .sync_gateway_models(&cfg)

@@ -99,6 +99,7 @@ impl AppContext {
                         source_line: None,
                         module_path: Some("app::dispatch_review".to_string()),
                         seq: None,
+                        error_class: Some(err.class()),
                     }));
                 }
             }
@@ -455,6 +456,7 @@ impl AppContext {
                         source_line: None,
                         module_path: Some("app::dispatch_review".to_string()),
                         seq: None,
+                        error_class: Some(err.class()),
                     }));
                 }
                 Err(err)

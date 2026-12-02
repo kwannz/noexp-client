@@ -1,6 +1,8 @@
 use serde_json::Value;
 use kernel::{AppError, ErrorClass, StreamAttemptError};
 
+use crate::sse::is_retryable_status;
+
 /// Classifies errors raised while parsing an SSE line (R-05).
 /// Deterministic JSON/protocol corruption (`AppError::Bug`) and non-transient in-stream
 /// gateway errors (invalid model, quota, auth, bad request) are NEVER retried.
@@ -50,11 +52,11 @@ pub(crate) fn gateway_response_error(
     .flatten()
     .find_map(|field| {
         if let Some(status @ 400..=599) = field.as_u64() {
-            return Some(matches!(status, 408 | 429 | 500..=599));
+            return Some(is_retryable_status(status));
         }
         let label = field.as_str()?.trim().to_ascii_lowercase();
         if matches!(label.as_bytes(), [b'4' | b'5', b'0'..=b'9', b'0'..=b'9']) {
-            return Some(label.starts_with('5') || matches!(label.as_str(), "408" | "429"));
+            return Some(is_retryable_status(label.parse().ok()?));
         }
         if matches!(
             label.as_str(),
@@ -87,6 +89,7 @@ pub(crate) fn gateway_response_error(
         } else {
             ErrorClass::UserFixable
         }),
+        retry_after: None,
         partial_content: partial_content.to_owned(),
         partial_reasoning: partial_reasoning.to_owned(),
     })

@@ -92,7 +92,7 @@ impl ScheduleFinalStatus {
 
 enum RunOutcome {
     Completed(String),
-    Failed { message: String, error_code: Option<String> },
+    Failed { message: String, error_code: Option<String>, error_class: Option<ErrorClass> },
     Cancelled,
 }
 
@@ -122,6 +122,7 @@ impl EventSink for CompletionCaptureSink {
                         let _delivered = sender.send(RunOutcome::Failed {
                             message: e.message.clone(),
                             error_code: e.error_code.clone(),
+                            error_class: e.error_class,
                         });
                     }
                 }
@@ -342,14 +343,12 @@ pub async fn execute_schedule_job_with_timeout(
             WaitOutcome::RunFinished(Ok(RunOutcome::Failed {
                 message,
                 error_code,
+                error_class,
             })) => {
                 final_status = ScheduleFinalStatus::Failed;
                 final_summary = message;
                 final_error_code = error_code;
-                let is_retryable = final_error_code
-                    .as_deref()
-                    .is_some_and(|c| c == "NET-001" || c == "NET-429" || c == "NET-503");
-                if attempt < MAX_TRANSIENT_JOB_RETRIES && is_retryable {
+                if attempt < MAX_TRANSIENT_JOB_RETRIES && error_class == Some(ErrorClass::Transient) {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
                 }

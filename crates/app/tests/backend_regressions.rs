@@ -379,6 +379,7 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             source_line: None,
             module_path: None,
             seq: Some(3),
+            error_class: None,
         }));
         tokio::time::sleep(Duration::from_millis(50)).await;
         let names = received.lock().expect("lock").clone();

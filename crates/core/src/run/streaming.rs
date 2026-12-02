@@ -15,8 +15,7 @@ use crate::run::events::{
     ReasoningTimer, RunTraceRecorder,
 };
 use crate::run::limits::{
-    compute_retry_backoff, extract_retry_after_duration, runtime_jitter_seed,
-    DEFAULT_RETRY_MAX_BACKOFF,
+    compute_retry_backoff, runtime_jitter_seed, DEFAULT_RETRY_MAX_BACKOFF,
 };
 use crate::run::runner::{RunEngine, PreparedRun};
 
@@ -114,7 +113,7 @@ impl RunEngine {
             let on_notice = |code, warning: &'static str| {
                 let error = AppError::coded(code, ErrorClass::Transient, warning).with_module(module_path!());
                 trace.record(RunPhase::Streaming, turn, attempt, 0, "responses_transport_notice", Some(code), warning.to_owned());
-                emit_app_error(sink, &prepared_snapshot, &error, None, false);
+                emit_app_error(sink, &prepared_snapshot, &error, error.class(), None, false);
             };
             let on_accepted = || {
                 if self.store.confirm_run_inputs(&prepared_snapshot.run_id, &prepared_snapshot.assistant_message_id, &pending_inputs)? {
@@ -229,10 +228,9 @@ impl RunEngine {
 
                     if attempt_err.retryable && attempt < max_retries {
                         let next_attempt = attempt + 1;
-                        let retry_after = extract_retry_after_duration(&attempt_err.error);
                         let backoff = compute_retry_backoff(
                             next_attempt,
-                            retry_after,
+                            attempt_err.retry_after,
                             self.retry_base_backoff,
                             DEFAULT_RETRY_MAX_BACKOFF,
                             runtime_jitter_seed(&prepared.run_id, turn, next_attempt),
@@ -262,6 +260,7 @@ impl RunEngine {
                             sink,
                             prepared,
                             &attempt_err.error,
+                            attempt_err.error.class(),
                             Some(next_attempt),
                             false,
                         );
@@ -297,10 +296,16 @@ impl RunEngine {
                         match u32::try_from(elapsed_ms) { Ok(ms) => ms, Err(_) => u32::MAX },
                         0,
                     );
+                    // The gateway's own verdict (e.g. 401 is user-fixable) outranks the generic
+                    // transport error class, so whole-run retries see an honest classification.
+                    let class = attempt_err
+                        .upstream_response_class
+                        .unwrap_or_else(|| attempt_err.error.class());
                     emit_app_error(
                         sink,
                         prepared,
                         &attempt_err.error,
+                        class,
                         retry_opt,
                         true,
                     );
@@ -335,7 +340,7 @@ impl RunEngine {
             0,
             0,
         );
-        emit_app_error(sink, prepared, &fallback_err, None, true);
+        emit_app_error(sink, prepared, &fallback_err, fallback_err.class(), None, true);
         emit_phase(
             sink,
             prepared,

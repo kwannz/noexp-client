@@ -67,6 +67,7 @@ pub struct RunErrorPayload {
     #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
     #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
     #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64>,
+    #[serde(skip)] #[ts(skip)] pub error_class: Option<ErrorClass>, // in-process retry classification, not on the wire
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct AskResolvedPayload { pub request_id: String, pub approved: bool, pub note: Option<String> }
@@ -177,6 +178,7 @@ pub struct StreamAttemptError {
     pub retryable: bool,
     /// Set when the gateway returned an unsuccessful HTTP status or a protocol error envelope.
     pub upstream_response_class: Option<ErrorClass>,
+    pub retry_after: Option<std::time::Duration>, // the gateway's own Retry-After; the run engine caps it
     pub partial_content: String,
     pub partial_reasoning: String,
 }

@@ -10,22 +10,26 @@ use tokio::sync::watch;
 pub const DEFAULT_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MAX_FIRST_BYTE_TIMEOUT: Duration = DEFAULT_FIRST_BYTE_TIMEOUT;
 pub const DEFAULT_CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
-const MAX_RETRY_AFTER_SECS: u64 = 120;
+
+/// Gateway HTTP statuses worth another attempt: request timeout, rate limit and server errors.
+pub(crate) fn is_retryable_status(status: u64) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
 
 /// Parses an HTTP `Retry-After` header value as either delta-seconds (`"5"`, `"0.25"`)
-/// or an IMF-fixdate HTTP-date (`"Wed, 21 Oct 2026 07:28:00 GMT"`).
+/// or an IMF-fixdate HTTP-date (`"Wed, 21 Oct 2026 07:28:00 GMT"`). The value is the
+/// server's own; the run engine caps how long it is willing to honour it.
 pub fn parse_retry_after_header(raw: &str) -> Option<Duration> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     if let Ok(secs) = trimmed.parse::<u64>() {
-        return Some(Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS)));
+        return Some(Duration::from_secs(secs));
     }
     if let Ok(secs_f) = trimmed.parse::<f64>() {
         if secs_f.is_finite() && secs_f >= 0.0 {
-            let clamped = secs_f.min(MAX_RETRY_AFTER_SECS as f64);
-            return Some(Duration::from_millis((clamped * 1000.0).round() as u64));
+            return Some(Duration::from_millis((secs_f * 1000.0).round() as u64));
         }
     }
     parse_http_date_delta(trimmed)
@@ -75,7 +79,7 @@ fn parse_http_date_delta(raw: &str) -> Option<Duration> {
     let target_secs = civil_to_unix_secs(year, month, day, hour, min, sec)?;
     let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     let delta = target_secs.saturating_sub(now_secs).max(0) as u64;
-    Some(Duration::from_secs(delta.min(MAX_RETRY_AFTER_SECS)))
+    Some(Duration::from_secs(delta))
 }
 
 fn civil_to_unix_secs(
@@ -233,6 +237,7 @@ impl HttpModelClient {
                     // restart that budget and exceed the 70-second B9 bound.
                     retryable: false,
                     upstream_response_class: None,
+                    retry_after: None,
                     partial_content: String::new(),
                     partial_reasoning: String::new(),
                 });
@@ -243,6 +248,7 @@ impl HttpModelClient {
             error: AppError::Gateway(format!("Gateway request failed: {e}")),
             retryable: e.is_connect(),
             upstream_response_class: None,
+            retry_after: None,
             partial_content: String::new(),
             partial_reasoning: String::new(),
         })?;
@@ -255,7 +261,7 @@ impl HttpModelClient {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_retry_after_header);
-            let retryable = matches!(status_code, 408 | 429 | 500..=599);
+            let retryable = is_retryable_status(u64::from(status_code));
             let retry_tag = match retry_after {
                 Some(duration) => format_retry_after_tag(duration),
                 None => String::new(),
@@ -269,6 +275,7 @@ impl HttpModelClient {
                 } else {
                     ErrorClass::Transient
                 }),
+                retry_after,
                 partial_content: String::new(),
                 partial_reasoning: String::new(),
             });
@@ -292,6 +299,7 @@ impl ModelClient for HttpModelClient {
                 error,
                 retryable: false,
                 upstream_response_class: None,
+                retry_after: None,
                 partial_content: String::new(),
                 partial_reasoning: String::new(),
             })?;

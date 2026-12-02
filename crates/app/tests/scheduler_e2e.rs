@@ -374,3 +374,106 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
             .expect("scheduler timeout closes upstream connection").expect("Responses peer");
     });
 }
+
+/// Runs one scheduled job now against the loopback gateway with `retries` per-turn self-heal retries.
+async fn run_job_now(ctx: &app::AppContext, retries: u32) -> ScheduleRunRecord {
+    let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+    let mut cfg: GlobalConfig = serde_json::from_value(
+        ctx.dispatch(Command::GetConfig, Arc::clone(&sink)).await.expect("get config"),
+    )
+    .expect("parse config");
+    cfg.max_self_heal_retries = retries;
+    ctx.dispatch(Command::SaveConfig { config: cfg }, Arc::clone(&sink)).await.expect("save config");
+    let job = ctx
+        .store
+        .save_schedule_job(&ScheduleJob {
+            id: String::new(),
+            name: "Retry Classification Job".to_string(),
+            prompt: "Summarize the nightly report.".to_string(),
+            skill_id: None,
+            role_id: None,
+            conversation_id: None,
+            model: Some(kernel::DEFAULT_MODEL_ID.into()),
+            timeout_secs: Some(30),
+            trigger: ScheduleTrigger::Interval { secs: 3600 },
+            enabled: true,
+            tags: Vec::new(),
+            next_run_at: None,
+            last_run_at: None,
+            last_status: None,
+            run_count: 0,
+            updated_at: String::new(),
+        })
+        .expect("save schedule job");
+    serde_json::from_value(
+        ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id }, sink)
+            .await
+            .expect("scheduled run record"),
+    )
+    .expect("parse run record")
+}
+
+/// Answer the next Responses request with an empty-bodied HTTP failure carrying real headers.
+async fn reject(listener: &TcpListener, status_and_headers: &str) {
+    let (mut socket, _request) = responses::accept(listener).await;
+    socket
+        .write_all(format!("HTTP/1.1 {status_and_headers}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .expect("real gateway rejection");
+}
+
+#[test]
+fn scheduled_job_honours_a_real_retry_after_header_then_completes() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    rt.block_on(async {
+        let dir = tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let gateway = tokio::spawn(async move {
+            reject(&listener, "429 Too Many Requests\r\nRetry-After: 2").await;
+            let ok = responses::streamed("resp_after_wait", "", &["Report summarized."], None);
+            responses::serve(&listener, "200 OK", "text/event-stream", &ok).await;
+        });
+        let started = std::time::Instant::now();
+        let rec = run_job_now(&ctx, 1).await;
+        let elapsed = started.elapsed();
+        gateway.await.expect("429 then success");
+        assert_eq!(rec.status, "completed", "{rec:?}");
+        assert!(rec.summary.contains("Report summarized."), "{rec:?}");
+        assert!(elapsed >= Duration::from_secs(2), "the server's 2s Retry-After must be waited out, took {elapsed:?}");
+        let trace = ctx.store.list_run_trace(rec.run_id.as_deref(), None, 100).expect("retry trace");
+        assert!(trace.iter().any(|e| e.event == "attempt_retry" && e.summary.contains("2000ms")), "{trace:?}");
+    });
+}
+
+#[test]
+fn scheduled_job_retries_a_transient_failure_but_not_a_rejected_credential() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    rt.block_on(async {
+        let dir = tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let gateway = tokio::spawn(async move {
+            reject(&listener, "503 Service Unavailable").await;
+            let ok = responses::streamed("resp_second_run", "", &["Second run finished."], None);
+            responses::serve(&listener, "200 OK", "text/event-stream", &ok).await;
+            listener
+        });
+        let rec = run_job_now(&ctx, 0).await;
+        let listener = gateway.await.expect("503 then success");
+        assert_eq!(rec.status, "completed", "a transient failure earns one whole-run retry: {rec:?}");
+        assert!(rec.summary.contains("Second run finished."), "{rec:?}");
+
+        let gateway = tokio::spawn(async move {
+            reject(&listener, "401 Unauthorized").await;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(800), listener.accept()).await.is_err(),
+                "a rejected credential must not be retried"
+            );
+        });
+        let rec = run_job_now(&ctx, 0).await;
+        gateway.await.expect("single 401");
+        assert_eq!(rec.status, "failed", "{rec:?}");
+        assert_eq!(rec.error_code.as_deref(), Some("NET-001"));
+    });
+}

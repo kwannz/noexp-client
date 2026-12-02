@@ -5,7 +5,7 @@ use net::{
 use std::time::Duration;
 
 #[test]
-fn r06_parse_retry_after_header_handles_seconds_floats_and_clamping() {
+fn r06_parse_retry_after_header_handles_seconds_floats_and_keeps_the_server_value() {
     assert_eq!(parse_retry_after_header("5"), Some(Duration::from_secs(5)));
     assert_eq!(
         parse_retry_after_header("0.25"),
@@ -13,7 +13,7 @@ fn r06_parse_retry_after_header_handles_seconds_floats_and_clamping() {
     );
     assert_eq!(
         parse_retry_after_header("99999"),
-        Some(Duration::from_secs(120))
+        Some(Duration::from_secs(99999))
     );
     assert_eq!(parse_retry_after_header("not-a-date"), None);
 }

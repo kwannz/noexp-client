@@ -6,8 +6,9 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::context::store_large_output;
+use crate::tools::backoff::exponential_backoff;
 use crate::tools::ssh_reconnect::{
-    compute_reconnect_backoff, SshConnectionState, SshRuntimeRegistry, SSH_RECONNECTING_ERROR_MESSAGE,
+    SshConnectionState, SshRuntimeRegistry, SSH_RECONNECTING_ERROR_MESSAGE,
     SSH_RECONNECT_BASE_BACKOFF, SSH_RECONNECT_MAX_BACKOFF, SSH_RECONNECT_MAX_DURATION,
 };
 use kernel::{
@@ -129,7 +130,7 @@ impl SshManager {
             let started = Instant::now();
             let mut attempt: u32 = 1;
             loop {
-                let delay = compute_reconnect_backoff(
+                let delay = exponential_backoff(
                     attempt,
                     mgr.reconnect_base_backoff,
                     mgr.reconnect_max_backoff,

@@ -195,7 +195,7 @@ pub(crate) async fn stream(
     match wait(client.model_spec(req.config, false), cancel, deadline.into()).await {
         Wait::Ready(Ok(_)) => {}
         Wait::Ready(Err(error)) => return Err(StreamAttemptError {
-            error, retryable: false, upstream_response_class: None,
+            error, retryable: false, upstream_response_class: None, retry_after: None,
             partial_content: String::new(), partial_reasoning: String::new(),
         }),
         Wait::Cancelled => return Accumulator::default().finish(true),

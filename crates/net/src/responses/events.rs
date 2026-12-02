@@ -186,7 +186,7 @@ impl<'a> Accumulator<'a> {
         if let Some(receipt) = self.on_accepted.take() {
             if let Err(error) = receipt() {
                 return Err(StreamAttemptError {
-                    error, retryable: false, upstream_response_class: None,
+                    error, retryable: false, upstream_response_class: None, retry_after: None,
                     partial_content: self.content.clone(), partial_reasoning: self.reasoning.clone(),
                 });
             }
@@ -199,6 +199,7 @@ impl<'a> Accumulator<'a> {
             error: AppError::Gateway(message.into()),
             retryable: false,
             upstream_response_class: Some(ErrorClass::Transient),
+            retry_after: None,
             partial_reasoning: self.reasoning.clone(),
             partial_content: self.content.clone(),
         }

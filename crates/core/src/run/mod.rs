@@ -44,7 +44,7 @@ pub use grounding_gate::{
     GroundingClaimKind, UngroundedClaim,
 };
 pub use limits::{
-    compute_retry_backoff, extract_retry_after_duration, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
+    compute_retry_backoff, DEFAULT_LOOP_MAX_REPEAT_SIGNATURE,
     DEFAULT_LOOP_MAX_STEPS, DEFAULT_RETRY_BASE_BACKOFF, DEFAULT_RETRY_MAX_BACKOFF,
     DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES,
 };

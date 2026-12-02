@@ -475,6 +475,7 @@ fn emit_hook_non_terminal_error(ctx: &HookExecutionContext<'_>, code: &str, mess
         source_line: None,
         module_path: Some("core::run::hooks".to_string()),
         seq: None,
+        error_class: None,
     }));
 }
 

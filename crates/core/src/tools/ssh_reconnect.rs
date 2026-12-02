@@ -3,8 +3,8 @@
 //!
 //! Strictly obeys Rule 3 (`CORE_LAYER_ORDER = 1`). Tracks per-host connection states
 //! (`Disconnected | Connecting | Connected | Reconnecting { attempt, since } | Failed`),
-//! computes bounded exponential backoff (`1s, 2s, 4s, ..., max 30s` up to 5 minutes total),
-//! and stores active local port forwards so they can be restored automatically after a
+//! defines the reconnect backoff bounds (`1s, 2s, 4s, ..., max 30s` up to 5 minutes total,
+//! scheduled by `tools::backoff`), and stores active local port forwards so they can be restored automatically after a
 //! dead ControlMaster reconnects.
 
 use std::collections::HashMap;
@@ -56,22 +56,6 @@ impl SshConnectionState {
 
     pub fn is_reconnecting(&self) -> bool {
         matches!(self, Self::Reconnecting { .. })
-    }
-}
-
-/// Computes bounded exponential backoff (`base * 2^(attempt-1)`, capped at `max_cap`).
-/// With default `base = 1s` and `max_cap = 30s`: `1s, 2s, 4s, 8s, 16s, 30s, 30s, ...`.
-pub fn compute_reconnect_backoff(attempt: u32, base: Duration, max_cap: Duration) -> Duration {
-    let shift = attempt.saturating_sub(1).min(10);
-    let factor = match 1u32.checked_shl(shift) {
-        Some(v) => v,
-        None => 1024,
-    };
-    let scaled = base.saturating_mul(factor);
-    if scaled > max_cap {
-        max_cap
-    } else {
-        scaled
     }
 }
 
@@ -281,12 +265,13 @@ impl SshRuntimeRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::backoff::exponential_backoff;
 
     #[test]
     fn reconnect_backoff_schedule_doubles_and_caps_at_30s() {
         let seq: Vec<u64> = (1..=8)
             .map(|attempt| {
-                compute_reconnect_backoff(
+                exponential_backoff(
                     attempt,
                     SSH_RECONNECT_BASE_BACKOFF,
                     SSH_RECONNECT_MAX_BACKOFF,

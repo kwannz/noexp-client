@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use kernel::{
-    AppError, AppResult, EventSink, RunAttemptResetPayload, RunDeltaPayload,
+    AppError, AppResult, ErrorClass, EventSink, RunAttemptResetPayload, RunDeltaPayload,
     RunErrorPayload, RunEvent, RunPhase, RunPhasePayload, RunTraceEvent, Store, StreamingMessageSnapshot,
 };
 
@@ -601,6 +601,7 @@ pub(crate) fn emit_terminal_failure_if_missing(
             source_line: err.source_line(),
             module_path: err.module_path().map(ToString::to_string),
             seq: None,
+            error_class: Some(err.class()),
         }));
     }
     if !tracked_sink.terminal_phase_emitted() {
@@ -685,6 +686,7 @@ pub(crate) fn emit_error(
         source_line: None,
         module_path: None,
         seq: None,
+        error_class: None,
     }));
 }
 
@@ -692,6 +694,7 @@ pub(crate) fn emit_app_error(
     sink: &dyn EventSink,
     prepared: &PreparedRun,
     err: &AppError,
+    class: ErrorClass,
     retry_attempt: Option<u32>,
     terminal: bool,
 ) {
@@ -707,6 +710,7 @@ pub(crate) fn emit_app_error(
         source_line: err.source_line(),
         module_path: err.module_path().map(ToString::to_string),
         seq: None,
+        error_class: Some(class),
     }));
 }
 
