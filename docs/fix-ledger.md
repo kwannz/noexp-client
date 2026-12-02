@@ -343,3 +343,9 @@
 ### DOC-02（DOC-01）：治理分支文档收敛为五份
 
 本分支仍有十一份文档，主线已由 DOC-01 收敛为 CHANGELOG、fix-ledger、glossary、integration-progress、repair-plan 五份；保留旧结构会让合并时每份被删文档都与主线冲突。按主线 d37bc06e、48c2b400、55cfedc9 的对应关系蒸馏：ADR-001..014 与 GOV 任务池（重复的 GOV-023、GOV-038 各留较新一条）进 integration-progress，本分支改写过的基准行（网关主线与辅助调用、T4、R10a、R15a）进其验收口径；现行网关契约按 ADR-013 改写后进 repair-plan；治理运行记录精简后进 CHANGELOG 的整合历史；integration-progress 中重复的 SIDE-01、UX-01 行各留较新一条；命令数据契约的拥有位置改为 `crates/app/src/command.rs`（GOV-040）。主线 DOC-01 一并带入的 ACCT-01 及其台账条目属于主线独有内容，未搬入，随合并进入。删除 architecture-governance、benchmark、execution-manual、execution-prompts、executor-spec 与 governance/run-2026-12-02，基准脚本与源码注释改指 `docs/<name>.md@34ff896`。仓库没有文档链接检查脚本，用临时脚本核对 README、AGENTS 与 docs 下全部相对链接和锚点：删除后共 270 个链接，失效的 48 个均指向被 `.gitignore` 忽略、未入库的 `bench/results/**/*.log` 证据，与改动前快照相同，没有新增失效。
+
+<a id="git-union-01"></a>
+
+### GIT-UNION-01（DOC-01）：CHANGELOG 并行追加在合并时必然冲突
+
+各分支都在 `docs/CHANGELOG.md` 同一节顶部追加条目，合并时 Git 把两边的新增行报为冲突，而正确结果总是两边都保留。新增 `.gitattributes`：`docs/CHANGELOG.md merge=union`，合并时两边新增的行都保留、不再报冲突。union 只适用于纯追加；若两边改写了同一条，合并后需人工检查是否出现两个版本。
