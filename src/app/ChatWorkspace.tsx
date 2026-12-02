@@ -18,7 +18,7 @@ import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
 
 type Actions = Pick<ReturnType<typeof useWorkspaceActions>,
   "handleSend" | "handleCancel" | "handleRetryWithModel" | "handleToggleMute" | "handleEnhancePrompt" |
-  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval">;
+  "handleSwitchBranch" | "handleSelectPreset" | "handleResolveApproval" | "handleAppendToDraft">;
 
 interface ChatWorkspaceProps {
   welcomeActions?: ReactNode;
@@ -83,6 +83,8 @@ export function ChatWorkspace({
   // CREAO-08: `/video` opens this conversation's local video studio in Preview.
   const openVideoStudio = conversationId
     ? () => onPreviewArtifact(videoStudioArtifact(conversationId, t("video.title"))) : undefined;
+  // CREAO-13: `/image` adds the request for SVG artwork after the draft, through the one draft-append path.
+  const draftImage = () => actions.handleAppendToDraft(t("composer.imageDraftPrompt"), conversationId);
   useDraftPersistence(conversationId, {
     onReplacedOtherEdit: () => showToast(t("chat.draftReplacedElsewhere")),
     onSaveFailed: (err) => showToast(err, "error"),
@@ -118,7 +120,7 @@ export function ChatWorkspace({
       activePreset={activePreset} presets={presets} spaces={spaces.filter((space) => space.conversationId === conversationId)}
       onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
       onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
-      onOpenSlides={openLatestReplyDeck} onOpenNarration={openLatestReplyNarration} onOpenVideo={openVideoStudio} onOpenWorkflows={onOpenWorkflows}
+      onOpenSlides={openLatestReplyDeck} onOpenNarration={openLatestReplyNarration} onOpenVideo={openVideoStudio} onDraftImage={draftImage} onOpenWorkflows={onOpenWorkflows}
       onSelectSpace={onSelectSpace} isStreaming={run.isStreaming || roundRunning} isEnhancing={draft.enhancing}
       groupBots={group?.bots}
       harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}

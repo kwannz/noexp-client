@@ -121,4 +121,30 @@ export const studioCatalog = {
     zhCN: "返回产物视图",
     zhTW: "返回產物檢視",
   },
+  // CREAO-13: an SVG artifact exported as a PNG on this device.
+  "studio.exportPng": {
+    en: "Export PNG",
+    zhCN: "导出 PNG",
+    zhTW: "匯出 PNG",
+  },
+  "studio.exportPngFailed": {
+    en: "PNG export failed: {reason}",
+    zhCN: "PNG 导出失败：{reason}",
+    zhTW: "PNG 匯出失敗：{reason}",
+  },
+  "studio.pngInvalidSvg": {
+    en: "This artifact is not a valid SVG document.",
+    zhCN: "这个作品不是有效的 SVG 文档。",
+    zhTW: "這個作品不是有效的 SVG 文件。",
+  },
+  "studio.pngDecodeFailed": {
+    en: "The browser could not draw this SVG as an image.",
+    zhCN: "浏览器无法把这个 SVG 绘制为图片。",
+    zhTW: "瀏覽器無法把這個 SVG 繪製為圖片。",
+  },
+  "studio.pngEncodeFailed": {
+    en: "The browser could not encode the PNG.",
+    zhCN: "浏览器无法编码 PNG。",
+    zhTW: "瀏覽器無法編碼 PNG。",
+  },
 } satisfies Catalog;

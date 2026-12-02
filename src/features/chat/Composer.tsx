@@ -54,6 +54,8 @@ interface ComposerProps {
   onOpenNarration?: () => void;
   /** CREAO-08: `/video` opens the conversation's local video studio in Preview; offered only when given. */
   onOpenVideo?: () => void;
+  /** CREAO-13: `/image` adds a request for SVG artwork to the draft. */
+  onDraftImage?: () => void;
   /** CREAO-03: `/workflow` opens the workflows tab; offered only when given. */
   onOpenWorkflows?: () => void;
   onSelectSpace?: (spaceId: string) => void;
@@ -98,6 +100,7 @@ export function Composer({
   onOpenSlides,
   onOpenNarration,
   onOpenVideo,
+  onDraftImage,
   onOpenWorkflows,
   onSelectSpace,
   permissionMode = "collaborate",
@@ -194,8 +197,8 @@ export function Composer({
   }, [value, resolvedRef]);
 
   const commands = useMemo(
-    () => composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onOpenWorkflows }),
-    [onOpenSlides, onOpenNarration, onOpenVideo, onOpenWorkflows],
+    () => composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onDraftImage, onOpenWorkflows }),
+    [onOpenSlides, onOpenNarration, onOpenVideo, onDraftImage, onOpenWorkflows],
   );
   const mcp = useMcpMentionTools(trigger?.marker === "@");
   const mentionItems = useMemo<MentionItem[]>(() => {

@@ -3,7 +3,7 @@
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
-  name: "/slide" | "/narrate" | "/video" | "/workflow";
+  name: "/slide" | "/narrate" | "/video" | "/image" | "/workflow";
   description: TranslationKey;
   run?: () => void;
 }
@@ -13,14 +13,17 @@ export interface ComposerCommandActions {
   onOpenNarration?: () => void;
   /** CREAO-08: Preview's local video studio for this conversation. */
   onOpenVideo?: () => void;
+  /** CREAO-13: adds the request for SVG artwork to this chat's draft; Preview exports the reply's SVG as a PNG. */
+  onDraftImage?: () => void;
   onOpenWorkflows?: () => void;
 }
 
-export function composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
+export function composerCommands({ onOpenSlides, onOpenNarration, onOpenVideo, onDraftImage, onOpenWorkflows }: ComposerCommandActions): ComposerCommand[] {
   return [
     { name: "/slide", description: "composer.commandSlides", run: onOpenSlides },
     { name: "/narrate", description: "composer.commandNarrate", run: onOpenNarration },
     { name: "/video", description: "composer.commandVideo", run: onOpenVideo },
+    { name: "/image", description: "composer.commandImage", run: onDraftImage },
     { name: "/workflow", description: "composer.commandWorkflow", run: onOpenWorkflows },
   ];
 }

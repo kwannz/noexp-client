@@ -316,4 +316,15 @@ export const composerCatalog = {
     zhCN: "无法读取 {name}：{reason}",
     zhTW: "無法讀取 {name}：{reason}",
   },
+  // CREAO-13: `/image` adds a request for SVG artwork to the draft; Preview exports the reply's SVG as a PNG.
+  "composer.commandImage": {
+    en: "Ask for an SVG image",
+    zhCN: "请求一张 SVG 图片",
+    zhTW: "請求一張 SVG 圖片",
+  },
+  "composer.imageDraftPrompt": {
+    en: "Draw an SVG illustration from my description. Reply with one fenced svg code block whose root element uses the SVG namespace and has a viewBox. Use only self-contained shapes, paths and text, with no scripts or external images. If I have not described the subject yet, ask me for it first.",
+    zhCN: "根据我的描述画一幅 SVG 插图。用一个 svg 代码块回复，根元素使用 SVG 命名空间并带有 viewBox。只用自包含的形状、路径和文字，不要脚本，也不要外部图片。如果我还没描述画什么，先问我。",
+    zhTW: "根據我的描述畫一幅 SVG 插圖。用一個 svg 程式碼區塊回覆，根元素使用 SVG 命名空間並帶有 viewBox。只用自包含的形狀、路徑和文字，不要腳本，也不要外部圖片。如果我還沒描述要畫什麼，先問我。",
+  },
 } satisfies Catalog;

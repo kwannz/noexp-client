@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Eye,
+  ImageDown,
   Monitor,
   RefreshCw,
   Smartphone,
@@ -26,6 +27,9 @@ import {
   Tooltip,
 } from "@/ui/primitives";
 import { logError } from "@/core/log";
+import { describeAppError } from "@/core/errors";
+import { buildExportFilename, triggerBlobDownload, triggerTextDownload } from "@/ui/download";
+import { renderSvgPng } from "./svgPng";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 import { LocalVideoStudio } from "./LocalVideoStudio";
 import { NarrationPane } from "./NarrationPane";
@@ -101,6 +105,8 @@ export function LiveStudioPane({
   const [copiedHtml, setCopiedHtml] = useState(false);
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  // CREAO-13: why the shown SVG artifact's PNG export failed; cleared when another artifact is shown.
+  const [pngError, setPngError] = useState("");
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const initialThemeRef = useRef<ResolvedTheme>(resolvedTheme);
@@ -114,6 +120,7 @@ export function LiveStudioPane({
     setPreviewMode("preview");
     setConsoleLogs([]);
     setConsoleOpen(false);
+    setPngError("");
     sandboxReadyRef.current = false;
     lastDeliveredKeyRef.current = "";
   }, [artifact?.id, reloadNonce]);
@@ -144,6 +151,8 @@ export function LiveStudioPane({
     [artifact?.id, artifact?.code, artifact?.language],
   );
 
+  const artifactIdRef = useRef(artifact?.id);
+  artifactIdRef.current = artifact?.id;
   const latestDocRef = useRef(artifactSrcDoc);
   latestDocRef.current = artifactSrcDoc;
   const paneRootRef = useRef<HTMLDivElement | null>(null);
@@ -275,19 +284,23 @@ export function LiveStudioPane({
 
   const handleDownloadArtifact = () => {
     if (!artifact || !artifactSrcDoc) return;
-    const safeName = artifact.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    const blob = new Blob([artifactSrcDoc], {
-      type: "text/html;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${safeName || "noexp-artifact"}.html`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    triggerTextDownload(artifactSrcDoc, buildExportFilename(artifact.title, "html", { fallback: "noexp-artifact" }),
+      "text/html;charset=utf-8");
+  };
+
+  const handleExportPng = async () => {
+    if (!artifact) return;
+    const shown = artifact.id;
+    try {
+      const png = await renderSvgPng(artifact.code, t);
+      triggerBlobDownload(png, buildExportFilename(artifact.title, "png", { fallback: "noexp-artifact" }));
+      setPngError("");
+    } catch (err) {
+      logError("preview", "export_svg_png_failed", err);
+      if (shown === artifactIdRef.current) {
+        setPngError(t("studio.exportPngFailed", { reason: describeAppError(err, t).summary }));
+      }
+    }
   };
 
   const iframeWidthClass =
@@ -412,6 +425,20 @@ export function LiveStudioPane({
               </Button>
             </Tooltip>
 
+            {artifact.language === "svg" && (
+              <Tooltip label={t("studio.exportPng")} align="end">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  onClick={() => void handleExportPng()}
+                  aria-label={t("studio.exportPng")}
+                >
+                  <ImageDown className="h-3 w-3" />
+                </Button>
+              </Tooltip>
+            )}
+
             <Tooltip label={t("studio.downloadHtml")} align="end">
               <Button
                 variant="ghost"
@@ -456,6 +483,12 @@ export function LiveStudioPane({
             {t("studio.viewVersion", { version: artifacts.length })}
           </Button>
         </div>
+      )}
+
+      {pngError && (
+        <p role="alert" className="shrink-0 border-b border-hairline bg-surface px-3 py-1 text-xs text-accent-rose">
+          {pngError}
+        </p>
       )}
 
       {/* Stage + Code Container (iframe stays mounted when toggling Code view!) */}

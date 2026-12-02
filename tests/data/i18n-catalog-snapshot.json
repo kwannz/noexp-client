@@ -1661,7 +1661,14 @@
   "video.up": "Move {name} earlier",
   "video.down": "Move {name} later",
   "video.remove": "Remove {name}",
-  "composer.commandVideo": "Open the video studio"
+  "composer.commandVideo": "Open the video studio",
+  "studio.exportPng": "Export PNG",
+  "studio.exportPngFailed": "PNG export failed: {reason}",
+  "studio.pngInvalidSvg": "This artifact is not a valid SVG document.",
+  "studio.pngDecodeFailed": "The browser could not draw this SVG as an image.",
+  "studio.pngEncodeFailed": "The browser could not encode the PNG.",
+  "composer.commandImage": "Ask for an SVG image",
+  "composer.imageDraftPrompt": "Draw an SVG illustration from my description. Reply with one fenced svg code block whose root element uses the SVG namespace and has a viewBox. Use only self-contained shapes, paths and text, with no scripts or external images. If I have not described the subject yet, ask me for it first."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3325,7 +3332,14 @@
   "video.up": "将 {name} 前移",
   "video.down": "将 {name} 后移",
   "video.remove": "移除 {name}",
-  "composer.commandVideo": "打开视频工作室"
+  "composer.commandVideo": "打开视频工作室",
+  "studio.exportPng": "导出 PNG",
+  "studio.exportPngFailed": "PNG 导出失败：{reason}",
+  "studio.pngInvalidSvg": "这个作品不是有效的 SVG 文档。",
+  "studio.pngDecodeFailed": "浏览器无法把这个 SVG 绘制为图片。",
+  "studio.pngEncodeFailed": "浏览器无法编码 PNG。",
+  "composer.commandImage": "请求一张 SVG 图片",
+  "composer.imageDraftPrompt": "根据我的描述画一幅 SVG 插图。用一个 svg 代码块回复，根元素使用 SVG 命名空间并带有 viewBox。只用自包含的形状、路径和文字，不要脚本，也不要外部图片。如果我还没描述画什么，先问我。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -4989,6 +5003,13 @@
   "video.up": "將 {name} 前移",
   "video.down": "將 {name} 後移",
   "video.remove": "移除 {name}",
-  "composer.commandVideo": "開啟影片工作室"
+  "composer.commandVideo": "開啟影片工作室",
+  "studio.exportPng": "匯出 PNG",
+  "studio.exportPngFailed": "PNG 匯出失敗：{reason}",
+  "studio.pngInvalidSvg": "這個作品不是有效的 SVG 文件。",
+  "studio.pngDecodeFailed": "瀏覽器無法把這個 SVG 繪製為圖片。",
+  "studio.pngEncodeFailed": "瀏覽器無法編碼 PNG。",
+  "composer.commandImage": "請求一張 SVG 圖片",
+  "composer.imageDraftPrompt": "根據我的描述畫一幅 SVG 插圖。用一個 svg 程式碼區塊回覆，根元素使用 SVG 命名空間並帶有 viewBox。只用自包含的形狀、路徑和文字，不要腳本，也不要外部圖片。如果我還沒描述要畫什麼，先問我。"
  }
 }
