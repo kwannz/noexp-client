@@ -13,6 +13,7 @@ use kernel::{
     MessageRole, Skill, SshHostState, Store,
 };
 
+use crate::context::ancestors_through;
 use crate::context::recall::{
     auto_distill_pure_user_memories, recall_mounted_memories, DistillableTurn,
     DEFAULT_RECALL_BUDGET_TOKENS, DEFAULT_RECALL_LIMIT,
@@ -289,27 +290,15 @@ impl ForkMemoryCutoff {
                     "Side chat {} has a cycle in its source chats at {id}", conversation.id
                 )));
             }
-            let nodes: HashMap<String, MessageNode> = store
-                .get_conversation_nodes(&id)?
-                .into_iter()
-                .map(|node| (node.id.clone(), node))
-                .collect();
-            let forked_at = match fork_message_id.as_deref() {
-                Some(message) => Some(parse_memory_time(
-                    &nodes.get(message).ok_or_else(|| AppError::NotFound(format!(
-                        "Fork message {message} in conversation {id}"
-                    )))?.created_at,
-                )?),
-                None => None,
+            let chain = match fork_message_id.as_deref() {
+                Some(message) => ancestors_through(store, message)?,
+                None => Vec::new(),
             };
-            let mut prefix = HashSet::new();
-            let mut cursor = fork_message_id.as_deref();
-            while let Some(message) = cursor {
-                if !prefix.insert(message.to_owned()) {
-                    break;
-                }
-                cursor = nodes.get(message).and_then(|node| node.parent_id.as_deref());
+            if let Some(fork) = chain.last().filter(|fork| fork.conversation_id != id) {
+                return Err(AppError::NotFound(format!("Fork message {} in conversation {id}", fork.id)));
             }
+            let forked_at = chain.last().map(|fork| parse_memory_time(&fork.created_at)).transpose()?;
+            let prefix = chain.into_iter().map(|node| node.id).collect();
             let source = store.get_conversation(&id)?;
             sources.insert(id, SourceCutoff { prefix, forked_at });
             source_id = source.parent_conversation_id;
