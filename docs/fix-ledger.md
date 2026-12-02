@@ -773,3 +773,9 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 `bench/scenarios/latency.mjs` 为了让历史树有分支，在测量前对种子回合发一次 `retry_message_with_model`，但把字段放在参数顶层而不是 `req` 内。命令参数拒绝未知字段（ALIAS-DEL-01）后，服务器回 `APP-400`："unknown field `conversationId`, expected `req`"；场景只在 200 时等待，于是静默跳过，L1 一直在没有重试分支的历史上测量。种子回合没启动时也同样静默跳过。
 
 修复：请求改为 `{ req: { conversationId, targetAssistantId, model, enableThinking, enableBrowser } }`，与 `RetryMessageRequest` 及前端 `ipc` 一致；种子回合未启动、未在 30 秒内结束、重试被拒或未结束时场景抛错，L1 记为 "group L aborted"，不再在缺分支的历史上继续测。原始结果 `raw.L.L1.seedRetry` 记录重试的 runId、助手消息 id 与终止阶段。验证：在真实服务器上同一会话中，旧写法得到 HTTP 400（上述 APP-400），`req` 写法得到 200 与 runId；`node bench/run.mjs --only=L --skip-build --label=latency-retry` 中 `seedRetry` 为 `{"terminal":"run:phase","phase":"completed"}`，L1 PASS（warm p95 99.3 ms）。仅基准脚本改动，无产品行为变化；基准场景不是自动化测试，没有对应的失败测试，证据为上面两次运行。真机验收不适用。
+
+<a id="gov-010"></a>
+
+### GOV-010：`background_tracker.rs` 按职责拆分（已由 LINT-FMT-02 完成）
+
+任务池 GOV-010 要求把 `crates/app/src/background_tracker.rs` 按真实职责拆为追踪器状态与 `AppContext` 一侧的按类取消路由。这已由 LINT-FMT-02 的提交 `d62cf9b0`（`refactor: split background_tracker.rs by concern after formatting`）完成：工作流同步、按会话取消、列表/取消命令、事件转发、运行与 SSH 跟踪和 `AgentRunTrackingSink` 移到私有子模块 `background_tracker/app_tasks.rs`，追踪器本身及其测试留在 `background_tracker.rs`（当前 466 / 600 行），代码原样搬移、公开路径不变。本条只把 `docs/integration-progress.md` 任务池中的 GOV-010 行由"待实施"改为已完成并注明该提交。纯文档，无代码与行为变化。
