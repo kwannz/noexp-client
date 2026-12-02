@@ -10,6 +10,8 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 - **KERNEL-CAP-02.** The user clarified decision D3 on 2026-12-02: the kernel cap is 1,500 lines per file under `crates/kernel/src` (subdirectories included) with no total limit; the 2,500-line total from KERNEL-CAP-01 is withdrawn. `pnpm check` rule 15 (`scripts/check-kernel-files.mjs`) now blocks any kernel file over 1,500 lines, and the repo-wide 1,000-line rule no longer covers kernel files. The in-app code metrics show the kernel total as a plain line count, and their largest-file figure leaves kernel files out.
 
+- **PICKER-RACE-01.** The folder picker no longer replaces a path the user has typed with the folder its first listing opened on when that listing answers late, and Browse works while a listing is still loading: the latest request wins and an older answer is dropped. Before, typing quickly after opening the picker lost the typed path. [Ledger](fix-ledger.md#picker-race-01)
+
 - **GC-MDL-01.** Saving group members now checks each member's model against the last synced NOEXP directory through the same check conversations and schedules use: `MDL-001` before the first sync, `MDL-002` when the synced list does not offer the model; nothing is saved. Before, saving ran its own live directory lookup with `NET-011` and accepted non-default models before any sync. [Ledger](fix-ledger.md#gc-mdl-01)
 
 - **ADR-RENUM-01.** This branch's ADR-011..013 became ADR-012..014 because main uses ADR-011 for removing the Web unlock gate. ADR-015 is reserved for the multi-bot group chat branch.

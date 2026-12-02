@@ -25,13 +25,18 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  // Each browse gets a generation; only the latest one may update the picker. `editedDuring` is the
+  // generation that was current when the user last typed a path: a listing that answers after the
+  // user replaced the field keeps the typed path instead of writing its own folder over it.
   const generation = useRef(0);
+  const editedDuring = useRef(-1);
   const browse = useCallback(async (nextPath: string | null) => {
     const current = ++generation.current;
     setLoading(true); setError(null);
     await ipc.browseLocalDirectories(nextPath).then((value) => {
       if (generation.current !== current) return;
-      setListing(value); setPath(value.currentPath);
+      setListing(value);
+      if (editedDuring.current !== current) setPath(value.currentPath);
     }, (reason: unknown) => {
       if (generation.current === current) setError(extractErrorMessage(reason));
     });
@@ -74,9 +79,9 @@ export function FolderPicker({ open, initialPath, onClose, onSelect, onCreate }:
       <div hidden={creating} className="space-y-3">
       <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); if (path.trim()) void browse(path.trim()); }}>
         <Button type="button" size="icon" variant="outline" aria-label={t("files.parentFolder")} disabled={!listing?.parentPath || loading || selecting} onClick={() => { if (listing?.parentPath) void browse(listing.parentPath); }}><ArrowUp className="h-4 w-4" /></Button>
-        <input aria-label={t("files.folderPath")} value={path} onChange={(event) => setPath(event.target.value)} onKeyDown={(event) => { if (isImeComposing(event) && event.key === "Enter") event.preventDefault(); }}
+        <input aria-label={t("files.folderPath")} value={path} onChange={(event) => { editedDuring.current = generation.current; setPath(event.target.value); }} onKeyDown={(event) => { if (isImeComposing(event) && event.key === "Enter") event.preventDefault(); }}
           className="flex-1 min-w-0 rounded border border-hairline bg-canvas px-2 font-mono text-[12px]" />
-        <Button type="submit" size="sm" variant="outline" disabled={loading || selecting || !path.trim()}>{t("files.browse")}</Button>
+        <Button type="submit" size="sm" variant="outline" disabled={selecting || !path.trim()}>{t("files.browse")}</Button>
       </form>
       <div className="max-h-[45vh] min-h-[160px] overflow-auto rounded border border-hairline">
         {loading ? <p role="status" className="p-4 text-[12px] text-ink-secondary">{t("files.loading")}</p> : listing && <>
