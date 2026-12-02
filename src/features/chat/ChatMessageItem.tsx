@@ -19,6 +19,7 @@ import type {
 import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n } from "@/core/i18n";
 import { cn, copyToClipboard, formatTokens, formatUsd } from "@/ui/utils";
+import { PRESS_TRANSITION } from "@/ui/motion";
 import { Badge, Tooltip } from "@/ui/primitives";
 import { DelegateCard } from "@/features/chat/DelegateCard";
 import { extractDelegateCardsFromContent } from "@/features/chat/delegateEvidence";
@@ -66,7 +67,7 @@ function CopyMessageButton({ content }: { content: string }) {
       <button
         type="button"
         onClick={() => void handleCopy()}
-        className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97]"
+        className={cn("inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
       >
         {copied ? (
           <>
@@ -211,7 +212,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               onClick={() =>
                 onSwitchBranch(parentId, siblings[siblingIndex - 1], -1)
               }
-              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-fast"
+              className={cn("p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 duration-fast", PRESS_TRANSITION)}
               aria-label={t("chat.previousBranchAria")}
             >
               <ChevronLeft className="h-3 w-3" />
@@ -225,7 +226,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               onClick={() =>
                 onSwitchBranch(parentId, siblings[siblingIndex + 1], 1)
               }
-              className="p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-fast"
+              className={cn("p-0.5 rounded text-ink-secondary hover:text-ink-primary disabled:opacity-30 active:scale-95 duration-fast", PRESS_TRANSITION)}
               aria-label={t("chat.nextBranchAria")}
             >
               <ChevronRight className="h-3 w-3" />
@@ -341,7 +342,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   type="button"
                   data-testid="continue-interrupted-run-btn"
                   onClick={() => onContinueInterruptedRun(interruptedRun)}
-                  className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-accent-warm text-white text-[12px] font-medium hover:opacity-90 active:scale-[0.98] transition-[background-color,border-color,color,opacity,transform] duration-fast shrink-0"
+                  className={cn("inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-accent-warm text-white text-[12px] font-medium hover:opacity-90 active:scale-[0.98] duration-fast shrink-0", PRESS_TRANSITION)}
                 >
                   <Play className="h-3 w-3" />
                   <span>{t("chat.continueInterruptedRun")}</span>
@@ -379,7 +380,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             <button
               type="button"
               onClick={() => onForkFromMessage(msg.id)}
-              className="inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97]"
+              className={cn("inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink-primary hover:bg-subtle duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
             >
               <GitBranch className="h-3 w-3" />
               <span>{t("chat.fork")}</span>
@@ -399,7 +400,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               type="button"
               onClick={() => onToggleMute(msg.id, !msg.mutedFromContext)}
               className={cn(
-                "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97]",
+                "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] duration-fast active:scale-[0.97]",
+                PRESS_TRANSITION,
                 msg.mutedFromContext
                   ? "bg-[var(--accent-emerald-soft)] text-accent-emerald border border-accent-emerald/30"
                   : "text-ink-secondary hover:text-ink-primary hover:bg-subtle",

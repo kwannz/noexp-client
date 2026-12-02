@@ -25,7 +25,8 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import { useI18n, type TranslationKey } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
-import { Presence } from "@/ui/motion";
+import { Presence, PRESS_TRANSITION } from "@/ui/motion";
+import { cn } from "@/ui/utils";
 import { ChatMessageItem } from "@/features/chat/ChatMessageItem";
 import { DelegateCard } from "@/features/chat/DelegateCard";
 import {
@@ -634,7 +635,7 @@ export function ChatStream({
                   key={card.titleKey}
                   type="button"
                   onClick={() => handleStarterCardClick({ title, prompt })}
-                  className="group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong transition-[background-color,border-color,color,opacity,transform] duration-base ease-spring active:scale-[0.985] space-y-2 shadow-sm"
+                  className={cn("group p-4 rounded-2xl bg-surface hover:bg-elevated border border-hairline hover:border-strong duration-base ease-spring active:scale-[0.985] space-y-2 shadow-sm", PRESS_TRANSITION)}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-ink-primary">
@@ -872,7 +873,7 @@ export function ChatStream({
                 });
               }
             }}
-            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong transition-[background-color,border-color,color,opacity,transform] duration-fast active:scale-[0.97] animate-surface-enter"
+            className={cn("inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-surface border border-hairline text-[11.5px] text-ink-primary shadow-popover hover:border-strong duration-fast active:scale-[0.97] animate-surface-enter", PRESS_TRANSITION)}
           >
             <ArrowDown className="h-3 w-3 text-accent-warm" />
             <span>{t("chat.jumpToLatest")}</span>

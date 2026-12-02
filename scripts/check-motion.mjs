@@ -6,6 +6,11 @@
  * changes. UI code names the properties it animates instead, for example
  * `transition-[background-color,border-color,color,opacity,transform]`,
  * `transition-opacity` or `transition-transform`.
+ *
+ * Buttons, chips and selectable rows share one press transition, PRESS_TRANSITION in
+ * src/ui/motion.tsx. Its class list is defined there once; a copy of the literal
+ * anywhere else in src/ (outside src/ui) is rejected so the press motion has one
+ * definition.
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -13,6 +18,7 @@ import path from "node:path";
 
 const SCANNED_EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
 const TRANSITION_ALL_RE = /(?<![\w-])transition-all(?![\w-])|\btransition(?:-property)?\s*:\s*all\b/;
+const PRESS_TRANSITION_LITERAL = "transition-[background-color,border-color,color,opacity,transform]";
 
 async function walk(dir, out = []) {
   try {
@@ -42,6 +48,14 @@ export async function checkMotionTransitions(rootDir) {
           file: relPath,
           line: i + 1,
           message: "transition-all animates layout properties; list only the properties that change (transform, opacity, colors)",
+        });
+      }
+      if (!relPath.startsWith("src/ui/") && lines[i].includes(PRESS_TRANSITION_LITERAL)) {
+        findings.push({
+          rule: "motion-transitions",
+          file: relPath,
+          line: i + 1,
+          message: "inlined press transition; use PRESS_TRANSITION from @/ui/motion",
         });
       }
     }
