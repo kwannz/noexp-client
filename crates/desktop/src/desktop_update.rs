@@ -6,6 +6,7 @@ use std::{
 };
 
 use app::update_transport::{secure_url, transport};
+use kernel::{AppError, AppResult, ErrorClass};
 use serde::Serialize;
 use tauri::{async_runtime::Mutex, utils::config::BundleType, Manager, Url, WebviewWindow};
 use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
@@ -14,6 +15,21 @@ use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 mod tests;
 
 const VALID_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// Every desktop update failure reaches the window as a coded `AppError`, so the settings page
+/// shows its localized explanation and keeps the reason (UPD-001..UPD-013, FE-STATE-05).
+#[track_caller]
+fn failure(code: &str, class: ErrorClass, detail: impl Into<String>) -> AppError {
+    AppError::coded(code, class, detail)
+}
+
+fn busy() -> AppError {
+    failure(
+        "UPD-007",
+        ErrorClass::Transient,
+        "An update operation is already in progress.",
+    )
+}
 
 pub(crate) fn public_key() -> Option<&'static str> {
     option_env!("NOEXP_UPDATE_PUBLIC_KEY")
@@ -51,16 +67,32 @@ pub(crate) struct UpdateInfo {
     package_kind: PackageKind,
 }
 
-fn endpoint_url(input: &str) -> Result<Url, String> {
-    let url = Url::parse(input.trim()).map_err(|err| format!("Invalid update URL: {err}"))?;
+fn endpoint_url(input: &str) -> AppResult<Url> {
+    let url = Url::parse(input.trim()).map_err(|err| {
+        failure(
+            "UPD-001",
+            ErrorClass::UserFixable,
+            format!("Invalid update URL: {err}"),
+        )
+    })?;
     if !secure_url(&url) {
-        return Err("An HTTPS update URL without credentials or a fragment is required.".into());
+        return Err(failure(
+            "UPD-002",
+            ErrorClass::UserFixable,
+            "An HTTPS update URL without credentials or a fragment is required.",
+        ));
     }
     Ok(url)
 }
 
-fn local_window(window: &WebviewWindow) -> Result<(), String> {
-    let url = window.url().map_err(|error| error.to_string())?;
+fn local_window(window: &WebviewWindow) -> AppResult<()> {
+    let url = window.url().map_err(|error| {
+        failure(
+            "UPD-004",
+            ErrorClass::Bug,
+            format!("Could not read the window address: {error}"),
+        )
+    })?;
     let packaged = url.port().is_none()
         && match (url.scheme(), url.host_str()) {
             ("tauri", Some("localhost")) => true,
@@ -77,12 +109,16 @@ fn local_window(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" && (packaged || dev) {
         Ok(())
     } else {
-        Err("Desktop updates require the local main window.".into())
+        Err(failure(
+            "UPD-003",
+            ErrorClass::UserFixable,
+            "Desktop updates require the local main window.",
+        ))
     }
 }
 
 #[tauri::command]
-pub(crate) fn desktop_update_info(window: WebviewWindow) -> Result<UpdateInfo, String> {
+pub(crate) fn desktop_update_info(window: WebviewWindow) -> AppResult<UpdateInfo> {
     local_window(&window)?;
     let package_kind = package_kind(tauri::utils::platform::bundle_type());
     let default_endpoint = option_env!("NOEXP_UPDATE_ENDPOINT")
@@ -138,26 +174,35 @@ impl Updates {
         }
     }
 
+    /// The saved source, or why it cannot be used; the reason is also shown on the settings page.
     fn read_source(&self) -> Result<Option<String>, String> {
         match fs::read_to_string(&self.source_file) {
-            Ok(source) => Ok(Some(endpoint_url(&source)?.into())),
+            Ok(source) => endpoint_url(&source)
+                .map(|url| Some(url.into()))
+                .map_err(|err| err.detail().to_string()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(format!("Could not read the desktop update source: {err}")),
         }
     }
 
-    fn set_source(&self, endpoint: Option<&str>) -> Result<(), String> {
-        let mut offer = self
-            .offer
-            .try_lock()
-            .map_err(|_| "An update operation is already in progress.")?;
+    fn set_source(&self, endpoint: Option<&str>) -> AppResult<()> {
+        let mut offer = self.offer.try_lock().map_err(|_| busy())?;
         if let Some(input) = endpoint {
             let url = endpoint_url(input)?;
-            self.replace_source(&url)
-                .map_err(|err| format!("Could not save the desktop update source: {err}"))?;
+            self.replace_source(&url).map_err(|err| {
+                failure(
+                    "UPD-006",
+                    ErrorClass::Transient,
+                    format!("Could not save the desktop update source: {err}"),
+                )
+            })?;
         } else if let Err(err) = fs::remove_file(&self.source_file) {
             if err.kind() != io::ErrorKind::NotFound {
-                return Err(format!("Could not clear the desktop update source: {err}"));
+                return Err(failure(
+                    "UPD-006",
+                    ErrorClass::Transient,
+                    format!("Could not clear the desktop update source: {err}"),
+                ));
             }
         }
         *offer = None;
@@ -182,18 +227,22 @@ pub(crate) async fn desktop_set_update_source(
     window: WebviewWindow,
     state: tauri::State<'_, Updates>,
     endpoint: Option<String>,
-) -> Result<(), String> {
+) -> AppResult<()> {
     local_window(&window)?;
     state.set_source(endpoint.as_deref())
 }
 
 impl UpdateInfo {
-    fn ensure_ready(self) -> Result<(), String> {
+    fn ensure_ready(self) -> AppResult<()> {
         if let Some(error) = self.source_error {
-            return Err(error);
+            return Err(failure("UPD-005", ErrorClass::UserFixable, error));
         }
         if !self.enabled {
-            return Err("This package does not support signed desktop updates.".into());
+            return Err(failure(
+                "UPD-008",
+                ErrorClass::UserFixable,
+                "This package does not support signed desktop updates.",
+            ));
         }
         Ok(())
     }
@@ -204,40 +253,46 @@ pub(crate) async fn desktop_check_update(
     window: WebviewWindow,
     state: tauri::State<'_, Updates>,
     endpoint: String,
-) -> Result<Option<Offer>, String> {
+) -> AppResult<Option<Offer>> {
     desktop_update_info(window.clone())?.ensure_ready()?;
     let bundle = tauri::utils::platform::bundle_type();
     let mut builder = window.updater_builder().configure_client(transport);
     // Windows and Linux can have several installer formats for one architecture.
     if let Some(bundle) = bundle.filter(|b| *b != BundleType::App) {
-        let target = tauri_plugin_updater::target().ok_or("Unsupported update platform.")?;
+        let target = tauri_plugin_updater::target().ok_or_else(|| {
+            failure(
+                "UPD-009",
+                ErrorClass::UserFixable,
+                "Unsupported update platform.",
+            )
+        })?;
         builder = builder.target(format!("{target}-{bundle}"));
     }
     state.check(builder, &endpoint).await
 }
 
 impl Updates {
-    async fn check(
-        &self,
-        builder: UpdaterBuilder,
-        endpoint: &str,
-    ) -> Result<Option<Offer>, String> {
-        let mut slot = self
-            .offer
-            .try_lock()
-            .map_err(|_| "An update operation is already in progress.")?;
+    async fn check(&self, builder: UpdaterBuilder, endpoint: &str) -> AppResult<Option<Offer>> {
+        let mut slot = self.offer.try_lock().map_err(|_| busy())?;
         *slot = None;
         let endpoint = endpoint_url(endpoint)?;
+        let check_failed = |err: tauri_plugin_updater::Error| {
+            failure("UPD-010", ErrorClass::Transient, err.to_string())
+        };
         let updater = builder
             .timeout(Duration::from_secs(180))
             .endpoints(vec![endpoint.clone()])
             .and_then(|b| b.build())
-            .map_err(|err| err.to_string())?;
-        let Some(update) = updater.check().await.map_err(|err| err.to_string())? else {
+            .map_err(check_failed)?;
+        let Some(update) = updater.check().await.map_err(check_failed)? else {
             return Ok(None);
         };
         if !secure_url(&update.download_url) {
-            return Err("The update package requires an HTTPS URL without credentials.".into());
+            return Err(failure(
+                "UPD-011",
+                ErrorClass::Transient,
+                "The update package requires an HTTPS URL without credentials.",
+            ));
         }
         let offer = Offer {
             version: update.version.clone(),
@@ -262,19 +317,16 @@ pub(crate) async fn desktop_install_update(
     state: tauri::State<'_, Updates>,
     endpoint: String,
     version: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     desktop_update_info(window.clone())?.ensure_ready()?;
     state.install(&endpoint, &version).await?;
     window.app_handle().restart();
 }
 
 impl Updates {
-    async fn install(&self, endpoint: &str, version: &str) -> Result<(), String> {
+    async fn install(&self, endpoint: &str, version: &str) -> AppResult<()> {
         let endpoint = endpoint_url(endpoint)?;
-        let mut slot = self
-            .offer
-            .try_lock()
-            .map_err(|_| "An update operation is already in progress.")?;
+        let mut slot = self.offer.try_lock().map_err(|_| busy())?;
         let checked = slot
             .as_ref()
             .filter(|checked| {
@@ -284,12 +336,18 @@ impl Updates {
                     checked.seen.elapsed(),
                 )
             })
-            .ok_or("Check for this update again before installing it.")?;
+            .ok_or_else(|| {
+                failure(
+                    "UPD-012",
+                    ErrorClass::UserFixable,
+                    "Check for this update again before installing it.",
+                )
+            })?;
         checked
             .update
             .download_and_install(|_, _| {}, || {})
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| failure("UPD-013", ErrorClass::Transient, err.to_string()))?;
         *slot = None;
         Ok(())
     }

@@ -635,6 +635,24 @@ export function resolveErrorDisplay(
       nextStep: t("error.sshRemoteMayRun.next"),
     };
   }
+  if (code === "UPD-012") {
+    return {
+      summary: t("error.updateStale.summary"),
+      nextStep: t("error.updateStale.next"),
+    };
+  }
+  if (code === "UPD-013") {
+    return {
+      summary: t("error.updateInstall.summary"),
+      nextStep: t("error.updateInstall.next"),
+    };
+  }
+  if (code.startsWith("UPD-")) {
+    return {
+      summary: t("error.update.summary"),
+      nextStep: t("error.update.next"),
+    };
+  }
   if (code.startsWith("SSH-")) {
     return {
       summary: t("error.ssh.summary"),

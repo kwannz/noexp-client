@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createStore } from "zustand/vanilla";
+import { toCommandError } from "@/core/errors";
 import { isTauriRuntime } from "@/core/transport";
 
 interface UpdateInfo {
@@ -121,7 +122,8 @@ class DesktopUpdater {
       try {
         return (await task()) !== false;
       } catch (err) {
-        this.dispatch({ type: "failed", generation, error: err });
+        // The desktop_* commands reject with the backend's coded error (UPD-001..UPD-013).
+        this.dispatch({ type: "failed", generation, error: toCommandError(err) });
         return false;
       }
     });

@@ -172,3 +172,39 @@ test("[FE-STATE-05] an inline coded error keeps the backend's own reason next to
   assert.equal(errors.describeAppError(new TypeError("x is undefined"), t).detail, null);
   assert.equal(errors.describeErrorSummary(new errors.LocalizedError("Create a conversation first"), t), "Create a conversation first");
 });
+
+test("[FE-STATE-05] a desktop update failure shows the update copy for its code and keeps its reason", async () => {
+  const errors = await loadTsModule("src/core/errors/index.ts", "command-error-errors.mjs");
+  const i18n = await loadTsModule("src/core/i18n/index.ts", "command-error-i18n.mjs");
+  // What `desktop_install_update` rejects with: the serialized AppError (crates/desktop/src/desktop_update.rs).
+  const signature = {
+    code: "UPD-013",
+    class: "transient",
+    message: "[UPD-013] signature verification failed",
+    detail: "signature verification failed",
+    causes: [],
+    runId: null,
+    sourceFile: "crates/desktop/src/desktop_update.rs",
+    sourceLine: 330,
+    modulePath: null,
+  };
+  const stale = { ...signature, code: "UPD-012", class: "user_fixable", message: "[UPD-012] Check for this update again before installing it.", detail: "Check for this update again before installing it." };
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = i18n.createTranslator(locale);
+    const view = errors.describeAppError(errors.toCommandError(signature), t);
+    assert.equal(view.code, "UPD-013");
+    assert.equal(view.summary, t("error.updateInstall.summary"));
+    assert.equal(view.nextStep, t("error.updateInstall.next"));
+    assert.equal(
+      errors.describeErrorSummary(errors.toCommandError(signature), t),
+      t("error.withDetail", { summary: t("error.updateInstall.summary"), detail: "signature verification failed" }),
+    );
+    assert.equal(errors.describeAppError(stale, t).summary, t("error.updateStale.summary"));
+    const invalidUrl = { ...signature, code: "UPD-001", class: "user_fixable", message: "[UPD-001] Invalid update URL: empty host", detail: "Invalid update URL: empty host" };
+    assert.equal(errors.describeAppError(invalidUrl, t).summary, t("error.update.summary"));
+    assert.match(errors.describeErrorSummary(invalidUrl, t), /Invalid update URL: empty host/);
+    for (const key of ["error.update.summary", "error.updateInstall.summary", "error.updateStale.summary"]) {
+      assert.notEqual(t(key), key, `${key} has ${locale} copy`);
+    }
+  }
+});
