@@ -6,6 +6,9 @@
 
 use std::fs;
 
+#[path = "../../../tests/support/process_logging.rs"]
+mod process_logging;
+
 // Obviously fake values in the documented shapes; none of these is or was ever a real key.
 const FAKE_SK: &str = "sk-FAKE0TEST0ONLY0NOT0A0REAL0KEY0000";
 const FAKE_GHP: &str = "ghp_FAKE0TEST0ONLY0NOT0A0REAL0TOKEN00";
@@ -15,7 +18,7 @@ const FAKE_FIELD: &str = "FAKE-field-secret-for-test-only";
 #[test]
 fn host_log_file_on_disk_never_contains_secrets_but_keeps_surrounding_text() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let logs_dir = app::init_logging(dir.path()).expect("init real logging");
+    let logs_dir = process_logging::init(dir.path());
 
     tracing::info!("gateway call before-marker {FAKE_SK} middle-marker {FAKE_GHP} after-marker");
     tracing::warn!(

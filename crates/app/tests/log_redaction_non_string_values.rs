@@ -12,10 +12,13 @@ use std::io::Write;
 
 use tracing_subscriber::fmt::MakeWriter;
 
+#[path = "../../../tests/support/process_logging.rs"]
+mod process_logging;
+
 #[test]
 fn non_string_secret_values_never_reach_the_log_file_and_counts_stay_readable() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let logs_dir = app::init_logging(dir.path()).expect("init real logging");
+    let logs_dir = process_logging::init(dir.path());
 
     tracing::info!(
         password = 918273645u64,
