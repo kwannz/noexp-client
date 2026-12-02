@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { newConversation, runTracked, startGroup } from "../lib/group.mjs";
 import { APPROVE_ONCE, DENY, toolTurn } from "../lib/tools.mjs";
@@ -30,7 +30,8 @@ export async function runManagedWorkspaces(ctx) {
     assert.equal(status.worktreePath ?? null, null);
     const created = g.client.events.filter((ev) => ev.event === "conversation:workspace_created" && ev.payload.conversationId === conv.id);
     assert.deepEqual(created.map((event) => event.payload.workspaceRoot), [status.rootPath]);
-    assert.ok(path.relative(documents, status.rootPath).startsWith("noexp" + path.sep));
+    // The server resolves the Documents location through symlinks (macOS os.tmpdir() is /var -> /private/var).
+    assert.ok(path.relative(await realpath(documents), status.rootPath).startsWith("noexp" + path.sep));
     assert.equal(await readFile(path.join(status.rootPath, "note.txt"), "utf8"), calls[0].args.content);
     const read = await toolTurn(g, conv.id, "W_READ", [{ name: "workspace_read_file", args: { path: "note.txt" } }]);
     assert.equal(read.results[0]?.json?.content, calls[0].args.content);
