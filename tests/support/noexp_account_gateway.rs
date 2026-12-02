@@ -67,17 +67,20 @@ struct PeerState {
     disconnected: HashSet<String>,
     protected_resource: Value,
     authorization_server: Value,
+    access_lifetime: u64,
 }
 
 pub struct AccountGatewayPeer {
     pub addr: SocketAddr,
     state: Arc<Mutex<PeerState>>,
-    task: tokio::task::JoinHandle<()>,
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Drop for AccountGatewayPeer {
     fn drop(&mut self) {
-        self.task.abort();
+        if let Some(task) = self.task.lock().unwrap().take() {
+            task.abort();
+        }
     }
 }
 
@@ -131,33 +134,44 @@ impl AccountGatewayPeer {
             scripted: HashMap::new(),
             paused: HashMap::new(),
             disconnected: HashSet::new(),
+            access_lifetime: 600,
         }));
-        let serving = Arc::clone(&state);
-        let task = tokio::spawn(async move {
-            loop {
-                let (socket, request) = read(&listener).await;
-                let answer = route(&serving, &request);
-                let path = request
-                    .line
-                    .split(' ')
-                    .nth(1)
-                    .unwrap_or("")
-                    .split('?')
-                    .next()
-                    .unwrap_or("");
-                if serving.lock().unwrap().disconnected.remove(path) {
-                    drop(socket);
-                    continue;
-                }
-                let paused = serving.lock().unwrap().paused.remove(path);
-                if let Some(paused) = paused {
-                    let _ = paused.arrived.send(());
-                    let _ = paused.resume.await;
-                }
-                write_answer(socket, answer).await;
-            }
-        });
-        Self { addr, state, task }
+        let task = serve(listener, Arc::clone(&state));
+        Self {
+            addr,
+            state,
+            task: Mutex::new(Some(task)),
+        }
+    }
+
+    /// Stops listening: every connection to the peer's port is refused until `come_back`, so
+    /// a request fails before anything is sent. The peer's grants and tokens are kept.
+    pub async fn go_offline(&self) {
+        let task = self.task.lock().unwrap().take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
+    /// Listens on the same port again with the same state.
+    pub async fn come_back(&self) {
+        let listener = TcpListener::bind(self.addr)
+            .await
+            .expect("rebind account peer");
+        let task = serve(listener, Arc::clone(&self.state));
+        *self.task.lock().unwrap() = Some(task);
+    }
+
+    /// The `expires_in` of access tokens issued from now on (the gateway's is 600).
+    pub fn set_access_lifetime(&self, seconds: u64) {
+        self.state.lock().unwrap().access_lifetime = seconds;
+    }
+
+    /// App sign-ins (grants) that still hold one of the user's slots: not revoked.
+    pub fn live_grants(&self) -> usize {
+        let peer = self.state.lock().unwrap();
+        peer.active_refresh.values().collect::<HashSet<_>>().len()
     }
 
     pub fn origin(&self) -> String {
@@ -241,6 +255,33 @@ impl AccountGatewayPeer {
     pub fn refresh_tokens(&self) -> Vec<String> {
         self.state.lock().unwrap().refresh_tokens.clone()
     }
+}
+
+fn serve(listener: TcpListener, serving: Arc<Mutex<PeerState>>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let (socket, request) = read(&listener).await;
+            let answer = route(&serving, &request);
+            let path = request
+                .line
+                .split(' ')
+                .nth(1)
+                .unwrap_or("")
+                .split('?')
+                .next()
+                .unwrap_or("");
+            if serving.lock().unwrap().disconnected.remove(path) {
+                drop(socket);
+                continue;
+            }
+            let paused = serving.lock().unwrap().paused.remove(path);
+            if let Some(paused) = paused {
+                let _ = paused.arrived.send(());
+                let _ = paused.resume.await;
+            }
+            write_answer(socket, answer).await;
+        }
+    })
 }
 
 struct Answer {
@@ -523,10 +564,13 @@ fn route(state: &Arc<Mutex<PeerState>>, request: &Request) -> Answer {
                 .map(String::as_str)
                 .unwrap_or_default();
             let token = form.get("token").map(String::as_str).unwrap_or_default();
+            // Like the gateway's RevokeToken, a refresh token already used (rotated) still names
+            // its grant, so revoking it ends the whole grant.
             let owner = peer
                 .active_refresh
                 .get(token)
                 .or_else(|| peer.active_access.get(token))
+                .or_else(|| peer.consumed_refresh.get(token))
                 .cloned();
             if owner.as_deref() == Some(client) {
                 revoke_client(&mut peer, client);
@@ -592,7 +636,7 @@ fn issue_tokens(peer: &mut PeerState, client: &str) -> Answer {
     json_answer(
         "200 OK",
         json!({"access_token":access,"refresh_token":refresh,
-        "token_type":"Bearer","expires_in":600,"scope":"app"}),
+        "token_type":"Bearer","expires_in":peer.access_lifetime,"scope":"app"}),
     )
 }
 

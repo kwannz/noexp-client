@@ -19,6 +19,8 @@ mod support;
 
 use noexp_account_gateway::{browser_get, AccountGatewayPeer, Consent};
 
+#[path = "noexp_sign_in/refresh_failures.rs"]
+mod refresh_failures;
 #[path = "noexp_sign_in/reopen.rs"]
 mod reopen;
 #[path = "noexp_sign_in/storage_reads.rs"]

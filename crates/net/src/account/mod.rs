@@ -7,5 +7,5 @@ mod oauth;
 mod origin;
 
 pub use callback::{sign_in_wait, CallbackListener, CallbackOutcome, CallbackPage};
-pub use oauth::{new_state, AccountClient, OAuthEndpoints, Pkce, TokenSet};
+pub use oauth::{new_state, AccountClient, OAuthEndpoints, Pkce, RefreshFailure, TokenSet};
 pub use origin::GatewayOrigin;

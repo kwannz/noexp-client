@@ -44,6 +44,15 @@ pub struct Pkce {
     challenge: String,
 }
 
+/// A failed token renewal. `token_sent` is false only when the request certainly never left
+/// this machine (no connection, DNS or TLS failure, or a request that could not be built), so
+/// the gateway cannot have consumed the refresh token.
+#[derive(Debug)]
+pub struct RefreshFailure {
+    pub error: AppError,
+    pub token_sent: bool,
+}
+
 /// What the code exchange returns, already checked to be an App sign-in.
 pub struct TokenSet {
     pub access_token: Secret,
@@ -375,7 +384,11 @@ impl AccountClient {
         endpoints: &OAuthEndpoints,
         client_id: &str,
         refresh_token: &Secret,
-    ) -> AppResult<TokenSet> {
+    ) -> Result<TokenSet, RefreshFailure> {
+        let sent = |error| RefreshFailure {
+            error,
+            token_sent: true,
+        };
         let resource = self.resource();
         let response = self
             .client
@@ -390,13 +403,21 @@ impl AccountClient {
             ])
             .send()
             .await
-            .map_err(|e| unreachable_gateway(&e))?;
+            .map_err(|e| RefreshFailure {
+                error: unreachable_gateway(&e),
+                token_sent: !(e.is_connect() || e.is_builder()),
+            })?;
         let status = response.status();
-        let body = Secret::new(response.text().await.map_err(|e| unreachable_gateway(&e))?);
+        let body = Secret::new(
+            response
+                .text()
+                .await
+                .map_err(|e| sent(unreachable_gateway(&e)))?,
+        );
         if status != StatusCode::OK {
-            return Err(oauth_failure(status, body.expose(), Step::Refresh));
+            return Err(sent(oauth_failure(status, body.expose(), Step::Refresh)));
         }
-        decode_tokens(body.expose())
+        decode_tokens(body.expose()).map_err(sent)
     }
 
     pub async fn revoke(

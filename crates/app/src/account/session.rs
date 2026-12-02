@@ -123,9 +123,21 @@ impl AccountService {
             .await
         {
             Ok(tokens) => tokens,
-            Err(error) => {
-                tracing::warn!(code = %error.code(), "NOEXP token renewal failed; the consumed token will not be retried");
-                return Err(error);
+            Err(failure) if !failure.token_sent => {
+                // The token never left this machine, so it is still the grant's current one.
+                tracing::warn!(code = %failure.error.code(), "NOEXP token renewal could not reach the gateway; the saved sign-in is kept");
+                let restore = Arc::clone(&store);
+                let kept = saved.clone();
+                if let Err(error) = stored(move || restore.save_gateway_sign_in(&kept)).await {
+                    self.release_grant(&endpoints, &saved).await;
+                    return Err(error);
+                }
+                return Err(failure.error);
+            }
+            Err(failure) => {
+                tracing::warn!(code = %failure.error.code(), "NOEXP token renewal failed; the consumed token will not be retried");
+                self.release_grant(&endpoints, &saved).await;
+                return Err(failure.error);
             }
         };
         let next = GatewaySignIn {
@@ -144,6 +156,24 @@ impl AccountService {
         }
         state.install(endpoints, &tokens);
         Ok(tokens.access_token)
+    }
+
+    /// Revokes a sign-in this client can no longer use, so it stops holding one of the user's
+    /// App sign-in slots (contract §3.3, at most 10). The gateway ends the whole grant even for
+    /// an already rotated refresh token.
+    async fn release_grant(&self, endpoints: &OAuthEndpoints, saved: &GatewaySignIn) {
+        match self
+            .client
+            .revoke(endpoints, &saved.client_id, &saved.refresh_token)
+            .await
+        {
+            Ok(()) => tracing::warn!(
+                "The unusable NOEXP sign-in was revoked; it no longer holds an App sign-in slot"
+            ),
+            Err(error) => {
+                tracing::warn!(code = %error.code(), "The unusable NOEXP sign-in could not be revoked; it holds an App sign-in slot until revoked under MCP connections or expired")
+            }
+        }
     }
 
     /// Every account API operation uses this path. The lock covers token rotation and the one

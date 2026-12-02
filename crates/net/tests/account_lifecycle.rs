@@ -88,6 +88,7 @@ async fn account_reads_current_gateway_values_and_rotated_tokens_can_be_revoked(
             .await
             .err()
             .unwrap()
+            .error
             .code(),
         "ACC-006"
     );
