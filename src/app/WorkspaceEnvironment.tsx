@@ -28,6 +28,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
   const current = useRef({ conversationId, onWorkspaceChanged, onOpenPane });
   current.current = { conversationId, onWorkspaceChanged, onOpenPane };
   useEffect(() => { onFolderPickerChange(false); }, [conversationId, onFolderPickerChange]);
+  const bindFailure = (error: unknown) => (error ? extractErrorMessage(error) : t("files.bindFailed"));
   const boundRoot = status?.rootPath || workspaceRoot;
   const boundPath = status?.worktreePath || boundRoot;
   const activeCreated = !creation?.dismissed && creation?.path === boundRoot ? boundRoot : null;
@@ -53,7 +54,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
         if (!id) throw new Error(t("files.createConversation"));
         const store = useWorkspaceStore.getState();
         const ok = await store.bindWorkspace(id, path);
-        if (!ok) throw new Error(useWorkspaceStore.getState().byConversation[id]?.error ?? t("files.bindFailed"));
+        if (!ok) throw new Error(bindFailure(useWorkspaceStore.getState().byConversation[id]?.error));
         if (current.current.conversationId === id) {
           current.current.onWorkspaceChanged(id);
           current.current.onOpenPane("files");
@@ -63,7 +64,7 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
         let root = boundPath;
         if (conversationId && !root && !status) {
           const fresh = await useWorkspaceStore.getState().refreshStatus(conversationId);
-          if (!fresh) throw new Error(useWorkspaceStore.getState().byConversation[conversationId]?.error ?? t("files.bindFailed"));
+          if (!fresh) throw new Error(bindFailure(useWorkspaceStore.getState().byConversation[conversationId]?.error));
           if (current.current.conversationId !== conversationId) return false;
           root = fresh.rootPath;
         }

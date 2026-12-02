@@ -13,6 +13,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { useLayoutStore } from "@/core/layoutStore";
 import { isImeComposing } from "@/ui/ime";
@@ -46,6 +47,7 @@ export function WorkspaceBar({
 }: WorkspaceBarProps) {
   const { t: tr } = useI18n();
   const { status, loadingStatus, mutating, error } = useWorkspaceSnapshot(conversationId);
+  const errorView = error ? describeAppError(error, tr) : null;
   const refreshStatus = useWorkspaceStore((s) => s.refreshStatus);
   const bindWorkspace = useWorkspaceStore((s) => s.bindWorkspace);
   const createWorktree = useWorkspaceStore((s) => s.createWorktree);
@@ -343,10 +345,10 @@ export function WorkspaceBar({
         </div>
       )}
 
-      {error && (
+      {errorView && (
         <div className="flex items-center gap-1.5 text-[11px] text-accent-rose">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          <span className="break-all">{error}</span>
+          <span className="break-all">{errorView.summary} {errorView.nextStep}</span>
         </div>
       )}
 

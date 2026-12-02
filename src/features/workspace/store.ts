@@ -10,7 +10,6 @@ import type {
   WorkspaceHookSummary,
   WorkspaceStatus,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 /**
@@ -56,7 +55,8 @@ interface WorkspaceSnapshot {
   loadingDiff: boolean;
   loadingHooks: boolean;
   mutating: boolean;
-  error: string | null;
+  /** The raw failure, rendered through `describeAppError` so coded errors show localized copy. */
+  error: unknown;
 }
 
 interface WorkspaceStoreState {
@@ -148,7 +148,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         finish({
           status: null,
           loadingStatus: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -167,7 +167,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         finish({
           loadingDiff: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -187,7 +187,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         finish({
           hooks: [],
           loadingHooks: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return [];
       }
@@ -206,7 +206,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }
@@ -230,7 +230,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }
@@ -253,7 +253,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }
@@ -271,7 +271,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }
@@ -290,7 +290,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -310,7 +310,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       } catch (err) {
         update(conversationId, {
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return false;
       }

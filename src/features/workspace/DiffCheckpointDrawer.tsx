@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Webhook,
 } from "lucide-react";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { formatQuote } from "@/core/quote";
 import { isImeComposing } from "@/ui/ime";
@@ -121,7 +122,7 @@ export function WorkspaceDiffPanel({
           <>
             <div role="alert" className="flex items-center gap-2 text-accent-rose">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span className="break-words">{error}</span>
+              <span className="break-words">{describeAppError(error, tr).summary} {describeAppError(error, tr).nextStep}</span>
             </div>
             <Button variant="ghost" size="sm" onClick={() => void refresh()}>
               <RefreshCw className="h-3.5 w-3.5" />

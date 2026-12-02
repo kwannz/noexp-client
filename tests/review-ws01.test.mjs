@@ -20,6 +20,8 @@ async function loadReview() {
       `export { ReviewPane } from "@/features/review/ReviewPane";`,
       `export { useReviewStore, reviewAnnotationKey } from "@/features/review/store";`,
       `export { I18nProvider } from "@/core/i18n";`,
+      `export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";`,
+      `export { useWorkspaceStore } from "@/features/workspace/store";`,
     ],
     { liveZustand: true },
   );
@@ -66,6 +68,17 @@ test("[WS-01] a rollback refused during a run shows the localized explanation in
   }
   assert.ok(!render(mod, "zh-CN").includes(RUN_ACTIVE.message), "the English backend text is not shown in Chinese");
   mod.useReviewStore.setState({ error: null });
+
+  // The workspace drawer's rollback reports through the workspace bar the same way.
+  const previous = mod.useWorkspaceStore.getState();
+  mod.useWorkspaceStore.setState({ byConversation: { "conv-a": {
+    creation: null, status: null, diffText: "", hooks: [], loadingStatus: false, loadingDiff: false,
+    loadingHooks: false, mutating: false, error: RUN_ACTIVE,
+  } } });
+  const bar = renderToStaticMarkup(React.createElement(mod.I18nProvider, { initialLocale: "zh-TW" },
+    React.createElement(mod.WorkspaceBar, { conversationId: "conv-a", onOpenFolder: () => {} })));
+  assert.ok(bar.includes(expected["zh-TW"]), `workspace bar: ${bar}`);
+  mod.useWorkspaceStore.setState(previous);
 });
 
 test("[WS-01] review annotations belong to one conversation and folder and survive switching away and back", async () => {
