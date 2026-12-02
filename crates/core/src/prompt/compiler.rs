@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
+use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
 use crate::prompt::skill_loader::{
@@ -16,11 +16,9 @@ use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_outpu
 use kernel::{
     estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionLevel,
     CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole,
-    ModelClient, ModelStreamRequest, PermissionMode, Skill, TokenBudget, WorkflowStage,
-    WorkflowState,
+    ModelClient, PermissionMode, Skill, TokenBudget, WorkflowStage, WorkflowState,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +29,6 @@ pub struct PromptEnhanceResult {
 
 const DEFAULT_RAG_MMR_LAMBDA: f32 = 0.7;
 const RAG_GENERATION_RESERVE_TOKENS: u32 = 4_096;
-const ENHANCE_PROMPT_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -745,8 +742,8 @@ pub(crate) fn compile_prompt_with_base_system(
     }
 }
 
-/// Calls the configured model gateway via the single `ModelClient::stream_turn` entry to
-/// rewrite `raw_prompt` on Terra (M8 / M20 §3 / T-08).
+/// Rewrites `raw_prompt` on Terra through the shared auxiliary call `context::aux_turn`
+/// (M8 / M20 §3 / T-08 / CORE-05).
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -762,51 +759,18 @@ pub async fn enhance_prompt_via_gateway(
         });
     }
 
-    if config.api_key.trim().is_empty() {
-        return Err(AppError::coded(
-            "NET-030",
-            ErrorClass::UserFixable,
-            "Gateway URL and API key must be configured before enhancing prompts.",
-        ));
-    }
-
     let (system_prompt, user_prompt) = build_enhance_prompt(trimmed, preset);
-    let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-    let req = ModelStreamRequest::auxiliary(config, &system_prompt, &user_prompt);
-
-    let attempt = match tokio::time::timeout(
-        ENHANCE_PROMPT_TIMEOUT,
-        model_client.stream_turn(req, &mut cancel_rx, &|_, _| {}),
+    let content = aux_turn(
+        model_client,
+        config,
+        &system_prompt,
+        &user_prompt,
+        "prompt enhancement",
+        Some(AUX_TURN_TIMEOUT),
+        None,
     )
-    .await
-    {
-        Ok(res) => res,
-        Err(_) => {
-            return Err(AppError::coded(
-                "NET-031",
-                ErrorClass::Transient,
-                format!(
-                    "Prompt enhancement request timed out after {}s",
-                    ENHANCE_PROMPT_TIMEOUT.as_secs()
-                ),
-            ));
-        }
-    };
-
-    let output = attempt.map_err(|attempt_err| match attempt_err.upstream_response_class {
-        Some(class) => AppError::coded(
-            "NET-032",
-            class,
-            format!("Prompt enhancement failed: {}", attempt_err.error),
-        ),
-        None => AppError::coded(
-            "NET-031",
-            ErrorClass::Transient,
-            format!("Prompt enhancement request failed: {}", attempt_err.error),
-        ),
-    })?;
-
-    let enhanced_prompt = decode_enhanced_prompt_output(&output.content)?;
+    .await?;
+    let enhanced_prompt = decode_enhanced_prompt_output(&content)?;
     Ok(PromptEnhanceResult {
         enhanced_prompt,
         model: kernel::DEFAULT_MODEL_ID.into(),

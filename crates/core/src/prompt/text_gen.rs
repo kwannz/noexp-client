@@ -1,21 +1,16 @@
 //! Structured text generation templates & JSON extraction helpers (M8 / M20 §3, Layer 1).
 
-use std::time::Duration;
-
-use serde::Deserialize;
-use tokio::sync::watch;
-
 use kernel::{
-    AppError, AppResult, ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient,
-    ModelStreamRequest, Skill,
+    AppError, AppResult, ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient, Skill,
 };
+use serde::Deserialize;
 
+use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
 use crate::context::stored_output::clip_chars;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
 pub const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
-const AUX_TEXT_GEN_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -347,54 +342,8 @@ pub fn decode_branch_name_output(raw: &str) -> AppResult<String> {
     Ok(cleaned)
 }
 
-async fn run_aux_json_turn(
-    model_client: &dyn ModelClient,
-    config: &GlobalConfig,
-    system_prompt: &str,
-    user_prompt: &str,
-    op_label: &str,
-) -> AppResult<String> {
-    if config.api_key.trim().is_empty() {
-        return Err(AppError::coded(
-            "NET-030",
-            ErrorClass::UserFixable,
-            format!("Gateway URL and API key must be configured before {op_label}."),
-        ));
-    }
-    let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-    let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
-
-    let attempt = match tokio::time::timeout(
-        AUX_TEXT_GEN_TIMEOUT,
-        model_client.stream_turn(req, &mut cancel_rx, &|_, _| {}),
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(_elapsed) => {
-            return Err(AppError::coded(
-                "NET-031",
-                ErrorClass::Transient,
-                format!(
-                    "{op_label} timed out after {}s",
-                    AUX_TEXT_GEN_TIMEOUT.as_secs()
-                ),
-            ));
-        }
-    };
-
-    let output = attempt.map_err(|attempt_err| {
-        AppError::coded(
-            "NET-032",
-            ErrorClass::Transient,
-            format!("{op_label} failed: {}", attempt_err.error),
-        )
-    })?;
-    Ok(output.content)
-}
-
 /// Generates a structured commit message draft with the configured Terra model
-/// and the single `ModelClient::stream_turn` entry with thinking disabled (M8 / M20 §3 / R10).
+/// through the shared auxiliary call `aux_turn` with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_commit_message_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -409,19 +358,21 @@ pub async fn generate_commit_message_via_gateway(
     }
     let (system_prompt, user_prompt) =
         build_commit_message_prompt(stat, patch, &config.commit_style, custom_instructions);
-    let raw = run_aux_json_turn(
+    let raw = aux_turn(
         model_client,
         config,
         &system_prompt,
         &user_prompt,
-        "Commit message generation",
+        "commit message generation",
+        Some(AUX_TURN_TIMEOUT),
+        None,
     )
     .await?;
     decode_commit_message_output(&raw, kernel::DEFAULT_MODEL_ID)
 }
 
 /// Generates a Git branch name with the configured Terra model and the single
-/// `ModelClient::stream_turn` entry with thinking disabled (M8 / M20 §3 / R10).
+/// auxiliary call `aux_turn` with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_branch_name_via_gateway(
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -434,12 +385,14 @@ pub async fn generate_branch_name_via_gateway(
         ));
     }
     let (system_prompt, user_prompt) = build_branch_name_prompt(user_message, naming_mode);
-    let raw = run_aux_json_turn(
+    let raw = aux_turn(
         model_client,
         config,
         &system_prompt,
         &user_prompt,
-        "Branch name generation",
+        "branch name generation",
+        Some(AUX_TURN_TIMEOUT),
+        None,
     )
     .await?;
     decode_branch_name_output(&raw)
