@@ -33,6 +33,7 @@ import {
   wouldCreateTaskCycle,
   type WorkTaskTreeNode,
 } from "@/features/tasks/taskLogic";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { useTasksStore } from "@/features/tasks/store";
 
 export interface TasksDrawerProps {
@@ -282,7 +283,6 @@ export function TasksDrawer({
     activeTab,
     todos,
     workTasks,
-    skills,
     loading,
     saving,
     error,
@@ -308,6 +308,7 @@ export function TasksDrawer({
     deleteWorkTask,
     createSubtasksFromSkill,
   } = useTasksStore();
+  const skills = useSkillsCatalog((s) => s.skills);
 
   useEffect(() => {
     if (open) {

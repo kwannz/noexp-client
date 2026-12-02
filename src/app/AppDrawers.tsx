@@ -96,7 +96,6 @@ export interface AppDrawersProps {
 
   selectedPresetId: string | null;
   onApplySkill: (skill: Skill) => void;
-  onSkillsChanged: () => void;
 
   showToast: (text: string) => void;
   toast: ToastMessage | null;
@@ -230,7 +229,6 @@ export function AppDrawers(props: AppDrawersProps) {
         onClose={props.onCloseDrawer}
         activeSkillId={props.selectedPresetId}
         onApplySkill={props.onApplySkill}
-        onSkillsChanged={props.onSkillsChanged}
       />
 
       <TasksHubDrawer

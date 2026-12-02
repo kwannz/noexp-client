@@ -22,6 +22,7 @@ import {
 import { ipc, isGatewayConfigured } from "@/core/transport";
 import { showMainWelcome, WorkspaceHomeActions } from "@/app/WorkspaceHome";
 import { useLayoutStore } from "@/core/layoutStore";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
 import { extractErrorMessage } from "@/ui/utils";
@@ -60,7 +61,7 @@ export function App() {
 
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
-  const [presets, setPresets] = useState<Skill[]>([]);
+  const presets = useSkillsCatalog((s) => s.skills);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const searchQueryRef = useRef(searchQuery);
@@ -266,15 +267,6 @@ export function App() {
     setSpaces,
   });
 
-  const handleSkillsChanged = useCallback(() => {
-    void ipc
-      .listSkills()
-      .then((list) => setPresets(list))
-      .catch((err) => {
-        showToast(extractErrorMessage(err), "error", { err });
-      });
-  }, [showToast]);
-
   const openSkillsFor = (owner: string | null) => {
     setSkillsOwner(owner);
     openDrawerExclusive("skills");
@@ -328,10 +320,10 @@ export function App() {
     const startingSelection = selectionRef.current;
     (async () => {
       try {
-        const [cfg, prsts, convs, spcs, approvals, sshList] =
+        const [cfg, , convs, spcs, approvals, sshList] =
           await Promise.all([
             ipc.getConfig(),
-            ipc.listSkills(),
+            useSkillsCatalog.getState().refresh(),
             ipc.listConversations(null),
             ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
             ipc.listPendingAsks().catch(() => [] as AskRequest[]),
@@ -340,7 +332,6 @@ export function App() {
         if (!mounted) return;
         setConfig(cfg);
         resetCatalog(cfg);
-        setPresets(prsts);
         setConversations(convs);
         reconcilePreviews(convs);
         setSpaces(spcs);
@@ -850,7 +841,6 @@ export function App() {
         onWorkflowChanged={() => handleWorkflowChanged()}
         selectedPresetId={drawerSkillId}
         onApplySkill={handleApplySkillFromDrawer}
-        onSkillsChanged={handleSkillsChanged}
         showToast={showToast}
         toast={toast}
         onDismissToast={() => setToast(null)}

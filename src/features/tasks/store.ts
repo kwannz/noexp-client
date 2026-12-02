@@ -12,6 +12,7 @@ import type {
   WorkTaskStatus,
 } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 import {
   createBlankTodo,
@@ -22,7 +23,6 @@ interface TasksStoreState {
   activeTab: "todos" | "work_tasks";
   todos: TodoItem[];
   workTasks: WorkTaskItem[];
-  skills: Skill[];
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -64,7 +64,6 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
   activeTab: "todos",
   todos: [],
   workTasks: [],
-  skills: [],
   loading: false,
   saving: false,
   error: null,
@@ -88,12 +87,12 @@ export const useTasksStore = create<TasksStoreState>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const [todos, workTasks, skills] = await Promise.all([
+      const [todos, workTasks] = await Promise.all([
         ipc.listTodos({ includeDone: true }),
         ipc.listWorkTasks(),
-        ipc.listSkills(),
+        useSkillsCatalog.getState().refresh(),
       ]);
-      set({ todos, workTasks, skills, loading: false });
+      set({ todos, workTasks, loading: false });
     } catch (err) {
       set({ error: extractErrorMessage(err), loading: false });
     }

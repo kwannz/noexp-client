@@ -1,12 +1,13 @@
 /**
  * Single Source of Truth (M12 #6):
- * Sole owner of the skills library catalog, filters, and CRUD/import state
- * (`skills`, `categoryFilter`, `tagFilter`, `searchQuery`). Drawer visibility
- * is owned by `useLayoutStore`.
+ * Sole owner of the skills library filters and CRUD/import state
+ * (`categoryFilter`, `tagFilter`, `searchQuery`). The skills list itself is
+ * owned by `useSkillsCatalog`; drawer visibility by `useLayoutStore`.
  */
 import { create } from "zustand";
 import type { Skill } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 import {
   parseImportedSkills,
@@ -14,7 +15,6 @@ import {
 } from "@/features/skills/skillLogic";
 
 interface SkillsStoreState {
-  skills: Skill[];
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -34,7 +34,6 @@ interface SkillsStoreState {
 }
 
 export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
-  skills: [],
   loading: false,
   saving: false,
   error: null,
@@ -54,8 +53,8 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const skills = await ipc.listSkills();
-      set({ skills, loading: false });
+      await useSkillsCatalog.getState().refresh();
+      set({ loading: false });
     } catch (err) {
       set({ error: extractErrorMessage(err), loading: false });
     }
@@ -68,14 +67,8 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
         ...preset,
         updatedAt: new Date().toISOString(),
       });
-      set((state) => ({
-        saving: false,
-        notice: "saved",
-        skills: [
-          saved,
-          ...state.skills.filter((s) => s.id !== saved.id),
-        ],
-      }));
+      useSkillsCatalog.getState().upsert(saved);
+      set({ saving: false, notice: "saved" });
       return saved;
     } catch (err) {
       set({ saving: false, error: extractErrorMessage(err) });
@@ -87,13 +80,8 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
     set({ saving: true, error: null, notice: null });
     try {
       const ok = await ipc.deleteSkill(skillId);
-      set((state) => ({
-        saving: false,
-        notice: ok ? "deleted" : null,
-        skills: ok
-          ? state.skills.filter((s) => s.id !== skillId)
-          : state.skills,
-      }));
+      if (ok) useSkillsCatalog.getState().remove(skillId);
+      set({ saving: false, notice: ok ? "deleted" : null });
       return ok;
     } catch (err) {
       set({ saving: false, error: extractErrorMessage(err) });

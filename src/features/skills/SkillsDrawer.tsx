@@ -31,6 +31,7 @@ import {
   SKILL_CATEGORIES,
   validateSkillDraft,
 } from "@/features/skills/skillLogic";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { useSkillsStore } from "@/features/skills/store";
 
 export interface SkillsDrawerProps {
@@ -38,7 +39,6 @@ export interface SkillsDrawerProps {
   onClose: () => void;
   activeSkillId?: string | null;
   onApplySkill?: (skill: Skill) => void;
-  onSkillsChanged?: () => void;
 }
 
 export function SkillsDrawer({
@@ -46,11 +46,10 @@ export function SkillsDrawer({
   onClose,
   activeSkillId = null,
   onApplySkill,
-  onSkillsChanged,
 }: SkillsDrawerProps) {
   const { t: tp } = useI18n();
+  const skills = useSkillsCatalog((s) => s.skills);
   const {
-    skills,
     loading,
     saving,
     error,
@@ -127,7 +126,6 @@ export function SkillsDrawer({
     if (saved) {
       setEditingDraft(null);
       setFormError(null);
-      onSkillsChanged?.();
     }
   };
 
@@ -136,16 +134,9 @@ export function SkillsDrawer({
     if (count !== null) {
       setImportText("");
       setShowImportExport(false);
-      onSkillsChanged?.();
     }
   };
 
-  const handleDeleteSkill = async (skillId: string) => {
-    const ok = await deleteSkill(skillId);
-    if (ok) {
-      onSkillsChanged?.();
-    }
-  };
 
   const noticeText = notice
     ? notice === "saved"
@@ -652,7 +643,7 @@ export function SkillsDrawer({
                             size="xs"
                             variant="ghost"
                             disabled={saving}
-                            onClick={() => void handleDeleteSkill(skill.id)}
+                            onClick={() => void deleteSkill(skill.id)}
                           >
                             <Trash2 className="h-3 w-3 text-accent-rose" />
                             {tp("skills.deleteButton")}

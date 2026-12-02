@@ -7,16 +7,15 @@
 import { create } from "zustand";
 import type {
   AgentRoleInfo,
-  Skill,
   ScheduleJob,
   ScheduleRunRecord,
 } from "@/core/bindings";
 import { extractErrorMessage } from "@/core/errors";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 
 interface SchedulesStoreState {
   jobs: ScheduleJob[];
-  skills: Skill[];
   customRoles: AgentRoleInfo[];
   runsByJob: Record<string, ScheduleRunRecord[]>;
   loading: boolean;
@@ -36,7 +35,6 @@ interface SchedulesStoreState {
 
 export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
   jobs: [],
-  skills: [],
   customRoles: [],
   runsByJob: {},
   loading: false,
@@ -50,12 +48,12 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
   refresh: async () => {
     set({ loading: true, error: null });
     try {
-      const [jobs, skills, customRoles] = await Promise.all([
+      const [jobs, , customRoles] = await Promise.all([
         ipc.listScheduleJobs(),
-        ipc.listSkills(),
+        useSkillsCatalog.getState().refresh(),
         ipc.listAgentRoles(),
       ]);
-      set({ jobs, skills, customRoles, loading: false });
+      set({ jobs, customRoles, loading: false });
     } catch (err) {
       set({ error: extractErrorMessage(err), loading: false });
     }

@@ -28,6 +28,7 @@ import {
   validateScheduleJob,
   type IntervalUnit,
 } from "@/features/schedules/scheduleLogic";
+import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { useSchedulesStore } from "@/features/schedules/store";
 
 export interface SchedulesDrawerProps {
@@ -48,7 +49,6 @@ export function SchedulesDrawer({
   const { t: tp } = useI18n();
   const {
     jobs,
-    skills,
     customRoles,
     runsByJob,
     loading,
@@ -64,6 +64,7 @@ export function SchedulesDrawer({
     runNow,
     loadRuns,
   } = useSchedulesStore();
+  const skills = useSkillsCatalog((s) => s.skills);
 
   useEffect(() => {
     if (open) {
