@@ -16,4 +16,34 @@ export const worktreeCleanupCatalog = {
     zhCN: "无法读取启动时临时 Git 工作树的清理结果。",
     zhTW: "無法讀取啟動時臨時 Git 工作樹的清理結果。",
   },
+  "worktreeCleanup.step.scan": {
+    en: "Could not read the folder of temporary worktrees",
+    zhCN: "无法读取存放临时工作树的文件夹",
+    zhTW: "無法讀取存放臨時工作樹的資料夾",
+  },
+  "worktreeCleanup.step.worktreeRemove": {
+    en: "Git could not remove the worktree",
+    zhCN: "Git 未能删除该工作树",
+    zhTW: "Git 未能刪除該工作樹",
+  },
+  "worktreeCleanup.step.worktreePrune": {
+    en: "Git could not clear its records of removed worktrees",
+    zhCN: "Git 未能清理已删除工作树的登记",
+    zhTW: "Git 未能清理已刪除工作樹的登記",
+  },
+  "worktreeCleanup.step.branchLookup": {
+    en: "Could not check whether the worktree's branch exists",
+    zhCN: "无法确认该工作树的分支是否存在",
+    zhTW: "無法確認該工作樹的分支是否存在",
+  },
+  "worktreeCleanup.step.branchDelete": {
+    en: "Git could not delete the worktree's branch",
+    zhCN: "Git 未能删除该工作树的分支",
+    zhTW: "Git 未能刪除該工作樹的分支",
+  },
+  "worktreeCleanup.step.directoryRemove": {
+    en: "Could not delete the worktree's folder",
+    zhCN: "未能删除该工作树的文件夹",
+    zhTW: "未能刪除該工作樹的資料夾",
+  },
 } satisfies Catalog;

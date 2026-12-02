@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
-use kernel::{AppError, AppResult, ErrorClass, WorktreeMergeOutcome};
+use kernel::{AppError, AppResult, ErrorClass, WorktreeCleanupStep, WorktreeMergeOutcome};
 
 use crate::terminal::strip_verbatim_prefix;
 use crate::workspace_git::{
@@ -738,9 +738,7 @@ fn parse_parent_repo_and_branch_from_worktree(wt_dir: &Path) -> (Option<PathBuf>
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrphanCleanupFailure {
     pub path: PathBuf,
-    /// `scan`, `worktree remove`, `worktree prune`, `branch lookup`, `branch delete` or
-    /// `directory remove`.
-    pub step: &'static str,
+    pub step: WorktreeCleanupStep,
     pub detail: String,
 }
 
@@ -784,7 +782,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
         Err(err) => {
             outcome.failures.push(OrphanCleanupFailure {
                 path: worktrees_dir,
-                step: "scan",
+                step: WorktreeCleanupStep::Scan,
                 detail: err.to_string(),
             });
             return outcome;
@@ -798,7 +796,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
             Err(err) => {
                 outcome.failures.push(OrphanCleanupFailure {
                     path: worktrees_dir.clone(),
-                    step: "scan",
+                    step: WorktreeCleanupStep::Scan,
                     detail: err.to_string(),
                 });
                 continue;
@@ -809,7 +807,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
             continue;
         }
         let mut failures = Vec::new();
-        let mut fail = |step: &'static str, detail: String| {
+        let mut fail = |step: WorktreeCleanupStep, detail: String| {
             failures.push(OrphanCleanupFailure {
                 path: path.clone(),
                 step,
@@ -827,10 +825,10 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
         if let Some(repo) = parent_repo.as_deref().filter(|repo| repo.is_dir()) {
             let remove = ["worktree", "remove", "--force", "--", wt_str.as_str()];
             if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &remove) {
-                fail("worktree remove", detail);
+                fail(WorktreeCleanupStep::WorktreeRemove, detail);
             }
             if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &["worktree", "prune"]) {
-                fail("worktree prune", detail);
+                fail(WorktreeCleanupStep::WorktreePrune, detail);
             }
             if validate_git_branch_name(&candidate_branch).is_ok() {
                 let full_ref = format!("refs/heads/{candidate_branch}");
@@ -844,16 +842,16 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
                     Ok(Some(0)) => {
                         let delete = ["branch", "-D", "--", candidate_branch.as_str()];
                         if let Err(detail) = run_git_cleanup_step(&git_bin, repo, &delete) {
-                            fail("branch delete", detail);
+                            fail(WorktreeCleanupStep::BranchDelete, detail);
                         }
                     }
                     Ok(Some(1)) => {}
                     Ok(code) => fail(
-                        "branch lookup",
+                        WorktreeCleanupStep::BranchLookup,
                         format!("git show-ref {full_ref} exited with {code:?}"),
                     ),
                     Err(err) => fail(
-                        "branch lookup",
+                        WorktreeCleanupStep::BranchLookup,
                         format!("git show-ref could not run: {err}"),
                     ),
                 }
@@ -862,7 +860,7 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
 
         if path.exists() {
             if let Err(err) = fs::remove_dir_all(&path) {
-                fail("directory remove", err.to_string());
+                fail(WorktreeCleanupStep::DirectoryRemove, err.to_string());
             }
         }
         if !failures.is_empty() {

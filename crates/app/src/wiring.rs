@@ -308,7 +308,7 @@ impl AppContext {
             tracing::warn!(
                 code = "WKS-040",
                 worktree = %failure.path.display(),
-                step = failure.step,
+                step = ?failure.step,
                 error = %failure.detail,
                 "Startup orphan worktree cleanup incomplete; the leftover stays until removed"
             );

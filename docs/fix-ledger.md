@@ -976,3 +976,9 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 2. `crates/drivers/src/workspace_git/worktree_ops.rs` 的 `remove_worktree` 在 `worktree remove --force` 失败、`prune` 之后，原来读工作树目录里 `.git` 的 `gitdir:` 找管理目录判断是否仍登记，目录事先不在时跳过检查并返回成功。改动：改为运行 `git worktree list --porcelain`，按路径（两边都解析符号链接到仍存在的那一级，`/var` 与 `/private/var` 视为同一处）判断是否仍列出；仍列出则报 `GIT-026`，列出命令本身失败也报 `GIT-026`（无法确认已删除）。
 
 测试：`crates/drivers/tests/card4_r2_worktrees.rs` "remove_worktree_reports_a_registration_left_after_the_directory_was_already_gone"（真实仓库，锁定的工作树，先删除其目录再调用 `remove_worktree`）：修改前返回成功（失败），修改后 `GIT-026`；"remove_worktree_succeeds_when_the_directory_was_gone_and_prune_drops_it"（未锁定、目录已删）修改前后都成功，守住正常路径。`tests/startup-worktree-cleanup-real.test.mjs` "[INFRA-07b] …"：真实 Git 仓库里在数据目录 `worktrees/` 下建一个锁定的工作树，启动真实服务器（清理的 `worktree remove` 与 `branch delete` 两步失败），在测试 Chromium 中打开应用：修改前没有提示（失败）；修改后提示出现，含 "1 temporary Git worktree"、该路径、两个失败步骤与 `git worktree unlock`，点"Close"后消失；同一数据目录再启动一次（目录已被第一次删除，没有可清理的），`list_startup_cleanup_failures` 返回 `[]`，页面没有提示。真机验收：未在运行中的桌面应用里手动走查（自动化修复任务，未启动桌面应用），记为"未测"；Web 形态由上述测试在真实服务器与 Chromium 中走过。
+
+<a id="infra-07c-fix"></a>
+
+### INFRA-07c 处理（INFRA-07b 复查第二轮）：清理提示的步骤名、分支与仓库、重启后仍提示
+
+1. `WorktreeCleanupNotice` 原来直接显示清理的内部步骤标识（`worktree remove`、`branch delete`、`directory remove` 等），不翻译。改动：步骤改为 kernel 中的枚举 `WorktreeCleanupStep`（`crates/kernel/src/workspace_files.rs`，drivers 的 `OrphanCleanupFailure` 与 app 的 `StartupCleanupFailure` 共用，ts-rs 导出），前端按枚举值取 `worktreeCleanup.step.*` 六个文案键，三种语言，快照同步加入。测试：`tests/startup-worktree-cleanup-real.test.mjs` 断言提示中出现 "Git could not remove the worktree:" 与 "Git could not delete the worktree's branch:"，且不出现 "worktree remove:"、"branch delete:"、"directory remove:"：修改前失败（提示显示内部标识），修改后通过。

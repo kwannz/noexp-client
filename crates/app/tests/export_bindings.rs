@@ -17,7 +17,6 @@ use core::run::hooks::WorkspaceHookSummary;
 use core::run::prepare::RunStartedResponse;
 use core::run::role_resolution::AgentRoleInfo;
 use core::tools::ssh_manager::{SshExecResult, SshRemoteFile, SshRemoteListing};
-use kernel::WorkspaceFileEntry;
 use kernel::{
     AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload, Attachment,
     BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
@@ -46,6 +45,7 @@ use kernel::{
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceEntryOp, WorkspaceStatus,
     WorktreeMergeOutcome,
 };
+use kernel::{WorkspaceFileEntry, WorktreeCleanupStep};
 use store::{
     ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, ScheduleRunRecord,
     VersionMilestone,
@@ -157,6 +157,7 @@ fn export_all_to_dir(dir: &Path) {
     WorkspaceEntryOp::export_all_to(dir).expect("export WorkspaceEntryOp");
     WorkspaceFileContent::export_all_to(dir).expect("export WorkspaceFileContent");
     WorkspaceFileEntry::export_all_to(dir).expect("export WorkspaceFileEntry");
+    WorktreeCleanupStep::export_all_to(dir).expect("export WorktreeCleanupStep");
     TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
     TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");
     WorkflowStage::export_all_to(dir).expect("export WorkflowStage");

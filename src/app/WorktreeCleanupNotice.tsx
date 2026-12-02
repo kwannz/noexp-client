@@ -1,8 +1,17 @@
 import { useEffect, useState } from "react";
-import type { StartupCleanupFailure } from "@/core/bindings";
-import { useI18n } from "@/core/i18n";
+import type { StartupCleanupFailure, WorktreeCleanupStep } from "@/core/bindings";
+import { useI18n, type TranslationKey } from "@/core/i18n";
 import { logError } from "@/core/log";
 import { ipc } from "@/core/transport";
+
+const STEP_LABEL: Record<WorktreeCleanupStep, TranslationKey> = {
+  scan: "worktreeCleanup.step.scan",
+  worktreeRemove: "worktreeCleanup.step.worktreeRemove",
+  worktreePrune: "worktreeCleanup.step.worktreePrune",
+  branchLookup: "worktreeCleanup.step.branchLookup",
+  branchDelete: "worktreeCleanup.step.branchDelete",
+  directoryRemove: "worktreeCleanup.step.directoryRemove",
+};
 
 type CleanupState = { kind: "loading" } | { kind: "read"; failures: StartupCleanupFailure[] } | { kind: "unknown" };
 
@@ -38,7 +47,7 @@ export function WorktreeCleanupNotice() {
             <p>{t("worktreeCleanup.notice", { count })}</p>
             <ul className="space-y-0.5 font-mono">
               {state.failures.map((failure) => (
-                <li key={`${failure.path}\n${failure.step}`} className="break-all">{failure.path} — {failure.step}: {failure.detail}</li>
+                <li key={`${failure.path}\n${failure.step}`} className="break-all">{failure.path} — {t(STEP_LABEL[failure.step])}: {failure.detail}</li>
               ))}
             </ul>
             <p>{t("worktreeCleanup.hint")}</p>

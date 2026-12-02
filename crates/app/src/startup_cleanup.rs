@@ -1,5 +1,6 @@
 //! INFRA-07b: what the startup orphan worktree cleanup could not remove, kept for the app to show.
 
+use kernel::WorktreeCleanupStep;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,9 +12,8 @@ use crate::wiring::AppContext;
 pub struct StartupCleanupFailure {
     /// The leftover worktree directory under `<data_dir>/worktrees`.
     pub path: String,
-    /// `scan`, `worktree remove`, `worktree prune`, `branch lookup`, `branch delete` or
-    /// `directory remove`.
-    pub step: String,
+    /// The step that failed; the app names it in the user's language.
+    pub step: WorktreeCleanupStep,
     /// Git's or the file system's error.
     pub detail: String,
 }
@@ -22,7 +22,7 @@ impl From<&drivers::OrphanCleanupFailure> for StartupCleanupFailure {
     fn from(failure: &drivers::OrphanCleanupFailure) -> Self {
         Self {
             path: failure.path.display().to_string(),
-            step: failure.step.to_string(),
+            step: failure.step,
             detail: failure.detail.clone(),
         }
     }

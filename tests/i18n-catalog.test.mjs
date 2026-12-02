@@ -21,7 +21,8 @@ test.after(async () => {
 // settings.governanceTitle/openRules/openRoles/openPlugins, workspace.drawerTitle/drawerSubtitle and
 // nav.monitorTooltip/feedbackTooltip/schedulesTooltip/workflowsItem). UI-04-REG also added
 // browser.tabName and moved the Settings shortcut out of nav.settingsTooltip into the tool registry.
-// INFRA-07b added worktreeCleanup.notice, worktreeCleanup.hint and worktreeCleanup.unknown.
+// INFRA-07b added worktreeCleanup.notice, worktreeCleanup.hint and worktreeCleanup.unknown;
+// INFRA-07c added the six worktreeCleanup.step.* labels.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

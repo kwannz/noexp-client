@@ -14,7 +14,7 @@ use std::process::Command;
 use drivers::{cleanup_orphaned_worktrees_sync, LocalWorkspaceHost};
 use kernel::{
     SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost,
-    WorktreeMergeOutcome,
+    WorktreeCleanupStep, WorktreeMergeOutcome,
 };
 use tempfile::tempdir;
 
@@ -334,10 +334,13 @@ fn startup_orphan_cleanup_reports_steps_that_failed() {
         cleanup.cleaned, 0,
         "an orphan whose worktree and branch remain is not cleaned"
     );
-    let steps: Vec<&str> = cleanup.failures.iter().map(|f| f.step).collect();
+    let steps: Vec<WorktreeCleanupStep> = cleanup.failures.iter().map(|f| f.step).collect();
     assert_eq!(
         steps,
-        ["worktree remove", "branch delete"],
+        [
+            WorktreeCleanupStep::WorktreeRemove,
+            WorktreeCleanupStep::BranchDelete
+        ],
         "{:?}",
         cleanup.failures
     );

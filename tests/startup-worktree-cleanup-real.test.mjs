@@ -51,8 +51,12 @@ test("[INFRA-07b] startup worktree cleanup failures are shown in the app until d
       "a failed startup worktree cleanup must be shown in the app");
     assert.match(notice, /1 temporary Git worktree/);
     assert.ok(notice.includes("locked-leftover"), notice);
-    assert.match(notice, /worktree remove/, "each failed step is named");
-    assert.match(notice, /branch delete/, "each failed step is named");
+    // Each failed step is named in the user's language, not by the cleanup's internal step id.
+    assert.ok(notice.includes("Git could not remove the worktree:"), notice);
+    assert.ok(notice.includes("Git could not delete the worktree's branch:"), notice);
+    for (const internal of ["worktree remove:", "branch delete:", "directory remove:"]) {
+      assert.ok(!notice.includes(internal), `internal step id ${internal} shown: ${notice}`);
+    }
     assert.match(notice, /git worktree unlock/, "the notice says how to remove the leftover");
 
     await page.evaluate(`[...document.querySelectorAll(${JSON.stringify(NOTICE + " button")})].find((b) => b.textContent.trim() === "Close").click()`);

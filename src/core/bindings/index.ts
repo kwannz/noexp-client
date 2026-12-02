@@ -156,4 +156,5 @@ export type { WorkspaceHookSummary } from "./WorkspaceHookSummary";
 export type { WorkspaceStatus } from "./WorkspaceStatus";
 export type { WorkTaskItem } from "./WorkTaskItem";
 export type { WorkTaskStatus } from "./WorkTaskStatus";
+export type { WorktreeCleanupStep } from "./WorktreeCleanupStep";
 export type { WorktreeMergeOutcome } from "./WorktreeMergeOutcome";
