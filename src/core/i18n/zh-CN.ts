@@ -325,6 +325,10 @@ export const zhCN: Dictionary = {
   "computer.screenshotBtn": "窗口截图",
   "computer.headlessBadge": "默认后台语义模式",
   "computer.diffNoChange": "界面无变化",
+  "computer.controlActive": "noexp 正在操作桌面（{action}）",
+  "computer.controlActiveApp": "noexp 正在操作 {app}（{action}）",
+  "computer.controlStop": "停止",
+  "computer.controlStopShortcut": "或在任意位置按 {keys}",
 
   // Settings Drawer
   "settings.title": "设置",

@@ -325,6 +325,10 @@ export const zhTW: Dictionary = {
   "computer.screenshotBtn": "視窗截圖",
   "computer.headlessBadge": "預設背景語意模式",
   "computer.diffNoChange": "介面無變化",
+  "computer.controlActive": "noexp 正在操作桌面（{action}）",
+  "computer.controlActiveApp": "noexp 正在操作 {app}（{action}）",
+  "computer.controlStop": "停止",
+  "computer.controlStopShortcut": "或在任何位置按 {keys}",
 
   // Settings Drawer
   "settings.title": "設定",

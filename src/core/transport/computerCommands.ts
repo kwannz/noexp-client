@@ -44,6 +44,11 @@ export function createComputerTransport(callCommand: CommandInvoker) {
       });
     },
 
+    /** Global stop: cancels desktop-control runs, approval waits and in-flight actions. */
+    async stopComputerControl(): Promise<number> {
+      return callCommand<number>({ cmd: "stop_computer_control" });
+    },
+
     async captureComputerScreenshot(
       req: Args<"capture_computer_screenshot">["req"],
     ): Promise<ComputerScreenshotResult> {

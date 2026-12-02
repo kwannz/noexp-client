@@ -324,6 +324,10 @@ export const en = {
   "computer.screenshotBtn": "Screenshot",
   "computer.headlessBadge": "Background Semantic Mode",
   "computer.diffNoChange": "No UI changes detected",
+  "computer.controlActive": "noexp is operating the desktop ({action})",
+  "computer.controlActiveApp": "noexp is operating {app} ({action})",
+  "computer.controlStop": "Stop",
+  "computer.controlStopShortcut": "or press {keys} anywhere",
 
   // Settings Drawer
   "settings.title": "Settings",

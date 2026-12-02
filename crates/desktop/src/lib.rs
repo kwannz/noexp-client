@@ -4,6 +4,7 @@ pub mod bridge_queue;
 pub mod bridge_schedules;
 pub mod bridge_tasks;
 pub mod bridge_computer;
+pub mod bridge_computer_stop;
 pub mod bridge_files;
 mod bridge_workspace;
 pub mod preview;
@@ -28,6 +29,7 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
     }
     let builder = builder
+        .plugin(bridge_computer_stop::plugin())
         .register_uri_scheme_protocol(preview::PREVIEW_SCHEME, |_ctx, _req| {
             preview::build_preview_sandbox_response()
         })
@@ -50,6 +52,7 @@ pub fn run() {
             app_handle.manage(instance_lock);
             app_handle.manage(scheduler);
             app_handle.manage(ctx);
+            bridge_computer_stop::register(app_handle.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -205,6 +208,7 @@ pub fn run() {
             bridge_computer::snapshot_computer,
             bridge_computer::execute_computer_action,
             bridge_computer::capture_computer_screenshot,
+            bridge_computer_stop::stop_computer_control,
         ]);
 
     if let Err(err) = builder.run(shell) {
