@@ -20,11 +20,6 @@ test("[CORE-02] built-in tool-name literals appear only in the tool registry", a
     [],
     "production Rust names tools through the registry",
   );
-  assert.deepEqual(
-    [...new Set(result.exempted.map((f) => f.file))],
-    ["crates/store/src/builtin_skills.rs"],
-    "only the store crate's seed skills are exempt",
-  );
 });
 
 test("[CORE-02] check rule 19 rejects a tool-name literal outside the registry and fails pnpm check", async () => {

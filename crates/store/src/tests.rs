@@ -5,6 +5,27 @@ use crate::TreeEngine;
 use kernel::AppError;
 use kernel::{Attachment, GlobalConfig, MessageRole, TokenUsage};
 
+/// A skill as a user saves it; the app ships none (SEED-SKILLS-DEL-01).
+fn user_skill(id: &str, title: &str, system_prompt: &str) -> kernel::Skill {
+    kernel::Skill {
+        id: id.to_string(),
+        title: title.to_string(),
+        subtitle: String::new(),
+        icon: String::new(),
+        system_prompt: system_prompt.to_string(),
+        enabled_tools: vec![],
+        default_model: kernel::DEFAULT_MODEL_ID.to_string(),
+        category: kernel::SkillCategory::General,
+        tags: vec!["Docs".to_string()],
+        version: String::new(),
+        recommended_role: None,
+        allowed_tools: vec![],
+        checklist: vec!["Link every change".to_string()],
+        usage_count: 0,
+        updated_at: String::new(),
+    }
+}
+
 #[test]
 fn schema_init_config_balance_and_presets() {
     let dir = tempdir().expect("tempdir");
@@ -12,12 +33,16 @@ fn schema_init_config_balance_and_presets() {
     let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File)
         .expect("open sqlite store");
 
+    assert!(
+        store.list_skills().expect("list skills").is_empty(),
+        "a new database ships no skills (SEED-SKILLS-DEL-01)"
+    );
+    let saved_skill = store
+        .save_skill(&user_skill("", "Release Notes", "Write release notes."))
+        .expect("save user skill");
     let presets = store.list_skills().expect("list presets");
-    assert_eq!(presets.len(), 8);
-    assert!(presets.iter().any(|p| p.id == "code-review"));
-    assert!(presets.iter().any(|p| p.id == "browser-research"));
-    assert!(presets.iter().any(|p| p.id == "literature-hypothesis"));
-    assert!(presets.iter().any(|p| p.id == "ops-health-audit"));
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].id, saved_skill.id);
     for preset in &presets {
         let single = store
             .get_skill(&preset.id)
@@ -84,7 +109,7 @@ fn message_tree_crud_and_sibling_branch_switching() {
         .create_conversation(
             Some("Rust Lifetime Question".to_string()),
             Some(kernel::DEFAULT_MODEL_ID.into()),
-            Some("code-review".to_string()),
+            Some("skill-review".to_string()),
         )
         .expect("create conversation");
 
@@ -299,12 +324,19 @@ fn mute_from_context_and_layered_token_budget() {
         ..GlobalConfig::default()
     };
     store.save_config(&cfg).expect("save rules");
+    let skill = store
+        .save_skill(&user_skill(
+            "architecture-notes",
+            "Architecture Notes",
+            "State module boundaries, data contracts and failure recovery paths.",
+        ))
+        .expect("save user skill");
 
     let conv = store
         .create_conversation(
             Some("Context Test".to_string()),
             Some(kernel::DEFAULT_MODEL_ID.into()),
-            Some("architecture-design".to_string()),
+            Some(skill.id.clone()),
         )
         .expect("create conv");
 
@@ -387,7 +419,7 @@ fn compact_conversation_and_preset_update() {
         .create_conversation(
             Some("Ops Incident".to_string()),
             None,
-            Some("code-review".to_string()),
+            Some("skill-review".to_string()),
         )
         .expect("create conv");
 
@@ -582,71 +614,6 @@ fn d15_deleting_conversation_cascades_stored_outputs_without_affecting_other_con
         ),
         "omitted conversation_id must still reject surviving conv B ref"
     );
-}
-
-#[test]
-fn d16_builtin_presets_upgrade_automatically_without_overwriting_custom_skills() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("presets_upgrade.db");
-
-    // Seed an older DB (version 0 built-in copy + a user-customized override + a custom skill).
-    {
-        let conn = rusqlite::Connection::open(&db_path).expect("open raw db");
-        conn.execute_batch(
-            "
-            CREATE TABLE scenario_presets (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                subtitle TEXT NOT NULL,
-                icon TEXT NOT NULL,
-                system_prompt TEXT NOT NULL,
-                enabled_tools_json TEXT NOT NULL,
-                default_model TEXT NOT NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                builtin_version INTEGER NOT NULL DEFAULT 0,
-                is_custom INTEGER NOT NULL DEFAULT 0
-            );
-            INSERT INTO scenario_presets
-                (id, title, subtitle, icon, system_prompt, enabled_tools_json, default_model, sort_order, builtin_version, is_custom)
-            VALUES
-                ('code-review', 'Outdated Review', 'Old subtitle', 'code', 'Old outdated prompt', '[]', 'gpt-4', 0, 0, 0),
-                ('academic-translation', 'My Custom Translator', 'Custom subtitle', 'languages', 'Custom user prompt', '[]', 'gpt-4.1', 1, 0, 1),
-                ('my-custom-skill', 'Custom Skill', 'User created', 'sparkles', 'Do custom work', '[]', 'claude-sonnet-4', 99, 0, 1);
-            ",
-        )
-        .expect("seed old presets");
-    }
-
-    let store = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File)
-        .expect("open & upgrade presets");
-    let latest_code_review = crate::builtin_skills::default_skills()
-        .into_iter()
-        .find(|p| p.id == "code-review")
-        .expect("builtin code-review");
-
-    // 1. Outdated unmodified built-in preset must be refreshed to latest version.
-    let upgraded = store
-        .get_skill("code-review")
-        .expect("get code-review")
-        .expect("exists");
-    assert_eq!(upgraded.title, latest_code_review.title);
-    assert_eq!(upgraded.system_prompt, latest_code_review.system_prompt);
-
-    // 2. User-customized override (`is_custom = 1`) must NOT be overwritten.
-    let customized = store
-        .get_skill("academic-translation")
-        .expect("get academic-translation")
-        .expect("exists");
-    assert_eq!(customized.title, "My Custom Translator");
-    assert_eq!(customized.system_prompt, "Custom user prompt");
-
-    // 3. User-created custom preset must be preserved, and missing built-ins seeded.
-    let custom = store
-        .get_skill("my-custom-skill")
-        .expect("get custom")
-        .expect("exists");
-    assert_eq!(custom.title, "Custom Skill");
-    assert!(store.get_skill("browser-research").expect("get").is_some());
 }
 
 #[test]

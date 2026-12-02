@@ -77,7 +77,7 @@
 | D-13 | **已修。** 附件读取失败没有提示，也没有大小上限（`processAttachmentFiles` 强校验 10MB/25MB/10 文件上限并内联提示失败项） | 输入框 | 实测 | 3 |
 | D-14 | **已修。** 导出文件名对中文标题失效，全部同名互相覆盖（`src/ui/download.ts` 保留 Unicode/CJK 字符仅清洗非法路径符号） | 导出处理 | 实测 | 3 |
 | D-15 | **已修。** 已保存的工具输出只增不减，删除对话也不清理（`v003` 迁移绑定 `conversation_id` 并在删除对话事务内级联清理） | 存储 | 实测 | 3 |
-| D-16 | **已修。** 内置技能改了文案，老用户的数据库永远不更新（`v004` 迁移引入 `builtin_version`/`is_custom`，启动自动升级未修改内置技能） | 存储的种子数据 | 实测 | 3 |
+| D-16 | **已修。** 内置技能改了文案，老用户的数据库永远不更新（`v004` 迁移引入 `builtin_version`/`is_custom`，启动自动升级未修改内置技能；SEED-SKILLS-DEL-01 删除内置技能后，启动种子与升级逻辑随之删除） | 存储的种子数据 | 实测 | 3 |
 
 ## S 安全
 
@@ -1081,6 +1081,62 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 侧栏「新对话」按钮把快捷键提示（⌘⇧O）写在按钮文字里，读屏与按名称定位都读到「新对话⌘⇧O」，`tests/side-chat-real.test.mjs` 按名称「New Chat」找不到按钮而失败。按钮改为 `aria-label` 只写名称，快捷键用 `aria-keyshortcuts` 声明。测试：上述侧聊套件在改动前失败、改动后 20/20 通过。
 
+<a id="seed-skills-del-01"></a>
+
+### SEED-SKILLS-DEL-01（用户决定 2026-12-02）：删除应用自带的种子技能
+
+用户决定（2026-12-02）：只删除应用自带、启动时写进数据库的内置种子技能；技能机制本身保留（技能加载器、`load_skill` 工具、提示词的技能层、技能命令、技能抽屉、用户与工作区技能）。
+
+删除的 8 个种子技能：`code-review`、`academic-translation`、`architecture-design`、`browser-research`、`literature-hypothesis`、`regression-hardening`、`ops-health-audit`、`daily-briefing`。
+
+改动：删除 `crates/store/src/builtin_skills.rs`（`default_skills`、`BUILTIN_SKILLS_VERSION`）、`SqliteStore::init_schema` 里逐条插入与按 `builtin_version` 升级种子的循环、`store` 对 `default_skills` 的导出。新增迁移 v048 `delete_seed_skills`（`crates/store/src/migrations/v048_delete_seed_skills.rs`，号码登记在[迁移版本预留表](integration-progress.md#migration-reservations)，v044–v047 留给另一分支）：`DELETE FROM scenario_presets WHERE is_custom = 0`。旧启动代码写入的种子行 `is_custom = 0`，而 `save_skill`（新建、编辑、导入都走它）总是写 `is_custom = 1`，所以只删除用户从未改过的种子，用户新建的技能和用户改过的种子都保留。前端删除只服务于种子技能的翻译：`src/core/i18n/catalog/preset.ts`（`preset.*` 五组标题与副标题，其中 `interactive-studio` 早已没有对应的种子）、`PRESET_KEY_MAP` 与 `translatePreset`、`resolveQuickSkillDisplayTitle`；技能选择器与输入框徽标直接显示技能保存的标题。`scripts/check-tool-names.mjs` 删除为种子文件设的豁免及 `exempted` 输出，`scripts/check.mjs` 规则 20 的说明与报告同步。`schema_init_config_balance_and_presets` 不再断言 8 个种子，改为新库技能为空、保存一个用户技能后列表与单条读取一致；D-16 的升级测试随机制删除。依赖种子内容的测试改为自己保存用户技能（`token_budget.rs` 用原种子的提示词文本，固定的计数不变；`scheduler_e2e.rs` 先导入两个用户技能；`tests_dispatch.rs`、`scheduler_http_e2e.rs`、`side-chat-real.test.mjs`、`skills-catalog-real.test.mjs` 按空库调整）。
+
+测试：`crates/store/src/migrations/tests.rs` 的 `upgrade_deletes_the_seeded_skills_and_keeps_the_users_own`：真实 SQLite 文件按 v001–v043 建库，写入三条旧种子行（`builtin_version` 3、`is_custom` 0）、一条被用户改过的种子与一条用户技能，经 `SqliteStore` 升级后只剩后两条且内容不变，再次打开不会补回种子。改动前失败（列表里仍有 8 个种子加用户技能），改动后通过。
+
+<a id="m13-context-01"></a>
+
+### M13-CONTEXT-01（M13 上下文期限；移植 `codex/noexp-integration` 的 b6be34d0）：SQLite 被占用时记忆检索不再越过上下文期限
+
+位置：`crates/store/src/memory/embedded.rs` 的 `EmbeddedSqliteMemoryStore::search` 与 `crates/store/src/memory/palace_files.rs`。`search` 是 async 函数，却直接在调用它的异步线程上同步执行 SQLite：先经 `palace_db_path` → `PalaceFiles::path_for` 对宫殿索引开 `IMMEDIATE` 事务，再锁宫殿连接查询。另一连接持有索引写锁时，这一步按 rusqlite 默认忙等最多 5 秒，期间该线程不让出，`gather_pre_request_context` 外面的 `tokio::time::timeout(memory_recall)` 无法触发，1.5 秒（`MEMORY_RECALL_TIMEOUT`）的期限要等到对方解锁或 5 秒忙等结束后才生效。`path_for` 还会为从未保存过的宫殿登记新的存储 ID，查询、列表、删除、重建索引都会隐式写入映射。
+
+改动（按 main 当前结构重写，不是照搬）：`search` 先在异步互斥量 `search_admission` 上排队，排到后才进入 `spawn_blocking` 执行读取，拿到宫殿连接后释放准入；期限可以在排队时取消它，被取消的检索不会占用阻塞线程。`PalaceFiles` 新增只读的 `existing_path`（只查映射、不登记），`path_for` 与它共用 `registered_path`；`search`、`list`、`delete`、`delete_auto_for_conversation`、`rebuild_index`、`remove_palace_db` 都只打开已登记且文件已存在的宫殿，只有 `save` 经 `path_for` 登记并以可创建方式打开。连接缓存改按实际数据库路径为键。限制：已经进入原生 SQLite 的读取无法中断，可能仍等到锁释放（或忙等超时）才结束；它的结果在期限过后被丢弃，上下文照常带"这次没带上"的提示继续。
+
+测试：`memory::tests::cancelled_searches_waiting_for_the_palace_index_do_not_block_or_claim_storage_ids`，单线程运行时、两个阻塞线程，真实 SQLite 临时目录：另开一个 rusqlite 连接对 `.palace-files.sqlite3` 执行 `BEGIN EXCLUSIVE`，断言 35ms 期限能让在途检索超时；三个排队检索在 20ms 期限内取消；随后另一个阻塞任务 200ms 内能执行（阻塞线程未被耗尽）；解锁后在途检索返回已保存的记忆；再在锁住时启动一次未登记宫殿的检索并让它超时，解锁后 250ms 内反复查询映射表，`queued-%` 宫殿的登记数始终为 0。修改前失败（第一条断言：检索阻塞运行时约 5 秒后才返回），修改后通过；`store` 全部 32 条、`core` 记忆与上下文收集用例、`core` grounding_audit 9 条、`app` 群聊记忆用例通过。`crates/core` 不能依赖 rusqlite（`pnpm check` 规则 3），因此真实锁争用的测试放在 `store`；`core` 原有的 `parallel_gather_emits_explicit_omission_notices_on_timeout` 未改。真机验收见下方"跟进"。
+
+跟进（评审 2026-12-03）：上面的改动只把 `search` 移出了异步线程。被期限取消、但已经进入原生 SQLite 的检索仍持有 `PalaceFiles` 的 `std::Mutex<Connection>` 并忙等（最多 5 秒），而 `save`、`list`、`delete`、`rebuild_index`、`delete_auto_for_conversation` 仍直接在异步线程上同步执行 SQLite，所以检索超时后紧跟的一次保存（自动提炼、手动"记住"）仍可能把运行时线程卡住最多 5 秒。改动：新增私有的 `EmbeddedSqliteMemoryStore::on_blocking_worker`，所有宫殿操作（含 `search`）都先在异步互斥量 `admission`（原 `search_admission`）上排队，排到后带着准入进入 `spawn_blocking`，操作结束才释放；同步实现分别移到 `write_entry_blocking`、`list_blocking`、`delete_blocking`、`delete_auto_for_conversation_blocking`、`rebuild_index_blocking`。效果：异步线程不再等 SQLite 锁；同一时刻最多一个宫殿操作占用阻塞线程；排队中的操作可被期限取消。代价：同一进程内的宫殿操作串行执行（原先已由索引与连接互斥量基本串行）。`remove_palace_db`（同步，删除宫殿时调用）未改。
+
+跟进测试：`memory::tests::every_palace_operation_honours_its_deadline_while_the_index_is_locked`，单线程运行时、两个阻塞线程、真实 SQLite 临时目录，另一连接对 `.palace-files.sqlite3` 执行 `BEGIN EXCLUSIVE` 期间依次以 35ms 期限调用 `save`、`list`、`delete`、`rebuild_index`、`delete_auto_for_conversation`，断言每个都超时且用时小于 1 秒，解锁后 `list` 仍读到原记忆。修改前失败（`save` 在异步线程上忙等约 5 秒后才返回，整条用例 26 秒），修改后通过；`store` 33/33 连跑 3 次通过，`core` 记忆用例 9/9、`grounding_audit` 9/9、`app` 记忆用例 1/1 通过。
+
+真机验收（2026-12-03，浏览器形态，本工作树 debug 构建的 `server` 加生产构建前端，临时目录配置）：在记忆宫殿抽屉新建内嵌 SQLite 宫殿前看到空状态，新建后手动"记住"一条记忆（成功，列表显示 1 条）。另开一个 Python `sqlite3` 进程对该配置的 `.palace-files.sqlite3` 执行 `BEGIN EXCLUSIVE` 并持有 15–25 秒：抽屉里点「重建索引」约 5 秒后显示 STO-001"本地存储读写失败"提示（失败情况，界面未卡死）；再并发发出重建索引、列出记忆、删除不存在的记忆、导出宫殿，期间每 300ms 一次的 `list_conversations` 全部在 2–4ms 内返回；四个宫殿操作按准入依次执行，第一个忙等 5.2 秒后报锁错误，其余在锁释放后返回正确结果。未测：锁住索引时发送消息、看到"这次没带上记忆宫殿上下文"提示并继续得到网关回复（取消情况）。没有网关密钥时发送在上下文收集之前就失败，测不到这一步；保存了网关配置的验收配置（`.claude/acct-live-profile`）存在，但本会话用它启动服务端的请求被权限系统拒绝，需要用户批准或亲手走这一步。
+
+<a id="plat-update-01-regression"></a>
+
+### PLAT-UPDATE-01 防回归（移植 `codex/noexp-integration` 的 1b2edb50）：每个设置关闭入口都保留未保存草稿
+
+main 上设置抽屉的关闭关口（`SettingsDrawer` 的 `requestClose`，工具注册表 `requestCloseTool` 经 `requestSettingsClose` 转到它）已经存在，但没有测试走真实浏览器把每个关闭入口都按一遍。按 main 当前结构重写原测试：服务端用 `scripts/lib/server-binary.mjs` 的 `serverBinary()`，浏览器与输入用 `tests/helpers/chromium.mjs` 的共用助手；CREAO 布局下设置入口在左侧栏底部，抽屉打开时被遮罩盖住，再点它实际点到遮罩，测试按用户看到的位置点击；另补上原测试没有的抽屉头部「关闭」与底部「取消」两个入口。
+
+测试：`tests/desktop-updates.test.mjs` 的 `[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium 配置，键盘与鼠标都是真实输入事件。先保存一条全局规则，每个子测试重新加载页面（从服务端读回已保存规则），输入未保存草稿后分别经 Ctrl+,、Escape、点设置入口、遮罩、头部关闭、底部取消关闭：必须出现放弃确认且草稿还在；确认出现时再按 Escape 仍停在确认；「继续编辑」回到草稿；再 Escape 后「放弃」才关闭，重新打开显示已保存的规则。6/6 子测试通过；把 `requestClose` 改成不看是否有改动直接关闭后 6/6 全部失败（"must ask before dropping the draft"），恢复后通过。原记录"页面刚加载时第一个 Ctrl+, 没有打开设置、测试在设置仍关闭时重按"已更正：重按掩盖的是另一个缺陷（放弃修改后重新打开先显示旧草稿），按 [SETTINGS-REOPEN-01](#settings-reopen-01) 单独编号修复；快捷键本身第一次按下即生效，测试现在只按一次。
+
+跟进（评审 2026-12-03）：子测试原名「click on the Settings entry」，实际点到的是盖住入口的遮罩，与「backdrop」子测试走同一条路径，入口按钮自己的切换/关闭处理从未执行。抽屉打开时用户点不到入口按钮，入口的关闭处理（`toggleDrawerTool` → `requestCloseTool`）与 Ctrl+, 是同一条路径，已由「Ctrl+,」子测试覆盖。子测试改名为「click at the Settings entry's position, which hits the backdrop」，并先断言该位置的 `elementFromPoint` 就是遮罩，说明它测的是"用户在入口位置点一下"这件事。`desktop-updates` 14/14 连跑 5 次通过。
+
+真机验收（2026-12-03，浏览器形态）：见 [SETTINGS-REOPEN-01](#settings-reopen-01) 的真机验收，六个关闭入口都在真实应用里按过。未测：桌面形态（本会话请求控制 debug 应用包被用户拒绝）与局域网形态（`--lan` 会把不需要登录的服务端开放到本地网络，本会话没有开放）。
+
+<a id="settings-reopen-01"></a>
+
+### SETTINGS-REOPEN-01（PLAT-UPDATE-01 评审 2026-12-03 发现）：放弃修改后重新打开设置，先显示被放弃的草稿
+
+来历：PLAT-UPDATE-01 防回归测试原先的 `open` 助手在设置仍关闭时每 250ms 重按一次 Ctrl+,，并把这记为"页面刚加载时第一个 Ctrl+, 不生效、原因未查"。评审指出这是没有编号的静默降级。按要求去掉重按、只按一次 Ctrl+, 后，6 个子测试全部在"Discard restores the saved rule"失败：放弃修改、抽屉关闭后再按 Ctrl+, 打开，规则编辑框第一次出现时的值是刚被放弃的草稿，约一帧后才变回已保存的规则。原先的 250ms 等待恰好跨过了这一帧。
+
+"第一个 Ctrl+, 不生效"本身没有复现：隔离 Chromium 里页面加载、设置入口出现后立即按一次 Ctrl+,，6 轮（含 `prefers-reduced-motion: reduce`）每轮都在 100ms 内打开设置并显示规则编辑框；浏览器形态真机验收里页面刚加载就按 Ctrl+, 也直接打开。原记录把上面这一帧的旧草稿误认成了快捷键没生效。
+
+位置：`src/features/settings/SettingsDrawer.tsx`。设置抽屉关闭后组件仍挂载，`draft` 状态保留着被放弃的内容；打开时把已保存配置复制进 `draft` 的是 `useEffect`，在首次绘制之后才执行，于是重新打开的抽屉先渲染一次旧草稿。
+
+改动：该同步改为 `useLayoutEffect`，在绘制前把已保存配置复制进草稿；重新打开的抽屉不再出现被放弃的内容。
+
+测试：`tests/desktop-updates.test.mjs` 的 `[SETTINGS-REOPEN-01] reopening Settings after Discard never shows the discarded draft`，真实服务端、临时目录 SQLite、生产构建、独立 Chromium：保存一条规则后连续 3 轮"打开、输入草稿、Escape、放弃修改、再按一次 Ctrl+, 打开"，用 MutationObserver 记录规则编辑框插入时的值，断言重新打开时第一次出现的就是已保存的规则。修改前第 0 轮失败（"the reopened editor first showed the discarded draft"），修改后通过，`desktop-updates` 14/14 连跑 5 次通过。两个测试共用新的 `withSettingsPage` 夹具（服务端、浏览器、打开/关闭/输入助手），夹具里的打开只按一次 Ctrl+,，不再重按。
+
+真机验收（2026-12-03，浏览器形态，本工作树 debug 构建的 `server` 加本次生产构建前端，临时目录配置，内置浏览器真实按键）：页面加载后立刻按一次 Ctrl+, 即打开设置；保存一条规则（成功）；输入草稿后经 Ctrl+,、头部关闭、遮罩、设置入口位置（`elementFromPoint` 为遮罩）、底部取消关闭，都出现"放弃未保存的修改？"且草稿保留，Escape 不关闭确认，「继续编辑」回到草稿（取消情况）；「放弃修改」后再按 Ctrl+, 打开，MutationObserver 记录到重新插入的编辑框第一次就是已保存的规则；没有改动时 Escape 直接关闭、不询问（空状态）。未测：桌面形态。本工作树的 debug 应用包已构建（`target/debug/bundle/macos/noexp.app`）并以临时目录配置启动，但本会话请求控制该应用被用户拒绝，需要用户亲手走一遍。局域网形态未测：`--lan` 会把不需要登录的服务端开放到本地网络（AUTH-OPEN-01），本会话没有开放；局域网与浏览器形态使用同一份前端与命令通道。
+
 <a id="adr-018-accept"></a>
 ### ADR-018-ACCEPT：ADR-018 上下文管理接受，P1 编号登记
 用户指令（2026-12-02）：学习 opencode、zed、pi，1:1 实现它们的做法，个人使用以 pi 最直接、其次 opencode。据此 [ADR-018](integration-progress.md#adr-018) 状态改为已接受：答复原有 3 个待确认问题（预留按 pi 公式、默认 `max(16,384, 15% × 窗口)`；`prompt_cache_key` 与 `cached_tokens` 实测；接受工具结果跨回合可见），并按该指令决定 4 个补充问题（pi keepRecentTokens 20,000；pi 摘要模板加 opencode 标题校验；长度截断时工具调用回固定错误文本；删除 Defer/Sync 二分）。撤销 CTX-PRUNE-01 并删除现有二级裁剪（两家上游都不修剪）；更正 opencode 参照值为 `RESERVE_MIN = 16000`、`RESERVE_SHARE = 0.15`；核对问题数（原文 3 个，检查点记录误写为 5 个，本次共答 7 个）；迁移号 v044–v047 登记给 P1。下列编号均为未完成。纯文档，没有行为变化，不需要失败测试；真机验收不适用。
@@ -1142,7 +1198,7 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 - **子运行（ADR-018 G、缺陷 #7）。** 子运行只带简报，没有可摘要的已存历史：(a) 简报连同角色提示词超过该模型的阈值时，在任何模型请求之前以 `CTX-015`（用户可修复）拒绝，说明需要多少 token、阈值多少，并建议缩短简报或拆分任务；这一项不看“自动压缩”开关，因为简报本身无法压缩。(b) 每批工具之后用同一个 `should_compact`；超过时不再调用工具，发一次无工具请求让子代理汇报已核实的结果（与步数上限的收尾共用新的 `wrap_up_sub_run`），记 `CTX-017` 警告与 trace，并以阶段说明告知（子运行的错误事件不转发到父视图，阶段事件会）。收尾请求失败的处理见下方“第二次评审后修正”。子运行自己的工具条目要等 CTX-ITEMS-01 成为条目后才能真正摘要，此前以收尾代替。
 - **群聊（ADR-018 G）。** 成员发言本来就是以成员模型运行的根运行，三个检查点都用 `prepared.model_id`（成员模型）的窗口与覆盖预留，压缩段仍按会话共享。
 - **设置页。** 新组件 `src/features/settings/CompactionSection.tsx`：自动压缩开关（关闭时提示长对话会整段发送、仍可手动压缩）、预留（默认 / 窗口百分比 / token 数）、保留最近 token 数、按模型的预留（从已同步的模型中添加、删除；没有同步模型时说明）。新增 `settings.compaction*` 共 16 个键，三种语言，术语按术语表第 28 条用“压缩”。`isSettingsDraftDirty` 比较 `compaction`。
-- **测试。** 先写的 `run::tests_compaction_trigger::a_tool_batch_past_the_threshold_compacts_before_the_next_request` 在关掉工具循环检查时失败：回环 Responses 对端（真实套接字）第一次回复一个工具调用并实报 31,000（阈值经按模型覆盖设为 30,000），没有检查时第二个请求就是主请求，对端为摘要准备的回复被当成了最终回答。打开后：第二个请求是摘要（`SUMMARISE`），第三个请求含“COMPACTED CONTEXT SUMMARY”与本运行的 `call_big` 输出、不含最早的历史，存储里有一段压缩，界面收到一次“正在整理上下文”。同文件另有：自动压缩关闭时同一流程不压缩；子运行简报超过阈值以 `CTX-015` 拒绝且只读了模型目录；子运行工具后超过阈值时第二个请求不带工具并含收尾说明；群聊成员（Luna，按模型覆盖阈值 20,000）在发言前压缩，而 Terra 的默认阈值不会触发。`kernel` 的单元测试覆盖默认预留（892,500 与 16,384 下限）、覆盖与关闭、校验；`migrations::v048_compaction_settings::tests` 在真实 v045 SQLite 文件上升级，旧设置读作默认值，新设置保存后读回，99% 被拒绝且不改动已存值。`tests_compactor` 的用例按新语义改写：87%（原 84%）在请求前压缩失败后警告、继续且不在运行后重试；t07 与 1M 基准在请求前压缩（原为回合后）；113% 的同步压缩不变。`tests/compaction-settings-ui.test.mjs` 渲染设置区并检查各状态与修改后可保存。
+- **测试。** 先写的 `run::tests_compaction_trigger::a_tool_batch_past_the_threshold_compacts_before_the_next_request` 在关掉工具循环检查时失败：回环 Responses 对端（真实套接字）第一次回复一个工具调用并实报 31,000（阈值经按模型覆盖设为 30,000），没有检查时第二个请求就是主请求，对端为摘要准备的回复被当成了最终回答。打开后：第二个请求是摘要（`SUMMARISE`），第三个请求含“COMPACTED CONTEXT SUMMARY”与本运行的 `call_big` 输出、不含最早的历史，存储里有一段压缩，界面收到一次“正在整理上下文”。同文件另有：自动压缩关闭时同一流程不压缩；子运行简报超过阈值以 `CTX-015` 拒绝且只读了模型目录；子运行工具后超过阈值时第二个请求不带工具并含收尾说明；群聊成员（Luna，按模型覆盖阈值 20,000）在发言前压缩，而 Terra 的默认阈值不会触发。`kernel` 的单元测试覆盖默认预留（892,500 与 16,384 下限）、覆盖与关闭、校验；`migrations::v050_compaction_settings::tests` 在真实 v045 SQLite 文件上升级，旧设置读作默认值，新设置保存后读回，99% 被拒绝且不改动已存值。`tests_compactor` 的用例按新语义改写：87%（原 84%）在请求前压缩失败后警告、继续且不在运行后重试；t07 与 1M 基准在请求前压缩（原为回合后）；113% 的同步压缩不变。`tests/compaction-settings-ui.test.mjs` 渲染设置区并检查各状态与修改后可保存。
 - **验证。** `pnpm check` 0 错；`pnpm test:ts` 365/365；kernel、store、core、net、server、drivers 的 Rust 测试全部通过；app 只有 `card6_r6_r7::r7_gateway_reported_usage_emits_exact_values_and_accumulates_per_conversation` 失败，它在本项之前的提交（CTX-ACCT-01 的 `a77b09dc`）上同样失败：该提交把 `UsageUpdate.context_tokens` 改为输入加输出（505），测试仍断言只取输入（420），不属本项；已在 CTX-ACCT-01 的“第三次评审后修正”中改正，之后 app 测试全部通过。
 - **未做。** 真机验收**尚未进行**：本项在无界面的子代理中完成，没有在真实应用里接 ai.noexp.net 走过设置页的保存与拒绝、长工具循环中途压缩、子运行收尾与群聊成员压缩。状态为“代码完成，待真机验收”。
 - **评审后修正。** (1) 运行后检查点原先没有正向测试：t07 与 1M 基准在请求前压缩，`tests_compactor` 的 c03 只测“失败后不重试”，删掉 `maybe_schedule_post_turn_compaction` 的判断或它在 `agent_loop.rs` 的调用，全部测试仍通过。新增 `run::tests_compaction_trigger::a_run_that_ends_past_the_threshold_compacts_once_in_the_background`：已存历史约 20,000（阈值 30,000，请求前不压缩），回环对端（真实套接字）的回复实报 31,000；断言运行本身没有显示“正在整理上下文”，之后恰好多一个摘要请求、存储里恰好一段压缩。把该判断改为恒不压缩时它失败（对端等不到第二个请求）。(2) 运行后的上下文量原先直接取最后一次请求的实报值，其中含本运行的 function_call 与工具输出；它们不保存、下一次请求也不再发送（CTX-ITEMS-01 之前），运行后检查因此按下一次请求不会带的上下文触发：例如阈值 200k、已存历史 100k、一次运行加入 150k 工具输出，实报 250k，运行后就把最新 20k 之外的历史全部摘要，而下一次请求只有约 100k；已存历史不足 `keep_recent_tokens` 时则在运行后给界面一条“超过压缩阈值……没有压缩”的警告。现在实报值减去本运行条目（`input[prompt_len..]`）的估算（`estimate_response_items_tokens`，与工具循环检查同一个函数）；没有实报时仍是编译预算加回复估算，本来就不含这些条目。先写的 `the_check_after_the_run_leaves_out_the_tool_items_the_next_request_will_not_carry` 在改动前失败（对端收到第三个请求，即摘要）：工具调用带约 9,000 token 的参数，第一次请求实报 19,000（工具循环检查约 28,000，不触发），最后一次实报 31,000；改动后运行后约 22,000，不压缩，只有两个请求、没有压缩段。工具循环中的检查仍按实报加之后条目计算，因为那时的下一次请求确实带着这些条目。(3) `tests_compactor` 的 `m13_sync_compaction_emits_compacting_status_only_on_overflow` 与其注释描述的是本项删除的“只在超窗时同步压缩”，改名为 `compaction_before_the_request_emits_the_compacting_status_past_the_window`，注释改为任何越过阈值的情况都在请求前压缩并显示该状态（CTX-ACCT-01 记录里的旧名指的就是它）。

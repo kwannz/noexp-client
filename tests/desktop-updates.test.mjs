@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { build } from "vite";
+import { startServer } from "../bench/lib/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { chromiumExecutable, clickButton, clickElement, pressKey, startTestChromium, until } from "./helpers/chromium.mjs";
 
 const outDir = path.resolve(".test-cache/desktop-updates");
 await build({
@@ -139,3 +144,126 @@ test("DESK-UPDATE: only native distributions with a key and HTTPS source can che
   const reset = reduceUpdate(saving,{type:"saved",generation:saving.generation,custom:null});
   assert.equal(check(reset), reset);
 });
+
+// The Settings drawer driven like a user would: real server, real SQLite, the production bundle in
+// a real Chromium; keys and clicks are real input events. `run` gets the page and helpers; a
+// saved global rule is already in place.
+async function withSettingsPage(t, run) {
+  const executable = chromiumExecutable();
+  if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-settings-close-"));
+  let server, browser;
+  try {
+    const distDir = path.join(dir, "dist");
+    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    server = await startServer({ binary: serverBinary().path, distDir, dataDir: path.join(dir, "appdata") });
+    browser = await startTestChromium(executable, path.join(dir, "chromium"));
+    const page = await browser.open("about:blank");
+    await page.call("Page.enable");
+    await page.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+    const DIALOG = '[role="dialog"][aria-label="Settings"]';
+    const js = (expression) => page.evaluate(expression);
+    const rules = `document.querySelector(${JSON.stringify(DIALOG)})?.querySelector("textarea")`;
+    const ctrlComma = () => pressKey(page, ",", "Comma", 2);
+    // One Ctrl+, as soon as the Settings entry is on screen must open Settings; no second press.
+    const open = async () => {
+      await until(() => js(`!document.querySelector(${JSON.stringify(DIALOG)}) && !!document.querySelector('button[aria-label="Toggle settings"]')`),
+        "Settings must be closed and its entry shown before Ctrl+,");
+      await ctrlComma();
+      await until(() => js(`!!${rules}`), "A single Ctrl+, must open Settings");
+    };
+    const closed = () => until(() => js(`!document.querySelector(${JSON.stringify(DIALOG)})`), "Settings must close");
+    const fill = async (value) => {
+      await js(`${rules}.focus(), ${rules}.select()`);
+      await page.call("Input.insertText", { text: value });
+      await until(() => js(`${rules}.value === ${JSON.stringify(value)}`), "The rules editor must contain the typed draft");
+    };
+    const home = () => page.call("Page.navigate", { url: server.baseUrl });
+
+    await home();
+    await open();
+    const saved = "Saved rule before testing dismissal";
+    await fill(saved);
+    await clickButton(page, DIALOG, "Save Changes");
+    await closed();
+    await run({ page, js, DIALOG, rules, saved, ctrlComma, escape: () => pressKey(page, "Escape", "Escape"), open, closed, fill, home });
+  } finally {
+    await browser?.stop();
+    await server?.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// PLAT-UPDATE-01: every way of closing Settings goes through the one close gate.
+test("[PLAT-UPDATE-01] every Settings close entry point keeps an unsaved draft until it is explicitly discarded", (t) =>
+  withSettingsPage(t, async ({ page, js, DIALOG, rules, saved, ctrlComma, escape, open, closed, fill, home }) => {
+    const confirmShown = () => js(`[...(document.querySelector(${JSON.stringify(DIALOG)})?.querySelectorAll('[role="alert"] button') ?? [])].some((b) => b.textContent.trim() === "Discard")`);
+    for (const [name, dismiss] of [
+      ["Ctrl+,", ctrlComma],
+      ["Escape", escape],
+      // While the drawer is open its backdrop covers the sidebar, so a click where the user sees the
+      // Settings entry reaches the backdrop, not the entry's own handler (that path is Ctrl+, above).
+      ["click at the Settings entry's position, which hits the backdrop", async () => {
+        const point = await js(`(() => { const r = document.querySelector('button[aria-label="Toggle settings"]').getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await until(() => js(`document.elementFromPoint(${point.x}, ${point.y})?.dataset.testid === "drawer-backdrop"`),
+          "the open drawer's backdrop must cover the Settings entry");
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await page.call("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+        }
+      }],
+      ["backdrop", () => clickElement(page, '[data-testid="drawer-backdrop"]')],
+      ["header Close", () => clickButton(page, DIALOG, "Close")],
+      ["footer Cancel", () => clickButton(page, DIALOG, "Cancel")],
+    ]) {
+      await t.test(name, async () => {
+        // A fresh document reads the rule back from the real server's SQLite.
+        await home();
+        await open();
+        assert.equal(await js(`${rules}.value`), saved);
+        const draft = `Unsaved ${name} rule`;
+        await fill(draft);
+        await dismiss();
+        await until(confirmShown, `${name} must ask before dropping the draft`);
+        assert.equal(await js(`${rules}?.value`), draft, `${name} must leave the draft in place`);
+        // A second Escape while asking keeps asking; it must not close.
+        await escape();
+        await until(confirmShown, "A repeated Escape must keep the unsaved-changes question");
+        await clickButton(page, DIALOG, "Keep Editing");
+        await until(async () => !(await confirmShown()) && await js(`${rules}?.value === ${JSON.stringify(draft)}`),
+          "Keep Editing must return to the draft");
+        await escape();
+        await until(confirmShown, "Escape must ask again");
+        await clickButton(page, `${DIALOG} [role="alert"]`, "Discard");
+        await closed();
+        await open();
+        assert.equal(await js(`${rules}.value`), saved, "Discard restores the saved rule");
+        await ctrlComma();
+        await closed();
+      });
+    }
+  }));
+
+// SETTINGS-REOPEN-01: Settings stays mounted while closed; reopening it must never render the
+// draft that was just discarded, not even for the frame before the saved settings are copied in.
+test("[SETTINGS-REOPEN-01] reopening Settings after Discard never shows the discarded draft", (t) =>
+  withSettingsPage(t, async ({ page, js, DIALOG, rules, saved, escape, open, closed, fill }) => {
+    // Record the rules editor's value the moment it is inserted, before any later effect runs.
+    await js(`window.__firstRules = []; new MutationObserver(() => {
+      const el = ${rules};
+      if (el && !el.__seen) { el.__seen = true; window.__firstRules.push(el.value); }
+    }).observe(document.body, { childList: true, subtree: true }), true`);
+    for (let round = 0; round < 3; round++) {
+      await open();
+      await fill(`Discarded draft ${round}`);
+      await escape();
+      await clickButton(page, `${DIALOG} [role="alert"]`, "Discard");
+      await closed();
+      await open();
+      await until(() => js(`window.__firstRules.length === ${2 * round + 2}`), "the reopened editor must be recorded");
+      assert.equal(await js(`window.__firstRules[${2 * round + 1}]`), saved, `round ${round}: the reopened editor first showed the discarded draft`);
+      await escape();
+      await closed();
+    }
+  }));

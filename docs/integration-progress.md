@@ -90,8 +90,9 @@
 | v045 | run_request_usage（按请求 usage 表 `request_usage`、`conversations.context_epoch`，删除 `model_calibration`） | CTX-ACCT-01（`claude/ctx-p1-20261202`） | 已用 |
 | v046 | context_edits（pi `context_edit`，静音迁移为 `context_edit(null)`） | P4 pi-context-edit（CTX-OVF-01 不需要：失败的尝试从未存下，见[台账](fix-ledger.md#ctx-ovf-01)） | 预留 |
 | v047 | run_items | CTX-ITEMS-01 | 已用 |
-| v048 | compaction_settings（`global_config.compaction_settings_json`） | CTX-TRIG-01（`claude/ctx-p1-20261202`） | 已用 |
+| v048 | delete_seed_skills | SEED-SKILLS-DEL-01（`claude/seed-skills-delete-20261202`） | 已用 |
 | v049 | request_cache_key（`request_usage.prompt_cache_key`） | CTX-CACHE-01（`claude/ctx-p1-20261202`） | 已用 |
+| v050 | compaction_settings（`global_config.compaction_settings_json`；原定 v048，与 SEED-SKILLS-DEL-01 撞号后合并时改为 v050） | CTX-TRIG-01（`claude/ctx-p1-20261202`） | 已用 |
 
 
 历史批次（旧状态表、当批验证流水、独立复审待修项、12 维巡检池）已迁入 [CHANGELOG 的整合批次历史记录](CHANGELOG.md#integration-history)，本页只维护当前状态。

@@ -141,7 +141,9 @@ export function SettingsDrawer({
   }, [open]);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  // The drawer stays mounted while closed, so its draft outlives a Discard. Copy the saved settings
+  // in before the reopened drawer paints (a layout effect), never showing the discarded draft.
+  useLayoutEffect(() => {
     if (open && (!wasOpenRef.current || !draft) && config) {
       setDraft({ ...config });
       setShowKey(false);

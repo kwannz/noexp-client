@@ -51,7 +51,7 @@ async fn responses_stream_preserves_usage_auto_title_reasoning_and_duration() {
         .create_conversation(
             Some("New Chat".to_string()),
             Some(kernel::DEFAULT_MODEL_ID.into()),
-            Some("code-review".to_string()),
+            Some("skill-review".to_string()),
         )
         .expect("create conv");
 

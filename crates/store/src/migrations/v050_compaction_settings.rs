@@ -27,7 +27,7 @@ mod tests {
     use crate::SqliteStore;
 
     #[test]
-    fn v048_reads_old_settings_as_the_default_compaction_settings_and_saves_new_ones() {
+    fn v050_reads_old_settings_as_the_default_compaction_settings_and_saves_new_ones() {
         let dir = tempdir().expect("temporary profile");
         let db = dir.path().join("v045.db");
         let mut conn = Connection::open(&db).expect("create v045 database");

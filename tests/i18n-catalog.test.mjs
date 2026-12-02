@@ -25,6 +25,7 @@ test.after(async () => {
 // INFRA-07c added the six worktreeCleanup.step.* labels, worktreeCleanup.repository, worktreeCleanup.branch and worktreeCleanup.notCheckedAgain.
 // CREAO-UI-01 deleted nav.systemMenu (the System menu became the sidebar's More menu), added the
 // sidebar, nav and settings.preset.paper keys and shortened some sidebar texts.
+// SEED-SKILLS-DEL-01 deleted the preset.* titles and subtitles of the removed seed skills.
 // CTX-DEAD-01 deleted budget.rollingSummary and budget.compactionLevel.deep_summary/tool_output_trim,
 // reworded budget.layer.summary, toast.historyCompacted and budget.compactHint, and renamed
 // budget.compactionLevel.segment_summary to budget.compactionLevel.summary.

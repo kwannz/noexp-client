@@ -40,8 +40,9 @@ mod v043_group_bots;
 mod v044_drop_rolling_summary;
 mod v045_run_request_usage;
 mod v047_run_items;
-mod v048_compaction_settings;
+mod v048_delete_seed_skills;
 mod v049_request_cache_key;
+mod v050_compaction_settings;
 
 pub struct Migration {
     pub version: u32,
@@ -234,17 +235,22 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 48,
-        name: "compaction_settings",
-        apply: v048_compaction_settings::apply,
+        name: "delete_seed_skills",
+        apply: v048_delete_seed_skills::apply,
     },
     Migration {
         version: 49,
         name: "request_cache_key",
         apply: v049_request_cache_key::apply,
     },
+    Migration {
+        version: 50,
+        name: "compaction_settings",
+        apply: v050_compaction_settings::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 49;
+pub const LATEST_SCHEMA_VERSION: u32 = 50;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

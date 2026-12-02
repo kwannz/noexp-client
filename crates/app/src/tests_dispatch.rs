@@ -68,11 +68,36 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
         assert!(fetched.has_api_key);
         assert_eq!(fetched.api_key_hint.as_deref(), Some("sk-...9911"));
 
+        let empty_val = ctx
+            .dispatch(Command::ListSkills, Arc::clone(&sink))
+            .await
+            .expect("list_skills");
+        assert_eq!(
+            empty_val,
+            serde_json::json!([]),
+            "the app ships no skills (SEED-SKILLS-DEL-01)"
+        );
+        let saved_val = ctx
+            .dispatch(
+                Command::SaveSkill {
+                    skill: serde_json::from_value(serde_json::json!({
+                        "id": "", "title": "Release Notes", "subtitle": "", "icon": "",
+                        "systemPrompt": "Write release notes.", "enabledTools": [],
+                        "defaultModel": kernel::DEFAULT_MODEL_ID, "category": "general",
+                        "tags": [], "version": "", "recommendedRole": null, "allowedTools": [],
+                        "checklist": [], "usageCount": 0, "updatedAt": ""
+                    }))
+                    .expect("skill json"),
+                },
+                Arc::clone(&sink),
+            )
+            .await
+            .expect("save_skill");
         let presets_val = ctx
             .dispatch(Command::ListSkills, Arc::clone(&sink))
             .await
             .expect("list_skills");
-        assert!(presets_val.as_array().is_some_and(|a| !a.is_empty()));
+        assert_eq!(presets_val, serde_json::json!([saved_val]));
         let exported_val = ctx
             .dispatch(Command::ExportSkills, Arc::clone(&sink))
             .await
