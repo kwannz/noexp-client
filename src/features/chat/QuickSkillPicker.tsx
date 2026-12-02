@@ -70,12 +70,12 @@ export function PermissionModePill({
           disabled={!onChange}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium border transition-colors",
+            "inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             mode === "plan"
-              ? "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/40"
+              ? "bg-[var(--accent-cool-soft)] text-accent-cool"
               : mode === "yolo"
-                ? "bg-[var(--accent-rose-soft)] text-accent-rose border-accent-rose/40"
-                : "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40",
+                ? "bg-[var(--accent-rose-soft)] text-accent-rose"
+                : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
           )}
         >
           <Shield className="h-3 w-3 shrink-0" />
@@ -190,13 +190,13 @@ export function QuickSkillPicker({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] font-medium border transition-colors",
+          "inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           open
-            ? "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40"
-            : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
+            ? "bg-subtle text-ink-primary"
+            : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
         )}
       >
-        <Sparkles className="h-3.5 w-3.5 text-accent-warm" />
+        <Sparkles className="h-3.5 w-3.5" />
         <span className="hidden min-[440px]:inline">
           {t("composerSkill.button")}
         </span>

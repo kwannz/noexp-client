@@ -266,3 +266,27 @@ test("[MOTION-01] in the real app a drawer returns focus to what opened it, is i
     await until(() => page.evaluate(`!${RULES}`), "the rules drawer unmounts after its exit", 2000);
   });
 });
+
+test("[CREAO-UI-01c] in the real app the empty draft area fits its text again after the window widens", { timeout: 240_000 }, async (t) => {
+  await withApp(t, async ({ page }) => {
+    const draft = `document.querySelector('.workspace-composer textarea')`;
+    const metrics = (width) => page.call("Emulation.setDeviceMetricsOverride", {
+      width, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
+    await metrics(280);
+    await page.call("Page.reload");
+    await until(() => page.evaluate(`!!${draft}`), "the home draft area must render at 280px");
+    const narrow = await page.evaluate(`${draft}.getBoundingClientRect().height`);
+    await metrics(1440);
+    const fitted = await until(() => page.evaluate(`(() => {
+      const el = ${draft};
+      const shown = el.getBoundingClientRect().height;
+      const before = el.style.height;
+      el.style.height = "auto";
+      const natural = Math.min(el.scrollHeight, 192);
+      el.style.height = before;
+      return shown <= natural + 1 ? { shown, natural } : null;
+    })()`), "after widening, the draft area must shrink to what its text needs instead of keeping the narrow height");
+    assert.ok(narrow > fitted.shown, `the narrow layout wrapped the placeholder (${narrow}px) and the wide one fits it (${fitted.shown}px)`);
+  });
+});

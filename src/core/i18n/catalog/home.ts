@@ -36,9 +36,54 @@ export const homeCatalog = {
     zhCN: "规划工作流",
     zhTW: "規劃工作流程",
   },
-  "home.workflowSteps": {
-    en: "Review steps and approvals",
-    zhCN: "查看步骤与审批",
-    zhTW: "檢視步驟與核准",
+  "home.filesHint": {
+    en: "Choose a local folder so noexp can read, edit and run code in it.",
+    zhCN: "选择一个本地文件夹，noexp 就能在里面读写文件、运行代码。",
+    zhTW: "選擇一個本機資料夾，noexp 就能在裡面讀寫檔案、執行程式碼。",
+  },
+  "home.filesBound": {
+    en: "Files, changes, review and the terminal work in this chat's folder.",
+    zhCN: "文件、变更、审阅和终端都在这个对话的文件夹里进行。",
+    zhTW: "檔案、變更、審閱和終端都在這個對話的資料夾裡進行。",
+  },
+  "home.canDo": {
+    en: "What noexp can do",
+    zhCN: "noexp 能做什么",
+    zhTW: "noexp 能做什麼",
+  },
+  "home.canDoHint": {
+    en: "Not sure where to start? Try one of these.",
+    zhCN: "不知道从哪开始？试试这几个。",
+    zhTW: "不知道從哪開始？試試這幾個。",
+  },
+  "home.workflowDesc": {
+    en: "Break a goal into steps, approve the plan, then let it run.",
+    zhCN: "把目标拆成步骤，审批计划后再执行。",
+    zhTW: "把目標拆成步驟，核准計畫後再執行。",
+  },
+  "home.workflowAction": {
+    en: "Open workflows",
+    zhCN: "打开工作流",
+    zhTW: "開啟工作流程",
+  },
+  "home.skillsDesc": {
+    en: "Reusable instructions you can apply to any chat.",
+    zhCN: "可复用的指令，套用到任意对话。",
+    zhTW: "可重複使用的指令，套用到任意對話。",
+  },
+  "home.skillsAction": {
+    en: "Browse skills",
+    zhCN: "浏览技能",
+    zhTW: "瀏覽技能",
+  },
+  "home.browserDesc": {
+    en: "Let noexp open pages, click and fill in forms in a browser you can watch.",
+    zhCN: "让 noexp 打开网页、点击和填写，过程你都能看到。",
+    zhTW: "讓 noexp 開啟網頁、點擊和填寫，過程你都看得到。",
+  },
+  "home.browserAction": {
+    en: "Open the browser",
+    zhCN: "打开浏览器",
+    zhTW: "開啟瀏覽器",
   },
 } satisfies Catalog;

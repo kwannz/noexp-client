@@ -689,7 +689,6 @@
   "home.localWorkspace": "Local workspace",
   "home.question": "How can I help you?",
   "home.workflow": "Plan a workflow",
-  "home.workflowSteps": "Review steps and approvals",
   "lan.notice": "LAN mode: anyone on your local network who opens this address can use noexp on this computer without signing in. To stop sharing, restart the server without --lan or --bind.",
   "lan.unknown": "Could not confirm whether this page is reachable from your local network. If the server was started with --lan or --bind, anyone on the network can use noexp on this computer without signing in.",
   "lang.currentTooltip": "Language: {language}",
@@ -1538,7 +1537,17 @@
   "workspace.worktreeCreated": "Switched to isolated worktree.",
   "workspace.worktreeInvalidBranch": "Invalid branch name (no spaces, '..', or leading '-').",
   "workspace.worktreePlaceholder": "Branch name (e.g. feat/auth-fix)…",
-  "workspace.worktreeTitle": "Create Isolated Git Worktree"
+  "workspace.worktreeTitle": "Create Isolated Git Worktree",
+  "home.browserAction": "Open the browser",
+  "home.browserDesc": "Let noexp open pages, click and fill in forms in a browser you can watch.",
+  "home.canDo": "What noexp can do",
+  "home.canDoHint": "Not sure where to start? Try one of these.",
+  "home.filesBound": "Files, changes, review and the terminal work in this chat's folder.",
+  "home.filesHint": "Choose a local folder so noexp can read, edit and run code in it.",
+  "home.skillsAction": "Browse skills",
+  "home.skillsDesc": "Reusable instructions you can apply to any chat.",
+  "home.workflowAction": "Open workflows",
+  "home.workflowDesc": "Break a goal into steps, approve the plan, then let it run."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -2230,7 +2239,6 @@
   "home.localWorkspace": "本地工作区",
   "home.question": "有什么可以帮你的？",
   "home.workflow": "规划工作流",
-  "home.workflowSteps": "查看步骤与审批",
   "lan.notice": "局域网模式：同一局域网内任何人打开此地址，无需登录即可在这台电脑上使用 noexp。要停止共享，请不带 --lan 或 --bind 重新启动服务端。",
   "lan.unknown": "无法确认此页面是否可从局域网访问。如果服务端以 --lan 或 --bind 启动，同一局域网内任何人无需登录即可在这台电脑上使用 noexp。",
   "lang.currentTooltip": "语言：{language}",
@@ -3079,7 +3087,17 @@
   "workspace.worktreeCreated": "已切换至隔离 Worktree。",
   "workspace.worktreeInvalidBranch": "分支名不合法（不能含空格、'..' 或以 '-' 开头）。",
   "workspace.worktreePlaceholder": "分支名（如 feat/auth-fix）…",
-  "workspace.worktreeTitle": "新建隔离 Git Worktree"
+  "workspace.worktreeTitle": "新建隔离 Git Worktree",
+  "home.browserAction": "打开浏览器",
+  "home.browserDesc": "让 noexp 打开网页、点击和填写，过程你都能看到。",
+  "home.canDo": "noexp 能做什么",
+  "home.canDoHint": "不知道从哪开始？试试这几个。",
+  "home.filesBound": "文件、变更、审阅和终端都在这个对话的文件夹里进行。",
+  "home.filesHint": "选择一个本地文件夹，noexp 就能在里面读写文件、运行代码。",
+  "home.skillsAction": "浏览技能",
+  "home.skillsDesc": "可复用的指令，套用到任意对话。",
+  "home.workflowAction": "打开工作流",
+  "home.workflowDesc": "把目标拆成步骤，审批计划后再执行。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -3771,7 +3789,6 @@
   "home.localWorkspace": "本機工作區",
   "home.question": "有什麼可以幫你的？",
   "home.workflow": "規劃工作流程",
-  "home.workflowSteps": "檢視步驟與核准",
   "lan.notice": "區域網路模式：同一區域網路內任何人開啟此位址，無需登入即可在這台電腦上使用 noexp。要停止共享，請不帶 --lan 或 --bind 重新啟動伺服器。",
   "lan.unknown": "無法確認此頁面是否可從區域網路存取。如果伺服器以 --lan 或 --bind 啟動，同一區域網路內任何人無需登入即可在這台電腦上使用 noexp。",
   "lang.currentTooltip": "語言：{language}",
@@ -4620,6 +4637,16 @@
   "workspace.worktreeCreated": "已切換至隔離 Worktree。",
   "workspace.worktreeInvalidBranch": "分支名不合法（不能含空格、'..' 或以 '-' 開頭）。",
   "workspace.worktreePlaceholder": "分支名（如 feat/auth-fix）…",
-  "workspace.worktreeTitle": "新建隔離 Git Worktree"
+  "workspace.worktreeTitle": "新建隔離 Git Worktree",
+  "home.browserAction": "開啟瀏覽器",
+  "home.browserDesc": "讓 noexp 開啟網頁、點擊和填寫，過程你都看得到。",
+  "home.canDo": "noexp 能做什麼",
+  "home.canDoHint": "不知道從哪開始？試試這幾個。",
+  "home.filesBound": "檔案、變更、審閱和終端都在這個對話的資料夾裡進行。",
+  "home.filesHint": "選擇一個本機資料夾，noexp 就能在裡面讀寫檔案、執行程式碼。",
+  "home.skillsAction": "瀏覽技能",
+  "home.skillsDesc": "可重複使用的指令，套用到任意對話。",
+  "home.workflowAction": "開啟工作流程",
+  "home.workflowDesc": "把目標拆成步驟，核准計畫後再執行。"
  }
 }

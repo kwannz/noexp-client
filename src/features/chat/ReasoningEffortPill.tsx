@@ -31,10 +31,10 @@ export function ReasoningEffortPill({
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium border transition-colors",
+            "inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
             effort === "default"
-              ? "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary"
-              : "bg-[var(--accent-warm-soft)] text-accent-warm border-accent-warm/40",
+              ? "text-ink-secondary hover:bg-subtle hover:text-ink-primary"
+              : "bg-[var(--accent-warm-soft)] text-accent-warm",
           )}
         >
           <Brain className="h-3 w-3 shrink-0" />

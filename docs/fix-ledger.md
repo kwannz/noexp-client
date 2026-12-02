@@ -952,3 +952,15 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 改动：侧栏改为 CREAO 的结构，全高贴左（翻到右边时贴右），宽 232px，背景与页面同色，只有一条细分隔线。顶部一行是 noexp 字标与两个 16px 图标按钮（搜索对话、收起侧栏；窄屏抽屉里是关闭）。下面是 32px 高的导航行：「新对话」（加号放在小的填充圆角方块里，快捷键在悬停时显示），然后是由工具注册表生成的工具行（技能库、记忆宫殿、MCP 插件，即原 TopNav「工具」菜单），然后「更多 ›」，在行下展开原「系统」菜单的诊断、安全规则、智能体角色，以及界面语言、侧栏换边、恢复默认布局（后两项只在停靠的侧栏里出现）。再下面是「对话」分组标题（可折叠，右侧是条数），搜索框在点了搜索后出现，标签筛选与对话列表保留原有全部功能（工作区分组、改名、导出、标签、两步删除、撤销），对话行改为侧栏墨色、悬停与选中用侧栏令牌，并能用 Tab 聚焦、Enter/空格打开。底部一行：noexp 还没有账户（ACCT 第二期），所以不显示名字或套餐，只写真实信息「本地」与运行位置（桌面应用 · 无需登录，或 浏览器 · 当前主机），右侧是注册表里的设置按钮（原在 TopNav）。CREAO 的通知、团队动态、视频工作室、房间、奖励卡片 noexp 没有，不显示（逐项见 ADR-019）。工具注册表的入口类型由 `tools-menu`/`system-menu` 改为 `sidebar`/`sidebar-more`，设置由 `topnav-button` 改为 `sidebar-footer`，每个工具仍只有一个入口；`ToolMenuItems.tsx` 删除，新增 `src/app/SidebarNav.tsx`（行、更多菜单、底部行）与 `src/ui/sidebarRow.ts`（行样式唯一来源），`features/sidebar` 只接收 app 传入的插槽，不引用其他 feature。窄屏上侧栏是盖住整页的抽屉，打开工具前先把焦点交给顶栏的侧栏按钮，工具关闭后焦点回到那里。TopNav 去掉工具/系统菜单与设置，抽屉与最大化工具区改为从 48px 顶栏下方开始。
 
 测试：`tests/tool-registry-topnav.test.mjs` 改为断言侧栏行与更多菜单正好是注册表的 `sidebar`/`sidebar-more` 工具、打开的抽屉点亮对应行、每个抽屉工具只有一个入口（侧栏行、更多菜单、TopNav 按钮、侧栏底部行之一）；`tests/tool-registry-real.test.mjs` 在真实服务端与隔离 Chromium 中于 1440px 与 390px 从侧栏入口打开每个工具，关闭后焦点回到入口（窄屏回到侧栏按钮），侧栏每个工具行只出现一次；`motion-app-real`、`tool-panes-real`、`shell-ux`、`ui-audit-fixes`、`ui-redesign` 中引用旧菜单与设置位置的断言改到新位置。i18n：新增 `sidebar.searchAria`、`sidebar.navAria`、`nav.more`、`nav.localProfile`、`nav.runsInDesktop`、`nav.runsInBrowser`、`nav.modelCount`，删除无调用的 `nav.systemMenu`，`sidebar.threads`/`newChat`/`noThreadsYet` 等文案按 CREAO 改短。
+
+#### CREAO-UI-01c：中间栏首页、输入框与对话视图
+
+改动：首页按 CREAO 的中间栏排布：顶部保留 noexp 自己的模型与推理档位选择；中间是 noexp 的环境切换器，做成头像加名称的药丸（对应 CREAO 的团队切换，noexp 没有团队）；下面是标题衬线字体（EB Garamond，回退系统宋体）的问候「有什么可以帮你的？」，noexp 还没有账户，不加用户名；输入框改为 680px 宽、24px 圆角、卡片色底、细边的卡片，底部一行是 + 附件、@ 提及与 noexp 已有的开关和发送按钮（CREAO 的麦克风不做，语音输入此前已按用户要求删除）；输入框下面一张信息卡（工作区文件：绑定或打开本地文件夹，深色主按钮），再下面是小号大写字距标签「noexp 能做什么」与三张起点卡片（规划工作流、技能库、ego lite 浏览器），每张都打开真实能力，卡片图是该能力的步骤线条图标，不放示例媒体。对话视图沿用同宽同字号，输入框在底部同一样式。
+
+修复（比对参考图时发现的真实缺陷）：输入框按内容自动增高（上限 192px），但只在输入变化时测量。首屏挂载时中间栏还窄，占位文字折成多行，高度被定在 192px，变宽后不再重新测量，首页输入框因此有 248px 高（参考约 130px）。现在用 ResizeObserver 在宽度变化时重新测量，首页输入框 132px。
+
+测试：`tests/motion-app-real.test.mjs` 的 `[CREAO-UI-01c] in the real app the empty draft area fits its text again after the window widens`：真实服务端与隔离 Chromium，280px 打开首页后扩到 1440px，断言输入框高度回到内容所需；修复前失败（高度停在窄屏值），修复后通过。i18n：首页新增 `home.canDo`、`home.canDoHint`、`home.filesHint`、`home.filesBound` 与三张卡的说明和按钮文案，删除无调用的 `home.workflowSteps`，快照同步。真机桌面（Tauri）未测；浏览器 1440 浅色、1440 深色、375 窄屏已在预览中目测与参考图一致。
+
+#### CREAO-UI-01d：侧栏「新对话」按钮的可访问名称
+
+侧栏「新对话」按钮把快捷键提示（⌘⇧O）写在按钮文字里，读屏与按名称定位都读到「新对话⌘⇧O」，`tests/side-chat-real.test.mjs` 按名称「New Chat」找不到按钮而失败。按钮改为 `aria-label` 只写名称，快捷键用 `aria-keyshortcuts` 声明。测试：上述侧聊套件在改动前失败、改动后 20/20 通过。

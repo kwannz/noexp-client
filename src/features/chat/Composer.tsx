@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2,
-  Paperclip, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
+  Plus, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
 } from "lucide-react";
 import type {
   Attachment, BrowserSpaceState, GroupBot, RunPhase, PermissionMode, ReasoningEffort, Skill,
@@ -147,11 +147,27 @@ export function Composer({
     resolvedRef.current?.focus();
   };
 
+  // The draft area grows with its text up to 192px. Its width changes with the layout (sidebar,
+  // tool area, window size, fonts arriving), and a height measured at an earlier, narrower width
+  // would stick, so it is measured again whenever the area's width changes, not only on input.
   useEffect(() => {
     const el = resolvedRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = el.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => {
+      const next = el.getBoundingClientRect().width;
+      if (next === width) return;
+      width = next;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [value, resolvedRef]);
 
   const mentionItems = useMemo<MentionItem[]>(() => {
@@ -381,7 +397,7 @@ export function Composer({
 
   return (
     <div className="workspace-composer shrink-0 px-3 sm:px-6 pb-3.5 sm:pb-4 pt-2 bg-gradient-to-t from-canvas via-canvas/95 to-transparent">
-      <div className="mx-auto w-full max-w-[780px] relative">
+      <div className="mx-auto w-full max-w-thread relative">
         {/* M6 3-Section @ Mention Popover: Roles / Skills / Tools */}
         {mentionQuery !== null && mentionItems.length > 0 && (
           <AtMentionMenu
@@ -569,14 +585,14 @@ export function Composer({
             void handleFiles(files);
           }}
           className={cn(
-            "workspace-composer-card relative rounded-xl bg-surface border shadow-composer transition-colors duration-fast",
+            "workspace-composer-card relative rounded-composer bg-surface border shadow-composer transition-colors duration-fast",
             isDragOver
               ? "border-accent-warm ring-2 ring-accent-warm/25"
               : "border-hairline focus-within:border-strong",
           )}
         >
           {isDragOver && (
-            <div className="pointer-events-none absolute inset-0 z-20 rounded-xl bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
+            <div className="pointer-events-none absolute inset-0 z-20 rounded-composer bg-surface/92 backdrop-blur-[2px] flex items-center justify-center gap-2 text-[13px] font-medium text-accent-warm">
               <Upload className="h-4 w-4" strokeWidth={1.5} />
               <span>{t("composer.dropFiles")}</span>
             </div>
@@ -584,7 +600,7 @@ export function Composer({
 
           {/* Attached Image / File Preview Chips */}
           {attachments.length > 0 && (
-            <div className="flex flex-wrap gap-2 px-3.5 pt-3">
+            <div className="flex flex-wrap gap-2 px-4 pt-3.5">
               {attachments.map((att) => (
                 <div
                   key={att.id}
@@ -637,11 +653,11 @@ export function Composer({
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             placeholder={t("chat.placeholder")}
-            className="w-full max-h-48 min-h-[56px] overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
+            className="w-full max-h-48 min-h-[3.5rem] overflow-y-auto bg-transparent px-5 pt-4 pb-2 text-sm leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none resize-none"
           />
 
           {/* Bottom Controls Bar */}
-          <div className="composer-bar flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+          <div className="composer-bar flex flex-wrap items-center justify-between gap-2 px-3 pb-3 pt-1">
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:shrink-0">
               <input
                 ref={fileInputRef}
@@ -660,7 +676,7 @@ export function Composer({
                   className="text-ink-muted"
                   aria-label={t("composer.attachAria")}
                 >
-                  <Paperclip className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <Plus className="h-4 w-4" strokeWidth={1.6} />
                 </Button>
               </Tooltip>
 
@@ -678,7 +694,7 @@ export function Composer({
                   className="text-ink-muted"
                   aria-label={t("composer.mentionAria")}
                 >
-                  <AtSign className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <AtSign className="h-4 w-4" strokeWidth={1.6} />
                 </Button>
               </Tooltip>
 
@@ -690,11 +706,11 @@ export function Composer({
                   aria-pressed={enableBrowser}
                   onClick={onToggleBrowser}
                   className={cn(
-                    "inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[6px] text-[11.5px] font-medium border duration-fast ease-spring active:scale-[0.97]",
+                    "inline-flex items-center gap-1.5 h-8 px-2 rounded-md text-xs font-medium duration-fast ease-spring active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                     PRESS_TRANSITION,
                     enableBrowser
-                      ? "bg-[var(--accent-cool-soft)] text-accent-cool border-accent-cool/35"
-                      : "bg-elevated/60 text-ink-secondary border-hairline hover:text-ink-primary",
+                      ? "bg-[var(--accent-cool-soft)] text-accent-cool"
+                      : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
                   )}
                 >
                   <Globe className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -749,12 +765,12 @@ export function Composer({
                   disabled={!value.trim() || isEnhancing || isStreaming}
                   onClick={onEnhancePrompt}
                   aria-label={t("composer.enhance")}
-                  className={cn("inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-elevated/60 hover:bg-subtle border border-hairline text-[12px] text-ink-secondary hover:text-accent-warm disabled:opacity-40 duration-fast active:scale-[0.97]", PRESS_TRANSITION)}
+                  className={cn("inline-flex items-center gap-1.5 h-8 px-2 rounded-md hover:bg-subtle text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-40 duration-fast active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30", PRESS_TRANSITION)}
                 >
                   {isEnhancing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-warm" />
                   ) : (
-                    <Wand2 className="h-3.5 w-3.5 text-accent-warm" />
+                    <Wand2 className="h-3.5 w-3.5" />
                   )}
                   <span className="composer-label">{t("composer.enhance")}</span>
                 </button>
@@ -767,7 +783,7 @@ export function Composer({
                       <button
                         type="button"
                         onClick={onInjectNow}
-                        className={cn("inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[var(--accent-cool-soft)] border border-accent-cool/35 text-accent-cool text-[11.5px] font-medium hover:opacity-90 duration-fast active:scale-[0.96]", PRESS_TRANSITION)}
+                        className={cn("inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-[var(--accent-cool-soft)] text-accent-cool text-xs font-medium hover:opacity-90 duration-fast active:scale-[0.96]", PRESS_TRANSITION)}
                         aria-label={t("queue.injectNow")}
                       >
                         <Zap className="h-3.5 w-3.5" />
@@ -780,7 +796,7 @@ export function Composer({
                       <button
                         type="button"
                         onClick={onQueueSend}
-                        className={cn("inline-flex items-center justify-center h-8 w-8 rounded-lg bg-accent-warm text-accent-warm-ink hover:opacity-90 duration-fast active:scale-[0.95]", PRESS_TRANSITION)}
+                        className={cn("inline-flex items-center justify-center h-8 w-8 rounded-full bg-primary text-primary-ink hover:opacity-90 duration-fast active:scale-[0.95]", PRESS_TRANSITION)}
                         aria-label={t("queue.enqueueAria")}
                       >
                         <ArrowUp className="h-4 w-4 stroke-[2.2]" />
@@ -791,7 +807,7 @@ export function Composer({
                     key="stop-btn"
                     type="button"
                     onClick={onCancel}
-                    className={cn("inline-flex items-center justify-center h-8 w-8 rounded-lg bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 duration-fast active:scale-[0.95] animate-icon-morph", PRESS_TRANSITION)}
+                    className={cn("inline-flex items-center justify-center h-8 w-8 rounded-full bg-[var(--accent-rose-soft)] border border-accent-rose/45 text-accent-rose hover:opacity-90 duration-fast active:scale-[0.95] animate-icon-morph", PRESS_TRANSITION)}
                     aria-label={t("composer.stopResponseAria")}
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
@@ -805,10 +821,11 @@ export function Composer({
                   onClick={onSend}
                   title={gatewayConfigured ? t("composer.sendMessageAria") : t("chat.gatewayRequiredSend")}
                   className={cn(
-                    "inline-flex items-center justify-center h-8 w-8 rounded-lg hover:opacity-90 disabled:opacity-35 disabled:bg-subtle disabled:text-ink-muted duration-fast active:scale-[0.95] animate-icon-morph",
+                    "inline-flex items-center justify-center h-8 w-8 rounded-full hover:opacity-90 disabled:hover:opacity-100 disabled:bg-elevated disabled:text-ink-muted disabled:border-transparent duration-fast active:scale-[0.95] animate-icon-morph",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                     PRESS_TRANSITION,
                     gatewayConfigured
-                      ? "bg-accent-warm text-accent-warm-ink"
+                      ? "bg-primary text-primary-ink"
                       : "bg-subtle text-ink-secondary border border-hairline",
                   )}
                   aria-label={t("composer.sendMessageAria")}

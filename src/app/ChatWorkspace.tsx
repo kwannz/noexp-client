@@ -125,9 +125,8 @@ export function ChatWorkspace({
     {welcomeActions && <div className="workspace-home-shortcuts">
       {welcomeActions}
       <div className="workspace-home-secondary">
-        <button type="button" onClick={onOpenSettings}>{gatewayConnected
-          ? t("chat.gatewayBadge", { label: gatewayHostLabel || t("chat.connected") })
-          : t("chat.configureGatewayTitle")}</button>
+        {/* Connected, the top bar's pill names the gateway; only the missing setup is repeated here. */}
+        {!gatewayConnected && <button type="button" onClick={onOpenSettings}>{t("chat.configureGatewayTitle")}</button>}
         <details><summary>{t("home.examples")}</summary>{stream}</details>
       </div>
     </div>}

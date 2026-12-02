@@ -608,7 +608,9 @@ export function App() {
                   onWorkflow={() => {
                     useLayoutStore.getState().setTasksTab("workflows");
                     openTool("tasks");
-                  }} /> : undefined}
+                  }}
+                  onSkills={() => openSkillsFor(activeConvId)}
+                  onBrowser={() => { setSplitTab("browser"); setSplitOpen(true); }} /> : undefined}
                 selectedPresetId={selectedPresetId} inputRef={composerInputRef}
                 autoFocus={isCompactViewport && pane === "chat" && !overlaysCoverChat}
                 usage={activeConvId ? usageByConversation[activeConvId] ?? null : null}

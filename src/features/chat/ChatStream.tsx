@@ -674,7 +674,7 @@ export function ChatStream({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6 pb-8"
       >
-        <div className="mx-auto w-full max-w-[780px]">
+        <div className="mx-auto w-full max-w-thread">
           {activePath.length === 0 && (emptyView === "main" || emptyView === "side") && (
             <div className="space-y-1 text-left text-[13px] leading-relaxed text-ink-secondary">
               <p>{t(emptyView === "side" ? "side.emptyHint" : "chat.emptyHint")}</p>

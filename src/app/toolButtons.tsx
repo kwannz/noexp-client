@@ -57,12 +57,13 @@ export function BudgetButton({ tool, active, onClick }: TopNavButtonProps) {
         onClick={onClick}
         aria-label={ariaLabel}
         className={cn(
-          "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+          "flex items-center justify-center gap-1.5 h-8 rounded-md whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           PRESS_TRANSITION,
           totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
           active
-            ? "bg-elevated border-strong text-ink-primary"
-            : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
+            ? "bg-subtle text-ink-primary"
+            : "text-ink-secondary hover:bg-subtle hover:text-ink-primary",
         )}
       >
         <Icon className={cn("h-3.5 w-3.5 shrink-0", utilColor)} strokeWidth={1.5} />
