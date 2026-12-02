@@ -799,7 +799,7 @@ mod tests {
     async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
         let conv = store
-            .create_conversation(Some("timeout test".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("timeout test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv");
         let tmp_dir = std::env::temp_dir();
         let tmp_dir_str = tmp_dir.to_string_lossy().into_owned();
@@ -819,7 +819,7 @@ mod tests {
             role: None,
             conversation_id: conv.id.clone(),
             assistant_message_id: "msg-a".to_string(),
-            model_id: "gpt-4.1".to_string(),
+            model_id: kernel::DEFAULT_MODEL_ID.to_string(),
             skill_id: None,
             enable_thinking: false,
             reasoning_effort: kernel::ReasoningEffort::Default,

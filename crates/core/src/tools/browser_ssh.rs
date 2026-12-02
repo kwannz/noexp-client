@@ -746,7 +746,7 @@ mod tests {
     async fn r03_cancelling_in_flight_browser_tool_returns_within_one_second() {
         let store = Arc::new(SqliteStore::open_in_memory().expect("in-memory store"));
         let conv = store
-            .create_conversation(Some("Cancel Test".to_string()), Some("gpt-4.1".to_string()), None)
+            .create_conversation(Some("Cancel Test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
             .expect("create conv");
         store
             .grant_site_permission(&conv.id, "https://example.com")
