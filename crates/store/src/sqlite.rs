@@ -16,6 +16,27 @@ pub struct SqliteStore {
     secrets: Arc<dyn SecretBackend>,
 }
 
+/// UX-KEY-1: the longest value accepted as an API key. NOEXP keys are `sk-` plus 64 hex digits
+/// (67 characters); 256 leaves room for other bearer-token formats while refusing pasted text.
+const MAX_API_KEY_CHARS: usize = 256;
+
+/// Refuses a value that cannot be an API key, so it is never stored or sent as a bearer token.
+/// Leading and trailing whitespace is trimmed before this check, as on every use of the key; the
+/// value is never cut down or searched for a key-like part.
+fn require_key_shape(key: &str) -> AppResult<()> {
+    if key.chars().any(char::is_whitespace) {
+        return Err(AppError::coded("CFG-002", kernel::ErrorClass::UserFixable,
+            "The API key contains spaces or line breaks, so it cannot be a key; nothing was saved. Paste only the key itself."));
+    }
+    let length = key.chars().count();
+    if length > MAX_API_KEY_CHARS {
+        return Err(AppError::coded("CFG-003", kernel::ErrorClass::UserFixable, format!(
+            "The API key is {length} characters, longer than the {MAX_API_KEY_CHARS} a key can be; nothing was saved. Paste only the key itself."
+        )));
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> AppResult<Self> {
         let path_ref = path.as_ref();
@@ -382,6 +403,7 @@ impl SqliteStore {
         if normalized_url != kernel::DEFAULT_GATEWAY_URL {
             return Err(AppError::InvalidInput("Only the NOEXP model gateway is supported".into()));
         }
+        require_key_shape(config.api_key.trim())?;
         for model in [Some(config.default_model.as_str()),config.auxiliary_model.as_deref(),config.commit_model.as_deref()].into_iter().flatten() {
             self.require_offered_model(model)?;
         }

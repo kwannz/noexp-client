@@ -738,4 +738,8 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "error.modelUnsynced.next": "請在設定中測試連線或同步模型，然後重試。",
   "error.modelNotOffered.summary": "這個模型不在最近一次同步的 NOEXP 模型清單中。未儲存任何內容。",
   "error.modelNotOffered.next": "請選擇清單中的模型，或在設定中同步模型以重新整理清單。",
+  "error.apiKeyWhitespace.summary": "API 金鑰中含有空格或換行，不可能是金鑰。未儲存任何內容。",
+  "error.apiKeyWhitespace.next": "請只貼上金鑰本身（NOEXP 金鑰以 sk- 開頭），不要帶其他文字。",
+  "error.apiKeyTooLong.summary": "API 金鑰超過了金鑰可能的長度。未儲存任何內容。",
+  "error.apiKeyTooLong.next": "請只貼上金鑰本身（NOEXP 金鑰以 sk- 開頭），不要帶其他文字。",
 };

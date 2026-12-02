@@ -580,6 +580,18 @@ export function resolveErrorDisplay(
       nextStep: t("error.runLoop.next"),
     };
   }
+  if (code === "CFG-002") {
+    return {
+      summary: t("error.apiKeyWhitespace.summary"),
+      nextStep: t("error.apiKeyWhitespace.next"),
+    };
+  }
+  if (code === "CFG-003") {
+    return {
+      summary: t("error.apiKeyTooLong.summary"),
+      nextStep: t("error.apiKeyTooLong.next"),
+    };
+  }
   if (code === "MDL-001") {
     return {
       summary: t("error.modelUnsynced.summary"),

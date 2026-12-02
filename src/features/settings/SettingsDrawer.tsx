@@ -41,6 +41,7 @@ import {
 import { DesktopUpdateSettings, useDesktopUpdateEditor } from "./DesktopUpdates";
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
+import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
 
 const settingsCloseEvent = "settings:request-close";
 
@@ -59,7 +60,8 @@ interface SettingsDrawerProps {
   onThemeChange: (next: ThemePreference) => void;
   themePreset?: ThemePreset;
   onThemePresetChange?: (next: ThemePreset) => void;
-  onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
+  /** Resolves `true` once saved, or with the refusal, which the drawer shows in place. */
+  onSaveConfig: (next: GlobalConfig) => Promise<true | { error: unknown }>;
   onSyncModels: () => Promise<void>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
   isSyncingModels: boolean;
@@ -123,6 +125,14 @@ export function SettingsDrawer({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [saveError, setSaveError] = useState<{ error: unknown } | null>(null);
+  const saveDraft = async (next: GlobalConfig) => {
+    setSaveError(null);
+    const result = await onSaveConfig(next);
+    if (result === true) return true;
+    setSaveError(result);
+    return false;
+  };
   const wasOpenRef = useRef(false);
   const saveSession = useRef<symbol | null>(null);
   useLayoutEffect(() => {
@@ -187,7 +197,7 @@ export function SettingsDrawer({
     try {
       if (updates?.edited && !(await updates.updater.saveDraft())) return;
       if (saveSession.current !== session) return;
-      if ((configChanged || !updates?.edited) && !(await onSaveConfig({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd }))) return;
+      if ((configChanged || !updates?.edited) && !(await saveDraft({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd }))) return;
       if (saveSession.current !== session) return;
       setConfirmDiscard(false);
       onClose();
@@ -217,7 +227,7 @@ export function SettingsDrawer({
       (draft.apiKey !== config.apiKey ||
         draft.hasApiKey !== config.hasApiKey)
     ) {
-      const saved = await onSaveConfig({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd });
+      const saved = await saveDraft({ ...draft, gatewayMigrationNotice: false, balanceUsd: liveBalanceUsd });
       if (saved) setConfirmDiscard(false);
       return;
     }
@@ -550,6 +560,7 @@ export function SettingsDrawer({
             }
             className="w-full h-9 px-3 rounded-lg bg-elevated border border-hairline font-mono text-[12.5px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent-warm/60 transition-colors"
           />
+          {saveError && <SaveErrorNotice error={saveError.error} />}
           {draft.keychainDegraded && (
             <div className="rounded-lg border border-accent-warm/35 bg-[var(--accent-warm-soft)] px-2.5 py-1.5 text-[11px] text-accent-warm flex items-start gap-1.5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />

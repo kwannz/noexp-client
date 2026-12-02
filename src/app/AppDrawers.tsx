@@ -92,7 +92,7 @@ export interface AppDrawersProps {
   onThemeChange: (next: ThemePreference) => void;
   themePreset: ThemePreset;
   onThemePresetChange: (next: ThemePreset) => void;
-  onSaveConfig: (next: GlobalConfig) => Promise<boolean>;
+  onSaveConfig: (next: GlobalConfig) => Promise<true | { error: unknown }>;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
 
   onWorkflowChanged?: () => void;

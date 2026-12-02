@@ -722,7 +722,8 @@ export function useWorkspaceActions({
     }
   };
 
-  const handleSaveConfig = async (next: GlobalConfig): Promise<boolean> => {
+  // The Settings drawer shows a refused save in place (UX-KEY-1), so no toast repeats it.
+  const handleSaveConfig = async (next: GlobalConfig): Promise<true | { error: unknown }> => {
     try {
       const saved = await ipc.saveConfig(next);
       setConfig(saved);
@@ -748,8 +749,7 @@ export function useWorkspaceActions({
       }
       return true;
     } catch (err) {
-      showToast(extractErrorMessage(err), "error", { err });
-      return false;
+      return { error: err };
     }
   };
 

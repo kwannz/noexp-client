@@ -773,4 +773,8 @@ export const enExt = {
   "error.modelUnsynced.next": "Test the connection or sync models in Settings, then try again.",
   "error.modelNotOffered.summary": "This model is not in the NOEXP model list last synced. Nothing was saved.",
   "error.modelNotOffered.next": "Choose a listed model, or sync models in Settings to refresh the list.",
+  "error.apiKeyWhitespace.summary": "The API key contains spaces or line breaks, so it cannot be a key. Nothing was saved.",
+  "error.apiKeyWhitespace.next": "Paste only the key itself (NOEXP keys start with sk-), without any surrounding text.",
+  "error.apiKeyTooLong.summary": "The API key is longer than a key can be. Nothing was saved.",
+  "error.apiKeyTooLong.next": "Paste only the key itself (NOEXP keys start with sk-), without any surrounding text.",
 } as const;
