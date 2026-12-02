@@ -55,8 +55,13 @@ impl AppContext {
         self.store.save_schedule_job(&job)
     }
 
-    pub async fn run_schedule_job_now(&self, job_id: &str) -> AppResult<ScheduleRunRecord> {
-        execute_schedule_job(self, job_id, "manual").await
+    /// Runs the job now; `input`, when not blank, is appended to this run's message only.
+    pub async fn run_schedule_job_now(
+        &self,
+        job_id: &str,
+        input: Option<&str>,
+    ) -> AppResult<ScheduleRunRecord> {
+        execute_schedule_job(self, job_id, "manual", input).await
     }
 
     pub fn list_schedule_runs(

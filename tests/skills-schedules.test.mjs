@@ -365,3 +365,47 @@ test("[CREAO-04] the schedules panel offers the open conversation's requests and
   assert.doesNotMatch(shown, /<option value="a1">/);
   assert.doesNotMatch(render("other"), /<option value="u1">/);
 });
+
+test("[CREAO-10] a task file carries the definition only and imports as a new, paused, unbound job", async () => {
+  const sched = await loadTsModule("src/features/schedules/scheduleLogic.ts", "schedulePortable.mjs");
+  const original = {
+    ...sched.createBlankScheduleJob(), name: "Notes", prompt: "Summarise the release", skillId: "review",
+    roleId: "builder", model: "local-model", timeoutSecs: 90, conversationId: "private-chat", runCount: 9,
+    lastStatus: "completed", lastRunAt: "2026-01-01T00:00:00Z", nextRunAt: "2026-01-02T00:00:00Z",
+    enabled: true, tags: ["release"], trigger: { kind: "cron", expr: "0 9 * * 1-5" },
+  };
+  const file = JSON.parse(sched.exportScheduleDefinition(original));
+  assert.equal(file.format, "noexp.schedule");
+  assert.equal(file.version, 1);
+  assert.deepEqual(Object.keys(file.job).sort(),
+    ["model", "name", "prompt", "roleId", "skillId", "tags", "timeoutSecs", "trigger"]);
+
+  // Fields that belong to this device are ignored even if a file carries them.
+  const crafted = JSON.stringify({ ...file, job: { ...file.job, id: "overwrite-me", conversationId: "x",
+    enabled: true, runCount: 4, lastStatus: "failed", nextRunAt: "2030-01-01T00:00:00Z" } });
+  const first = sched.importScheduleDefinition(crafted);
+  const second = sched.importScheduleDefinition(crafted);
+  assert.notEqual(first.id, "overwrite-me");
+  assert.notEqual(first.id, second.id, "each import is a separate job");
+  assert.equal(first.enabled, false);
+  assert.equal(first.conversationId, null);
+  assert.equal(first.runCount, 0);
+  assert.equal(first.lastStatus, null);
+  assert.equal(first.nextRunAt, null);
+  for (const key of ["name", "prompt", "skillId", "roleId", "model", "timeoutSecs", "trigger", "tags"]) {
+    assert.deepEqual(first[key], original[key], key);
+  }
+
+  const broken = [
+    "not json",
+    JSON.stringify([]),
+    JSON.stringify({ ...file, format: "other" }),
+    JSON.stringify({ ...file, version: 2 }),
+    JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "interval", secs: 1 } } }),
+    JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "cron", expr: "every day" } } }),
+    JSON.stringify({ ...file, job: { ...file.job, tags: [1] } }),
+    JSON.stringify({ ...file, job: { ...file.job, prompt: "  " } }),
+    JSON.stringify({ ...file, job: { ...file.job, timeoutSecs: 0 } }),
+  ];
+  for (const text of broken) assert.throws(() => sched.importScheduleDefinition(text), undefined, text);
+});

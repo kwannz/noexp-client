@@ -41,6 +41,9 @@ test.after(async () => {
 // CREAO-08 added the video.* keys of Preview's video studio and the slash menu's composer.commandVideo.
 // CREAO-13 added Preview's studio.exportPng/exportPngFailed/pngInvalidSvg/pngDecodeFailed/pngEncodeFailed and the
 // slash menu's composer.commandImage/imageDraftPrompt.
+// CREAO-10 added the Schedules tab's task file keys schedules.importFile/importPreview/invalidFile/exportFile,
+// the one-time input's schedules.onceInput/onceHint, the editor's schedules.fieldModel/fieldModelConversation
+// and schedules.missingReference/missingReferenceSave.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

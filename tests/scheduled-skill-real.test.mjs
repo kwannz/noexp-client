@@ -29,7 +29,8 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
     extraEnv: { NOEXP_WORKSPACE_DOCUMENTS_DIR: documents } };
   const modules = path.join(dir, "modules");
   const { createBlankSkillDraft } = await bundleAndImport(modules, "src/features/skills/skillLogic.ts", "skills.mjs");
-  const { createBlankScheduleJob, createScheduleFromRequest, listReusableRequests } = await bundleAndImport(modules, "src/features/schedules/scheduleLogic.ts", "jobs.mjs");
+  const { createBlankScheduleJob, createScheduleFromRequest, exportScheduleDefinition, importScheduleDefinition,
+    listReusableRequests } = await bundleAndImport(modules, "src/features/schedules/scheduleLogic.ts", "jobs.mjs");
   const newSkill = (id) => ({ ...createBlankSkillDraft(), id, title: id, systemPrompt: `Instruction from ${id}.` });
   const newJob = (skill) => ({ ...createBlankScheduleJob(), id: `job-${skill.id}`, name: skill.title,
     skillId: skill.id, prompt: `[[${skill.id}]] Resolve the scheduled request.` });
@@ -137,5 +138,32 @@ test("[GW-01] scheduled skills use Terra and keep saved skill metadata and works
     const stored = (await client.command("list_schedule_jobs")).find((job) => job.id === saved.id);
     assert.equal(stored.enabled, false, "Run now does not switch automatic runs on");
     assert.equal(stored.runCount, 1);
+  });
+  await t.test("[CREAO-10] an imported task saves paused in its own chat and Run now adds one-time input once", async () => {
+    const bound = await client.command("create_conversation", { title: "Source chat" });
+    const source = await client.command("save_schedule_job", { job: { ...createBlankScheduleJob(), name: "Portable notes",
+      prompt: "[[portable]] Review the release checklist.", model: BENCH_MODEL, conversationId: bound.id } });
+    const draft = importScheduleDefinition(exportScheduleDefinition(source));
+    const saved = await client.command("save_schedule_job", { job: draft });
+    assert.notEqual(saved.id, source.id);
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.nextRunAt, null);
+    assert.equal(saved.conversationId, null);
+    gateway.on("portable", { chunks: ["Portable done."] });
+    for (const input of ["  Cobalt-042 only  ", undefined]) {
+      const run = await client.command("run_schedule_job_now", input === undefined ? { jobId: saved.id } : { jobId: saved.id, input });
+      assert.equal(run.status, "completed");
+    }
+    const [withInput, without] = gateway.byTag("portable");
+    assert.ok(withInput.lastUserText.includes("Review the release checklist."));
+    assert.ok(withInput.lastUserText.includes("Cobalt-042 only"));
+    assert.ok(!without.lastUserText.includes("Cobalt-042"));
+    const stored = (await client.command("list_schedule_jobs")).find((job) => job.id === saved.id);
+    assert.equal(stored.prompt, source.prompt, "the input never changes the saved prompt");
+    assert.equal(stored.enabled, false);
+    assert.equal(stored.runCount, 2);
+    assert.ok(stored.conversationId && stored.conversationId !== bound.id, "the import runs in a chat of its own");
+    const sourceAfter = (await client.command("list_schedule_jobs")).find((job) => job.id === source.id);
+    assert.equal(sourceAfter.runCount, 0);
   });
 });

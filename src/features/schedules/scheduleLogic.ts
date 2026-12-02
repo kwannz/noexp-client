@@ -155,7 +155,8 @@ export function formatTriggerSummary(trigger: ScheduleTrigger): string {
 
 export function createBlankScheduleJob(): ScheduleJob {
   return {
-    id: `job-${Date.now().toString(36)}`,
+    // Random, so two jobs created in the same millisecond (two imports) never share an id.
+    id: `job-${crypto.randomUUID()}`,
     name: "",
     prompt: "",
     skillId: null,
@@ -223,4 +224,91 @@ export function validateScheduleJob(job: ScheduleJob): string | null {
     }
   }
   return null;
+}
+
+const TASK_FILE_FORMAT = "noexp.schedule";
+const TASK_FILE_VERSION = 1;
+
+/**
+ * A task file (CREAO-10): the job's definition only. Its id, conversation, switch, run
+ * history and next run belong to this device and are left out.
+ */
+export function exportScheduleDefinition(job: ScheduleJob): string {
+  const { name, prompt, skillId, roleId, model, timeoutSecs, trigger, tags } = job;
+  return JSON.stringify(
+    {
+      format: TASK_FILE_FORMAT,
+      version: TASK_FILE_VERSION,
+      job: {
+        name, prompt, skillId: skillId ?? null, roleId: roleId ?? null, model: model ?? null,
+        timeoutSecs: timeoutSecs ?? null, trigger, tags,
+      },
+    },
+    null,
+    2,
+  );
+}
+
+function objectField(value: unknown, what: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError(`${what} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function optionalText(value: unknown, what: string): string | null {
+  if (value == null) return null;
+  if (typeof value !== "string") throw new TypeError(`${what} must be text`);
+  return value.trim() || null;
+}
+
+function importedTrigger(value: unknown): ScheduleTrigger {
+  const source = objectField(value, "trigger");
+  if (source.kind === "interval" && Number.isInteger(source.secs) && (source.secs as number) <= 0xffffffff) {
+    return { kind: "interval", secs: source.secs as number };
+  }
+  if (source.kind === "cron" && typeof source.expr === "string") {
+    return { kind: "cron", expr: source.expr.trim() };
+  }
+  if (source.kind === "once" && typeof source.runAt === "string") {
+    return { kind: "once", runAt: source.runAt.trim() };
+  }
+  throw new TypeError("trigger is not an interval, cron or one-time trigger");
+}
+
+/**
+ * Reads a task file into a new job for the editor: a fresh id, paused, bound to no
+ * conversation, with no history. Throws with the reason when the file is not a valid task.
+ */
+export function importScheduleDefinition(text: string): ScheduleJob {
+  const file = objectField(JSON.parse(text), "task file");
+  if (file.format !== TASK_FILE_FORMAT || file.version !== TASK_FILE_VERSION) {
+    throw new TypeError(`not a ${TASK_FILE_FORMAT} version ${TASK_FILE_VERSION} file`);
+  }
+  const job = objectField(file.job, "job");
+  if (!Array.isArray(job.tags) || !job.tags.every((tag) => typeof tag === "string")) {
+    throw new TypeError("tags must be a list of text");
+  }
+  let timeoutSecs: number | null = null;
+  if (job.timeoutSecs != null) {
+    if (!Number.isInteger(job.timeoutSecs) || (job.timeoutSecs as number) < 1 || (job.timeoutSecs as number) > 0xffffffff) {
+      throw new TypeError("timeoutSecs must be a whole number of seconds, at least 1");
+    }
+    timeoutSecs = job.timeoutSecs as number;
+  }
+  const draft: ScheduleJob = {
+    ...createBlankScheduleJob(),
+    name: optionalText(job.name, "name") ?? "",
+    prompt: optionalText(job.prompt, "prompt") ?? "",
+    skillId: optionalText(job.skillId, "skillId"),
+    roleId: optionalText(job.roleId, "roleId"),
+    model: optionalText(job.model, "model"),
+    timeoutSecs,
+    trigger: importedTrigger(job.trigger),
+    tags: [...(job.tags as string[])],
+    enabled: false,
+  };
+  const invalid = validateScheduleJob(draft);
+  if (invalid) throw new TypeError(invalid);
+  return draft;
 }

@@ -28,7 +28,7 @@ export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
   const { t } = useI18n();
   const activeConvId = useShellStore(selectActiveConversationId);
   const activeTree = useChatStore((s) => (activeConvId ? s.trees[activeConvId] ?? null : null));
-  const { workflowChanged } = useToolServices();
+  const { workflowChanged, catalog } = useToolServices();
   const activeTab = useLayoutStore((s) => s.tasksTab);
   const setTasksTab = useLayoutStore((s) => s.setTasksTab);
   const backgroundJobs = useWorkflowStore((s) => s.backgroundJobs);
@@ -98,6 +98,7 @@ export function TasksHubDrawer({ open, onClose }: TasksHubDrawerProps) {
             onClose={onClose}
             activeConversationId={activeConvId}
             activeTree={activeTree}
+            models={catalog.models}
             onInspectRun={inspectRun}
           />
         )}

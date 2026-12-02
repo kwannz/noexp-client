@@ -6,6 +6,6 @@ command_domain! { "schedule";
     direct "save_schedule_job", SaveScheduleJob { job } => |ctx| ctx.save_schedule_job(job)?;
     direct "delete_schedule_job", DeleteScheduleJob { job_id } => |ctx| ctx.delete_schedule_job(&job_id)?;
     direct "toggle_schedule_job", ToggleScheduleJob { job_id, enabled } => |ctx| ctx.toggle_schedule_job(&job_id, enabled)?;
-    direct "run_schedule_job_now", RunScheduleJobNow { job_id } => |ctx| ctx.run_schedule_job_now(&job_id).await?;
+    direct "run_schedule_job_now", RunScheduleJobNow { job_id, input } => |ctx| ctx.run_schedule_job_now(&job_id, input.as_deref()).await?;
     direct "list_schedule_runs", ListScheduleRuns { job_id, limit } => |ctx| ctx.list_schedule_runs(job_id.as_deref(), limit)?;
 }

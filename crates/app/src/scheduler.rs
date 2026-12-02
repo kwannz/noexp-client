@@ -146,11 +146,13 @@ impl EventSink for CompletionCaptureSink {
 
 /// Executes a persisted `ScheduleJob` once by waking `RunEngine`, waiting for terminal
 /// completion (with bounded transient retry), persisting `schedule_runs` & `run_trace`,
-/// and advancing the job's `next_run_at` / `last_status` / `run_count`.
+/// and advancing the job's `next_run_at` / `last_status` / `run_count`. `input`, when not blank,
+/// is appended to this run's message only; the saved prompt is unchanged (CREAO-10).
 pub async fn execute_schedule_job(
     ctx: &AppContext,
     job_id: &str,
     trigger_source: &str,
+    input: Option<&str>,
 ) -> AppResult<ScheduleRunRecord> {
     let job = ctx.store.get_schedule_job(job_id)?;
     let timeout = match job.timeout_secs {
@@ -162,7 +164,7 @@ pub async fn execute_schedule_job(
         Some(secs) => Duration::from_secs(u64::from(secs)),
         None => Duration::from_secs(SCHEDULE_RUN_TIMEOUT_SECS),
     };
-    execute_schedule_job_with_timeout(ctx, job_id, trigger_source, timeout).await
+    execute_schedule_job_with_timeout(ctx, job_id, trigger_source, input, timeout).await
 }
 
 /// Executes a persisted `ScheduleJob` with an explicit per-run timeout; on timeout,
@@ -171,14 +173,15 @@ pub async fn execute_schedule_job_with_timeout(
     ctx: &AppContext,
     job_id: &str,
     trigger_source: &str,
+    input: Option<&str>,
     run_timeout: Duration,
 ) -> AppResult<ScheduleRunRecord> {
-    let mut job = ctx.store.get_schedule_job(job_id)?;
+    let job = ctx.store.get_schedule_job(job_id)?;
     let started_at = Utc::now();
     let started_iso = started_at.to_rfc3339();
     let timer = Instant::now();
 
-    let (conversation_id, effective_prompt) = match prepare_schedule_run(ctx, &job) {
+    let (conversation_id, mut effective_prompt) = match prepare_schedule_run(ctx, &job) {
         Ok(prepared) => prepared,
         Err(err) => {
             // Nothing was started, but the run still gets a failed record the user sees in the
@@ -195,14 +198,22 @@ pub async fn execute_schedule_job_with_timeout(
                 finished_at: None,
                 duration_ms: 0,
             };
-            if let Err(save_err) = finish_schedule_run(ctx, &mut job, record, timer, Utc::now()) {
+            if let Err(save_err) = finish_schedule_run(
+                ctx,
+                &job,
+                job.conversation_id.as_deref(),
+                record,
+                timer,
+                Utc::now(),
+            ) {
                 tracing::error!(module = "SCH", code = %save_err.code(), job_id = %job.id, "Recording the scheduled job's failed start failed: {save_err}");
             }
             return Err(err);
         }
     };
-    if job.conversation_id.as_deref() != Some(conversation_id.as_str()) {
-        job.conversation_id = Some(conversation_id.clone());
+    if let Some(extra) = input.map(str::trim).filter(|text| !text.is_empty()) {
+        effective_prompt.push_str("\n\n");
+        effective_prompt.push_str(extra);
     }
 
     let mut last_run_id: Option<String> = None;
@@ -424,7 +435,14 @@ pub async fn execute_schedule_job_with_timeout(
         duration_ms: 0,
     };
     let finished_at = Utc::now();
-    let saved_run = finish_schedule_run(ctx, &mut job, record, timer, finished_at)?;
+    let saved_run = finish_schedule_run(
+        ctx,
+        &job,
+        Some(&conversation_id),
+        record,
+        timer,
+        finished_at,
+    )?;
     let duration_ms = saved_run.duration_ms;
 
     // Record trace entry linked to the run (or job) for Diagnostics visibility.
@@ -523,9 +541,12 @@ fn prepare_schedule_run(ctx: &AppContext, job: &ScheduleJob) -> AppResult<(Strin
 }
 
 /// Saves the run's record, finished at `finished_at`, and advances the job to its next trigger.
+/// `job` is the job as the run loaded it; only run state is written, so an edit saved while the
+/// run was going keeps its name, prompt, trigger and switch (CREAO-10).
 fn finish_schedule_run(
     ctx: &AppContext,
-    job: &mut ScheduleJob,
+    job: &ScheduleJob,
+    conversation_id: Option<&str>,
     mut record: ScheduleRunRecord,
     timer: Instant,
     finished_at: DateTime<Utc>,
@@ -534,23 +555,18 @@ fn finish_schedule_run(
     record.duration_ms = u32::try_from(timer.elapsed().as_millis()).unwrap_or(u32::MAX);
     let saved_run = ctx.store.save_schedule_run(&record)?;
 
-    job.last_run_at = Some(finished_at.to_rfc3339());
-    job.last_status = Some(record.status.clone());
-    job.run_count = job.run_count.saturating_add(1);
-    match &job.trigger {
-        ScheduleTrigger::Once { .. } => {
-            job.enabled = false;
-            job.next_run_at = None;
-        }
-        other => {
-            job.next_run_at = if job.enabled {
-                compute_next_run_at(other, finished_at)?
-            } else {
-                None
-            };
-        }
-    }
-    ctx.store.save_schedule_job(job)?;
+    let next_at = match &job.trigger {
+        ScheduleTrigger::Once { .. } => None,
+        other if job.enabled => compute_next_run_at(other, finished_at)?,
+        _ => None,
+    };
+    ctx.store.finish_schedule_job(
+        job,
+        conversation_id,
+        &record.status,
+        &finished_at.to_rfc3339(),
+        next_at.as_deref(),
+    )?;
     Ok(saved_run)
 }
 
@@ -594,7 +610,7 @@ pub async fn tick_due_jobs(
         if !acquired {
             continue;
         }
-        let result = execute_schedule_job(ctx, &job.id, "scheduled").await;
+        let result = execute_schedule_job(ctx, &job.id, "scheduled", None).await;
         if let Ok(mut set) = in_flight.lock() {
             set.remove(&job.id);
         }

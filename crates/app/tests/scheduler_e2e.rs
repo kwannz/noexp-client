@@ -219,6 +219,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             ctx.dispatch(
                 Command::RunScheduleJobNow {
                     job_id: job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )
@@ -265,6 +266,7 @@ fn phase2a_skills_multitags_and_background_scheduler_wake_real_harness_runner() 
             ctx.dispatch(
                 Command::RunScheduleJobNow {
                     job_id: once_job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )
@@ -352,6 +354,7 @@ fn scheduled_job_timeout_stops_execution_marks_timed_out_and_emits_single_termin
             ctx.dispatch(
                 Command::RunScheduleJobNow {
                     job_id: job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )
@@ -444,9 +447,15 @@ async fn run_job_now(ctx: &app::AppContext, retries: u32) -> ScheduleRunRecord {
         })
         .expect("save schedule job");
     serde_json::from_value(
-        ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id }, sink)
-            .await
-            .expect("scheduled run record"),
+        ctx.dispatch(
+            Command::RunScheduleJobNow {
+                job_id: job.id,
+                input: None,
+            },
+            sink,
+        )
+        .await
+        .expect("scheduled run record"),
     )
     .expect("parse run record")
 }
@@ -603,6 +612,7 @@ fn a_scheduled_run_that_cannot_read_its_conversation_records_a_failed_run() {
             .dispatch(
                 Command::RunScheduleJobNow {
                     job_id: job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )
@@ -700,6 +710,7 @@ fn a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversat
             .dispatch(
                 Command::RunScheduleJobNow {
                     job_id: job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )
@@ -799,6 +810,7 @@ fn a_scheduled_run_whose_conversation_was_deleted_runs_in_a_new_conversation() {
             ctx.dispatch(
                 Command::RunScheduleJobNow {
                     job_id: job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )

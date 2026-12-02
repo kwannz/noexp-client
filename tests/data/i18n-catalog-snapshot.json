@@ -1668,7 +1668,17 @@
   "studio.pngDecodeFailed": "The browser could not draw this SVG as an image.",
   "studio.pngEncodeFailed": "The browser could not encode the PNG.",
   "composer.commandImage": "Ask for an SVG image",
-  "composer.imageDraftPrompt": "Draw an SVG illustration from my description. Reply with one fenced svg code block whose root element uses the SVG namespace and has a viewBox. Use only self-contained shapes, paths and text, with no scripts or external images. If I have not described the subject yet, ask me for it first."
+  "composer.imageDraftPrompt": "Draw an SVG illustration from my description. Reply with one fenced svg code block whose root element uses the SVG namespace and has a viewBox. Use only self-contained shapes, paths and text, with no scripts or external images. If I have not described the subject yet, ask me for it first.",
+  "schedules.exportFile": "Export {name} as a task file",
+  "schedules.fieldModel": "Model",
+  "schedules.fieldModelConversation": "The conversation's model",
+  "schedules.importFile": "Import task file",
+  "schedules.importPreview": "Imported from a task file. Check it and save: it is saved paused, and it runs in a new conversation of its own.",
+  "schedules.invalidFile": "This is not a task file that can be imported: {reason}",
+  "schedules.missingReference": "{id} (not available here)",
+  "schedules.onceHint": "Added after the prompt when you click Run now. The saved prompt does not change.",
+  "schedules.onceInput": "Extra input for this run only",
+  "schedules.missingReferenceSave": "{id} is not available here. Choose another one, or none, before saving."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3339,7 +3349,17 @@
   "studio.pngDecodeFailed": "浏览器无法把这个 SVG 绘制为图片。",
   "studio.pngEncodeFailed": "浏览器无法编码 PNG。",
   "composer.commandImage": "请求一张 SVG 图片",
-  "composer.imageDraftPrompt": "根据我的描述画一幅 SVG 插图。用一个 svg 代码块回复，根元素使用 SVG 命名空间并带有 viewBox。只用自包含的形状、路径和文字，不要脚本，也不要外部图片。如果我还没描述画什么，先问我。"
+  "composer.imageDraftPrompt": "根据我的描述画一幅 SVG 插图。用一个 svg 代码块回复，根元素使用 SVG 命名空间并带有 viewBox。只用自包含的形状、路径和文字，不要脚本，也不要外部图片。如果我还没描述画什么，先问我。",
+  "schedules.exportFile": "将「{name}」导出为任务文件",
+  "schedules.fieldModel": "模型",
+  "schedules.fieldModelConversation": "对话当前的模型",
+  "schedules.importFile": "导入任务文件",
+  "schedules.importPreview": "已从任务文件导入。检查后保存：保存后处于暂停状态，并在一个新的独立对话中运行。",
+  "schedules.invalidFile": "这个文件不是可导入的任务文件：{reason}",
+  "schedules.missingReference": "{id}（此处不可用）",
+  "schedules.onceHint": "点击“立即运行”时附加在提示词之后，不会修改已保存的提示词。",
+  "schedules.onceInput": "仅用于本次运行的补充内容",
+  "schedules.missingReferenceSave": "{id} 在此处不可用。保存前请改选其他项或不选。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -5010,6 +5030,16 @@
   "studio.pngDecodeFailed": "瀏覽器無法把這個 SVG 繪製為圖片。",
   "studio.pngEncodeFailed": "瀏覽器無法編碼 PNG。",
   "composer.commandImage": "請求一張 SVG 圖片",
-  "composer.imageDraftPrompt": "根據我的描述畫一幅 SVG 插圖。用一個 svg 程式碼區塊回覆，根元素使用 SVG 命名空間並帶有 viewBox。只用自包含的形狀、路徑和文字，不要腳本，也不要外部圖片。如果我還沒描述要畫什麼，先問我。"
+  "composer.imageDraftPrompt": "根據我的描述畫一幅 SVG 插圖。用一個 svg 程式碼區塊回覆，根元素使用 SVG 命名空間並帶有 viewBox。只用自包含的形狀、路徑和文字，不要腳本，也不要外部圖片。如果我還沒描述要畫什麼，先問我。",
+  "schedules.exportFile": "將「{name}」匯出為任務檔案",
+  "schedules.fieldModel": "模型",
+  "schedules.fieldModelConversation": "對話目前的模型",
+  "schedules.importFile": "匯入任務檔案",
+  "schedules.importPreview": "已從任務檔案匯入。檢查後儲存：儲存後處於暫停狀態，並在一個新的獨立對話中執行。",
+  "schedules.invalidFile": "這個檔案不是可匯入的任務檔案：{reason}",
+  "schedules.missingReference": "{id}（此處不可用）",
+  "schedules.onceHint": "點擊「立即執行」時附加在提示詞之後，不會修改已儲存的提示詞。",
+  "schedules.onceInput": "僅用於本次執行的補充內容",
+  "schedules.missingReferenceSave": "{id} 在此處不可用。儲存前請改選其他項或不選。"
  }
 }

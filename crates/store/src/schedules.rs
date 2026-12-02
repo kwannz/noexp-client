@@ -149,6 +149,51 @@ impl SqliteStore {
         Ok(affected > 0)
     }
 
+    /// Records a finished run on the job `original` (the job as the run loaded it): status, time
+    /// and count always; the run's conversation only if the job still points where it did; the
+    /// next trigger (and turning a one-off job off) only if the switch and trigger are unchanged.
+    /// Name, prompt and the rest of an edit saved during the run are left alone (CREAO-10). A job
+    /// deleted during the run stays deleted.
+    pub fn finish_schedule_job(
+        &self,
+        original: &ScheduleJob,
+        conversation_id: Option<&str>,
+        status: &str,
+        finished_at: &str,
+        next_run_at: Option<&str>,
+    ) -> AppResult<()> {
+        let trigger_json = serde_json::to_string(&original.trigger)?;
+        let is_once = matches!(original.trigger, ScheduleTrigger::Once { .. });
+        let unchanged = "enabled = ?4 AND trigger_json = ?5";
+        let sql = format!(
+            "UPDATE schedule_jobs SET
+                conversation_id = CASE WHEN ?3 IS NOT NULL AND conversation_id IS ?2 THEN ?3
+                                       ELSE conversation_id END,
+                next_run_at = CASE WHEN {unchanged} THEN ?7 ELSE next_run_at END,
+                enabled = CASE WHEN {unchanged} AND ?6 THEN 0 ELSE enabled END,
+                last_run_at = ?8, last_status = ?9, run_count = run_count + 1, updated_at = ?10
+             WHERE id = ?1"
+        );
+        self.lock_conn()?
+            .execute(
+                &sql,
+                params![
+                    original.id,
+                    original.conversation_id.as_deref(),
+                    conversation_id,
+                    if original.enabled { 1 } else { 0 },
+                    trigger_json,
+                    is_once,
+                    next_run_at,
+                    finished_at,
+                    status,
+                    Utc::now().to_rfc3339(),
+                ],
+            )
+            .db()?;
+        Ok(())
+    }
+
     pub fn save_schedule_run(&self, record: &ScheduleRunRecord) -> AppResult<ScheduleRunRecord> {
         let id = if record.id.trim().is_empty() {
             format!("srun-{}", Uuid::new_v4().simple())

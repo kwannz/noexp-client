@@ -1,29 +1,35 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
   Clock,
+  Download,
   Loader2,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
-import type { ConversationTreeView, ScheduleJob, ScheduleTrigger } from "@/core/bindings";
+import type { ConversationTreeView, ModelSpec, ScheduleJob, ScheduleTrigger } from "@/core/bindings";
 import { SPECIALIST_ROLE_IDS } from "@/core/delegateRoles";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n, type TranslationKey } from "@/core/i18n";
+import { logWarn } from "@/core/log";
 import { normalizeEntityTag } from "@/core/skillHelpers";
+import { buildExportFilename, triggerTextDownload } from "@/ui/download";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button, Drawer, Switch, InlineNotice } from "@/ui/primitives";
 import {
   createBlankScheduleJob,
   createScheduleFromRequest,
   CRON_PRESETS,
+  exportScheduleDefinition,
   formatTriggerSummary,
+  importScheduleDefinition,
   fromIntervalSeconds,
   listReusableRequests,
   toIntervalSeconds,
@@ -41,6 +47,8 @@ export interface SchedulesDrawerProps {
   activeConversationId?: string | null;
   /** The open conversation's tree, whose user requests can become jobs. */
   activeTree?: ConversationTreeView | null;
+  /** Models the gateway offers; a job can pin one of them. */
+  models?: ModelSpec[];
   onInspectRun?: (runId: string) => void;
 }
 
@@ -50,6 +58,7 @@ export function SchedulesDrawer({
   embedded = false,
   activeConversationId = null,
   activeTree = null,
+  models = [],
   onInspectRun,
 }: SchedulesDrawerProps) {
   const { t: tp } = useI18n();
@@ -80,6 +89,9 @@ export function SchedulesDrawer({
   }, [open, clearFeedback, refresh]);
 
   const [editingJob, setEditingJob] = useState<ScheduleJob | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importPreview, setImportPreview] = useState(false);
+  const [runInputs, setRunInputs] = useState<Record<string, string>>({});
   const [intervalVal, setIntervalVal] = useState(1);
   const [intervalUnit, setIntervalUnit] = useState<IntervalUnit>("hours");
   const [cronExpr, setCronExpr] = useState("0 9 * * *");
@@ -108,12 +120,9 @@ export function SchedulesDrawer({
     return [...builtin, ...extras];
   }, [customRoles, tp]);
 
-  const openEditor = (job: ScheduleJob) => {
-    setEditingJob({
-      ...job,
-      conversationId: job.conversationId ?? activeConversationId,
-      tags: [...job.tags],
-    });
+  const openEditor = (job: ScheduleJob, imported = false) => {
+    setImportPreview(imported);
+    setEditingJob({ ...job, tags: [...job.tags] });
     if (job.trigger.kind === "interval") {
       const parsed = fromIntervalSeconds(job.trigger.secs);
       setIntervalVal(parsed.value);
@@ -176,10 +185,51 @@ export function SchedulesDrawer({
       setFormError(errMsg);
       return;
     }
+    // A skill or role this app does not have would be left out of every run without a word, so
+    // the job is not saved until another one (or none) is chosen.
+    const missing =
+      candidate.skillId && !skills.some((s) => s.id === candidate.skillId)
+        ? candidate.skillId
+        : candidate.roleId && !roleOptions.some((r) => r.id === candidate.roleId)
+          ? candidate.roleId
+          : null;
+    if (missing) {
+      setFormError(tp("schedules.missingReferenceSave", { id: missing }));
+      return;
+    }
     const saved = await saveJob(candidate);
     if (saved) {
       setEditingJob(null);
+      setImportPreview(false);
       setFormError(null);
+    }
+  };
+
+  const readTaskFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      openEditor(importScheduleDefinition(await file.text()), true);
+    } catch (err) {
+      logWarn("schedules", "import_task_file_failed", err);
+      setFormError(
+        tp("schedules.invalidFile", {
+          reason: err instanceof Error ? err.message : (describeErrorSummary(err, tp) ?? ""),
+        }),
+      );
+    }
+  };
+
+  const runWithInput = async (jobId: string) => {
+    const submitted = runInputs[jobId] ?? "";
+    const record = await runNow(jobId, submitted.trim() || undefined);
+    // Only a completed run uses the input up; a failed one keeps it for another try.
+    if (record?.status === "completed") {
+      setRunInputs((inputs) => {
+        if (inputs[jobId] !== submitted) return inputs;
+        const next = { ...inputs };
+        delete next[jobId];
+        return next;
+      });
     }
   };
 
@@ -203,14 +253,39 @@ export function SchedulesDrawer({
   const body = (
     <div className="flex flex-col gap-3.5">
         <div className="flex items-center justify-between gap-2">
-          <Button
-            size="xs"
-            variant="accent"
-            onClick={() => openEditor(createBlankScheduleJob())}
-          >
-            <Plus className="h-3 w-3" />
-            {tp("schedules.newJob")}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="accent"
+              onClick={() =>
+                openEditor({ ...createBlankScheduleJob(), conversationId: activeConversationId })
+              }
+            >
+              <Plus className="h-3 w-3" />
+              {tp("schedules.newJob")}
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={editingJob !== null}
+              onClick={() => importInput.current?.click()}
+            >
+              <Upload className="h-3 w-3" />
+              {tp("schedules.importFile")}
+            </Button>
+            <input
+              ref={importInput}
+              type="file"
+              hidden
+              accept=".json,application/json"
+              aria-label={tp("schedules.importFile")}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                void readTaskFile(file);
+              }}
+            />
+          </div>
           <Button
             size="xs"
             variant="outline"
@@ -256,6 +331,11 @@ export function SchedulesDrawer({
 
         {editingJob ? (
           <div className="rounded-xl border border-accent-warm/35 bg-surface p-3.5 space-y-2.5 text-xs">
+            {importPreview && (
+              <p role="status" className="text-ink-secondary">
+                {tp("schedules.importPreview")}
+              </p>
+            )}
             <label className="block space-y-1">
               <span className="text-ink-secondary">
                 {tp("schedules.fieldName")}
@@ -300,6 +380,11 @@ export function SchedulesDrawer({
                   className="h-8 w-full rounded-lg border border-hairline bg-elevated px-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
                 >
                   <option value="">{tp("schedules.fieldSkillNone")}</option>
+                  {editingJob.skillId && !skills.some((s) => s.id === editingJob.skillId) && (
+                    <option value={editingJob.skillId}>
+                      {tp("schedules.missingReference", { id: editingJob.skillId })}
+                    </option>
+                  )}
                   {skills.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.title}
@@ -323,6 +408,11 @@ export function SchedulesDrawer({
                   className="h-8 w-full rounded-lg border border-hairline bg-elevated px-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
                 >
                   <option value="">{tp("schedules.fieldRoleNone")}</option>
+                  {editingJob.roleId && !roleOptions.some((r) => r.id === editingJob.roleId) && (
+                    <option value={editingJob.roleId}>
+                      {tp("schedules.missingReference", { id: editingJob.roleId })}
+                    </option>
+                  )}
                   {roleOptions.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
@@ -332,8 +422,30 @@ export function SchedulesDrawer({
               </label>
             </div>
 
+            <label className="block space-y-1">
+              <span className="text-ink-secondary">{tp("schedules.fieldModel")}</span>
+              <select
+                value={editingJob.model ?? ""}
+                onChange={(e) => setEditingJob({ ...editingJob, model: e.target.value || null })}
+                className="h-8 w-full rounded-lg border border-hairline bg-elevated px-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
+              >
+                <option value="">{tp("schedules.fieldModelConversation")}</option>
+                {editingJob.model && !models.some((m) => m.id === editingJob.model) && (
+                  <option value={editingJob.model}>
+                    {tp("schedules.missingReference", { id: editingJob.model })}
+                  </option>
+                )}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="flex items-center gap-2 text-ink-secondary">
               <Switch
+                disabled={importPreview}
                 checked={editingJob.enabled}
                 onCheckedChange={(enabled) => setEditingJob({ ...editingJob, enabled })}
                 label={tp("schedules.enableAutomatic")}
@@ -496,6 +608,7 @@ export function SchedulesDrawer({
                 variant="ghost"
                 onClick={() => {
                   setEditingJob(null);
+                  setImportPreview(false);
                   setFormError(null);
                 }}
               >
@@ -596,13 +709,29 @@ export function SchedulesDrawer({
                     )}
                   </div>
 
+                  <details className="text-xs text-ink-secondary">
+                    <summary className="cursor-pointer">{tp("schedules.onceInput")}</summary>
+                    <textarea
+                      rows={2}
+                      aria-label={tp("schedules.onceInput")}
+                      value={runInputs[job.id] ?? ""}
+                      placeholder={tp("schedules.onceHint")}
+                      disabled={isRunning}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setRunInputs((inputs) => ({ ...inputs, [job.id]: value }));
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-hairline bg-elevated p-2 text-xs text-ink-primary focus:border-accent-warm focus:outline-none"
+                    />
+                  </details>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2">
                     <div className="flex items-center gap-1.5">
                       <Button
                         size="xs"
                         variant="accent"
                         disabled={isRunning}
-                        onClick={() => void runNow(job.id)}
+                        onClick={() => void runWithInput(job.id)}
                       >
                         {isRunning ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -630,6 +759,21 @@ export function SchedulesDrawer({
                     </div>
 
                     <div className="flex items-center gap-1">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={tp("schedules.exportFile", { name: job.name })}
+                        title={tp("schedules.exportFile", { name: job.name })}
+                        onClick={() =>
+                          triggerTextDownload(
+                            exportScheduleDefinition(job),
+                            buildExportFilename(job.name, "json", { fallback: "noexp-task" }),
+                            "application/json",
+                          )
+                        }
+                      >
+                        <Download className="h-3 w-3" />
+                      </Button>
                       <Button
                         size="xs"
                         variant="ghost"

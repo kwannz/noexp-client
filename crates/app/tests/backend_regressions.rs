@@ -449,10 +449,15 @@ fn scheduler_timeout_cancels_orphan_run_and_desktop_forwarder_delivers_scheduler
             .expect("save schedule job");
 
         let started = Instant::now();
-        let rec =
-            execute_schedule_job_with_timeout(&ctx, &job.id, "manual", Duration::from_millis(250))
-                .await
-                .expect("schedule timeout returns record");
+        let rec = execute_schedule_job_with_timeout(
+            &ctx,
+            &job.id,
+            "manual",
+            None,
+            Duration::from_millis(250),
+        )
+        .await
+        .expect("schedule timeout returns record");
         assert_eq!(rec.status, "timed_out");
         assert_eq!(rec.error_code.as_deref(), Some("SCH-011"));
         assert!(started.elapsed() < Duration::from_secs(2));

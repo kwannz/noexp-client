@@ -438,6 +438,10 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     RunScheduleJobNow {
         job_id: String,
+        /// One-time text appended to this run's message only (CREAO-10); the job is unchanged.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        input: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     ListScheduleRuns {

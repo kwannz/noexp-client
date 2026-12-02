@@ -431,6 +431,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         &auth_headers,
         &Command::RunScheduleJobNow {
             job_id: ops_job.id.clone(),
+            input: None,
         },
     )
     .await;

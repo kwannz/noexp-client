@@ -178,6 +178,7 @@ fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_
             ctx.dispatch(
                 Command::RunScheduleJobNow {
                     job_id: job.id.clone(),
+                    input: None,
                 },
                 Arc::clone(&sink),
             )

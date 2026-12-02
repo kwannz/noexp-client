@@ -29,7 +29,8 @@ interface SchedulesStoreState {
   saveJob: (job: ScheduleJob) => Promise<ScheduleJob | null>;
   deleteJob: (jobId: string) => Promise<boolean>;
   toggleJob: (jobId: string, enabled: boolean) => Promise<void>;
-  runNow: (jobId: string) => Promise<ScheduleRunRecord | null>;
+  /** Runs the job now; `input` is added to this run's message only (CREAO-10). */
+  runNow: (jobId: string, input?: string) => Promise<ScheduleRunRecord | null>;
   loadRuns: (jobId: string) => Promise<void>;
 }
 
@@ -105,10 +106,10 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
     }
   },
 
-  runNow: async (jobId) => {
+  runNow: async (jobId, input) => {
     set({ runningJobId: jobId, error: null, notice: null });
     try {
-      const rec = await ipc.runScheduleJobNow(jobId);
+      const rec = await ipc.runScheduleJobNow(jobId, input);
       await get().loadRuns(jobId);
       await get().refresh();
       set({ runningJobId: null, notice: `ran:${rec.status}` });

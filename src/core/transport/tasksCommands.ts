@@ -41,10 +41,11 @@ export function createTasksTransport(callCommand: CommandInvoker) {
 
     async runScheduleJobNow(
       jobId: Args<"run_schedule_job_now">["jobId"],
+      input?: string | null,
     ): Promise<ScheduleRunRecord> {
       return callCommand({
         cmd: "run_schedule_job_now",
-        args: { jobId },
+        args: { jobId, input: input ?? null },
       });
     },
 

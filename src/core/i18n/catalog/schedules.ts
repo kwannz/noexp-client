@@ -261,4 +261,54 @@ export const schedulesCatalog = {
     zhCN: "运营专家",
     zhTW: "營運專家",
   },
+  "schedules.importFile": {
+    en: "Import task file",
+    zhCN: "导入任务文件",
+    zhTW: "匯入任務檔案",
+  },
+  "schedules.importPreview": {
+    en: "Imported from a task file. Check it and save: it is saved paused, and it runs in a new conversation of its own.",
+    zhCN: "已从任务文件导入。检查后保存：保存后处于暂停状态，并在一个新的独立对话中运行。",
+    zhTW: "已從任務檔案匯入。檢查後儲存：儲存後處於暫停狀態，並在一個新的獨立對話中執行。",
+  },
+  "schedules.invalidFile": {
+    en: "This is not a task file that can be imported: {reason}",
+    zhCN: "这个文件不是可导入的任务文件：{reason}",
+    zhTW: "這個檔案不是可匯入的任務檔案：{reason}",
+  },
+  "schedules.exportFile": {
+    en: "Export {name} as a task file",
+    zhCN: "将「{name}」导出为任务文件",
+    zhTW: "將「{name}」匯出為任務檔案",
+  },
+  "schedules.onceInput": {
+    en: "Extra input for this run only",
+    zhCN: "仅用于本次运行的补充内容",
+    zhTW: "僅用於本次執行的補充內容",
+  },
+  "schedules.onceHint": {
+    en: "Added after the prompt when you click Run now. The saved prompt does not change.",
+    zhCN: "点击“立即运行”时附加在提示词之后，不会修改已保存的提示词。",
+    zhTW: "點擊「立即執行」時附加在提示詞之後，不會修改已儲存的提示詞。",
+  },
+  "schedules.fieldModel": {
+    en: "Model",
+    zhCN: "模型",
+    zhTW: "模型",
+  },
+  "schedules.fieldModelConversation": {
+    en: "The conversation's model",
+    zhCN: "对话当前的模型",
+    zhTW: "對話目前的模型",
+  },
+  "schedules.missingReference": {
+    en: "{id} (not available here)",
+    zhCN: "{id}（此处不可用）",
+    zhTW: "{id}（此處不可用）",
+  },
+  "schedules.missingReferenceSave": {
+    en: "{id} is not available here. Choose another one, or none, before saving.",
+    zhCN: "{id} 在此处不可用。保存前请改选其他项或不选。",
+    zhTW: "{id} 在此處不可用。儲存前請改選其他項或不選。",
+  },
 } satisfies Catalog;
