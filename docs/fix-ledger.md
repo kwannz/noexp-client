@@ -493,3 +493,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### KERNEL-CAP-02（GOV-01）：kernel 上限按单个文件 1,500 行，不设合计上限
 
 2026-12-02 用户当面澄清 D3：kernel 上限按单个文件计，`crates/kernel/src` 下每个文件（含子目录）不超过 1,500 行，不设合计上限。[KERNEL-CAP-01](#kernel-cap-01) 的合计 2,500 行读法由本条取代。规则 15 改为 `scripts/check-kernel-files.mjs`，逐文件报告 `kernel-file-size`；全仓 1,000 行规则（规则 1）跳过 kernel 的 `.rs` 文件，每个文件只有一条体量规则。`scripts/metrics.mjs` 报告 kernel 合计（仅为测量）、最大 kernel 文件对 1,500 行，以及不含 kernel 的最大文件对 1,000 行。应用内代码指标原先显示“合计 / 2,500”和百分比，现只显示 kernel 合计行数；其最大文件与规则 10 得分也不再计入 kernel 文件（`crates/app/src/code_metrics.rs`）。`multitask_full_e2e` 去掉合计不超 2,500 的断言，保留合计大于 1,000 的测量断言。`tests/check-script.test.mjs` 的 `[KERNEL-CAP-02]` 在临时目录中用 1,500 + 1,200 + 子目录 900 行（合计 3,600）通过、子目录文件 1,501 行阻断、非 kernel 文件 1,001 行仍由规则 1 阻断，修前因没有该规则而失败；`code_metrics` 新增单测修前最大文件取到 1,200 行的 kernel 文件而失败。真实仓库把单文件上限临时改为 500 时 `node scripts/check.mjs` 报 `crates/kernel/src/types.rs` 534 行并以 1 退出，恢复后 0 错误。[ADR-012](integration-progress.md#adr-012)
+
+<a id="gc-mdl-01"></a>
+
+### GC-MDL-01（GC-01）：群成员的模型按最近一次同步的目录校验
+
+合入集成线后，保存群成员仍各自实时请求一次 `/v1/models` 并以 `NET-011` 拒绝目录外的模型，与会话、定时任务共用的唯一校验 `store::model_directory::require_offered`（[ADR-013](integration-progress.md#adr-013)）并存，且从未同步时也能保存非默认模型；`NET-011` 因此在两个生产文件里各有一种含义，`pnpm check` 规则 13 报错。修复：保存成员只经 `require_offered_model`，从未同步报 `MDL-001`，已同步但目录未列出报 `MDL-002`，均不保存。失败测试 `member_models_must_be_offered_by_the_synced_directory`：未同步时保存 `gpt-6-luna` 原先成功（红灯），修复后得到 `MDL-001`；同步只含 Terra 与 Astra 的目录后保存 Luna 得 `MDL-002`、保存 Astra 成功。原有两项群聊端到端测试与 `tests/group-chat-real.test.mjs` 改为先同步目录再保存成员，与界面只从已同步列表选模型一致。本轮开始时的实时目录检查保留，用于把已离开目录的成员标为不可用。红灯 `bench/results/integration-2026-12-02/gc-mdl-01-red.log`（本地证据，未入库） · 绿灯 `bench/results/integration-2026-12-02/gc-mdl-01-green.log`（本地证据，未入库）。

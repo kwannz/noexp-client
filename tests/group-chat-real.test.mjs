@@ -33,6 +33,7 @@ test("members answer over HTTP with their own models and the round result arrive
       { id: "t", name: "Terra", modelId: BENCH_MODEL, role: null, reasoningEffort: "default" },
       { id: "l", name: "Luna", modelId: LUNA, role: "verifier", reasoningEffort: "low" },
     ];
+    await client.command("sync_gateway_models");
     const saved = await client.command("save_group_bots", { conversationId: conversation.id, bots });
     assert.deepEqual(saved.map((bot) => [bot.id, bot.modelId, bot.role]), [["t", BENCH_MODEL, null], ["l", LUNA, "verifier"]]);
 

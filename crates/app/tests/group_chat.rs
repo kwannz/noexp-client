@@ -183,12 +183,13 @@ async fn round_scenarios() {
     let (tx, events) = mpsc::unbounded_channel();
     let sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| { let _sent = tx.send(event); });
     let mut h = Harness { ctx, gateway: Arc::clone(&gateway), conversation: conversation.clone(), events, sink };
+    h.ctx.dispatch(Command::SyncGatewayModels, Arc::clone(&h.sink)).await.expect("sync the directory members choose from");
 
     // Empty group and unknown models are refused before anything is sent.
     let empty = GroupMessageRequest { conversation_id: conversation.clone(), content: "hi".into(), mode: GroupMode::RoundRobin };
     assert!(h.ctx.dispatch(Command::SendGroupMessage { req: empty }, Arc::clone(&h.sink)).await.is_err());
     let unknown = h.ctx.dispatch(Command::SaveGroupBots { conversation_id: conversation.clone(), bots: vec![bot("x", "Ghost", "gpt-6-unknown")] }, Arc::clone(&h.sink)).await;
-    assert_eq!(unknown.expect_err("model outside the directory").code(), "NET-011");
+    assert_eq!(unknown.expect_err("model outside the directory").code(), "MDL-002");
     let members = vec![bot("a", "Astra", "gpt-6.2-astra"), bot("l", "Luna", "gpt-6-luna")];
     h.ctx.dispatch(Command::SaveGroupBots { conversation_id: conversation.clone(), bots: members.clone() }, Arc::clone(&h.sink)).await.expect("save members");
 
@@ -325,6 +326,7 @@ async fn member_memory_scenarios() {
     let (tx, events) = mpsc::unbounded_channel();
     let sink: Arc<dyn EventSink> = Arc::new(move |event: RunEvent| { let _sent = tx.send(event); });
     let mut h = Harness { ctx, gateway: Arc::clone(&gateway), conversation: conversation.clone(), events, sink };
+    h.ctx.dispatch(Command::SyncGatewayModels, Arc::clone(&h.sink)).await.expect("sync the directory members choose from");
 
     // Each member gets its own palace; saving again keeps it; an unknown palace is refused.
     let saved: Vec<GroupBot> = serde_json::from_value(h.ctx.dispatch(Command::SaveGroupBots {
@@ -438,4 +440,36 @@ async fn member_memory_scenarios() {
     let (_, round) = h.send("Luna, are you there?", GroupMode::Mention { bots: vec!["l".into()] }).await;
     assert!(matches!(&round.turns[0].end, GroupTurnEnd::Unavailable { reason } if reason.contains("palace")), "{:?}", round.turns);
     assert!(h.ctx.store.get_palace(&luna_palace).is_err(), "the deleted palace was not recreated");
+}
+
+/// GC-MDL-01: a member's model is checked against the last synced NOEXP directory, the same single
+/// check conversations and schedules use (`require_offered`, MDL-001 before any sync, MDL-002 when
+/// the synced list does not offer it), not by a second live lookup with its own error code.
+#[test]
+fn member_models_must_be_offered_by_the_synced_directory() {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(async {
+        let dir = tempfile::tempdir().expect("isolated application");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback gateway");
+        let address = listener.local_addr().expect("address");
+        let gateway = Arc::new(Gateway::default());
+        *gateway.directory.lock().unwrap() = vec!["gpt-6.1-terra", "gpt-6-luna"];
+        serve(listener, Arc::clone(&gateway));
+        let ctx = support::context(dir.path(), address, "local-fixture-only");
+        let conversation = ctx.store.create_conversation(Some("Group models".into()), None, None).expect("conversation").id;
+        let sink: Arc<dyn EventSink> = Arc::new(|_: RunEvent| {});
+        let save = |model: &'static str| ctx.dispatch(Command::SaveGroupBots {
+            conversation_id: conversation.clone(), bots: vec![bot("m", "Member", model)],
+        }, Arc::clone(&sink));
+
+        let unsynced = save("gpt-6-luna").await.expect_err("nothing synced yet");
+        assert_eq!(unsynced.code(), "MDL-001");
+        assert!(ctx.store.list_group_bots(&conversation).expect("members").is_empty(), "nothing was saved");
+
+        *gateway.directory.lock().unwrap() = vec!["gpt-6.1-terra", "gpt-6.2-astra"];
+        ctx.dispatch(Command::SyncGatewayModels, Arc::clone(&sink)).await.expect("sync directory");
+        let unlisted = save("gpt-6-luna").await.expect_err("not in the synced directory");
+        assert_eq!(unlisted.code(), "MDL-002");
+        let saved: Vec<GroupBot> = serde_json::from_value(save("gpt-6.2-astra").await.expect("listed model")).expect("members");
+        assert_eq!(saved.iter().map(|member| member.model_id.as_str()).collect::<Vec<_>>(), ["gpt-6.2-astra"]);
+    });
 }

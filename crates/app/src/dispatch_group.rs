@@ -1,7 +1,7 @@
 //! GC-01 group chat commands: members, rounds and the round stop.
 use std::sync::Arc;
 
-use kernel::{AppError, AppResult, ErrorClass, EventSink, GroupBot, GroupMessageRequest, GroupRoundStarted, MemoryBackendKind, PalaceConfig, Store as _};
+use kernel::{AppResult, EventSink, GroupBot, GroupMessageRequest, GroupRoundStarted, MemoryBackendKind, PalaceConfig, Store as _};
 
 use crate::wiring::AppContext;
 
@@ -10,17 +10,12 @@ impl AppContext {
         self.store.list_group_bots(conversation_id)
     }
 
-    /// Saves members only when every model is in the current key's directory and every role exists.
+    /// Saves members only when the last synced directory offers every model (GC-MDL-01, MDL-001/002)
+    /// and every role exists.
     /// GC-02: each member keeps its own memory palace; a new member gets one, created here.
     pub async fn save_group_bots(&self, conversation_id: &str, mut bots: Vec<GroupBot>) -> AppResult<Vec<GroupBot>> {
-        let config = self.store.get_config()?;
-        let directory = self.model_client.sync_gateway_models(&config).await?;
         for bot in &bots {
-            if !directory.iter().any(|model| model.id == bot.model_id.trim()) {
-                return Err(AppError::coded("NET-011", ErrorClass::UserFixable, format!(
-                    "{} is not in the NOEXP model directory for this key", bot.model_id.trim(),
-                )));
-            }
+            self.store.require_offered_model(&bot.model_id)?;
             if let Some(role) = bot.role.as_deref().filter(|role| !role.trim().is_empty()) {
                 core::run::role_resolution::resolve_agent_role(self.store.as_ref(), role)?;
             }
