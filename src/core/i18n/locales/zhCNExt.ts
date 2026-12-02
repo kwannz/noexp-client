@@ -777,4 +777,6 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "error.apiKeyWhitespace.next": "请只粘贴密钥本身（NOEXP 密钥以 sk- 开头），不要带其他文字。",
   "error.apiKeyTooLong.summary": "API 密钥超过了密钥可能的长度。未保存任何内容。",
   "error.apiKeyTooLong.next": "请只粘贴密钥本身（NOEXP 密钥以 sk- 开头），不要带其他文字。",
+  "lan.notice": "局域网模式：同一局域网内任何人打开此地址，无需登录即可在这台电脑上使用 noexp。要停止共享，请不带 --lan 或 --bind 重新启动服务端。",
+  "lan.unknown": "无法确认此页面是否可从局域网访问。如果服务端以 --lan 或 --bind 启动，同一局域网内任何人无需登录即可在这台电脑上使用 noexp。",
 };

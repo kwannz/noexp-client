@@ -771,6 +771,13 @@ export const ipc = {
   ...createWorkspaceTransport(callCommand),
   ...createComputerTransport(callCommand),
 
+  /** LAN-HARDEN-01: whether the server reports this Web shell as reachable from the local
+   * network. The desktop window is never served over the network. */
+  async webShellLanMode(): Promise<boolean> {
+    if (isTauriRuntime()) return false;
+    return httpClient.lanMode();
+  },
+
   async replayEvents(params: {
     runId?: string;
     sinceSeq?: number;

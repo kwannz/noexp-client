@@ -36,7 +36,8 @@ function httpGetStatus(port, urlPath) {
 }
 
 /**
- * @param {{binary:string, dataDir:string, distDir:string, dbName?:string, gatewayPort?:number, extraEnv?:NodeJS.ProcessEnv}} opts
+ * @param {{binary:string, dataDir:string, distDir:string, dbName?:string, gatewayPort?:number, extraEnv?:NodeJS.ProcessEnv, extraArgs?:string[]}} opts
+ * `extraArgs` are appended to the server command line (for example `["--lan"]`).
  * The db file is never named `noexp_workspace.db`: that name triggers a legacy-data migration
  * that copies from the user's real application-support directory.
  */
@@ -57,7 +58,7 @@ export async function startServer(opts) {
   const tSpawn = performance.now();
   let child;
   try {
-    child = spawn(opts.binary, ["--port", "0", "--db", dbPath, "--dist", opts.distDir], {
+    child = spawn(opts.binary, ["--port", "0", "--db", dbPath, "--dist", opts.distDir, ...(opts.extraArgs ?? [])], {
       cwd: opts.dataDir, env, stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {

@@ -121,6 +121,8 @@ async fn lan_dual_mode_allows_loopback_and_lan_host_while_rejecting_forged_host_
     )
     .await;
     assert_eq!(local_resp.status, 200, "loopback session issue failed: {}", local_resp.body);
+    let local_session: Value = serde_json::from_str(&local_resp.body).expect("session json");
+    assert_eq!(local_session["lanMode"], json!(true), "LAN mode is reported to the Web UI");
 
     // 2. Configured LAN Host + Origin ALSO works simultaneously
     let lan_host = format!("192.168.110.50:{port}");
@@ -339,33 +341,82 @@ async fn serving_a_native_context_is_rejected_before_binding_the_http_listener()
         "a native context must be rejected before attempting to bind the occupied port");
 }
 
+/// LAN-HARDEN-01 (decision D2): LAN exposure is only enabled by `--lan` / `--bind` typed on
+/// the command line. The removed environment routes must leave the real `server` binary on
+/// loopback even when `NOEXP_ALLOW_LAN=1` and `NOEXP_BIND_ADDR=0.0.0.0` are set.
 #[test]
-fn allow_lan_env_flag_uses_the_shared_vocabulary_and_rejects_unknown_values() {
-    const CHILD: &str = "NOEXP_GOV011_ALLOW_LAN_CHILD";
-    if let Some(raw) = std::env::var_os(CHILD) {
-        let result = ServerConfig::from_env();
-        if raw == "1" {
-            let cfg = result.expect("NOEXP_ALLOW_LAN=1 is accepted");
-            assert!(cfg.allow_lan && cfg.bind_addr.is_unspecified());
-        } else {
-            let err = result.expect_err("NOEXP_ALLOW_LAN=maybe must not silently stay on loopback");
-            assert!(err.contains("CFG-001") && err.contains("NOEXP_ALLOW_LAN"), "{err}");
-        }
-        return;
-    }
-    for raw in ["1", "maybe"] {
-        let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
-            .args(["--exact", "allow_lan_env_flag_uses_the_shared_vocabulary_and_rejects_unknown_values", "--nocapture"])
-            .env(CHILD, raw)
-            .env("NOEXP_ALLOW_LAN", raw)
-            .env_remove("NOEXP_BIND_ADDR")
-            .output()
-            .expect("run child test process");
-        assert!(
-            output.status.success(),
-            "{raw}\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+fn lan_environment_variables_do_not_expose_the_server_beyond_loopback() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let dir = tempdir().expect("tempdir");
+    let dist = dir.path().join("dist");
+    fs::create_dir_all(&dist).expect("dist");
+    fs::write(dist.join("index.html"), "<!doctype html><title>lan env</title>").expect("index.html");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_server"))
+        .args(["--port", "0", "--dist"])
+        .arg(&dist)
+        .arg("--db")
+        .arg(dir.path().join("lan-env.db"))
+        .env("NOEXP_ALLOW_LAN", "1")
+        .env("NOEXP_BIND_ADDR", "0.0.0.0")
+        .env("NOEXP_TEST_MODE", "1")
+        .env("NOEXP_SECRET_BACKEND", "file")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn server binary");
+    let mut reader = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut banner = String::new();
+    reader.read_line(&mut banner).expect("read banner");
+    let port: u16 = banner
+        .trim()
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_else(|| {
+            let _ = child.kill();
+            panic!("server did not announce a loopback address: {banner:?}")
+        });
+    let lan_ips = server::middleware::detect_local_lan_ipv4s();
+    let reachable_from_lan: Vec<String> = lan_ips
+        .iter()
+        .filter(|ip| {
+            std::net::TcpStream::connect_timeout(
+                &format!("{ip}:{port}").parse().expect("socket address"),
+                Duration::from_millis(500),
+            )
+            .is_ok()
+        })
+        .cloned()
+        .collect();
+    let session = std::net::TcpStream::connect(("127.0.0.1", port)).and_then(|mut s| {
+        use std::io::{Read, Write};
+        write!(s, "GET /api/auth/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")?;
+        let mut out = String::new();
+        s.read_to_string(&mut out)?;
+        Ok(out)
+    });
+    child.kill().expect("stop server");
+    child.wait().expect("reap server");
+    // Before LAN-HARDEN-01 the same banner write carried a second "LAN URL(s)" line.
+    let mut more = String::new();
+    reader.read_line(&mut more).expect("read the rest of the banner");
+
+    assert!(
+        banner.starts_with("noexp HTTP shell listening at http://127.0.0.1:"),
+        "{banner:?}"
+    );
+    assert!(
+        !more.contains("LAN"),
+        "the server must not announce LAN mode from environment variables: {more:?}"
+    );
+    assert!(
+        reachable_from_lan.is_empty(),
+        "the server must not accept connections on LAN addresses {reachable_from_lan:?}"
+    );
+    let session = session.expect("loopback session request");
+    let body = session.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or_default();
+    let json: Value = serde_json::from_str(body).unwrap_or_else(|_| panic!("session body: {session}"));
+    assert_eq!(json["lanMode"], json!(false), "the session must report loopback mode: {json}");
 }

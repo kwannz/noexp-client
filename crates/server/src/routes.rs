@@ -37,6 +37,9 @@ const EVENT_KEEPALIVE_SECS: u64 = 15;
 pub struct ServerState {
     pub(crate) ctx: AppContext,
     pub auth: AuthManager,
+    /// True when the shell was started with `--lan` or a non-loopback `--bind`; reported by
+    /// `GET /api/auth/session` so the Web UI shows its standing LAN notice (LAN-HARDEN-01).
+    pub(crate) lan_enabled: bool,
     pub dist_dir: PathBuf,
     pub shutdown_rx: watch::Receiver<bool>,
 }

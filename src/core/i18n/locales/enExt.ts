@@ -812,4 +812,6 @@ export const enExt = {
   "error.apiKeyWhitespace.next": "Paste only the key itself (NOEXP keys start with sk-), without any surrounding text.",
   "error.apiKeyTooLong.summary": "The API key is longer than a key can be. Nothing was saved.",
   "error.apiKeyTooLong.next": "Paste only the key itself (NOEXP keys start with sk-), without any surrounding text.",
+  "lan.notice": "LAN mode: anyone on your local network who opens this address can use noexp on this computer without signing in. To stop sharing, restart the server without --lan or --bind.",
+  "lan.unknown": "Could not confirm whether this page is reachable from your local network. If the server was started with --lan or --bind, anyone on the network can use noexp on this computer without signing in.",
 } as const;

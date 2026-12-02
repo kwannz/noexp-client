@@ -292,6 +292,9 @@ impl AuthManager {
 #[serde(rename_all = "camelCase")]
 pub struct SessionResponse {
     pub csrf_token: String,
+    /// LAN-HARDEN-01: true when this shell is reachable from the local network, where anyone
+    /// who opens it is issued a session without signing in (ADR-011).
+    pub lan_mode: bool,
 }
 
 /// `GET /api/auth/session`: returns the CSRF token of a valid session cookie, or issues a
@@ -303,7 +306,7 @@ pub async fn session_handler(
     if let Some(session_id) = extract_cookie(&headers, &state.auth.cookie_name) {
         match state.auth.lookup_session_csrf(&session_id) {
             Ok(Some(csrf_token)) => {
-                let mut resp = (StatusCode::OK, Json(SessionResponse { csrf_token })).into_response();
+                let mut resp = (StatusCode::OK, Json(SessionResponse { csrf_token, lan_mode: state.lan_enabled })).into_response();
                 resp.headers_mut()
                     .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 return resp;
@@ -320,7 +323,7 @@ pub async fn session_handler(
     }
     match state.auth.issue_session() {
         Ok((session_id, csrf_token)) => {
-            state.auth.session_response(Some(&session_id), Json(SessionResponse { csrf_token }))
+            state.auth.session_response(Some(&session_id), Json(SessionResponse { csrf_token, lan_mode: state.lan_enabled }))
         }
         Err(msg) => (
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -42,7 +42,7 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields and trigge
   const fetchMock = async (url) => {
     const u = String(url);
     if (u.endsWith("/api/auth/session")) {
-      return new Response(JSON.stringify({ csrfToken: "csrf-ok" }), {
+      return new Response(JSON.stringify({ csrfToken: "csrf-ok", lanMode: false }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -111,7 +111,7 @@ test("[Goal-1B] httpShell preserves structured AppErrorPayload fields and trigge
     fetchImpl: async (url) => {
       const u = String(url);
       if (u.endsWith("/api/auth/session")) {
-        return new Response(JSON.stringify({ csrfToken: "csrf-sse" }), {
+        return new Response(JSON.stringify({ csrfToken: "csrf-sse", lanMode: false }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
