@@ -28,6 +28,7 @@ pub mod sub_run_resources;
 pub mod sub_run_worktree;
 pub mod title_refinement;
 pub mod tool_batch;
+mod turn_loop;
 pub mod usage_tracker;
 mod workspace_execution;
 pub mod workspace_hooks;
