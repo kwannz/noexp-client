@@ -39,6 +39,28 @@
 - GOV-003 移除 Store 的 92 个默认 body，137 项契约由唯一 SqliteStore 完整实现；编译器拒绝不完整测试实现。原 CountingStore 转发器已删除，改用真实 SQLite 源表不可读及实际 Node 插件求和验证快照执行。该实验不声称统计全部数据库读次数。[编译约束红灯](../bench/results/integration-2026-12-02/noexp-gov003-required-store-red.log) · [SQLite 实验](../bench/results/integration-2026-12-02/noexp-gov003-plugin-real-green.log)
 - 更新原生 6/6；七包清单验证缺 MSI、缺签名、缺 DEB、架构错放、重复和混合版本均拒绝，并保留原清单。测试 MSI 为简化安装数据库，尚无 Windows 真机结果。[原生](../bench/results/integration-2026-12-02/noexp-native-updater-root.log) · [清单](../bench/results/integration-2026-12-02/noexp-release-manifest-root.log)
 
+<a id="int-main-01-acceptance"></a>
+## 集成检查点 INT-MAIN-01（main bd7762a 合入集成线，2026-12-02）
+
+验收口径：相对两侧基线的并集没有新增失败（main `bd7762a` 与集成线合并前 `d91bcc19`）。
+
+| 项目 | main 基线 | 集成线基线 | 检查点 `988261cf` |
+| --- | --- | --- | --- |
+| `pnpm check` / `tsc` | 通过 | 通过 | 通过（15 项，0 错 0 警） |
+| Node 测试 | 全过 | 310/311 | 311/312；唯一失败为 SSH-01-UI 390px 文件夹选择器测试，两侧基线已存在（选择器首次浏览的结果覆盖已输入路径，另立编号修复） |
+| Rust 全量 | 44 个失败 | 0 | 0 |
+| 严格基准必过项 | 50 过 / 3 败 / 2 跳 | 54 / 1 / 1 | 53 / 1 / 1；B7 与 S1 为两侧已有失败，必过项总数少 1 是 main 随 exchange 端点删除了 D5 |
+
+真机（Web，`http://127.0.0.1:3290`，临时数据目录，网关凭据取自该数据目录已保存的配置）：
+- 升级：v030 的库启动后执行 v032、v040，`schema_migrations` 记录 32 条，原有对话与多模型记录保留。
+- 会话：无解锁页，自动签发会话（AUTH-OPEN-01）。
+- 成功：gpt-6-luna 回复"42"并显示真实用量；新任务默认 gpt-6.1-terra，经环境切换器绑定本机文件夹后，模型调用工具读出 `notes.txt` 中的数字 7319。
+- 取消：长回复生成中点停止，约 1 秒内停下并标记"已停止"，发送按钮恢复。
+- 失败：终端执行 `cat missing-file.txt`，红色 stderr 并标出结束码 1。
+- 空状态：新任务首页、环境切换器列出本机与 SSH 配置里的主机。
+- 375px：无横向溢出。控制台只有重启前打开的旧页面包（旧资源名）的错误，当前包无错误；旧页面在新后端下崩溃为已知后续项。
+- 未测：桌面原生壳（本检查点未构建）、真实远端 Linux SSH（`noexp-accept` 尚未完成免密登录）、Windows 与 Linux 实机。
+
 <a id="migration-reservations"></a>
 ## 迁移版本预留
 
