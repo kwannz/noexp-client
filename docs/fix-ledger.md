@@ -531,3 +531,8 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### TEST-NAME-01（GOV-01）：AUTH-OPEN-01 之后仍按解锁流程命名的测试
 
 AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性令牌、解锁或令牌交换，与测试体实际执行的内容不符（AGENTS.md：测试名说覆盖了什么，测试体就必须真的执行到它）。只改名，不改行为：`http_shell.rs` 的 `auth_one_time_token_replay_csrf_and_refresh_session_recovery` 改为 `auth_session_issued_without_code_rejects_bad_csrf_and_recovers_on_refresh`，步骤注释按实际顺序重编为 1–5，第 1 步不再声称检查 `/api/auth/session` 的 401；`monitor_e2e.rs` 的 `phase1c_full_chain_web_unlock_…` 改为 `phase1c_full_chain_web_session_…`，变量 `ex_resp`/`ex_json` 改为 `session_resp`/`session_json`；`web_monitor_routes.rs` 的 `unlock1`/`unlock2` 改为 `tab1_session`/`tab2_session`；基准 A2 在组中止时的记分卡标题由 "Bootstrap handshake" 改为与正常路径一致的 "Issued session cookie + CSRF handshake"，`bench/run.mjs` 头注释不再写 bootstrap-token。i18n 文案中没有残留的解锁用语。命名项不要求先红后绿；改名后上述三个测试文件全部 9 项通过。
+<a id="stale-page-01"></a>
+
+### STALE-PAGE-01（UI-001）：服务端升级后，仍开着的旧页面用旧包渲染新后端的响应
+
+服务端升级后，之前打开的 Web 页面仍运行旧前端包，事件流重连到新后端后白屏，控制台报 `Cannot read properties of undefined (reading 'slice')`，记为 UI-001。出错处是旧包顶栏的 `activeModel.tags.slice(0, 2)`：GW-MODELS（b6cee7bc）从 `ModelSpec` 删除了 `tags`，新后端的模型不再带这个字段；当前源码已不再读取它，`src/core/bindings` 中也没有可选的列表字段被 `.slice` 读取，因此不加防御代码。旧包无法事后修复，修复针对当前及以后的前端：服务端此前没有任何构建标识（`CARGO_PKG_VERSION` 固定为 0.1.0，不能区分构建）。现在每次 `vite build` 生成一个构建标识，编译进前端包（`__NOEXP_BUILD__`）并写入 `dist/build-id.txt`；服务端在每次 `/api/events` 连接时读取它并放在 `x-noexp-build` 响应头里；页面在事件流每次（重新）连接时比较，不一致即停止事件流、不再重连，并显示不可关闭的"noexp 已更新，请重新加载后继续"横幅和重新加载按钮（三种语言）。开发服务器和不是 `vite build` 产出的 dist 没有标识，此时不比较并记一条警告。失败测试 `tests/stale-page-build.test.mjs`：真实服务端提供 `build-new`，构建相同的页面保持连接、无横幅；构建为 `build-old` 的页面出现横幅且事件流只连一次。修前因横幅组件与比较逻辑不存在而失败，修后通过；`tests/http-resync-real.test.mjs` 与 `cargo test -p server --test http_shell` 仍通过。真机双形态验收未做（本卡在隔离工作树中运行，无运行中的应用）。

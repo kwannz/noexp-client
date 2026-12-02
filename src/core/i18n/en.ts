@@ -24,6 +24,8 @@ export const en = {
   "update.loading": "Reading update settings…",
   "update.checking": "Checking…",
   "update.current": "You’re up to date.",
+  "staleBuild.message": "noexp was updated — reload to continue.",
+  "staleBuild.reload": "Reload",
   "app.title": "noexp",
   "home.question": "How can I help you?",
   "home.localWorkspace": "Local workspace",

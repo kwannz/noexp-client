@@ -25,6 +25,8 @@ export const zhTW: Dictionary = {
   "update.loading": "正在讀取更新設定…",
   "update.checking": "正在檢查…",
   "update.current": "已是最新版本。",
+  "staleBuild.message": "noexp 已更新，請重新載入後繼續。",
+  "staleBuild.reload": "重新載入",
   "app.title": "noexp",
   "home.question": "有什麼可以幫你的？",
   "home.localWorkspace": "本機工作區",

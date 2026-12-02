@@ -32,6 +32,10 @@ use crate::routes_monitor::{
 
 const APP_SHELL_CSP: &str = "default-src 'self'; script-src 'self' 'sha256-Ywot4q++OOlUntfAQSwQRX53pBHLjO6KPJvuxnGpcEA='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' http://127.0.0.1:* http://localhost:* data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const EVENT_KEEPALIVE_SECS: u64 = 15;
+/// Written by `vite build` next to the bundle it produced (see `vite.config.ts`).
+const DIST_BUILD_ID_FILE: &str = "build-id.txt";
+/// Response header on `/api/events` naming the build of the bundle this server now serves.
+const BUILD_HEADER: &str = "x-noexp-build";
 
 #[derive(Clone)]
 pub struct ServerState {
@@ -204,6 +208,7 @@ async fn events_handler(
         }
     };
 
+    let served_build = read_dist_build_id(&state.dist_dir).await;
     let since_stream_id = parse_last_event_id(&headers, &query);
     let sub = state.ctx.subscribe_events_from(since_stream_id);
     let shutdown_rx = state.shutdown_rx.clone();
@@ -311,7 +316,33 @@ async fn events_handler(
         axum::http::HeaderName::from_static("x-accel-buffering"),
         HeaderValue::from_static("no"),
     );
+    if let Some(build) = served_build {
+        resp_headers.insert(axum::http::HeaderName::from_static(BUILD_HEADER), build);
+    }
     resp
+}
+
+/// The build identity of the bundle in `dist_dir`, read on every stream connect so a page left
+/// open from an earlier build is told as soon as it reconnects. `None` when the directory holds
+/// no `vite build` output (a dist written by hand, or none at all); the page then has nothing
+/// to compare against.
+async fn read_dist_build_id(dist_dir: &Path) -> Option<HeaderValue> {
+    let path = dist_dir.join(DIST_BUILD_ID_FILE);
+    let raw = match tokio::fs::read_to_string(&path).await {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "dist build identity unreadable; pages cannot detect a stale bundle");
+            return None;
+        }
+    };
+    match HeaderValue::from_str(raw.trim()) {
+        Ok(value) if !value.is_empty() => Some(value),
+        _ => {
+            tracing::warn!(path = %path.display(), "dist build identity is empty or not a header value; pages cannot detect a stale bundle");
+            None
+        }
+    }
 }
 
 async fn static_dist_handler(

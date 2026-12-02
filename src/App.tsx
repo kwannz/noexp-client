@@ -24,6 +24,7 @@ import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
 import { extractErrorMessage } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
+import { StaleBuildBanner } from "@/app/StaleBuildBanner";
 import { requestSettingsClose } from "@/features/settings/SettingsDrawer";
 import { AppDrawers } from "@/app/AppDrawers";
 import { ComputerControlIndicator } from "@/features/computer/ComputerControlIndicator";
@@ -503,6 +504,7 @@ export function App() {
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
       {/* 52px Frosted-Glass Top Navbar */}
       <LanModeNotice />
+      <StaleBuildBanner />
       {config?.gatewayMigrationNotice && <div role="status" className="flex items-center justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
         <span>{t("settings.gatewayMigrated")}</span>
         <button type="button" onClick={() => openDrawerExclusive("settings")} className="text-accent-warm">{t("settings.title")}</button>
