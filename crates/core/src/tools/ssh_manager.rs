@@ -8,6 +8,9 @@ use uuid::Uuid;
 
 use crate::context::store_large_output;
 use crate::tools::backoff::exponential_backoff;
+#[path = "ssh_remote.rs"]
+mod remote;
+pub use remote::{SshRemoteFile, SshRemoteListing};
 use crate::tools::ssh_reconnect::{
     SshConnectionState, SshRuntimeRegistry, SSH_RECONNECTING_ERROR_MESSAGE,
     SSH_RECONNECT_BASE_BACKOFF, SSH_RECONNECT_MAX_BACKOFF, SSH_RECONNECT_MAX_DURATION,
@@ -122,6 +125,7 @@ impl SshManager {
             state,
             last_error,
             updated_at: cfg.updated_at.clone(),
+            remote_dir: cfg.remote_dir.clone(),
             forwards: snap.forwards,
             reconnect_attempt,
             reconnect_since,
@@ -360,7 +364,10 @@ impl SshManager {
                 "Invalid OpenSSH host alias '{alias}'"
             )));
         }
-        let saved = self.store.save_ssh_profile(profile)?;
+        // The remote working directory changes only through `set_remote_dir`, which checks it.
+        let mut profile = profile.clone();
+        profile.remote_dir = self.store.list_ssh_profiles()?.into_iter().find(|h| h.id == profile.id).and_then(|h| h.remote_dir);
+        let saved = self.store.save_ssh_profile(&profile)?;
         Ok(self.build_summary(saved, None, false).await)
     }
 
@@ -529,7 +536,7 @@ impl SshManager {
 
         let raw = match self
             .executor
-            .run_command(&host, clean_cmd, self.command_timeout, cancel_rx)
+            .run_command(&host, &remote::in_remote_dir(&host, clean_cmd), self.command_timeout, cancel_rx)
             .await
         {
             Ok(out) => out,
@@ -690,6 +697,7 @@ mod tests {
             label: "Staging".to_string(),
             read_only_mode: true,
             updated_at: String::new(),
+            remote_dir: None,
         };
         mgr.save_profile(&host).await.expect("save host");
         assert_eq!(probes(), 1, "save_profile probes once for returned summary");
@@ -725,7 +733,7 @@ mod tests {
 
         let mut host = SshHostConfig {
             id: "host-1".into(), alias: "staging-box".into(), label: "Staging".into(),
-            read_only_mode: true, updated_at: String::new(),
+            read_only_mode: true, updated_at: String::new(), remote_dir: None,
         };
         store.save_ssh_profile(&host).expect("store save");
         let listed = mgr.probe_profiles_cached().await.expect("listing after save");
@@ -857,6 +865,7 @@ mod tests {
             label: "Lab R12".to_string(),
             read_only_mode: true,
             updated_at: String::new(),
+            remote_dir: None,
         };
         mgr.save_profile(&host).await.expect("save");
         let connected = mgr.connect_profile("r12-host", true).await.expect("connect");

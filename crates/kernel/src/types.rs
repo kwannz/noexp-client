@@ -375,11 +375,12 @@ pub struct SshPortForward { pub local_port: u16, pub remote_port: u16, pub reque
 pub struct SshHostConfig {
     pub id: String, pub alias: String, pub label: String,
     #[serde(default = "default_true")] pub read_only_mode: bool, #[serde(default)] pub updated_at: String,
+    #[serde(default)] #[ts(optional = nullable)] pub remote_dir: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
 pub struct SshHostSummary {
     pub id: String, pub alias: String, pub label: String, pub read_only_mode: bool,
-    pub state: SshHostState, pub last_error: Option<String>, pub updated_at: String,
+    pub state: SshHostState, pub last_error: Option<String>, pub updated_at: String, #[serde(default)] #[ts(optional = nullable)] pub remote_dir: Option<String>,
     #[serde(default)] pub forwards: Vec<SshPortForward>, #[serde(default)] #[ts(optional = nullable)] pub reconnect_attempt: Option<u32>, #[serde(default)] #[ts(optional = nullable)] pub reconnect_since: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]

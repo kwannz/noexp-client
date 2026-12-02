@@ -13,7 +13,7 @@ impl SqliteStore {
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, alias, label, read_only_mode, updated_at
+                "SELECT id, alias, label, read_only_mode, updated_at, remote_dir
                  FROM ssh_hosts
                  ORDER BY label ASC, id ASC",
             )
@@ -29,7 +29,7 @@ impl SqliteStore {
     pub fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig> {
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT id, alias, label, read_only_mode, updated_at
+            "SELECT id, alias, label, read_only_mode, updated_at, remote_dir
              FROM ssh_hosts WHERE id = ?1",
             params![profile_id],
             row_to_ssh_host,
@@ -67,19 +67,21 @@ impl SqliteStore {
             label,
             read_only_mode: profile.read_only_mode,
             updated_at: Utc::now().to_rfc3339(),
+            remote_dir: profile.remote_dir.clone(),
         };
 
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT OR REPLACE INTO ssh_hosts (
-                id, alias, label, read_only_mode, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                id, alias, label, read_only_mode, updated_at, remote_dir
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 saved.id,
                 saved.alias,
                 saved.label,
                 if saved.read_only_mode { 1_i64 } else { 0_i64 },
                 saved.updated_at,
+                saved.remote_dir,
             ],
         )
         .db()?;
@@ -103,5 +105,6 @@ fn row_to_ssh_host(row: &Row<'_>) -> rusqlite::Result<SshHostConfig> {
         label: row.get(2)?,
         read_only_mode: ro != 0,
         updated_at: row.get(4)?,
+        remote_dir: row.get(5)?,
     })
 }

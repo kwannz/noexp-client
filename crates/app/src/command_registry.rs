@@ -178,6 +178,9 @@ command_table! {
     direct "add_ssh_port_forward", AddSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.add_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?;
     direct "cancel_ssh_port_forward", CancelSshPortForward { profile_id, local_port, remote_port } => |ctx, sink| ctx.cancel_ssh_port_forward(&profile_id, local_port, remote_port, sink.as_ref()).await?;
     direct "execute_ssh_command", ExecuteSshCommand { req } => |ctx, sink| ctx.execute_ssh_command(req, sink.as_ref()).await?;
+    direct "set_ssh_remote_dir", SetSshRemoteDir { profile_id, remote_dir } => |ctx, sink| ctx.set_ssh_remote_dir(&profile_id, remote_dir.as_deref(), sink.as_ref()).await?;
+    direct "list_ssh_remote_dir", ListSshRemoteDir { profile_id, path } => |ctx| ctx.ssh.list_remote_dir(&profile_id, path.as_deref()).await?;
+    direct "read_ssh_remote_file", ReadSshRemoteFile { profile_id, path } => |ctx| ctx.ssh.read_remote_file(&profile_id, &path).await?;
     direct "get_run_trace", GetRunTrace { run_id, conversation_id, limit } => |ctx| ctx.get_run_trace(run_id.as_deref(), conversation_id.as_deref(), limit)?;
     direct "report_client_log", ReportClientLog { entry } => |ctx| ctx.report_client_log(&entry)?;
     // --- Memory Palaces, Browser Profiles/Site Permissions & Capabilities ---

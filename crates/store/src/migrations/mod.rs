@@ -33,6 +33,7 @@ mod v026_run_trace_order;
 mod v027_chat_drafts;
 mod v028_schedule_model;
 mod v029_fanout_reported_usage;
+mod v032_ssh_remote_dir;
 
 pub struct Migration {
     pub version: u32,
@@ -154,9 +155,10 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 27, name: "chat_drafts", apply: v027_chat_drafts::apply },
     Migration { version: 28, name: "schedule_model", apply: v028_schedule_model::apply },
     Migration { version: 29, name: "fanout_reported_usage", apply: v029_fanout_reported_usage::apply },
+    Migration { version: 32, name: "ssh_remote_dir", apply: v032_ssh_remote_dir::apply },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 29;
+pub const LATEST_SCHEMA_VERSION: u32 = 32;
 
 /// Ensures `schema_migrations` exists and applies all pending migrations in ascending
 /// version order inside individual transactions. Returns the final schema version.

@@ -184,6 +184,7 @@ impl LocalSshd {
             label: "Local OpenSSH".into(),
             read_only_mode: true,
             updated_at: String::new(),
+            remote_dir: None,
         }
     }
 }

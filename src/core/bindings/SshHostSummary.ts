@@ -2,4 +2,4 @@
 import type { SshHostState } from "./SshHostState";
 import type { SshPortForward } from "./SshPortForward";
 
-export type SshHostSummary = { id: string, alias: string, label: string, readOnlyMode: boolean, state: SshHostState, lastError: string | null, updatedAt: string, forwards: Array<SshPortForward>, reconnectAttempt?: number | null, reconnectSince?: string | null, };
+export type SshHostSummary = { id: string, alias: string, label: string, readOnlyMode: boolean, state: SshHostState, lastError: string | null, updatedAt: string, remoteDir?: string | null, forwards: Array<SshPortForward>, reconnectAttempt?: number | null, reconnectSince?: string | null, };

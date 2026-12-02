@@ -46,6 +46,17 @@ impl AppContext {
         Ok(saved)
     }
 
+    pub async fn set_ssh_remote_dir(
+        &self,
+        profile_id: &str,
+        remote_dir: Option<&str>,
+        sink: &dyn EventSink,
+    ) -> AppResult<SshHostSummary> {
+        let summary = self.ssh.set_remote_dir(profile_id, remote_dir).await?;
+        sink.emit(RunEvent::SshStatusUpdated(summary.clone()));
+        Ok(summary)
+    }
+
     pub fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool> {
         self.ssh.delete_profile(profile_id)
     }
