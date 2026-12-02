@@ -9,9 +9,6 @@ import { selectChatDraft, useChatStore } from "@/features/chat/store";
 const SAVE_DELAY_MS = 500;
 /** One save at a time per conversation, so each save starts from the revision the previous one returned. */
 const saveChains = new Map<string, Promise<void>>();
-/** The save each conversation has on the wire right now: the text it sends and the revision it will store. */
-const inFlight = new Map<string, StoredChatDraft>();
-
 /** The regular saves the composer sends while the page stays open. */
 const liveTransport: DraftTransport = {
   saveConversationDraft: (args) => ipc.saveConversationDraft(args),
@@ -35,13 +32,9 @@ async function save(
   known: StoredChatDraft,
   handlers: DraftPersistenceHandlers,
 ): Promise<void> {
-  inFlight.set(conversationId, { text, revision: known.revision + 1 });
   try {
     const result = await saveDraftText(transport, conversationId, text, known);
-    useChatStore.getState().updateDraft(conversationId, (current) => ({
-      // A page-hide save may answer after a later one; the stored revision only moves forward.
-      persisted: current.persisted && current.persisted.revision > result.saved.revision ? current.persisted : result.saved,
-    }));
+    useChatStore.getState().updateDraft(conversationId, { persisted: result.saved });
     if (result.replacedOtherEdit) handlers.onReplacedOtherEdit();
   } catch (err) {
     if (parseAppError(err).code === "STO-404") {
@@ -51,16 +44,19 @@ async function save(
     }
     logError("chat", "draft_save_failed", err);
     handlers.onSaveFailed(err);
-  } finally {
-    if (inFlight.get(conversationId)?.text === text) inFlight.delete(conversationId);
   }
 }
 
-function queueSave(conversationId: string, handlers: DraftPersistenceHandlers): Promise<void> {
+/**
+ * Queues a save of the conversation's current unsent text behind the one already queued or
+ * on the wire, and reads the text and revision only when its turn comes. A save sent next to
+ * another one could land first and then be overwritten by the older save's conflict retry.
+ */
+function queueSave(conversationId: string, handlers: DraftPersistenceHandlers, transport = liveTransport): Promise<void> {
   const run = async () => {
     const { persisted, text } = selectChatDraft(useChatStore.getState(), conversationId);
     if (!persisted || text === persisted.text) return;
-    await save(liveTransport, conversationId, text, persisted, handlers);
+    await save(transport, conversationId, text, persisted, handlers);
   };
   const next = (saveChains.get(conversationId) ?? Promise.resolve()).then(run);
   saveChains.set(conversationId, next);
@@ -68,18 +64,12 @@ function queueSave(conversationId: string, handlers: DraftPersistenceHandlers): 
 }
 
 /**
- * Sends the unsent text now, without waiting for the typing pause or a save already on
- * the wire: a reloading or closing page runs neither the timer nor React's cleanup, and
- * cannot wait for a response. When a save is on the wire this one builds on the revision
- * that save will store.
+ * Saves the unsent text without waiting for the typing pause: a reloading or closing page
+ * runs neither the timer nor React's cleanup. With nothing on the wire the save starts in the
+ * same event, as a request that outlives the page; otherwise it follows the save on the wire.
  */
 function flushOnHide(conversationId: string, handlers: DraftPersistenceHandlers): void {
-  const { persisted, text } = selectChatDraft(useChatStore.getState(), conversationId);
-  if (!persisted) return;
-  const known = inFlight.get(conversationId) ?? persisted;
-  if (text === known.text) return;
-  const next = save(unloadTransport, conversationId, text, known, handlers);
-  saveChains.set(conversationId, next);
+  void queueSave(conversationId, handlers, unloadTransport);
 }
 
 /**

@@ -21,12 +21,14 @@ async function until(check, description, timeout = 15000) {
   assert.fail(description);
 }
 
-// A full-page reload runs neither the typing-pause timer nor React's unmount cleanup, so the
-// composer must hand its unsent text to the server while the page is being hidden.
-test("[SIDE-01] a full-page reload right after typing keeps the parent and side unsent text", async (t) => {
+/**
+ * Starts a real server and an isolated Chromium on the built app, opens `parent`, and hands the
+ * test the page and helpers. Returns false when no test Chromium is available.
+ */
+async function withApp(t, prefix, body) {
   const executable = chromiumExecutable();
-  if (!executable) return t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN");
-  const dir = await mkdtemp(path.join(tmpdir(), "noexp-side-reload-"));
+  if (!executable) { t.skip("Requires a separate test Chromium profile; set NOEXP_TEST_CHROMIUM_BIN"); return; }
+  const dir = await mkdtemp(path.join(tmpdir(), prefix));
   const gateway = await createGateway();
   let server, client, browser;
   try {
@@ -39,7 +41,6 @@ test("[SIDE-01] a full-page reload right after typing keeps the parent and side 
     const page = await browser.open("about:blank");
     await page.call("Page.enable");
     await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
-    const wide = "main", side = 'section[aria-label="Side chat"]';
     const textIn = (scope) => page.evaluate(`document.querySelector(${JSON.stringify(scope + " textarea")})?.value ?? null`);
     const clickButton = async (scope, label) => {
       const point = await until(() => page.evaluate(`(() => {
@@ -62,13 +63,68 @@ test("[SIDE-01] a full-page reload right after typing keeps the parent and side 
       assert.equal(await textIn(scope), content);
     };
     const ready = () => until(() => page.evaluate('[...document.querySelectorAll("main button")].some((b) => b.textContent.trim() === "Open a side chat" && !b.disabled)'), "The parent should load");
+    const stored = async (id) => (await client.command("get_conversation_tree", { conversationId: id })).draft;
     await page.call("Page.navigate", { url: server.baseUrl + "/#token=" + encodeURIComponent(server.accessCode) });
     await ready();
+    await body({ page, client, parent, textIn, clickButton, type, ready, stored });
+  } finally {
+    client?.close();
+    await browser?.stop();
+    await server?.stop();
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Holds the page's next draft save at the browser until `release()`; every other command passes. */
+async function holdNextDraftSave(page) {
+  const paused = [];
+  let held = null;
+  page.on("Fetch.requestPaused", (event) => {
+    if (!held && event.request.postData?.includes('"save_conversation_draft"')) {
+      held = event.requestId;
+      return;
+    }
+    paused.push(page.call("Fetch.continueRequest", { requestId: event.requestId }).catch(() => {}));
+  });
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*/api/command", requestStage: "Request" }] });
+  return {
+    held: () => held,
+    release: () => page.call("Fetch.continueRequest", { requestId: held }),
+  };
+}
+
+/** Every draft save the page completes, in the order the server answered, as `{ text, revision }`. */
+async function recordDraftSaves(page) {
+  const bodies = new Map();
+  const saves = [];
+  page.on("Network.requestWillBeSent", (event) => {
+    const body = event.request.postData;
+    if (body?.includes('"save_conversation_draft"')) bodies.set(event.requestId, JSON.parse(body).args.text);
+  });
+  page.on("Network.responseReceived", (event) => {
+    if (bodies.has(event.requestId)) saves.push({ requestId: event.requestId, status: event.response.status });
+  });
+  await page.call("Network.enable");
+  return async () => {
+    const done = [];
+    for (const save of saves.filter((entry) => entry.status === 200)) {
+      const { body } = await page.call("Network.getResponseBody", { requestId: save.requestId });
+      done.push(JSON.parse(body));
+    }
+    return done;
+  };
+}
+
+// A full-page reload runs neither the typing-pause timer nor React's unmount cleanup, so the
+// composer must hand its unsent text to the server while the page is being hidden.
+test("[SIDE-01] a full-page reload right after typing keeps the parent and side unsent text", async (t) => {
+  await withApp(t, "noexp-side-reload-", async ({ page, client, parent, textIn, clickButton, type, ready, stored }) => {
+    const wide = "main", side = 'section[aria-label="Side chat"]';
     await clickButton(wide, "Open a side chat");
     const child = await until(async () => (await client.command("list_conversations", { query: null }))
       .find((c) => c.parentConversationId === parent.id), "Opening the side chat should create its persisted child");
     await until(() => page.evaluate(`document.querySelector(${JSON.stringify(side + " textarea")})?.checkVisibility()`), "The side composer should be visible");
-    const stored = async (id) => (await client.command("get_conversation_tree", { conversationId: id })).draft.text;
 
     await type(side, "Side text typed just before reload");
     await type(wide, "Parent text typed just before reload");
@@ -77,18 +133,38 @@ test("[SIDE-01] a full-page reload right after typing keeps the parent and side 
     assert.ok(Date.now() - typedAt < 100, "The reload must start inside the typing pause");
 
     // The server has both texts before the reloaded page has read anything back.
-    await until(async () => await stored(parent.id) === "Parent text typed just before reload"
-      && await stored(child.id) === "Side text typed just before reload",
+    await until(async () => (await stored(parent.id)).text === "Parent text typed just before reload"
+      && (await stored(child.id)).text === "Side text typed just before reload",
     "The unloading page must deliver both unsent drafts to the server", 5000);
     await ready();
     await until(async () => await textIn(wide) === "Parent text typed just before reload", "The parent composer must show its unsent text after reload");
     await clickButton(wide, "Open a side chat");
     await until(async () => await textIn(side) === "Side text typed just before reload", "The side composer must show its unsent text after reload");
-  } finally {
-    client?.close();
-    await browser?.stop();
-    await server?.stop();
-    await gateway.close();
-    await rm(dir, { recursive: true, force: true });
-  }
+  });
+});
+
+// The page-hide save must wait for the save already on the wire: sent alongside it, the older
+// save's conflict retry lands last and puts the older text back on top of the newer one.
+test("[SIDE-01] a page-hide save waits for the save on the wire so the newer text is stored last", async (t) => {
+  await withApp(t, "noexp-side-flush-order-", async ({ page, parent, textIn, type, stored }) => {
+    const saves = await recordDraftSaves(page);
+    const gate = await holdNextDraftSave(page);
+    await type("main", "Older text");
+    await until(() => gate.held(), "The typing-pause save should go out and be held on the wire");
+    await type("main", "Newer text");
+    // The page is hidden before the next typing pause ends, while the older save is still on the wire.
+    await page.evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }))');
+    await delay(300);
+    await gate.release();
+
+    await until(async () => (await stored(parent.id)).text === "Newer text", "The newer text must be stored");
+    await delay(1000);
+    const history = await saves();
+    const newest = history.findIndex((save) => save.text === "Newer text");
+    assert.ok(newest >= 0, "The newer text must be saved");
+    assert.deepEqual(history.slice(newest).map((save) => save.text), ["Newer text"],
+      `Nothing may be stored on top of the newer text; saves were ${JSON.stringify(history)}`);
+    assert.deepEqual(await stored(parent.id), history.at(-1));
+    assert.equal(await textIn("main"), "Newer text");
+  });
 });
