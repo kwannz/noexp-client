@@ -62,6 +62,7 @@ impl EventSink for SequencingSink {
             | RunEvent::TerminalStreamChunk(_)
             | RunEvent::QueueUpdated(_)
             | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+            | RunEvent::GroupRound(_)
             | RunEvent::ConversationTitleUpdated(_) => {}
         }
         self.inner.emit(event);
@@ -121,6 +122,7 @@ impl PendingStreamEvent {
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
                 | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Reasoning(buf) => match incoming {
@@ -148,6 +150,7 @@ impl PendingStreamEvent {
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
                 | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
             Self::Terminal(buf) => match incoming {
@@ -175,6 +178,7 @@ impl PendingStreamEvent {
                 | RunEvent::QueueUpdated(_)
                 | RunEvent::UsageUpdate(_)
                 | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+                | RunEvent::GroupRound(_)
                 | RunEvent::ConversationTitleUpdated(_) => false,
             },
         }
@@ -340,6 +344,7 @@ impl CoalescingEventSink {
             | RunEvent::QueueUpdated(_)
             | RunEvent::UsageUpdate(_)
             | RunEvent::ConversationWorkspaceCreated(_) | RunEvent::ComputerControl(_)
+            | RunEvent::GroupRound(_)
             | RunEvent::ConversationTitleUpdated(_)) => Err(other),
         }
     }

@@ -90,6 +90,18 @@ impl Store for SqliteStore {
         TreeEngine::new(self.clone()).get_active_path(conversation_id)
     }
 
+    fn list_group_bots(&self, conversation_id: &str) -> AppResult<Vec<kernel::GroupBot>> {
+        self.read_group_bots(conversation_id)
+    }
+
+    fn save_group_bots(&self, conversation_id: &str, bots: &[kernel::GroupBot]) -> AppResult<()> {
+        self.replace_group_bots(conversation_id, bots)
+    }
+
+    fn add_bot_reply(&self, conversation_id: &str, parent_id: &str, bot: &kernel::GroupBot, content: String) -> AppResult<MessageNode> {
+        self.insert_bot_reply(conversation_id, parent_id, bot, content)
+    }
+
     fn add_message_branch(
         &self,
         conversation_id: &str,

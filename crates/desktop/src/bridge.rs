@@ -344,6 +344,23 @@ pub async fn cancel_run(
 }
 
 #[tauri::command]
+pub async fn list_group_bots(app: AppHandle, state: State<'_, AppContext>, conversation_id: String) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::ListGroupBots { conversation_id }).await
+}
+#[tauri::command]
+pub async fn save_group_bots(app: AppHandle, state: State<'_, AppContext>, conversation_id: String, bots: Vec<kernel::GroupBot>) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SaveGroupBots { conversation_id, bots }).await
+}
+#[tauri::command]
+pub async fn send_group_message(app: AppHandle, state: State<'_, AppContext>, req: kernel::GroupMessageRequest) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::SendGroupMessage { req }).await
+}
+#[tauri::command]
+pub async fn cancel_group_round(app: AppHandle, state: State<'_, AppContext>, round_id: String) -> AppResult<Value> {
+    dispatch_tauri(app, state, Command::CancelGroupRound { round_id }).await
+}
+
+#[tauri::command]
 pub async fn list_browser_spaces(
     app: AppHandle,
     state: State<'_, AppContext>,

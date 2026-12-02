@@ -59,7 +59,8 @@ function lastUserText(body) {
  *   hang (accept, never answer), jsonBody (send a plain JSON body with `status`),
  *   rawBody (send raw text), toolCalls[{id,name,arguments}], usage (false to omit).
  */
-export async function createGateway() {
+/** `models` lists the directory; generation accepts any of them (default: Terra only). */
+export async function createGateway({ models = [BENCH_MODEL] } = {}) {
   const requests = [];
   const model = BENCH_MODEL;
   const handlers = new Map();
@@ -139,7 +140,7 @@ export async function createGateway() {
         rec.status = 200;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(script?.jsonBody ?? {
-          object: "list", data: [directoryEntry(model)],
+          object: "list", data: models.map((id) => directoryEntry(id)),
         }));
       }
       rec.completed = true;
@@ -176,7 +177,7 @@ export async function createGateway() {
     rec.estimatedInputTokens = validInput ? estimateTokens(JSON.stringify({
       instructions: request.instructions, input: request.input, tools: request.tools,
     })) : null;
-    if (req.method !== "POST" || request.model !== model || !validInput) {
+    if (req.method !== "POST" || !models.includes(request.model) || !validInput) {
       rec.status = 400;
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Expected a terra Responses request with input items" } }));
@@ -260,7 +261,7 @@ export async function createGateway() {
     const inputTokens = rec.estimatedInputTokens;
     const outputTokens = estimateTokens(fullText);
     const response = {
-      object: "response", id: responseId, created_at: Math.floor(Date.now() / 1000), model,
+      object: "response", id: responseId, created_at: Math.floor(Date.now() / 1000), model: rec.model ?? model,
       status: "completed", output: [message, ...calls], error: null, incomplete_details: null,
       ...(script.usage === false ? {} : { usage: script.usage ?? { input_tokens: inputTokens,
         output_tokens: outputTokens, total_tokens: inputTokens + outputTokens } }),

@@ -161,6 +161,8 @@ impl RunEngine {
         let model_id_arc = Arc::new(prepared.model_id.clone());
         let enable_thinking = prepared.enable_thinking;
         let enable_browser = prepared.enable_browser;
+        // GC-02: a member may only run the tools it was offered, even if the model calls others.
+        let member_turn = Arc::new(prepared.bot_turn.clone());
         let cancel_rx_proto = prepared.cancel_rx.clone();
         let remaining_steps = loop_guard.remaining_steps();
         let remaining_duration: Duration = loop_guard.remaining_duration();
@@ -203,10 +205,15 @@ impl RunEngine {
                 let model_id = Arc::clone(&model_id_arc);
                 let mut cancel_rx = cancel_rx_proto.clone();
                 let sink_ref = Arc::clone(&sink_c);
+                let member_turn = Arc::clone(&member_turn);
                 async move {
                     let tl_span = tool_span(&run_id, turn, step, &tc.name);
                     let started = Instant::now();
-                    let outcome = if tc.name == "delegate" {
+                    let refusal = member_turn.as_ref().as_ref().and_then(|member| member.refusal(&tc.name));
+                    let outcome = if let Some(refusal) = refusal {
+                        tracing::warn!(code = "RUN-084", tool = %tc.name, run_id = %run_id, "Group member tool call refused");
+                        Ok(ToolExecOutcome::Output(refusal))
+                    } else if tc.name == "delegate" {
                         if *cancel_rx.borrow() {
                             Ok(ToolExecOutcome::Cancelled(None))
                         } else if let Some(ref exec) = runner.delegate_executor {

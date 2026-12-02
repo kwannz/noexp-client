@@ -51,6 +51,7 @@ import {
 } from "@/features/chat/virtualList";
 import { createAutoFollowScrollController } from "@/features/chat/autoFollowScroll";
 import { logWarn } from "@/core/log";
+import { useGroupStore } from "@/features/chat/groupStore";
 
 interface ChatStreamProps {
   emptyView: "examples" | "main" | "side" | null;
@@ -113,6 +114,7 @@ export function ChatStream({
   workflowPlanSlot,
 }: ChatStreamProps) {
   const { t, locale } = useI18n();
+  const groupBots = useGroupStore((state) => (conversationId ? state.groups[conversationId]?.bots : undefined));
   const tr = t;
   const { referenceIds, referenceEnd } = useMemo(() => {
     const referenceIds = new Set<string>();
@@ -710,6 +712,7 @@ export function ChatStream({
                 <div key={msg.id} className="space-y-2">
                   <ChatMessageItem
                     msg={msg}
+                    botName={msg.botId ? groupBots?.find((bot) => bot.id === msg.botId)?.name : undefined}
                     parentId={parent ? parent.id : null}
                     siblings={siblings}
                     siblingIndex={siblingIndex}

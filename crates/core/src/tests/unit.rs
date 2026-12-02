@@ -145,6 +145,7 @@ async fn browser_tool_declarations_and_execution_reject_eval_js() {
         should_refine_title: false,
         cancel_rx,
         pending_user_inputs: Vec::new(),
+        bot_turn: None,
         directory_wait: std::time::Duration::ZERO,
         enqueued_at: std::time::Instant::now(),
     };

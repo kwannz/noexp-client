@@ -23,6 +23,7 @@ fn make_node(
         active_child_id: None,
         role,
         model: None,
+        bot_id: None,
         content: content.to_string(),
         reasoning: None,
         reasoning_duration_ms: None,

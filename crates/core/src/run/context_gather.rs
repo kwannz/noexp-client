@@ -781,6 +781,7 @@ mod tests {
             should_refine_title: false,
             cancel_rx: cancel_rx.clone(),
             pending_user_inputs: Vec::new(),
+            bot_turn: None,
             directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         };
@@ -792,6 +793,7 @@ mod tests {
             active_child_id: None,
             role: MessageRole::User,
             model: None,
+            bot_id: None,
             content: "Check project status and recalled facts".to_string(),
             reasoning: None,
             reasoning_duration_ms: None,

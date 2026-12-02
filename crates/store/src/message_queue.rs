@@ -398,7 +398,7 @@ impl SqliteStore {
             }
             let node = MessageNode {
                 id: item.id, conversation_id: conversation_id.clone(), parent_id: Some(parent),
-                children_ids: Vec::new(), active_child_id: None, role: MessageRole::User, model: None,
+                children_ids: Vec::new(), active_child_id: None, role: MessageRole::User, model: None, bot_id: None,
                 content: item.content, reasoning: None, reasoning_duration_ms: None, muted_from_context: false,
                 token_count: 0, attachments: item.attachments, token_usage: None, created_at: now.clone(),
             };

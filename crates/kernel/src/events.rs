@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 use crate::error::{AppError, AppResult, ErrorClass};
+use crate::group::GroupRoundPayload;
 use crate::types::{
     AskRequest, BackgroundTaskInfo, BrowserSpaceState, GlobalConfig, MemoryEntry, MessageQueueSnapshot, ReasoningEffort, RunPhase, SshHostSummary, TokenBudget, TokenUsage,
 };
@@ -95,6 +96,7 @@ run_events! {
     "conversation:title_updated" => ConversationTitleUpdated(ConversationTitleUpdatedPayload),
     "conversation:workspace_created" => ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
     "computer:control" => ComputerControl(ComputerControlPayload),
+    "group:round" => GroupRound(GroupRoundPayload),
 }
 
 impl RunEvent {
@@ -104,7 +106,7 @@ impl RunEvent {
             Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()), Self::UsageUpdate(p) => Some(p.run_id.as_str()),
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
             | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_) | Self::ComputerControl(_) => None,
+            | Self::ConversationWorkspaceCreated(_) | Self::ComputerControl(_) | Self::GroupRound(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -113,7 +115,7 @@ impl RunEvent {
             Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq, Self::UsageUpdate(p) => p.seq,
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
             | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_) | Self::ComputerControl(_) => None,
+            | Self::ConversationWorkspaceCreated(_) | Self::ComputerControl(_) | Self::GroupRound(_) => None,
         }
     }
 }

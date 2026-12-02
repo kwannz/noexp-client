@@ -156,6 +156,10 @@ command_table! {
     direct "send_message", SendMessage { req } => |ctx, sink| ctx.send_message(req, Arc::clone(&sink))?;
     direct "retry_message_with_model", RetryMessageWithModel { req } => |ctx, sink| ctx.retry_message_with_model(req, Arc::clone(&sink))?;
     direct "cancel_run", CancelRun { run_id } => |ctx| ctx.cancel_run(&run_id);
+    blocking "list_group_bots", ListGroupBots { conversation_id } => |ctx| ctx.list_group_bots(&conversation_id)?;
+    direct "save_group_bots", SaveGroupBots { conversation_id, bots } => |ctx| ctx.save_group_bots(&conversation_id, bots).await?;
+    direct "send_group_message", SendGroupMessage { req } => |ctx, sink| ctx.send_group_message(req, Arc::clone(&sink))?;
+    direct "cancel_group_round", CancelGroupRound { round_id } => |ctx| ctx.cancel_group_round(&round_id);
     // --- Browser, Approvals, SSH & Diagnostics ---
     direct "list_browser_spaces", ListBrowserSpaces {} => |ctx| ctx.list_browser_spaces().await?;
     direct "allocate_browser_space", AllocateBrowserSpace { conversation_id, profile_id } => |ctx, sink| ctx.allocate_browser_space_with_profile(conversation_id, profile_id, sink.as_ref()).await?;

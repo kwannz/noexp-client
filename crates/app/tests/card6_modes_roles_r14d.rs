@@ -481,6 +481,7 @@ fn card6_7_async_title_refinement_r14d() {
         active_child_id: None,
         role,
         model: None,
+        bot_id: None,
         content,
         reasoning,
         reasoning_duration_ms: None,

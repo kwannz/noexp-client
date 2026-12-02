@@ -631,6 +631,7 @@ mod tests {
             reasoning: None,
             reasoning_duration_ms: None,
             model: None,
+            bot_id: None,
             muted_from_context: false,
             attachments: Vec::new(),
             token_count: 10,

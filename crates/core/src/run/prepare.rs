@@ -223,6 +223,7 @@ impl RunEngine {
             should_refine_title: auto_title.is_some(),
             cancel_rx,
             pending_user_inputs: Vec::new(),
+            bot_turn: None,
             directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         };
@@ -325,6 +326,7 @@ impl RunEngine {
             should_refine_title: false,
             cancel_rx,
             pending_user_inputs: Vec::new(),
+            bot_turn: None,
             directory_wait: std::time::Duration::ZERO,
             enqueued_at: Instant::now(),
         };

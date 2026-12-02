@@ -34,6 +34,7 @@ import type {
 } from "@/core/bindings";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useConversationList } from "@/app/conversationList";
+import { groupState, resolveGroupMode, useGroupStore } from "@/features/chat/groupStore";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { SplitPaneTab } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
@@ -500,6 +501,35 @@ export function useWorkspaceActions({
       return;
     }
 
+    // GC-01: a conversation with group members is answered by them, not by a single run.
+    const group = groupState(owner);
+    if (owner && group.bots.length > 0 && !options?.returnToParent) {
+      if (sentAttachments.length > 0) {
+        showToast(t("group.attachmentsUnsupported"), "error");
+        return;
+      }
+      if (sending.current.has(owner) || group.activeRoundId) return;
+      sending.current.add(owner);
+      try {
+        updateDraft(owner, (d) => ({ scrollSignal: d.scrollSignal + 1 }));
+        const started = await ipc.sendGroupMessage({ conversationId: owner, content, mode: resolveGroupMode(content, group) });
+        useGroupStore.getState().patch(owner, { activeRoundId: started.roundId, lastRound: null });
+        if (!isOverrideSend) {
+          updateDraft(owner, (current) => ({
+            text: current.text.trim() === content && current.text === draft.text ? "" : current.text,
+            enhancedSnapshot: null,
+          }));
+        }
+        await refreshOpenChatTree(owner);
+        void refreshConversations();
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+      } finally {
+        sending.current.delete(owner);
+      }
+      return;
+    }
+
     const sendPending = sending.current.has(owner);
     const queueForParent = owner && options?.returnToParent && (sendPending || getActiveRunIdForConversation(owner));
     if (sendPending && !queueForParent) return;
@@ -626,6 +656,15 @@ export function useWorkspaceActions({
   };
 
   const handleCancel = async (owner = activeConvIdRef.current) => {
+    const roundId = groupState(owner).activeRoundId;
+    if (owner && roundId) {
+      try {
+        if (!(await ipc.cancelGroupRound(roundId))) useGroupStore.getState().patch(owner, { activeRoundId: null });
+      } catch (err) {
+        showToast(extractErrorMessage(err), "error", { err });
+      }
+      return;
+    }
     const targetRunId = getActiveRunIdForConversation(owner);
     if (!targetRunId) return;
     try {

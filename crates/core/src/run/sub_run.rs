@@ -478,6 +478,7 @@ impl RunEngine {
             active_child_id: None,
             role: MessageRole::User,
             model: None,
+            bot_id: None,
             content: spec.task_brief.clone(),
             reasoning: None,
             reasoning_duration_ms: None,
@@ -564,6 +565,7 @@ impl RunEngine {
             enqueued_at: Instant::now(),
             directory_wait,
             pending_user_inputs: Vec::new(),
+            bot_turn: None,
         };
         let mut reasoning_timer = ReasoningTimer::default();
         let mut total_content = String::new();

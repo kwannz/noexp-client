@@ -3,6 +3,7 @@ mod compaction;
 mod conversations;
 mod fanout;
 mod json_column;
+mod group_bots;
 mod feedback_monitor;
 pub mod instance_lock;
 pub mod memory;

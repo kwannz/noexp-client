@@ -9,6 +9,7 @@ import { MessageQueueBar } from "@/features/chat/MessageQueueBar";
 import { UsageMeter } from "@/features/chat/UsageMeter";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { useDraftPersistence } from "@/features/chat/useDraftPersistence";
+import { useGroupStore } from "@/features/chat/groupStore";
 import { AskBanner } from "@/app/SplitWorkspace";
 import { useQueueState } from "@/app/useQueueState";
 import type { useWorkspaceActions } from "@/app/useWorkspaceActions";
@@ -53,6 +54,10 @@ export function ChatWorkspace({
   const tree = useChatStore((state) => conversationId ? state.trees[conversationId] : null);
   const draft = useChatStore((state) => selectChatDraft(state, conversationId));
   const updateDraft = useChatStore((state) => state.updateDraft);
+  const group = useGroupStore((state) => (conversationId ? state.groups[conversationId] : undefined));
+  const roundRunning = Boolean(group?.activeRoundId);
+  // Queued and injected messages start single-assistant runs, which a group does not use.
+  const isGroup = (group?.bots.length ?? 0) > 0;
   const runs = useRunStore((s) => s.runs);
   const latest = useRunStore((s) => s.latestRunIdByConversation);
   const run = useMemo(() => selectConversationRunView(runs, latest, conversationId), [runs, latest, conversationId]);
@@ -96,16 +101,17 @@ export function ChatWorkspace({
       activePreset={activePreset} presets={presets} spaces={spaces.filter((space) => space.conversationId === conversationId)}
       onSelectPreset={(preset) => void actions.handleSelectPreset(preset, conversationId)}
       onClearPreset={() => void actions.handleSelectPreset(null, conversationId)} onOpenSkillsDrawer={() => onOpenSkillsDrawer(conversationId)}
-      onSelectSpace={onSelectSpace} isStreaming={run.isStreaming} isEnhancing={draft.enhancing}
+      onSelectSpace={onSelectSpace} isStreaming={run.isStreaming || roundRunning} isEnhancing={draft.enhancing}
+      groupBots={group?.bots}
       harnessPhase={run.harnessPhase} phaseDetail={run.phaseDetail}
       onEnhancePrompt={() => void actions.handleEnhancePrompt(conversationId)} onSend={() => void send()}
-      onQueueSend={() => void queue.handleEnqueue(draft.text, draft.attachments).then((ok) => {
+      onQueueSend={isGroup ? undefined : () => void queue.handleEnqueue(draft.text, draft.attachments).then((ok) => {
         if (ok) updateDraft(conversationId, (current) => ({
           text: current.text === draft.text ? "" : current.text,
           attachments: current.attachments.filter((item) => !draft.attachments.some((sent) => sent.id === item.id)),
         }));
       })}
-      onInjectNow={() => void queue.handleInjectDraft(draft.text).then((ok) => {
+      onInjectNow={isGroup ? undefined : () => void queue.handleInjectDraft(draft.text).then((ok) => {
         if (ok) updateDraft(conversationId, (current) => ({ text: current.text === draft.text ? "" : current.text }));
       })}
       queueSlot={<MessageQueueBar queue={queue.queue} isStreaming={run.isStreaming} onUpdate={queue.handleUpdateQueued}

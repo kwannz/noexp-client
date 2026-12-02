@@ -48,6 +48,8 @@ import { mainConversations, selectChatDraft, useChatStore } from "@/features/cha
 import { WorkspaceEnvironment } from "@/app/WorkspaceEnvironment";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
 import { FanoutComparisonBar } from "@/features/fanout/FanoutComparisonBar";
+import { GroupMembersBar } from "@/features/chat/GroupMembersBar";
+import { useGroupStore } from "@/features/chat/groupStore";
 import { FanoutLauncherModal } from "@/features/fanout/FanoutLauncherModal";
 import {
   AskBanner,
@@ -592,10 +594,13 @@ export function App() {
               className="flex-1 min-w-0 h-full flex flex-col bg-canvas workspace-ambient relative"
             >
               <WorkspacePanelHeader compact canSwap={allowSwap} onSwap={swapPanels}
-                  swapTestId="chat-swap-btn" actions={
+                  swapTestId="chat-swap-btn" actions={<>
+                    <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId} onClick={() => {
+                      if (activeConvId) useGroupStore.getState().patch(activeConvId, { editing: true });
+                    }} className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("group.title")}</button>
                     <button type="button" disabled={mainSelection.phase !== "ready" || !activeConvId || side.isOpening} onClick={() => void side.open()}
                       className="rounded-md px-2 py-1 text-xs text-ink-secondary hover:bg-subtle">{t("side.open")}</button>
-                  }
+                  </>}
                   onPointerDown={allowSwap ? (e) => startPanelHeaderDrag(layout.placement.chat, e) : undefined}>
                   <span className="text-[11.5px] font-medium text-ink-secondary truncate">
                     {treeView?.conversation.title || t("layout.chatPaneTitle")}
@@ -620,6 +625,7 @@ export function App() {
                   className="mx-3 mt-2"
                 />
               )}
+              {mainSelection.phase === "ready" && <GroupMembersBar key={activeConvId ?? ""} conversationId={activeConvId} models={models} className="mx-3 mt-2" />}
               {mainSelection.phase === "loading" ? (
                 <div role="status" className="flex flex-1 items-center justify-center text-sm text-ink-secondary">{t("common.loading")}</div>
               ) : bootstrapError ? (

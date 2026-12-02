@@ -8,7 +8,7 @@ use core::run::inject::InjectOutcome;
 use core::run::queue_dispatcher::{
     emit_queue_snapshot, inject_run_message, resume_message_queue,
 };
-use kernel::{AppResult, Attachment, EventSink, MessageQueueSnapshot, QueuedMessage};
+use kernel::{AppError, AppResult, Attachment, EventSink, MessageQueueSnapshot, QueuedMessage, Store as _};
 
 use crate::wiring::AppContext;
 
@@ -24,6 +24,10 @@ impl AppContext {
         attachments: &[Attachment],
         sink: Arc<dyn EventSink>,
     ) -> AppResult<QueuedMessage> {
+        // GC-02: queued messages start single-assistant runs, which would race a group's members.
+        if !self.store.list_group_bots(conversation_id)?.is_empty() {
+            return Err(AppError::InvalidInput("Group conversations do not queue messages; send to the group instead".into()));
+        }
         let item = self
             .store
             .enqueue_message(conversation_id, content, attachments)?;

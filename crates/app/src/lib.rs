@@ -8,6 +8,7 @@ mod desktop_profile;
 pub use desktop_profile::DesktopProfile;
 pub mod dispatch;
 pub mod dispatch_fanout;
+mod dispatch_group;
 pub mod dispatch_memory;
 pub mod dispatch_computer;
 pub mod dispatch_monitor;

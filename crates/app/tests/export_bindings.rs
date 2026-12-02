@@ -17,7 +17,7 @@ use core::run::hooks::WorkspaceHookSummary;
 use core::run::prepare::RunStartedResponse;
 use core::run::role_resolution::AgentRoleInfo;
 use core::tools::ssh_manager::{SshExecResult, SshRemoteFile, SshRemoteListing};
-use kernel::{
+use kernel::{GroupRoundStarted,
     AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
@@ -54,6 +54,7 @@ fn export_all_to_dir(dir: &Path) {
     Attachment::export_all_to(dir).expect("export Attachment");
     TokenUsage::export_all_to(dir).expect("export TokenUsage");
     MessageNode::export_all_to(dir).expect("export MessageNode");
+    GroupRoundStarted::export_all_to(dir).expect("export GroupRoundStarted");
     Conversation::export_all_to(dir).expect("export Conversation");
     ModelSpec::export_all_to(dir).expect("export ModelSpec");
     Skill::export_all_to(dir).expect("export Skill");

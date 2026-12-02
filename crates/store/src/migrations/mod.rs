@@ -36,6 +36,7 @@ mod v029_fanout_reported_usage;
 mod v030_model_directory;
 mod v032_ssh_remote_dir;
 mod v040_conversation_ssh_host;
+mod v043_group_bots;
 
 pub struct Migration {
     pub version: u32,
@@ -160,9 +161,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 30, name: "model_directory", apply: v030_model_directory::apply },
     Migration { version: 32, name: "ssh_remote_dir", apply: v032_ssh_remote_dir::apply },
     Migration { version: 40, name: "conversation_ssh_host", apply: v040_conversation_ssh_host::apply },
+    // Number assigned by the integration line's reservation table (v027-v042 are taken or parked).
+    Migration { version: 43, name: "group_bots", apply: v043_group_bots::apply },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 40;
+pub const LATEST_SCHEMA_VERSION: u32 = 43;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration

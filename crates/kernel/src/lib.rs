@@ -1,4 +1,5 @@
 pub mod computer;
+pub mod group;
 mod env_flag;
 pub mod error;
 pub mod events;
@@ -28,5 +29,6 @@ pub use text::{
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
+pub use group::*;
 pub use types::*;
 pub use workspace_files::{WorkspaceEntryOp, WorkspaceFileEntry};

@@ -139,6 +139,9 @@ impl RunEngine {
             return;
         }
         let persisted_has_text = match self.store.get_message_node(assistant_message_id) {
+            // A group member keeps its slot: the round shows its failure there and the next
+            // member's reply may already hang below it (GC-01).
+            Ok(node) if node.bot_id.is_some() => return,
             Ok(node) => {
                 !node.content.trim().is_empty()
                     || node

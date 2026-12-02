@@ -140,3 +140,36 @@ async fn other_incomplete_reasons_fail_without_continuing() {
     assert!(error.error.to_string().contains("content_filter"));
     shutdown.send(()).expect("stop peer");
 }
+
+#[tokio::test]
+async fn a_continuation_stays_on_the_requested_member_model() {
+    let received = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let store = Arc::clone(&received);
+    let (port, shutdown) = spawn_mock_http_server(false, move |req, mut socket| {
+        let store = Arc::clone(&store);
+        async move {
+            if req.path == "/v1/models" {
+                let directory = r#"{"data":[{"id":"gpt-6.1-terra"},{"id":"gpt-6-luna"}]}"#;
+                return super::http::write_response(&mut socket, "200 OK", "application/json", directory).await;
+            }
+            let body: Value = serde_json::from_str(&req.body).expect("request JSON");
+            let round = { let mut seen = store.lock().expect("capture"); seen.push(body); seen.len() };
+            if round == 1 {
+                reply(&mut socket, "m1", "Part", "incomplete", Some("max_output_tokens"), [10, 5, 15]).await;
+            } else {
+                reply(&mut socket, "m2", " two", "completed", None, [20, 6, 26]).await;
+            }
+        }
+    }).await;
+    let client = HttpModelClient::for_loopback(([127, 0, 0, 1], port).into()).expect("loopback");
+    let cfg = http_config();
+    let input = [json!({"role":"user","content":[{"type":"input_text","text":"Explain"}]})];
+    let (_tx, mut rx) = watch::channel(false);
+    let result = tokio::time::timeout(Duration::from_secs(5), client.stream_turn(
+        ModelStreamRequest { model: "gpt-6-luna", ..request(&cfg, &input, &[]) }, &mut rx, &|_, _| {},
+    )).await.expect("concludes").expect("continued reply");
+    assert_eq!(result.content, "Part two");
+    let models: Vec<String> = received.lock().expect("capture").iter().map(|body| body["model"].as_str().expect("model").to_owned()).collect();
+    assert_eq!(models, ["gpt-6-luna", "gpt-6-luna"], "the continuation keeps the member's model");
+    shutdown.send(()).expect("stop");
+}
