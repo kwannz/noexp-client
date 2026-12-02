@@ -22,6 +22,8 @@ import {
   type ReviewDiffScope,
 } from "@/features/review/types";
 
+const NO_CHECKPOINTS: ReturnType<typeof useReviewStore.getState>["checkpoints"] = [];
+
 export interface ReviewPaneProps {
   visible: boolean;
   conversationId: string | null;
@@ -42,13 +44,19 @@ export function ReviewPane({
   const { t } = useI18n();
   const scope = useReviewStore((s) => s.scope);
   const selectedCheckpointId = useReviewStore((s) => s.selectedCheckpointId);
-  const diff = useReviewStore((s) => s.diff);
-  const checkpoints = useReviewStore((s) => s.checkpoints);
+  // Results belong to the task that read them; an unbound or different task sees none of them.
+  const ownsResults = useReviewStore((s) => Boolean(workspaceCwd) && s.owner !== null && s.owner === conversationId);
+  const storedDiff = useReviewStore((s) => s.diff);
+  const storedCheckpoints = useReviewStore((s) => s.checkpoints);
+  const storedError = useReviewStore((s) => s.error);
+  const storedNotice = useReviewStore((s) => s.notice);
+  const diff = ownsResults ? storedDiff : null;
+  const checkpoints = ownsResults ? storedCheckpoints : NO_CHECKPOINTS;
+  const error = ownsResults ? storedError : null;
+  const notice = ownsResults ? storedNotice : null;
   const annotations = useReviewStore((s) => s.annotations);
   const loading = useReviewStore((s) => s.loading);
   const mutating = useReviewStore((s) => s.mutating);
-  const error = useReviewStore((s) => s.error);
-  const notice = useReviewStore((s) => s.notice);
   const setScope = useReviewStore((s) => s.setScope);
   const setSelectedCheckpointId = useReviewStore((s) => s.setSelectedCheckpointId);
   const refresh = useReviewStore((s) => s.refresh);

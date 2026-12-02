@@ -5,6 +5,8 @@ import { extractErrorMessage } from "@/ui/utils";
 import type { ReviewAnnotation, ReviewDiffScope } from "@/features/review/types";
 
 interface ReviewState {
+  /** The task whose workspace produced `diff`, `checkpoints`, `error` and `notice`. */
+  owner: string | null;
   scope: ReviewDiffScope;
   selectedCheckpointId: string | null;
   diff: StructuredDiff | null;
@@ -41,6 +43,7 @@ interface ReviewState {
 let annotationSeq = 0;
 
 export const useReviewStore = create<ReviewState>((set, get) => ({
+  owner: null,
   scope: "this_turn",
   selectedCheckpointId: null,
   diff: null,
@@ -58,6 +61,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   async refresh(conversationId, overrideScope, overrideCheckpointId) {
     if (!conversationId.trim()) {
       set({
+        owner: null,
         diff: null,
         checkpoints: [],
         selectedCheckpointId: null,
@@ -71,7 +75,10 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       overrideCheckpointId !== undefined
         ? overrideCheckpointId
         : get().selectedCheckpointId;
-    set({ loading: true, error: null });
+    // A read for another task drops the previous task's results instead of showing them meanwhile.
+    set((state) => state.owner === conversationId
+      ? { loading: true, error: null }
+      : { owner: conversationId, loading: true, error: null, notice: null, diff: null, checkpoints: [] });
     try {
       const [status, diff] = await Promise.all([
         ipc.getWorkspaceStatus(conversationId),
@@ -85,6 +92,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       const activeStillExists = checkpointId
         ? checkpoints.some((c) => c.id === checkpointId)
         : false;
+      if (get().owner !== conversationId) return;
       set({
         diff,
         checkpoints,
@@ -92,6 +100,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         loading: false,
       });
     } catch (err) {
+      if (get().owner !== conversationId) return;
       set({
         loading: false,
         error: extractErrorMessage(err),
@@ -119,7 +128,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     if (!conversationId.trim() || !checkpointId.trim() || !filePath.trim()) {
       return false;
     }
-    set({ mutating: true, error: null, notice: null });
+    set({ owner: conversationId, mutating: true, error: null, notice: null });
     try {
       const msg = await ipc.revertCheckpointFile(
         conversationId,
@@ -139,7 +148,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     if (!conversationId.trim() || !checkpointId.trim()) {
       return false;
     }
-    set({ mutating: true, error: null, notice: null });
+    set({ owner: conversationId, mutating: true, error: null, notice: null });
     try {
       const msg = await ipc.rollbackCheckpoint(
         conversationId,
