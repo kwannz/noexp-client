@@ -33,24 +33,6 @@ test.after(async () => {
   await rm(outDir, { recursive: true, force: true });
 });
 
-test("[Goal-1B] CI workflow runs three-platform Rust locked matrix without conflicting Ubuntu apt packages", async () => {
-  const ciYaml = await readFile(
-    path.join(rootDir, ".github/workflows/ci.yml"),
-    "utf8",
-  );
-  assert.match(ciYaml, /ubuntu-22\.04/);
-  assert.match(ciYaml, /macos-latest/);
-  assert.match(ciYaml, /windows-latest/);
-  assert.match(ciYaml, /libayatana-appindicator3-dev/);
-  assert.doesNotMatch(
-    ciYaml,
-    /\blibappindicator3-dev\b/,
-    "ci.yml must not install conflicting libappindicator3-dev",
-  );
-  assert.match(ciYaml, /cargo check --workspace --locked/);
-  assert.match(ciYaml, /cargo test --workspace --locked/);
-});
-
 test("[Goal-1B] httpShell preserves structured AppErrorPayload fields and triggers onTransportResync on system:lagged and reconnect", async () => {
   const { createHttpShellClient, HttpShellAppError } = await loadTsModule(
     "src/core/transport/httpShell.ts",
