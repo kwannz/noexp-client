@@ -296,7 +296,8 @@ async fn attempt(
                 .transport_error("Gateway first-byte timeout while verifying model availability"))
         }
     };
-    let mut send_cache_key = req.prompt_cache_key.is_some() && !client.cache_key_rejected();
+    let mut send_cache_key =
+        req.prompt_cache_key.is_some() && !client.cache_key_rejected(origin, &req.config.api_key);
     let result = transport(
         client,
         req,
@@ -310,7 +311,7 @@ async fn attempt(
     .await;
     let mut output = match result {
         Err(error) if send_cache_key && rejects_prompt_cache_key(&error) => {
-            client.reject_cache_key();
+            client.reject_cache_key(origin, &req.config.api_key);
             send_cache_key = false;
             tracing::warn!(
                 code = "NET-024",
@@ -350,7 +351,9 @@ const CACHE_KEY_REJECTED_NOTICE: &str =
     "The gateway does not support a prompt cache key. Requests are sent without it.";
 
 /// pi `promptCacheKeyMode: "disabled"` for proxies that reject the field: a request the gateway
-/// refused as invalid while naming `prompt_cache_key`. Overflows and throttling are not this.
+/// refused as invalid while naming `prompt_cache_key`, in its message or in `error.param` (which
+/// the reason carries, see `protocol::extract_json_error_message`). Overflows and throttling are
+/// not this.
 fn rejects_prompt_cache_key(error: &StreamAttemptError) -> bool {
     error.upstream_response_class == Some(kernel::ErrorClass::UserFixable)
         && error.error.code() != kernel::CONTEXT_OVERFLOW_CODE

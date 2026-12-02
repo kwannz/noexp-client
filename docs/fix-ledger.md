@@ -1194,7 +1194,7 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 - **重排。** `prompt/compiler.rs` 原来把记忆召回（L5）、项目上下文（L4）、工作区技能三块放在全部历史之前，每回合内容一变，从第一条消息起整个前缀都变，网关缓存无从命中。现在三块放在历史之后、本回合用户输入之前（历史末尾连续的用户消息之前；侧聊引用仍在最前）。这样上一回合发送的历史字节原样成为下一回合的前缀，用户的输入仍是模型读到的最后一条消息。与计划原文“移到历史之后”的差别：完全放在最后会让一段不可信的数据块成为最后一条消息，模型可能把它当成请求；放在本回合输入之前，缓存前缀只少上一回合的一条用户消息。系统提示词（L1–L3）本来就不含这三块，不动。
 - **缓存键。** `kernel::ModelStreamRequest` 新增 `prompt_cache_key`。根运行（`PreparedRun::sends_conversation_context()` 为真，与 CTX-ACCT-01 记录用量的条件相同）传会话 id；子运行、直接委派合成、群聊主持、辅助任务不传（它们的前缀与会话不同）。`net/responses/request.rs` 按 pi 截到前 64 个字符后写入请求体，HTTP 与 WebSocket 两种传输共用。
-- **网关拒绝。** 请求被网关以用户可修复的错误拒绝、且错误文字提到 `prompt_cache_key`（超窗 `NET-018` 除外）时，`responses::attempt` 去掉该字段立即重发一次，记 `NET-024` 警告，并通过 `on_notice` 给用户一条非终止提示（三语 `error.cacheKeyRejected*`）；`HttpModelClient` 记住拒绝，本进程之后的请求都不再携带，重启后会再试一次。其他 400 照常报错、不重发。
+- **网关拒绝。** 请求被网关以用户可修复的错误拒绝、且错误信封的 `error.param` 是 `prompt_cache_key` 或错误文字提到它（超窗 `NET-018` 除外）时，`responses::attempt` 去掉该字段立即重发一次，记 `NET-024` 警告，并通过 `on_notice` 给用户一条非终止提示（三语 `error.cacheKeyRejected*`）；`HttpModelClient` 按网关账户（origin 加 API key 的 sha256，与 WebSocket 通道的 `auth_scope` 同一口径）记住拒绝，同一账户本进程之后的请求不再携带，换了 key 或网关就重新携带，重启后也会再试一次。其他 400 照常报错、不重发。
 - **记录与抽屉。** `StreamAttemptOutput.prompt_cache_key`（`not_sent`/`sent`/`rejected`）随每次请求的用量写入 `request_usage.prompt_cache_key`（迁移 **v049**，旧行读作 `not_sent`，它们确实没有发送）。`TokenBudget.lastRequestCache` 取会话最近一次请求的输入 token、缓存命中 token 与缓存键状态（不按上下文纪元过滤：缓存说的是发出去的字节）。预算抽屉显示“上次请求：输入 N 中缓存命中 M”，网关没报缓存数时如实说没报；缓存键被拒时另起一行“网关不支持缓存键，请求不再携带它”。
 
 **测试（先失败后修）：**
@@ -1202,6 +1202,7 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 - `prompt::tests_compiler::the_next_turn_begins_with_the_same_history_bytes_when_volatile_blocks_change`：两回合记忆、项目上下文、工作区技能都不同，断言第一回合的历史序列化字节是下一回合的前缀、用户输入在最后。修前失败（第一条消息是记忆块）。`tests_memory_prompt` 的 S-08 用例按新位置取记忆块。
 - `net` `responses::tests::cache_key`（真实 HTTP）：键截到 64 字符；第二次请求被 400 拒绝后去掉字段重发成功并标记 `rejected`，之后不再发送，提示只出现一次；不传键的请求标记 `not_sent`；提到别的参数的 400 不重发、不标记。
 - `run::tests_prompt_cache::the_conversation_id_is_the_cache_key_and_the_drawer_shows_the_last_request_cache`：三次真实运行对回环 Responses 对端；请求体的键等于会话 id，被拒后不再发送，`NET-024` 只在第二次运行出现且非终止；存储预算的 `lastRequestCache` 先为 `sent`、最后为 `rejected` 且带缓存命中数。
+- 复审后续（同编号）：`net` `cache_key::a_refusal_under_one_api_key_does_not_stop_the_key_under_another`（真实 HTTP，key-a 只在 `error.param` 里拒绝、key-b 接受；修前 key-a 的拒绝不被识别、回合失败，key-b 的请求也会被记为 `rejected`、不带键）；`cache_key::a_websocket_refusal_named_by_param_resends_the_full_input_without_the_key`（默认的 WebSocket 传输，拒绝以带内 `error` 事件到达，只在 `error.param` 里点名、文字是通用的 “Unrecognized request argument supplied”；断言重发走新连接、带完整 input、无 `previous_response_id`、无键，下一回合在重发的回复上续链且不带键；修前该回合直接失败）。为此 `protocol::extract_json_error_message`（SSE、WebSocket 事件与 HTTP 非 2xx 错误体共用）在信封带 `error.param` 而消息没提到它时，把它以 “(param: …)” 附在消息后，用户也能看到被拒的是哪个字段；没有给 `kernel::StreamAttemptError` 加字段，因为它会让该错误类型达到 128 字节、在 net 新增 14 条 clippy `result_large_err`。同时撤回上一提交在 `run/streaming.rs` 重试分支 `tokio::select!` 内的整段缩进改动，只保留新增的一行字段。
 - `store` v049 升级真实 v048 SQLite 文件；`tests/token_budget.rs` 断言抽屉字段；`tests/context-virtual-ask.test.mjs` 渲染抽屉三种状态（无记录、已发送、被拒且未报）；`tests/errors.test.mjs` 覆盖 `NET-024`；i18n 快照与出处注释更新。
 
 **未测：** 真机验收未做。没有在运行中的应用里对 ai.noexp.net 以同一会话连发两次前缀相同的请求、看第二次的 `cached_tokens` 是否大于 0，也没有确认网关是否接受 `prompt_cache_key`（本次为无界面的子代理，未读取应用保存的凭据）。抽屉的缓存行在桌面版和浏览器版都还没看过。状态为“代码完成，待真机验收”。

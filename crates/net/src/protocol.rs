@@ -229,7 +229,10 @@ pub(crate) fn gateway_response_error(
 
 /// Extracts the message from upstream gateway JSON error envelopes
 /// (e.g. `{"error":{"message":"..."}}`, `{"error":"..."}`, `{"type":"error",...}`,
-/// or top-level `{"code":"...","message":"..."}`).
+/// or top-level `{"code":"...","message":"..."}`). The request field an OpenAI-style envelope
+/// names as invalid (`error.param`) is kept with its message when the message does not name it,
+/// so the user sees which field was refused and a refused `prompt_cache_key` is recognised
+/// (CTX-CACHE-01).
 pub(crate) fn extract_json_error_message(value: &Value) -> Option<String> {
     if let Some(msg) = value
         .pointer("/error/message")
@@ -237,7 +240,15 @@ pub(crate) fn extract_json_error_message(value: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return Some(msg.to_string());
+        let param = value
+            .pointer("/error/param")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|param| !param.is_empty() && !msg.contains(param));
+        return Some(match param {
+            Some(param) => format!("{msg} (param: {param})"),
+            None => msg.to_string(),
+        });
     }
     if let Some(msg) = value
         .get("error")

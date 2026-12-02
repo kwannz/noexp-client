@@ -393,25 +393,25 @@ impl RunEngine {
                         );
 
                         tokio::select! {
-                                biased;
-                                _ = prepared.cancel_rx.changed() => {
-                                    if *prepared.cancel_rx.borrow() {
-                                        return Ok(StreamAttemptOutput {
-                                            content: attempt_err.partial_content,
-                                            reasoning: attempt_err.partial_reasoning,
-                                            tool_calls: Vec::new(),
-                                            reported_usage: GatewayReportedUsage::default(),
-                                            request_usages: Vec::new(),
-                                            cancelled: true,
-                                            output_limited: false,
-                                            responses_output: Vec::new(),
-                                            context_overflow: false,
-                        prompt_cache_key: kernel::PromptCacheKey::NotSent,
-                                        });
-                                    }
+                            biased;
+                            _ = prepared.cancel_rx.changed() => {
+                                if *prepared.cancel_rx.borrow() {
+                                    return Ok(StreamAttemptOutput {
+                                        content: attempt_err.partial_content,
+                                        reasoning: attempt_err.partial_reasoning,
+                                        tool_calls: Vec::new(),
+                                        reported_usage: GatewayReportedUsage::default(),
+                                        request_usages: Vec::new(),
+                                        cancelled: true,
+                                        output_limited: false,
+                                        responses_output: Vec::new(),
+                                        context_overflow: false,
+                                        prompt_cache_key: kernel::PromptCacheKey::NotSent,
+                                    });
                                 }
-                                _ = tokio::time::sleep(backoff) => {}
                             }
+                            _ = tokio::time::sleep(backoff) => {}
+                        }
                         continue;
                     }
 

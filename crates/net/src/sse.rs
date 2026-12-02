@@ -148,6 +148,11 @@ async fn error_body_reason(response: reqwest::Response) -> Option<String> {
     })
 }
 
+/// One gateway account: its origin and the hash of its API key, as the WebSocket lane scopes it.
+fn cache_key_account(origin: &str, api_key: &str) -> String {
+    format!("{origin} {}", kernel::sha256_hex(api_key.trim().as_bytes()))
+}
+
 fn format_retry_after_tag(retry_after: Duration) -> String {
     let ms = retry_after.as_millis();
     if ms > 0 && ms.is_multiple_of(1000) {
@@ -157,6 +162,9 @@ fn format_retry_after_tag(retry_after: Duration) -> String {
     }
 }
 
+/// The gateway accounts that refused `prompt_cache_key`, each named by [`cache_key_account`].
+type RejectedAccounts = std::collections::HashSet<String>;
+
 #[derive(Clone)]
 pub struct HttpModelClient {
     client: reqwest::Client,
@@ -164,8 +172,10 @@ pub struct HttpModelClient {
     metadata: std::sync::Arc<tokio::sync::Mutex<Option<(String, Vec<ModelSpec>)>>>,
     pub(crate) first_byte_timeout: Duration,
     pub(crate) chunk_idle_timeout: Duration,
-    /// Set once the gateway refused `prompt_cache_key` (CTX-CACHE-01); kept for the process.
-    cache_key_rejected: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The gateway accounts (origin and API-key hash) that refused `prompt_cache_key`
+    /// (CTX-CACHE-01); another origin or key is asked again, so a refusal never outlives the
+    /// account that sent it.
+    cache_key_rejected: std::sync::Arc<std::sync::Mutex<RejectedAccounts>>,
     #[cfg(any(test, feature = "test-gateway"))]
     test_origin: Option<String>,
 }
@@ -254,14 +264,21 @@ impl HttpModelClient {
         Ok(kernel::DEFAULT_GATEWAY_URL)
     }
 
-    pub(crate) fn cache_key_rejected(&self) -> bool {
-        self.cache_key_rejected
-            .load(std::sync::atomic::Ordering::Relaxed)
+    pub(crate) fn cache_key_rejected(&self, origin: &str, api_key: &str) -> bool {
+        self.rejected_accounts()
+            .contains(&cache_key_account(origin, api_key))
     }
 
-    pub(crate) fn reject_cache_key(&self) {
+    pub(crate) fn reject_cache_key(&self, origin: &str, api_key: &str) {
+        self.rejected_accounts()
+            .insert(cache_key_account(origin, api_key));
+    }
+
+    /// The set only ever gains whole entries, so one left by a panicking holder is still sound.
+    fn rejected_accounts(&self) -> std::sync::MutexGuard<'_, RejectedAccounts> {
         self.cache_key_rejected
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn client(&self) -> &reqwest::Client {
