@@ -138,7 +138,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | Crate | Responsibility | Exclusive External Capability |
 |---|---|---|
 | `kernel` | Cross-boundary DTOs, trait ports, `AppError`, `Secret`, token estimation, URL validation | None (pure) |
-| `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets | Database & OS keychain |
+| `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets (one exception: each Memory Palace's Qdrant API key is a per-palace `0600` file in the app data directory, see [ADR-017](docs/integration-progress.md#adr-017)) | Database & OS keychain |
 | `net` | NOEXP Responses HTTP/SSE and WebSocket, Qdrant REST v1, real Terra catalog metadata | Network |
 | `drivers` | `ego lite` browser driver, `agent-desktop` Computer Use driver, managed local terminal/sandbox, OpenSSH executor, MCP stdio plugin host | Spawning processes |
 | `core` | Run loop & state machine, L1–L7 prompt compiler, 4-level context compaction, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
