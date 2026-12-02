@@ -335,20 +335,9 @@ impl RunEngine {
                 .saturating_add(budget.summary_tokens)
                 .saturating_add(budget.history_tokens)
                 .saturating_add(rag_u32);
-            let calibrated = if (budget.calibration_factor - 1.0).abs() > 0.005 {
-                ((raw_total as f64) * budget.calibration_factor)
-                    .round()
-                    .max(0.0) as u32
-            } else {
-                raw_total
-            };
-            budget.total_context_tokens = calibrated;
-            budget.utilization_pct = if budget.context_window > 0 {
-                let pct = (calibrated as f64 / budget.context_window as f64) * 100.0;
-                (pct * 100.0).round() / 100.0
-            } else {
-                0.0
-            };
+            budget.total_context_tokens = kernel::calibrated_tokens(raw_total, budget.calibration_factor);
+            budget.utilization_pct =
+                kernel::context_utilization_pct(budget.total_context_tokens, budget.context_window);
         }
 
         trace.record(

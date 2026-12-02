@@ -1,4 +1,4 @@
-use kernel::{estimate_message_tokens, estimate_tokens, MessageNode, TokenBudget};
+use kernel::{context_utilization_pct, estimate_tokens, path_history_tokens, MessageNode, TokenBudget};
 
 /// Computes the layered `TokenBudget` for a compiled prompt (moved out of `kernel` in Stage 5A).
 pub fn calculate_token_budget(
@@ -37,21 +37,7 @@ pub fn calculate_token_budget_with_extras(
     let skill_tokens = preset_prompt.map_or(0, estimate_tokens);
     let summary_tokens = rolling_summary.map(estimate_tokens).unwrap_or(0);
 
-    let mut history_tokens: u32 = 0;
-    let mut muted_saved_tokens: u32 = 0;
-
-    for node in active_path {
-        let msg_tokens = if node.token_count > 0 {
-            node.token_count
-        } else {
-            estimate_message_tokens(node)
-        };
-        if node.muted_from_context {
-            muted_saved_tokens = muted_saved_tokens.saturating_add(msg_tokens);
-        } else {
-            history_tokens = history_tokens.saturating_add(msg_tokens);
-        }
-    }
+    let (history_tokens, muted_saved_tokens) = path_history_tokens(active_path);
 
     let rag_tokens_u32 = u32::try_from(rag_tokens).unwrap_or(u32::MAX);
     let total_context_tokens = system_protocol_tokens
@@ -61,12 +47,7 @@ pub fn calculate_token_budget_with_extras(
         .saturating_add(history_tokens)
         .saturating_add(rag_tokens_u32);
 
-    let utilization_pct = if context_window > 0 {
-        let raw = (total_context_tokens as f64 / context_window as f64) * 100.0;
-        (raw * 100.0).round() / 100.0
-    } else {
-        0.0
-    };
+    let utilization_pct = context_utilization_pct(total_context_tokens, context_window);
 
     TokenBudget {
         system_protocol_tokens,
@@ -84,14 +65,5 @@ pub fn calculate_token_budget_with_extras(
         utilization_pct,
         calibration_factor: 1.0,
         window_is_estimated: false,
-    }
-}
-
-/// Apply the observed model calibration to the same raw estimate at every compaction boundary.
-pub(crate) fn calibrated_tokens(raw: u32, factor: f64) -> u32 {
-    if (factor - 1.0).abs() > 0.005 {
-        (f64::from(raw) * factor).round().max(0.0) as u32
-    } else {
-        raw
     }
 }

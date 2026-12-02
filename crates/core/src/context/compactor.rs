@@ -5,7 +5,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    estimate_message_tokens, estimate_tokens,
+    calibrated_tokens, context_utilization_pct, estimate_tokens, message_token_count,
     AppError, AppResult, CompactionLevel, CompactionSegment, GlobalConfig, MessageNode,
     MessageRole, ModelClient, ModelStreamRequest, Store, TokenBudget,
 };
@@ -92,14 +92,6 @@ pub(crate) fn assess_compaction_need(
     Ok(CompactionAssessment { segments, decision })
 }
 
-fn node_tokens(node: &MessageNode) -> u32 {
-    if node.token_count > 0 {
-        node.token_count
-    } else {
-        estimate_message_tokens(node)
-    }
-}
-
 /// Validates that no single active (non-muted) message alone plus fixed prompt overhead
 /// exceeds the model's context window. Never silently truncates oversized single messages (Sec 6.5).
 pub fn validate_single_message_fits(
@@ -114,7 +106,7 @@ pub fn validate_single_message_fits(
         if node.muted_from_context {
             continue;
         }
-        let msg_tokens = node_tokens(node);
+        let msg_tokens = message_token_count(node);
         let single_total = fixed_overhead_tokens.saturating_add(msg_tokens);
         if single_total > context_window {
             return Err(AppError::InvalidInput(format!(
@@ -235,14 +227,8 @@ fn compute_effective_budget(
         .system_protocol_tokens
         .saturating_add(budget.summary_tokens)
         .saturating_add(budget.history_tokens);
-    let calibrated_total = super::budget::calibrated_tokens(raw_total, calibration_factor);
-    budget.total_context_tokens = calibrated_total;
-    budget.utilization_pct = if context_window > 0 {
-        let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
-        (pct * 100.0).round() / 100.0
-    } else {
-        0.0
-    };
+    budget.total_context_tokens = calibrated_tokens(raw_total, calibration_factor);
+    budget.utilization_pct = context_utilization_pct(budget.total_context_tokens, context_window);
     budget
 }
 
@@ -299,7 +285,7 @@ pub async fn maybe_compact_context(
         if node.role != MessageRole::Tool {
             continue;
         }
-        let orig_tokens = node_tokens(node);
+        let orig_tokens = message_token_count(node);
         if orig_tokens < TOOL_TRIM_MIN_TOKENS {
             continue;
         }
@@ -477,7 +463,7 @@ fn select_compaction_slice<'a>(
     let mut accumulated: u32 = 0;
     for node in eligible.iter().take(preferred_max) {
         chosen.push(*node);
-        accumulated = accumulated.saturating_add(node_tokens(node));
+        accumulated = accumulated.saturating_add(message_token_count(node));
         if accumulated >= tokens_to_free {
             return chosen;
         }
@@ -487,7 +473,7 @@ fn select_compaction_slice<'a>(
     if accumulated < tokens_to_free && max_compactable > preferred_max {
         for node in eligible.iter().skip(preferred_max).take(max_compactable - preferred_max) {
             chosen.push(*node);
-            accumulated = accumulated.saturating_add(node_tokens(node));
+            accumulated = accumulated.saturating_add(message_token_count(node));
             if accumulated >= tokens_to_free {
                 break;
             }
@@ -539,7 +525,7 @@ async fn summarize_slice_with_model(
 
     let original_tokens: u32 = slice
         .iter()
-        .fold(0_u32, |acc, n| acc.saturating_add(node_tokens(n)));
+        .fold(0_u32, |acc, n| acc.saturating_add(message_token_count(n)));
 
     let mut transcript = String::new();
     for (idx, node) in slice.iter().enumerate() {

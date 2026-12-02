@@ -26,7 +26,7 @@ pub use ports::{
 };
 pub use secret::Secret;
 pub use text::{
-    estimate_message_tokens, estimate_tokens, sha256_hex,
+    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens, message_token_count, path_history_tokens, sha256_hex,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};

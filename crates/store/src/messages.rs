@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use kernel::{estimate_message_tokens, AppError, AppResult};
+use kernel::{estimate_message_tokens, message_token_count, AppError, AppResult};
 use kernel::{Attachment, MessageNode, MessageRole, TokenUsage};
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
@@ -461,11 +461,7 @@ pub(crate) fn insert_message_node(tx: &Transaction<'_>, node: &MessageNode) -> A
         None => None,
     };
     let duration_i64 = node.reasoning_duration_ms.map(|d| d as i64);
-    let computed_token_count = if node.token_count > 0 {
-        node.token_count
-    } else {
-        estimate_message_tokens(node)
-    };
+    let computed_token_count = message_token_count(node);
 
     tx.execute(
         "INSERT INTO message_nodes (

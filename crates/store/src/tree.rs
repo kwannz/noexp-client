@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult};
 use kernel::{
-    estimate_message_tokens, estimate_tokens, Attachment,
+    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens, path_history_tokens, Attachment,
     CompactionLevel, CompactionSegment, Conversation, ConversationTreeView, MessageNode,
     MessageRole, TokenBudget, TokenUsage, DEFAULT_SYSTEM_PROTOCOL,
 };
@@ -258,20 +258,7 @@ impl TreeEngine {
             .as_deref()
             .map(estimate_tokens)
             .unwrap_or(0);
-        let mut history_tokens: u32 = 0;
-        let mut muted_saved_tokens: u32 = 0;
-        for node in &effective_path {
-            let msg_tokens = if node.token_count > 0 {
-                node.token_count
-            } else {
-                estimate_message_tokens(node)
-            };
-            if node.muted_from_context {
-                muted_saved_tokens = muted_saved_tokens.saturating_add(msg_tokens);
-            } else {
-                history_tokens = history_tokens.saturating_add(msg_tokens);
-            }
-        }
+        let (mut history_tokens, muted_saved_tokens) = path_history_tokens(&effective_path);
 
         let mut summary_segment_tokens: u32 = 0;
         let mut trim_saved_tokens: u32 = 0;
@@ -297,17 +284,8 @@ impl TreeEngine {
             .saturating_add(skill_tokens)
             .saturating_add(summary_tokens)
             .saturating_add(history_tokens);
-        let calibrated_total = if (calibration_factor - 1.0).abs() > 0.005 {
-            ((raw_total as f64) * calibration_factor).round().max(0.0) as u32
-        } else {
-            raw_total
-        };
-        let utilization_pct = if context_window > 0 {
-            let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
-            (pct * 100.0).round() / 100.0
-        } else {
-            0.0
-        };
+        let calibrated_total = calibrated_tokens(raw_total, calibration_factor);
+        let utilization_pct = context_utilization_pct(calibrated_total, context_window);
         Ok(TokenBudget {
             system_protocol_tokens,
             global_rules_tokens,

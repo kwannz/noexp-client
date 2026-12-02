@@ -265,7 +265,7 @@ pub(crate) struct SideReference {
 
 impl SideReference {
     pub(crate) fn local_window(&self, total_window: u32, system_prompt: &str, calibration: f64) -> AppResult<u32> {
-        let reserved = crate::context::budget::calibrated_tokens(self.tokens, calibration);
+        let reserved = kernel::calibrated_tokens(self.tokens, calibration);
         let fixed = estimate_tokens(system_prompt);
         let local = total_window.saturating_sub(reserved);
         if self.tokens.saturating_add(fixed) >= total_window || local <= fixed {
@@ -754,14 +754,8 @@ pub(crate) fn compile_prompt_with_base_system(
         Err(_) => u32::MAX,
     };
     let raw_total = base_total_with_segments.saturating_add(rag_tokens_u32);
-    let calibrated_total = crate::context::budget::calibrated_tokens(raw_total, calibration_factor);
-    budget.total_context_tokens = calibrated_total;
-    budget.utilization_pct = if context_window > 0 {
-        let pct = (calibrated_total as f64 / context_window as f64) * 100.0;
-        (pct * 100.0).round() / 100.0
-    } else {
-        0.0
-    };
+    budget.total_context_tokens = kernel::calibrated_tokens(raw_total, calibration_factor);
+    budget.utilization_pct = kernel::context_utilization_pct(budget.total_context_tokens, context_window);
 
     CompiledPrompt {
         system_prompt,
