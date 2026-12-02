@@ -515,3 +515,44 @@ fn a_scheduled_run_that_cannot_read_its_conversation_records_a_failed_run() {
         assert!(saved.next_run_at.is_some(), "the job moves on to its next trigger");
     });
 }
+
+/// SCHED-ERR-02: only a missing conversation means "create a new one". A conversation row the
+/// store cannot read is a store error: the run fails visibly and no replacement conversation is made.
+#[test]
+fn a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversation() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    rt.block_on(async {
+        let dir = tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+        let ctx = support::context(dir.path(), listener.local_addr().expect("address"), "temporary-test-value");
+        let sink: Arc<dyn kernel::EventSink> = Arc::new(|_ev: RunEvent| {});
+        let conversation = ctx.store.create_conversation(Some("Nightly".into()), None, None).expect("conversation");
+        let job = ctx.store.save_schedule_job(&ScheduleJob {
+            id: String::new(), name: "Nightly".into(), prompt: "Summarize.".into(), skill_id: None, role_id: None,
+            conversation_id: Some(conversation.id.clone()), model: None, timeout_secs: Some(5),
+            trigger: ScheduleTrigger::Interval { secs: 3600 }, enabled: true, tags: Vec::new(),
+            next_run_at: None, last_run_at: None, last_status: None, run_count: 0, updated_at: String::new(),
+        }).expect("save job");
+
+        // The row exists but its title column holds a blob, so reading it fails with a type error.
+        let db = rusqlite::Connection::open(dir.path().join("app.db")).expect("open the real database");
+        db.execute("UPDATE conversations SET title = X'00FF' WHERE id = ?1", [&conversation.id]).expect("corrupt the title");
+        let read = ctx.store.get_conversation(&conversation.id).expect_err("the corrupted row cannot be read");
+        assert_ne!(read.code(), "STO-404", "the read must fail with a store error, not NotFound: {read}");
+
+        let err = ctx.dispatch(Command::RunScheduleJobNow { job_id: job.id.clone() }, Arc::clone(&sink)).await
+            .expect_err("the run must fail instead of starting in a new conversation");
+        assert_eq!(err.code(), read.code(), "{err}");
+        let count: i64 = db.query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0)).expect("count");
+        assert_eq!(count, 1, "no replacement conversation may be created");
+
+        let runs = ctx.store.list_schedule_runs(Some(&job.id), 10).expect("runs");
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!((runs[0].status.as_str(), runs[0].run_id.as_deref()), ("failed", None), "{runs:?}");
+        assert_eq!(runs[0].error_code.as_deref(), Some(err.code()), "{runs:?}");
+        let saved = ctx.store.get_schedule_job(&job.id).expect("job");
+        assert_eq!(saved.conversation_id.as_deref(), Some(conversation.id.as_str()));
+        assert_eq!((saved.last_status.as_deref(), saved.run_count), (Some("failed"), 1));
+        assert!(saved.next_run_at.is_some(), "the job moves on to its next trigger");
+    });
+}

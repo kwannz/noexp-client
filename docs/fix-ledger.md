@@ -521,3 +521,8 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 
 文件夹选择器打开时按当前绑定目录（未绑定时为主目录）浏览一次。这次应答若在用户输入路径之后才到，就把路径框改回它自己的目录；"浏览"在加载期间又是禁用的，用户能点下去时浏览的已是被改回的目录。手快的用户和 `tests/ssh-environment-real.test.mjs` 的 `[SSH-01-UI]`（390px）都会碰到，后者以 "the picker browses the folder" 失败。修复（`src/features/files/FolderPicker.tsx`）：记录用户最后一次输入时所处的浏览代次，该代次的应答只更新列表、不再改写路径框；"浏览"在加载期间可用，新请求取代仍在路上的旧请求，旧应答按原有代次检查整体丢弃，最新的请求胜出。失败测试 `tests/folder-picker-race-real.test.mjs`：真实 Chromium 对真实服务器，在浏览器层扣住选择器的首次 `browse_local_directories`，先输入路径再放行；修前路径框被改成主目录（红灯），"加载中点浏览"一项因按钮禁用而点不到（红灯）；修后两项通过，`[SSH-01-UI]` 连跑 3 次通过。红灯 `target/picker-race-01-red.log`（本地证据，未入库）。
 
+<a id="sched-err-02"></a>
+
+### SCHED-ERR-02：定时任务读取会话失败不再当作会话已删除
+
+`crates/app/src/scheduler.rs` 的 `prepare_schedule_run` 读取任务绑定的会话时用 `Err(_) =>` 吞掉全部错误并新建一个会话，真实的存储错误与会话已被删除无法区分，运行落到一个新会话里继续。修复：只有 `NotFound` 才新建会话，其他错误原样返回，经 SCHED-FAIL-01 的失败路径写入失败的运行记录（带错误码）、推进下一次触发并记日志。失败测试 `a_scheduled_run_whose_conversation_read_fails_does_not_create_a_new_conversation`：在真实 SQLite 文件里把会话的 title 列写成 blob，使读取报类型错误；修前运行另建会话并一直跑到超时（`SCH-011`，红灯），修后运行以存储错误失败、会话数仍为 1、存在一条失败记录且任务的下次触发已推进。

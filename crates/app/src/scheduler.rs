@@ -489,7 +489,10 @@ fn prepare_schedule_run(ctx: &AppContext, job: &ScheduleJob) -> AppResult<(Strin
     {
         Some(cid) => match ctx.store.get_conversation(cid) {
             Ok(conv) => conv.id,
-            Err(_) => create_scheduled_conversation(ctx, job)?,
+            // Only a deleted conversation gets a replacement; any other store error fails the
+            // run through the caller's failed-run path (SCHED-ERR-02).
+            Err(AppError::NotFound(_)) => create_scheduled_conversation(ctx, job)?,
+            Err(err) => return Err(err),
         },
         None => create_scheduled_conversation(ctx, job)?,
     };
