@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Bot, Globe, Slash, Sparkles, Users } from "lucide-react";
+import { Bot, Globe, Plug, Slash, Sparkles, Users } from "lucide-react";
 import type { Skill } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { Badge } from "@/ui/primitives";
@@ -8,7 +8,7 @@ import { cn } from "@/ui/utils";
 export interface MentionItem {
   id: string;
   group: "commands" | "members" | "roles" | "skills" | "tools";
-  kind: "command" | "member" | "role" | "preset" | "space" | "tool";
+  kind: "command" | "member" | "role" | "preset" | "space" | "tool" | "mcp";
   label: string;
   subtitle: string;
   badge: string;
@@ -16,6 +16,8 @@ export interface MentionItem {
   preset?: Skill;
   spaceId?: string;
   tool?: "browser";
+  /** CREAO-06: an MCP tool's model-facing name, written into the draft when chosen. */
+  insertText?: string;
   /** CREAO-03: a local command opens its surface instead of changing the draft. */
   run?: () => void;
 }
@@ -31,6 +33,8 @@ interface AtMentionMenuProps {
   activeIndex: number;
   onHoverIndex: (idx: number) => void;
   onSelect: (item: MentionItem) => void;
+  /** CREAO-06: a line under the list (loading, failure, nothing enabled) with an optional retry. */
+  status?: { text: string; onRetry?: () => void } | null;
 }
 
 export function AtMentionMenu({
@@ -41,22 +45,24 @@ export function AtMentionMenu({
   activeIndex,
   onHoverIndex,
   onSelect,
+  status,
 }: AtMentionMenuProps) {
   const { t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
-  if (items.length === 0 && !emptyLabel) return null;
+  if (items.length === 0 && !emptyLabel && !status) return null;
 
   return (
+    <div className="absolute bottom-full left-0 mb-2 z-40 w-[340px] max-w-full rounded-xl bg-surface border border-strong shadow-popover animate-surface-enter">
     <div
       ref={listRef}
       id={id}
       role="listbox"
       aria-label={title}
       data-testid="composer-mention-menu"
-      className="absolute bottom-full left-0 mb-2 z-40 w-[340px] max-w-full max-h-[320px] overflow-y-auto rounded-xl bg-surface border border-strong shadow-popover p-1.5 space-y-0.5 animate-surface-enter"
+      className="max-h-[320px] overflow-y-auto p-1.5 space-y-0.5"
     >
       <div className="px-2 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-ink-muted">
         <span>{title}</span>
@@ -99,6 +105,8 @@ export function AtMentionMenu({
                   <Users className="h-3.5 w-3.5 text-accent-warm shrink-0" />
                 ) : item.kind === "role" ? (
                   <Bot className="h-3.5 w-3.5 text-accent-cool shrink-0" />
+                ) : item.kind === "mcp" ? (
+                  <Plug className="h-3.5 w-3.5 text-accent-cool shrink-0" />
                 ) : item.kind === "preset" ? (
                   <Sparkles className="h-3.5 w-3.5 text-accent-warm shrink-0" />
                 ) : (
@@ -120,6 +128,26 @@ export function AtMentionMenu({
           </React.Fragment>
         );
       })}
+    </div>
+    {status && (
+      <div
+        role="status"
+        data-testid="composer-mention-status"
+        className="flex items-center justify-between gap-2 border-t border-hairline px-3 py-1.5 text-[11px] text-ink-muted"
+      >
+        <span className="min-w-0 break-words">{status.text}</span>
+        {status.onRetry && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={status.onRetry}
+            className="shrink-0 rounded-md px-1.5 py-0.5 text-accent-warm hover:bg-subtle"
+          >
+            {t("common.retry")}
+          </button>
+        )}
+      </div>
+    )}
     </div>
   );
 }

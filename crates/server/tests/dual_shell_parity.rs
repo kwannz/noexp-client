@@ -408,6 +408,37 @@ async fn spawn_scripted_gateway() -> (std::net::SocketAddr, tokio::task::JoinHan
     (addr, handle)
 }
 
+/// CREAO-06: `list_plugins` names each enabled tool the way the next run offers it to the model.
+async fn assert_listed_model_tool_names(shell: &ShellDriver, expected: &[(&str, &str)]) {
+    let listed = shell
+        .invoke(Command::ListPlugins)
+        .await
+        .expect("list plugins");
+    let entry = listed
+        .as_array()
+        .expect("plugin list")
+        .iter()
+        .find(|record| record["manifest"]["id"] == "parity-demo-mcp")
+        .expect("the demo plugin is listed");
+    let mut actual: Vec<(String, String)> = entry["enabledTools"]
+        .as_array()
+        .expect("list_plugins carries enabledTools")
+        .iter()
+        .map(|tool| {
+            (
+                tool["toolName"].as_str().expect("toolName").to_string(),
+                tool["modelName"].as_str().expect("modelName").to_string(),
+            )
+        })
+        .collect();
+    actual.sort();
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(tool, model)| (tool.to_string(), model.to_string()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
 async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
     // 1. Config save + S-04 API key redaction
     let initial_cfg: GlobalConfig =
@@ -684,6 +715,7 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .expect("approve plugin start"),
     )
     .expect("parse started plugin");
+    assert_listed_model_tool_names(shell, &[]).await;
 
     let enabled_plugin: PluginRecord = serde_json::from_value(
         shell
@@ -694,6 +726,14 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .expect("enable plugin tools"),
     )
     .expect("parse enabled plugin");
+    assert_listed_model_tool_names(
+        shell,
+        &[
+            ("echo_text", "plugin__parity-demo-mcp__echo_text"),
+            ("sum_numbers", "plugin__parity-demo-mcp__sum_numbers"),
+        ],
+    )
+    .await;
 
     let disabled_plugin: PluginRecord = serde_json::from_value(
         shell
@@ -704,6 +744,7 @@ async fn run_parity_suite(shell: &ShellDriver) -> ParitySnapshot {
             .expect("disable plugin"),
     )
     .expect("parse disabled plugin");
+    assert_listed_model_tool_names(shell, &[]).await;
 
     // 6. 7-subsystem Diagnose health probe report
     let diag: DiagnoseReport = serde_json::from_value(

@@ -22,6 +22,7 @@ import type {
   ModelSpec,
   StoredOutput,
   PalaceConfig,
+  ListedPlugin,
   PluginRecord,
   PromptEnhanceResult,
   RunStartedResponse,
@@ -654,7 +655,7 @@ export const ipc = {
   },
 
   // MCP Plugins (6.9), Rules/Roles (6.10), Diagnose (7.6)
-  async listPlugins(): Promise<PluginRecord[]> {
+  async listPlugins(): Promise<ListedPlugin[]> {
     return callCommand({ cmd: "list_plugins" });
   },
 

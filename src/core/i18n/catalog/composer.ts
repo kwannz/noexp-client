@@ -66,6 +66,26 @@ export const composerCatalog = {
     zhCN: "空间",
     zhTW: "空間",
   },
+  "composer.mentionKind.mcp": {
+    en: "MCP tool",
+    zhCN: "MCP 工具",
+    zhTW: "MCP 工具",
+  },
+  "composer.mcpLoading": {
+    en: "Loading MCP tools…",
+    zhCN: "正在读取 MCP 工具…",
+    zhTW: "正在讀取 MCP 工具…",
+  },
+  "composer.mcpEmpty": {
+    en: "No MCP tools are enabled. Enable them in MCP Plugins.",
+    zhCN: "没有已启用的 MCP 工具。可在 MCP 插件中启用。",
+    zhTW: "沒有已啟用的 MCP 工具。可在 MCP 外掛中啟用。",
+  },
+  "composer.mcpError": {
+    en: "Could not load MCP tools: {error}",
+    zhCN: "无法读取 MCP 工具：{error}",
+    zhTW: "無法讀取 MCP 工具：{error}",
+  },
   "composer.mentionKind.tool": {
     en: "Tool",
     zhCN: "工具",

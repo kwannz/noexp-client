@@ -6,10 +6,47 @@ use kernel::{AppError, AppResult, ErrorClass, PluginManifest, PluginRecord, Plug
 use crate::diagnose::{run_all_health_probes, DiagnoseReport};
 use crate::wiring::AppContext;
 
+/// CREAO-06: one plugin as the window lists it — the stored record plus the tools the next run
+/// offers the model, so the draft can name a tool exactly as the model sees it.
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedPlugin {
+    #[serde(flatten)]
+    pub record: PluginRecord,
+    /// Empty unless the plugin is enabled; the same names `PluginToolSnapshot` freezes at run start.
+    pub enabled_tools: Vec<EnabledPluginTool>,
+}
+
+/// One enabled plugin tool: the name in its manifest and the name the model calls it by.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EnabledPluginTool {
+    pub tool_name: String,
+    pub model_name: String,
+}
+
+impl ListedPlugin {
+    fn new(record: PluginRecord) -> Self {
+        let snapshot = core::tools::PluginToolSnapshot::from_records(std::slice::from_ref(&record));
+        let enabled_tools = snapshot
+            .tools()
+            .iter()
+            .map(|tool| EnabledPluginTool {
+                tool_name: tool.tool_name.clone(),
+                model_name: tool.qualified_name.clone(),
+            })
+            .collect();
+        Self {
+            record,
+            enabled_tools,
+        }
+    }
+}
+
 impl AppContext {
     // --- Section 6.9 MCP Plugin lifecycle (wired to `McpStdioPluginHost`) ---
 
-    pub fn list_plugins(&self) -> AppResult<Vec<PluginRecord>> {
+    pub fn list_plugins(&self) -> AppResult<Vec<ListedPlugin>> {
         let mut records = self.store.list_plugins()?;
         for record in &mut records {
             if let Some(defect_reason) = self
@@ -71,7 +108,7 @@ impl AppContext {
                 }
             }
         }
-        Ok(records)
+        Ok(records.into_iter().map(ListedPlugin::new).collect())
     }
 
     pub fn register_plugin_manifest(

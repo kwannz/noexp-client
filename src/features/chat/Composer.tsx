@@ -24,6 +24,8 @@ import { composerCommands, findDraftCommand } from "@/features/chat/composerComm
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
 import { processAttachmentFiles, readFileAsAttachment, type FileLike } from "@/features/chat/attachments";
 import { ComposerActions } from "@/features/chat/ComposerActions";
+import { useMcpMentionTools } from "@/features/chat/mcpMentions";
+import { describeAppError } from "@/core/errors";
 
 export const nextPermissionMode = cyclePermissionMode;
 
@@ -192,6 +194,7 @@ export function Composer({
     () => composerCommands({ onOpenSlides, onOpenNarration, onOpenWorkflows }),
     [onOpenSlides, onOpenNarration, onOpenWorkflows],
   );
+  const mcp = useMcpMentionTools(trigger?.marker === "@");
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (!trigger) return [];
     const q = trigger.query.toLowerCase();
@@ -272,6 +275,16 @@ export function Composer({
         badge: t("composer.mentionGroup.tools"),
         tool: "browser",
       },
+      // CREAO-06: enabled MCP tools, by the name the model calls them.
+      ...mcp.tools.map((tool) => ({
+        id: `mcp:${tool.modelName}`,
+        group: "tools" as const,
+        kind: "mcp" as const,
+        label: tool.modelName,
+        subtitle: tool.description ? `${tool.pluginName} · ${tool.description}` : tool.pluginName,
+        badge: t("composer.mentionKind.mcp"),
+        insertText: tool.modelName,
+      })),
     ];
     if (!q) return list;
     return list.filter((item) =>
@@ -279,9 +292,16 @@ export function Composer({
         .toLowerCase()
         .includes(q),
     );
-  }, [trigger, commands, groupBots, presets, spaces, enableBrowser, t]);
-  // The slash menu shows its empty state; an @ with no match shows nothing, so Escape and aria stay off it.
-  const menuShown = trigger !== null && (mentionItems.length > 0 || trigger.marker === "/");
+  }, [trigger, commands, groupBots, presets, spaces, enableBrowser, mcp.tools, t]);
+  const mcpStatus = trigger?.marker !== "@" ? null
+    : mcp.error ? { text: t("composer.mcpError", { error: describeAppError(mcp.error, t).summary }), onRetry: mcp.retry }
+    : mcp.loading ? { text: t("composer.mcpLoading") }
+    : mcp.tools.length === 0 ? { text: t("composer.mcpEmpty") }
+    : null;
+  // The slash menu shows its empty state. An @ with no match shows nothing, so Escape, Enter and aria
+  // stay off it, unless the MCP tools it may be looking for are still loading or failed (CREAO-06).
+  const mcpPending = trigger?.marker === "@" && (mcp.loading || mcp.error != null);
+  const menuShown = trigger !== null && (mentionItems.length > 0 || trigger.marker === "/" || mcpPending);
 
   useEffect(() => {
     if (mentionIndex >= mentionItems.length) {
@@ -304,8 +324,11 @@ export function Composer({
     const strippedBefore = value.slice(0, token.start);
     const after = value.slice(token.end);
 
-    if ((item.kind === "role" || item.kind === "member") && item.roleToken) {
-      const inserted = `${strippedBefore}${item.roleToken} `;
+    const insertText = item.insertText ?? ((item.kind === "role" || item.kind === "member") ? item.roleToken : undefined);
+    if (insertText) {
+      // A tool name is not doubled-spaced when text already follows it; role tokens keep their space.
+      const pad = item.kind === "mcp" && /^\s/.test(after) ? "" : " ";
+      const inserted = `${strippedBefore}${insertText}${pad}`;
       onChange(`${inserted}${after}`);
       requestAnimationFrame(() => {
         el?.focus();
@@ -407,7 +430,8 @@ export function Composer({
       return;
     }
     // An open slash menu with no match keeps Enter from sending the half-typed command.
-    if (trigger?.marker === "/" && mentionItems.length === 0 && e.key === "Enter" && !e.shiftKey) {
+    // An open @ menu with no match (MCP tools still loading or failed) keeps it too.
+    if (menuShown && mentionItems.length === 0 && e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       return;
     }
@@ -477,6 +501,7 @@ export function Composer({
             activeIndex={mentionIndex}
             onHoverIndex={setMentionIndex}
             onSelect={applyMentionItem}
+            status={mcpStatus}
           />
         )}
 
@@ -726,6 +751,9 @@ export function Composer({
             aria-controls={menuShown ? menuId : undefined}
             aria-activedescendant={trigger && mentionItems.length > 0 ? `${menuId}-${mentionIndex}` : undefined}
             onClick={(e) => updateMentionFromText(value, e.currentTarget.selectionStart)}
+            // CREAO-06: leaving the draft closes the menu, so it never sits over a drawer with a stale
+            // list; coming back to an @ opens it again with the plugin list read anew.
+            onBlur={() => setTrigger(null)}
             onKeyUp={(e) => {
               if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
                 updateMentionFromText(value, e.currentTarget.selectionStart);

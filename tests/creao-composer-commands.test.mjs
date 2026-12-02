@@ -265,15 +265,19 @@ test("[CREAO-03] in the real composer a line-start slash finds saved skills and 
     await until(async () => (await draftOf(page, "without")) === "Ask @local-123 ", "@ inserts the skill mention");
     assert.deepEqual(await takeEvents(page), [{ composer: "without", event: "skill", detail: "local-123" }]);
 
-    // An @ with nothing matching shows no menu, so Escape is left to the app and no listbox is referenced.
+    // This page has no server, so the @ menu's MCP tool list (CREAO-06) fails; an @ with nothing
+    // matching still shows that failure, and Escape closes it inside the composer. With the list
+    // loaded, an @ with no match shows no menu: tests/creao-mcp-mentions-real.test.mjs covers that.
     await clear(page, "without");
     await type(page, "without", "ask @bob");
-    assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
-    assert.equal(await page.evaluate(`document.querySelector('#without textarea').getAttribute('aria-controls')`), null);
+    await until(() => page.evaluate(`document.querySelector('#without [data-testid="composer-mention-status"]')?.textContent.startsWith("Could not load MCP tools")`),
+      "the failed MCP tool list is shown");
     const escapes = () => page.evaluate("window.windowEscapes");
     const before = await escapes();
     await press(page, "Escape");
-    assert.equal(await escapes(), before + 1, "Escape reaches the app's window handler");
+    assert.equal(await escapes(), before, "the failure's Escape stays in the composer");
+    assert.equal(await page.evaluate(`!!document.querySelector('#without [role=listbox]')`), false);
+    assert.equal(await page.evaluate(`document.querySelector('#without textarea').getAttribute('aria-controls')`), null);
     // While a menu is shown, Escape closes it and stays inside the composer.
     await clear(page, "without");
     await type(page, "without", "/");

@@ -28,6 +28,7 @@ import type { GroupBot } from "./GroupBot";
 import type { GroupRoundStarted } from "./GroupRoundStarted";
 import type { GuardRuleException } from "./GuardRuleException";
 import type { GuardRulesSnapshot } from "./GuardRulesSnapshot";
+import type { ListedPlugin } from "./ListedPlugin";
 import type { MemoryEntry } from "./MemoryEntry";
 import type { MessageQueueSnapshot } from "./MessageQueueSnapshot";
 import type { ModelSpec } from "./ModelSpec";
@@ -152,7 +153,7 @@ export type CommandResultMap = {
   list_mounted_palaces: Array<ConversationPalaceMount>,
   list_palaces: Array<PalaceConfig>,
   list_pending_asks: Array<AskRequest>,
-  list_plugins: Array<PluginRecord>,
+  list_plugins: Array<ListedPlugin>,
   list_queued_messages: MessageQueueSnapshot,
   list_schedule_jobs: Array<ScheduleJob>,
   list_schedule_runs: Array<ScheduleRunRecord>,

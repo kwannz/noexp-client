@@ -73,9 +73,10 @@ fn card5_1_app_restart_enabled_plugin_lazily_starts_and_succeeds() {
         // Session 2: fresh AppContext simulating app restart on same SQLite DB.
         let ctx2 =
             AppContext::open_with_secret_mode(&db_path, SecretBackendMode::File).expect("ctx2");
-        let plugins = ctx2.list_plugins().expect("list_plugins");
-        assert_eq!(plugins.len(), 1);
-        assert_eq!(plugins[0].status, PluginStatus::Enabled);
+        let listed = ctx2.list_plugins().expect("list_plugins");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].record.status, PluginStatus::Enabled);
+        let plugins: Vec<_> = listed.into_iter().map(|listed| listed.record).collect();
         assert!(
             !ctx2.mcp_plugin_host.is_running("restart-demo").await,
             "plugin must NOT be spawned on application startup"
@@ -454,7 +455,12 @@ fn card5_carbon_p1_async_duplicate_id_persists_disabled_and_reenable_clears_faul
             .store
             .create_conversation(Some("dup-conv".to_string()), None, None)
             .expect("conv");
-        let plugins = ctx.list_plugins().expect("list_plugins");
+        let plugins: Vec<_> = ctx
+            .list_plugins()
+            .expect("list_plugins")
+            .into_iter()
+            .map(|listed| listed.record)
+            .collect();
         let snapshot = PluginToolSnapshot::from_records(&plugins);
         let policy = GuardPolicy::default();
         let (_tx, mut cancel_rx) = watch::channel(false);
@@ -505,7 +511,12 @@ fn card5_carbon_p1_async_duplicate_id_persists_disabled_and_reenable_clears_faul
         // and next tool call lazily spawns & succeeds!
         let reenabled = ctx.enable_plugin_tools("dup-e2e").expect("re-enable");
         assert_eq!(reenabled.status, PluginStatus::Enabled);
-        let listed = ctx.list_plugins().expect("list_plugins after re-enable");
+        let listed: Vec<_> = ctx
+            .list_plugins()
+            .expect("list_plugins after re-enable")
+            .into_iter()
+            .map(|listed| listed.record)
+            .collect();
         assert_eq!(
             listed[0].status,
             PluginStatus::Enabled,
