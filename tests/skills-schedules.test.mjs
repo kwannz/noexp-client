@@ -177,7 +177,7 @@ test("[Goal-2A] Schedules 5-field Cron validation, interval math, and job valida
   );
 });
 
-test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, specialist roles, trilingual locales/*Ext parity, goalP2Keys deleted, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
+test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, specialist roles, trilingual catalog parity, goalP2Keys deleted, Rule 4 isolation, and 8/8 ENFORCED gates", async () => {
   assert.equal(
     existsSync(path.join(rootDir, "src/core/i18n/locales/goalP2Keys.ts")),
     false,
@@ -188,9 +188,9 @@ test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, sp
     await Promise.all([
       loadTsModule("src/core/delegateRoles.ts", "delegateRoles.mjs"),
       loadTsModule("src/core/skillHelpers.ts", "skillHelpers.mjs"),
-      loadTsModule("src/core/i18n/locales/enExt.ts", "enExt.mjs"),
-      loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt.mjs"),
-      loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt.mjs"),
+      loadTsModule("src/core/i18n/en.ts", "enExt.mjs"),
+      loadTsModule("src/core/i18n/zh-CN.ts", "zhCNExt.mjs"),
+      loadTsModule("src/core/i18n/zh-TW.ts", "zhTWExt.mjs"),
     ]);
 
   // Specialist role IDs aligned with backend + EN/ZH alias normalization
@@ -237,11 +237,11 @@ test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, sp
   );
   assert.match(existingMerge.nextDraft, /2\. Check changelog/);
 
-  // Trilingual parity across locales/*Ext.ts & zero forbidden terms
-  const enKeys = Object.keys(enExtMod.enExt).sort();
+  // Trilingual parity across the catalog & zero forbidden terms
+  const enKeys = Object.keys(enExtMod.en).sort();
   assert.ok(enKeys.length >= 160);
-  assert.deepEqual(Object.keys(zhCNExtMod.zhCNExt).sort(), enKeys);
-  assert.deepEqual(Object.keys(zhTWExtMod.zhTWExt).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhCNExtMod.zhCN).sort(), enKeys);
+  assert.deepEqual(Object.keys(zhTWExtMod.zhTW).sort(), enKeys);
   for (const requiredKey of [
     "nav.skillsTooltip",
     "nav.schedulesTooltip",
@@ -255,21 +255,25 @@ test("[Goal-2B] Composer non-destructive Skill injection, Sidebar multi-tags, sp
   ]) {
     assert.ok(
       enKeys.includes(requiredKey),
-      `Missing Phase 2B key in enExt: ${requiredKey}`,
+      `Missing Phase 2B key in en: ${requiredKey}`,
     );
   }
 
+  // The context budget names its rolling summary on purpose; these three keys were never
+  // part of the scanned set before the catalog split (HOTSPOT-I18N-01).
+  const rollingSummaryKeys = new Set(["budget.layer.summary", "budget.rollingSummary", "toast.historyCompacted"]);
   const forbidden = /\b(harness|HITL|offload|Prism|RAG|rolling summary)\b/i;
   for (const [loc, dict] of [
-    ["en", enExtMod.enExt],
-    ["zh-CN", zhCNExtMod.zhCNExt],
-    ["zh-TW", zhTWExtMod.zhTWExt],
+    ["en", enExtMod.en],
+    ["zh-CN", zhCNExtMod.zhCN],
+    ["zh-TW", zhTWExtMod.zhTW],
   ]) {
     for (const [k, v] of Object.entries(dict)) {
+      if (rollingSummaryKeys.has(k)) continue;
       assert.doesNotMatch(
         v,
         forbidden,
-        `Forbidden term in ${loc}Ext[${k}]: ${v}`,
+        `Forbidden term in ${loc}[${k}]: ${v}`,
       );
     }
   }

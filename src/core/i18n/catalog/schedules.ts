@@ -1,0 +1,249 @@
+import type { Catalog } from "./types";
+
+export const schedulesCatalog = {
+  "schedules.drawerTitle": {
+    en: "Scheduled Tasks",
+    zhCN: "定时任务",
+    zhTW: "排程任務",
+  },
+  "schedules.title": {
+    en: "Scheduled Tasks",
+    zhCN: "定时任务循环",
+    zhTW: "排程任務循環",
+  },
+  "schedules.subtitle": {
+    en: "Run recurring or one-shot agent loops automatically with persistent history",
+    zhCN: "持久化周期或单次后台任务，到期自动唤醒执行并记录轨迹",
+    zhTW: "持久化週期或單次背景任務，到期自動喚醒執行並記錄軌跡",
+  },
+  "schedules.newJob": {
+    en: "New Schedule",
+    zhCN: "新建定时任务",
+    zhTW: "新增排程任務",
+  },
+  "schedules.refresh": {
+    en: "Refresh",
+    zhCN: "刷新",
+    zhTW: "重新整理",
+  },
+  "schedules.empty": {
+    en: "No scheduled jobs configured yet.",
+    zhCN: "暂未配置定时任务。",
+    zhTW: "尚未設定排程任務。",
+  },
+  "schedules.enabled": {
+    en: "Active",
+    zhCN: "运行中",
+    zhTW: "執行中",
+  },
+  "schedules.paused": {
+    en: "Paused",
+    zhCN: "已暂停",
+    zhTW: "已暫停",
+  },
+  "schedules.runNow": {
+    en: "Run now",
+    zhCN: "立即运行",
+    zhTW: "立即執行",
+  },
+  "schedules.running": {
+    en: "Running…",
+    zhCN: "执行中…",
+    zhTW: "執行中…",
+  },
+  "schedules.edit": {
+    en: "Edit",
+    zhCN: "编辑",
+    zhTW: "編輯",
+  },
+  "schedules.delete": {
+    en: "Delete",
+    zhCN: "删除",
+    zhTW: "刪除",
+  },
+  "schedules.nextRun": {
+    en: "Next: {time}",
+    zhCN: "下次：{time}",
+    zhTW: "下次：{time}",
+  },
+  "schedules.lastRun": {
+    en: "Last: {time}",
+    zhCN: "上次：{time}",
+    zhTW: "上次：{time}",
+  },
+  "schedules.runCount": {
+    en: "{count} runs",
+    zhCN: "已执行 {count} 次",
+    zhTW: "已執行 {count} 次",
+  },
+  "schedules.historyToggle": {
+    en: "History ({count})",
+    zhCN: "执行历史（{count}）",
+    zhTW: "執行歷史（{count}）",
+  },
+  "schedules.historyEmpty": {
+    en: "No executions recorded yet.",
+    zhCN: "暂无执行记录。",
+    zhTW: "尚無執行記錄。",
+  },
+  "schedules.inspectTrace": {
+    en: "Trace",
+    zhCN: "查看轨迹",
+    zhTW: "檢視軌跡",
+  },
+  "schedules.trigger.interval": {
+    en: "Interval",
+    zhCN: "固定间隔",
+    zhTW: "固定間隔",
+  },
+  "schedules.trigger.cron": {
+    en: "Cron (5-field)",
+    zhCN: "5 段 Cron",
+    zhTW: "5 段 Cron",
+  },
+  "schedules.trigger.once": {
+    en: "One-shot",
+    zhCN: "单次定时",
+    zhTW: "單次定時",
+  },
+  "schedules.unit.seconds": {
+    en: "Seconds",
+    zhCN: "秒",
+    zhTW: "秒",
+  },
+  "schedules.unit.minutes": {
+    en: "Minutes",
+    zhCN: "分钟",
+    zhTW: "分鐘",
+  },
+  "schedules.unit.hours": {
+    en: "Hours",
+    zhCN: "小时",
+    zhTW: "小時",
+  },
+  "schedules.fieldName": {
+    en: "Job Name",
+    zhCN: "任务名称",
+    zhTW: "任務名稱",
+  },
+  "schedules.fieldPrompt": {
+    en: "Prompt",
+    zhCN: "执行指令",
+    zhTW: "執行指令",
+  },
+  "schedules.fieldSkill": {
+    en: "Bind Skill (optional)",
+    zhCN: "绑定技能（可选）",
+    zhTW: "綁定技能（可選）",
+  },
+  "schedules.fieldSkillNone": {
+    en: "None",
+    zhCN: "不绑定",
+    zhTW: "不綁定",
+  },
+  "schedules.fieldRole": {
+    en: "Specialist Role (optional)",
+    zhCN: "专项角色（可选）",
+    zhTW: "專項角色（可選）",
+  },
+  "schedules.fieldRoleNone": {
+    en: "Default",
+    zhCN: "默认主助手",
+    zhTW: "預設主助手",
+  },
+  "schedules.fieldTrigger": {
+    en: "Trigger",
+    zhCN: "触发方式",
+    zhTW: "觸發方式",
+  },
+  "schedules.fieldIntervalValue": {
+    en: "Every",
+    zhCN: "每隔",
+    zhTW: "每隔",
+  },
+  "schedules.fieldCronExpr": {
+    en: "Cron Expression (min hour dom mon dow)",
+    zhCN: "5 段 Cron 表达式（分 时 日 月 周）",
+    zhTW: "5 段 Cron 表達式（分 時 日 月 週）",
+  },
+  "schedules.fieldOnceAt": {
+    en: "Run At (ISO / local time)",
+    zhCN: "触发时间（ISO / 本地时间）",
+    zhTW: "觸發時間（ISO / 本地時間）",
+  },
+  "schedules.fieldTags": {
+    en: "Tags",
+    zhCN: "标签",
+    zhTW: "標籤",
+  },
+  "schedules.fieldTagPlaceholder": {
+    en: "Add tag and press Enter…",
+    zhCN: "输入标签后按回车添加…",
+    zhTW: "輸入標籤後按 Enter 新增…",
+  },
+  "schedules.cronPresetsLabel": {
+    en: "Presets:",
+    zhCN: "常用预设：",
+    zhTW: "常用預設：",
+  },
+  "schedules.saveJob": {
+    en: "Save Schedule",
+    zhCN: "保存定时任务",
+    zhTW: "儲存排程任務",
+  },
+  "schedules.cancel": {
+    en: "Cancel",
+    zhCN: "取消",
+    zhTW: "取消",
+  },
+  "schedules.savedNotice": {
+    en: "Schedule saved.",
+    zhCN: "定时任务已保存。",
+    zhTW: "排程任務已儲存。",
+  },
+  "schedules.triggeredNotice": {
+    en: "Manual run finished ({status}).",
+    zhCN: "手动执行完成（{status}）。",
+    zhTW: "手動執行完成（{status}）。",
+  },
+  "schedules.role.researcher": {
+    en: "Researcher",
+    zhCN: "调研",
+    zhTW: "調研",
+  },
+  "schedules.role.builder": {
+    en: "Builder",
+    zhCN: "构建",
+    zhTW: "構建",
+  },
+  "schedules.role.operator": {
+    en: "Operator",
+    zhCN: "操作",
+    zhTW: "操作",
+  },
+  "schedules.role.verifier": {
+    en: "Verifier",
+    zhCN: "验收",
+    zhTW: "驗收",
+  },
+  "schedules.role.general": {
+    en: "General",
+    zhCN: "通用",
+    zhTW: "通用",
+  },
+  "schedules.role.research_scientist": {
+    en: "Research Scientist",
+    zhCN: "科研专家",
+    zhTW: "科研專家",
+  },
+  "schedules.role.software_engineer": {
+    en: "Software Engineer",
+    zhCN: "研发工程师",
+    zhTW: "研發工程師",
+  },
+  "schedules.role.operations_specialist": {
+    en: "Operations Specialist",
+    zhCN: "运营专家",
+    zhTW: "營運專家",
+  },
+} satisfies Catalog;

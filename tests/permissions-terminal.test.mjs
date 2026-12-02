@@ -564,16 +564,16 @@ test("[R3-1B-5] Permissions Settings prefix normalization, dedup, removal, and I
 
 test("[R3-1B-6] Trilingual i18n parity, zero forbidden UI terms, Rule 4 isolation, and scripts/check.mjs 8/8 ENFORCED", async () => {
   const [enExtMod, zhCNExtMod, zhTWExtMod, i18nMod] = await Promise.all([
-    loadTsModule("src/core/i18n/locales/enExt.ts", "enExt-r3.mjs"),
-    loadTsModule("src/core/i18n/locales/zhCNExt.ts", "zhCNExt-r3.mjs"),
-    loadTsModule("src/core/i18n/locales/zhTWExt.ts", "zhTWExt-r3.mjs"),
+    loadTsModule("src/core/i18n/en.ts", "enExt-r3.mjs"),
+    loadTsModule("src/core/i18n/zh-CN.ts", "zhCNExt-r3.mjs"),
+    loadTsModule("src/core/i18n/zh-TW.ts", "zhTWExt-r3.mjs"),
     loadTsModule("src/core/i18n/index.ts", "i18n-r3.mjs"),
   ]);
 
   const dicts = {
-    en: enExtMod.enExt,
-    "zh-CN": zhCNExtMod.zhCNExt,
-    "zh-TW": zhTWExtMod.zhTWExt,
+    en: enExtMod.en,
+    "zh-CN": zhCNExtMod.zhCN,
+    "zh-TW": zhTWExtMod.zhTW,
   };
   const r3Prefixes = [
     "perm.",
