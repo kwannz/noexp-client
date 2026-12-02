@@ -255,13 +255,20 @@ pub(crate) fn format_attachment_index(attachments: &[Attachment]) -> String {
     let lines: Vec<String> = attachments
         .iter()
         .map(|att| {
-            format!(
+            let label = format!(
                 "- {}: {} ({}, {})",
                 att.kind,
                 att.name,
                 att.mime_type,
                 format_size_bytes(att.size_bytes)
-            )
+            );
+            // CREAO-02: an attached text file's contents go with its label, as untrusted input.
+            match att.text_content() {
+                Some(text) => {
+                    wrap_untrusted_block("untrusted_attachment", "", &format!("{label}\n{text}"))
+                }
+                None => label,
+            }
         })
         .collect();
     format!("[Attachments]\n{}", lines.join("\n"))

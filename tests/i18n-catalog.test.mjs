@@ -31,6 +31,8 @@ test.after(async () => {
 // and widened sidebar.searchPlaceholder to folders and branches.
 // CREAO-03 added the slash menu's composer.slashHeader/slashEmpty, composer.mentionGroup.commands,
 // composer.commandSlides/commandWorkflow/commandUnavailable and named / in chat.placeholder.
+// CREAO-02 added the + menu's composer.files.* keys and named text files (not code files) in
+// composer.attachTooltip and composer.dropFiles.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

@@ -1138,3 +1138,22 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 **后续（评审）：** 上一版把 Esc 的拦截条件放宽成「有触发词」，`@` 没有匹配时菜单并不显示，Esc 却被吞掉并 `stopPropagation`，`src/app/useGlobalShortcuts.ts` 的窗口快捷键收不到，第一次 Esc 关不掉抽屉、紧凑分栏或紧凑侧栏；输入框的 `aria-controls` 也指向不在页面里的列表框。改为 `Composer` 里一个 `menuShown`（`/` 触发，或有匹配项），菜单渲染、Esc 拦截与 `aria-controls` 共用它。测试：Chromium 条加一个窗口 `keydown` 监听，输入 `ask @bob`（无匹配）时断言没有列表框、没有 `aria-controls`、Esc 到达窗口；`/` 菜单显示时 Esc 关闭菜单且不到达窗口。改动前该条在 `aria-controls` 断言处失败。
 
 **后续（评审，文档）：** README 与 CHANGELOG 写的是「命令从不发给模型」，代码里 `submitDraft` 只用 `findDraftCommand` 查光标所在行：输入 `/workflow`、Shift+回车、`ship it`，光标停在第二行时回车或点发送，会把「/workflow\nship it」当普通消息发出。选择收窄文档而不改行为（在任意行找命令会把多行草稿里另一行的 `/word` 也当命令执行，且与菜单只看光标所在行的规则不一致）：README、CHANGELOG 与 `composerCommands.ts` 的注释改为「光标所在行行首的命令不发给模型，其他行的 `/词` 按普通文字发送」。只改文档与注释，没有代码行为变化，没有新测试。
+
+<a id="creao-02"></a>
+### CREAO-02（来源 codex/creao-home-visual 75733543）：从输入框的「+」添加本机文件与工作区文本文件
+
+来源分支的做法按今天的结构重做，不照搬：来源新增的 `list_workspace_directory`、`read_workspace_text_file` 两条命令与今天「文件」工具已有的 `list_workspace_entries`、`read_workspace_file` 重复（同一个 `WorkspaceDirectory`，同样隐藏 `.env` 等受保护路径、拒绝越出文件夹的路径），不移植，工作区选择器直接用这两条命令；没有新命令，没有迁移。来源「+」菜单里的「浏览器」「终端」「幻灯片」「工作流」入口不移植：工具区每个工具只有一个入口（UI-04 / ADR-010 / D7），幻灯片与工作流已由 `/slide`、`/workflow`（CREAO-03）提供。来源的 Claude 协议路径今天已不存在，只有 Responses 一条。
+
+问题：普通文件附件只把文件名与大小发给模型（`format_attachment_index` 只列「- file: 名称 (类型, 大小)」），模型读不到用户附上的内容；输入框也不能从对话绑定的文件夹选文件。
+
+改动：
+- 公共层 `crates/kernel/src/text.rs`：`Attachment::text_content` 只从已存储的 `data:` URL 解码（从不打开文件系统路径），不超过 32 KiB、合法 UTF-8、除制表与换行外没有控制字符才算文本；`validate_message_attachments` 限制每条消息最多 10 个附件，且每个文件附件必须是这样的文本；`estimate_message_tokens` 计入附件正文。
+- `crates/core/src/prompt/compiler.rs` 的 `format_attachment_index` 把文本附件的标签与正文包在 `<untrusted_attachment>` 里，主对话历史、侧聊引用与排队消息三处共用它；旧的路径型文件附件仍只列名称。`crates/core/src/run/memory_recall.rs` 把附件正文计入 `remember` 的不可信来源。
+- 发送（`prepare_send_message_with_run_id`）与排队（`store` 的 `enqueue_message`）都调用 `validate_message_attachments`，不合格的附件被拒绝并说明原因。
+- 前端 `src/features/chat/attachments.ts`：`readFileAsAttachment` 改为读字节自行生成 data URL，非图片文件先做同样的文本检查，失败时给出翻译后的原因；新增 `workspaceFileAttachment`（二进制或被截断的文件拒绝，附件名为文件夹内的相对路径）。`Composer` 只保留一条添加路径 `attachItems`（数量、单文件与总大小限制都在 `processAttachmentFiles`），本机文件、拖放、粘贴与工作区文件都经过它。
+- 新文件 `src/features/chat/ComposerActions.tsx`：「+」打开菜单「本机文件 / 工作区文件」；工作区选择器浏览文件夹、勾选多个文件（超过 32 KiB 的不可选）或输入相对路径，读取失败与非文本的文件留在已选列表里并显示原因，其余添加到输入框；没有绑定文件夹时说明原因；Esc 在焦点任何位置都关闭。`ChatWorkspace` 把对话的工作树或文件夹传入。
+- i18n 三语新增 `composer.files.*` 13 个键，`composer.attachTooltip`、`composer.dropFiles` 改为「文本文件」，快照同步；原先写死的英文 `aria-label`（关闭附件错误、移除附件）改用已有键。
+
+测试：`crates/kernel/src/text.rs` 三条 `creao_02_*`（文本解码与拒绝二进制、超长、路径、非 base64；数量与文件附件校验；估算计入正文）。`creao_02_attached_text_files_reach_the_model_as_untrusted_user_content`（`crates/core/src/run/protocol_helpers.rs`）经 `response_input` 断言正文进入 `<untrusted_attachment>`、路径型附件只列名称，修复前失败。`memory_recall.rs` 的 `creao_02_attached_text_counts_as_an_untrusted_source_for_remember` 修复前失败。`tests/creao-composer-files-real.test.mjs` 两条 `[CREAO-02]`，对真实 `server` 进程（临时数据目录、真实 SQLite、真实 Git 文件夹）与本机 Responses 协议测试网关运行：一条在 Node 里用真实 `attachments.ts` 把服务端读到的工作区文件与本机文件转为附件，网关收到两段 `<untrusted_attachment>` 与文件正文，`.env` 读不到，二进制与超长文件被拒，路径型附件发送与排队都被拒，11 个附件被拒；另一条构建真实应用，在隔离的无头 Chromium 里经「+」走完：未绑定对话的说明、Esc 关闭、进入 `src` 勾选、输入一个不存在和一个存在的路径、不存在的路径报错并留下、删掉后按 Esc 关闭（焦点已不在选择器里）、本机文件输入里一个二进制文件被拒一个文本文件添加，回车发送后网关收到三个文件的正文。撤回后端三处改动时两条都在网关正文断言处失败；撤回窗口级 Esc 时 Chromium 条在「Escape closes the picker」处失败。
+
+验收：浏览器形态（真实 `server` 进程、临时数据目录、本机 Responses 协议测试网关，界面中文，800×600 视口）手动走过：绑定 Git 文件夹的对话里「+ → 工作区文件」列出 `src`、`data.bin`、`large.txt`（标「超过 32 KiB」不可选）、`notes.md`，不列 `.env`；勾选 `data.bin`、`notes.md`，进入 `src` 勾选 `input.rs`，添加后 `data.bin` 留下并提示只能添加图片和 UTF-8 文本，另外两个出现在输入框；发送后网关收到两段 `<untrusted_attachment>` 与正文；输入不存在的 `missing.txt` 添加，显示读取失败，删掉后 Esc 关闭并把焦点还给「+」（手动走查时发现删掉最后一项后 Esc 不起作用，已改为窗口级监听并加入上面的测试）；未绑定对话显示「这个对话还没有工作区」。本机文件选择需要系统文件对话框，浏览器面板里没有手动走，由上面的 Chromium 测试经真实文件输入覆盖。读取失败的原因显示服务端的英文摘要。桌面（Tauri）形态、真实 `ai.noexp.net` 网关与远端 SSH 未测：本次没有启动桌面应用，也没有读取已保存的网关凭据；本功能不涉及 SSH。

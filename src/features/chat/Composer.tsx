@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowUp, AtSign, Check, FileCode2, Globe, Loader2,
-  Plus, RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
+  RotateCcw, Sparkles, Square, Upload, Wand2, X, Zap,
 } from "lucide-react";
 import type {
   Attachment, BrowserSpaceState, GroupBot, RunPhase, PermissionMode, ReasoningEffort, Skill,
@@ -22,12 +22,15 @@ import { PermissionModePill, QuickSkillPicker } from "@/features/chat/QuickSkill
 import { ReasoningEffortPill } from "@/features/chat/ReasoningEffortPill";
 import { composerCommands, findDraftCommand } from "@/features/chat/composerCommands";
 import { selectChatDraft, useChatStore } from "@/features/chat/store";
-import { processAttachmentFiles, readFileAsAttachment } from "@/features/chat/attachments";
+import { processAttachmentFiles, readFileAsAttachment, type FileLike } from "@/features/chat/attachments";
+import { ComposerActions } from "@/features/chat/ComposerActions";
 
 export const nextPermissionMode = cyclePermissionMode;
 
 interface ComposerProps {
   conversationId?: string | null;
+  /** CREAO-02: the folder bound to this chat (its worktree when it has one), for the + menu. */
+  workspaceFolder?: string | null;
   value: string;
   onChange: (val: string) => void;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
@@ -70,6 +73,7 @@ interface ComposerProps {
 
 export function Composer({
   conversationId = null,
+  workspaceFolder = null,
   value,
   onChange,
   inputRef,
@@ -340,16 +344,16 @@ export function Composer({
     requestAnimationFrame(() => el?.focus());
   };
 
+  /** The one attach path (CREAO-02): device files and workspace files meet the same limits. */
+  const attachItems = async <T extends FileLike>(items: T[], read: (item: T) => Promise<Attachment>) => {
+    const result = await processAttachmentFiles(items, attachments, read);
+    if (result.accepted.length > 0) onAddAttachments(result.accepted);
+    return result;
+  };
+
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
-    const { accepted, errors } = await processAttachmentFiles(
-      files,
-      attachments,
-      readFileAsAttachment,
-    );
-    if (accepted.length > 0) {
-      onAddAttachments(accepted);
-    }
+    const { errors } = await attachItems(files, (file) => readFileAsAttachment(file, t));
     if (errors.length > 0) {
       setAttachmentError(errors.join(" "));
     } else {
@@ -486,7 +490,7 @@ export function Composer({
             <button
               type="button"
               onClick={() => setAttachmentError(null)}
-              aria-label="Dismiss attachment error"
+              aria-label={t("common.close")}
               className="p-0.5 rounded text-accent-rose/80 hover:text-accent-rose transition-colors shrink-0"
             >
               <X className="h-3.5 w-3.5" />
@@ -694,7 +698,7 @@ export function Composer({
                     type="button"
                     onClick={() => onRemoveAttachment(att.id)}
                     className="absolute right-1.5 top-1.5 p-0.5 rounded-full bg-surface text-ink-muted hover:text-ink-primary transition-colors"
-                    aria-label="Remove attachment"
+                    aria-label={t("composer.removeAttachmentAria")}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -736,23 +740,13 @@ export function Composer({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.html,.css,.py,.rs,.yaml,.yml,.sql,.csv"
                 multiple
                 onChange={handleFileChange}
                 className="hidden"
               />
-              <Tooltip label={t("composer.attachTooltip")} side="top" align="start">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="text-ink-muted"
-                  aria-label={t("composer.attachAria")}
-                >
-                  <Plus className="h-4 w-4" strokeWidth={1.6} />
-                </Button>
-              </Tooltip>
+              <ComposerActions conversationId={conversationId} workspaceFolder={workspaceFolder}
+                attachmentCount={attachments.length} dismissSignal={dismissPopovers}
+                onChooseLocal={() => fileInputRef.current?.click()} onAttachWorkspace={attachItems} />
 
               <Tooltip label={t("composer.mentionTooltip")} side="top" align="start">
                 <Button

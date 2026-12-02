@@ -97,9 +97,9 @@ export const composerCatalog = {
     zhTW: "啟用瀏覽器工具",
   },
   "composer.dropFiles": {
-    en: "Drop images or code files to attach",
-    zhCN: "拖放图片或代码文件即可添加附件",
-    zhTW: "拖放圖片或程式碼檔案以附加",
+    en: "Drop images or text files to attach",
+    zhCN: "拖放图片或文本文件即可添加附件",
+    zhTW: "拖放圖片或文字檔案以附加",
   },
   "composer.removeAttachmentAria": {
     en: "Remove attachment",
@@ -112,9 +112,9 @@ export const composerCatalog = {
     zhTW: "請 noexp 建置、分析或即時預覽…（輸入 @ 掛載技能，可拖放檔案或貼上圖片）",
   },
   "composer.attachTooltip": {
-    en: "Attach images or code files",
-    zhCN: "添加图片或代码文件",
-    zhTW: "附加圖片或程式碼檔案",
+    en: "Attach images or text files",
+    zhCN: "添加图片或文本文件",
+    zhTW: "附加圖片或文字檔案",
   },
   "composer.attachAria": {
     en: "Attach files",
@@ -220,5 +220,70 @@ export const composerCatalog = {
     en: "{command} is not available here. Nothing was sent.",
     zhCN: "{command} 在这里不可用，未发送任何内容。",
     zhTW: "{command} 在這裡無法使用，未傳送任何內容。",
+  },
+  "composer.files.local": {
+    en: "Files from this device",
+    zhCN: "本机文件",
+    zhTW: "本機檔案",
+  },
+  "composer.files.workspace": {
+    en: "Files from the workspace",
+    zhCN: "工作区文件",
+    zhTW: "工作區檔案",
+  },
+  "composer.files.unbound": {
+    en: "This chat has no workspace yet. Choose a folder for it first.",
+    zhCN: "这个对话还没有工作区，请先为它选择一个文件夹。",
+    zhTW: "這個對話還沒有工作區，請先為它選擇一個資料夾。",
+  },
+  "composer.files.up": {
+    en: "Up one folder",
+    zhCN: "上一级文件夹",
+    zhTW: "上一層資料夾",
+  },
+  "composer.files.empty": {
+    en: "This folder is empty.",
+    zhCN: "这个文件夹是空的。",
+    zhTW: "這個資料夾是空的。",
+  },
+  "composer.files.tooLarge": {
+    en: "Over 32 KiB",
+    zhCN: "超过 32 KiB",
+    zhTW: "超過 32 KiB",
+  },
+  "composer.files.path": {
+    en: "Path in the workspace, e.g. src/main.rs",
+    zhCN: "工作区内的路径，例如 src/main.rs",
+    zhTW: "工作區內的路徑，例如 src/main.rs",
+  },
+  "composer.files.addPath": {
+    en: "Add this path",
+    zhCN: "添加这个路径",
+    zhTW: "加入這個路徑",
+  },
+  "composer.files.remove": {
+    en: "Remove {name}",
+    zhCN: "移除 {name}",
+    zhTW: "移除 {name}",
+  },
+  "composer.files.limit": {
+    en: "Text files of up to 32 KiB each, at most {count} attachments per message. The model reads their contents.",
+    zhCN: "每个文本文件最多 32 KiB，每条消息最多 {count} 个附件。模型会读取文件内容。",
+    zhTW: "每個文字檔案最多 32 KiB，每則訊息最多 {count} 個附件。模型會讀取檔案內容。",
+  },
+  "composer.files.attach": {
+    en: "Attach {count}",
+    zhCN: "添加 {count} 个",
+    zhTW: "附加 {count} 個",
+  },
+  "composer.files.notText": {
+    en: "{name} was not attached: only images and UTF-8 text files of up to 32 KiB can be attached.",
+    zhCN: "{name} 未添加：只能添加图片和不超过 32 KiB 的 UTF-8 文本文件。",
+    zhTW: "{name} 未附加：只能附加圖片和不超過 32 KiB 的 UTF-8 文字檔案。",
+  },
+  "composer.files.readFailed": {
+    en: "Could not read {name}: {reason}",
+    zhCN: "无法读取 {name}：{reason}",
+    zhTW: "無法讀取 {name}：{reason}",
   },
 } satisfies Catalog;

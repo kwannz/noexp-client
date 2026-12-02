@@ -172,6 +172,7 @@ impl SqliteStore {
                 "Queued message content or attachments must be provided".to_string(),
             ));
         }
+        kernel::validate_message_attachments(attachments)?;
 
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction().db()?;

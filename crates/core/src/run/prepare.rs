@@ -99,6 +99,7 @@ impl RunEngine {
                 "Message content or attachments must be provided".to_string(),
             ));
         }
+        kernel::validate_message_attachments(&req.attachments)?;
 
         let conv = self.store.get_conversation(&req.conversation_id)?;
         let resolved_model = req
