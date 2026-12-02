@@ -16,6 +16,16 @@ export const worktreeCleanupCatalog = {
     zhCN: "无法读取启动时临时 Git 工作树的清理结果。",
     zhTW: "無法讀取啟動時臨時 Git 工作樹的清理結果。",
   },
+  "worktreeCleanup.repository": {
+    en: "Repository: {path}",
+    zhCN: "所属仓库：{path}",
+    zhTW: "所屬儲存庫：{path}",
+  },
+  "worktreeCleanup.branch": {
+    en: "Branch: {branch}",
+    zhCN: "分支：{branch}",
+    zhTW: "分支：{branch}",
+  },
   "worktreeCleanup.step.scan": {
     en: "Could not read the folder of temporary worktrees",
     zhCN: "无法读取存放临时工作树的文件夹",

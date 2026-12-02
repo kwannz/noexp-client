@@ -740,6 +740,10 @@ pub struct OrphanCleanupFailure {
     pub path: PathBuf,
     pub step: WorktreeCleanupStep,
     pub detail: String,
+    /// The repository the leftover worktree belongs to, when its `.git` file names one.
+    pub repository: Option<PathBuf>,
+    /// The branch the cleanup tried to delete with it, when it belongs to a repository.
+    pub branch: Option<String>,
 }
 
 /// Result of [`cleanup_orphaned_worktrees_sync`]. An orphan with any failed step is not counted
@@ -784,6 +788,8 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
                 path: worktrees_dir,
                 step: WorktreeCleanupStep::Scan,
                 detail: err.to_string(),
+                repository: None,
+                branch: None,
             });
             return outcome;
         }
@@ -798,6 +804,8 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
                     path: worktrees_dir.clone(),
                     step: WorktreeCleanupStep::Scan,
                     detail: err.to_string(),
+                    repository: None,
+                    branch: None,
                 });
                 continue;
             }
@@ -806,19 +814,26 @@ pub fn cleanup_orphaned_worktrees_sync(data_dir: &Path) -> OrphanWorktreeCleanup
         if !path.is_dir() {
             continue;
         }
+        let dir_name = entry.file_name().to_string_lossy().into_owned();
+        let (parent_repo, real_branch) = parse_parent_repo_and_branch_from_worktree(&path);
+        let candidate_branch = match real_branch {
+            Some(b) => b,
+            None => format!("noexp/{dir_name}"),
+        };
+        let repository = parent_repo.clone().filter(|repo| repo.is_dir());
+        let branch = repository
+            .as_ref()
+            .filter(|_| validate_git_branch_name(&candidate_branch).is_ok())
+            .map(|_| candidate_branch.clone());
         let mut failures = Vec::new();
         let mut fail = |step: WorktreeCleanupStep, detail: String| {
             failures.push(OrphanCleanupFailure {
                 path: path.clone(),
                 step,
                 detail,
+                repository: repository.clone(),
+                branch: branch.clone(),
             });
-        };
-        let dir_name = entry.file_name().to_string_lossy().into_owned();
-        let (parent_repo, real_branch) = parse_parent_repo_and_branch_from_worktree(&path);
-        let candidate_branch = match real_branch {
-            Some(b) => b,
-            None => format!("noexp/{dir_name}"),
         };
         let wt_str = strip_verbatim_prefix(&path.to_string_lossy());
 

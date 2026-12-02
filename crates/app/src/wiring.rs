@@ -309,6 +309,8 @@ impl AppContext {
                 code = "WKS-040",
                 worktree = %failure.path.display(),
                 step = ?failure.step,
+                repository = ?failure.repository,
+                branch = ?failure.branch,
                 error = %failure.detail,
                 "Startup orphan worktree cleanup incomplete; the leftover stays until removed"
             );

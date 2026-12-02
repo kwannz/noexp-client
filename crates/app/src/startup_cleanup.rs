@@ -16,6 +16,10 @@ pub struct StartupCleanupFailure {
     pub step: WorktreeCleanupStep,
     /// Git's or the file system's error.
     pub detail: String,
+    /// The repository the leftover belongs to, where the user runs the removal commands.
+    pub repository: Option<String>,
+    /// The leftover's branch, for `git branch -D <branch>`.
+    pub branch: Option<String>,
 }
 
 impl From<&drivers::OrphanCleanupFailure> for StartupCleanupFailure {
@@ -24,6 +28,11 @@ impl From<&drivers::OrphanCleanupFailure> for StartupCleanupFailure {
             path: failure.path.display().to_string(),
             step: failure.step,
             detail: failure.detail.clone(),
+            repository: failure
+                .repository
+                .as_ref()
+                .map(|repo| repo.display().to_string()),
+            branch: failure.branch.clone(),
         }
     }
 }

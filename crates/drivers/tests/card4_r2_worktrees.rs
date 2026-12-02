@@ -349,6 +349,15 @@ fn startup_orphan_cleanup_reports_steps_that_failed() {
         "{:?}",
         cleanup.failures
     );
+    let repo_real = repo_dir.path().canonicalize().expect("canonical repo");
+    assert!(
+        cleanup.failures.iter().all(|f| {
+            f.repository.as_deref().and_then(|r| r.canonicalize().ok()) == Some(repo_real.clone())
+                && f.branch.as_deref() == Some("noexp/locked-orphan")
+        }),
+        "each failure names the repository and the branch to delete: {:?}",
+        cleanup.failures
+    );
     assert!(
         cleanup.failures[0].detail.contains("locked"),
         "the git error is carried to the caller: {:?}",

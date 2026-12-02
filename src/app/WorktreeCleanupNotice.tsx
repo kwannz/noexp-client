@@ -38,16 +38,24 @@ export function WorktreeCleanupNotice() {
   }, []);
 
   if (dismissed || state.kind === "loading" || (state.kind === "read" && state.failures.length === 0)) return null;
-  const count = state.kind === "read" ? new Set(state.failures.map((failure) => failure.path)).size : 0;
+  const leftovers = state.kind === "read" ? groupByPath(state.failures) : [];
+  const count = leftovers.length;
   return (
     <div role="alert" data-testid="worktree-cleanup-notice" className="flex items-start justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
       <div className="min-w-0 space-y-1">
         {state.kind === "unknown" ? <p>{t("worktreeCleanup.unknown")}</p> : (
           <>
             <p>{t("worktreeCleanup.notice", { count })}</p>
-            <ul className="space-y-0.5 font-mono">
-              {state.failures.map((failure) => (
-                <li key={`${failure.path}\n${failure.step}`} className="break-all">{failure.path} — {t(STEP_LABEL[failure.step])}: {failure.detail}</li>
+            <ul className="space-y-1">
+              {leftovers.map(([leftoverPath, failures]) => (
+                <li key={leftoverPath} className="break-all">
+                  <p className="font-mono">{leftoverPath}</p>
+                  {failures[0].repository !== null && <p>{t("worktreeCleanup.repository", { path: failures[0].repository })}</p>}
+                  {failures[0].branch !== null && <p>{t("worktreeCleanup.branch", { branch: failures[0].branch })}</p>}
+                  <ul className="font-mono">
+                    {failures.map((failure) => <li key={failure.step}>{t(STEP_LABEL[failure.step])}: {failure.detail}</li>)}
+                  </ul>
+                </li>
               ))}
             </ul>
             <p>{t("worktreeCleanup.hint")}</p>
@@ -57,4 +65,11 @@ export function WorktreeCleanupNotice() {
       <button type="button" onClick={() => setDismissed(true)} className="shrink-0 text-accent-warm">{t("common.close")}</button>
     </div>
   );
+}
+
+/** The failed steps of each leftover worktree, in the order the cleanup reported them. */
+function groupByPath(failures: StartupCleanupFailure[]): [string, StartupCleanupFailure[]][] {
+  const byPath = new Map<string, StartupCleanupFailure[]>();
+  for (const failure of failures) byPath.set(failure.path, [...(byPath.get(failure.path) ?? []), failure]);
+  return [...byPath];
 }

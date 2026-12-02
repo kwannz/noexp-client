@@ -51,6 +51,9 @@ test("[INFRA-07b] startup worktree cleanup failures are shown in the app until d
       "a failed startup worktree cleanup must be shown in the app");
     assert.match(notice, /1 temporary Git worktree/);
     assert.ok(notice.includes("locked-leftover"), notice);
+    // The hint's git branch -D <branch> and the repository to run it in are shown for the leftover.
+    assert.ok(notice.includes("Branch: noexp/locked-leftover"), notice);
+    assert.ok(notice.includes(`Repository: `) && notice.includes(path.join(path.basename(dir), "repo")), notice);
     // Each failed step is named in the user's language, not by the cleanup's internal step id.
     assert.ok(notice.includes("Git could not remove the worktree:"), notice);
     assert.ok(notice.includes("Git could not delete the worktree's branch:"), notice);

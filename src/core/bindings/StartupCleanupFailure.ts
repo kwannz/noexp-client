@@ -16,4 +16,12 @@ step: WorktreeCleanupStep,
 /**
  * Git's or the file system's error.
  */
-detail: string, };
+detail: string, 
+/**
+ * The repository the leftover belongs to, where the user runs the removal commands.
+ */
+repository: string | null, 
+/**
+ * The leftover's branch, for `git branch -D <branch>`.
+ */
+branch: string | null, };
