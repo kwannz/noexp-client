@@ -765,3 +765,11 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 修复：新增 `bench/lib/processes.mjs` 的 `descendantProcesses(rootPid)` 作为基准唯一的进程表读取处，两份旧实现删除，J1、J2、M15a 的调用方全部迁入。它先只读全表的 pid 与父 pid（约 14 KB），算出服务器的后代后，只对这些 pid 用 `ps -o pid=,ppid=,command= -p <pids>` 读命令行，缓冲上限显式设为 16 MiB；`ps` 无法运行或以 0/1 以外的状态退出时抛 `HarnessError`（`ps -p` 在列出的进程中途退出时返回 1，按已读到的行处理）。`bench/lib/scorecard.mjs` 新增 `HarnessError` 与 `Scorecard.aborted()`：场景抛出 `HarnessError` 时该行实测列为 "harness error"，说明写 "benchmark harness error, not a product result: …"；其他异常仍记为"scenario aborted: …"、实测"not observed"。J 组两处 `catch` 改用它。
 
 测试：新增 `tests/benchmark-processes.test.mjs`。"[BENCH-J1-01] descendantProcesses finds a server's child while other processes' command lines exceed 1 MiB" 起三个 400 KB 命令行的真实 node 进程作干扰，再起一个带子进程的根进程，断言只找到该子进程且读到其命令行；换回旧实现时以 `spawnSync ps ENOBUFS` 失败。"[BENCH-J1-01] a process table that cannot be read is a harness error on the scorecard, not 'not observed'" 在 PATH 为空时调用真实 `ps`，断言抛 `HarnessError`，并经 `renderMarkdown` 断言记分卡行为 "harness error"、普通异常仍为 "not observed"；旧实现抛普通 `ENOENT` 错误，测试失败。基准：`node bench/run.mjs --only=J --label=bench-j1-01` 中 J1/J2/J3 均 PASS（J1：可调用、杀进程后服务存活、入口文件改动后状态 tampered 且调用被拒、残留插件进程 0）；在 1.5 MB 进程表（同样三个干扰进程）下重跑 `--only=J`，J1–J3 仍 PASS；迁移后的 M15a–c 在 `--only=M` 中 PASS。仅基准脚本改动，产品行为无变化，真机验收不适用。
+
+<a id="bench-l1-retry-01"></a>
+
+### BENCH-L1-RETRY-01（FOLLOWUPS-01 c）：L1 延迟场景的重试种子从未运行
+
+`bench/scenarios/latency.mjs` 为了让历史树有分支，在测量前对种子回合发一次 `retry_message_with_model`，但把字段放在参数顶层而不是 `req` 内。命令参数拒绝未知字段（ALIAS-DEL-01）后，服务器回 `APP-400`："unknown field `conversationId`, expected `req`"；场景只在 200 时等待，于是静默跳过，L1 一直在没有重试分支的历史上测量。种子回合没启动时也同样静默跳过。
+
+修复：请求改为 `{ req: { conversationId, targetAssistantId, model, enableThinking, enableBrowser } }`，与 `RetryMessageRequest` 及前端 `ipc` 一致；种子回合未启动、未在 30 秒内结束、重试被拒或未结束时场景抛错，L1 记为 "group L aborted"，不再在缺分支的历史上继续测。原始结果 `raw.L.L1.seedRetry` 记录重试的 runId、助手消息 id 与终止阶段。验证：在真实服务器上同一会话中，旧写法得到 HTTP 400（上述 APP-400），`req` 写法得到 200 与 runId；`node bench/run.mjs --only=L --skip-build --label=latency-retry` 中 `seedRetry` 为 `{"terminal":"run:phase","phase":"completed"}`，L1 PASS（warm p95 99.3 ms）。仅基准脚本改动，无产品行为变化；基准场景不是自动化测试，没有对应的失败测试，证据为上面两次运行。真机验收不适用。
