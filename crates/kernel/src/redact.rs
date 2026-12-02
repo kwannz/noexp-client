@@ -18,14 +18,13 @@ const AWS_KEY_BODY: usize = 16;
 /// A `name=value` / `name: value` / `"name":"value"` pair is a secret when one of the name's
 /// segments (split on `_`, `-`, `.`, spaces and camelCase humps, lower-cased) is one of these
 /// words: `api_key`, `API_KEY_ID`, `x-api-key`, `apiKey`, `GITHUB_TOKEN`, `accessToken`,
-/// `client.secret`, `PASSPHRASE`, `DB_PASSWORD`, `OPENAI_CREDENTIALS`, `Authorization`, ...
-/// Whole segments, not substrings, so `author`, `keyboard`, `bypass`, `passed` and
-/// `input_tokens` are ordinary names.
+/// `client.secret.id`, `PASSPHRASE`, `DB_PASSWORD`, `OPENAI_CREDENTIALS`, `Authorization`, ...
+/// Whole segments, not substrings, so `author`, `keyboard`, `bypass`, `passed` and `passive`
+/// are ordinary names. `token` and `tokens` follow [`is_usage_token`].
 const SECRET_NAME_SEGMENTS: &[&str] = &[
     "key",
     "keys",
     "apikey",
-    "token",
     "secret",
     "secrets",
     "pass",
@@ -39,8 +38,44 @@ const SECRET_NAME_SEGMENTS: &[&str] = &[
     "auth",
     "authorization",
 ];
+/// Words that make a segment secret wherever they occur inside it, for run-together names such
+/// as `DBPASSWORD`, `MYSECRET` or `OPENAIAPIKEY`. None of them is part of an ordinary word.
+const SECRET_NAME_INFIXES: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "apikey",
+    "credential",
+    "privatekey",
+    "accesskey",
+    "authtoken",
+    "accesstoken",
+    "refreshtoken",
+    "apitoken",
+    "bearertoken",
+];
+/// A `token`/`tokens` segment right after one of these counts model tokens (`input_tokens`,
+/// `max_tokens`); so does a run-together segment that is one of these plus `token(s)`
+/// (`MAXTOKENS`).
+const TOKEN_USAGE_WORDS: &[&str] = &[
+    "input",
+    "output",
+    "total",
+    "max",
+    "min",
+    "cached",
+    "prompt",
+    "completion",
+    "reasoning",
+    "used",
+    "remaining",
+    "limit",
+    "budget",
+];
 /// A name whose LAST segment is one of these measures something (`token_count`, `key_size`)
-/// and is not a secret even when an earlier segment is a secret word.
+/// and is not a secret even when an earlier segment is a secret word; a `token(s)` segment
+/// right before one of these (`tokens_len`) is a measure too.
 const MEASURE_NAME_SEGMENTS: &[&str] =
     &["count", "counts", "len", "length", "size", "limit", "total"];
 /// `Authorization` schemes whose word stays visible while the credential after it is redacted
@@ -349,15 +384,43 @@ fn name_segments(name: &str) -> Vec<String> {
     segments
 }
 
+/// The segment at `idx` is `token`/`tokens`, or ends with them as one run-together word
+/// (`GITHUBTOKEN`, `MAXTOKENS`). Returns `Some(true)` when it counts model tokens rather than
+/// holding one: preceded by a usage word (`input_tokens`, or `MAXTOKENS` as one segment) or
+/// followed by a measure word (`tokens_len`). `None` when the segment is not about tokens.
+fn is_usage_token(segments: &[String], idx: usize) -> Option<bool> {
+    let seg = segments[idx].as_str();
+    let stem = seg
+        .strip_suffix("tokens")
+        .or_else(|| seg.strip_suffix("token"))?;
+    let usage = if stem.is_empty() {
+        idx.checked_sub(1)
+            .is_some_and(|p| TOKEN_USAGE_WORDS.contains(&segments[p].as_str()))
+    } else {
+        TOKEN_USAGE_WORDS.contains(&stem)
+    };
+    let measured = segments
+        .get(idx + 1)
+        .is_some_and(|n| MEASURE_NAME_SEGMENTS.contains(&n.as_str()));
+    Some(usage || measured)
+}
+
+/// True when `name` (a JSON key or the name before `=`/`:` in text) names a secret: one of its
+/// segments is in [`SECRET_NAME_SEGMENTS`], contains a word from [`SECRET_NAME_INFIXES`], or
+/// is (or ends with) `token`/`tokens` outside usage counts (see [`is_usage_token`]). A name
+/// whose last segment is a measure word is never a secret.
 fn is_secret_name(name: &str) -> bool {
     let segments = name_segments(name);
     let measures = segments
         .last()
         .is_some_and(|last| MEASURE_NAME_SEGMENTS.contains(&last.as_str()));
     !measures
-        && segments
-            .iter()
-            .any(|s| SECRET_NAME_SEGMENTS.contains(&s.as_str()))
+        && (0..segments.len()).any(|idx| {
+            let s = segments[idx].as_str();
+            SECRET_NAME_SEGMENTS.contains(&s)
+                || SECRET_NAME_INFIXES.iter().any(|w| s.contains(w))
+                || is_usage_token(&segments, idx) == Some(false)
+        })
 }
 
 /// Length of the unquoted value run starting at `from`: up to whitespace or a delimiter.
@@ -463,14 +526,15 @@ fn redact_secret_assignments(input: &str) -> String {
             i += 1;
             continue;
         }
-        // Name: walk back over closing quotes/escapes and spaces, then identifier bytes.
+        // Name: walk back over closing quotes/escapes and spaces, then identifier bytes,
+        // dots included (`client.secret.id`), so every segment of a dotted name is seen.
         let mut name_end = i;
         while name_end > 0 && matches!(bytes[name_end - 1], b'"' | b'\'' | b'\\' | b' ') {
             name_end -= 1;
         }
         let mut name_start = name_end;
         while name_start > 0
-            && (is_word_byte(bytes[name_start - 1]) || bytes[name_start - 1] == b'-')
+            && (is_word_byte(bytes[name_start - 1]) || matches!(bytes[name_start - 1], b'-' | b'.'))
         {
             name_start -= 1;
         }

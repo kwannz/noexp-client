@@ -280,3 +280,124 @@ fn an_unknown_authorization_scheme_loses_the_whole_rest_of_the_header_value() {
         "{\"fields\":{\"message\":\"Authorization: [REDACTED]\"},\"t\":\"x\"}\n"
     );
 }
+
+#[test]
+fn dotted_secret_names_in_text_are_redacted() {
+    for name in [
+        "client.secret.id",
+        "db.password.value",
+        "app.api_key.v2",
+        "headers.x-api-key",
+    ] {
+        for sep in ["=", ": ", " = "] {
+            let raw = format!("{name}{sep}FAKEvalue0 tail");
+            assert_eq!(
+                redact(&raw),
+                format!("{name}{sep}[REDACTED] tail"),
+                "input {raw:?}"
+            );
+        }
+    }
+    assert_eq!(
+        kernel::redact_log_record(r#"{"msg":"client.secret.id=FAKEvalue0 tail"}"#),
+        r#"{"msg":"client.secret.id=[REDACTED] tail"}"#
+    );
+    assert_eq!(
+        redact("usage.input.tokens=12 author.name=Ann"),
+        "usage.input.tokens=12 author.name=Ann"
+    );
+}
+
+#[test]
+fn plural_secret_names_are_redacted() {
+    for name in [
+        "access_tokens",
+        "tokens",
+        "api_keys",
+        "secrets",
+        "credentials",
+        "refreshTokens",
+        "GITHUB_TOKENS",
+    ] {
+        let out = redact(&format!("{name}=FAKEvalue0 tail"));
+        assert_eq!(out, format!("{name}=[REDACTED] tail"), "name {name:?}");
+        let json = format!(r#"{{"{name}":["FAKEvalue0"],"m":"x"}}"#);
+        assert_eq!(
+            kernel::redact_log_record(&json),
+            format!(r#"{{"{name}":"[REDACTED]","m":"x"}}"#),
+            "json name {name:?}"
+        );
+    }
+}
+
+#[test]
+fn run_together_secret_names_are_redacted() {
+    for name in [
+        "DBPASSWORD",
+        "MYSECRET",
+        "OPENAIAPIKEY",
+        "GITHUBTOKEN",
+        "MYTOKEN",
+        "userpasswd",
+        "keypassphrase",
+        "awscredential",
+        "sshprivatekey",
+        "AWSACCESSKEY",
+        "myauthtoken",
+        "oauthaccesstoken",
+        "googlerefreshtoken",
+        "serviceapitoken",
+        "proxybearertoken",
+        "SLACK_BOTTOKEN",
+    ] {
+        let out = redact(&format!("{name}=FAKEvalue0 tail"));
+        assert_eq!(out, format!("{name}=[REDACTED] tail"), "name {name:?}");
+        let json = format!(r#"{{"{name}":12345,"m":"x"}}"#);
+        assert_eq!(
+            kernel::redact_log_record(&json),
+            format!(r#"{{"{name}":"[REDACTED]","m":"x"}}"#),
+            "json name {name:?}"
+        );
+    }
+}
+
+#[test]
+fn usage_and_ordinary_names_stay_readable() {
+    let names = [
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "max_tokens",
+        "min_tokens",
+        "cached_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "reasoning_tokens",
+        "used_tokens",
+        "remaining_tokens",
+        "limit_tokens",
+        "budget_tokens",
+        "token_count",
+        "tokens_count",
+        "tokens_len",
+        "tokens_length",
+        "tokens_size",
+        "tokens_limit",
+        "tokens_total",
+        "inputTokens",
+        "MAXTOKENS",
+        "INPUTTOKENS",
+        "author",
+        "keyboard",
+        "bypass",
+        "passed",
+        "passive",
+        "monkey",
+    ];
+    for name in names {
+        let raw = format!("{name}=17 tail");
+        assert_eq!(redact(&raw), raw, "text name {name:?}");
+        let json = format!(r#"{{"{name}":17,"s":"v"}}"#);
+        assert_eq!(kernel::redact_log_record(&json), json, "json name {name:?}");
+    }
+}
