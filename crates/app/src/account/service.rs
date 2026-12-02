@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::session::{stored, AuthState};
+use super::session::{read_stored, stored, AuthState};
 use chrono::Utc;
 use kernel::{AccountSignInPayload, AppResult, EventSink, RunEvent, SignInPhase};
 use net::account::{
@@ -203,7 +203,10 @@ impl AccountService {
         let generation = {
             let _auth = self.auth.lock().await;
             let reading = Arc::clone(&store);
-            if stored(move || reading.gateway_sign_in()).await?.is_some() {
+            if read_stored(move || reading.gateway_sign_in())
+                .await?
+                .is_some()
+            {
                 return Err(kernel::AppError::coded(
                     "ACC-010",
                     kernel::ErrorClass::UserFixable,

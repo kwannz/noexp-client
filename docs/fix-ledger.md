@@ -1548,6 +1548,13 @@ ADR-018 F。依赖 CTX-SUM-01。按 pi `AgentSession.compact`、`compaction_star
 
 15 项 AppContext 回归使用真实临时 SQLite、密钥文件与外部网关 TCP 对端，覆盖完整授权/bootstrap/account/重启/轮换/401、取消、存储失败和退出；另有 3 项 net 摘要/轮换/冷却回归，发现/回调 8 项与 bootstrap 3 项见前条。先失败后修复的边界包括限流冷却、取消后撤销失败、重复登录、调用方取消与阻塞存储提交，以及 Key 已保存但 SQLite 迁移标志更新失败时丢失重试入口。最后一项用真实 SQLite BEFORE UPDATE 触发器制造失败，修后 `setupNeeded` 同时检查 Key 是否可用，解除触发器后重试复用同一设备 Key。独立复审核对共享网关源码，未发现新增阻断。真实账户授权与实际扣费仍未测，详见本批进度。
 
+<a id="nc-cl-08-read-01"></a>
+### NC-CL-08-READ-01（ACCT-01）：安全存储读取失败不再报成"凭据无法保存"
+
+账户模块把读取（状态、开始登录、刷新前读登录、退出前读登录）和写入共用同一个 `stored()`，任何错误都改写成 ACC-037"无法保存，请重新登录"，并丢掉存储自身的错误码。钥匙串条目不可读（STO-026 等）时，重新登录走同一个失败的读取，无法修复。现新增 `read_stored()` 原样返回存储的 `AppError`（仅阻塞任务异常退出时报内部错误）；ACC-037 只用于清除登录、保存登录与保存 App Key 三类写入。
+
+先失败：`crates/app/tests/noexp_sign_in/storage_reads.rs` 在临时目录写入损坏的 `0600` 降级文件后，经真实 AppContext 调 `noexp_account_status`、`noexp_sign_in_start`、`noexp_account_refresh`，改动前得到 ACC-037（期望 STO-026），改动后三处都返回 STO-026 且网关对端没有收到任何请求。真机验收记为"未测"（自动化修复任务，未启动应用）。
+
 <a id="nc-cl-09"></a>
 ### NC-CL-09：账户设置、双壳一致性与设置保存边界
 

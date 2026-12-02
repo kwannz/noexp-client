@@ -56,6 +56,7 @@ pub(super) fn save_failed(cause: &str) -> AppError {
     )
 }
 
+/// A credential write (clear, save sign-in, save App Key); any failure is ACC-037.
 pub(super) async fn stored<T: Send + 'static>(
     operation: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
@@ -63,6 +64,16 @@ pub(super) async fn stored<T: Send + 'static>(
         .await
         .map_err(|_| save_failed("storage task stopped"))?
         .map_err(|error| save_failed(error.code()))
+}
+
+/// A credential read. The store's own error (e.g. STO-026, unreadable entry) is returned as
+/// is: it is not a failed save, and signing in again cannot repair it.
+pub(super) async fn read_stored<T: Send + 'static>(
+    operation: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|_| AppError::Internal("The account storage read stopped unexpectedly".into()))?
 }
 
 async fn keep_running<T: Send + 'static>(
@@ -95,7 +106,7 @@ impl AccountService {
         }
         state.access = None;
         let read = Arc::clone(&store);
-        let saved = stored(move || read.gateway_sign_in())
+        let saved = read_stored(move || read.gateway_sign_in())
             .await?
             .ok_or_else(sign_in_required)?;
         let endpoints = match &state.endpoints {
@@ -183,7 +194,7 @@ impl AccountService {
         keep_running(async move {
             let _auth = service.auth.lock().await;
             let reading = Arc::clone(&service);
-            stored(move || super::AccountStatus::read(&store, &reading)).await
+            read_stored(move || super::AccountStatus::read(&store, &reading)).await
         })
         .await
     }
@@ -252,7 +263,7 @@ impl AccountService {
         let mut state = self.auth.lock().await;
         state.access = None;
         let read = Arc::clone(&store);
-        let saved = stored(move || read.gateway_sign_in()).await?;
+        let saved = read_stored(move || read.gateway_sign_in()).await?;
         stored(move || store.clear_gateway_account(clear_app_key)).await?;
         let Some(saved) = saved else {
             return Ok(SignOutResult {

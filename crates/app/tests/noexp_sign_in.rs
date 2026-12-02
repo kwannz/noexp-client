@@ -21,6 +21,8 @@ use noexp_account_gateway::{browser_get, AccountGatewayPeer, Consent};
 
 #[path = "noexp_sign_in/reopen.rs"]
 mod reopen;
+#[path = "noexp_sign_in/storage_reads.rs"]
+mod storage_reads;
 
 fn run(test: impl std::future::Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
