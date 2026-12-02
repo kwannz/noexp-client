@@ -16,18 +16,16 @@ const BEARER_PREFIXES: &[&str] = &["bearer ", "bearer_"];
 const AWS_KEY_PREFIXES: &[&str] = &["AKIA", "ASIA"];
 const AWS_KEY_BODY: usize = 16;
 /// A `name=value` / `name: value` / `"name":"value"` pair is a secret when the lower-cased name
-/// ends with one of these (`api_key`, `x-api-key`, `GITHUB_TOKEN`, `client_secret`,
-/// `DB_PASSWORD`, `Authorization`, ...).
-const SECRET_NAME_SUFFIXES: &[&str] = &[
+/// CONTAINS one of these words (`api_key`, `API_KEY_ID`, `x-api-key`, `GITHUB_TOKEN`,
+/// `client_secret`, `PASSPHRASE`, `DB_PASSWORD`, `OPENAI_CREDENTIALS`, `Authorization`, ...).
+const SECRET_NAME_WORDS: &[&str] = &[
     "key",
     "token",
     "secret",
-    "password",
-    "passwd",
     "pass",
     "pwd",
-    "authorization",
     "credential",
+    "auth",
 ];
 const PRIVATE_KEY_BEGIN: &str = "-----BEGIN ";
 const PRIVATE_KEY_LABEL_END: &str = "PRIVATE KEY-----";
@@ -35,8 +33,8 @@ const PRIVATE_KEY_END: &str = "-----END ";
 
 /// Returns `raw` with every known secret shape replaced by `[REDACTED]`: `sk-`, `ghp_`, `gho_`
 /// and `github_pat_` tokens, `Bearer` credentials, AWS access key ids, PEM private key blocks,
-/// and the value of any key/token/secret/password/authorization assignment. Surrounding text
-/// is kept byte for byte.
+/// and the value of any assignment whose name contains key/token/secret/pass/pwd/credential/
+/// auth. Surrounding text is kept byte for byte.
 pub fn redact(raw: &str) -> String {
     let s = redact_private_key_blocks(raw);
     let s = redact_prefixed_tokens(&s);
@@ -255,7 +253,7 @@ fn redact_aws_key_ids(input: &str) -> String {
 
 fn is_secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    SECRET_NAME_SUFFIXES.iter().any(|s| lower.ends_with(s))
+    SECRET_NAME_WORDS.iter().any(|w| lower.contains(w))
 }
 
 fn redact_secret_assignments(input: &str) -> String {
@@ -298,6 +296,9 @@ fn redact_secret_assignments(input: &str) -> String {
         let leave = val_len == 0
             || value.starts_with(REDACTED)
             || matches!(value, "true" | "false" | "null")
+            // `"input_tokens":120`, `token_count: 5`: a bare number after `:` is a count, not a
+            // credential. After `=` (`DB_PASS=123456`) it is still redacted.
+            || (bytes[i] == b':' && value.bytes().all(|b| b.is_ascii_digit()))
             // `Authorization: Bearer <credential>`: the credential is handled by the bearer rule.
             || lower[val_start..].starts_with(b"bearer ");
         if !leave {

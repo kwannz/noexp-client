@@ -122,3 +122,24 @@ fn json_log_records_are_redacted_per_field_value_and_keep_their_shape() {
         )
     );
 }
+
+#[test]
+fn hook_command_style_assignments_whose_name_contains_a_secret_word_are_redacted() {
+    // Names that merely CONTAIN key/token/secret/pass/credential/auth, as the former hook
+    // command list matched; none of these ends with a listed word.
+    for (raw, secret, kept) in [
+        (
+            "PASSPHRASE=FAKEphrase0 ./deploy.sh",
+            "FAKEphrase0",
+            "./deploy.sh",
+        ),
+        ("API_KEY_ID=FAKEkeyid0 make", "FAKEkeyid0", "make"),
+        ("OPENAI_CREDENTIALS=FAKEcreds0 run", "FAKEcreds0", "run"),
+        ("TOKEN_VALUE=FAKEtok0 run", "FAKEtok0", "run"),
+        ("SECRET_ACCESS=FAKEsec0 run", "FAKEsec0", "run"),
+        ("AUTH_HEADER=FAKEauth0 run", "FAKEauth0", "run"),
+        ("DB_PASS=123456 psql", "123456", "psql"),
+    ] {
+        assert_redacted(raw, secret, &[kept]);
+    }
+}
