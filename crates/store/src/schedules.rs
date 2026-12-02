@@ -180,10 +180,7 @@ impl SqliteStore {
         let Some((enabled_i, stored_trigger)) = stored else {
             return Ok(());
         };
-        let decoded: ScheduleTrigger =
-            decode_or(&stored_trigger, "schedule_jobs.trigger_json", || {
-                ScheduleTrigger::Interval { secs: 3600 }
-            });
+        let decoded = decode_stored_trigger(&stored_trigger);
         let unchanged = (enabled_i != 0) == original.enabled && decoded == original.trigger;
         tx.execute(
             "UPDATE schedule_jobs SET
@@ -294,11 +291,18 @@ impl SqliteStore {
     }
 }
 
+/// Decodes a stored `trigger_json`, falling back to an hourly interval when the text cannot be
+/// read (STO-021). Loading a job and finishing its run both go through here, so a run whose
+/// trigger fell back still counts as unchanged when it finishes (CREAO-10).
+fn decode_stored_trigger(raw: &str) -> ScheduleTrigger {
+    decode_or(raw, "schedule_jobs.trigger_json", || {
+        ScheduleTrigger::Interval { secs: 3600 }
+    })
+}
+
 fn row_to_schedule_job(row: &Row<'_>) -> rusqlite::Result<ScheduleJob> {
     let trigger_raw: String = row.get(7)?;
-    let trigger: ScheduleTrigger = decode_or(&trigger_raw, "schedule_jobs.trigger_json", || {
-        ScheduleTrigger::Interval { secs: 3600 }
-    });
+    let trigger = decode_stored_trigger(&trigger_raw);
     let enabled_i: i64 = row.get(8)?;
     let tags_raw: String = row.get(9)?;
     let count_i: i64 = row.get(13)?;

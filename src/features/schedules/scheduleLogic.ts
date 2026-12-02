@@ -6,6 +6,7 @@ import type {
   ScheduleJob,
   ScheduleTrigger,
 } from "@/core/bindings";
+import type { TranslationKey } from "@/core/i18n";
 
 export type IntervalUnit = "seconds" | "minutes" | "hours";
 
@@ -250,50 +251,96 @@ export function exportScheduleDefinition(job: ScheduleJob): string {
   );
 }
 
-function objectField(value: unknown, what: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError(`${what} must be an object`);
+/** Why a task file cannot be imported (CREAO-10); the Schedules tab shows it translated. */
+export type ScheduleFileReason =
+  | "notJson"
+  | "notTaskFile"
+  | "unsupportedVersion"
+  | "noJob"
+  | "badTags"
+  | "badTimeout"
+  | "badTrigger"
+  | "badField"
+  | "invalidJob";
+
+/** The text shown for each reason; `{field}` is the file's own key for `badField`. */
+export const SCHEDULE_FILE_REASON_KEYS: Record<ScheduleFileReason, TranslationKey> = {
+  notJson: "schedules.fileReason.notJson",
+  notTaskFile: "schedules.fileReason.notTaskFile",
+  unsupportedVersion: "schedules.fileReason.unsupportedVersion",
+  noJob: "schedules.fileReason.noJob",
+  badTags: "schedules.fileReason.badTags",
+  badTimeout: "schedules.fileReason.badTimeout",
+  badTrigger: "schedules.fileReason.badTrigger",
+  badField: "schedules.fileReason.badField",
+  invalidJob: "schedules.fileReason.invalidJob",
+};
+
+/** A task file that cannot be imported. `message` carries the detail for the log only. */
+export class ScheduleFileError extends Error {
+  constructor(
+    readonly reason: ScheduleFileReason,
+    detail: string,
+    readonly field?: string,
+  ) {
+    super(detail);
+    this.name = "ScheduleFileError";
   }
-  return value as Record<string, unknown>;
 }
 
-function optionalText(value: unknown, what: string): string | null {
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function optionalText(value: unknown, field: string): string | null {
   if (value == null) return null;
-  if (typeof value !== "string") throw new TypeError(`${what} must be text`);
+  if (typeof value !== "string") throw new ScheduleFileError("badField", `${field} must be text`, field);
   return value.trim() || null;
 }
 
-function importedTrigger(value: unknown): ScheduleTrigger {
-  const source = objectField(value, "trigger");
-  if (source.kind === "interval" && Number.isInteger(source.secs) && (source.secs as number) <= 0xffffffff) {
-    return { kind: "interval", secs: source.secs as number };
+function importedTrigger(source: unknown): ScheduleTrigger {
+  if (isObject(source)) {
+    if (source.kind === "interval" && Number.isInteger(source.secs) && (source.secs as number) <= 0xffffffff) {
+      return { kind: "interval", secs: source.secs as number };
+    }
+    if (source.kind === "cron" && typeof source.expr === "string") {
+      return { kind: "cron", expr: source.expr.trim() };
+    }
+    if (source.kind === "once" && typeof source.runAt === "string") {
+      return { kind: "once", runAt: source.runAt.trim() };
+    }
   }
-  if (source.kind === "cron" && typeof source.expr === "string") {
-    return { kind: "cron", expr: source.expr.trim() };
-  }
-  if (source.kind === "once" && typeof source.runAt === "string") {
-    return { kind: "once", runAt: source.runAt.trim() };
-  }
-  throw new TypeError("trigger is not an interval, cron or one-time trigger");
+  throw new ScheduleFileError("badTrigger", "trigger is not an interval, cron or one-time trigger");
 }
 
 /**
  * Reads a task file into a new job for the editor: a fresh id, paused, bound to no
- * conversation, with no history. Throws with the reason when the file is not a valid task.
+ * conversation, with no history. Throws a ScheduleFileError naming the reason when the file
+ * is not a valid task.
  */
 export function importScheduleDefinition(text: string): ScheduleJob {
-  const file = objectField(JSON.parse(text), "task file");
-  if (file.format !== TASK_FILE_FORMAT || file.version !== TASK_FILE_VERSION) {
-    throw new TypeError(`not a ${TASK_FILE_FORMAT} version ${TASK_FILE_VERSION} file`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    throw new ScheduleFileError("notJson", err.message);
   }
-  const job = objectField(file.job, "job");
+  if (!isObject(parsed) || parsed.format !== TASK_FILE_FORMAT) {
+    throw new ScheduleFileError("notTaskFile", `not a ${TASK_FILE_FORMAT} file`);
+  }
+  if (parsed.version !== TASK_FILE_VERSION) {
+    throw new ScheduleFileError("unsupportedVersion", `version ${String(parsed.version)} is not ${TASK_FILE_VERSION}`);
+  }
+  const job = parsed.job;
+  if (!isObject(job)) throw new ScheduleFileError("noJob", "job must be an object");
   if (!Array.isArray(job.tags) || !job.tags.every((tag) => typeof tag === "string")) {
-    throw new TypeError("tags must be a list of text");
+    throw new ScheduleFileError("badTags", "tags must be a list of text");
   }
   let timeoutSecs: number | null = null;
   if (job.timeoutSecs != null) {
     if (!Number.isInteger(job.timeoutSecs) || (job.timeoutSecs as number) < 1 || (job.timeoutSecs as number) > 0xffffffff) {
-      throw new TypeError("timeoutSecs must be a whole number of seconds, at least 1");
+      throw new ScheduleFileError("badTimeout", "timeoutSecs must be a whole number of seconds, at least 1");
     }
     timeoutSecs = job.timeoutSecs as number;
   }
@@ -310,6 +357,6 @@ export function importScheduleDefinition(text: string): ScheduleJob {
     enabled: false,
   };
   const invalid = validateScheduleJob(draft);
-  if (invalid) throw new TypeError(invalid);
+  if (invalid) throw new ScheduleFileError("invalidJob", invalid);
   return draft;
 }

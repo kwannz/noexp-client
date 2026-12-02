@@ -276,6 +276,51 @@ export const schedulesCatalog = {
     zhCN: "这个文件不是可导入的任务文件：{reason}",
     zhTW: "這個檔案不是可匯入的任務檔案：{reason}",
   },
+  "schedules.fileReason.notJson": {
+    en: "the file is not valid JSON",
+    zhCN: "文件不是有效的 JSON",
+    zhTW: "檔案不是有效的 JSON",
+  },
+  "schedules.fileReason.notTaskFile": {
+    en: "it was not exported from Scheduled Tasks",
+    zhCN: "它不是从定时任务导出的文件",
+    zhTW: "它不是從排程任務匯出的檔案",
+  },
+  "schedules.fileReason.unsupportedVersion": {
+    en: "it was exported by a version of noexp that this one cannot read",
+    zhCN: "它由当前版本无法读取的 noexp 版本导出",
+    zhTW: "它由目前版本無法讀取的 noexp 版本匯出",
+  },
+  "schedules.fileReason.noJob": {
+    en: "it does not contain a task",
+    zhCN: "文件中没有任务",
+    zhTW: "檔案中沒有任務",
+  },
+  "schedules.fileReason.badTags": {
+    en: "its tags must be a list of text",
+    zhCN: "标签必须是一组文本",
+    zhTW: "標籤必須是一組文字",
+  },
+  "schedules.fileReason.badTimeout": {
+    en: "its time limit must be a whole number of seconds, at least 1",
+    zhCN: "时间上限必须是不小于 1 的整数秒",
+    zhTW: "時間上限必須是不小於 1 的整數秒",
+  },
+  "schedules.fileReason.badTrigger": {
+    en: "its schedule is not an interval, a Cron expression or a single run",
+    zhCN: "运行时间既不是间隔，也不是 Cron 表达式或单次运行",
+    zhTW: "執行時間既不是間隔，也不是 Cron 運算式或單次執行",
+  },
+  "schedules.fileReason.badField": {
+    en: "its {field} entry must be text",
+    zhCN: "其中的 {field} 必须是文本",
+    zhTW: "其中的 {field} 必須是文字",
+  },
+  "schedules.fileReason.invalidJob": {
+    en: "the task in it has no name or prompt, or its schedule is not valid",
+    zhCN: "其中的任务缺少名称或提示词，或运行时间无效",
+    zhTW: "其中的任務缺少名稱或提示詞，或執行時間無效",
+  },
   "schedules.exportFile": {
     en: "Export {name} as a task file",
     zhCN: "将「{name}」导出为任务文件",

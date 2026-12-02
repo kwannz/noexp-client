@@ -50,7 +50,9 @@ test("[CREAO-10] a task file round-trips through the Schedules tab and Run now a
   const downloads = path.join(dir, "downloads");
   await mkdir(downloads);
   await page.call("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
-  await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+  const { identifier: englishLocale } = await page.call("Page.addScriptToEvaluateOnNewDocument", {
+    source: 'localStorage.setItem("noexp-locale","en")',
+  });
   await page.call("Page.navigate", { url: server.baseUrl });
   const js = (expression) => page.evaluate(expression);
   const DRAWER = '[role="dialog"]';
@@ -78,8 +80,10 @@ test("[CREAO-10] a task file round-trips through the Schedules tab and Run now a
   const broken = path.join(dir, "broken.json");
   await writeFile(broken, JSON.stringify({ ...exported, version: 7 }));
   await setFile(broken);
-  await until(() => js(`document.querySelector('${DRAWER} [role="alert"]')?.textContent.includes("This is not a task file that can be imported")`),
-    "The broken file is refused with its reason");
+  const alertText = () => js(`document.querySelector('${DRAWER} [role="alert"]')?.textContent ?? ""`);
+  await until(async () => (await alertText()) ===
+    "This is not a task file that can be imported: it was exported by a version of noexp that this one cannot read",
+  "The broken file is refused with its reason");
   assert.equal((await jobs()).length, 1);
 
   // Importing opens a preview; Cancel leaves everything as it was.
@@ -137,5 +141,22 @@ test("[CREAO-10] a task file round-trips through the Schedules tab and Run now a
   assert.equal(after.enabled, false);
   assert.ok(after.conversationId && after.conversationId !== bound.id, "The import runs in a conversation of its own");
   assert.equal((await jobs()).find((job) => job.id === source.id).runCount, 0);
+
+  // In Chinese the reason is Chinese too: no parser message or internal English reaches it.
+  await page.call("Page.removeScriptToEvaluateOnNewDocument", { identifier: englishLocale });
+  await js('localStorage.setItem("noexp-locale","zh-CN")');
+  await page.call("Page.reload");
+  await clickButton(page, "body", "打开或关闭待办与层级任务");
+  await clickButton(page, DRAWER, "定时");
+  await until(async () => (await drawerText()).includes("Nightly notes"), "The jobs are listed in Chinese");
+  await setFile(broken);
+  await until(async () => (await alertText()) === "这个文件不是可导入的任务文件：它由当前版本无法读取的 noexp 版本导出",
+    "The version reason is shown in Chinese");
+  const notJson = path.join(dir, "not-json.json");
+  await writeFile(notJson, "{ name: nightly }");
+  await setFile(notJson);
+  await until(async () => (await alertText()) === "这个文件不是可导入的任务文件：文件不是有效的 JSON",
+    "A parser failure is shown as one translated reason");
+  assert.equal((await jobs()).length, 2);
   assert.deepEqual(errors, []);
 });

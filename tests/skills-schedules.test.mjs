@@ -396,16 +396,41 @@ test("[CREAO-10] a task file carries the definition only and imports as a new, p
     assert.deepEqual(first[key], original[key], key);
   }
 
+  // Every rejection names one reason the Schedules tab translates; no English text from the
+  // parser or the checks reaches the zh-CN or zh-TW interface.
   const broken = [
-    "not json",
-    JSON.stringify([]),
-    JSON.stringify({ ...file, format: "other" }),
-    JSON.stringify({ ...file, version: 2 }),
-    JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "interval", secs: 1 } } }),
-    JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "cron", expr: "every day" } } }),
-    JSON.stringify({ ...file, job: { ...file.job, tags: [1] } }),
-    JSON.stringify({ ...file, job: { ...file.job, prompt: "  " } }),
-    JSON.stringify({ ...file, job: { ...file.job, timeoutSecs: 0 } }),
+    ["not json", "notJson", undefined],
+    [JSON.stringify([]), "notTaskFile", undefined],
+    [JSON.stringify({ ...file, format: "other" }), "notTaskFile", undefined],
+    [JSON.stringify({ ...file, version: 2 }), "unsupportedVersion", undefined],
+    [JSON.stringify({ ...file, job: "x" }), "noJob", undefined],
+    [JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "interval", secs: 1 } } }), "invalidJob", undefined],
+    [JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "cron", expr: "every day" } } }), "invalidJob", undefined],
+    [JSON.stringify({ ...file, job: { ...file.job, trigger: { kind: "weekly" } } }), "badTrigger", undefined],
+    [JSON.stringify({ ...file, job: { ...file.job, tags: [1] } }), "badTags", undefined],
+    [JSON.stringify({ ...file, job: { ...file.job, prompt: "  " } }), "invalidJob", undefined],
+    [JSON.stringify({ ...file, job: { ...file.job, prompt: 7 } }), "badField", "prompt"],
+    [JSON.stringify({ ...file, job: { ...file.job, timeoutSecs: 0 } }), "badTimeout", undefined],
   ];
-  for (const text of broken) assert.throws(() => sched.importScheduleDefinition(text), undefined, text);
+  for (const [text, reason, field] of broken) {
+    assert.throws(() => sched.importScheduleDefinition(text), (err) => {
+      assert.ok(err instanceof sched.ScheduleFileError, text);
+      assert.equal(err.reason, reason, text);
+      assert.equal(err.field, field, text);
+      return true;
+    });
+  }
+
+  const i18n = await loadTsModule("src/core/i18n/index.ts", "schedulePortableI18n.mjs");
+  const reasons = new Set(broken.map(([, reason]) => reason));
+  assert.deepEqual([...reasons].sort(), Object.keys(sched.SCHEDULE_FILE_REASON_KEYS).sort());
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = i18n.createTranslator(locale);
+    for (const [reason, key] of Object.entries(sched.SCHEDULE_FILE_REASON_KEYS)) {
+      const text = t(key, { field: "prompt" });
+      assert.notEqual(text, key, `${locale} ${reason}`);
+      assert.doesNotMatch(text, /\{field\}/, `${locale} ${reason}`);
+      if (locale !== "en") assert.match(text, /[\u4e00-\u9fff]/, `${locale} ${reason} is translated`);
+    }
+  }
 });

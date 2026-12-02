@@ -43,7 +43,8 @@ test.after(async () => {
 // slash menu's composer.commandImage/imageDraftPrompt.
 // CREAO-10 added the Schedules tab's task file keys schedules.importFile/importPreview/invalidFile/exportFile,
 // the one-time input's schedules.onceInput/onceHint, the editor's schedules.fieldModel/fieldModelConversation
-// and schedules.missingReference/missingReferenceSave.
+// and schedules.missingReference/missingReferenceSave; its review follow-up added the import reasons
+// schedules.fileReason.notJson/notTaskFile/unsupportedVersion/noJob/badTags/badTimeout/badTrigger/badField/invalidJob.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

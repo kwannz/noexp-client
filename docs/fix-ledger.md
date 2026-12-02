@@ -1285,3 +1285,13 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 - `crates/store/tests/schedule_finish.rs`：真实 SQLite 文件。用另一个连接把 `trigger_json` 改成键顺序不同带空白的间隔触发器、带未知键的一次性触发器、无法解析的文本，再按运行读到的任务调用 `finish_schedule_job`：下次运行时间都推进，一次性任务被停用，无法解析的那行被改写为 `{"kind":"interval","secs":3600}`。第四条确认运行期间改过的触发器保留自己的下次运行时间（这一条改动前也通过）。
 - `tests/creao-schedule-lan-real.test.mjs`：隔离的无头 Chromium 以 `--host-resolver-rules` 把 `noexp-lan.test` 解析到本机，真实 `server` 进程以 `NOEXP_ALLOWED_HOSTS` 接受该主机名，页面从 `http://noexp-lan.test:<port>` 加载，断言 `isSecureContext` 为 false、`crypto.randomUUID` 不存在；点「New Schedule」打开编辑器，导入任务文件打开预览，页面无未捕获异常。只把 `scheduleLogic.ts` 换回 `crypto.randomUUID()` 时这条失败在「New Schedule opens the editor」；不修 `GroupMembersBar` 时应用启动即抛 `crypto.randomUUID is not a function`。`tests/helpers/chromium.mjs` 的 `startTestChromium` 为此多一个可选的额外启动参数。
 复审后验收：上面的局域网测试就是真实浏览器对真实后端进程在非安全上下文里走的流程；桌面形态与真实 ai.noexp.net 网关未测（原因同上）。
+
+第二次复审后修正（同一编号，后续提交）：
+- 导入失败的原因原来是 `importScheduleDefinition` 里写死的英文（如 `not a noexp.schedule version 1 file`、`tags must be a list of text`）或 `JSON.parse` 的原始报错，`SchedulesDrawer` 把它原样填进 `schedules.invalidFile` 的 `{reason}`，中文界面里出现「这个文件不是可导入的任务文件：Expected property name …」。改为 `scheduleLogic.ts` 抛 `ScheduleFileError`，带一个原因代码（`notJson`、`notTaskFile`、`unsupportedVersion`、`noJob`、`badTags`、`badTimeout`、`badTrigger`、`badField` 带字段名、`invalidJob`），`SCHEDULE_FILE_REASON_KEYS` 把每个代码对应到 i18n 键 `schedules.fileReason.*`（三种语言），界面只显示翻译后的原因；解析器的原始信息与英文细节只进 `logWarn` 的日志。`JSON.parse` 之外的异常不再被当成「不是 JSON」，原样抛出。格式不对与版本不对分成两个原因；`validateScheduleJob` 拒绝的草稿统一为 `invalidJob`。
+- `finish_schedule_job` 与 `row_to_schedule_job` 各写了一份 STO-021 的退路 `ScheduleTrigger::Interval { secs: 3600 }`。「触发器没变」的判断依赖两处退路相同，只改其中一处时无法解析的触发器永远不算没变，下次运行时间停在过去，又回到每个周期重跑。合并为 `schedules.rs` 里的 `decode_stored_trigger`，两处都调用它。
+
+第二次复审后测试（改动前都失败）：
+- `tests/skills-schedules.test.mjs` `[CREAO-10]`：每种坏文件抛 `ScheduleFileError` 且原因代码、字段名如预期；原因代码集合与 `SCHEDULE_FILE_REASON_KEYS` 一致；每个键经 `createTranslator` 在三种语言里都有文本，中文两种含汉字。
+- `tests/creao-schedule-portable-real.test.mjs`：英文界面里版本不对的文件显示完整的翻译原因；切到简体中文重新加载后，版本不对与坏 JSON 两个文件分别显示「这个文件不是可导入的任务文件：它由当前版本无法读取的 noexp 版本导出」与「……：文件不是有效的 JSON」，任务数不变，页面无未捕获异常。把两个源文件换回上一提交时这一条失败在「The broken file is refused with its reason」。
+- `crates/store/tests/schedule_finish.rs` 的「无法解析的触发器推进并改写」继续覆盖合并后的退路（纯结构合并，没有新的行为可让测试先失败）。
+第二次复审后验收：上面的浏览器测试就是隔离的真实 Chromium 对真实 `server` 进程、真实 SQLite 与本机测试网关走的成功（英文原因）与失败（中文两种原因）路径；桌面形态与真实 ai.noexp.net 网关未测（原因同上）。

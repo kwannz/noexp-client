@@ -30,6 +30,8 @@ import {
   exportScheduleDefinition,
   formatTriggerSummary,
   importScheduleDefinition,
+  SCHEDULE_FILE_REASON_KEYS,
+  ScheduleFileError,
   fromIntervalSeconds,
   listReusableRequests,
   toIntervalSeconds,
@@ -213,7 +215,10 @@ export function SchedulesDrawer({
       logWarn("schedules", "import_task_file_failed", err);
       setFormError(
         tp("schedules.invalidFile", {
-          reason: err instanceof Error ? err.message : (describeErrorSummary(err, tp) ?? ""),
+          reason:
+            err instanceof ScheduleFileError
+              ? tp(SCHEDULE_FILE_REASON_KEYS[err.reason], { field: err.field ?? "" })
+              : (describeErrorSummary(err, tp) ?? ""),
         }),
       );
     }
