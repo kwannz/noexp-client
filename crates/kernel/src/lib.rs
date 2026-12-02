@@ -32,8 +32,8 @@ pub use ports::{
 pub use redact::{redact, redact_log_record};
 pub use secret::Secret;
 pub use text::{
-    calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,
-    message_token_count, sha256_hex, DEFAULT_STORED_OUTPUT_INLINE_CHARS,
+    calibrated_tokens, estimate_message_tokens, estimate_tokens, message_token_count, sha256_hex,
+    DEFAULT_STORED_OUTPUT_INLINE_CHARS,
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;

@@ -4,8 +4,12 @@
 //! read it from here.
 //!
 //! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
-//! (`buildContextEntries` in `packages/coding-agent/src/core/session-manager.ts`: the summary
-//! takes the place of the messages it covers and the model sees it, then every kept message.)
+//! (From `buildContextEntries` in `packages/coding-agent/src/core/session-manager.ts`: a summary
+//! takes the place of the messages it covers and the model sees it, then every kept message.
+//! Unlike pi, which keeps only the latest compaction and drops everything before its first kept
+//! entry, this keeps noexp's per-segment cover: every unrestored segment whose ends lie on the
+//! path becomes its own summary entry and counts toward `summary_tokens`, so two compactions
+//! send two summaries. Keeping a single updatable summary is CTX-SUM-01.)
 
 use std::collections::{HashMap, HashSet};
 
