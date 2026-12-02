@@ -74,9 +74,9 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "auth.unlockSubtitle": "本機 noexp 服務需要驗證工作階段存取口令後才能執行操作。",
   "auth.terminalHintTitle": "如何取得存取口令",
   "auth.terminalHintBody":
-    "請查看啟動 `noexp server` 的終端輸出，複製一次性連結權杖或啟動時列印的工作階段存取口令。",
+    "在啟動 `noexp server` 的終端裡，複製 Open 開頭的整條一次性連結，或 Manual Web unlock code 後面的口令，貼到下面即可。",
   "auth.codeLabel": "存取口令",
-  "auth.codePlaceholder": "貼上終端列印的存取口令…",
+  "auth.codePlaceholder": "貼上一次性連結或存取口令…",
   "auth.tokenPlaceholder": "貼上存取權杖...",
   "auth.showCode": "顯示口令",
   "auth.hideCode": "隱藏口令",

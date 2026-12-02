@@ -13,6 +13,7 @@ import { describeAppError, extractErrorMessage } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import {
   exchangeWebAccessCode,
+  extractBootstrapTokenFromUrl,
   type AuthRequiredNotice,
 } from "@/core/transport/httpShell";
 import { isImeComposing } from "@/ui/ime";
@@ -50,7 +51,8 @@ export function WebUnlockScreen({
     setSubmitting(true);
     setError(null);
     try {
-      const csrf = await exchangeCode(trimmed);
+      // UX-UNLOCK-01: accept the whole one-time link printed by the server as well as the code.
+      const csrf = await exchangeCode(extractBootstrapTokenFromUrl(trimmed).token ?? trimmed);
       setCode("");
       onUnlocked(csrf);
     } catch (err) {

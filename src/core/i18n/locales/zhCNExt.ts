@@ -74,9 +74,9 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "auth.unlockSubtitle": "本机 noexp 服务需要验证会话访问口令后才能执行操作。",
   "auth.terminalHintTitle": "如何获取访问口令",
   "auth.terminalHintBody":
-    "请查看启动 `noexp server` 的终端输出，复制一次性链接令牌或启动时打印的会话访问口令。",
+    "在启动 `noexp server` 的终端里，复制 Open 开头的整条一次性链接，或 Manual Web unlock code 后面的口令，粘贴到下面即可。",
   "auth.codeLabel": "访问口令",
-  "auth.codePlaceholder": "粘贴终端打印的访问口令…",
+  "auth.codePlaceholder": "粘贴一次性链接或访问口令…",
   "auth.tokenPlaceholder": "粘贴访问令牌...",
   "auth.showCode": "显示口令",
   "auth.hideCode": "隐藏口令",

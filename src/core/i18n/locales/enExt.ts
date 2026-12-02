@@ -75,9 +75,9 @@ export const enExt = {
     "Your local noexp server requires a session access code before running commands.",
   "auth.terminalHintTitle": "Where to find the access code",
   "auth.terminalHintBody":
-    "Check the terminal where you started `noexp server`. Copy the one-time link token or the session access code printed at startup.",
+    "In the terminal where you started `noexp server`, copy the whole one-time link after Open, or the code after Manual Web unlock code, and paste it below.",
   "auth.codeLabel": "Access code",
-  "auth.codePlaceholder": "Paste access code from terminal…",
+  "auth.codePlaceholder": "Paste the one-time link or access code…",
   "auth.tokenPlaceholder": "Paste access token...",
   "auth.showCode": "Show code",
   "auth.hideCode": "Hide code",
