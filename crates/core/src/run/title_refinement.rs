@@ -2,7 +2,7 @@
 //!
 //! Turn 1 keeps instant 0ms local `derive_conversation_title` during `prepare_send_message`.
 //! After Turn 1 completes, this module spawns a non-blocking background task that routes through
-//! the shared auxiliary model call `text_gen::aux_turn` (Terra, thinking disabled, CORE-05),
+//! the shared auxiliary model call `context::aux_turn` (Terra, thinking disabled, CORE-05),
 //! validates strict `{ title, needsRefinement }` JSON, updates SQLite, and emits `RunEvent::ConversationTitleUpdated`. Failures are logged ONLY and never
 //! interrupt the user or emit `RunEvent::Error`.
 
@@ -10,9 +10,10 @@ use std::sync::Arc;
 
 use kernel::{AppResult, ConversationTitleUpdatedPayload, EventSink, RunEvent};
 
+use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
 use crate::prompt::text_gen::{
-    aux_turn, build_conversation_title_prompt, decode_conversation_title_output,
-    format_title_context, ConversationTitleOutput,
+    build_conversation_title_prompt, decode_conversation_title_output, format_title_context,
+    ConversationTitleOutput,
 };
 use crate::run::runner::RunEngine;
 
@@ -90,6 +91,8 @@ impl RunEngine {
             &system_prompt,
             &user_prompt,
             "conversation title refinement",
+            Some(AUX_TURN_TIMEOUT),
+            None,
         )
         .await?;
 

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
 use crate::context::{calculate_token_budget_with_extras, mmr_select};
 use crate::prompt::project_context::PROJECT_CONTEXT_TAG;
 use crate::prompt::skill_loader::{
@@ -11,7 +12,7 @@ use crate::prompt::templates::{
     escape_untrusted_boundary, render_layer1_protocol, sanitize_single_line_metadata,
     wrap_untrusted_block,
 };
-use crate::prompt::text_gen::{aux_turn, build_enhance_prompt, decode_enhanced_prompt_output};
+use crate::prompt::text_gen::{build_enhance_prompt, decode_enhanced_prompt_output};
 use kernel::{
     estimate_message_tokens, estimate_tokens, AppError, AppResult, Attachment, CompactionLevel,
     CompactionSegment, ErrorClass, GlobalConfig, MemorySearchHit, MessageNode, MessageRole,
@@ -741,7 +742,7 @@ pub(crate) fn compile_prompt_with_base_system(
     }
 }
 
-/// Rewrites `raw_prompt` on Terra through the shared auxiliary call `text_gen::aux_turn`
+/// Rewrites `raw_prompt` on Terra through the shared auxiliary call `context::aux_turn`
 /// (M8 / M20 §3 / T-08 / CORE-05).
 pub async fn enhance_prompt_via_gateway(
     model_client: &dyn ModelClient,
@@ -765,6 +766,8 @@ pub async fn enhance_prompt_via_gateway(
         &system_prompt,
         &user_prompt,
         "prompt enhancement",
+        Some(AUX_TURN_TIMEOUT),
+        None,
     )
     .await?;
     let enhanced_prompt = decode_enhanced_prompt_output(&content)?;

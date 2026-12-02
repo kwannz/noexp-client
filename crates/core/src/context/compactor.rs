@@ -7,9 +7,10 @@ use uuid::Uuid;
 use kernel::{
     calibrated_tokens, context_utilization_pct, estimate_tokens, message_token_count, AppError,
     AppResult, CompactionLevel, CompactionSegment, GlobalConfig, MessageNode, MessageRole,
-    ModelClient, ModelStreamRequest, Store, TokenBudget,
+    ModelClient, Store, TokenBudget,
 };
 
+use crate::context::aux_turn::aux_turn;
 use crate::context::budget::calculate_token_budget_with_extras;
 
 pub const LEVEL2_TRIM_THRESHOLD_PCT: f64 = 60.0;
@@ -403,11 +404,6 @@ pub async fn compact_conversation_with_model(
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionSegment> {
     let config = store.get_config()?;
-    if config.api_key.trim().is_empty() {
-        return Err(AppError::Gateway(
-            "Gateway API key is not configured; cannot run model-backed compaction.".to_string(),
-        ));
-    }
     let view = store.get_tree_view(conversation_id)?;
     let segments = store.list_compaction_segments(conversation_id)?;
     let history = super::RunHistory::for_active_path(
@@ -568,18 +564,24 @@ tool result. Drop pleasantries, dead ends and repeated content. Stay under\n\
         slice.len()
     );
 
-    let req = ModelStreamRequest::auxiliary(config, &system_prompt, &user_prompt);
+    // No time limit: the slice can be long, and the caller's cancel ends the call.
+    let summary = match aux_turn(
+        model_client,
+        config,
+        &system_prompt,
+        &user_prompt,
+        "context compaction",
+        None,
+        Some(cancel_rx),
+    )
+    .await
+    {
+        Ok(summary) => summary,
+        Err(AppError::Cancelled(_)) => return Ok(ModelSummaryOutcome::Cancelled),
+        Err(err) => return Err(err),
+    };
 
-    let output = model_client
-        .stream_turn(req, cancel_rx, &|_, _| {})
-        .await
-        .map_err(|attempt_err| attempt_err.error)?;
-
-    if output.cancelled {
-        return Ok(ModelSummaryOutcome::Cancelled);
-    }
-
-    let summary_text = output.content.trim().to_string();
+    let summary_text = summary.trim().to_string();
     if summary_text.is_empty() {
         return Err(AppError::Gateway(
             "Model returned an empty compaction summary".to_string(),

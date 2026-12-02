@@ -1,21 +1,16 @@
 //! Structured text generation templates & JSON extraction helpers (M8 / M20 §3, Layer 1).
 
-use std::time::Duration;
-
-use serde::Deserialize;
-use tokio::sync::watch;
-
 use kernel::{
-    AppError, AppResult, ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient,
-    ModelStreamRequest, Skill,
+    AppError, AppResult, ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient, Skill,
 };
+use serde::Deserialize;
 
+use crate::context::aux_turn::{aux_turn, AUX_TURN_TIMEOUT};
 use crate::context::stored_output::clip_chars;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
 
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
 pub const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
-const AUX_TURN_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -347,60 +342,6 @@ pub fn decode_branch_name_output(raw: &str) -> AppResult<String> {
     Ok(cleaned)
 }
 
-/// The one auxiliary model call (CORE-05): prompt enhancement, commit messages, branch names and
-/// conversation titles all go through here, so they share the key check, the Terra model from
-/// `ModelStreamRequest::auxiliary`, the timeout and the error classification.
-/// `op_label` names the operation in error text, e.g. "prompt enhancement".
-pub(crate) async fn aux_turn(
-    model_client: &dyn ModelClient,
-    config: &GlobalConfig,
-    system_prompt: &str,
-    user_prompt: &str,
-    op_label: &str,
-) -> AppResult<String> {
-    if config.api_key.trim().is_empty() {
-        return Err(AppError::coded(
-            "NET-030",
-            ErrorClass::UserFixable,
-            format!("Gateway URL and API key must be configured before {op_label}."),
-        ));
-    }
-    let (_cancel_tx, mut cancel_rx) = watch::channel(false);
-    let req = ModelStreamRequest::auxiliary(config, system_prompt, user_prompt);
-
-    let attempt = match tokio::time::timeout(
-        AUX_TURN_TIMEOUT,
-        model_client.stream_turn(req, &mut cancel_rx, &|_, _| {}),
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(_elapsed) => {
-            return Err(AppError::coded(
-                "NET-031",
-                ErrorClass::Transient,
-                format!("{op_label} timed out after {}s", AUX_TURN_TIMEOUT.as_secs()),
-            ));
-        }
-    };
-
-    // A gateway answer keeps its own class (quota and auth denials are UserFixable);
-    // a transport failure that never produced one is Transient.
-    let output = attempt.map_err(|attempt_err| match attempt_err.upstream_response_class {
-        Some(class) => AppError::coded(
-            "NET-032",
-            class,
-            format!("{op_label} failed: {}", attempt_err.error),
-        ),
-        None => AppError::coded(
-            "NET-031",
-            ErrorClass::Transient,
-            format!("{op_label} request failed: {}", attempt_err.error),
-        ),
-    })?;
-    Ok(output.content)
-}
-
 /// Generates a structured commit message draft with the configured Terra model
 /// through the shared auxiliary call `aux_turn` with thinking disabled (M8 / M20 §3 / R10).
 pub async fn generate_commit_message_via_gateway(
@@ -423,6 +364,8 @@ pub async fn generate_commit_message_via_gateway(
         &system_prompt,
         &user_prompt,
         "commit message generation",
+        Some(AUX_TURN_TIMEOUT),
+        None,
     )
     .await?;
     decode_commit_message_output(&raw, kernel::DEFAULT_MODEL_ID)
@@ -448,6 +391,8 @@ pub async fn generate_branch_name_via_gateway(
         &system_prompt,
         &user_prompt,
         "branch name generation",
+        Some(AUX_TURN_TIMEOUT),
+        None,
     )
     .await?;
     decode_branch_name_output(&raw)
