@@ -132,16 +132,40 @@ pub(crate) async fn resolve_git_dir(dir: &Path) -> AppResult<PathBuf> {
     }
 }
 
-/// Captures `(optional HEAD SHA, optional user .git/index SHA-256)` for invariant verification.
+/// True only for a real unborn branch: HEAD is a symbolic ref to a branch that does not exist yet
+/// (`show-ref --verify` exit 1, i.e. missing rather than broken). A broken ref, a detached HEAD
+/// that does not resolve, or a git failure is not unborn.
+async fn head_is_unborn(dir: &Path) -> AppResult<bool> {
+    let (sym_code, sym_out, _sym_err) = run_git(dir, &["symbolic-ref", "-q", "HEAD"]).await?;
+    let branch_ref = sym_out.trim();
+    if sym_code != 0 || branch_ref.is_empty() {
+        return Ok(false);
+    }
+    let (show_code, _, _) =
+        run_git(dir, &["show-ref", "--verify", "--quiet", branch_ref]).await?;
+    Ok(show_code == 1)
+}
+
+/// Captures `(HEAD SHA or None for an unborn branch, optional user .git/index SHA-256)` for
+/// invariant verification. Any other failure to resolve HEAD is an error.
 pub(crate) async fn capture_head_and_index_state(
     dir: &Path,
 ) -> AppResult<(Option<String>, Option<String>)> {
-    let (head_code, head_out, _head_err) = run_git(dir, &["rev-parse", "--verify", "HEAD"]).await?;
-    let head_sha = if head_code == 0 {
-        let s = head_out.trim();
-        if s.is_empty() { None } else { Some(s.to_string()) }
-    } else {
-        None
+    let (head_code, head_out, head_err) =
+        run_git(dir, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let head_sha = match (head_code, head_out.trim()) {
+        (0, sha) if !sha.is_empty() => Some(sha.to_string()),
+        _ if head_is_unborn(dir).await? => None,
+        _ => {
+            return Err(AppError::coded(
+                "GIT-008",
+                ErrorClass::Transient,
+                format!(
+                    "Cannot read HEAD: the repository has commits or a broken branch reference, but HEAD does not resolve to a commit ({})",
+                    head_err.trim()
+                ),
+            ))
+        }
     };
 
     let git_dir = resolve_git_dir(dir).await?;
