@@ -67,3 +67,30 @@ pub(crate) fn derive_conversation_title(content: &str) -> Option<String> {
         Some(format!("{}...", kept.trim_end()))
     }
 }
+
+/// The estimated tokens of Responses input items a run added itself (function calls, their
+/// outputs, injected messages, screenshots), which are not stored messages and so are not in
+/// the stored budget (CTX-TRIG-01).
+pub(crate) fn estimate_response_items_tokens(items: &[Value]) -> u32 {
+    fn walk(value: &Value) -> u32 {
+        match value {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("input_image") {
+                    return kernel::IMAGE_ATTACHMENT_TOKENS;
+                }
+                ["text", "output", "arguments", "name"]
+                    .iter()
+                    .filter_map(|key| map.get(*key).and_then(Value::as_str))
+                    .map(kernel::estimate_tokens)
+                    .sum::<u32>()
+                    .saturating_add(map.get("content").map_or(0, |content| match content {
+                        Value::String(text) => kernel::estimate_tokens(text),
+                        other => walk(other),
+                    }))
+            }
+            Value::Array(entries) => entries.iter().map(walk).fold(0, u32::saturating_add),
+            _ => 0,
+        }
+    }
+    items.iter().map(walk).fold(0, u32::saturating_add)
+}

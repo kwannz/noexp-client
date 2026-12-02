@@ -147,7 +147,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 | `store` | SQLite conversations, message tree, settings, `run_trace`, stored outputs, embedded Memory Palaces, OS keychain secrets (one exception: each Memory Palace's Qdrant API key is a per-palace `0600` file in the app data directory, see [ADR-017](docs/integration-progress.md#adr-017)) | Database & OS keychain |
 | `net` | NOEXP Responses HTTP/SSE and WebSocket, Qdrant REST v1, real Terra catalog metadata | Network |
 | `drivers` | `ego lite` browser driver, `agent-desktop` Computer Use driver, managed local terminal/sandbox, OpenSSH executor, MCP stdio plugin host | Spawning processes |
-| `core` | Run loop & state machine, L1–L7 prompt compiler, context compaction by model summary, guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
+| `core` | Run loop & state machine, L1–L7 prompt compiler, context compaction by model summary (triggered past the window minus a configurable reserve, checked before each request, after each batch of tool results and after the run), guardrails & `AskGate`, tools & Layer 3 multi-agent orchestration | None (uses ports only) |
 | `app` | Dependency wiring, unified `Command` dispatcher, `Notice` bus, logging setup, `diagnose` runner | None |
 | `desktop` | Tauri v2 native desktop shell & isolated preview protocol | Tauri runtime |
 | `server` | HTTP shell with automatic session cookies (no access code), CSRF, Host/Origin checks, and SSE stream; loopback by default, LAN only via `--lan` or a non-loopback `--bind` | Local HTTP listener |

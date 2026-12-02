@@ -23,10 +23,7 @@ use kernel::{
     Skill, Store, WorkspaceHost,
 };
 
-use crate::context::{
-    assess_compaction_need, maybe_compact_context, CompactionDecision, CompactionReport,
-    DEFER_COMPACTION_THRESHOLD_PCT,
-};
+use crate::context::{assess_compaction_need, compact_context, CompactionReport};
 use crate::run::events::{emit_error, emit_phase, RunTraceRecorder};
 use crate::run::latency::PreRequestTimings;
 use crate::run::memory_recall::{
@@ -70,7 +67,6 @@ impl Default for PreRequestTimeouts {
 
 pub(crate) struct PreRequestContextBundle {
     pub segments: Vec<CompactionSegment>,
-    pub defer_compaction_after_turn: bool,
     pub compact_report: CompactionReport,
     pub recalled_memories: Vec<MemorySearchHit>,
     pub project_context_block: Option<String>,
@@ -141,7 +137,7 @@ pub(crate) async fn gather_pre_request_context(
     let has_bound_workspace = resolve_active_workspace_dir(input.conversation).is_some();
     let has_offloaded_refs = input.stored_outputs_count > 0;
     let has_memory_store = input.memory_store.is_some();
-    let mut compact_cancel_rx = input.cancel_rx;
+    let mut compact_cancel_rx = input.cancel_rx.clone();
 
     let memory_fut = async {
         let t0 = Instant::now();
@@ -190,11 +186,13 @@ pub(crate) async fn gather_pre_request_context(
         (res, PreRequestTimings::elapsed_ms(t0))
     };
 
+    // Only the check runs beside the other branches under the named timeout; a compaction it
+    // calls for is a model summary that must finish before the prompt is compiled, so it runs
+    // after them, cancellable by the user but not cut short by the check's timeout.
     let compaction_fut = async {
         let t0 = Instant::now();
-        let res: Result<AppResult<(Vec<CompactionSegment>, CompactionReport, bool)>, _> =
-            tokio::time::timeout(timeouts.compaction_check, async {
-            let assessment = assess_compaction_need(
+        let res = tokio::time::timeout(timeouts.compaction_check, async {
+            assess_compaction_need(
                 input.store,
                 input.base_system_prompt,
                 &input.prepared.conversation_id,
@@ -202,65 +200,9 @@ pub(crate) async fn gather_pre_request_context(
                 input.stored_outputs_count,
                 input.context_window,
                 input.window_is_estimated,
-            )?;
-            let mut segments = assessment.segments;
-            let utilization_pct = assessment.budget.utilization_pct;
-            let total_context_tokens = assessment.budget.total_context_tokens;
-            match assessment.decision {
-                CompactionDecision::NoneNeeded => Ok((segments, CompactionReport::default(), false)),
-                CompactionDecision::DeferAfterTurn => {
-                    input.trace.record(
-                        RunPhase::CompilingPrompt,
-                        0,
-                        0,
-                        0,
-                        "compaction_deferred_post_turn",
-                        None,
-                        format!(
-                            "utilization_pct={utilization_pct:.1} total_tokens={total_context_tokens} window={}",
-                            input.context_window
-                        ),
-                    );
-                    Ok((segments, CompactionReport::default(), true))
-                }
-                CompactionDecision::SyncRequiredOverflow => {
-                    input.trace.record(
-                        RunPhase::CompilingPrompt,
-                        0,
-                        0,
-                        0,
-                        "compaction_sync_overflow",
-                        None,
-                        format!(
-                            "utilization_pct={utilization_pct:.1} total_tokens={total_context_tokens} window={}",
-                            input.context_window
-                        ),
-                    );
-                    emit_phase(
-                        input.sink,
-                        input.prepared,
-                        RunPhase::CompilingPrompt,
-                        Some(COMPACTING_STATUS_DETAIL.to_string()),
-                    );
-                    let report = maybe_compact_context(
-                        input.store,
-                        input.model_client,
-                        input.config,
-                        input.base_system_prompt,
-                        &input.prepared.conversation_id,
-                        input.history_nodes,
-                        input.stored_outputs_count,
-                        input.context_window,
-                        input.window_is_estimated,
-                        &mut compact_cancel_rx,
-                    )
-                    .await?;
-                    if !report.segments_created.is_empty() {
-                        segments.extend(report.segments_created.iter().cloned());
-                    }
-                    Ok((segments, report, false))
-                }
-            }
+                &input.config.compaction,
+                &input.prepared.model_id,
+            )
         })
         .await;
         (res, PreRequestTimings::elapsed_ms(t0))
@@ -341,8 +283,59 @@ pub(crate) async fn gather_pre_request_context(
         }
     };
 
-    let (segments, compact_report, defer_compaction_after_turn) = match compaction_res {
-        Ok(inner_res) => inner_res?,
+    let mut compaction_check_ms = compaction_check_ms;
+    let (segments, compact_report) = match compaction_res {
+        Ok(assessment) => {
+            let assessment = assessment?;
+            let mut segments = assessment.segments;
+            if assessment.compact {
+                let t0 = Instant::now();
+                // CTX-TRIG-01 (pi `_compactBeforeNextAssistantResponse`): past the threshold the
+                // context is compacted before this request is sent.
+                input.trace.record(
+                    RunPhase::CompilingPrompt,
+                    0,
+                    0,
+                    0,
+                    "compaction_threshold_before_request",
+                    None,
+                    format!(
+                        "total_tokens={} threshold={} window={}",
+                        assessment.budget.total_context_tokens,
+                        input
+                            .config
+                            .compaction
+                            .threshold(&input.prepared.model_id, input.context_window),
+                        input.context_window
+                    ),
+                );
+                emit_phase(
+                    input.sink,
+                    input.prepared,
+                    RunPhase::CompilingPrompt,
+                    Some(COMPACTING_STATUS_DETAIL.to_string()),
+                );
+                let report = compact_context(
+                    input.store,
+                    input.model_client,
+                    input.config,
+                    input.base_system_prompt,
+                    &input.prepared.conversation_id,
+                    input.history_nodes,
+                    input.stored_outputs_count,
+                    input.context_window,
+                    input.window_is_estimated,
+                    0,
+                    &mut compact_cancel_rx,
+                )
+                .await?;
+                segments.extend(report.segments_created.iter().cloned());
+                compaction_check_ms += PreRequestTimings::elapsed_ms(t0);
+                (segments, report)
+            } else {
+                (segments, CompactionReport::default())
+            }
+        }
         Err(_) => {
             emit_omission_notice(
                 "RUN-064",
@@ -359,13 +352,12 @@ pub(crate) async fn gather_pre_request_context(
             let fallback_segments = input
                 .store
                 .list_compaction_segments(&input.prepared.conversation_id)?;
-            (fallback_segments, CompactionReport::default(), false)
+            (fallback_segments, CompactionReport::default())
         }
     };
 
     Ok(PreRequestContextBundle {
         segments,
-        defer_compaction_after_turn,
         compact_report,
         recalled_memories,
         project_context_block,
@@ -410,24 +402,26 @@ pub(crate) struct PostTurnCompactionJob {
     pub notice_sink: Arc<dyn EventSink>,
 }
 
-/// Schedules post-turn background compaction if pre-turn check deferred it OR if the newly
-/// produced assistant output pushed estimated context utilization past the soft threshold.
+/// The check after the run (CTX-TRIG-01, pi `_checkCompaction` after `agent_end`): when the
+/// context the run leaves behind passes `kernel::should_compact`, compacts in the background.
+/// `context_tokens` is the last request's reported context, or the estimate when the gateway
+/// reported none. A run whose own automatic compaction already failed does not try again.
 pub(crate) fn maybe_schedule_post_turn_compaction(
-    defer_from_pre_turn: bool,
-    pre_turn_context_tokens: u32,
-    assistant_content: &str,
+    context_tokens: u32,
+    compaction_failed_this_run: bool,
     job: PostTurnCompactionJob,
 ) {
-    let added_tokens = kernel::estimate_tokens(assistant_content);
-    let post_tokens = pre_turn_context_tokens.saturating_add(added_tokens);
-    let post_pct = if job.context_window > 0 {
-        (post_tokens as f64 / job.context_window as f64) * 100.0
-    } else {
-        0.0
-    };
-    if defer_from_pre_turn || post_pct > DEFER_COMPACTION_THRESHOLD_PCT {
-        spawn_post_turn_compaction(job);
+    if compaction_failed_this_run
+        || !kernel::should_compact(
+            context_tokens,
+            job.context_window,
+            &job.config.compaction,
+            &job.prepared.model_id,
+        )
+    {
+        return;
     }
+    spawn_post_turn_compaction(job);
 }
 
 #[cfg(test)]
@@ -505,7 +499,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                 job.reference_end_id.as_deref(),
                 &active_path,
             )?;
-            let report = maybe_compact_context(
+            let report = compact_context(
                 job.store.as_ref(),
                 job.model_client.as_ref(),
                 &job.config,
@@ -515,6 +509,7 @@ pub(crate) fn spawn_post_turn_compaction(job: PostTurnCompactionJob) {
                 job.stored_outputs_count,
                 job.context_window,
                 job.window_is_estimated,
+                0,
                 &mut cancel_rx,
             )
             .await?;

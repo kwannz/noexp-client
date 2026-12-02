@@ -1,18 +1,24 @@
+//! Automatic and manual context compaction (Section 6.5 / T-07 / C-03).
+//!
+//! Portions ported from pi-mono (https://github.com/badlogic/pi-mono), Copyright (c) 2026 Earendil Inc., MIT License.
+//!
+//! When to compact is decided by the one trigger `kernel::should_compact` (pi `shouldCompact`,
+//! CTX-TRIG-01) at each check point: before a new request, after every batch of tool results
+//! and after the run. Once triggered, everything but the newest `keep_recent_tokens` of verbatim
+//! messages is summarised (pi `keepRecentTokens`).
+
 use chrono::Utc;
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use kernel::{
-    effective_context, estimate_tokens, message_token_count, AppError, AppResult, BudgetLayers,
-    CompactionLevel, CompactionSegment, EffectiveContext, GlobalConfig, MessageNode, MessageRole,
-    ModelClient, ReportedContext, Store, TokenBudget,
+    effective_context, estimate_tokens, message_token_count, should_compact, AppError, AppResult,
+    BudgetLayers, CompactionLevel, CompactionSegment, CompactionSettings, EffectiveContext,
+    GlobalConfig, MessageNode, MessageRole, ModelClient, ReportedContext, Store, TokenBudget,
 };
 
 use crate::context::aux_turn::aux_turn;
 
-pub const DEFER_COMPACTION_THRESHOLD_PCT: f64 = 60.0;
-pub const LEVEL3_SUMMARY_THRESHOLD_PCT: f64 = 80.0;
-pub const LEVEL3_TARGET_PCT: f64 = 50.0;
 const ESTIMATED_SUMMARY_TOKENS: u32 = 450;
 
 #[derive(Debug, Clone, Default)]
@@ -22,27 +28,17 @@ pub struct CompactionReport {
     pub cancelled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum CompactionDecision {
-    NoneNeeded,
-    /// Utilization exceeded soft threshold (>60% / >80%) but still fits in `context_window`:
-    /// send this turn immediately and compact asynchronously after the turn completes (M13 #4).
-    DeferAfterTurn,
-    /// Prompt literally cannot fit (`total_context_tokens >= context_window`):
-    /// must compact synchronously before sending and display "正在整理上下文" (M13 #4).
-    SyncRequiredOverflow,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct CompactionAssessment {
     pub(crate) segments: Vec<CompactionSegment>,
     /// The budget the decision was taken on, from the same effective context the store and
     /// the prompt compiler use (CTX-DUP-01); the caller traces its utilization and total.
     pub(crate) budget: TokenBudget,
-    pub(crate) decision: CompactionDecision,
+    /// `kernel::should_compact` on that budget: compact before sending this request.
+    pub(crate) compact: bool,
 }
 
-/// Evaluates compaction necessity once using stored `MessageNode.token_count` and returns
+/// Evaluates the pre-request check once using stored `MessageNode.token_count` and returns
 /// already-loaded compaction segments so the caller does not reload or re-budget them (M13 #4/#7).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assess_compaction_need(
@@ -53,6 +49,8 @@ pub(crate) fn assess_compaction_need(
     stored_outputs_count: usize,
     context_window: u32,
     window_is_estimated: bool,
+    settings: &CompactionSettings,
+    model_id: &str,
 ) -> AppResult<CompactionAssessment> {
     let segments = store.list_compaction_segments(conversation_id)?;
     let reported = store.reported_context(conversation_id)?;
@@ -65,19 +63,16 @@ pub(crate) fn assess_compaction_need(
         window_is_estimated,
     );
     validate_single_message_fits(active_path, budget.system_protocol_tokens, context_window)?;
-
-    let decision = if context_window > 0 && budget.total_context_tokens >= context_window {
-        CompactionDecision::SyncRequiredOverflow
-    } else if budget.utilization_pct > DEFER_COMPACTION_THRESHOLD_PCT {
-        CompactionDecision::DeferAfterTurn
-    } else {
-        CompactionDecision::NoneNeeded
-    };
-
+    let compact = should_compact(
+        budget.total_context_tokens,
+        context_window,
+        settings,
+        model_id,
+    );
     Ok(CompactionAssessment {
         segments,
         budget,
-        decision,
+        compact,
     })
 }
 
@@ -128,20 +123,21 @@ fn compaction_budget(
     })
 }
 
-/// Runs automatic context compaction, which has a single level: the model summary
-/// (Section 6.5 / T-07 / C-03, CTX-DEAD-01):
+/// Runs one automatic compaction after a check point found `kernel::should_compact` true. It
+/// has a single level, the model summary (Section 6.5 / T-07 / C-03, CTX-DEAD-01):
 /// - Rejects any single message that alone exceeds `context_window` (no silent truncation).
-/// - At or below 80% utilization it returns without compacting.
-/// - Above 80% it picks enough of the oldest not-yet-compacted messages to bring the
-///   estimate down to 50% of the window and calls the unified `ModelClient::stream_turn`
-///   to summarize them, saving the summary as a restorable `CompactionSegment` (original
-///   messages untouched). If no such messages remain it returns without compacting, or
-///   an explicit error when the prompt is already at or over the window.
+/// - Summarises every verbatim message older than the newest `keep_recent_tokens` (pi), always
+///   keeping the latest message, through the unified `ModelClient::stream_turn`, and saves the
+///   summary as a restorable `CompactionSegment` (original messages untouched).
+/// - `in_run_tokens` is this run's own tool calls and results, which are not stored messages yet:
+///   they count towards the window but cannot be summarised.
+/// - Nothing older to summarise: a warning while the context still fits the window, else an
+///   explicit error.
 /// - C-03 / Rule 15: if model summarization fails, NEVER falls back to character truncation:
-///   emits a warning and continues if uncompacted prompt still fits (<100%), or returns an
-///   explicit error if prompt overflows (>=100%).
+///   emits a warning and continues if the context still fits (<100%), or returns an explicit
+///   error if it overflows (>=100%).
 #[allow(clippy::too_many_arguments)]
-pub async fn maybe_compact_context(
+pub async fn compact_context(
     store: &dyn Store,
     model_client: &dyn ModelClient,
     config: &GlobalConfig,
@@ -151,6 +147,7 @@ pub async fn maybe_compact_context(
     stored_outputs_count: usize,
     context_window: u32,
     window_is_estimated: bool,
+    in_run_tokens: u32,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> AppResult<CompactionReport> {
     let mut report = CompactionReport::default();
@@ -166,28 +163,30 @@ pub async fn maybe_compact_context(
         context_window,
         window_is_estimated,
     );
-    let fixed_overhead = current_budget.system_protocol_tokens;
-    validate_single_message_fits(active_path, fixed_overhead, context_window)?;
-
-    if current_budget.utilization_pct <= LEVEL3_SUMMARY_THRESHOLD_PCT {
-        return Ok(report);
-    }
-
-    // Above 80%: model-backed structured summary, sized to bring usage down to 50%.
-    let target_tokens = ((context_window as f64) * (LEVEL3_TARGET_PCT / 100.0)).floor() as u32;
-    let tokens_to_free = current_budget
+    validate_single_message_fits(
+        active_path,
+        current_budget.system_protocol_tokens,
+        context_window,
+    )?;
+    let total_tokens = current_budget
         .total_context_tokens
-        .saturating_sub(target_tokens)
-        .saturating_add(ESTIMATED_SUMMARY_TOKENS);
+        .saturating_add(in_run_tokens);
+    let fits = context_window == 0 || total_tokens < context_window;
 
-    let candidate_slice = select_compaction_slice(context.messages().collect(), tokens_to_free);
+    let candidate_slice = select_compaction_slice(
+        context.messages().collect(),
+        config.compaction.keep_recent_tokens,
+    );
     if candidate_slice.is_empty() {
-        if current_budget.total_context_tokens >= context_window {
+        if !fits {
             return Err(AppError::InvalidInput(format!(
-                "Context utilization ({:.1}%) exceeds window ({context_window} tokens) and no older turns remain to compact.",
-                current_budget.utilization_pct
+                "The context ({total_tokens} tokens) exceeds the model context window ({context_window} tokens) and no older messages remain to compact."
             )));
         }
+        report.warning = Some(format!(
+            "The context ({total_tokens} tokens) passed the compaction threshold, but every message is among the newest {} tokens kept verbatim, so nothing was compacted.",
+            config.compaction.keep_recent_tokens
+        ));
         return Ok(report);
     }
 
@@ -211,16 +210,14 @@ pub async fn maybe_compact_context(
         }
         Err(err) => {
             // C-03 / Rule 15: NEVER fall back to silent character truncation.
-            if current_budget.total_context_tokens < context_window {
+            if fits {
                 report.warning = Some(format!(
-                    "Automatic context compaction failed ({err}); continuing with uncompacted context ({:.1}% used).",
-                    current_budget.utilization_pct
+                    "Automatic context compaction failed ({err}); continuing with uncompacted context ({total_tokens} of {context_window} tokens)."
                 ));
                 Ok(report)
             } else {
                 Err(AppError::Gateway(format!(
-                    "Context compaction failed and prompt ({} tokens) exceeds context window ({context_window} tokens): {err}",
-                    current_budget.total_context_tokens
+                    "Context compaction failed and prompt ({total_tokens} tokens) exceeds context window ({context_window} tokens): {err}"
                 )))
             }
         }
@@ -228,7 +225,8 @@ pub async fn maybe_compact_context(
 }
 
 /// Manual model-backed compaction entry point (`T-07`), summarizing older turns into a
-/// restorable `CompactionSegment` without muting or deleting original messages.
+/// restorable `CompactionSegment` without muting or deleting original messages. Manual
+/// compaction keeps only the latest message verbatim and works with automatic compaction off.
 pub async fn compact_conversation_with_model(
     store: &dyn Store,
     model_client: &dyn ModelClient,
@@ -247,7 +245,7 @@ pub async fn compact_conversation_with_model(
         effective_context(history.current, &segments)
             .messages()
             .collect(),
-        u32::MAX,
+        0,
     );
     if candidate_slice.is_empty() {
         return Err(AppError::InvalidInput(
@@ -270,45 +268,24 @@ pub async fn compact_conversation_with_model(
     }
 }
 
-/// Picks the oldest of `eligible` (the effective context's verbatim messages) to summarize.
-fn select_compaction_slice(eligible: Vec<&MessageNode>, tokens_to_free: u32) -> Vec<&MessageNode> {
-    if eligible.len() <= 1 {
-        return Vec::new();
-    }
-    // Always preserve at least the latest message (typically the incoming user prompt);
-    // prefer preserving the last 2 messages when that still frees enough tokens.
-    let max_compactable = eligible.len().saturating_sub(1);
-    let preferred_max = if eligible.len() > 2 {
-        eligible.len() - 2
-    } else {
-        max_compactable
-    };
-
-    let mut chosen: Vec<&MessageNode> = Vec::new();
-    let mut accumulated: u32 = 0;
-    for node in eligible.iter().take(preferred_max) {
-        chosen.push(*node);
-        accumulated = accumulated.saturating_add(message_token_count(node));
-        if accumulated >= tokens_to_free {
-            return chosen;
+/// Picks the messages of `eligible` (the effective context's verbatim messages, oldest first)
+/// older than the newest `keep_recent_tokens` (pi `findCutPoint` walks back from the newest
+/// entry the same way). The latest message is always kept.
+fn select_compaction_slice(
+    eligible: Vec<&MessageNode>,
+    keep_recent_tokens: u32,
+) -> Vec<&MessageNode> {
+    let mut kept_tokens: u32 = 0;
+    let mut cut = eligible.len();
+    while cut > 0 {
+        let newest = eligible[cut - 1];
+        cut -= 1;
+        kept_tokens = kept_tokens.saturating_add(message_token_count(newest));
+        if kept_tokens >= keep_recent_tokens {
+            break;
         }
     }
-    // If keeping 2 recent messages wasn't enough to hit the target, allow compacting
-    // up to `max_compactable` (keeping only the latest message).
-    if accumulated < tokens_to_free && max_compactable > preferred_max {
-        for node in eligible
-            .iter()
-            .skip(preferred_max)
-            .take(max_compactable - preferred_max)
-        {
-            chosen.push(*node);
-            accumulated = accumulated.saturating_add(message_token_count(node));
-            if accumulated >= tokens_to_free {
-                break;
-            }
-        }
-    }
-    chosen
+    eligible[..cut].to_vec()
 }
 
 enum ModelSummaryOutcome {

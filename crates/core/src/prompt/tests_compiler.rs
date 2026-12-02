@@ -572,6 +572,8 @@ fn store_compiler_and_compactor_budgets_agree_on_the_effective_context() {
         0,
         stored.context_window,
         false,
+        &config.compaction,
+        kernel::DEFAULT_MODEL_ID,
     )
     .expect("compaction assessment");
     assert_eq!(assessed.segments.len(), segments.len());

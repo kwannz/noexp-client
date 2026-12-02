@@ -1,3 +1,4 @@
+mod agent_loop;
 pub mod background_cmd;
 pub(crate) mod batch_sink;
 pub mod browser_lifecycle;
@@ -58,6 +59,8 @@ pub use sub_run_worktree::{role_needs_write_worktree, OwnedWorktreeHandle};
 
 #[cfg(test)]
 mod tests_browser_and_memory;
+#[cfg(test)]
+mod tests_compaction_trigger;
 #[cfg(test)]
 mod tests_compactor;
 #[cfg(test)]

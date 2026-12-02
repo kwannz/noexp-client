@@ -1,7 +1,8 @@
 use crate::types::MessageNode;
 
 const MESSAGE_FRAMING_TOKENS: u32 = 4;
-const IMAGE_ATTACHMENT_TOKENS: u32 = 256;
+/// The estimate for one image the model is shown.
+pub const IMAGE_ATTACHMENT_TOKENS: u32 = 256;
 const FILE_ATTACHMENT_BASE_TOKENS: u32 = 64;
 pub const DEFAULT_STORED_OUTPUT_INLINE_CHARS: usize = 2400;
 

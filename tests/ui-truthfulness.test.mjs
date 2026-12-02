@@ -67,6 +67,7 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
     strictGrounding: false,
     commandAllowPrefixes: [],
     commandDenyPrefixes: [],
+    compaction: { enabled: true, reserve: { kind: "default" }, keepRecentTokens: 20000, modelOverrides: [] },
   };
 
   const settingsHtml = renderToStaticMarkup(

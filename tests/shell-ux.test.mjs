@@ -131,6 +131,7 @@ test("[D-04][U-06][S-04][T-09][U-13] SettingsDrawer marks editable changes and d
     strictGrounding: false,
     commandAllowPrefixes: [],
     commandDenyPrefixes: [],
+    compaction: { enabled: true, reserve: { kind: "default" }, keepRecentTokens: 20000, modelOverrides: [] },
   };
 
   assert.equal(

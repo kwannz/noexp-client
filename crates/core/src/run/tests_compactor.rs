@@ -9,7 +9,7 @@ use store::SqliteStore;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::context::maybe_compact_context;
+use crate::context::compact_context;
 use crate::prompt::{compile_prompt_with_segments, PromptCompileInput};
 use crate::run::context_gather::{wait_for_post_turn_compaction, COMPACTING_STATUS_DETAIL};
 use crate::run::RunEngine;
@@ -459,9 +459,10 @@ async fn single_message_exceeding_window_returns_explicit_invalid_input() {
 
 #[tokio::test]
 async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
-    // Case A: ~84% of the window -> fits (<100%), so M13 #4 sends main turn immediately
-    // and runs background compaction after the turn; when compaction fails, warns and creates
-    // ZERO fallback truncation segments!
+    // Case A: ~87% of the window -> past the 85% default threshold (CTX-TRIG-01), so the
+    // context is compacted before the request; the compaction fails but the context still fits
+    // (<100%), so the run warns, sends uncompacted, creates ZERO fallback truncation segments and
+    // does not try again after the run.
     let CompactionCase {
         _directory: _dir_a,
         store: store_a,
@@ -470,8 +471,8 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         requests: requests_a,
         model: model_a,
     } = CompactionCase::start(vec![
-        Reply::Text("Continued without truncation."),
         Reply::Unavailable,
+        Reply::Text("Continued without truncation."),
     ])
     .await;
 
@@ -487,7 +488,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
             &conv_a,
             parent,
             role,
-            share(&model_a, 211),
+            share(&model_a, 218),
             &format!("t{i}"),
         ));
     }
@@ -531,9 +532,9 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     // Case B: ~115% of the window -> compaction fails AND prompt overflows (>=100%) -> explicit error!
     let a = requests_a
         .await
-        .expect("foreground and failed background requests");
+        .expect("failed compaction and foreground requests");
     assert_eq!(a.len(), 2);
-    assert!(a[1].body["instructions"]
+    assert!(a[0].body["instructions"]
         .as_str()
         .expect("compactor instructions")
         .contains("SUMMARISE"));
@@ -565,7 +566,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
     let cfg_b = store_b.get_config().expect("cfg");
     let view_b = store_b.get_tree_view(&conv_b).expect("view");
     let (_tx, mut cancel_rx) = watch::channel(false);
-    let err_b = maybe_compact_context(
+    let err_b = compact_context(
         store_b.as_ref(),
         runner_b.model_client.as_ref(),
         &cfg_b,
@@ -575,6 +576,7 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
         0,
         model.context_window.expect("published window"),
         false,
+        0,
         &mut cancel_rx,
     )
     .await
@@ -587,8 +589,9 @@ async fn c03_compaction_failure_warns_when_fits_and_errors_when_overflows() {
 #[tokio::test]
 async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
-        CompactionCase::start(vec![Reply::Text("Proceeding with compacted context."),
-            Reply::Text("## Goal & Constraints\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123")]).await;
+        CompactionCase::start(vec![
+            Reply::Text("## Goal & Constraints\n- Migrate SQLite schema.\n## Confirmed Facts\n- v005 landed.\n## Key State / Refs\n- ref_123"),
+            Reply::Text("Proceeding with compacted context.")]).await;
 
     let mut parent = None;
     for i in 0..6 {
@@ -626,7 +629,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     let outcome = runner
         .execute_run(prepared, Arc::new(RecordingSink::default()))
         .await
-        .expect("run with deferred post-turn auto-compaction");
+        .expect("run compacting past the threshold before its request");
     assert_eq!(outcome.content, "Proceeding with compacted context.");
     wait_for_post_turn_compaction(&runner.compacting_conversations, &conv_id).await;
 
@@ -687,7 +690,7 @@ async fn t07_model_backed_compaction_and_lossless_segment_restore() {
     assert_eq!(
         requests
             .await
-            .expect("foreground and compaction requests")
+            .expect("compaction and foreground requests")
             .len(),
         2
     );
@@ -782,14 +785,15 @@ async fn m13_sync_compaction_emits_compacting_status_only_on_overflow() {
 /// ~90% of it in history against a local gateway speaking the real protocol.
 /// Verifies:
 /// 1. O(N) incremental turn budget computation using persisted `MessageNode.token_count`.
-/// 2. Single Level-3 model-backed compaction drops utilization from >80% to <50%.
+/// 2. One model summary before the request, past the 85% threshold, keeps only the newest
+///    20,000 tokens verbatim and drops utilization below 50%.
 /// 3. The subsequent main chat request sends the compacted summary instead of the ~900k raw turns.
 #[tokio::test]
 async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() {
     let CompactionCase { _directory: _dir, store, runner, conversation: conv_id, model, requests } =
         CompactionCase::start(vec![
-            Reply::Text("Turn 1 completed immediately at 90% utilization."),
             Reply::Text("## Goal & Constraints\n- Complete the 1M-token architecture audit.\n## Confirmed Facts\n- Verified earlier turns.\n## Key State / Refs\n- audit_ref_001"),
+            Reply::Text("Turn 1 completed after compacting at 90% utilization."),
             Reply::Text("1M-token benchmark turn completed cleanly after single compaction."),
         ]).await;
     let observed_window = model.context_window.expect("Terra's published window");
@@ -849,10 +853,10 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
     let outcome_1 = runner
         .execute_run(prepared, Arc::new(RecordingSink::default()))
         .await
-        .expect("1M-token turn 1 at 90% should send immediately and schedule post-turn compaction");
+        .expect("1M-token turn 1 at 90% compacts past the 85% threshold, then sends");
     assert_eq!(
         outcome_1.content,
-        "Turn 1 completed immediately at 90% utilization."
+        "Turn 1 completed after compacting at 90% utilization."
     );
     wait_for_post_turn_compaction(&runner.compacting_conversations, &conv_id).await;
 
@@ -903,10 +907,12 @@ async fn benchmark_1m_window_900k_tokens_single_compaction_drops_below_50_pct() 
     assert_eq!(
         reqs.len(),
         3,
-        "expected Turn 1 main + post-turn compaction + Turn 2 compacted main"
+        "expected compaction + Turn 1 compacted main + Turn 2 compacted main"
     );
-    assert!(reqs[1].contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
-    assert!(reqs[1].contains("<untrusted_history>"));
+    assert!(reqs[0].contains("SUMMARISE AN EARLIER PART OF A CONVERSATION"));
+    assert!(reqs[0].contains("<untrusted_history>"));
+    assert!(reqs[1].contains("COMPACTED CONTEXT SUMMARY"));
+    assert!(!reqs[1].contains("[turn_00]"));
     assert!(reqs[2].contains("COMPACTED CONTEXT SUMMARY"));
     assert!(
         !reqs[2].contains("[turn_00]"),

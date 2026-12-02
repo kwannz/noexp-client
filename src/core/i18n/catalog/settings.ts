@@ -321,4 +321,84 @@ export const settingsCatalog = {
     zhCN: "柔和瓷白与沉浸午夜烟紫玫瑰",
     zhTW: "柔和瓷白與沉浸午夜煙紫玫瑰",
   },
+  "settings.compactionTitle": {
+    en: "Context compaction",
+    zhCN: "上下文压缩",
+    zhTW: "上下文壓縮",
+  },
+  "settings.compactionDesc": {
+    en: "When a conversation's context passes the model's window minus the reserve, older messages are replaced by a summary. The originals are kept and can be restored.",
+    zhCN: "对话的上下文超过模型窗口减去预留时，较早的消息会换成摘要。原文保留，可以恢复。",
+    zhTW: "對話的上下文超過模型視窗減去預留時，較早的訊息會換成摘要。原文保留，可以恢復。",
+  },
+  "settings.compactionEnabled": {
+    en: "Compact automatically",
+    zhCN: "自动压缩",
+    zhTW: "自動壓縮",
+  },
+  "settings.compactionOffHint": {
+    en: "Automatic compaction is off: a long conversation is sent in full until the model refuses it. You can still compact by hand.",
+    zhCN: "自动压缩已关闭：长对话会整段发送，直到模型拒绝为止。仍可手动压缩。",
+    zhTW: "自動壓縮已關閉：長對話會整段傳送，直到模型拒絕為止。仍可手動壓縮。",
+  },
+  "settings.compactionReserveLabel": {
+    en: "Reserve",
+    zhCN: "预留",
+    zhTW: "預留",
+  },
+  "settings.compactionReserveDesc": {
+    en: "Room kept free in the model's window. Compaction starts once the context is larger than the window minus this. Default: 15% of the window, at least 16,384 tokens.",
+    zhCN: "模型窗口里保留不用的空间。上下文超过窗口减去这部分时开始压缩。默认为窗口的 15%，至少 16,384 token。",
+    zhTW: "模型視窗裡保留不用的空間。上下文超過視窗減去這部分時開始壓縮。預設為視窗的 15%，至少 16,384 token。",
+  },
+  "settings.compactionReserve.default": {
+    en: "Default",
+    zhCN: "默认",
+    zhTW: "預設",
+  },
+  "settings.compactionReserve.percent": {
+    en: "Percent of window",
+    zhCN: "窗口百分比",
+    zhTW: "視窗百分比",
+  },
+  "settings.compactionReserve.tokens": {
+    en: "Tokens",
+    zhCN: "token 数",
+    zhTW: "token 數",
+  },
+  "settings.compactionKeepRecent": {
+    en: "Keep recent (tokens)",
+    zhCN: "保留最近（token）",
+    zhTW: "保留最近（token）",
+  },
+  "settings.compactionKeepRecentDesc": {
+    en: "About this many tokens of the newest messages stay word for word when compacting.",
+    zhCN: "压缩时，最新的约这么多 token 的消息保持原文。",
+    zhTW: "壓縮時，最新的約這麼多 token 的訊息保持原文。",
+  },
+  "settings.compactionOverrides": {
+    en: "Reserve per model",
+    zhCN: "按模型设置预留",
+    zhTW: "按模型設定預留",
+  },
+  "settings.compactionOverrideReserve": {
+    en: "Reserve for {model}",
+    zhCN: "{model} 的预留",
+    zhTW: "{model} 的預留",
+  },
+  "settings.compactionRemoveOverride": {
+    en: "Remove the reserve for {model}",
+    zhCN: "删除 {model} 的预留",
+    zhTW: "刪除 {model} 的預留",
+  },
+  "settings.compactionAddOverride": {
+    en: "Add a model…",
+    zhCN: "添加模型…",
+    zhTW: "新增模型…",
+  },
+  "settings.compactionNoModels": {
+    en: "Sync models to set a reserve for one model.",
+    zhCN: "同步模型后可以为单个模型设置预留。",
+    zhTW: "同步模型後可以為單一模型設定預留。",
+  },
 } satisfies Catalog;

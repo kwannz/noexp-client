@@ -90,6 +90,7 @@
 | v045 | run_request_usage（按请求 usage 表 `request_usage`、`conversations.context_epoch`，删除 `model_calibration`） | CTX-ACCT-01（`claude/ctx-p1-20261202`） | 已用 |
 | v046 | context_edits | CTX-OVF-01 | 预留 |
 | v047 | run_items | CTX-ITEMS-01 | 预留 |
+| v048 | compaction_settings（`global_config.compaction_settings_json`） | CTX-TRIG-01（`claude/ctx-p1-20261202`） | 已用 |
 
 
 历史批次（旧状态表、当批验证流水、独立复审待修项、12 维巡检池）已迁入 [CHANGELOG 的整合批次历史记录](CHANGELOG.md#integration-history)，本页只维护当前状态。
@@ -608,7 +609,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | CTX-DEAD-01 | ADR-018 缺陷 #3：`rolling_summary` 无写入方却被预算、编译器、抽屉等读取；`DeepSummary` 与 `ToolOutputTrim`（二级裁剪）在真实会话中无效或与摘要重复 | 纯删除：`rolling_summary` 全部读取方（含 `context/budget.rs`、`run/context_gather.rs`、`run/turn_loop.rs`、`run/workspace_hooks.rs`、`prompt/custom_roles.rs`、`prompt/compiler.rs`、`store/tree.rs`、`TokenBudgetDrawer`、i18n 三语与 app 测试），`DeepSummary`、`ToolOutputTrim`、`TOOL_TRIM_MIN_TOKENS`；迁移 v044，真实旧库升级后对话与摘要段保留 | 已实现（`claude/ctx-p1-20261202`）：v044 升级测试先红后绿；store、core、app 的 Rust 测试与受影响的 node 测试通过；真机验收未测 |
 | CTX-DUP-01 | ADR-018 缺陷 #4：有效上下文计算四份（compactor、`context/budget.rs`、compiler、`store/tree.rs`）加 `finalize.rs` 手工拼总数 | 唯一函数（pi context-building），各调用方改调；三个调用方结果一致的测试 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：因 store 只能依赖 kernel，函数放在 `kernel/src/effective_context.rs`；存储、编译器、压缩器三方预算一致的测试先红后绿；预算抽屉的成功、空状态、切换分支、恢复摘要段尚未在真实应用中走过 |
 | CTX-ACCT-01 | ADR-018 缺陷 #5：计数乘有偏的校准系数；`cached_tokens` 被丢弃 | net 解析 cached/reasoning，`GatewayReportedUsage` 扩展（number）；按请求记录 usage（v045），计数 = 上次 usage + 增量估算，压缩后作废；删除 `model_calibration`（pi token-estimation） | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：v045 新增 `request_usage` 与 `conversations.context_epoch`（压缩、恢复、静音时加一，旧纪元的 usage 不再计入）；只记发送对话上下文的请求（根运行且非直接委派）；`TokenBudget` 以 `reportedContextTokens`/`trailingEstimateTokens` 取代 `calibrationFactor`，抽屉写明实报或估算；消息用量行显示缓存与推理。真机未测，见[台账](fix-ledger.md#ctx-acct-01) |
-| CTX-TRIG-01 | ADR-018 缺陷 #1、#7：工具循环内从不检查；60/80/50 与 Defer/Sync 二分；子运行与群聊无对应阈值 | 单一 `should_compact`（窗口 − `max(16,384, 15%)`，可按模型覆盖、可关闭）；每批工具后检查（`turn_loop.rs` 先拆出 `agent_loop.rs`）；`kernel/src/context_settings.rs`；设置页三语；子运行同判断、简报超量拒绝；群聊按发言成员模型窗口 | 未开始 |
+| CTX-TRIG-01 | ADR-018 缺陷 #1、#7：工具循环内从不检查；60/80/50 与 Defer/Sync 二分；子运行与群聊无对应阈值 | 单一 `should_compact`（窗口 − `max(16,384, 15%)`，可按模型覆盖、可关闭）；每批工具后检查（`turn_loop.rs` 先拆出 `agent_loop.rs`）；`kernel/src/context_settings.rs`；设置页三语；子运行同判断、简报超量拒绝；群聊按发言成员模型窗口 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：`kernel::should_compact` 与 `CompactionSettings`（v048 存设置）；请求前、每批工具后、运行后三处检查；拆出 `agent_loop.rs`；子运行简报超量以 `CTX-015` 拒绝、工具后超量收尾；群聊用成员模型；设置页三语。真机未测，见[台账](fix-ledger.md#ctx-trig-01) |
 | CTX-OVF-01 | ADR-018 缺陷 #1：`context_length_exceeded` 被归为不可重试，直接失败 | 超窗分类；pi `context_edit` 移出失败尝试（`context_edits`，v046），压缩一次、重试一次，第二次失败报明确错误；回环对端真实返回该错误 | 未开始 |
 | CTX-CACHE-01 | ADR-018 缺陷 #6：易变块插在历史之前；无 `prompt_cache_key` | 易变块移到历史之后；发 `prompt_cache_key`（会话 id，≤64 字符）；抽屉显示缓存命中；网关拒绝时告知并记日志；真机实测 `cached_tokens`，缺凭据记未测。排在 CTX-ITEMS-01 之前 | 未开始 |
 | CTX-ITEMS-01 | ADR-018 缺陷 #2：工具调用与结果不保存，下一回合不可见 | 运行条目表（v047），写入方 `run/tool_dispatch.rs`、`finalize.rs`，在 `turn_loop.rs`/`sub_run_loop.rs`/`finalize.rs` 组装 input 时重放；孤儿调用补 "No result provided"（pi） | 未开始 |

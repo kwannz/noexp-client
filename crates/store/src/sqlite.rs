@@ -317,7 +317,8 @@ impl SqliteStore {
                     default_permission_mode, command_allow_prefixes_json,
                     command_deny_prefixes_json, strict_grounding,
                     auxiliary_model, commit_model, default_reasoning_effort, commit_style,
-                    gateway_transport,gateway_migration_notice,gateway_key_needs_replacement
+                    gateway_transport,gateway_migration_notice,gateway_key_needs_replacement,
+                    compaction_settings_json
              FROM global_config WHERE id = 1",
             [],
             |row| {
@@ -343,6 +344,15 @@ impl SqliteStore {
                     }
                 };
                 let needs_key: bool = row.get(15)?;
+                let compaction_raw: String = row.get(16)?;
+                let compaction: kernel::CompactionSettings = serde_json::from_str(&compaction_raw)
+                    .map_err(|err| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            16,
+                            rusqlite::types::Type::Text,
+                            format!("Unreadable saved compaction settings: {err}").into(),
+                        )
+                    })?;
                 let transport: String = row.get(13)?;
                 let gateway_transport = match transport.as_str() {
                     "websocket" => kernel::GatewayTransport::Websocket,
@@ -391,6 +401,7 @@ impl SqliteStore {
                     commit_model,
                     default_reasoning_effort: crate::conversations::read_reasoning_effort(row, 11)?,
                     commit_style,
+                    compaction,
                 })
             },
         )
@@ -415,6 +426,7 @@ impl SqliteStore {
         {
             self.require_offered_model(model)?;
         }
+        config.compaction.validate()?;
         if !config.balance_usd.is_finite() || config.balance_usd < 0.0 {
             return Err(AppError::InvalidInput(
                 "balanceUsd must be a non-negative finite number".to_string(),
@@ -449,6 +461,7 @@ impl SqliteStore {
             kernel::GatewayTransport::Http => "http",
         };
         let effort_str = config.default_reasoning_effort.as_str();
+        let compaction_json = serde_json::to_string(&config.compaction)?;
         let commit_style = {
             let trimmed = config.commit_style.trim();
             if trimmed.is_empty() {
@@ -476,7 +489,8 @@ impl SqliteStore {
                  default_reasoning_effort = ?12,
                  commit_style = ?13, gateway_transport = ?14,
                  gateway_migration_notice = ?15 OR (gateway_key_needs_replacement AND NOT ?16),
-                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16
+                 gateway_key_needs_replacement = gateway_key_needs_replacement AND NOT ?16,
+                 compaction_settings_json = ?17
              WHERE id = 1",
             params![
                 normalized_url,
@@ -495,6 +509,7 @@ impl SqliteStore {
                 gateway_transport,
                 config.gateway_migration_notice,
                 !trimmed_key.is_empty(),
+                compaction_json,
             ],
         )
         .db()?;

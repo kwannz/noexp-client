@@ -24,7 +24,7 @@ use crate::run::memory_recall::{
     compute_active_tool_flags, has_prior_untrusted_tool_output, is_untrusted_tool,
     load_mounted_palace_context, snapshot_untrusted_sources,
 };
-use crate::run::protocol_helpers::response_input;
+use crate::run::protocol_helpers::{estimate_response_items_tokens, response_input};
 use crate::run::runner::{PreparedRun, RunEngine};
 use crate::run::sub_run::{SubRunOutcome, SubRunSpec};
 use crate::run::sub_run_resources::{
@@ -266,7 +266,32 @@ impl RunEngine {
         }
         let max_retries = config.max_self_heal_retries.min(MAX_SELF_HEAL_RETRIES);
 
+        // CTX-TRIG-01 (ADR-018 G): a sub-run sees only its brief and cannot compact it, so a brief
+        // already past the model's compaction threshold is refused before any request.
+        let brief_threshold = config.compaction.threshold(&spec.model_id, context_window);
+        if compiled.budget.total_context_tokens > brief_threshold {
+            let err = AppError::coded(
+                "CTX-015",
+                kernel::ErrorClass::UserFixable,
+                format!(
+                    "The task brief for this sub-agent needs {} tokens with its instructions, more than the {brief_threshold} tokens model {} may use before compacting ({context_window}-token window). Shorten the brief or split the task.",
+                    compiled.budget.total_context_tokens, spec.model_id
+                ),
+            );
+            trace.record(
+                RunPhase::Failed,
+                0,
+                0,
+                0,
+                "sub_run_brief_over_budget",
+                Some(err.code()),
+                err.to_string(),
+            );
+            return Err(err);
+        }
+
         let mut input = response_input(&compiled);
+        let prompt_len = input.len();
 
         let mut loop_guard = LoopGuard::with_duration(
             spec.max_steps.max(1),
@@ -432,6 +457,7 @@ impl RunEngine {
 
             // Record assistant tool_calls turn
             input.extend(output.responses_output);
+            let items_since_request = input.len();
 
             // Allocate a dedicated browser page (`newPage()`) on first browser tool call in this sub-run.
             let batch_uses_browser = output
@@ -468,34 +494,22 @@ impl RunEngine {
                     let wrap_msg = format!(
                         "[Sub-run limit reached: {loop_err}. Summarize your verified findings and cite exact reference IDs now without calling more tools.]"
                     );
-                    for pending in &output.tool_calls {
-                        input.push(json!({"type":"function_call_output","call_id":pending.id,"output":wrap_msg}));
-                    }
-                    input.push(json!({ "role": "user", "content": wrap_msg }));
-                    let wrap_out = self
-                        .stream_turn_with_retry(
-                            turn.saturating_add(1),
-                            &config,
-                            model_spec.context_window,
-                            &compiled.system_prompt,
-                            &input,
-                            &[],
-                            0,
-                            &mut prepared,
-                            &mut reasoning_timer,
-                            &trace,
-                            sub_sink.as_ref(),
-                        )
-                        .await;
-                    if let Ok(final_out) = wrap_out {
-                        reported_usage.accumulate(final_out.reported_usage);
-                        if !final_out.content.is_empty() {
-                            if !total_content.is_empty() {
-                                total_content.push('\n');
-                            }
-                            total_content.push_str(&final_out.content);
-                        }
-                    }
+                    self.wrap_up_sub_run(
+                        &wrap_msg,
+                        &output.tool_calls,
+                        &mut input,
+                        turn,
+                        &config,
+                        model_spec.context_window,
+                        &compiled.system_prompt,
+                        &mut prepared,
+                        &mut reasoning_timer,
+                        &trace,
+                        sub_sink.as_ref(),
+                        &mut total_content,
+                        &mut reported_usage,
+                    )
+                    .await;
                     return Ok(SubRunOutcome::finished(
                         spec.run_id,
                         spec.role,
@@ -675,8 +689,146 @@ impl RunEngine {
                 )
                 .with_usage(reported_usage));
             }
+            // CTX-TRIG-01: the same check as the root run after every batch of tool results. A
+            // sub-run's context is its brief and its own tool items, none of them stored, so there
+            // is nothing older to summarise: past the threshold it stops calling tools and reports.
+            let context_tokens = output
+                .request_usages
+                .last()
+                .and_then(kernel::GatewayReportedUsage::context_tokens)
+                .map(|reported| {
+                    reported.saturating_add(estimate_response_items_tokens(
+                        &input[items_since_request..],
+                    ))
+                })
+                .unwrap_or_else(|| {
+                    compiled
+                        .budget
+                        .total_context_tokens
+                        .saturating_add(estimate_response_items_tokens(&input[prompt_len..]))
+                });
+            if kernel::should_compact(
+                context_tokens,
+                context_window,
+                &config.compaction,
+                &spec.model_id,
+            ) {
+                let threshold = config.compaction.threshold(&spec.model_id, context_window);
+                let notice = format!(
+                    "Sub-agent ({role_display}) reached {context_tokens} of the {threshold} tokens its model may use before compacting; it stops calling tools and reports what it found."
+                );
+                tracing::warn!(
+                    code = "CTX-017",
+                    run_id = %spec.run_id,
+                    context_tokens,
+                    threshold,
+                    "Sub-run passed the compaction threshold; wrapping up without tools"
+                );
+                trace.record(
+                    RunPhase::Completed,
+                    turn,
+                    0,
+                    loop_guard.step,
+                    "sub_run_compaction_threshold",
+                    Some("CTX-017"),
+                    notice.clone(),
+                );
+                // A sub-run's error events stay inside it; its phases reach the parent's view.
+                emit_phase(
+                    sub_sink.as_ref(),
+                    &prepared,
+                    RunPhase::Streaming,
+                    Some(notice.clone()),
+                );
+                let wrap_msg = format!(
+                    "[{notice} Summarize your verified findings and cite exact reference IDs now without calling more tools.]"
+                );
+                self.wrap_up_sub_run(
+                    &wrap_msg,
+                    &[],
+                    &mut input,
+                    turn,
+                    &config,
+                    model_spec.context_window,
+                    &compiled.system_prompt,
+                    &mut prepared,
+                    &mut reasoning_timer,
+                    &trace,
+                    sub_sink.as_ref(),
+                    &mut total_content,
+                    &mut reported_usage,
+                )
+                .await;
+                return Ok(SubRunOutcome::finished(
+                    spec.run_id,
+                    spec.role,
+                    total_content,
+                    false,
+                    produced_refs,
+                    tool_calls_executed,
+                    started,
+                )
+                .with_usage(reported_usage));
+            }
             // Refresh cancel receiver snapshot
             let _has_changed = spec.cancel_rx.has_changed();
+        }
+    }
+
+    /// One last request without tools that asks the sub-agent to report what it found, after a
+    /// limit stopped it. `pending` calls get the notice as their output first. A failed request
+    /// leaves the content gathered so far; the outcome still reports it.
+    #[allow(clippy::too_many_arguments)]
+    async fn wrap_up_sub_run(
+        &self,
+        wrap_msg: &str,
+        pending: &[kernel::ToolCallRequest],
+        input: &mut Vec<serde_json::Value>,
+        turn: u32,
+        config: &kernel::GlobalConfig,
+        model_context_window: Option<u32>,
+        system_prompt: &str,
+        prepared: &mut PreparedRun,
+        reasoning_timer: &mut ReasoningTimer,
+        trace: &RunTraceRecorder<'_>,
+        sink: &dyn EventSink,
+        total_content: &mut String,
+        reported_usage: &mut kernel::GatewayReportedUsage,
+    ) {
+        for call in pending {
+            input.push(json!({"type":"function_call_output","call_id":call.id,"output":wrap_msg}));
+        }
+        input.push(json!({ "role": "user", "content": wrap_msg }));
+        let wrap_out = self
+            .stream_turn_with_retry(
+                turn.saturating_add(1),
+                config,
+                model_context_window,
+                system_prompt,
+                input,
+                &[],
+                0,
+                prepared,
+                reasoning_timer,
+                trace,
+                sink,
+            )
+            .await;
+        match wrap_out {
+            Ok(final_out) => {
+                reported_usage.accumulate(final_out.reported_usage);
+                if !final_out.content.is_empty() {
+                    if !total_content.is_empty() {
+                        total_content.push('\n');
+                    }
+                    total_content.push_str(&final_out.content);
+                }
+            }
+            Err((err, _, _)) => tracing::warn!(
+                run_id = %prepared.run_id,
+                error = %err,
+                "Sub-run wrap-up request failed; reporting the content gathered so far"
+            ),
         }
     }
 }

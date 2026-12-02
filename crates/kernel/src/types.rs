@@ -351,6 +351,8 @@ pub struct GlobalConfig {
     pub default_reasoning_effort: ReasoningEffort,
     #[serde(default = "default_commit_style")]
     pub commit_style: String,
+    #[serde(default)]
+    pub compaction: crate::CompactionSettings,
 }
 impl Default for GlobalConfig {
     fn default() -> Self {
@@ -374,6 +376,7 @@ impl Default for GlobalConfig {
             commit_model: Some(DEFAULT_MODEL_ID.into()),
             default_reasoning_effort: ReasoningEffort::Default,
             commit_style: default_commit_style(),
+            compaction: crate::CompactionSettings::default(),
         }
     }
 }

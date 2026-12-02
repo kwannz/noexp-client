@@ -39,6 +39,7 @@ mod v040_conversation_ssh_host;
 mod v043_group_bots;
 mod v044_drop_rolling_summary;
 mod v045_run_request_usage;
+mod v048_compaction_settings;
 
 pub struct Migration {
     pub version: u32,
@@ -223,9 +224,15 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_request_usage",
         apply: v045_run_request_usage::apply,
     },
+    // v046-v047 are reserved for CTX-OVF-01 and CTX-ITEMS-01.
+    Migration {
+        version: 48,
+        name: "compaction_settings",
+        apply: v048_compaction_settings::apply,
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 45;
+pub const LATEST_SCHEMA_VERSION: u32 = 48;
 
 /// Ensures `schema_migrations` exists and applies every migration whose version is not yet
 /// recorded, in ascending version order, each in its own transaction (PAR-02). A migration
