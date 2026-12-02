@@ -44,6 +44,81 @@ pub fn redact(raw: &str) -> String {
     redact_secret_assignments(&s)
 }
 
+/// Redacts a log record of one or more JSON lines field by field: every JSON string value is
+/// decoded, redacted with [`redact`] (or blanked whole when its key is a secret name) and
+/// re-encoded, so JSON escaping (`\n`, `\t`, `\"`) can never hide a secret from the matcher.
+/// Key order and every non-string byte are kept. A line that is not JSON is redacted as text.
+pub fn redact_log_record(record: &str) -> String {
+    let mut out = String::with_capacity(record.len());
+    for line in record.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        if serde_json::from_str::<serde::de::IgnoredAny>(body).is_ok() {
+            out.push_str(&redact_json_strings(body));
+        } else {
+            out.push_str(&redact(body));
+        }
+        out.push_str(&line[body.len()..]);
+    }
+    out
+}
+
+/// Index of the closing quote of the JSON string literal that opens at `start`.
+fn json_string_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() && bytes[i] != b'"' {
+        i += if bytes[i] == b'\\' { 2 } else { 1 };
+    }
+    i.min(bytes.len() - 1)
+}
+
+/// `json` must be one valid JSON document (checked by the caller).
+fn redact_json_strings(json: &str) -> String {
+    let bytes = json.as_bytes();
+    let mut out = String::with_capacity(json.len());
+    let (mut i, mut copied) = (0usize, 0usize);
+    let mut last_key = String::new();
+    let mut prev = 0u8;
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            if !bytes[i].is_ascii_whitespace() {
+                prev = bytes[i];
+            }
+            i += 1;
+            continue;
+        }
+        let end = json_string_end(bytes, i);
+        let literal = &json[i..=end];
+        let is_key = bytes[end + 1..]
+            .iter()
+            .find(|b| !b.is_ascii_whitespace())
+            .is_some_and(|b| *b == b':');
+        if let Ok(decoded) = serde_json::from_str::<String>(literal) {
+            if is_key {
+                last_key = decoded;
+            } else {
+                let replacement = if prev == b':'
+                    && is_secret_name(&last_key)
+                    && !decoded.is_empty()
+                    && !decoded.starts_with(REDACTED)
+                {
+                    REDACTED.to_string()
+                } else {
+                    redact(&decoded)
+                };
+                if replacement != decoded {
+                    out.push_str(&json[copied..i]);
+                    out.push_str(&serde_json::Value::String(replacement).to_string());
+                    copied = end + 1;
+                }
+            }
+        }
+        prev = b'"';
+        i = end + 1;
+    }
+    out.push_str(&json[copied..]);
+    out
+}
+
 fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -52,8 +127,32 @@ fn is_token_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=' | b'~')
 }
 
+/// True when an odd number of backslashes ends right before `pos`, i.e. the byte at `pos` is
+/// escaped.
+fn escaped_at(bytes: &[u8], pos: usize) -> bool {
+    bytes[..pos]
+        .iter()
+        .rev()
+        .take_while(|b| **b == b'\\')
+        .count()
+        % 2
+        == 1
+}
+
+/// A token can start at `pos` when the byte before it is not a word byte, or when the bytes
+/// before it are an escape sequence (`\n`, `\t`, `\r`, `\b`, `\f`, `\uXXXX`): JSON and debug
+/// output spell a newline or tab that way, and the escape letter must not hide the token.
 fn at_word_start(bytes: &[u8], pos: usize) -> bool {
-    pos == 0 || !is_word_byte(bytes[pos - 1])
+    if pos == 0 || !is_word_byte(bytes[pos - 1]) {
+        return true;
+    }
+    let short_escape =
+        matches!(bytes[pos - 1], b'n' | b't' | b'r' | b'b' | b'f') && escaped_at(bytes, pos - 1);
+    let unicode_escape = pos >= 6
+        && bytes[pos - 5] == b'u'
+        && bytes[pos - 4..pos].iter().all(u8::is_ascii_hexdigit)
+        && escaped_at(bytes, pos - 5);
+    short_escape || unicode_escape
 }
 
 fn redact_private_key_blocks(input: &str) -> String {

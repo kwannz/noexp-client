@@ -84,3 +84,41 @@ fn ordinary_text_that_resembles_a_secret_is_left_alone() {
         assert_eq!(redact(raw), raw);
     }
 }
+
+#[test]
+fn tokens_right_after_an_escape_sequence_are_redacted() {
+    for (raw, secret) in [
+        ("line1\\nsk-FAKEafterNEWLINE00", "FAKEafterNEWLINE00"),
+        ("col\\tghp_FAKEafterTAB0000", "FAKEafterTAB0000"),
+        ("row\\rgho_FAKEafterCR00000", "FAKEafterCR00000"),
+        ("esc\\u000bsk-FAKEafterUNICODE0", "FAKEafterUNICODE0"),
+        ("key\\nAKIAFAKETEST00000000 x", "AKIAFAKETEST00000000"),
+    ] {
+        assert_redacted(raw, secret, &[]);
+    }
+    // An escaped backslash followed by a letter is not an escape sequence before the token.
+    assert_eq!(
+        redact("dir\\\\nsk-notAtWordStart"),
+        "dir\\\\nsk-notAtWordStart"
+    );
+}
+
+#[test]
+fn json_log_records_are_redacted_per_field_value_and_keep_their_shape() {
+    let record = concat!(
+        r#"{"timestamp":"2026-12-02T12:00:00Z","fields":{"message":"a\nsk-FAKEjsonNEWLINE0 b","#,
+        r#""api_key":"FAKE json field","input_tokens":120,"quote":"say \"hi\""},"target":"t"}"#,
+        "\n",
+        "not json sk-FAKEplainTEXT00\n",
+    );
+    let out = kernel::redact_log_record(record);
+    assert_eq!(
+        out,
+        concat!(
+            r#"{"timestamp":"2026-12-02T12:00:00Z","fields":{"message":"a\n[REDACTED] b","#,
+            r#""api_key":"[REDACTED]","input_tokens":120,"quote":"say \"hi\""},"target":"t"}"#,
+            "\n",
+            "not json [REDACTED]\n",
+        )
+    );
+}

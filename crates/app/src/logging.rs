@@ -61,11 +61,12 @@ impl DailyFileWriter {
         self.write_bytes_at(Utc::now().date_naive(), buf)
     }
 
-    /// Writes one formatted log record. Secrets are redacted here, before the bytes reach the
-    /// file, so the log on disk never holds them (XC-07). Returns `buf.len()`: the caller's
-    /// record was consumed whole even when redaction changed its length.
+    /// Writes one formatted log record. Secrets are redacted here, field value by field value
+    /// before the JSON escaping can hide them, so the log on disk never holds them (XC-07).
+    /// Returns `buf.len()`: the caller's record was consumed whole even when redaction changed
+    /// its length.
     fn write_bytes_at(&self, today: NaiveDate, buf: &[u8]) -> io::Result<usize> {
-        let redacted = kernel::redact(&String::from_utf8_lossy(buf));
+        let redacted = kernel::redact_log_record(&String::from_utf8_lossy(buf));
         let record = redacted.as_bytes();
         let should_enforce = {
             let mut guard = self

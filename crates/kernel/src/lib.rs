@@ -27,7 +27,7 @@ pub use ports::{
     SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost,
     WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
-pub use redact::redact;
+pub use redact::{redact, redact_log_record};
 pub use secret::Secret;
 pub use text::{
     calibrated_tokens, context_utilization_pct, estimate_message_tokens, estimate_tokens,
