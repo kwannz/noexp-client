@@ -51,6 +51,23 @@ impl WindowGrant {
     }
 }
 
+/// Snapshot ids handed out by the desktop driver and the windows their references are pinned to.
+#[derive(Default)]
+struct SnapshotMemory {
+    /// Which window each recent authorised snapshot read; its element references are pinned there.
+    refs: VecDeque<(String, String)>,
+    /// A digest of every snapshot id seen since the driver state last restarted, kept beyond
+    /// the `refs` window so a reissued id is noticed however old it is. A digest collision only
+    /// forgets references early, never keeps a stale one.
+    issued: HashSet<u64>,
+}
+
+fn id_digest(snapshot_id: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    snapshot_id.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -62,8 +79,7 @@ pub struct ComputerControl {
     grants: Mutex<HashMap<String, Vec<WindowGrant>>>,
     ops: Mutex<HashMap<u64, watch::Sender<bool>>>,
     runs: Mutex<HashSet<String>>,
-    /// Which window each authorised snapshot read; its element references are pinned there.
-    snapshots: Mutex<VecDeque<(String, String)>>,
+    snapshots: Mutex<SnapshotMemory>,
     next_op: AtomicU64,
 }
 
@@ -96,25 +112,29 @@ impl ComputerControl {
     /// agent-desktop hands out each snapshot id once per lifetime of its state, so an id seen
     /// again means the driver restarted (or its state was reset): every reference remembered
     /// before is dead and may now name another window, so all of them are forgotten.
+    /// Every id seen since the last restart is tracked (not only the remembered references),
+    /// so the restart is noticed even when the reissued id is older than `REMEMBERED_SNAPSHOTS`.
     fn remember_snapshot(&self, snapshot_id: &str, window_id: &str) {
-        let mut all = lock(&self.snapshots);
-        if all.iter().any(|(sid, _)| sid == snapshot_id) {
+        let mut memory = lock(&self.snapshots);
+        if !memory.issued.insert(id_digest(snapshot_id)) {
             tracing::warn!(
                 code = "CMP-075",
                 snapshot_id,
-                forgotten = all.len(),
+                forgotten = memory.refs.len(),
                 "Desktop driver reused a snapshot id; references from earlier snapshots are no longer accepted"
             );
-            all.clear();
+            memory.refs.clear();
+            memory.issued.clear();
+            memory.issued.insert(id_digest(snapshot_id));
         }
-        if all.len() >= REMEMBERED_SNAPSHOTS {
-            all.pop_front();
+        if memory.refs.len() >= REMEMBERED_SNAPSHOTS {
+            memory.refs.pop_front();
         }
-        all.push_back((snapshot_id.to_string(), window_id.to_string()));
+        memory.refs.push_back((snapshot_id.to_string(), window_id.to_string()));
     }
 
     fn snapshot_window(&self, snapshot_id: &str) -> Option<String> {
-        lock(&self.snapshots).iter().find(|(sid, _)| sid == snapshot_id).map(|(_, wid)| wid.clone())
+        lock(&self.snapshots).refs.iter().find(|(sid, _)| sid == snapshot_id).map(|(_, wid)| wid.clone())
     }
 
     /// Global stop: signals every in-flight operation and hands back (and forgets) the runs
@@ -732,4 +752,33 @@ pub(crate) async fn capture_screenshot(
         ),
     );
     Ok(Ok(AuthorizedScreenshot { shot, digest: hasher.finish() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ComputerControl;
+
+    #[test]
+    fn a_snapshot_id_reissued_after_eviction_still_forgets_every_earlier_reference() {
+        let control = ComputerControl::default();
+        control.remember_snapshot("s1", "w-10");
+        control.remember_snapshot("s2", "w-20");
+        for n in 3..=257 {
+            control.remember_snapshot(&format!("s{n}"), "w-10");
+        }
+        assert_eq!(control.snapshot_window("s1"), None, "s1 is past the remembered references");
+        assert_eq!(control.snapshot_window("s3").as_deref(), Some("w-10"));
+
+        // The driver restarted and hands out `s1` again, long after it left the deque.
+        control.remember_snapshot("s1", "w-20");
+        for n in 2..=257 {
+            assert_eq!(control.snapshot_window(&format!("s{n}")), None, "s{n} is from before the restart");
+        }
+        assert_eq!(control.snapshot_window("s1").as_deref(), Some("w-20"));
+
+        // Within the new driver state, fresh ids are remembered as usual.
+        control.remember_snapshot("s2", "w-10");
+        assert_eq!(control.snapshot_window("s1").as_deref(), Some("w-20"));
+        assert_eq!(control.snapshot_window("s2").as_deref(), Some("w-10"));
+    }
 }
