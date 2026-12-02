@@ -3,10 +3,9 @@ use kernel::{AppError, ErrorClass, StreamAttemptError};
 
 use crate::sse::is_retryable_status;
 
-/// Classifies errors raised while parsing an SSE line (R-05).
-/// Deterministic JSON/protocol corruption (`AppError::Bug`) and non-transient in-stream
-/// gateway errors (invalid model, quota, auth, bad request) are NEVER retried.
-fn is_protocol_error_retryable(err: &AppError) -> bool {
+/// Whether an unlabelled gateway-reported error reads as a passing condition (R-05).
+/// This only picks the error class shown to the user; see [`gateway_response_error`].
+fn is_transient_gateway_error(err: &AppError) -> bool {
     match err {
         AppError::Gateway(msg) => {
             let lower = msg.to_ascii_lowercase();
@@ -37,13 +36,18 @@ fn is_protocol_error_retryable(err: &AppError) -> bool {
 }
 
 /// Both JSON replies and SSE events use the same gateway-reported failure classification.
+///
+/// B7-01: the gateway answered HTTP 200 and then reported this error in the body, so the
+/// request was received and answered. Its code only decides the class (transient or
+/// user-fixable); the attempt is never re-sent automatically. Retries are reserved for
+/// failures signalled by the HTTP status itself (see `sse::is_retryable_status`).
 pub(crate) fn gateway_response_error(
     value: &Value,
     partial_content: &str,
     partial_reasoning: &str,
 ) -> Option<StreamAttemptError> {
     let error = AppError::Gateway(extract_json_error_message(value)?);
-    let structured_retryable = [
+    let structured_transient = [
         value.pointer("/error/code"),
         value.pointer("/error/type"),
         value.get("code"),
@@ -77,14 +81,14 @@ pub(crate) fn gateway_response_error(
         }
         None
     });
-    let retryable = match structured_retryable {
-        Some(retryable) => retryable,
-        None => is_protocol_error_retryable(&error),
+    let transient = match structured_transient {
+        Some(transient) => transient,
+        None => is_transient_gateway_error(&error),
     };
     Some(StreamAttemptError {
         error,
-        retryable,
-        upstream_response_class: Some(if retryable {
+        retryable: false,
+        upstream_response_class: Some(if transient {
             ErrorClass::Transient
         } else {
             ErrorClass::UserFixable

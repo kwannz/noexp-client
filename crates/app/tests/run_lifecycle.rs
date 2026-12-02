@@ -340,3 +340,54 @@ fn startup_crash_recovery_marks_in_progress_run_interrupted_and_preserves_partia
         Some("workspace_terminal_exec")
     );
 }
+
+/// B7-01: an HTTP 200 reply whose JSON body is a gateway error (here a coded overload) ends the
+/// run as one failure carrying that error, after exactly one request: no blind re-sends.
+#[test]
+fn http_200_json_error_body_fails_once_without_resending() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&posts);
+        let gateway = tokio::spawn(async move {
+            let body = serde_json::json!({"error":{"message":"The model is overloaded",
+                "type":"server_error","code":"overloaded"}}).to_string();
+            loop {
+                let (socket, _) = responses::accept(&listener).await;
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                responses::reply(socket, "200 OK", "application/json", &body).await;
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = support::context(dir.path(), addr, "loopback-test");
+        let conversation = ctx.create_conversation(None, Some(DEFAULT_MODEL_ID.into()), None).unwrap();
+        let (_started, prepared) = ctx
+            .runner
+            .prepare_send_message(&SendMessageRequest {
+                conversation_id: conversation.id.clone(),
+                parent_id: None,
+                content: "The gateway answers 200 with an error document.".into(),
+                model: Some(DEFAULT_MODEL_ID.into()),
+                skill_id: None,
+                attachments: Vec::new(),
+                enable_thinking: false,
+                enable_browser: false,
+                reasoning_effort: None, direct_delegations: Vec::new(), preload_skills: Vec::new(),
+            })
+            .unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let sink: Arc<dyn EventSink> = Arc::new(move |event| captured.lock().unwrap().push(event));
+        let error = ctx.runner.execute_run(prepared, sink).await.expect_err("an error body is a failure");
+        gateway.abort();
+        assert!(error.detail().contains("The model is overloaded"), "gateway reason reaches the user: {error:?}");
+        let terminals = events.lock().unwrap().iter().filter(|event| matches!(event,
+            RunEvent::Phase(p) if matches!(p.phase, RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed))).count();
+        let failed = events.lock().unwrap().iter().any(|event| matches!(event,
+            RunEvent::Phase(p) if matches!(p.phase, RunPhase::Failed)));
+        assert_eq!((terminals, failed), (1, true));
+        assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 1, "the error body must not be re-sent");
+    });
+}

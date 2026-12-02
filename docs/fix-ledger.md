@@ -510,3 +510,9 @@ L1 v2 第 9 条为 "Lead with the result. Be brief."，只要求可预览作品�
 ### LAN-HARDEN-01（用户决定 D2）：局域网暴露只由命令行 `--lan` / `--bind` 打开，局域网模式常驻提示
 
 2026-12-02 用户决定 D2："Yes, remove it"。修前 `ServerConfig::from_env` 读取 `NOEXP_ALLOW_LAN=1` 与非回环的 `NOEXP_BIND_ADDR`，环境里残留这两个变量就会让服务端绑定 `0.0.0.0` 并对局域网签发免登录会话（ADR-011），用户每次启动时并没有亲手输入。修复：删除这两条环境变量路径；回环的 `NOEXP_BIND_ADDR` 全仓没有任何调用者（脚本、基准、桌面启动器都不设置它），一并删除。`NOEXP_ALLOWED_HOSTS` 只增加允许的 Host 头、不改绑定地址，保留。GOV-011 的 `NOEXP_ALLOW_LAN` 严格解析测试随之删除。`GET /api/auth/session` 新增 `lanMode`（服务端实际是否局域网模式），Web 界面据此在顶栏上方常驻三语提示，没有关闭按钮；读取失败时提示"无法确认"，不当作回环。失败测试：`crates/server/tests/server_lan_and_auth.rs` 的 `lan_environment_variables_do_not_expose_the_server_beyond_loopback` 以 `NOEXP_ALLOW_LAN=1`、`NOEXP_BIND_ADDR=0.0.0.0` 启动真实 `server` 二进制，修前横幅打印 LAN URL（红灯），修后只有回环横幅、局域网地址连不上、会话报告 `lanMode: false`；`tests/web-open-session.test.mjs` 的 `[LAN-HARDEN-01]` 以 `--lan` 启动真实服务端与构建产物，在隔离 Chromium 中修前找不到提示（红灯），修后中文提示出现、无按钮、刷新后仍在。README 的环境变量说明与"仍执行会话鉴权"的旧描述已改。
+<a id="b7-01"></a>
+
+### B7-01（B7）：HTTP 200 且内容是错误时不再自动重发
+
+基准 B7（网关以 HTTP 200 返回 `{"error":{"code":"overloaded","type":"server_error",...}}`）期望“以失败终止，请求 1 次”，main 与集成线上都发出 3 次请求、1.5 秒后失败。原因：`crates/net/src/protocol.rs` 的 `gateway_response_error` 按错误体里的代码（overloaded、server_error、rate_limit 等）把这类错误标为可重试，运行循环随即退避重发；SSE 里第一段文字之前出现的同类错误事件同样会重发。修复：网关已经以 200 作答、只在内容里报告错误时，该次尝试一律不自动重发；代码只决定错误类别（暂时性或需用户处理），网关原文照常交给用户。自动重试只留给 HTTP 状态码本身表示的失败（5xx、429 按原规则，401 不重试）。`events.rs` 里“已接收后才不重试”的分支并入同一规则。失败测试 `crates/app/tests/run_lifecycle.rs` 的 `http_200_json_error_body_fails_once_without_resending` 用真实回环 Responses 网关与真实运行器：修前请求 3 次（红灯），修后 1 次、恰好一个失败终态、错误原文保留。`responses/tests/transport.rs` 中两条 200 业务错误的期望由“暂时性、可重试”改为“暂时性、不重试”。`node bench/run.mjs --only=B --quick`：B7 通过（1 次请求，0.01 秒失败），B1–B6、B10–B13 通过，B8/B9 因 --quick 跳过。
+
