@@ -770,28 +770,19 @@ impl AppContext {
                 );
             }
             Err(err) => {
-                let (st, summary) = match err {
+                let (st, stage, summary) = match err {
+                    kernel::AppError::Cancelled(msg) if !core::tools::ssh_manager::ssh_cancel_left_remote_running(msg) => {
+                        (BackgroundTaskStatus::Cancelled, "cancelled", msg.clone())
+                    }
                     kernel::AppError::Cancelled(_) => (
                         BackgroundTaskStatus::MayStillBeRunning,
-                        "SSH remote command was detached on cancel and may still be running"
-                            .to_string(),
+                        "may_still_be_running",
+                        "SSH remote command was detached on cancel and may still be running".to_string(),
                     ),
-                    other => (BackgroundTaskStatus::Failed, other.to_string()),
+                    other => (BackgroundTaskStatus::Failed, "failed", other.to_string()),
                 };
                 self.background_tracker.update_task(
-                    ssh_task_id,
-                    Some(st),
-                    None,
-                    Some(Some(
-                        if st == BackgroundTaskStatus::MayStillBeRunning {
-                            "may_still_be_running".to_string()
-                        } else {
-                            "failed".to_string()
-                        },
-                    )),
-                    Some(summary),
-                    None,
-                    sink,
+                    ssh_task_id, Some(st), None, Some(Some(stage.to_string())), Some(summary), None, sink,
                 );
             }
         }

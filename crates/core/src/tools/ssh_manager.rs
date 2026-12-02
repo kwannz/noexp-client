@@ -8,6 +8,9 @@ use uuid::Uuid;
 
 use crate::context::store_large_output;
 use crate::tools::backoff::exponential_backoff;
+#[path = "ssh_remote.rs"]
+mod remote;
+pub use remote::{SshRemoteFile, SshRemoteListing};
 use crate::tools::ssh_reconnect::{
     SshConnectionState, SshRuntimeRegistry, SSH_RECONNECTING_ERROR_MESSAGE,
     SSH_RECONNECT_BASE_BACKOFF, SSH_RECONNECT_MAX_BACKOFF, SSH_RECONNECT_MAX_DURATION,
@@ -30,6 +33,14 @@ pub const DEFAULT_SSH_TIMEOUT_SECS: u64 = 30;
 pub(crate) const SSH_PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SSH_CANCELLED_REMOTE_NOTICE: &str =
     "Stopped waiting for SSH command; the remote command may still be running (已停止等待，远端命令可能仍在运行)";
+/// Text the OpenSSH driver puts in a cancel error once it confirmed the remote group stopped.
+const SSH_REMOTE_STOPPED_MARKER: &str = "remote command was stopped";
+
+/// Whether a cancelled SSH command may have left its remote process running (SSH-01): true
+/// unless the driver confirmed it stopped the remote process group.
+pub fn ssh_cancel_left_remote_running(cancel_message: &str) -> bool {
+    !cancel_message.contains(SSH_REMOTE_STOPPED_MARKER)
+}
 
 /// One live `check_state` result. It is reused only while it is younger than
 /// `SSH_PROBE_CACHE_TTL` and the host still has the alias and runtime connection state it had
@@ -114,6 +125,7 @@ impl SshManager {
             state,
             last_error,
             updated_at: cfg.updated_at.clone(),
+            remote_dir: cfg.remote_dir.clone(),
             forwards: snap.forwards,
             reconnect_attempt,
             reconnect_since,
@@ -258,6 +270,11 @@ impl SshManager {
         self.executor.list_config_aliases()
     }
 
+    /// Address and `known_hosts` file OpenSSH checks for `alias`, used by host key trust.
+    pub async fn host_key_target(&self, alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> {
+        self.executor.host_key_target(alias).await
+    }
+
     /// Summarises one host. `reuse_probe` lets the hot path take a fresh recorded probe instead
     /// of running `check_state`; every live probe is recorded for later reuse.
     async fn build_summary(
@@ -296,6 +313,11 @@ impl SshManager {
             self.trigger_reconnect(cfg.clone());
             return self.summary_from_runtime(&cfg, None, last_error);
         }
+        // With no live master, a host the user disconnected reads Stopped rather than offline.
+        let probed = match (&snap.state, probed) {
+            (SshConnectionState::Stopped, SshHostState::Disconnected) => SshHostState::Stopped,
+            (_, live) => live,
+        };
 
         self.probe_records().insert(cfg.id.clone(), SshProbeRecord {
             captured_at: Instant::now(),
@@ -342,7 +364,10 @@ impl SshManager {
                 "Invalid OpenSSH host alias '{alias}'"
             )));
         }
-        let saved = self.store.save_ssh_profile(profile)?;
+        // The remote working directory changes only through `set_remote_dir`, which checks it.
+        let mut profile = profile.clone();
+        profile.remote_dir = self.store.list_ssh_profiles()?.into_iter().find(|h| h.id == profile.id).and_then(|h| h.remote_dir);
+        let saved = self.store.save_ssh_profile(&profile)?;
         Ok(self.build_summary(saved, None, false).await)
     }
 
@@ -387,12 +412,15 @@ impl SshManager {
 
     pub async fn disconnect_profile(&self, profile_id: &str) -> AppResult<SshHostSummary> {
         let cfg = self.store.get_ssh_profile(profile_id)?;
-        self.runtime.mark_disconnected(&cfg.id, true);
-        self.executor.disconnect(&cfg).await?;
+        self.runtime.mark_stopped(&cfg.id);
+        // A disconnect that closed the host but could not confirm its remote commands stopped
+        // still reports the stopped host, with the warning, before returning the error.
+        let result = self.executor.disconnect(&cfg).await;
         self.probe_records().remove(&cfg.id);
-        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Disconnected), None);
+        let warning = result.as_ref().err().map(ToString::to_string);
+        let summary = self.summary_from_runtime(&cfg, Some(SshHostState::Stopped), warning);
         self.emit_summary(&summary);
-        Ok(summary)
+        result.map(|()| summary)
     }
 
     /// Adds a local port forward (`ssh -O forward -L <local>:localhost:<remote> <alias>`)
@@ -483,6 +511,18 @@ impl SshManager {
                 ),
             ));
         }
+        let waiting_for_user = match &snap.state {
+            SshConnectionState::Stopped => Some("stopped by the user".to_string()),
+            SshConnectionState::Failed { reason } => Some(format!("failed: {reason}")),
+            _ => None,
+        };
+        if let Some(why) = waiting_for_user {
+            return Err(AppError::coded(
+                "SSH-034",
+                ErrorClass::UserFixable,
+                format!("SSH host '{}' is not connected ({why}). Click Connect to connect it again.", host.alias),
+            ));
+        }
         if snap.state == SshConnectionState::Connected {
             match self.executor.check_state(&host).await {
                 Ok(SshHostState::Disconnected) => {
@@ -499,12 +539,12 @@ impl SshManager {
 
         let raw = match self
             .executor
-            .run_command(&host, clean_cmd, self.command_timeout, cancel_rx)
+            .run_command(&host, &remote::in_remote_dir(&host, clean_cmd), self.command_timeout, cancel_rx)
             .await
         {
             Ok(out) => out,
             Err(AppError::Cancelled(msg)) => {
-                return Err(if msg.contains("远端命令可能仍在运行")
+                return Err(if msg.contains("远端命令可能仍在运行") || msg.contains(SSH_REMOTE_STOPPED_MARKER)
                     || msg.contains("may still be running")
                 {
                     AppError::Cancelled(msg)
@@ -597,6 +637,10 @@ impl SshManager {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "tests/ssh_manager_sshd.rs"]
+mod sshd_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,6 +700,7 @@ mod tests {
             label: "Staging".to_string(),
             read_only_mode: true,
             updated_at: String::new(),
+            remote_dir: None,
         };
         mgr.save_profile(&host).await.expect("save host");
         assert_eq!(probes(), 1, "save_profile probes once for returned summary");
@@ -691,7 +736,7 @@ mod tests {
 
         let mut host = SshHostConfig {
             id: "host-1".into(), alias: "staging-box".into(), label: "Staging".into(),
-            read_only_mode: true, updated_at: String::new(),
+            read_only_mode: true, updated_at: String::new(), remote_dir: None,
         };
         store.save_ssh_profile(&host).expect("store save");
         let listed = mgr.probe_profiles_cached().await.expect("listing after save");
@@ -823,6 +868,7 @@ mod tests {
             label: "Lab R12".to_string(),
             read_only_mode: true,
             updated_at: String::new(),
+            remote_dir: None,
         };
         mgr.save_profile(&host).await.expect("save");
         let connected = mgr.connect_profile("r12-host", true).await.expect("connect");

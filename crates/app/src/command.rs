@@ -39,6 +39,9 @@ pub enum Command {
     #[serde(rename_all = "camelCase")] DisconnectSshProfile { profile_id: String },
     #[serde(rename_all = "camelCase")] AddSshPortForward { profile_id: String, local_port: u16, remote_port: u16 }, #[serde(rename_all = "camelCase")] CancelSshPortForward { profile_id: String, local_port: u16, remote_port: u16 },
     ExecuteSshCommand { req: SshExecRequest },
+    #[serde(rename_all = "camelCase")] SetSshRemoteDir { profile_id: String, remote_dir: Option<String> },
+    #[serde(rename_all = "camelCase")] ListSshRemoteDir { profile_id: String, path: Option<String> },
+    #[serde(rename_all = "camelCase")] ReadSshRemoteFile { profile_id: String, path: String },
     #[serde(rename_all = "camelCase")] GetRunTrace { run_id: Option<String>, conversation_id: Option<String>, limit: Option<u32> },
     ReportClientLog { entry: ClientLogEntry },
     // Stage 5: Memory Palace, Browser Profiles/Site Permissions/Cancel & Capabilities

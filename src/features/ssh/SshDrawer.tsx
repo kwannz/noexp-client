@@ -602,6 +602,7 @@ export function SshDrawer({
                     {selected.forwards?.length ?? 0}
                   </span>
                 </div>
+                <p className="text-[11px] text-ink-muted">{t("ssh.portForwards.sessionOnly")}</p>
 
                 <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-center">
                   <input

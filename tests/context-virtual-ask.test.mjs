@@ -466,6 +466,26 @@ test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable hon
   const disconnected = getSshStatePresentation("disconnected");
   assert.equal(disconnected.showConnectButton, true);
 
+  // SSH-01: offline, reconnecting, failed and stopped are four distinct labels in every language.
+  const stateHarness = await bundleHarness(
+    outDir,
+    "ssh-state-labels",
+    [`export { createTranslator } from "@/core/i18n";`],
+    { liveZustand: true },
+  );
+  const fourStates = ["disconnected", "reconnecting", "failed", "stopped"].map(
+    (state) => getSshStatePresentation(state).labelKey,
+  );
+  assert.equal(new Set(fourStates).size, 4, `labels: ${fourStates}`);
+  for (const locale of ["en", "zh-CN", "zh-TW"]) {
+    const t = stateHarness.createTranslator(locale);
+    const shown = fourStates.map((key) => t(key));
+    assert.equal(new Set(shown).size, 4, `${locale}: ${shown}`);
+    assert.ok(shown.every((text, i) => text && text !== fourStates[i]), `${locale} missing: ${shown}`);
+  }
+  assert.equal(getSshStatePresentation("stopped").showConnectButton, true);
+  assert.equal(getSshStatePresentation("failed").showConnectButton, true);
+
   // R-13 cancellation detection on backend result
   assert.equal(
     isSshResultCancelled({

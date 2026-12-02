@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Skill, SshHostState } from "@/core/bindings";
+import type { Skill } from "@/core/bindings";
 import { logWarn } from "@/core/log";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
@@ -209,26 +209,5 @@ export function translatePreset(
     title: t(mapped.title),
     subtitle: t(mapped.subtitle),
   };
-}
-
-export function translateSshStatus(
-  status: SshHostState,
-  t: TranslateFn,
-): string {
-  switch (status) {
-    case "connected":
-      return t("ssh.status.connected");
-    case "connecting":
-      return t("ssh.status.connecting");
-    case "reconnecting":
-      return t("ssh.status.reconnecting");
-    case "failed":
-      return t("ssh.status.failed");
-    case "direct_available":
-      return t("ssh.status.readonly");
-    case "disconnected":
-    default:
-      return t("ssh.status.disconnected");
-  }
 }
 

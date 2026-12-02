@@ -16,7 +16,7 @@ use core::prompt::text_gen::CommitMessageDraft;
 use core::run::hooks::WorkspaceHookSummary;
 use core::run::prepare::RunStartedResponse;
 use core::run::role_resolution::AgentRoleInfo;
-use core::tools::ssh_manager::SshExecResult;
+use core::tools::ssh_manager::{SshExecResult, SshRemoteFile, SshRemoteListing};
 use kernel::{
     AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload,
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
@@ -99,6 +99,8 @@ fn export_all_to_dir(dir: &Path) {
     SshConfigAlias::export_all_to(dir).expect("export SshConfigAlias");
     SshExecRequest::export_all_to(dir).expect("export SshExecRequest");
     SshExecResult::export_all_to(dir).expect("export SshExecResult");
+    SshRemoteListing::export_all_to(dir).expect("export SshRemoteListing");
+    SshRemoteFile::export_all_to(dir).expect("export SshRemoteFile");
 
     PluginStatus::export_all_to(dir).expect("export PluginStatus");
     PluginManifest::export_all_to(dir).expect("export PluginManifest");

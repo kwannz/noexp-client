@@ -50,6 +50,8 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "error.sideContext.next": "请从更早的消息开启侧聊，或缩短当前消息。聊天历史已保留。",
   "error.sideReference.summary": "这条回复属于共享的参考历史。",
   "error.sideReference.next": "请在侧聊发送新消息，讨论这条回复或提出后续工作要求。",
+  "error.sshRemoteMayRun.summary": "已断开，但无法确认远端命令已停止，它们可能仍在运行。",
+  "error.sshRemoteMayRun.next": "请重新连接并检查远端主机，必要时在远端停止这些命令。",
   "files.saveBeforeReference": "请先保存文件，再引用对应行",
   "files.save": "保存",
   "files.binary": "二进制文件无法在此编辑。",

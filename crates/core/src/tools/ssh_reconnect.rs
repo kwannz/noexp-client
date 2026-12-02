@@ -32,6 +32,8 @@ pub enum SshConnectionState {
     Connected,
     Reconnecting { attempt: u32, since: String },
     Failed { reason: String },
+    /// The user disconnected the host; nothing reconnects it until the user connects again.
+    Stopped,
 }
 
 impl SshConnectionState {
@@ -42,13 +44,14 @@ impl SshConnectionState {
             Self::Connected => SshHostState::Connected,
             Self::Reconnecting { .. } => SshHostState::Reconnecting,
             Self::Failed { .. } => SshHostState::Failed,
+            Self::Stopped => SshHostState::Stopped,
         }
     }
 
     pub fn reconnect_meta(&self) -> (Option<u32>, Option<String>) {
         match self {
             Self::Reconnecting { attempt, since } => (Some(*attempt), Some(since.clone())),
-            Self::Disconnected | Self::Connecting | Self::Connected | Self::Failed { .. } => {
+            Self::Disconnected | Self::Connecting | Self::Connected | Self::Failed { .. } | Self::Stopped => {
                 (None, None)
             }
         }
@@ -142,7 +145,8 @@ impl SshRuntimeRegistry {
         entry.forwards.clone()
     }
 
-    pub fn mark_disconnected(&self, profile_id: &str, clear_forwards: bool) {
+    /// The user disconnected the host: stop reconnecting and drop its forwards.
+    pub fn mark_stopped(&self, profile_id: &str) {
         let mut guard = match self.hosts.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
@@ -151,11 +155,9 @@ impl SshRuntimeRegistry {
         if let Some(tx) = entry.cancel_reconnect.take() {
             let _sent = tx.send(true);
         }
-        entry.state = SshConnectionState::Disconnected;
+        entry.state = SshConnectionState::Stopped;
         entry.last_error = None;
-        if clear_forwards {
-            entry.forwards.clear();
-        }
+        entry.forwards.clear();
     }
 
     /// Transitions a host into `Reconnecting { attempt: 1, since }` if it is not already

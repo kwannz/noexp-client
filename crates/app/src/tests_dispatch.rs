@@ -126,6 +126,7 @@ fn unified_command_dispatch_covers_config_models_conversations_and_ssh() {
             label: "Staging".to_string(),
             read_only_mode: true,
             updated_at: String::new(),
+            remote_dir: None,
         };
         let saved_ssh = ctx
             .dispatch(Command::SaveSshProfile { profile }, Arc::clone(&sink))
@@ -308,6 +309,7 @@ fn s07_app_context_routes_unknown_ssh_host_through_ask_gate_before_persisting_kn
             .try_trust_unknown_ssh_host_with_hooks(
                 "prod-01",
                 "conv-s07",
+                None,
                 sink.as_ref(),
                 async move { Ok(scanned) },
                 move |ch| {
@@ -370,6 +372,7 @@ fn s06_socket_dir_is_user_isolated_and_rejects_symlinks() {
         label: "Demo".to_string(),
         read_only_mode: true,
         updated_at: String::new(),
+        remote_dir: None,
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -17,6 +17,7 @@ pub mod dispatch_review;
 pub mod dispatch_rules;
 pub mod dispatch_schedules;
 pub mod dispatch_skills;
+mod dispatch_ssh;
 pub mod dispatch_tasks;
 mod dispatch_files;
 pub mod local_folders;

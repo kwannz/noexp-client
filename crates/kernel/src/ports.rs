@@ -183,6 +183,7 @@ pub trait SshDriver: Send + Sync {
     async fn run_command(&self, host: &SshHostConfig, command: &str, timeout: Duration, cancel_rx: Option<watch::Receiver<bool>>) -> AppResult<SshRawOutput>;
     async fn forward_port(&self, _host: &SshHostConfig, _local_port: u16, _remote_port: u16) -> AppResult<SshPortForward> { Err(AppError::Ssh("Port forwarding unsupported".to_string())) }
     async fn cancel_forward(&self, _host: &SshHostConfig, _local_port: u16, _remote_port: u16) -> AppResult<bool> { Ok(false) }
+    async fn host_key_target(&self, _alias: &str) -> AppResult<(String, u16, std::path::PathBuf)> { Err(AppError::Ssh("This SSH driver cannot resolve host key files".to_string())) }
 }
 
 /// 7. MCP plugin host port (`crates/drivers`, Section 6.9).

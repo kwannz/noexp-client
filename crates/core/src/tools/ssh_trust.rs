@@ -17,6 +17,9 @@ pub struct HostKeyChallenge {
     pub key_type: String,
     pub fingerprint: String,
     pub known_hosts_line: String,
+    /// Set when OpenSSH refused the host because its key CHANGED (SSH-01): the fingerprint
+    /// stored in `known_hosts`, or a note saying it could not be read. `None` for first trust.
+    pub previous_fingerprint: Option<String>,
 }
 
 /// Builds a Section 6.2 `AskRequest` (`AskKind::TrustHost`, `RuleLayer::Fixed`)
@@ -27,14 +30,27 @@ pub fn build_trust_host_ask_request(
 ) -> AskRequest {
     let target = format!("{}:{}", challenge.host, challenge.port);
     let snippet = format!("{} {}", challenge.key_type, challenge.fingerprint);
-    let summary = format!(
-        "Trust unknown SSH host '{}' ({target}) with fingerprint {}",
-        challenge.alias, challenge.fingerprint
-    );
-    let why_asked = format!(
-        "First-time connection to SSH host '{}' ({target}). StrictHostKeyChecking=yes blocked automatic trust; verify the fingerprint ({snippet}) before adding it to known_hosts.",
-        challenge.alias
-    );
+    let (summary, why_asked, rule_id) = match challenge.previous_fingerprint.as_deref() {
+        None => (
+            format!("Trust unknown SSH host '{}' ({target}) with fingerprint {}", challenge.alias, challenge.fingerprint),
+            format!(
+                "First-time connection to SSH host '{}' ({target}). StrictHostKeyChecking=yes blocked automatic trust; verify the fingerprint ({snippet}) before adding it to known_hosts.",
+                challenge.alias
+            ),
+            "floor_ssh_trust_host",
+        ),
+        Some(previous) => (
+            format!(
+                "SSH host '{}' ({target}) key CHANGED: was {previous}, now {}",
+                challenge.alias, challenge.fingerprint
+            ),
+            format!(
+                "The host key of '{}' ({target}) has changed since it was trusted ({previous}). This happens after a server reinstall, or when someone intercepts the connection. Replace the stored key with {snippet} only if the server owner confirms the new fingerprint.",
+                challenge.alias
+            ),
+            "floor_ssh_host_key_changed",
+        ),
+    };
 
     AskRequest {
         request_id: Uuid::new_v4().to_string(),
@@ -44,7 +60,7 @@ pub fn build_trust_host_ask_request(
         category: RiskCategory::HighRiskSsh,
         summary,
         why_asked,
-        rule_id: Some("floor_ssh_trust_host".to_string()),
+        rule_id: Some(rule_id.to_string()),
         rule_layer: Some(RuleLayer::Fixed),
         matched_snippet: Some(snippet.clone()),
         merged_items: Vec::new(),
@@ -96,6 +112,7 @@ mod tests {
             key_type: "ssh-ed25519".to_string(),
             fingerprint: "SHA256:FakeHostKeyFingerprint1234567890".to_string(),
             known_hosts_line: "10.0.1.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake".to_string(),
+            previous_fingerprint: None,
         }
     }
 

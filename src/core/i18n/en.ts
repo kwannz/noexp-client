@@ -405,7 +405,7 @@ export const en = {
   "ssh.saveHost": "Save Host",
   "ssh.status.connected": "connected",
   "ssh.status.readonly": "readonly",
-  "ssh.status.disconnected": "disconnected",
+  "ssh.status.disconnected": "Offline",
   "ssh.status.error": "error",
   "ssh.confirmDeleteHost": "Confirm delete host",
   "ssh.cancelDeleteHost": "Cancel delete host",
@@ -602,6 +602,7 @@ export const en = {
   "ssh.status.connecting": "Connecting",
   "ssh.status.reconnecting": "Reconnecting",
   "ssh.status.failed": "Connection failed",
+  "ssh.status.stopped": "Stopped",
   "ssh.reconnectingAttempt": "Reconnecting (attempt {attempt})",
   "ssh.retryConnect": "Retry",
   "ssh.portForwards.title": "Port Forwards",
@@ -609,6 +610,8 @@ export const en = {
   "ssh.portForwards.remotePort": "Remote port",
   "ssh.portForwards.add": "Forward",
   "ssh.portForwards.empty": "No active port forwards on this host.",
+  "ssh.portForwards.sessionOnly":
+    "Forwards last until you disconnect or close noexp; they are not restored on the next start.",
   "ssh.portForwards.openPreview": "Open in Preview",
   "ssh.portForwards.cancel": "Cancel forward",
   "ssh.portForwards.forwardedToast":

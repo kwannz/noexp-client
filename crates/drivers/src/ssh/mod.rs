@@ -3,6 +3,7 @@ pub mod client;
 pub mod config;
 pub mod forward;
 pub mod host_key;
+mod remote_job;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +16,8 @@ pub use client::{
 pub use config::{default_ssh_config_path, parse_ssh_config_file, validate_ssh_alias};
 pub use forward::{format_local_forward_spec, pick_local_forward_port};
 pub use host_key::{
-    append_trusted_host_key, default_known_hosts_path, is_unknown_host_key_error, scan_host_key,
+    append_trusted_host_key, is_changed_host_key_error, is_unknown_host_key_error, known_host_fingerprint,
+    replace_trusted_host_key, scan_host_key,
     scan_host_key_with_binaries, ScannedHostKey,
 };
 pub use kernel::SshDriver;

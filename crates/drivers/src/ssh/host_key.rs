@@ -1,6 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -21,17 +21,87 @@ pub struct ScannedHostKey {
     pub known_hosts_line: String,
 }
 
+/// Detects OpenSSH's rejection of a host whose key differs from the one in `known_hosts`.
+pub fn is_changed_host_key_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("remote host identification has changed")
+        || (lower.contains("host key for") && lower.contains("has changed"))
+}
+
 /// Detects OpenSSH `StrictHostKeyChecking=yes` unknown-host rejections from stderr.
+/// A changed key also ends in "Host key verification failed" and is never reported as unknown.
 pub fn is_unknown_host_key_error(stderr: &str) -> bool {
+    if is_changed_host_key_error(stderr) {
+        return false;
+    }
     let lower = stderr.to_ascii_lowercase();
     lower.contains("host key verification failed")
         || lower.contains("the authenticity of host")
         || (lower.contains("no ") && lower.contains("host key is known"))
 }
 
-/// Resolves the user's default `~/.ssh/known_hosts` path.
-pub fn default_known_hosts_path() -> Option<PathBuf> {
-    Some(kernel::home_dir()?.join(".ssh").join("known_hosts"))
+/// The `known_hosts` host field OpenSSH uses for `host` on `port`.
+fn known_hosts_pattern(host: &str, port: u16) -> String {
+    if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    }
+}
+
+/// SHA256 fingerprint of the key `known_hosts_path` holds for `host:port`, if any.
+pub fn known_host_fingerprint(known_hosts_path: &Path, host: &str, port: u16) -> AppResult<Option<String>> {
+    if !known_hosts_path.exists() {
+        return Ok(None);
+    }
+    let out = std::process::Command::new(resolve_ssh_binary("ssh-keygen"))
+        .args(["-l", "-E", "sha256", "-F", &known_hosts_pattern(host, port), "-f"])
+        .arg(known_hosts_path)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| {
+            AppError::coded("SSH-023", ErrorClass::UserFixable, "Failed to run ssh-keygen -F on known_hosts")
+                .with_cause(err.to_string())
+        })?;
+    // `ssh-keygen -F` exits 1 when the host has no entry.
+    if !out.status.success() {
+        return Ok(None);
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .find(|token| token.starts_with("SHA256:"))
+        .map(ToString::to_string))
+}
+
+/// Replaces every `known_hosts` entry for the scanned host with the scanned key
+/// (`ssh-keygen -R`, which keeps OpenSSH's `known_hosts.old` backup, then append).
+/// MUST ONLY be invoked after the user re-confirmed the changed fingerprint (SSH-01).
+pub fn replace_trusted_host_key(known_hosts_path: &Path, scanned: &ScannedHostKey) -> AppResult<()> {
+    if known_hosts_path.exists() {
+        let out = std::process::Command::new(resolve_ssh_binary("ssh-keygen"))
+            .args(["-R", &known_hosts_pattern(&scanned.host, scanned.port), "-f"])
+            .arg(known_hosts_path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| {
+                AppError::coded("SSH-031", ErrorClass::UserFixable, "Failed to run ssh-keygen -R on known_hosts")
+                    .with_cause(err.to_string())
+            })?;
+        if !out.status.success() {
+            return Err(AppError::coded(
+                "SSH-031",
+                ErrorClass::UserFixable,
+                format!(
+                    "Could not remove the previous key for {} from known_hosts: {}",
+                    scanned.host,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+            ));
+        }
+    }
+    append_trusted_host_key(known_hosts_path, scanned)
 }
 
 /// Scans an SSH host's public key and computes its SHA256 fingerprint without modifying `known_hosts`.

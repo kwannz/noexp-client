@@ -50,6 +50,8 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "error.sideContext.next": "請從更早的訊息開啟側聊，或縮短目前訊息。聊天歷史已保留。",
   "error.sideReference.summary": "這則回覆屬於共享的參考歷史。",
   "error.sideReference.next": "請在側聊傳送新訊息，討論這則回覆或提出後續工作要求。",
+  "error.sshRemoteMayRun.summary": "已中斷連線，但無法確認遠端指令已停止，它們可能仍在執行。",
+  "error.sshRemoteMayRun.next": "請重新連線並檢查遠端主機，必要時在遠端停止這些指令。",
   "files.saveBeforeReference": "請先儲存檔案，再引用對應行",
   "files.save": "儲存",
   "files.binary": "二進位檔案無法在此編輯。",
