@@ -742,6 +742,27 @@ pub enum Command {
     TranscribeAudio {
         wav: String,
     },
+    CheckVideoEncoder,
+    #[serde(rename_all = "camelCase")]
+    BeginVideoExport {
+        image_count: u32,
+        total_millis: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    AppendVideoFrame {
+        export_id: String,
+        millis: u32,
+        /// The studio's 1280 × 720 canvas as a base64 PNG.
+        png: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    FinishVideoExport {
+        export_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelVideoExport {
+        export_id: String,
+    },
     #[serde(rename_all = "camelCase")]
     ListWorkspaceEntries {
         conversation_id: String,

@@ -153,6 +153,7 @@ export type { TranscriptionEngine } from "./TranscriptionEngine";
 export type { UserGuardRule } from "./UserGuardRule";
 export type { UserRuleAction } from "./UserRuleAction";
 export type { VersionMilestone } from "./VersionMilestone";
+export type { VideoEncoderInfo } from "./VideoEncoderInfo";
 export type { WorkflowPlanStep } from "./WorkflowPlanStep";
 export type { WorkflowStage } from "./WorkflowStage";
 export type { WorkflowState } from "./WorkflowState";

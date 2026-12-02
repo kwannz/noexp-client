@@ -665,6 +665,12 @@ export function resolveErrorDisplay(
       nextStep: t("error.stt.next"),
     };
   }
+  if (code.startsWith("VID-")) {
+    return {
+      summary: t("error.vid.summary"),
+      nextStep: t("error.vid.next"),
+    };
+  }
   if (code.startsWith("SSH-")) {
     return {
       summary: t("error.ssh.summary"),

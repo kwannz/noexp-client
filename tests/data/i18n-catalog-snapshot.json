@@ -1731,7 +1731,13 @@
   "schedules.versionsHint": "The latest {limit} configurations are kept. Restoring one saves it as a new version and keeps the on/off switch, the linked chat and the run history.",
   "schedules.versionsLoading": "Loading configuration versions…",
   "schedules.versionsOf": "Configuration versions of {name}",
-  "schedules.versionsTitle": "Configuration versions · {name}"
+  "schedules.versionsTitle": "Configuration versions · {name}",
+  "video.ffmpegChecking": "This window cannot record video. Checking for FFmpeg on the computer running noexp…",
+  "video.ffmpegReady": "This window cannot record video, so {name} ({codec}) on the computer running noexp encodes the MP4. Up to {images} images and {seconds} seconds.",
+  "video.ffmpegExporting": "Encoding with FFmpeg on the computer running noexp…",
+  "video.ffmpegFallback": "This window's recording failed, so FFmpeg on the computer running noexp encoded this video instead.",
+  "error.vid.summary": "The video could not be encoded with FFmpeg.",
+  "error.vid.next": "Check the images and FFmpeg on the computer running noexp, then try again."
  },
  "zh-CN": {
   "app.title": "noexp",
@@ -3465,7 +3471,13 @@
   "schedules.versionsHint": "保留最近 {limit} 个配置。恢复某个版本会把它保存为新版本，启停开关、关联对话和运行记录保持不变。",
   "schedules.versionsLoading": "正在读取配置版本…",
   "schedules.versionsOf": "「{name}」的配置版本",
-  "schedules.versionsTitle": "配置版本 · {name}"
+  "schedules.versionsTitle": "配置版本 · {name}",
+  "video.ffmpegChecking": "此窗口无法录制视频。正在检查运行 noexp 的电脑上的 FFmpeg…",
+  "video.ffmpegReady": "此窗口无法录制视频，因此由运行 noexp 的电脑上的 {name}（{codec}）编码 MP4。最多 {images} 张图片、{seconds} 秒。",
+  "video.ffmpegExporting": "正在用运行 noexp 的电脑上的 FFmpeg 编码…",
+  "video.ffmpegFallback": "此窗口录制失败，因此改由运行 noexp 的电脑上的 FFmpeg 编码了这段视频。",
+  "error.vid.summary": "无法用 FFmpeg 编码这段视频。",
+  "error.vid.next": "请检查图片以及运行 noexp 的电脑上的 FFmpeg，然后重试。"
  },
  "zh-TW": {
   "app.title": "noexp",
@@ -5199,6 +5211,12 @@
   "schedules.versionsHint": "保留最近 {limit} 個設定。還原某個版本會將它儲存為新版本，啟停開關、關聯對話與執行紀錄維持不變。",
   "schedules.versionsLoading": "正在讀取設定版本…",
   "schedules.versionsOf": "「{name}」的設定版本",
-  "schedules.versionsTitle": "設定版本 · {name}"
+  "schedules.versionsTitle": "設定版本 · {name}",
+  "video.ffmpegChecking": "此視窗無法錄製影片。正在檢查執行 noexp 的電腦上的 FFmpeg…",
+  "video.ffmpegReady": "此視窗無法錄製影片，因此由執行 noexp 的電腦上的 {name}（{codec}）編碼 MP4。最多 {images} 張圖片、{seconds} 秒。",
+  "video.ffmpegExporting": "正在用執行 noexp 的電腦上的 FFmpeg 編碼…",
+  "video.ffmpegFallback": "此視窗錄製失敗，因此改由執行 noexp 的電腦上的 FFmpeg 編碼了這段影片。",
+  "error.vid.summary": "無法用 FFmpeg 編碼這段影片。",
+  "error.vid.next": "請檢查圖片以及執行 noexp 的電腦上的 FFmpeg，然後重試。"
  }
 }

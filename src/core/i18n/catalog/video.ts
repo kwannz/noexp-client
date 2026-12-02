@@ -1,6 +1,7 @@
 import type { Catalog } from "./types";
 
 // CREAO-08: Preview's local video studio, which records images from this device into a video.
+// CREAO-14: the video.ffmpeg* keys, for the MP4 export FFmpeg encodes when the window cannot record.
 export const videoCatalog = {
   "video.title": {
     en: "Video studio",
@@ -61,6 +62,26 @@ export const videoCatalog = {
     en: "This window cannot record video, so export is off. You can still arrange and preview the sequence.",
     zhCN: "此窗口无法录制视频，因此不能导出。仍可编排和预览序列。",
     zhTW: "此視窗無法錄製影片，因此無法匯出。仍可編排與預覽序列。",
+  },
+  "video.ffmpegChecking": {
+    en: "This window cannot record video. Checking for FFmpeg on the computer running noexp…",
+    zhCN: "此窗口无法录制视频。正在检查运行 noexp 的电脑上的 FFmpeg…",
+    zhTW: "此視窗無法錄製影片。正在檢查執行 noexp 的電腦上的 FFmpeg…",
+  },
+  "video.ffmpegReady": {
+    en: "This window cannot record video, so {name} ({codec}) on the computer running noexp encodes the MP4. Up to {images} images and {seconds} seconds.",
+    zhCN: "此窗口无法录制视频，因此由运行 noexp 的电脑上的 {name}（{codec}）编码 MP4。最多 {images} 张图片、{seconds} 秒。",
+    zhTW: "此視窗無法錄製影片，因此由執行 noexp 的電腦上的 {name}（{codec}）編碼 MP4。最多 {images} 張圖片、{seconds} 秒。",
+  },
+  "video.ffmpegExporting": {
+    en: "Encoding with FFmpeg on the computer running noexp…",
+    zhCN: "正在用运行 noexp 的电脑上的 FFmpeg 编码…",
+    zhTW: "正在用執行 noexp 的電腦上的 FFmpeg 編碼…",
+  },
+  "video.ffmpegFallback": {
+    en: "This window's recording failed, so FFmpeg on the computer running noexp encoded this video instead.",
+    zhCN: "此窗口录制失败，因此改由运行 noexp 的电脑上的 FFmpeg 编码了这段视频。",
+    zhTW: "此視窗錄製失敗，因此改由執行 noexp 的電腦上的 FFmpeg 編碼了這段影片。",
   },
   "video.unreadable": {
     en: "Could not read these images: {files}",

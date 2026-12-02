@@ -1,5 +1,6 @@
 // CREAO-09: turns a reply's Markdown into a script the speech engine reads aloud, and the engine's
 // base64 answer back into a WAV file.
+import { base64ToBytes } from "@/core/base64";
 
 /**
  * The reply as plain sentences: code blocks, images, tables' rules, HTML tags and Markdown symbols are
@@ -36,8 +37,5 @@ export function narrationLength(script: string): number {
 
 /** The WAV file the engine rendered, from its base64 transport form. */
 export function wavFromBase64(data: string): Blob {
-  const binary = atob(data);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return new Blob([bytes], { type: "audio/wav" });
+  return new Blob([base64ToBytes(data)], { type: "audio/wav" });
 }

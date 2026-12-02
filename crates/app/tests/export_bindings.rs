@@ -9,6 +9,7 @@ use app::diagnose::DiagnoseReport;
 use app::dispatch_narration::NarrationEngine;
 use app::dispatch_plugins::{EnabledPluginTool, ListedPlugin};
 use app::dispatch_transcription::TranscriptionEngine;
+use app::dispatch_video_export::VideoEncoderInfo;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
 use app::startup_cleanup::StartupCleanupFailure;
 use app::Command;
@@ -160,6 +161,7 @@ fn export_all_to_dir(dir: &Path) {
     BrowseLocalDirsResult::export_all_to(dir).expect("export BrowseLocalDirsResult");
     NarrationEngine::export_all_to(dir).expect("export NarrationEngine");
     TranscriptionEngine::export_all_to(dir).expect("export TranscriptionEngine");
+    VideoEncoderInfo::export_all_to(dir).expect("export VideoEncoderInfo");
     LocalDirEntry::export_all_to(dir).expect("export LocalDirEntry");
     WorkspaceBinding::export_all_to(dir).expect("export WorkspaceBinding");
     WorkspaceEntryOp::export_all_to(dir).expect("export WorkspaceEntryOp");

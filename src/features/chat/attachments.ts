@@ -1,3 +1,4 @@
+import { bytesToBase64 } from "@/core/base64";
 import type { Attachment, WorkspaceFileContent } from "@/core/bindings";
 import { describeAppError } from "@/core/errors";
 import type { TranslateFn } from "@/core/i18n";
@@ -26,11 +27,7 @@ function attachmentId(): string {
 }
 
 function dataUrl(bytes: Uint8Array, mimeType: string): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return `data:${mimeType};base64,${btoa(binary)}`;
+  return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
 /** UTF-8 text with no control characters but tab and line breaks: what the server accepts. */

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ArrowDown, ArrowUp, Download, Film, ImagePlus, Play, Square, Trash2 } from "lucide-react";
+import type { VideoEncoderInfo } from "@/core/bindings";
 import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { logWarn } from "@/core/log";
+import { ipc } from "@/core/transport";
 import { buildExportFilename, triggerBlobDownload } from "@/ui/download";
 import { Button, InlineNotice } from "@/ui/primitives";
 import {
-  VIDEO_HEIGHT, VIDEO_IMAGE_TYPES, VIDEO_WIDTH, PageHiddenError, createTimeline, drawVideoFrame, playFrames, videoMimeType,
+  VIDEO_HEIGHT, VIDEO_IMAGE_TYPES, VIDEO_WIDTH, PageHiddenError, createTimeline, drawVideoFrame, encodeWithFfmpeg,
+  playFrames, videoMimeType,
 } from "./localVideo";
 
 interface StudioImage {
@@ -23,6 +26,13 @@ interface Output {
   filename: string;
 }
 
+/** FFmpeg on the computer running noexp (CREAO-14): looked up when the window cannot record, or its recording failed. */
+type Encoder =
+  | { status: "unchecked" }
+  | { status: "checking" }
+  | { status: "ready"; info: VideoEncoderInfo }
+  | { status: "missing"; error: unknown };
+
 type Problem =
   | { kind: "unreadable"; files: string[] }
   | { kind: "hidden" }
@@ -37,6 +47,8 @@ const IMAGE_NAME = /\.(png|jpe?g|webp|avif|bmp)$/i;
  * and timed here, played on a 1280 × 720 canvas and recorded by the browser into a silent MP4 or WebM
  * file. Nothing leaves the device; the sequence lasts while the studio stays mounted. While `active` is
  * false the studio is out of sight, so a running preview or recording is stopped as if Stop were pressed.
+ * CREAO-14: a window that cannot record (the desktop WebView), or whose recording fails, has FFmpeg on the
+ * computer running noexp encode the same canvas images into an MP4 instead.
  */
 export function LocalVideoStudio({ active }: { active: boolean }) {
   const { t } = useI18n();
@@ -48,6 +60,8 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
   const [stopped, setStopped] = useState(false);
   const [output, setOutput] = useState<Output | null>(null);
   const [mimeType] = useState(videoMimeType);
+  const [encoder, setEncoder] = useState<Encoder>({ status: "unchecked" });
+  const [encodedBy, setEncodedBy] = useState<"window" | "ffmpeg" | "fallback">("window");
   const canvas = useRef<HTMLCanvasElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
@@ -59,6 +73,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
   const durationsValid = frames.every((frame) => Number.isFinite(frame.seconds) && frame.seconds >= MIN_SECONDS);
   const total = frames.length && durationsValid ? createTimeline(frames).duration : null;
   const current = images.find((item) => item.url === selected) ?? images[0];
+  const canExport = !!mimeType || encoder.status === "ready";
 
   useEffect(() => {
     mounted.current = true;
@@ -69,6 +84,25 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
       for (const url of owned) URL.revokeObjectURL(url);
       owned.clear();
     };
+  }, []);
+
+  const checkEncoder = async (): Promise<boolean> => {
+    setEncoder({ status: "checking" });
+    try {
+      const info = await ipc.checkVideoEncoder();
+      if (mounted.current) setEncoder({ status: "ready", info });
+      return true;
+    } catch (err) {
+      logWarn("video", "ffmpeg_unavailable", err);
+      if (mounted.current) setEncoder({ status: "missing", error: err });
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    if (!mimeType) void checkEncoder();
+    // Looked up once, when the studio opens in a window that cannot record.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // A recording nobody can see or stop is not left running.
@@ -149,16 +183,37 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
   };
 
   const start = async (nextMode: "preview" | "export") => {
-    if (total === null || !canvas.current || busy || (nextMode === "export" && !mimeType)) return;
+    if (total === null || !canvas.current || busy || (nextMode === "export" && !canExport)) return;
+    const target = canvas.current;
     const controller = new AbortController();
     run.current = controller;
+    const onFrame = (index: number) => setSelected(images[index].url);
+    const withFfmpeg = () => encodeWithFfmpeg(target, frames, controller.signal, onFrame, ipc,
+      (err) => logWarn("video", "ffmpeg_cancel_failed", err));
     setMode(nextMode);
     setProblem(null);
     setStopped(false);
-    if (nextMode === "export") setOutput(null);
+    if (nextMode === "export") {
+      setOutput(null);
+      setEncodedBy(mimeType ? "window" : "ffmpeg");
+    }
     try {
-      const blob = await playFrames(canvas.current, frames, controller.signal,
-        (index) => setSelected(images[index].url), nextMode === "export" ? mimeType ?? undefined : undefined);
+      let blob: Blob | null;
+      if (nextMode === "export" && !mimeType) {
+        blob = await withFfmpeg();
+      } else {
+        try {
+          blob = await playFrames(target, frames, controller.signal, onFrame, nextMode === "export" ? mimeType ?? undefined : undefined);
+        } catch (err) {
+          // A recording that failed by itself (not stopped, not hidden) is encoded by FFmpeg instead, and the user is told.
+          if (nextMode !== "export" || controller.signal.aborted || err instanceof PageHiddenError) throw err;
+          logWarn("video", "recorder_failed_using_ffmpeg", err);
+          if (!(encoder.status === "ready" || await checkEncoder())) throw err;
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          if (mounted.current) setEncodedBy("fallback");
+          blob = await withFfmpeg();
+        }
+      }
       if (blob && mounted.current) {
         const extension = blob.type.startsWith("video/mp4") ? "mp4" : "webm";
         const base = images[0].name.replace(/\.[^.]+$/, "");
@@ -178,7 +233,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
   };
 
   const status = importing ? t("video.importing")
-    : mode === "export" ? t("video.exporting")
+    : mode === "export" ? t(encodedBy === "window" ? "video.exporting" : "video.ffmpegExporting")
       : mode === "preview" ? t("video.previewing")
         : stopped ? t("video.stopped") : "";
   const problemText = problem?.kind === "unreadable" ? t("video.unreadable", { files: problem.files.join(", ") })
@@ -210,7 +265,7 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
             <Button size="xs" variant="outline" disabled={total === null || busy} onClick={() => void start("preview")}>
               <Play aria-hidden="true" className="h-3 w-3" />{t("video.preview")}
             </Button>
-            <Button size="xs" variant="accent" disabled={total === null || busy || !mimeType} onClick={() => void start("export")}>
+            <Button size="xs" variant="accent" disabled={total === null || busy || !canExport} onClick={() => void start("export")}>
               {t("video.export")}
             </Button>
           </>
@@ -222,7 +277,15 @@ export function LocalVideoStudio({ active }: { active: boolean }) {
         )}
       </div>
       <div role="status" aria-live="polite" className="text-xs text-ink-secondary empty:hidden">{status}</div>
-      {!mimeType && <p className="text-xs text-ink-muted">{t("video.unsupported")}</p>}
+      {!mimeType && (
+        <p className="text-xs text-ink-muted">
+          {encoder.status === "ready"
+            ? t("video.ffmpegReady", { name: encoder.info.name, codec: encoder.info.codec, images: encoder.info.maxImages, seconds: encoder.info.maxSeconds })
+            : encoder.status === "missing" ? t("video.unsupported") : t("video.ffmpegChecking")}
+        </p>
+      )}
+      {encoder.status === "missing" && <InlineNotice tone="error">{describeErrorSummary(encoder.error, t)}</InlineNotice>}
+      {encodedBy === "fallback" && mode === null && output && <p className="text-xs text-ink-secondary">{t("video.ffmpegFallback")}</p>}
       {problemText && <InlineNotice tone="error">{problemText}</InlineNotice>}
       {images.length > 0 && !durationsValid && <InlineNotice tone="error">{t("video.minDuration")}</InlineNotice>}
       {output && (

@@ -262,6 +262,12 @@ pub const WHISPER_MODEL: PathVar = PathVar {
     doc: "whisper.cpp GGML model file used for offline transcription (CREAO-15).",
 };
 
+pub const FFMPEG_BIN: PathVar = PathVar {
+    name: "NOEXP_FFMPEG_BIN",
+    default: "ffmpeg in /opt/homebrew/bin, /usr/local/bin or /usr/bin",
+    doc: "FFmpeg program that encodes the video studio's MP4 export when the window cannot record video (CREAO-14).",
+};
+
 pub const TEST_GATEWAY_ADDR: TextVar = TextVar {
     name: "NOEXP_TEST_GATEWAY_ADDR",
     default: "the real model gateway",

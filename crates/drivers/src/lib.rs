@@ -7,6 +7,7 @@ mod process;
 pub mod ssh;
 pub mod terminal;
 pub mod transcription;
+pub mod video_export;
 pub mod workspace_git;
 
 pub use computer::{

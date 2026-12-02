@@ -1,6 +1,8 @@
 // CREAO-08: Preview's local video studio. Images from this device are painted on one canvas by one
 // timeline, for the preview and for the recording; the browser's MediaRecorder encodes the recording.
+// CREAO-14: where it cannot, FFmpeg on the computer running noexp encodes the same canvas images.
 import type { ArtifactPreview } from "@/core/artifacts";
+import { base64ToBytes, bytesToBase64 } from "@/core/base64";
 import { inkBackground } from "./slides";
 
 export const VIDEO_WIDTH = 1280;
@@ -152,5 +154,67 @@ export async function playFrames(
     });
   } finally {
     stream?.getTracks().forEach((track) => track.stop());
+  }
+}
+
+/** The FFmpeg export commands of the transport (CREAO-14). */
+export interface FfmpegVideoExport {
+  beginVideoExport(imageCount: number, totalMillis: number): Promise<string>;
+  appendVideoFrame(exportId: string, millis: number, png: string): Promise<unknown>;
+  finishVideoExport(exportId: string): Promise<string>;
+  cancelVideoExport(exportId: string): Promise<boolean>;
+}
+
+function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("The canvas could not be saved as a PNG image")), "image/png");
+  });
+}
+
+/**
+ * CREAO-14: encodes `frames` with FFmpeg on the computer running noexp, for a window that cannot record
+ * its canvas. Each image is drawn on `canvas` exactly as the preview draws it and sent as one PNG with
+ * its duration; FFmpeg keeps the durations, so the window need not stay visible. A stop through
+ * `signal` kills FFmpeg and rejects with an AbortError; an unfinished export is always cancelled.
+ */
+export async function encodeWithFfmpeg(
+  canvas: HTMLCanvasElement,
+  frames: readonly VideoFrame[],
+  signal: AbortSignal,
+  onFrame: (index: number) => void,
+  host: FfmpegVideoExport,
+  onCancelFailed: (err: unknown) => void,
+): Promise<Blob> {
+  createTimeline(frames);
+  const millis = frames.map((frame) => Math.round(frame.seconds * 1000));
+  const stopped = () => new DOMException("Stopped", "AbortError");
+  if (signal.aborted) throw stopped();
+  const id = await host.beginVideoExport(frames.length, millis.reduce((sum, ms) => sum + ms, 0));
+  let cancelled: Promise<unknown> | null = null;
+  const cancel = () => { cancelled ??= host.cancelVideoExport(id).catch(onCancelFailed); };
+  signal.addEventListener("abort", cancel, { once: true });
+  let done = false;
+  try {
+    for (let index = 0; index < frames.length; index += 1) {
+      if (signal.aborted) throw stopped();
+      drawVideoFrame(canvas, frames[index].image);
+      onFrame(index);
+      const png = new Uint8Array(await (await canvasPng(canvas)).arrayBuffer());
+      if (signal.aborted) throw stopped();
+      await host.appendVideoFrame(id, millis[index], bytesToBase64(png));
+    }
+    if (signal.aborted) throw stopped();
+    const mp4 = await host.finishVideoExport(id);
+    if (signal.aborted) throw stopped();
+    done = true;
+    return new Blob([base64ToBytes(mp4)], { type: "video/mp4" });
+  } catch (err) {
+    throw signal.aborted ? stopped() : err;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    if (!done) {
+      cancel();
+      await cancelled;
+    }
   }
 }

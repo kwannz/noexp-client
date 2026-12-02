@@ -1,6 +1,7 @@
 // CREAO-15: Preview's offline transcription tool. An audio file from this device is decoded by the
 // browser, mixed down to 16 kHz mono and sent as a 16-bit PCM WAV to whisper.cpp on this computer.
 import type { ArtifactPreview } from "@/core/artifacts";
+import { bytesToBase64 } from "@/core/base64";
 
 const TRANSCRIPTION_SAMPLE_RATE = 16_000;
 /** The largest audio file read; a clip within the time limit is far smaller in any common format. */
@@ -44,11 +45,7 @@ export function speechWavBase64(samples: Float32Array): string {
     const sample = Math.max(-1, Math.min(1, samples[i]));
     view.setInt16(44 + i * 2, Math.round(sample < 0 ? sample * 32768 : sample * 32767), true);
   }
-  let binary = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return btoa(binary);
+  return bytesToBase64(bytes);
 }
 
 /**

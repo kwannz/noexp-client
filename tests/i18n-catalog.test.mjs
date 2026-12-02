@@ -55,6 +55,8 @@ test.after(async () => {
 // CREAO-16 added the Schedules tab's configuration version keys schedules.versions/versionsOf/versionsTitle/
 // versionsHint/versionOption/versionCurrent/versionsLoading/versionsFailed/versionTimeout/restoreVersion/
 // versionRestored/versionStale and schedules.missingReferenceRestore.
+// CREAO-14 added the video studio's FFmpeg export keys video.ffmpegChecking/ffmpegReady/ffmpegExporting/ffmpegFallback
+// and error.vid.summary/next for FFmpeg export (VID-*) failures.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

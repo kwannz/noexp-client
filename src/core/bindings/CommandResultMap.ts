@@ -60,6 +60,7 @@ import type { TokenBudget } from "./TokenBudget";
 import type { TranscriptionEngine } from "./TranscriptionEngine";
 import type { UserGuardRule } from "./UserGuardRule";
 import type { VersionMilestone } from "./VersionMilestone";
+import type { VideoEncoderInfo } from "./VideoEncoderInfo";
 import type { WorkTaskItem } from "./WorkTaskItem";
 import type { WorkflowState } from "./WorkflowState";
 import type { WorkspaceBinding } from "./WorkspaceBinding";
@@ -73,9 +74,11 @@ export type CommandResultMap = {
   add_ssh_port_forward: SshHostSummary,
   advance_workflow_stage: WorkflowState,
   allocate_browser_space: BrowserSpaceState,
+  append_video_frame: null,
   approve_plugin_start: PluginRecord,
   approve_workflow_plan: WorkflowState,
   approve_workspace_hooks: Array<WorkspaceHookSummary>,
+  begin_video_export: string,
   bind_conversation_ssh: Conversation,
   bind_workspace: WorkspaceBinding,
   browse_local_directories: BrowseLocalDirsResult,
@@ -85,9 +88,11 @@ export type CommandResultMap = {
   cancel_run: boolean,
   cancel_ssh_port_forward: SshHostSummary,
   cancel_terminal_command: boolean,
+  cancel_video_export: boolean,
   capture_computer_screenshot: ComputerScreenshotResult,
   check_narration_engine: NarrationEngine,
   check_transcription_engine: TranscriptionEngine,
+  check_video_encoder: VideoEncoderInfo,
   commit_workspace_changes: string,
   compact_conversation: ConversationTreeView,
   connect_ssh_profile: SshHostSummary,
@@ -121,6 +126,7 @@ export type CommandResultMap = {
   export_palace: Array<MemoryEntry>,
   export_skills: Array<Skill>,
   fetch_stored_output: StoredOutput,
+  finish_video_export: string,
   fork_conversation: Conversation,
   generate_branch_name: string,
   generate_commit_message: CommitMessageDraft,

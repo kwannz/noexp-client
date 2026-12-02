@@ -71,6 +71,16 @@ export const errorCatalog = {
     zhCN: "请检查音频文件以及本机的 whisper.cpp 程序和模型，然后重试。",
     zhTW: "請檢查音訊檔案以及本機的 whisper.cpp 程式與模型，然後重試。",
   },
+  "error.vid.summary": {
+    en: "The video could not be encoded with FFmpeg.",
+    zhCN: "无法用 FFmpeg 编码这段视频。",
+    zhTW: "無法用 FFmpeg 編碼這段影片。",
+  },
+  "error.vid.next": {
+    en: "Check the images and FFmpeg on the computer running noexp, then try again.",
+    zhCN: "请检查图片以及运行 noexp 的电脑上的 FFmpeg，然后重试。",
+    zhTW: "請檢查圖片以及執行 noexp 的電腦上的 FFmpeg，然後重試。",
+  },
   "error.ssh.summary": {
     en: "The remote SSH command could not be completed.",
     zhCN: "远程 SSH 命令执行失败。",

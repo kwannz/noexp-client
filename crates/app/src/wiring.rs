@@ -40,6 +40,8 @@ pub struct AppContext {
     pub plugin_host: Option<Arc<dyn PluginHost>>,
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
+    /// The video studio's FFmpeg export in progress, if any (CREAO-14).
+    pub(crate) video_exports: Arc<drivers::video_export::VideoExports>,
     event_log: Arc<EventReplayLog>,
     /// Steps of the startup orphan worktree cleanup that failed, shown to the user (INFRA-07b).
     pub(crate) startup_cleanup_failures: Arc<Vec<StartupCleanupFailure>>,
@@ -392,6 +394,7 @@ impl AppContext {
             plugin_host: Some(plugin_host_dyn),
             workspace_host: Some(workspace_host_dyn),
             background_tracker,
+            video_exports: Arc::default(),
             event_log,
             startup_cleanup_failures: Arc::new(
                 orphan_cleanup.failures.iter().map(Into::into).collect(),
