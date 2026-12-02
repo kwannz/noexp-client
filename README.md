@@ -76,7 +76,7 @@ Optional flags:
 - `--db <PATH>` — custom SQLite database path
 - `--dist <DIR>` — built frontend directory (defaults to `./dist`)
 
-On startup, `server` prints the local URL, any LAN URLs (in `--lan` mode), the session `access_code`, and a one-time bootstrap URL containing a single-use token (exchanged for an `HttpOnly` session cookie with CSRF protection).
+On startup, `server` prints the local URL and any LAN URLs (in `--lan` mode). There is no access code: opening the URL issues an `HttpOnly` session cookie with CSRF protection automatically, and Host/Origin checks still block other websites. With `--lan`, any device on the same network can operate this machine through the shell (ADR-011).
 
 ---
 
@@ -205,7 +205,7 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 
 ### Diagnostics, Feedback & Activity Monitor
 
-- **Web Unlock & SSE Resync**: When using the local HTTP shell without an active cookie (`401`), the Web Unlock screen accepts the terminal access code printed at startup; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
+- **Web session & SSE Resync**: The local HTTP shell issues a session automatically and renews it if it expires; SSE lag (`system:lagged`) or reconnects automatically resync workspace state.
 - **Diagnostics & Self-Check (`diagnose`)**: Open **Diagnostics** to inspect the multi-level run & delegated sub-run trace tree, copy structured `file:line` diagnostics, or run the one-click **Self-Check (`diagnose`)** across database, keychain, gateway, Memory Palaces, `ego lite`, `ssh`, and enabled plugins.
 - **One-Click Feedback & Issue Inbox**: Submit structured local bug reports prefilled with `errorCode`, `sourceFile:sourceLine`, `modulePath`, and `runId`, inspect redacted diagnostics (zero message bodies or secrets), and triage reports (`open` → `triaged` → `resolved`).
 - **Activity & Error Monitor**: Inspect run reliability KPIs, source-accurate `file:line` error hotspots, usage trend buckets, live **Code & Reuse** LOC/import heat metrics, and locally recorded version changelog entries.

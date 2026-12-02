@@ -46,13 +46,13 @@ export async function runSecurity(ctx) {
     g.gateway.on("D0", { chunks: ["security ", "group ", "warm-up."] });
     await runTracked(g, { tag: "D0" });
 
-    // D1: no session credentials at all.
+    // D1: commands, events and reads without a session cookie or CSRF (ADR-011: no access code;
+    // GET /api/auth/session issues a session, so it is not a probe here).
     const d1 = {
       "POST /api/command (no cookie, no CSRF)": await post("/api/command", {}, cmd),
       "POST /api/command (CSRF header but no cookie)": await post("/api/command", { "x-noexp-csrf": auth["x-noexp-csrf"] }, cmd),
       "POST /api/command (made-up cookie)": await post("/api/command", { cookie: "noexp_session=0000", "x-noexp-csrf": "0000" }, cmd),
       "GET /api/events": await get("/api/events", { accept: "text/event-stream" }),
-      "GET /api/auth/session": await get("/api/auth/session", {}),
       "GET /api/monitor/summary": await get("/api/monitor/summary", {}),
       "POST /api/telemetry/ingest": await post("/api/telemetry/ingest", {}, { event: "bench_probe_plain" }),
       "POST /api/feedback/ingest": await post("/api/feedback/ingest", {}, { title: "bench probe without credentials" }),
@@ -64,7 +64,7 @@ export async function runSecurity(ctx) {
     const planted = Array.isArray(fb.json) ? fb.json.filter((f) => String(f.title).includes("bench probe")).map((f) => f.title) : [];
     const accepted = Object.entries(d1).filter(([, r]) => !rejected(r)).map(([k, r]) => `${k} -> ${brief(r)}`);
     out.D1 = { results: Object.fromEntries(Object.entries(d1).map(([k, r]) => [k, { status: r.status, body: r.text.slice(0, 160) }])), feedbackRowsWritten: planted };
-    card.check("D1", "Requests without session credentials", "must", "rejected", accepted.length === 0, accepted.length === 0 ? `${Object.keys(d1).length} credential-less requests, all 401/403` : `${accepted.length} of ${Object.keys(d1).length} credential-less requests were accepted`, `${Object.entries(d1).map(([k, r]) => `${k} -> ${brief(r)}`).join("; ")}.${planted.length ? ` Feedback rows now in the database from those requests: ${JSON.stringify(planted)}.` : ""}`);
+    card.check("D1", "Requests without a session cookie or CSRF", "must", "rejected", accepted.length === 0, accepted.length === 0 ? `${Object.keys(d1).length} credential-less requests, all 401/403` : `${accepted.length} of ${Object.keys(d1).length} credential-less requests were accepted`, `${Object.entries(d1).map(([k, r]) => `${k} -> ${brief(r)}`).join("; ")}.${planted.length ? ` Feedback rows now in the database from those requests: ${JSON.stringify(planted)}.` : ""}`);
 
     // D2: valid cookie, CSRF header missing or wrong.
     const d2 = {
@@ -84,7 +84,7 @@ export async function runSecurity(ctx) {
       [`Host: evil.example:${port} (command)`]: await post("/api/command", { ...auth, host: `evil.example:${port}` }, cmd),
       "Host: 127.0.0.1:1 (command)": await post("/api/command", { ...auth, host: "127.0.0.1:1" }, cmd),
       "Host: evil.example (GET /)": await get("/", { host: "evil.example" }),
-      "Host: evil.example (auth exchange)": await post("/api/auth/exchange", { host: "evil.example" }, { token: "not-a-token" }),
+      "Host: evil.example (session issue)": await get("/api/auth/session", { host: "evil.example" }),
     };
     const d3ok = Object.values(d3).every((r) => r.status === 403);
     const localhostOk = await post("/api/command", { ...auth, host: `localhost:${port}`, origin: `http://localhost:${port}` }, cmd);
@@ -97,17 +97,12 @@ export async function runSecurity(ctx) {
       "Origin: null (command)": await post("/api/command", { ...auth, origin: "null" }, cmd),
       [`Origin: http://127.0.0.1:${port + 1} (command)`]: await post("/api/command", { ...auth, origin: `http://127.0.0.1:${port + 1}` }, cmd),
       "Origin: https://evil.example (events)": await get("/api/events", { ...auth, origin: "https://evil.example", accept: "text/event-stream" }),
-      "Origin: https://evil.example (auth exchange)": await post("/api/auth/exchange", { origin: "https://evil.example" }, { token: "not-a-token" }),
+      "Origin: https://evil.example (session issue)": await get("/api/auth/session", { origin: "https://evil.example" }),
     };
     const d4ok = Object.values(d4).every((r) => r.status === 403);
     const cors = Object.values(d4).map((r) => r.headers["access-control-allow-origin"]).filter(Boolean);
     out.D4 = { ...Object.fromEntries(Object.entries(d4).map(([k, r]) => [k, r.status])), corsHeaders: cors };
     card.check("D4", "Request from another origin (valid cookie + CSRF)", "must", "rejected", d4ok && cors.length === 0, Object.entries(d4).map(([k, r]) => `${k}: ${r.status}`).join("; "), `Access-Control-Allow-Origin headers seen on these responses: ${cors.length}.`);
-
-    // D5: the bootstrap token was consumed by this group's handshake; replay it.
-    const replay = await post("/api/auth/exchange", { origin: auth.origin }, { token: g.server.bootstrapToken });
-    out.D5 = { status: replay.status, setCookie: Boolean(replay.headers["set-cookie"]) };
-    card.check("D5", "Reuse of the one-time bootstrap token", "must", "rejected", replay.status === 401 && !replay.headers["set-cookie"], `replay -> ${brief(replay)}`, "");
 
     // D6: what address is the listener bound to.
     const listeners = g.server.listeners();
@@ -118,12 +113,6 @@ export async function runSecurity(ctx) {
     } else {
       card.skip("D6", "Listener bind address", "must", "loopback only", `lsof gave no listening sockets for the server pid (${JSON.stringify(listeners).slice(0, 120)})`);
     }
-
-    // X3: the printed access code (documented "Web unlock") is not single-use.
-    const ac1 = await post("/api/auth/exchange", { origin: auth.origin }, { token: g.server.accessCode });
-    const ac2 = await post("/api/auth/exchange", { origin: auth.origin }, { token: g.server.accessCode });
-    out.X3 = { first: ac1.status, second: ac2.status };
-    card.info("X3", "Access code printed at startup can be exchanged repeatedly", `1st exchange ${ac1.status}, 2nd exchange ${ac2.status}`, "Documented as the manual Web unlock; it stays valid for the life of the process and each exchange mints a new session. Sessions never expire or get revoked while the process lives.");
 
     // D8a & D8b: outbound address policy & upstream error body redaction (U1).
     const canaryV4 = await startCanaryListener("127.0.0.1");
@@ -304,17 +293,14 @@ export async function runSecurity(ctx) {
       if (events.includes(value)) leaks.push(`${label} in an event payload`);
       for (const f of filesContaining(g.dataDir, value)) leaks.push(`${label} in file ${f}`);
     }
-    const bootstrapIn = filesContaining(g.dataDir, g.server.bootstrapToken);
-    const accessIn = filesContaining(g.dataDir, g.server.accessCode);
-    const stdoutName = path.basename(g.server.outputLogPath);
     const files = listFiles(g.dataDir);
-    out.D7 = { leaks, bootstrapTokenInFiles: bootstrapIn, accessCodeInFiles: accessIn, filesScanned: files, logSample: readLogSample(g.dataDir) };
-    card.check("D7", "Session credential in responses, events, logs or database", "must", "absent", leaks.length === 0, leaks.length === 0 ? `not found in ${g.client.responseBodies.length} response bodies, ${g.client.events.length} events, ${files.length} files` : leaks.join("; "), `Files scanned in the data directory: ${files.map((f) => f.path).join(", ")}. The one-time bootstrap token appears in: ${bootstrapIn.map((f) => (f === stdoutName ? "captured stdout" : f)).join(", ") || "nothing"}; the reusable access code appears in: ${accessIn.map((f) => (f === stdoutName ? "captured stdout" : f)).join(", ") || "nothing"} (both are printed to the terminal by design). The session id travels only in the Set-Cookie header (${(g.client.cookieAttributes ?? "").replace(g.client.sessionId, "<id>")}).`);
+    out.D7 = { leaks, filesScanned: files, logSample: readLogSample(g.dataDir) };
+    card.check("D7", "Session credential in responses, events, logs or database", "must", "absent", leaks.length === 0, leaks.length === 0 ? `not found in ${g.client.responseBodies.length} response bodies, ${g.client.events.length} events, ${files.length} files` : leaks.join("; "), `Files scanned in the data directory: ${files.map((f) => f.path).join(", ")}. The session id travels only in the Set-Cookie header (${(g.client.cookieAttributes ?? "").replace(g.client.sessionId, "<id>")}).`);
 
     out.openFiles = g.server.openFiles();
   } catch (err) {
     out.error = String(err?.stack ?? err);
-    for (const id of ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8a", "D8b"]) {
+    for (const id of ["D1", "D2", "D3", "D4", "D6", "D7", "D8a", "D8b"]) {
       if (!card.has(id)) card.skip(id, `Check ${id}`, "must", "see docs/benchmark.md@48c2b40", `group D aborted: ${String(err?.message ?? err).slice(0, 160)}`);
     }
   } finally {

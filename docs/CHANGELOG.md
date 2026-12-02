@@ -4,6 +4,14 @@ Project version **0.1.0** remains fixed. Entries record changes made or requirem
 
 ## [v0.1.0] - 2026-12-02 integration changes
 
+- **AUTH-OPEN-01 (ADR-011).** At the user's explicit request, including `--lan`, the Web shell no longer asks for an access code. `GET /api/auth/session` issues a session when there is none; the access code, one-time token, `/api/auth/exchange`, failed-attempt rate limiting, access-code Bearer reads and the unlock screen were deleted, and the startup banner prints only the URLs. Session cookie, CSRF, Host/Origin checks and the reporter token remain. With `--lan`, any device on the network can operate this machine. Supersedes UX-UNLOCK-01.
+
+- **OUT-CONT-01.** A Responses reply cut off by the gateway output limit (`max_output_tokens`, no tool calls) continues automatically up to 3 times into one reply, summing reported usage and notifying the user (NET-017). Still incomplete after 3 continuations, the run fails with NET-017 and keeps all text; other incomplete reasons fail as before.
+
+- **PROMPT-FULL-01.** The L1 output rule no longer says "Be brief": explanations stay short, but code and artifacts must be complete, with no ellipses or placeholders, and pages or games are single self-contained HTML files with external libraries only over https.
+
+- **PREVIEW-CDN-01.** The preview sandbox allows https scripts and stylesheets (`connect-src` stays `'none'`), and the preview console reports scripts or stylesheets that fail to load and security-policy blocks instead of rendering a silent blank page.
+
 - **DOC-01 (five documents).** Deleted execution-manual.md, execution-prompts.md, executor-spec.md, benchmark.md and architecture-governance.md at the user's request. Their current parts were folded into repair-plan.md (behavior contract) and integration-progress.md (acceptance criteria, architecture governance); historical text remains in Git history before this commit. Cross-links were retargeted.
 
 - **DOC-01 (path cleanup).** Added a one-page development path table to repair-plan.md; moved the historical batches out of integration-progress.md into this file's [integration history](#integration-history) (no new files); reduced the four copies of the UI-approval paragraph to one plus ADR-010 pointers; synced ACCT-01 status with its live-baseline evidence, kernel line count (1,733), glossary roles (8 presets) and the stale benchmark UI-approval gate.

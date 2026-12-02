@@ -70,24 +70,8 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "nav.toggleFeedbackAria": "切换问题反馈面板",
   "toast.reportIssue": "一键反馈",
 
-  "auth.unlockTitle": "解锁 Web 工作区",
-  "auth.unlockSubtitle": "本机 noexp 服务需要验证会话访问口令后才能执行操作。",
-  "auth.terminalHintTitle": "如何获取访问口令",
-  "auth.terminalHintBody":
-    "在启动 `noexp server` 的终端里，复制 Open 开头的整条一次性链接，或 Manual Web unlock code 后面的口令，粘贴到下面即可。",
-  "auth.codeLabel": "访问口令",
-  "auth.codePlaceholder": "粘贴一次性链接或访问口令…",
-  "auth.tokenPlaceholder": "粘贴访问令牌...",
-  "auth.showCode": "显示口令",
-  "auth.hideCode": "隐藏口令",
-  "auth.unlockButton": "解锁会话",
-  "auth.unlocking": "正在校验访问口令…",
-  "auth.retryButton": "重新尝试",
-  "auth.emptyCodeError": "请输入终端打印的访问口令。",
-  "auth.invalidToken": "访问令牌无效或已过期。",
+  "auth.sessionRenewHint": "刷新页面即可自动建立新的会话。",
   "auth.sessionExpiredNote": "当前会话已过期或缺少有效 Cookie（{code}）。",
-  "auth.localOnlyNote":
-    "访问口令仅在 127.0.0.1 本机校验，并通过 HttpOnly 会话 Cookie 维持登录态。",
 
   "feedback.drawerTitle": "问题反馈与记录",
   "feedback.title": "反馈与报错收件箱",
@@ -711,6 +695,5 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "ask.declinedToast": "已拒绝该操作",
   "ask.why.collaborateCommand": "协作模式下，执行以下命令前需要你的确认：{cmd}",
   "ask.why.sandboxUnavailable": "系统沙箱不可用（{reason}），每条命令执行前都需要你明确确认。",
-  "auth.invalidCodeError": "访问口令无效或已过期，请核对启动终端输出后重试。",
   "models.syncedToast": "已同步 {count} 个模型",
 };

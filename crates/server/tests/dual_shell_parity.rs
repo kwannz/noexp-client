@@ -2,7 +2,7 @@
 //!
 //! Runs the exact same core scenario suite through BOTH shells:
 //! 1. Desktop call layer (`AppContext::dispatch` directly, matching `crates/desktop/src/bridge.rs`), and
-//! 2. HTTP shell (`crates/server` loopback Axum router with one-time token exchange,
+//! 2. HTTP shell (`crates/server` loopback Axum router with an automatically issued session,
 //!    HttpOnly session cookie, `X-Noexp-Csrf`, `POST /api/command`, and `GET /api/events` SSE).
 //!
 //! Verifies identical observable outcomes across:
@@ -29,7 +29,7 @@ use kernel::{
     PalaceConfig, PluginManifest, PluginRecord, PluginStatus, RunStartedResponse,
     SendMessageRequest, UserGuardRule, UserRuleAction,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use server::{start_server_with_context, StartedServer};
 use tempfile::{tempdir, TempDir};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -194,17 +194,8 @@ impl ShellDriver {
         let host = format!("127.0.0.1:{port}");
         let origin = format!("http://127.0.0.1:{port}");
 
-        let body = json!({ "token": srv.bootstrap_token() }).to_string();
-        let resp = send_raw_http(
-            port,
-            "POST",
-            "/api/auth/exchange",
-            &host,
-            &[("Origin", origin.as_str())],
-            Some(&body),
-        )
-        .await;
-        assert_eq!(resp.status, 200, "token exchange failed: {}", resp.body);
+        let resp = send_raw_http(port, "GET", "/api/auth/session", &host, &[("Origin", origin.as_str())], None).await;
+        assert_eq!(resp.status, 200, "session issue failed: {}", resp.body);
         let set_cookie = resp
             .headers
             .get("set-cookie")
@@ -215,7 +206,7 @@ impl ShellDriver {
             .expect("cookie pair")
             .trim()
             .to_string();
-        let parsed: Value = serde_json::from_str(&resp.body).expect("exchange json");
+        let parsed: Value = serde_json::from_str(&resp.body).expect("session json");
         let csrf = parsed["csrfToken"]
             .as_str()
             .expect("csrfToken")

@@ -163,8 +163,6 @@ impl ServerConfig {
 /// and releases the exclusive `InstanceLock`.
 pub struct StartedServer {
     addr: SocketAddr,
-    bootstrap_token: String,
-    access_code: String,
     reporter_token: String,
     lan_enabled: bool,
     lan_urls: Vec<String>,
@@ -183,15 +181,6 @@ impl StartedServer {
         self.addr.port()
     }
 
-    pub fn bootstrap_token(&self) -> &str {
-        &self.bootstrap_token
-    }
-
-    /// Session-scoped manual unlock code printed in the terminal for standalone Web auth.
-    pub fn access_code(&self) -> &str {
-        &self.access_code
-    }
-
     /// Per-process random secret token for `X-Noexp-Reporter-Token` ingest auth.
     pub fn reporter_token(&self) -> &str {
         &self.reporter_token
@@ -207,16 +196,6 @@ impl StartedServer {
 
     pub fn base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
-    }
-
-    /// Launch URL carrying the single-use bootstrap token in the URL fragment so
-    /// it is never sent in HTTP `Referer` headers or server access logs.
-    pub fn bootstrap_url(&self) -> String {
-        format!(
-            "http://127.0.0.1:{}/#token={}",
-            self.addr.port(),
-            self.bootstrap_token
-        )
     }
 
     pub async fn shutdown(mut self) -> AppResult<()> {
@@ -287,9 +266,8 @@ pub async fn start_server_with_context_and_config(
     config: ServerConfig,
     instance_lock: Option<InstanceLock>,
 ) -> AppResult<StartedServer> {
-    let (auth, bootstrap_token) =
-        AuthManager::with_reporter_token(app::process_reporter_token());
-    start_server_with_auth(ctx, config, auth, bootstrap_token, instance_lock).await
+    let auth = AuthManager::with_reporter_token(app::process_reporter_token());
+    start_server_with_auth(ctx, config, auth, instance_lock).await
 }
 
 /// Starts the HTTP shell with a caller-supplied `AuthManager` (used for custom reporter token
@@ -298,7 +276,6 @@ pub async fn start_server_with_auth(
     ctx: AppContext,
     config: ServerConfig,
     mut auth: AuthManager,
-    bootstrap_token: String,
     instance_lock: Option<InstanceLock>,
 ) -> AppResult<StartedServer> {
     if ctx.runner.computer_driver().is_some() {
@@ -338,7 +315,6 @@ pub async fn start_server_with_auth(
         }
     }
 
-    let access_code = auth.access_code().to_string();
     let reporter_token = auth.reporter_token().to_string();
     let policy = HostOriginPolicy::for_port_with_hosts(actual_port, &extra_hosts, lan_enabled);
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -366,8 +342,6 @@ pub async fn start_server_with_auth(
 
     Ok(StartedServer {
         addr: actual_addr,
-        bootstrap_token,
-        access_code,
         reporter_token,
         lan_enabled,
         lan_urls,

@@ -252,7 +252,6 @@ export function App() {
   } = actions;
 
   const {
-    webAuthNotice,
     bootstrapNonce,
     reloadSession,
     handleReportErrorView,
@@ -389,16 +388,15 @@ export function App() {
     };
   }, [bootstrapNonce, resetCatalog]);
 
-  // Search filter — skip initial mount, locale changes, and locked Web auth state
+  // Search filter — skip initial mount and locale changes
   useEffect(() => {
     if (searchQuery === prevSearchQueryRef.current) return;
     prevSearchQueryRef.current = searchQuery;
-    if (webAuthNotice) return;
     const timer = window.setTimeout(() => {
       void refreshConversationsRef.current(searchQuery);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, webAuthNotice]);
+  }, [searchQuery]);
 
   const handleShortcutNewChat = useCallback(
     async () => { await handleNewChat(null); },
@@ -861,8 +859,6 @@ export function App() {
         onInspectHotspot={handleInspectHotspot}
         onReportHotspot={handleReportHotspot}
         onOpenFeedbackInbox={handleOpenFeedbackInbox}
-        webAuthNotice={webAuthNotice}
-        onWebAuthUnlocked={() => { setToast(null); reloadSession(); }}
       />
       <FanoutLauncherModal
         open={fanoutLauncherOpen}

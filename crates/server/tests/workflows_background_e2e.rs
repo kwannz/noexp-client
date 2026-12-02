@@ -30,7 +30,7 @@ mod support;
 mod responses;
 #[path = "support/commands.rs"]
 mod shell;
-use shell::{post_cmd, unlock};
+use shell::{open_session, post_cmd};
 
 async fn wait_for_run_completed(
     port: u16,
@@ -113,7 +113,7 @@ async fn round3_v040_full_grounding_workflow_and_background_tasks_e2e() {
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = unlock(port, srv.bootstrap_token()).await;
+    let (origin, cookie, csrf) = open_session(port).await;
     let auth_headers = [
         ("Origin", origin.as_str()),
         ("Cookie", cookie.as_str()),

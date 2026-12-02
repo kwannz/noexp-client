@@ -81,7 +81,7 @@ async fn multitask_research_engineering_rework_and_ops_cron_e2e() {
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = shell::unlock(port, srv.bootstrap_token()).await;
+    let (origin, cookie, csrf) = shell::open_session(port).await;
     let auth_headers = [("Origin", origin.as_str()), ("Cookie", cookie.as_str()), ("X-Noexp-CSRF", csrf.as_str())];
 
     // Deterministic 17-turn gateway script: Research(5) + Engineer-Rework(7) + Ops-Cron(5)
@@ -280,7 +280,7 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
         .await
         .expect("start HTTP shell");
     let port = srv.port();
-    let (origin, cookie, csrf) = shell::unlock(port, srv.bootstrap_token()).await;
+    let (origin, cookie, csrf) = shell::open_session(port).await;
     let auth_headers = [("Origin", origin.as_str()), ("Cookie", cookie.as_str()), ("X-Noexp-CSRF", csrf.as_str())];
 
     // === Scenario 4: Feedback + Telemetry Ingest + Monitor Hotspot Dual-Shell Parity ===

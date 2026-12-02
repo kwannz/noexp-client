@@ -196,7 +196,7 @@ test("[Goal-3B] CHANGELOG.md, README.md, locales/*Ext trilingual parity, goalP3K
   // README covers new v0.3.0 capabilities & links CHANGELOG
   for (const term of [
     "docs/CHANGELOG.md",
-    "Web Unlock",
+    "Web session",
     "Feedback",
     "Skills Library",
     "Scheduled Tasks",

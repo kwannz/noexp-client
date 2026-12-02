@@ -70,24 +70,8 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "nav.toggleFeedbackAria": "切換問題回饋面板",
   "toast.reportIssue": "一鍵回饋",
 
-  "auth.unlockTitle": "解鎖 Web 工作區",
-  "auth.unlockSubtitle": "本機 noexp 服務需要驗證工作階段存取口令後才能執行操作。",
-  "auth.terminalHintTitle": "如何取得存取口令",
-  "auth.terminalHintBody":
-    "在啟動 `noexp server` 的終端裡，複製 Open 開頭的整條一次性連結，或 Manual Web unlock code 後面的口令，貼到下面即可。",
-  "auth.codeLabel": "存取口令",
-  "auth.codePlaceholder": "貼上一次性連結或存取口令…",
-  "auth.tokenPlaceholder": "貼上存取權杖...",
-  "auth.showCode": "顯示口令",
-  "auth.hideCode": "隱藏口令",
-  "auth.unlockButton": "解鎖工作階段",
-  "auth.unlocking": "正在驗證存取口令…",
-  "auth.retryButton": "重新嘗試",
-  "auth.emptyCodeError": "請輸入終端列印的存取口令。",
-  "auth.invalidToken": "存取權杖無效或已過期。",
+  "auth.sessionRenewHint": "重新整理頁面即可自動建立新的工作階段。",
   "auth.sessionExpiredNote": "目前工作階段已過期或缺少有效 Cookie（{code}）。",
-  "auth.localOnlyNote":
-    "存取口令僅在 127.0.0.1 本機驗證，並透過 HttpOnly 工作階段 Cookie 維持登入態。",
 
   "feedback.drawerTitle": "問題回報與追蹤",
   "feedback.title": "回饋與報錯收件匣",
@@ -711,6 +695,5 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "ask.declinedToast": "已拒絕此操作",
   "ask.why.collaborateCommand": "協作模式下，執行以下命令前需要你的確認：{cmd}",
   "ask.why.sandboxUnavailable": "系統沙箱不可用（{reason}），每條命令執行前都需要你明確確認。",
-  "auth.invalidCodeError": "存取口令無效或已過期，請核對啟動終端輸出後重試。",
   "models.syncedToast": "已同步 {count} 個模型",
 };

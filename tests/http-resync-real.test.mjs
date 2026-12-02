@@ -75,7 +75,7 @@ test("[UI-Audit-10] HTTP transport accepts lower live stream IDs after a real se
       } });
     }
 
-    await client.exchangeAccessCode(prior.bootstrapToken);
+    await client.ensureSession();
     const firstPalace = await createPalace();
     stopListening = await client.listen("memory:remembered", ({ entry }) => received.push(entry.content));
     await waitFor(() => requests.length === 1, "The client should connect to the original SSE stream");
@@ -87,7 +87,7 @@ test("[UI-Audit-10] HTTP transport accepts lower live stream IDs after a real se
 
     destination = fresh;
     cookie = "";
-    await client.exchangeAccessCode(fresh.bootstrapToken);
+    await client.ensureSession(true);
     const nextPalace = await createPalace();
     const initial = await client.replayEvents({ sinceId: 0 });
     assert.ok(initial.headStreamId < before.headStreamId);

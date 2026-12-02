@@ -67,7 +67,7 @@
 | `GRD` | 护栏与问用户 | 固定/默认/用户规则求值、SSRF 站点策略、`AskGate` 队列 |
 | `TOL` | 工具与委派 | 工具参数校验、`request_capability`、`delegate` 子运行与证据核验 |
 | `APP` | 装配、通知、日志 | 依赖装配、`Command` 分发、`Notice` 广播、日志安装、`diagnose` 自检 |
-| `SRV` | HTTP 壳 | 本机 HTTP 服务监听、一次性令牌换 Cookie、CSRF、SSE 流 |
+| `SRV` | HTTP 壳 | 本机 HTTP 服务监听、自动签发会话 Cookie、CSRF、SSE 流（无口令，见 ADR-011） |
 | `IPC` | 桌面壳 | Tauri 命令桥接与事件转发 |
 | `UI` | 前端 | React 视图与前端交互错误（后接功能名） |
 | `CTX` | 上下文与压缩 | 窗口预算估算、模型校准系数、四级压缩与段恢复 |

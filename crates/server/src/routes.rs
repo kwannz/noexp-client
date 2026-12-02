@@ -23,7 +23,7 @@ use tokio::sync::watch;
 
 use app::{AppContext, SequencedStreamEvent};
 
-use crate::auth::{exchange_handler, logout_handler, session_handler, AuthManager};
+use crate::auth::{logout_handler, session_handler, AuthManager};
 use crate::middleware::{host_and_origin_guard, HostOriginPolicy};
 use crate::preview::preview_sandbox_handler;
 use crate::routes_monitor::{
@@ -43,7 +43,6 @@ pub struct ServerState {
 
 pub(crate) fn build_router(state: ServerState, policy: HostOriginPolicy) -> Router {
     Router::new()
-        .route("/api/auth/exchange", post(exchange_handler))
         .route("/api/auth/session", get(session_handler))
         .route("/api/auth/logout", post(logout_handler))
         .route("/api/command", post(command_handler).layer(axum::extract::DefaultBodyLimit::max(6 * 5 * 1024 * 1024 + 65536)))
