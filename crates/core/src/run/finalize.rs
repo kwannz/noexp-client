@@ -458,6 +458,7 @@ Provide a concise final wrap-up summarizing what was verified so far, explicitly
                 input,
                 &[],
                 0,
+                false,
                 prepared,
                 reasoning_timer,
                 trace,

@@ -323,6 +323,10 @@ pub struct ToolCallRequest {
     pub name: String,
     pub arguments: String,
 }
+/// The code of a model request the gateway refused because its input is larger than the
+/// model's context window (CTX-OVF-01, pi `isContextOverflow`). The gateway client classifies it;
+/// the run engine compacts once and retries once on it.
+pub const CONTEXT_OVERFLOW_CODE: &str = "NET-018";
 #[derive(Debug)]
 pub struct StreamAttemptError {
     pub error: AppError,
@@ -347,6 +351,9 @@ pub struct StreamAttemptOutput {
     pub cancelled: bool,
     pub output_limited: bool,
     pub responses_output: Vec<Value>,
+    /// pi's silent overflow: the gateway answered, but reported more input tokens for the last
+    /// request than the model's published window holds, so it may have dropped part of it.
+    pub context_overflow: bool,
 }
 pub struct ModelStreamRequest<'a> {
     pub directory_wait: std::time::Duration,

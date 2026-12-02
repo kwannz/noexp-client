@@ -1150,9 +1150,30 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 
 <a id="ctx-ovf-01"></a>
 
-### CTX-OVF-01（ADR-018 P1，未完成）：超窗时压缩并只重试一次
+### CTX-OVF-01（ADR-018 P1，待真机验收）：超窗时压缩并只重试一次
 
-缺陷 #1。`net/src/protocol.rs` 加超窗分类；按 pi 用 `context_edit`（`context_edits` 表，v046）把失败尝试移出上下文，压缩一次、重试一次，第二次失败给出明确错误。回环对端经真实套接字返回 `context_length_exceeded`。依赖 CTX-TRIG-01。
+缺陷 #1 与 ADR-018 F。原先网关以 `context_length_exceeded` 拒绝请求时，`net/src/protocol.rs` 只把它归为“用户可修复”，运行直接失败；HTTP 非 2xx 的回复体不读，`HTTP 400` 里的超窗说明看不到；网关接受了超窗请求（实报输入大于窗口）也没有任何提示。
+
+- **超窗分类（pi `isContextOverflow`）。** `net/src/protocol.rs` 加 pi 的超窗正则表（28 条，Rust `regex` 不支持环视，`request_too_large` 的边界改写为显式字符类）与非超窗排除表（限流、`Throttling error:` 前缀），再加结构化标签 `context_length_exceeded`、`request_too_large`、`model_context_window_exceeded`。HTTP 200 的错误信封、SSE `response.failed`/`error` 事件、HTTP 非 2xx 都经过它：`sse.rs` 现在读取非 2xx 回复体（最多等 5 秒，保留前 600 字），把网关的原因接在 `Gateway returned HTTP 400…: ` 之后，读不到时记 `NET-019` 警告并只报状态；HTTP 413 一律视为超窗（pi）。超窗统一产生 `kernel::CONTEXT_OVERFLOW_CODE`（`NET-018`，用户可修复，不按传输重试）。pi 针对 Cerebras 的无回复体 400 规则只适用于该提供方，未移植。
+- **静默超窗（pi case 2）。** `responses::attempt` 保留目录里的模型规格；回复成功、未取消，且最后一个请求实报的 `input_tokens` 大于模型公布的窗口（估算窗口不算）时，`StreamAttemptOutput.context_overflow` 为真，net 记 `NET-023`。核心在流式成功后记 `CTX-021` 警告与 trace，并发一条非终止提示（三语）。按 pi 不重试已完成的回复；之后的检查点（工具批后或运行后）会因实报值超过阈值而压缩。
+- **压缩一次、重试一次（pi `_checkCompaction` 溢出分支）。** `stream_turn_with_retry` 新增 `defer_overflow`：只有根运行的代理循环传 `true`。没有任何输出（正文和推理都为空）时的超窗不在流式循环里报错，交回 `run/overflow_recovery.rs`：
+  - 自动压缩关闭：按 pi 不恢复，按原样报 `NET-018` 并结束运行。
+  - 本运行第一次超窗：发 `CTX-019` 非终止提示（三语），记 trace，立即压缩（`agent_loop.rs` 的 `compact_run_context`，与工具批后检查共用，不经阈值判断），重新编译提示词、保留本运行自己的条目，再发一次请求。
+  - 已重试过一次再超窗、或本运行此前的压缩没有减少上下文、或这次压缩没减少：以 `CTX-020` 结束运行，文案用 pi 的 “Context overflow recovery failed after one compact-and-retry attempt…”；取消压缩按取消处理。
+  - 子运行、直接委派、收尾请求不做恢复（传 `false`），超窗按 `NET-018` 报错；子运行在工具循环里本来就按 CTX-TRIG-01 收尾。
+- **`context_edit`（v046）。** 新表 `context_edits`（目标消息、`omitted`、原因 `context_overflow`/`user`、运行 id、时间），同一消息以最新一行为准；每写一行都把对话的 `context_epoch` 加一，旧 usage 作废（pi）。读取消息节点时 `muted_from_context` = 用户静音列 或 最新编辑为移出（`store/src/context_edits.rs` 的 SQL 表达式，三处读取共用）。用户取消静音一条被编辑移出的消息时追加一条 `user` 恢复行。新端口方法 `Store::omit_from_context`。
+- **与 pi 的差异：失败尝试何时移出。** pi 先把失败的助手消息落盘，再用 `context_edit(null)` 移出、压缩、重试。noexp 一次运行只有一条回复，运行结束时才写入；没有输出的超窗尝试在重试前没有留下任何内容，重试也不会带上它，所以重试前没有可移出的东西。若重试成功，回复就是成功内容，不能被移出。因此编辑在运行最终以 `CTX-020` 结束、且回复保留了本运行前几步的文字时才写：这条回复留在历史里（界面显示为排除出上下文），之后的请求不再发送它，用户可取消静音恢复。写入失败记 `CTX-020` 警告并发非终止提示，不吞掉。
+- **界面。** `src/core/errors/index.ts` 给 `NET-018`、`CTX-019`、`CTX-020`、`CTX-021` 各自的说明与下一步，新增 `error.contextOverflow*`、`error.contextOverflowRetry*`、`error.contextOverflowFailed*`、`error.contextSilentOverflow*`（三语，用词按术语表“压缩”“排除出上下文”），不再落到通用网络错误。
+
+测试（先写、改动前失败）：`run::tests_context_overflow` 三条，回环 Responses 对端经真实套接字流式返回 `response.failed` + `context_length_exceeded`。改动前三条都失败（错误码是 `NET-001`，没有重试）。
+- `an_overflow_before_any_output_compacts_once_and_retries_once`：工具批后超窗 → 压缩请求 → 一次重试；共 4 个请求，重试的输入带摘要、不带最旧历史、带本运行的工具调用与输出；只有一条非终止 `CTX-019`。
+- `a_second_overflow_fails_clearly_and_its_reply_leaves_the_context`：第一步回文字加工具调用，之后两次超窗；运行以终止 `CTX-020` 结束，恰好 4 个请求；回复文字留在历史且读作已排除；下一次运行的请求里没有这段文字；取消静音后读作未排除，纪元升高。
+- `with_automatic_compaction_off_an_overflow_fails_without_a_retry`：只发 1 个请求，错误码 `NET-018`，没有压缩段。
+- net：`the_pattern_table_names_overflows_and_leaves_throttling_alone`（pi 文档里的各家原文与排除项）；`overflows_are_named_from_status_body_event_and_reported_usage`（真实 HTTP：400 回复体、413、SSE 失败事件、非超窗 400 显示网关原因、实报 1,100,000 输入为静默超窗、1,000 不是）。
+- store：`v046_adds_context_edits_to_a_v048_database_and_the_latest_edit_wins`，真实 v048 SQLite 文件（未跑 v046）升级后保留消息与用户静音，移出、跨对话拒绝、取消静音恢复、纪元升高。
+- `tests/errors.test.mjs` 新增四个错误码的本地化说明；i18n 快照与来源注释更新。
+
+真机验收未做：没有在运行中的应用里对 ai.noexp.net 触发真实超窗（需要超过 1,050,000 token 的上下文或可设置较小窗口的模型），也没有看过提示、失败提示与排除出上下文标记在桌面版和浏览器版的显示。状态为“代码完成，待真机验收”。
 
 <a id="ctx-cache-01"></a>
 

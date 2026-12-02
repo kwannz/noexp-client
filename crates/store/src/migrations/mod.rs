@@ -39,6 +39,7 @@ mod v040_conversation_ssh_host;
 mod v043_group_bots;
 mod v044_drop_rolling_summary;
 mod v045_run_request_usage;
+mod v046_context_edits;
 mod v048_compaction_settings;
 
 pub struct Migration {
@@ -224,7 +225,12 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "run_request_usage",
         apply: v045_run_request_usage::apply,
     },
-    // v046-v047 are reserved for CTX-OVF-01 and CTX-ITEMS-01.
+    Migration {
+        version: 46,
+        name: "context_edits",
+        apply: v046_context_edits::apply,
+    },
+    // v047 is reserved for CTX-ITEMS-01.
     Migration {
         version: 48,
         name: "compaction_settings",

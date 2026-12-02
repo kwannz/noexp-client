@@ -4,6 +4,8 @@ mod availability;
 mod continuation;
 #[path = "../../tests/http/mod.rs"]
 mod http;
+#[path = "tests/overflow.rs"]
+mod overflow;
 #[path = "tests/transport.rs"]
 mod transport;
 

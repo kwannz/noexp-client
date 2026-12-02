@@ -252,6 +252,7 @@ pub(crate) async fn stream(
         merged.tool_calls = next.tool_calls;
         merged.cancelled = next.cancelled;
         merged.output_limited = next.output_limited;
+        merged.context_overflow = next.context_overflow;
     }
     Ok(merged)
 }
@@ -267,14 +268,14 @@ async fn attempt(
         + crate::sse::effective_first_byte_timeout(client.first_byte_timeout)
             .saturating_sub(req.directory_wait);
     let idle = client.chunk_idle_timeout;
-    match wait(
+    let spec = match wait(
         client.model_spec(req.config, req.model, false),
         cancel,
         deadline.into(),
     )
     .await
     {
-        Wait::Ready(Ok(_)) => {}
+        Wait::Ready(Ok(spec)) => spec,
         Wait::Ready(Err(error)) => {
             return Err(StreamAttemptError {
                 error,
@@ -290,8 +291,8 @@ async fn attempt(
             return Err(Accumulator::default()
                 .transport_error("Gateway first-byte timeout while verifying model availability"))
         }
-    }
-    match req.config.gateway_transport {
+    };
+    let mut output = match req.config.gateway_transport {
         kernel::GatewayTransport::Http => {
             stream_http(client, req, origin, deadline, idle, cancel, emit).await
         }
@@ -313,7 +314,22 @@ async fn attempt(
                 }
             }
         }
+    }?;
+    output.context_overflow = !output.cancelled
+        && output
+            .request_usages
+            .last()
+            .is_some_and(|usage| crate::protocol::is_silent_overflow(usage, &spec));
+    if output.context_overflow {
+        tracing::warn!(
+            code = "NET-023",
+            model = %spec.id,
+            window = ?spec.context_window,
+            input = ?output.request_usages.last().and_then(|usage| usage.prompt_tokens),
+            "The gateway answered a request whose reported input exceeds the model's window"
+        );
     }
+    Ok(output)
 }
 
 enum Wait<T> {

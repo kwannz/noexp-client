@@ -1,6 +1,7 @@
 pub mod builtin_skills;
 mod chat_drafts;
 mod compaction;
+mod context_edits;
 mod conversations;
 mod fanout;
 mod feedback_monitor;

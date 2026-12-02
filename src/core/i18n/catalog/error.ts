@@ -196,6 +196,46 @@ export const errorCatalog = {
     zhCN: "请从更早的消息开启侧聊，或缩短当前消息。聊天历史已保留。",
     zhTW: "請從更早的訊息開啟側聊，或縮短目前訊息。聊天歷史已保留。",
   },
+  "error.contextOverflow.summary": {
+    en: "The model refused this request: it is larger than the model's context window.",
+    zhCN: "模型拒绝了这次请求：内容超出了模型的上下文窗口。",
+    zhTW: "模型拒絕了這次請求：內容超出了模型的上下文視窗。",
+  },
+  "error.contextOverflow.next": {
+    en: "Compact the conversation in the context panel, exclude long messages from the context, or switch to a model with a larger window. With automatic compaction on, a reply compacts and retries once by itself.",
+    zhCN: "请在上下文面板压缩对话、把较长的消息排除出上下文，或换用窗口更大的模型。开启自动压缩时，回复会自行压缩并重试一次。",
+    zhTW: "請在上下文面板壓縮對話、把較長的訊息排除出上下文，或換用視窗更大的模型。開啟自動壓縮時，回覆會自行壓縮並重試一次。",
+  },
+  "error.contextOverflowRetry.summary": {
+    en: "The request was larger than the model's context window.",
+    zhCN: "这次请求超出了模型的上下文窗口。",
+    zhTW: "這次請求超出了模型的上下文視窗。",
+  },
+  "error.contextOverflowRetry.next": {
+    en: "Compacting the conversation and retrying once. The original messages are kept and can be restored.",
+    zhCN: "正在压缩对话并重试一次。原文保留，可以恢复。",
+    zhTW: "正在壓縮對話並重試一次。原文保留，可以恢復。",
+  },
+  "error.contextOverflowFailed.summary": {
+    en: "Compacting and retrying once did not make the request fit the model's context window.",
+    zhCN: "压缩并重试一次后，请求仍超出模型的上下文窗口。",
+    zhTW: "壓縮並重試一次後，請求仍超出模型的上下文視窗。",
+  },
+  "error.contextOverflowFailed.next": {
+    en: "Any text this reply produced stays in the history but is excluded from the context. Exclude long messages, start a new chat, or switch to a model with a larger window.",
+    zhCN: "这条回复已产生的文字保留在历史中，但已排除出上下文。请把较长的消息排除出上下文、开启新对话，或换用窗口更大的模型。",
+    zhTW: "這則回覆已產生的文字保留在歷史中，但已排除出上下文。請把較長的訊息排除出上下文、開啟新對話，或換用視窗更大的模型。",
+  },
+  "error.contextSilentOverflow.summary": {
+    en: "The gateway reported more input for this request than the model's context window holds.",
+    zhCN: "网关回报这次请求的输入量超过了模型的上下文窗口。",
+    zhTW: "閘道回報這次請求的輸入量超過了模型的上下文視窗。",
+  },
+  "error.contextSilentOverflow.next": {
+    en: "Part of the context may have been left out of this reply. With automatic compaction on, the conversation is compacted at the next check.",
+    zhCN: "这条回复可能没有看到部分上下文。开启自动压缩时，对话会在下一次检查时压缩。",
+    zhTW: "這則回覆可能沒有看到部分上下文。開啟自動壓縮時，對話會在下一次檢查時壓縮。",
+  },
   "error.sideReference.summary": {
     en: "This reply belongs to the shared reference history.",
     zhCN: "这条回复属于共享的参考历史。",

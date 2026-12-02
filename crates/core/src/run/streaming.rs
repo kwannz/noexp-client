@@ -6,7 +6,7 @@ use tracing::Instrument;
 
 use kernel::{
     attempt_span, AppError, ErrorClass, EventSink, GatewayReportedUsage, GlobalConfig,
-    ModelStreamRequest, RunEvent, RunPhase, StreamAttemptOutput,
+    ModelStreamRequest, RunEvent, RunPhase, StreamAttemptOutput, CONTEXT_OVERFLOW_CODE,
 };
 
 use crate::run::concurrency::{is_rate_limit_error, CONCURRENCY_RECOVERY_SUCCESS_STREAK};
@@ -107,6 +107,7 @@ impl RunEngine {
         input: &[Value],
         tools: &[Value],
         max_retries: u32,
+        defer_overflow: bool,
         prepared: &mut PreparedRun,
         reasoning_timer: &mut ReasoningTimer,
         trace: &RunTraceRecorder<'_>,
@@ -123,6 +124,7 @@ impl RunEngine {
                 input,
                 tools,
                 max_retries,
+                defer_overflow,
                 prepared,
                 &timer_cell,
                 trace,
@@ -146,6 +148,7 @@ impl RunEngine {
         input: &[Value],
         tools: &[Value],
         max_retries: u32,
+        defer_overflow: bool,
         prepared: &mut PreparedRun,
         reasoning_timer: &Mutex<ReasoningTimer>,
         trace: &RunTraceRecorder<'_>,
@@ -163,6 +166,7 @@ impl RunEngine {
                     cancelled: true,
                     output_limited: false,
                     responses_output: Vec::new(),
+                    context_overflow: false,
                 });
             }
 
@@ -307,6 +311,16 @@ impl RunEngine {
                         sink.emit(RunEvent::UsageUpdate(usage_payload));
                         self.record_context_request_usage(prepared, &output, sink);
                     }
+                    if output.context_overflow {
+                        report_silent_overflow(
+                            prepared,
+                            &output,
+                            gateway_window,
+                            turn,
+                            trace,
+                            sink,
+                        );
+                    }
                     return Ok(output);
                 }
                 Err(attempt_err) => {
@@ -384,7 +398,7 @@ impl RunEngine {
                                         cancelled: true,
                                         output_limited: false,
                                         responses_output: Vec::new(),
-
+                                        context_overflow: false,
                                     });
                                 }
                             }
@@ -393,31 +407,38 @@ impl RunEngine {
                         continue;
                     }
 
-                    let retry_opt = if attempt > 0 { Some(attempt) } else { None };
-                    trace.record_error(
-                        RunPhase::Failed,
-                        turn,
-                        attempt,
-                        0,
-                        "attempt_failed",
-                        &attempt_err.error,
-                        match u32::try_from(elapsed_ms) {
-                            Ok(ms) => ms,
-                            Err(_) => u32::MAX,
-                        },
-                        0,
-                    );
+                    // CTX-OVF-01: an overflow before any output goes back to the agent loop,
+                    // which compacts once and retries once, or reports the failure itself.
+                    if defer_overflow
+                        && attempt_err.error.code() == CONTEXT_OVERFLOW_CODE
+                        && attempt_err.partial_content.is_empty()
+                        && attempt_err.partial_reasoning.is_empty()
+                    {
+                        trace.record(
+                            RunPhase::Streaming,
+                            turn,
+                            attempt,
+                            0,
+                            "context_overflow",
+                            Some(CONTEXT_OVERFLOW_CODE),
+                            attempt_err.error.to_string(),
+                        );
+                        return Err((attempt_err.error, String::new(), String::new()));
+                    }
                     // The gateway's own verdict (e.g. 401 is user-fixable) outranks the generic
                     // transport error class, so whole-run retries see an honest classification.
                     let class = attempt_err
                         .upstream_response_class
                         .unwrap_or_else(|| attempt_err.error.class());
-                    emit_app_error(sink, prepared, &attempt_err.error, class, retry_opt, true);
-                    emit_phase(
+                    report_stream_failure(
+                        trace,
                         sink,
                         prepared,
-                        RunPhase::Failed,
-                        Some(attempt_err.error.to_string()),
+                        turn,
+                        attempt,
+                        &attempt_err.error,
+                        class,
+                        elapsed_ms,
                     );
                     return Err((
                         attempt_err.error,
@@ -460,4 +481,81 @@ impl RunEngine {
         );
         Err((fallback_err, String::new(), String::new()))
     }
+}
+
+/// Records, shows and ends the run on a failed model request: the failure in the trace, a
+/// terminal error event, and the failed phase. The one place a request failure is reported.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn report_stream_failure(
+    trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
+    prepared: &PreparedRun,
+    turn: u32,
+    attempt: u32,
+    error: &AppError,
+    class: ErrorClass,
+    elapsed_ms: u64,
+) {
+    trace.record_error(
+        RunPhase::Failed,
+        turn,
+        attempt,
+        0,
+        "attempt_failed",
+        error,
+        u32::try_from(elapsed_ms).unwrap_or(u32::MAX),
+        0,
+    );
+    let retry_opt = (attempt > 0).then_some(attempt);
+    emit_app_error(sink, prepared, error, class, retry_opt, true);
+    emit_phase(sink, prepared, RunPhase::Failed, Some(error.to_string()));
+}
+
+/// pi's silent overflow: the gateway answered a request whose reported input is larger than the
+/// model's window. The reply is kept (pi compacts without retrying a completed reply; the next
+/// check compacts, as the reported context is past any threshold); the user is told that part
+/// of the context may have been dropped (`CTX-021`).
+fn report_silent_overflow(
+    prepared: &PreparedRun,
+    output: &StreamAttemptOutput,
+    gateway_window: Option<u32>,
+    turn: u32,
+    trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
+) {
+    let input = output
+        .request_usages
+        .last()
+        .and_then(|usage| usage.prompt_tokens);
+    let figures = match (input, gateway_window) {
+        (Some(input), Some(window)) => format!(
+            "{input} input tokens for this request, more than the model's window of {window}"
+        ),
+        _ => "more input tokens for this request than the model's window holds".to_string(),
+    };
+    let notice = AppError::coded(
+        "CTX-021",
+        ErrorClass::Transient,
+        format!(
+            "The gateway reported {figures}; part of the context may have been left out of this reply."
+        ),
+    )
+    .with_module(module_path!());
+    tracing::warn!(
+        code = "CTX-021",
+        run_id = %prepared.run_id,
+        input = ?input,
+        window = ?gateway_window,
+        "Silent context overflow: the reported input exceeds the model's window"
+    );
+    trace.record(
+        RunPhase::Streaming,
+        turn,
+        0,
+        0,
+        "silent_context_overflow",
+        Some("CTX-021"),
+        notice.to_string(),
+    );
+    emit_app_error(sink, prepared, &notice, notice.class(), None, false);
 }

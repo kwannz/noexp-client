@@ -35,6 +35,7 @@ use crate::run::loop_guard::LoopGuard;
 use crate::run::memory_recall::{
     maybe_auto_distill_level4_after_compaction, record_tool_untrusted_if_needed,
 };
+use crate::run::overflow_recovery::{OverflowRecovery, OverflowState};
 use crate::run::protocol_helpers::{estimate_response_items_tokens, response_input};
 use crate::run::queue_dispatcher::drain_injected_into_messages;
 use crate::run::runner::{PreparedRun, RunEngine, RunOutcome};
@@ -102,6 +103,15 @@ enum MidRunCompaction {
     Cancelled,
 }
 
+/// How a compaction inside the run ended.
+pub(super) enum RunCompaction {
+    /// Older history was summarised and the prompt compiled again.
+    Compacted,
+    Cancelled,
+    /// Nothing was summarised; the warning says why.
+    NotReduced(String),
+}
+
 impl RunEngine {
     pub(super) async fn run_agent_loop(&self, agent: AgentLoop<'_>) -> AppResult<RunOutcome> {
         let AgentLoop {
@@ -146,6 +156,7 @@ impl RunEngine {
         let _ledger_guard =
             register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
+        let mut overflow_retried = false;
         // Desktop screenshots are single-use model input: replaced after the turn that saw them.
         let mut shown_images: Vec<usize> = Vec::new();
 
@@ -162,6 +173,7 @@ impl RunEngine {
                     &input,
                     &tools,
                     max_retries,
+                    true,
                     &mut prepared,
                     &mut reasoning_timer,
                     trace,
@@ -177,6 +189,62 @@ impl RunEngine {
 
             let output = match turn_output {
                 Ok(out) => out,
+                // An overflow the streaming loop handed back unreported (no output yet).
+                Err((err, partial_content, partial_reasoning))
+                    if err.code() == kernel::CONTEXT_OVERFLOW_CODE
+                        && partial_content.is_empty()
+                        && partial_reasoning.is_empty() =>
+                {
+                    t_span.record("error_code", err.code());
+                    let recovered = self
+                        .recover_from_overflow(
+                            err,
+                            OverflowState {
+                                sources: &sources,
+                                config,
+                                prompt_len: &mut prompt_len,
+                                input: &mut input,
+                                shown_images: &mut shown_images,
+                                compiled: &mut compiled,
+                                mounted_palace_ids: &mounted_palace_ids,
+                                overflow_retried: &mut overflow_retried,
+                                compaction_failed: &mut compaction_failed,
+                                content: &total_content,
+                                reasoning: &total_reasoning,
+                            },
+                            &mut prepared,
+                            turn,
+                            trace,
+                            sink.as_ref(),
+                        )
+                        .await;
+                    match recovered {
+                        Ok(OverflowRecovery::Retry) => continue,
+                        Ok(OverflowRecovery::Cancelled) => {
+                            let dur = reasoning_timer.finish();
+                            return self.finalize_cancelled(
+                                &prepared,
+                                &total_content,
+                                &total_reasoning,
+                                dur,
+                                None,
+                                trace,
+                                tracked_sink.as_ref(),
+                            );
+                        }
+                        Err(err) => {
+                            partial_buf.set(&total_content, &total_reasoning);
+                            self.persist_partial_output(
+                                &prepared.run_id,
+                                &prepared.assistant_message_id,
+                                &total_content,
+                                &total_reasoning,
+                                "context_overflow",
+                            );
+                            return Err(err);
+                        }
+                    }
+                }
                 Err((err, partial_content, partial_reasoning)) => {
                     t_span.record("error_code", err.code());
                     let combined_content = combine_turn_text(&total_content, &partial_content);
@@ -739,6 +807,67 @@ impl RunEngine {
                 sources.local_window
             ),
         );
+        let compacted = self
+            .compact_run_context(
+                sources,
+                config,
+                prepared,
+                prompt_len,
+                input,
+                shown_images,
+                compiled,
+                mounted_palace_ids,
+                turn,
+                trace,
+                sink,
+            )
+            .await?;
+        match compacted {
+            RunCompaction::Compacted => Ok(MidRunCompaction::Continue),
+            RunCompaction::Cancelled => Ok(MidRunCompaction::Cancelled),
+            RunCompaction::NotReduced(warning) => {
+                *compaction_failed = true;
+                tracing::warn!(
+                    code = "CTX-016",
+                    run_id = %prepared.run_id,
+                    conversation_id = %prepared.conversation_id,
+                    warning = %warning,
+                    "Compaction after a batch of tool results did not reduce the context; continuing"
+                );
+                trace.record(
+                    RunPhase::CompilingPrompt,
+                    turn,
+                    0,
+                    0,
+                    "compaction_failed_continuing",
+                    Some("CTX-016"),
+                    warning.clone(),
+                );
+                emit_error(sink, prepared, &warning, None, false);
+                Ok(MidRunCompaction::Continue)
+            }
+        }
+    }
+
+    /// Summarises older history now and compiles the prompt again, keeping this run's own items
+    /// after it (CTX-TRIG-01). The check after a tool batch and the overflow recovery
+    /// (CTX-OVF-01) both compact through here.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn compact_run_context(
+        &self,
+        sources: &PromptSources<'_>,
+        config: &GlobalConfig,
+        prepared: &mut PreparedRun,
+        prompt_len: &mut usize,
+        input: &mut Vec<Value>,
+        shown_images: &mut [usize],
+        compiled: &mut CompiledPrompt,
+        mounted_palace_ids: &[String],
+        turn: u32,
+        trace: &RunTraceRecorder<'_>,
+        sink: &dyn EventSink,
+    ) -> AppResult<RunCompaction> {
+        let in_run_tokens = estimate_response_items_tokens(&input[*prompt_len..]);
         emit_phase(
             sink,
             prepared,
@@ -762,28 +891,10 @@ impl RunEngine {
         )
         .await?;
         if report.cancelled {
-            return Ok(MidRunCompaction::Cancelled);
+            return Ok(RunCompaction::Cancelled);
         }
         if let Some(warning) = report.warning {
-            *compaction_failed = true;
-            tracing::warn!(
-                code = "CTX-016",
-                run_id = %prepared.run_id,
-                conversation_id = %prepared.conversation_id,
-                warning = %warning,
-                "Compaction after a batch of tool results did not reduce the context; continuing"
-            );
-            trace.record(
-                RunPhase::CompilingPrompt,
-                turn,
-                0,
-                0,
-                "compaction_failed_continuing",
-                Some("CTX-016"),
-                warning.clone(),
-            );
-            emit_error(sink, prepared, &warning, None, false);
-            return Ok(MidRunCompaction::Continue);
+            return Ok(RunCompaction::NotReduced(warning));
         }
         let saved: u32 = report
             .segments_created
@@ -837,6 +948,6 @@ impl RunEngine {
         }
         *prompt_len = new_len;
         input.extend(own_items);
-        Ok(MidRunCompaction::Continue)
+        Ok(RunCompaction::Compacted)
     }
 }

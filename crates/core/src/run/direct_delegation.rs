@@ -365,6 +365,7 @@ impl RunEngine {
                 &input,
                 &[],
                 max_retries,
+                false,
                 prepared,
                 &mut reasoning_timer,
                 trace,

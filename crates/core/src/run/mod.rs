@@ -18,6 +18,7 @@ pub mod limits;
 pub mod loop_guard;
 mod managed_workspace;
 pub mod memory_recall;
+mod overflow_recovery;
 pub mod prepare;
 pub mod protocol_helpers;
 pub mod queue_dispatcher;
@@ -67,5 +68,7 @@ mod tests_compactor;
 mod tests_computer_tools;
 #[cfg(test)]
 mod tests_context_epoch;
+#[cfg(test)]
+mod tests_context_overflow;
 #[cfg(test)]
 mod tests_loop_and_retry;

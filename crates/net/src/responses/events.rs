@@ -566,6 +566,7 @@ impl<'a> Accumulator<'a> {
             responses_output: self.replay,
             cancelled,
             output_limited: self.output_limited,
+            context_overflow: false,
         })
     }
 }

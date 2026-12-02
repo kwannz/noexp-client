@@ -605,6 +605,30 @@ export function resolveErrorDisplay(
       nextStep: t("error.sideContext.next"),
     };
   }
+  if (code === "NET-018") {
+    return {
+      summary: t("error.contextOverflow.summary"),
+      nextStep: t("error.contextOverflow.next"),
+    };
+  }
+  if (code === "CTX-019") {
+    return {
+      summary: t("error.contextOverflowRetry.summary"),
+      nextStep: t("error.contextOverflowRetry.next"),
+    };
+  }
+  if (code === "CTX-020") {
+    return {
+      summary: t("error.contextOverflowFailed.summary"),
+      nextStep: t("error.contextOverflowFailed.next"),
+    };
+  }
+  if (code === "CTX-021") {
+    return {
+      summary: t("error.contextSilentOverflow.summary"),
+      nextStep: t("error.contextSilentOverflow.next"),
+    };
+  }
   if (code === "CTX-013") {
     return {
       summary: t("error.sideReference.summary"),

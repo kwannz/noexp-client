@@ -32,6 +32,8 @@ test.after(async () => {
 // added chat.cachedTokens and chat.reasoningTokens.
 // CTX-TRIG-01 added the settings.compaction* keys of the automatic compaction settings, reworded
 // usage.thresholdLegend (the meter now shows the run's real threshold) and added usage.compactionOff.
+// CTX-OVF-01 added error.contextOverflow*, error.contextOverflowRetry*, error.contextOverflowFailed*
+// and error.contextSilentOverflow* for the context overflow codes NET-018 and CTX-019 to CTX-021.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),
