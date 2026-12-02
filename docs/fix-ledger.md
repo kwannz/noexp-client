@@ -747,3 +747,13 @@ AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部�
 | `crates/core/src/tools/workspace_search.rs`（1,005） | 沙箱内、遵守 `.gitignore` 的文件遍历（含嵌套 `.gitignore` 解析与 `MAX_WALK_FILES`）移到私有子模块 `workspace_search/walk.rs`（689 / 336 行） |
 
 每次拆分后运行 `cargo build` 与所在 crate 的全部测试，均通过；测试数与拆分前相同（core 库 202 过 2 忽略；app 全部 45 个测试目标通过，`group_chat` 2 个、`group_chat_memory` 1 个）。拆分后全部 `.rs` 文件中最大的非 kernel 文件为 `crates/core/src/run/events.rs` 997 行。没有新增失败测试：行为不变，判据是规则 1 由 12 条降为 0 条。真机验收不适用（无产品行为变化）。
+
+<a id="crate-05"></a>
+
+### CRATE-05（审计 CRATE-05）：crate 依赖规则改读 `cargo metadata`，按真实包名和依赖类型检查
+
+审计指出 `pnpm check` 规则 3 的依赖检查只逐行解析精确的 `[dependencies]` 段：`[target.<cfg>.dependencies]`、`[dev-dependencies]`、`[build-dependencies]` 里的依赖完全看不见；`updater-http = { package = "reqwest" }` 这类重命名按别名比对，真实包名漏过；能力表也没有 `tokio-tungstenite` 和 `tauri-plugin-updater`。复核当前代码属实（`scripts/check.mjs` 的 `parseCargoDependencies`，`[` 开头的行只认 `[dependencies]`）。
+
+改动：清单部分移到新模块 `scripts/check-crate-deps.mjs`，由 `checkCrateDependencies` 接入；旧的 `parseCargoDependencies` 和 `check.mjs` 里的两张表删除，`scripts/check.mjs` 由 995 行变为 930 行。新规则在仓库根运行 `cargo metadata --format-version 1 --no-deps --offline`，对每个工作区成员的每条依赖按真实包名、依赖类型（normal/dev/build）和 target 检查：成员必须登记在 `CRATE_INTERNAL_ALLOWLIST`（未登记的新 crate 报错）；内部依赖只能指向允许表中的 crate（领域 crate 只到 `kernel`，`app`、`desktop`、`server` 为 ADR-007 记录的装配 crate）；能力表按包名或前缀匹配，网络新增 `tokio-tungstenite`、`tungstenite`，Tauri 外壳新增 `tauri-build` 与 `tauri-plugin-*` 前缀。dev-dependencies 同样受这些规则约束，只放行 `CRATE_DEV_DEPENDENCY_EXCEPTIONS` 里列出的现有测试边：`core` 测试用真实的 `drivers`/`net`/`store`，`server` 测试用真实的 `core`/`drivers`/`net`/`store`，`app` 测试直接打开 SQLite 文件核对写入（`rusqlite`）；这些边只进测试构建，不进产品构建，列表之外的 dev 依赖照常报错。发现项给出清单文件、依赖所在行、段名和别名。有 crate 清单但仓库根没有工作区 `Cargo.toml`、cargo 不在 PATH 或 `cargo metadata` 失败时，报一条错误并附原因，不跳过。进程派生只在 `drivers` 的源码扫描、密钥文件写入者检查和终端单一派生点检查不变。当前仓库 0 发现。
+
+测试：`tests/check-script.test.mjs` 新增 "[CRATE-05] crate-deps reads the real cargo metadata: …"，在临时目录建真实 cargo 工作区（不连网，`--no-deps --offline`）：与本仓库同形的工作区无发现；八个红样例各报出预期的文件、行号和消息——`[target.'cfg(unix)'.dependencies]` 里的内部依赖、`[dev-dependencies]` 里的内部依赖和数据库能力、`[build-dependencies]` 里的 `reqwest`、`http = { package = "reqwest" }` 与 `local_store = { package = "store" }` 两个重命名、`tokio-tungstenite`、`tauri-plugin-updater`、未登记的工作区成员；没有根工作区时报错；PATH 中没有 cargo 时 CLI 退出 1 并说明原因。换回旧的 `check.mjs` 时该测试失败（target 段样例 0 条发现），改后通过。原有两个依赖规则夹具（"synthetic violations" 与 PALACE-KEY-01）改为真实 cargo 工作区，断言不变。纯检查工具改动，产品行为无变化，真机验收不适用。

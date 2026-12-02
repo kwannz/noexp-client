@@ -322,7 +322,7 @@ flowchart TD
   Drivers --> Kernel
 ```
 
-上图来自当前 Cargo 装配和 `scripts/check.mjs` 的允许表。同层 `core`、`net`、`store`、`drivers` 的生产依赖只指向公共 `kernel`。core 层级顺序为 orchestrate → run → prompt/tools → guard/context。装配例外与仓库规则的差异见 ADR-007。
+上图来自当前 Cargo 装配和 `scripts/check-crate-deps.mjs` 的允许表（经 `cargo metadata` 读取，CRATE-05）。同层 `core`、`net`、`store`、`drivers` 的生产依赖只指向公共 `kernel`。core 层级顺序为 orchestrate → run → prompt/tools → guard/context。装配例外与仓库规则的差异见 ADR-007。
 
 ### 权威实现与状态归属
 
@@ -370,7 +370,7 @@ ComputerDriver 只由桌面装配入口创建；HTTP 与普通 AppContext 没有
 
 #### ADR-007 装配依赖与仓库规则待对齐
 
-仓库规则写明 crate 之间只依赖公共 `kernel`。当前 Cargo 依赖与静态检查同时保留了两处装配例外。第一处由 `app` 引用 `core`、`store`、`net`、`drivers`，第二处由 `desktop` 和 `server` 引用 `app`。领域 crate 的生产依赖方向与关系图一致。脚本允许某条边只能证明检查器接受它，仓库规则的文字仍然有效。GOV-01 需要收敛实现或由维护者明确装配例外，当前按待确认差异记录。[工程规则](../AGENTS.md) · [静态允许表](../scripts/check.mjs) · [App 装配依赖](../crates/app/Cargo.toml)
+仓库规则写明 crate 之间只依赖公共 `kernel`。当前 Cargo 依赖与静态检查同时保留了两处装配例外。第一处由 `app` 引用 `core`、`store`、`net`、`drivers`，第二处由 `desktop` 和 `server` 引用 `app`。领域 crate 的生产依赖方向与关系图一致。脚本允许某条边只能证明检查器接受它，仓库规则的文字仍然有效。GOV-01 需要收敛实现或由维护者明确装配例外，当前按待确认差异记录。[工程规则](../AGENTS.md) · [静态允许表](../scripts/check-crate-deps.mjs) · [App 装配依赖](../crates/app/Cargo.toml)
 
 #### ADR-008 关联聊天复用对话与运行状态
 

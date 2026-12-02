@@ -26,6 +26,23 @@ import { checkErrorCodeMeanings } from "../scripts/check-error-codes.mjs";
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/check.mjs");
 
+/** A real cargo workspace under `root/crates/<name>`; `crates` maps each member to the manifest text after `[package]`. */
+async function writeCargoWorkspace(root, crates) {
+  const names = Object.keys(crates);
+  await writeFile(
+    path.join(root, "Cargo.toml"),
+    `[workspace]\nresolver = "2"\nmembers = [${names.map((n) => `"crates/${n}"`).join(", ")}]\n`,
+  );
+  for (const name of names) {
+    await mkdir(path.join(root, "crates", name, "src"), { recursive: true });
+    await writeFile(
+      path.join(root, "crates", name, "Cargo.toml"),
+      `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${crates[name]}`,
+    );
+    await writeFile(path.join(root, "crates", name, "src", "lib.rs"), "", { flag: "a" });
+  }
+}
+
 test("pnpm check CLI enforces all 8 Stage 3 gates with 0 errors and 0 warnings on current repository", async () => {
   const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--json"], {
     cwd: path.resolve("."),
@@ -171,10 +188,12 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     // 2. Crate dependency allowlist + process spawn outside drivers (allowed inside drivers & #[cfg(test)])
     await mkdir(path.join(tmp, "crates", "core", "src", "tools"), { recursive: true });
     await mkdir(path.join(tmp, "crates", "drivers", "src"), { recursive: true });
-    await writeFile(
-      path.join(tmp, "crates", "core", "Cargo.toml"),
-      `[package]\nname = "core"\n\n[dependencies]\nkernel = { path = "../kernel" }\nstore = { path = "../store" }\nreqwest = "0.12"\n`
-    );
+    await writeCargoWorkspace(tmp, {
+      kernel: "",
+      store: "",
+      core: `\n[dependencies]\nkernel = { path = "../kernel" }\nstore = { path = "../store" }\nreqwest = "0.12"\n`,
+      drivers: `\n[dependencies]\nkernel = { path = "../kernel" }\n`,
+    });
     await writeFile(
       path.join(tmp, "crates", "core", "src", "tools", "bad_tool.rs"),
       [
@@ -183,10 +202,6 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
         `#[cfg(test)]`,
         `mod tests { fn ok() { let _c = std::process::Command::new("echo"); } }`,
       ].join("\n")
-    );
-    await writeFile(
-      path.join(tmp, "crates", "drivers", "Cargo.toml"),
-      `[package]\nname = "drivers"\n\n[dependencies]\nkernel = { path = "../kernel" }\n`
     );
     await writeFile(
       path.join(tmp, "crates", "drivers", "src", "ok.rs"),
@@ -735,9 +750,9 @@ test("[PALACE-KEY-01] crate-deps lets only the single secret store and the palac
   const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-secret-files-"));
   try {
     const call = 'fn key() { let _s = KeyringSecretStore::for_file_backend(dir.join(".k")); }\n';
+    await writeCargoWorkspace(tmp, { store: "", app: "" });
     for (const crate of ["store", "app"]) {
       await mkdir(path.join(tmp, "crates", crate, "src", "memory"), { recursive: true });
-      await writeFile(path.join(tmp, "crates", crate, "Cargo.toml"), `[package]\nname = "${crate}"\n`);
     }
     await writeFile(path.join(tmp, "crates", "store", "src", "secrets.rs"), `pub ${call}`);
     await writeFile(path.join(tmp, "crates", "store", "src", "memory", "embedded.rs"), call);
@@ -806,6 +821,115 @@ test("[LINT-FMT-01] check rule 17 runs cargo fmt --check on a real cargo project
     await assert.rejects(
       execFileAsync(process.execPath, [scriptPath], { cwd: tmp, env: { ...process.env, PATH: noTools } }),
       (error) => error.code === 1 && /cargo fmt could not run: `cargo` was not found on PATH/.test(error.stdout),
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+    await rm(noTools, { recursive: true, force: true });
+  }
+});
+
+test("[CRATE-05] crate-deps reads the real cargo metadata: target, dev and build sections, renamed packages and the full capability table are checked, and the gate fails when cargo cannot read the manifests", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-cargo-metadata-"));
+  const noTools = await mkdtemp(path.join(os.tmpdir(), "noexp-check-cargo-metadata-path-"));
+  // The current policy on a workspace shaped like this repository: no findings.
+  const workspace = {
+    kernel: "",
+    store: `\n[dependencies]\nkernel = { path = "../kernel" }\nrusqlite = "0.32"\nkeyring = "3"\n`,
+    net: `\n[dependencies]\nkernel = { path = "../kernel" }\nreqwest = "0.12"\nupdater-http = { package = "reqwest", version = "0.13", optional = true }\ntokio-tungstenite = "0.30"\n`,
+    drivers: `\n[dependencies]\nkernel = { path = "../kernel" }\n\n[target.'cfg(unix)'.dependencies]\nrustix = "1"\n`,
+    core: `\n[dependencies]\nkernel = { path = "../kernel" }\n\n[dev-dependencies]\ndrivers = { path = "../drivers" }\nnet = { path = "../net" }\nstore = { path = "../store" }\n`,
+    app: `\n[dependencies]\nkernel = { path = "../kernel" }\nstore = { path = "../store" }\nnet = { path = "../net" }\ndrivers = { path = "../drivers" }\ncore = { path = "../core" }\n\n[dev-dependencies]\nrusqlite = "0.32"\n`,
+    desktop: `\n[build-dependencies]\ntauri-build = "2"\n\n[dependencies]\napp = { path = "../app" }\nkernel = { path = "../kernel" }\ntauri = "2"\ntauri-plugin-updater = "2"\n`,
+    server: `\n[dependencies]\napp = { path = "../app" }\nkernel = { path = "../kernel" }\naxum = "0.8"\n\n[dev-dependencies]\nnoexp_core = { package = "core", path = "../core" }\nstore = { path = "../store" }\n`,
+  };
+  const variant = async (name, overrides) => {
+    const root = path.join(tmp, name);
+    await mkdir(root);
+    await writeCargoWorkspace(root, { ...workspace, ...overrides });
+    const result = await checkCrateDependencies(root);
+    assert.equal(result.severity, "error");
+    return result.findings.map((f) => `${f.file}:${f.line} ${f.message}`);
+  };
+  try {
+    assert.deepEqual(await variant("clean", {}), []);
+
+    // Each case below passed the old `[dependencies]`-only parser unseen.
+    const cases = [
+      [
+        "target-section",
+        { core: `${workspace.core}\n[target.'cfg(unix)'.dependencies]\nstore = { path = "../store" }\n` },
+        [/^crates\/core\/Cargo\.toml:15 crate 'core' is not allowed to depend on internal crate 'store' in \[target\.'cfg\(unix\)'\.dependencies\]$/],
+      ],
+      [
+        "dev-section",
+        { drivers: `${workspace.drivers}\n[dev-dependencies]\nstore = { path = "../store" }\n` },
+        [/^crates\/drivers\/Cargo\.toml:13 crate 'drivers' is not allowed to depend on internal crate 'store' in \[dev-dependencies\]$/],
+      ],
+      [
+        "dev-capability",
+        { core: `${workspace.core}rusqlite = "0.32"\n` },
+        [/^crates\/core\/Cargo\.toml:13 capability 'database' \('rusqlite', \[dev-dependencies\]\) is only allowed in \[store\], found in 'core'$/],
+      ],
+      [
+        "build-section",
+        { core: `${workspace.core}\n[build-dependencies]\nreqwest = "0.12"\n` },
+        [/^crates\/core\/Cargo\.toml:15 capability 'network' \('reqwest', \[build-dependencies\]\) is only allowed in \[net, server\], found in 'core'$/],
+      ],
+      [
+        "renamed-packages",
+        {
+          core: `\n[dependencies]\nkernel = { path = "../kernel" }\nhttp = { package = "reqwest", version = "0.12" }\nlocal_store = { package = "store", path = "../store" }\n`,
+        },
+        [
+          /^crates\/core\/Cargo\.toml:8 capability 'network' \('reqwest' \(as 'http'\), \[dependencies\]\) is only allowed in \[net, server\], found in 'core'$/,
+          /^crates\/core\/Cargo\.toml:9 crate 'core' is not allowed to depend on internal crate 'store' \(as 'local_store'\) in \[dependencies\]$/,
+        ],
+      ],
+      [
+        "websocket-capability",
+        { drivers: `${workspace.drivers}tokio-tungstenite = "0.30"\n` },
+        [/^crates\/drivers\/Cargo\.toml:11 capability 'network' \('tokio-tungstenite', \[target\.'cfg\(unix\)'\.dependencies\]\) is only allowed in \[net, server\], found in 'drivers'$/],
+      ],
+      [
+        "tauri-plugin-capability",
+        { app: `${workspace.app}tauri-plugin-updater = "2"\n` },
+        [/^crates\/app\/Cargo\.toml:15 capability 'tauri-shell' \('tauri-plugin-updater', \[dev-dependencies\]\) is only allowed in \[desktop\], found in 'app'$/],
+      ],
+      [
+        "unregistered-member",
+        { extra: `\n[dependencies]\nkernel = { path = "../kernel" }\n` },
+        [/^crates\/extra\/Cargo\.toml:1 workspace crate 'extra' is not in the crate dependency allowlist/],
+      ],
+    ];
+    for (const [name, overrides, expected] of cases) {
+      const findings = await variant(name, overrides);
+      assert.equal(findings.length, expected.length, `${name}: ${JSON.stringify(findings)}`);
+      expected.forEach((re, i) => assert.match(findings[i], re, name));
+    }
+
+    // Crate manifests without a workspace root: cargo cannot read them, so the gate fails.
+    const noRoot = path.join(tmp, "no-root");
+    await mkdir(path.join(noRoot, "crates", "core", "src"), { recursive: true });
+    await writeFile(
+      path.join(noRoot, "crates", "core", "Cargo.toml"),
+      `[package]\nname = "core"\n\n[dependencies]\nreqwest = "0.12"\n`,
+    );
+    const noRootFindings = (await checkCrateDependencies(noRoot)).findings;
+    assert.equal(noRootFindings.length, 1);
+    assert.match(
+      noRootFindings[0].message,
+      /^cargo metadata could not read the crate manifests: the repository root has no workspace Cargo\.toml\./,
+    );
+
+    // cargo not on PATH: the CLI exits 1 and says why instead of passing unchecked.
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], {
+        cwd: path.join(tmp, "clean"),
+        env: { ...process.env, PATH: noTools },
+      }),
+      (error) =>
+        error.code === 1 &&
+        /Cargo\.toml:0 +cargo metadata could not read the crate manifests: `cargo` was not found on PATH/.test(error.stdout),
     );
   } finally {
     await rm(tmp, { recursive: true, force: true });
