@@ -313,7 +313,34 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
         `export function realCaller() { return SINGLE_FILE_ONLY; }`,
       ].join("\n"),
     );
+    // A multi-line `pub use` block re-exports but does not call: its continuation lines
+    // must not count as production callers (CORE-07).
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "reexported.rs"),
+      [
+        `pub fn reexported_test_only_helper() -> usize { 7 }`,
+        `pub fn reexported_and_called() -> usize { 8 }`,
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "reexports.rs"),
+      [
+        `pub use crate::reexported::{`,
+        `    reexported_and_called,`,
+        `    reexported_test_only_helper,`,
+        `};`,
+        `pub(crate) fn uses_reexport() -> usize { reexported_and_called() }`,
+      ].join("\n"),
+    );
     const exportsReport = await checkTestOnlyPublicExports(tmp, stripRustTestModules);
+    assert.ok(
+      exportsReport.findings.some((f) => f.message.includes("'reexported_test_only_helper'")),
+      "a name listed only inside a multi-line pub use block has 0 production callers",
+    );
+    assert.ok(
+      !exportsReport.findings.some((f) => f.message.includes("'reexported_and_called'")),
+      "a re-exported fn with a real production call after the pub use block is not flagged",
+    );
     assert.equal(exportsReport.severity, "error");
     assert.ok(
       exportsReport.findings.some((f) => f.message.includes("dead_test_only_helper")),
