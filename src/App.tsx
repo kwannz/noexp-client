@@ -41,6 +41,7 @@ import { TopNav } from "@/app/TopNav";
 import { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";
 import { LanModeNotice } from "@/app/LanModeNotice";
 import { Sidebar } from "@/features/sidebar/Sidebar";
+import { GlobalSearch } from "@/features/sidebar/GlobalSearch";
 import { useSshStore } from "@/features/ssh/store";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 import { ChatWorkspace } from "@/app/ChatWorkspace";
@@ -74,6 +75,8 @@ export function App() {
   const conversations = useConversationList((s) => s.conversations);
   const searchQuery = useConversationList((s) => s.query);
   const setSearchQuery = useConversationList((s) => s.setQuery);
+  const listedQuery = useConversationList((s) => s.listedQuery);
+  const searchFailure = useConversationList((s) => s.failure);
   const mainSelection = useShellStore((s) => s.mainSelection);
   const setMainSelection = useShellStore((s) => s.setMainSelection);
   const activeConvId = mainSelection.id;
@@ -156,6 +159,8 @@ export function App() {
 
   const [fanoutLauncherOpen, setFanoutLauncherOpen] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  // CREAO-01: the global search dialog edits the conversation list's query; closing it clears the query.
+  const [searchOpen, setSearchOpen] = useState(false);
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerInputRef.current?.focus());
   }, []);
@@ -392,7 +397,22 @@ export function App() {
     [handleNewChat],
   );
 
+  const openSearch = useCallback(() => {
+    closeAllOverlays();
+    setSearchOpen(true);
+  }, [closeAllOverlays]);
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    if (!useConversationList.getState().query) return;
+    // Show the whole list again at once instead of the filtered one for the debounce delay.
+    prevSearchQueryRef.current = "";
+    setSearchQuery("");
+    void refreshConversationsRef.current();
+  }, [setSearchQuery]);
+
   useGlobalShortcuts({
+    searchOpen,
+    onOpenSearch: openSearch,
     modelPaletteOpen,
     setModelPaletteOpen,
     activeDrawer,
@@ -516,6 +536,26 @@ export function App() {
         <button type="button" onClick={() => openTool("settings")} className="text-accent-warm">{t("settings.title")}</button>
       </div>}
 
+      {searchOpen && (
+        <GlobalSearch
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          conversations={conversations}
+          loading={listedQuery !== searchQuery}
+          error={searchFailure?.query === searchQuery ? searchFailure.error : null}
+          onRetry={() => void refreshConversations()}
+          onClose={closeSearch}
+          onOpenConversation={(id) => {
+            void loadConversationTree(id);
+            if (isCompactViewport) setSidebarOpen(false);
+          }}
+          onNewChat={() => {
+            void handleNewChat();
+            if (isCompactViewport) setSidebarOpen(false);
+          }}
+        />
+      )}
+
       {/* Main Dual-Region Responsive Workspace (M17: zero fixed-left chat assumptions) */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {(() => {
@@ -538,7 +578,7 @@ export function App() {
               runningConversationIds={runningConversationIds}
               approvalConversationIds={approvalConversationIds}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
+              onOpenSearch={openSearch}
               onSelectConversation={(id) => void loadConversationTree(id)}
               onNewChat={() => void handleNewChat()}
               onNewChatInWorkspace={(root) => void handleNewChat(null, false, root)}

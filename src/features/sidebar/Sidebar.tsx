@@ -49,8 +49,10 @@ interface SidebarProps {
   activeConversationId: string | null;
   runningConversationIds?: ReadonlySet<string>;
   approvalConversationIds?: ReadonlySet<string>;
+  /** The query of the global search dialog; while it is open the list shows its matches. */
   searchQuery: string;
-  onSearchChange: (q: string) => void;
+  /** Opens the global search dialog (CREAO-01). */
+  onOpenSearch: () => void;
   onSelectConversation: (id: string) => void;
   onNewChat: () => void;
   /** Starts a conversation already bound to this workspace folder. */
@@ -102,7 +104,7 @@ export function Sidebar({
   runningConversationIds,
   approvalConversationIds,
   searchQuery,
-  onSearchChange,
+  onOpenSearch,
   onSelectConversation,
   onNewChat,
   onNewChatInWorkspace,
@@ -189,9 +191,7 @@ export function Sidebar({
   const [editTitle, setEditTitle] = useState("");
   const renameGuardRef = useRef(createRenameGuard());
   const sidebarContainerRef = useRef<HTMLElement | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [threadsCollapsed, setThreadsCollapsed] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const threadsListId = useId();
 
   useEffect(() => {
@@ -223,13 +223,6 @@ export function Sidebar({
     setEditingId(null);
   };
 
-  const showSearch = searchOpen || searchQuery !== "";
-  const openSearch = () => {
-    setSearchOpen(true);
-    setThreadsCollapsed(false);
-    requestAnimationFrame(() => searchInputRef.current?.focus());
-  };
-
   const innerContent = (
     <div
       className={cn(
@@ -245,10 +238,11 @@ export function Sidebar({
             type="button"
             variant="ghost"
             size="icon"
-            onClick={() => (showSearch && !searchQuery ? setSearchOpen(false) : openSearch())}
+            onClick={onOpenSearch}
             aria-label={t("sidebar.searchAria")}
-            aria-pressed={showSearch}
-            title={t("sidebar.searchAria")}
+            aria-haspopup="dialog"
+            aria-keyshortcuts={formatShortcut("Meta+Shift+F", "Control+Shift+F")}
+            title={`${t("sidebar.searchAria")} · ${formatShortcut("⌘⇧F", "Ctrl+Shift+F")}`}
             className="text-ink-sidebar"
           >
             <Search className="h-4 w-4" strokeWidth={1.6} />
@@ -304,7 +298,7 @@ export function Sidebar({
           {nav}
         </nav>
 
-        {/* Chats: section header, search, tag filter and the list */}
+        {/* Chats: section header, tag filter and the list */}
         <div className="mt-5 mb-1 flex items-center justify-between pl-2 pr-1">
           <button
             type="button"
@@ -320,40 +314,6 @@ export function Sidebar({
             {visibleConversations.length}
           </span>
         </div>
-
-        {showSearch && (
-          <div className="relative mb-1.5 px-0.5">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-muted"
-              strokeWidth={1.5}
-            />
-            <input
-              ref={searchInputRef}
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.stopPropagation();
-                  if (searchQuery) onSearchChange("");
-                  else setSearchOpen(false);
-                }
-              }}
-              aria-label={t("sidebar.searchAria")}
-              placeholder={t("sidebar.searchPlaceholder")}
-              className="w-full h-8 pl-8 pr-7 rounded-md bg-surface border border-hairline text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-strong transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchChange("")}
-                aria-label={t("sidebar.clearSearchAria")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-ink-muted hover:text-ink-primary transition-colors"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-              </button>
-            )}
-          </div>
-        )}
 
         {/* Conversation Multi-Tag Filter Bar */}
         {!threadsCollapsed && allConversationTags.length > 0 && (

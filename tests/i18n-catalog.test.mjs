@@ -26,6 +26,9 @@ test.after(async () => {
 // CREAO-UI-01 deleted nav.systemMenu (the System menu became the sidebar's More menu), added the
 // sidebar, nav and settings.preset.paper keys and shortened some sidebar texts.
 // CREAO-05 added the slides.* keys of the slide deck editor, and its follow-up slides.notKept.
+// CREAO-01 replaced the sidebar's inline search with the search dialog: it deleted
+// sidebar.clearSearchAria, added sidebar.searchDialogTitle/searchWorkspaces/searchEmpty/searchClose/searching
+// and widened sidebar.searchPlaceholder to folders and branches.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

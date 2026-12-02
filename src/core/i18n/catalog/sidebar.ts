@@ -17,14 +17,34 @@ export const sidebarCatalog = {
     zhTW: "新對話",
   },
   "sidebar.searchPlaceholder": {
-    en: "Search chats…",
-    zhCN: "搜索对话…",
-    zhTW: "搜尋對話…",
+    en: "Search chats, folders and branches…",
+    zhCN: "搜索对话、文件夹和分支…",
+    zhTW: "搜尋對話、資料夾與分支…",
   },
-  "sidebar.clearSearchAria": {
-    en: "Clear search",
-    zhCN: "清除搜索",
-    zhTW: "清除搜尋",
+  "sidebar.searchDialogTitle": {
+    en: "Search chats and workspaces",
+    zhCN: "搜索对话和工作区",
+    zhTW: "搜尋對話與工作區",
+  },
+  "sidebar.searchWorkspaces": {
+    en: "Workspaces",
+    zhCN: "工作区",
+    zhTW: "工作區",
+  },
+  "sidebar.searchEmpty": {
+    en: "No matching chats or workspaces",
+    zhCN: "没有找到匹配的对话或工作区",
+    zhTW: "找不到符合的對話或工作區",
+  },
+  "sidebar.searchClose": {
+    en: "Close search",
+    zhCN: "关闭搜索",
+    zhTW: "關閉搜尋",
+  },
+  "sidebar.searching": {
+    en: "Searching…",
+    zhCN: "正在搜索…",
+    zhTW: "正在搜尋…",
   },
   "sidebar.threads": {
     en: "Chats",

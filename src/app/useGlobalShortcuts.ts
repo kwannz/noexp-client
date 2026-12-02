@@ -49,6 +49,9 @@ export function isPanelSwapShortcut(e: SwapShortcutEventLike): boolean {
 }
 
 export interface UseGlobalShortcutsParams extends EscapeStackState {
+  /** While the global search dialog is open it owns the keyboard (CREAO-01). */
+  searchOpen: boolean;
+  onOpenSearch: () => void;
   setModelPaletteOpen: (open: boolean) => void;
   onCloseDrawer: () => void;
   setSplitOpen: (open: boolean) => void;
@@ -62,6 +65,8 @@ export interface UseGlobalShortcutsParams extends EscapeStackState {
 // Global keyboard shortcuts & unified top-most Escape stack
 export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
   const {
+    searchOpen,
+    onOpenSearch,
     modelPaletteOpen,
     setModelPaletteOpen,
     activeDrawer,
@@ -80,6 +85,12 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      if (searchOpen) return;
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        onOpenSearch();
+        return;
+      }
       if (isPanelSwapShortcut(e)) {
         if (!isCompactViewport && splitOpen && onSwapPanels) {
           e.preventDefault();
@@ -139,7 +150,9 @@ export function useGlobalShortcuts(params: UseGlobalShortcutsParams) {
     modelPaletteOpen,
     onCloseDrawer,
     onNewChat,
+    onOpenSearch,
     onSwapPanels,
+    searchOpen,
     setModelPaletteOpen,
     setSidebarOpen,
     setSplitOpen,

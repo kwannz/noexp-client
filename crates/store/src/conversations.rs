@@ -147,17 +147,24 @@ impl SqliteStore {
 
         let mut conversations = Vec::new();
         if let Some(q) = trimmed {
-            let pattern = format!("%{}%", q.to_lowercase());
+            // CREAO-01: a literal, case-insensitive substring match (`instr`, so `%` and `_` in a
+            // path are plain characters) over the title, tags, message text, the workspace folder
+            // the user can see, the worktree path and the worktree branch.
+            let needle = q.to_lowercase();
             let mut stmt = conn.prepare(
-                &format!("SELECT DISTINCT {CONVERSATION_COLUMNS}
+                &format!("SELECT {CONVERSATION_COLUMNS}
                  FROM conversations c LEFT JOIN conversations w ON w.id = COALESCE(c.workspace_owner_id, c.id)
-                 LEFT JOIN message_nodes m ON m.conversation_id = c.id
-                 WHERE LOWER(c.title) LIKE ?1
-                    OR LOWER(COALESCE(m.content, '')) LIKE ?1
-                    OR LOWER(COALESCE(c.tags_json, '[]')) LIKE ?1
+                 WHERE instr(lower(c.title), ?1) > 0
+                    OR instr(lower(COALESCE(c.tags_json, '[]')), ?1) > 0
+                    OR instr(lower(COALESCE(CASE WHEN w.workspace_creation_pending = 0
+                        AND w.workspace_creation_token IS NULL THEN w.workspace_root END, '')), ?1) > 0
+                    OR instr(lower(COALESCE(c.worktree_path, '')), ?1) > 0
+                    OR instr(lower(COALESCE(c.worktree_branch, '')), ?1) > 0
+                    OR EXISTS (SELECT 1 FROM message_nodes m WHERE m.conversation_id = c.id
+                               AND instr(lower(m.content), ?1) > 0)
                  ORDER BY c.updated_at DESC, c.created_at DESC"),
             ).db()?;
-            let rows = stmt.query_map(params![pattern], row_to_conversation).db()?;
+            let rows = stmt.query_map(params![needle], row_to_conversation).db()?;
             for row in rows {
                 conversations.push(row.db()?);
             }

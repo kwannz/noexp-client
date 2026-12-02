@@ -10,10 +10,15 @@ import { mainConversations } from "@/features/chat/store";
  * current search `query`. Every writer goes through `refresh` or `patch`, so a run
  * finishing, a rename or a workspace action can never drop the search filter or let
  * side chats into the sidebar. A response for an older request or query is dropped.
+ * The global search dialog (CREAO-01) is the only editor of `query`; closing it clears the query.
  */
 interface ConversationListState {
   query: string;
   conversations: Conversation[];
+  /** The query `conversations` answers; null until the first list arrives. */
+  listedQuery: string | null;
+  /** The last refresh failure for the current query, cleared by a newer query or a later success. */
+  failure: { query: string; error: unknown } | null;
   setQuery: (query: string) => void;
   /** Refetches for the current query. Returns the list together with the query it answers. */
   refresh: () => Promise<{ query: string; conversations: Conversation[] }>;
@@ -27,12 +32,20 @@ let latestRefresh = 0;
 export const useConversationList = create<ConversationListState>((set, get) => ({
   query: "",
   conversations: [],
-  setQuery: (query) => set({ query }),
+  listedQuery: null,
+  failure: null,
+  setQuery: (query) => set((state) => ({ query, failure: state.failure?.query === query ? state.failure : null })),
   refresh: async () => {
     const request = ++latestRefresh;
     const query = get().query;
-    const conversations = mainConversations(await ipc.listConversations(query.trim() || null));
-    if (request === latestRefresh && get().query === query) set({ conversations });
+    let conversations: Conversation[];
+    try {
+      conversations = mainConversations(await ipc.listConversations(query.trim() || null));
+    } catch (error) {
+      if (request === latestRefresh && get().query === query) set({ failure: { query, error } });
+      throw error;
+    }
+    if (request === latestRefresh && get().query === query) set({ conversations, listedQuery: query, failure: null });
     return { query, conversations };
   },
   patch: (id, fields) =>
