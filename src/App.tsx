@@ -5,7 +5,6 @@ import type {
   AskRequest,
   Attachment,
   BrowserSpaceState,
-  Conversation,
   ConversationTreeView,
   GlobalConfig,
   Skill,
@@ -43,6 +42,7 @@ import { Sidebar } from "@/features/sidebar/Sidebar";
 import { ChatWorkspace } from "@/app/ChatWorkspace";
 import { usePreviewSelection } from "@/app/usePreviewSelection";
 import { useSideChat } from "@/app/useSideChat";
+import { useConversationList } from "@/app/conversationList";
 import { mainConversations, selectChatDraft, useChatStore } from "@/features/chat/store";
 import { WorkspaceEnvironment } from "@/app/WorkspaceEnvironment";
 import { PlanApprovalCard } from "@/features/workflows/PlanApprovalCard";
@@ -62,10 +62,9 @@ export function App() {
   // Core domain state
   const [config, setConfig] = useState<GlobalConfig | null>(null);
   const presets = useSkillsCatalog((s) => s.skills);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const searchQueryRef = useRef(searchQuery);
-  searchQueryRef.current = searchQuery;
+  const conversations = useConversationList((s) => s.conversations);
+  const searchQuery = useConversationList((s) => s.query);
+  const setSearchQuery = useConversationList((s) => s.setQuery);
   const [mainSelection, setMainSelection] = useState<MainChatSelection>({ phase: "loading", id: null });
   const activeConvId = mainSelection.id;
   const bootstrapError = mainSelection.phase === "failed" ? describeAppError(mainSelection.error, t) : null;
@@ -194,10 +193,8 @@ export function App() {
     config,
     setConfig,
     presets,
-    searchQuery,
     activeConvId,
     setMainSelection,
-    setConversations,
     treeView,
     setTreeView,
     selectedPresetId,
@@ -287,9 +284,7 @@ export function App() {
     async (convId: string, tags: string[]) => {
       try {
         const updated = await ipc.updateConversationTags(convId, tags);
-        setConversations((prev) =>
-          prev.map((c) => (c.id === updated.id ? updated : c)),
-        );
+        useConversationList.getState().patch(updated.id, updated);
         setTreeView((prev) =>
           prev && prev.conversation.id === updated.id
             ? { ...prev, conversation: updated }
@@ -320,11 +315,12 @@ export function App() {
     const startingSelection = selectionRef.current;
     (async () => {
       try {
-        const [cfg, , convs, spcs, approvals, sshList] =
+        const [cfg, , convs, , spcs, approvals, sshList] =
           await Promise.all([
             ipc.getConfig(),
             useSkillsCatalog.getState().refresh(),
-            ipc.listConversations(null),
+            useConversationList.getState().listAll(),
+            useConversationList.getState().refresh(),
             ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
             ipc.listPendingAsks().catch(() => [] as AskRequest[]),
             ipc.listSshProfiles().catch(() => [] as SshHostSummary[]),
@@ -332,7 +328,6 @@ export function App() {
         if (!mounted) return;
         setConfig(cfg);
         resetCatalog(cfg);
-        setConversations(convs);
         reconcilePreviews(convs);
         setSpaces(spcs);
         setPendingApprovals(approvals);
@@ -359,7 +354,7 @@ export function App() {
             skillId: null,
           });
           if (!mounted) return;
-          setConversations([first]);
+          await useConversationList.getState().refresh();
           const view = await ipc.getConversationTree(first.id);
           if (!mounted || selectionRef.current !== startingSelection) return;
           setTreeView(view);
@@ -386,7 +381,7 @@ export function App() {
     prevSearchQueryRef.current = searchQuery;
     if (webAuthNotice) return;
     const timer = window.setTimeout(() => {
-      void refreshConversationsRef.current(searchQuery);
+      void refreshConversationsRef.current();
     }, 150);
     return () => window.clearTimeout(timer);
   }, [searchQuery, webAuthNotice]);
@@ -455,13 +450,11 @@ export function App() {
 
   const usageByConversation = useRunEvents({
     activeConvIdRef,
-    searchQueryRef,
     setTreeView,
     setConfig,
     autoPreviewOwnerRef,
     setSplitTab,
     setSplitOpen,
-    setConversations,
     setPendingApprovals,
     setSpaces,
     setSshProfiles,
@@ -540,7 +533,7 @@ export function App() {
               onCloseOverlay={() => setSidebarOpen(false)}
               onFlipSide={flipSidebarSide}
               onResetLayout={resetLayout}
-              conversations={mainConversations(conversations)}
+              conversations={conversations}
               activeConversationId={activeConvId}
               runningConversationIds={runningConversationIds}
               approvalConversationIds={approvalConversationIds}

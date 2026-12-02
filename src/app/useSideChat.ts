@@ -3,6 +3,7 @@ import type { Conversation } from "@/core/bindings";
 import { useLayoutStore } from "@/core/layoutStore";
 import { getActiveRunIdForConversation } from "@/core/runStore";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useConversationList } from "@/app/conversationList";
 import { ipc } from "@/core/transport";
 import { useChatStore } from "@/features/chat/store";
 import { extractErrorMessage } from "@/ui/utils";
@@ -33,7 +34,7 @@ export function useSideChat(
     pending.current = parentId;
     setPendingOwner(parentId);
     try {
-      const conversations = await ipc.listConversations(null);
+      const conversations = await useConversationList.getState().listAll();
       if (intent.current !== request || parent.current !== parentId) return;
       const children = conversations.filter((c) => c.parentConversationId === parentId);
       const existing = !options.create && (options.childId

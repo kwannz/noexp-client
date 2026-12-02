@@ -36,6 +36,7 @@ import type {
   SshHostSummary,
 } from "@/core/bindings";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useConversationList } from "@/app/conversationList";
 import { useSshWorkspaceActions } from "@/app/useSshWorkspaceActions";
 import type { ArtifactPreview } from "@/core/artifacts";
 import type { SplitPaneTab } from "@/core/layoutModel";
@@ -67,10 +68,8 @@ interface UseWorkspaceActionsParams {
   config: GlobalConfig | null;
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   presets: Skill[];
-  searchQuery: string;
   activeConvId: string | null;
   setMainSelection: Dispatch<SetStateAction<MainChatSelection>>;
-  setConversations: Dispatch<SetStateAction<Conversation[]>>;
   treeView: ConversationTreeView | null;
   setTreeView: (update: SetStateAction<ConversationTreeView | null>, conversationId?: string) => void;
   selectedPresetId: string | null;
@@ -104,10 +103,8 @@ export function useWorkspaceActions({
   config,
   setConfig,
   presets,
-  searchQuery,
   activeConvId,
   setMainSelection,
-  setConversations,
   treeView,
   setTreeView,
   selectedPresetId,
@@ -136,8 +133,6 @@ export function useWorkspaceActions({
   const updateDraft = useChatStore((state) => state.updateDraft);
   const navigation = useRef(0);
   const creatingChat = useRef<{ origin: string | null; skillId: string | null; forceNew: boolean; request: Promise<string | null> } | null>(null);
-  const searchQueryRef = useRef(searchQuery);
-  searchQueryRef.current = searchQuery;
   const activeConvIdRef = useRef(activeConvId);
   activeConvIdRef.current = activeConvId;
 
@@ -146,17 +141,15 @@ export function useWorkspaceActions({
   }, [config]);
 
   const refreshConversations = useCallback(
-    async (query: string = "") => {
+    async () => {
       try {
-        const list = await ipc.listConversations(query.trim() || null);
-        setConversations(list);
-        return mainConversations(list);
+        return (await useConversationList.getState().refresh()).conversations;
       } catch (err) {
         showToast(extractErrorMessage(err), "error", { err });
         return [];
       }
     },
-    [setConversations, showToast],
+    [showToast],
   );
 
   const loadConversationTree = useCallback(
@@ -212,7 +205,7 @@ export function useWorkspaceActions({
             model: NOEXP_MODEL_ID,
             skillId,
           });
-          await refreshConversations(searchQuery);
+          await refreshConversations();
           if (intent !== navigation.current || origin !== activeConvIdRef.current) return created.id;
           if (!await loadConversationTree(created.id)) return created.id;
           setSelectedPresetId(skillId);
@@ -238,7 +231,6 @@ export function useWorkspaceActions({
       loadConversationTree,
       presets,
       refreshConversations,
-      searchQuery,
       updateDraft,
       setSelectedPresetId,
       showToast,
@@ -341,21 +333,18 @@ export function useWorkspaceActions({
       (treeView?.conversation.id === id ? treeView.conversation.title : null) ??
       "Conversation";
     const wasActive = activeConvIdRef.current === id;
-    const currentQuery = searchQueryRef.current;
+    const conversationList = useConversationList.getState();
 
-    // Fetch deterministic remaining list directly (never rely on side-effects
-    // inside a React setState reducer, which can be deferred under React 18 batching).
+    // The sidebar hides the staged chat itself; the remaining list decides what to open next.
     try {
-      const remainingAll = (
-        await ipc.listConversations(currentQuery.trim() || null)
-      ).filter((c) => c.id !== id);
-      setConversations(remainingAll);
-      const remainingInCurrentView = mainConversations(remainingAll);
+      const listed = await conversationList.refresh();
+      const currentQuery = listed.query;
+      const remainingInCurrentView = listed.conversations.filter((c) => c.id !== id);
 
       if (wasActive) {
         const remainingUnfiltered =
           remainingInCurrentView.length === 0 && currentQuery.trim()
-            ? mainConversations(await ipc.listConversations(null)).filter((c) => c.id !== id)
+            ? mainConversations(await conversationList.listAll()).filter((c) => c.id !== id)
             : undefined;
         const action = resolvePostDeleteAction({
           deletedId: id,
@@ -383,7 +372,7 @@ export function useWorkspaceActions({
       title,
       wasActive,
       onRestore: async () => {
-        await refreshConversations(searchQueryRef.current);
+        await refreshConversations();
         if (wasActive) {
           await loadConversationTree(id);
         }
@@ -393,8 +382,7 @@ export function useWorkspaceActions({
         try {
           await ipc.deleteConversation(id);
           forgetPreview(id);
-          const liveQuery = searchQueryRef.current;
-          const remaining = await refreshConversations(liveQuery);
+          const { query: liveQuery, conversations: remaining } = await conversationList.refresh();
           if (
             wasActive &&
             activeConvIdRef.current === null &&
@@ -402,7 +390,7 @@ export function useWorkspaceActions({
           ) {
             const remainingUnfiltered =
               remaining.length === 0 && liveQuery.trim()
-                ? mainConversations(await ipc.listConversations(null))
+                ? mainConversations(await conversationList.listAll())
                 : undefined;
             const action = resolvePostDeleteAction({
               deletedId: id,
@@ -419,7 +407,7 @@ export function useWorkspaceActions({
           }
         } catch (err) {
           showToast(extractErrorMessage(err), "error", { err });
-          await refreshConversations(searchQueryRef.current);
+          await refreshConversations();
         }
       },
     });
@@ -429,7 +417,7 @@ export function useWorkspaceActions({
     try {
       const updated = await ipc.renameConversation(id, title);
       if (updated) {
-        await refreshConversations(searchQueryRef.current);
+        await refreshConversations();
         setTreeView((prev) => prev
           ? { ...prev, conversation: { ...prev.conversation, title: updated.title } }
           : prev, id);
@@ -601,7 +589,7 @@ export function useWorkspaceActions({
       });
 
       if (options?.returnToParent) showToast(t("side.sent"));
-      void refreshConversations(searchQuery);
+      void refreshConversations();
     } catch (err) {
       showToast(extractErrorMessage(err), "error", { err });
     } finally {

@@ -4,7 +4,6 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AskRequest,
   BrowserSpaceState,
-  Conversation,
   GlobalConfig,
   RunAttemptResetPayload,
   RunDeltaPayload,
@@ -21,6 +20,7 @@ import { ipc } from "@/core/transport";
 import { extractLatestPreviewableArtifact } from "@/core/markdown";
 import { createAttemptRollbackTracker } from "@/app/attemptRollback";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
+import { useConversationList } from "@/app/conversationList";
 import { useChatStore } from "@/features/chat/store";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 import { logWarn } from "@/core/log";
@@ -39,13 +39,11 @@ export function shouldAutoOpenPreviewSplit(viewportWidth?: number): boolean {
 
 interface UseRunEventsParams {
   activeConvIdRef: MutableRefObject<string | null>;
-  searchQueryRef: MutableRefObject<string>;
   autoPreviewOwnerRef: MutableRefObject<string | null>;
   setTreeView: RunStreamCoordinatorOptions["setTreeView"];
   setConfig: Dispatch<SetStateAction<GlobalConfig | null>>;
   setSplitTab: Dispatch<SetStateAction<SplitPaneTab>>;
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
-  setConversations: Dispatch<SetStateAction<Conversation[]>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
   setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
@@ -62,13 +60,11 @@ interface UseRunEventsParams {
 // Real-time IPC event subscriptions for runs, confirmations, browser sessions, and SSH
 export function useRunEvents({
   activeConvIdRef,
-  searchQueryRef,
   autoPreviewOwnerRef,
   setTreeView,
   setConfig,
   setSplitTab,
   setSplitOpen,
-  setConversations,
   setPendingApprovals,
   setSpaces,
   setSshProfiles,
@@ -171,11 +167,9 @@ export function useRunEvents({
         }
       }
 
-      // D-07: Preserve active sidebar search filter when refreshing conversation list
-      const activeQuery = searchQueryRef.current.trim();
-      void ipc
-        .listConversations(activeQuery ? activeQuery : null)
-        .then(setConversations)
+      // D-07: the list owner keeps the active sidebar search on every refresh.
+      void useConversationList.getState()
+        .refresh()
         .catch((err) => {
           logWarn("run-events", "refresh_conversation_list_failed", err);
         });
@@ -327,11 +321,7 @@ export function useRunEvents({
         }),
 
         ipc.listen("conversation:title_updated", (ev) => {
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === ev.conversationId ? { ...c, title: ev.title } : c,
-            ),
-          );
+          useConversationList.getState().patch(ev.conversationId, { title: ev.title });
           setTreeView((prev) =>
             prev && prev.conversation.id === ev.conversationId
               ? {
@@ -359,10 +349,8 @@ export function useRunEvents({
     };
   }, [
     activeConvIdRef,
-    searchQueryRef,
     autoPreviewOwnerRef,
     setConfig,
-    setConversations,
     setPendingApprovals,
     setSpaces,
     setSplitOpen,
