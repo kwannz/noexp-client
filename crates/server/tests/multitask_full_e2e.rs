@@ -406,7 +406,7 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert_eq!(http_todos.len(), 2);
     assert_eq!(http_todos, desktop_todos);
 
-    // Real pure-fs `code_metrics` scanner against actual workspace root + Store
+    // Real pure-fs `code_metrics` scanner against the actual workspace root
     let resolved_root = code_metrics::resolve_workspace_root();
     assert!(resolved_root.join("Cargo.toml").is_file());
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -415,10 +415,7 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
         .expect("workspace root")
         .to_path_buf();
 
-    let detailed = code_metrics::collect_detailed_workspace_metrics(
-        &workspace_root,
-        Some(desktop_ctx.store.as_ref()),
-    )
+    let detailed = code_metrics::collect_detailed_workspace_metrics(&workspace_root)
     .expect("collect_detailed_workspace_metrics");
     let snap = &detailed.snapshot;
 
@@ -432,18 +429,10 @@ async fn dual_shell_feedback_telemetry_tasks_and_code_metrics_e2e() {
     assert!(snap.top_reused.iter().any(|m| m.module_path == "crates/kernel" && m.import_count > 10));
     assert!(snap.top_reused.iter().any(|m| m.module_path == "@/core/i18n" && m.import_count > 5));
 
-    assert_eq!(detailed.completeness.tasks_total, 3);
-    assert_eq!(detailed.completeness.tasks_done, 1);
-    assert_eq!(detailed.completeness.todos_total, 2);
-    assert_eq!(detailed.completeness.todos_done, 1);
-    assert_eq!(detailed.completeness.rule17_score_pct, 100);
-    assert!((60..=100).contains(&snap.completeness_pct));
-
-    let direct_snap = code_metrics::collect_workspace_metrics(&workspace_root, desktop_ctx.store.as_ref())
+    let direct_snap = code_metrics::collect_workspace_metrics(&workspace_root)
         .expect("collect_workspace_metrics");
     assert_eq!(direct_snap.total_files, snap.total_files);
     assert_eq!(direct_snap.total_loc, snap.total_loc);
-    assert_eq!(direct_snap.completeness_pct, snap.completeness_pct);
 
     // Dual-shell HTTP Command::GetCodeMetrics & Command::ListVersionMilestones parity
     let http_metrics_resp = post_cmd(port, &auth_headers, &Command::GetCodeMetrics).await;

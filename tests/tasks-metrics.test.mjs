@@ -138,7 +138,6 @@ test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver val
     kernelLoc: 1416,
     maxFileLoc: 955,
     maxFilePath: "src/features/chat/Composer.tsx",
-    completenessPct: 100,
     topReused: [
       { modulePath: "src/ui/primitives.tsx", importCount: 28, lines: 523 },
     ],
@@ -151,10 +150,10 @@ test("[Goal-3A] CodeMetricsTab breakdown & Rule 10 health, VersionTab semver val
 
   const health = codeMod.evaluateRule10Health(snap);
   assert.equal(health.maxFileOk, true);
-  assert.equal(health.completenessPct, 100);
   // KERNEL-CAP-02: the kernel cap is per file (1,500, pnpm check rule 15) with no total limit,
   // and the snapshot only carries the kernel total, so no kernel health/percentage is derived.
-  assert.deepEqual(Object.keys(health).sort(), ["completenessPct", "maxFileOk", "maxFilePct"]);
+  // DOC-E06: no completion figure is derived; the engineering ledger is not user data.
+  assert.deepEqual(Object.keys(health).sort(), ["maxFileOk", "maxFilePct"]);
 
   // The kernel total is shown as a plain line count in every locale, with no "/ limit".
   const i18nMod = await loadTsModule("src/core/i18n/index.ts", "i18n-cm.mjs");

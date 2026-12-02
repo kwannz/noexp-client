@@ -25,7 +25,7 @@
 
 ### 历史主表的统计口径
 
-2026-11-30 主表按 T、D、S、R、U、C、A 登记 86 个问题。指标程序计算表内的编号和“已修”文字。主表里的历史证据标签沿用原文，后来新增的需求与问题单独登记。每个当前需求的状态由交付表中的证据决定。[历史统计实现](../crates/app/src/code_metrics.rs) · [当前交付状态](integration-progress.md#current-status)
+2026-11-30 主表按 T、D、S、R、U、C、A 登记 86 个问题。指标程序计算表内的编号和“已修”文字。主表里的历史证据标签沿用原文，后来新增的需求与问题单独登记。每个当前需求的状态由交付表中的证据决定。[工程统计脚本](../scripts/metrics.mjs) · [当前交付状态](integration-progress.md#current-status)
 
 ## 历史主表使用说明
 
@@ -222,9 +222,9 @@
   - card1-b：负责运行状态、事件补发、空助手消息、R5。没有提交；会失败的检查在 `failing-checks.patch`，涉及 `bench/scenarios/{reliability,smoke,event-reconnect,run-recovery}.mjs` 和 `crates/app/tests/run_lifecycle.rs`。
   - card1-c：负责 B8、B9、钥匙串注入、并发恢复。实际改动：`crates/net/src/sse.rs`、`crates/net/tests/stage4_retry_timeout.rs`、`crates/store/src/{secrets,sqlite}.rs`、`crates/store/src/memory/embedded.rs`（2 行）、`crates/store/tests/secret_configuration.rs`、`bench/scenarios/keychain.mjs`、`README.md`、`docs/CHANGELOG.md`、`bench/results/*`。自述不在范围内：`package.json`、`bench/run.mjs`（S1 没有接进总入口）、`crates/core/src/run/streaming.rs`（并发恢复只留了复现证据）。
 - **历史规则（N5，凭据来源及以直接 API 代替应用验收已废弃）：**网关相关验收直接调 API（临时数据目录加 HTTP 命令接口 `save_config`，或 `curl`），密钥只复用本机已有配置，不打印、不写日志和提交、不写系统钥匙串，找不到记未测；人工验收不得删除或改写应用已保存的网关配置；"未配网关"的空状态用临时数据目录走。已写进 executor-spec 第 5 节（规划方修订 2026-12-01，主人决定）。
-- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。
+- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`scripts/metrics.mjs`（DOC-E06 之前还有应用内的 `code_metrics.rs`）会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。
 - Card 2.5（card2-rust 观察）：`crates/core/src/guard/ask_gate.rs` 中的 `approved_for_run` 集合在运行结束后尚未释放对应 `run_id` 的条目（原 `clear_run_grants` 为零引用函数，已在 2.5 删除）；后续卡 3/4 应在运行终止守卫（`ActiveRunGuard::drop`）中释放单次运行授权，避免长驻进程内存缓慢累积。
-- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`code_metrics.rs` 会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。（注：`3a8ba2d` 已解除 `ledger_closed == 86` 断言；不计入统计小节仍坚持使用无序列表，禁止放入 `[A-Z]-\d\d` 表格行，以免影响 `code_metrics.rs` 统计。）
+- 台账（U2、U3）：P1 删除台账断言之后，规划方把 4.3 到 4.5 的问题编号写进上面的正表。在那之前不要往正表里加行：`scripts/metrics.mjs`（DOC-E06 之前还有应用内的 `code_metrics.rs`）会把形如"一个大写字母-两位数字"开头的表格行算进台账统计。（注：`3a8ba2d` 已解除 `ledger_closed == 86` 断言；不计入统计小节仍坚持使用无序列表，禁止放入 `[A-Z]-\d\d` 表格行，以免影响 `scripts/metrics.mjs` 统计。）
 
 ### 卡 1（2026-12-01，合并于 9f72cec）结论：通过并合入 main（残留项转入卡 2.5）
 
@@ -570,3 +570,8 @@ FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `t
 ### FE-STATE-03：等待确认的请求读取失败被当成"没有请求"
 
 审计（高）：`src/App.tsx` 启动时用 `listPendingAsks().catch(() => [])` 读取等待确认的请求，`listBrowserSpaces()` 同样如此。读取失败时后端的 `ask_and_wait` 仍在等，界面却显示没有要确认的事，应用看起来卡死；浏览会话读取失败则显示空标签栏，切到浏览器页签还会再开一个会话。全仓 `src/` 中这样的 `.catch` 只有这两处（`listSshProfiles` 已由 `src/features/ssh/store.ts` 记录 `loadError` 并在环境弹层显示，无需改）。修复：等待确认的请求改由唯一的 `src/features/ask/store.ts`（`usePendingAsks`）持有，`load()` 失败时经 `logWarn("ask", "list_pending_asks_failed")` 记日志并保留 `loadError`，`src/features/ask/AskLoadError.tsx` 在确认卡片的位置显示错误与"重试"；启动、事件流重连两处读取都走 `load()`，原 `App` 的 `useState` 与 `useWebSessionBridge` 中的另一份读取删除。浏览会话的读取合并为 `src/app/browserWorkspaceState.ts` 的 `loadSpaces()`（启动、重连、浏览器动作之后三处原先各写一份），失败时记日志、在浏览器面板显示错误与重试，读取失败期间不再自动新开会话。`InlineNotice` 增加可选的 `action`。新文案 `ask.loadFailed`、`browser.spacesLoadFailed`、`common.retry` 三种语言同时加入，`tests/data/i18n-catalog-snapshot.json` 相应增加三个键（1544→1547）。规则 7 中只认单行 `.catch(() => {}|undefined|null|void 0)` 的正则删除，换成 `scripts/check-catch-literal.mjs`：在去掉注释与字符串内容的代码上，拒绝 `src/` 中任何只产出字面量（`[]`、`{}`、`null`、`undefined`、`true`/`false`、`void 0`、数字、字符串，可带括号或 `as` 类型断言，箭头函数或 `function`，表达式体或只含 `return` 的块）的 `.catch` 回调，不设白名单。测试：新增 `tests/pending-asks-real.test.mjs`，真实服务器上用终端命令产生一个真实的确认请求，产品 HTTP 传输在读取时以外来 Origin 发出，真实服务器以 `forbidden`（403）拒绝；断言 store 记录错误、渲染出带"Retry"的 `role="alert"`、日志经客户端日志接口送到后端、后端仍在等待，放行后 `load()` 读到该请求且错误消失（修前该模块不存在，用例无法运行）。`tests/check-script.test.mjs` 新增红灯用例，构造六种字面量 `.catch` 与记日志的处理、注释、字符串，只报前六处并使 `pnpm check` 以 1 退出；用修前的 `src/App.tsx` 跑新规则报第 342、343 行。真机双形态验收未测：本卡在隔离工作树中运行，没有运行中的应用。
+<a id="doc-e06"></a>
+
+### DOC-E06：应用内代码指标不再读取修复台账，删除"进度完整度"
+
+审计发现（高）：产品代码 `crates/app/src/code_metrics.rs` 解析 `docs/fix-ledger.md`，只认已废弃的"一个大写字母-两位数字"编号，按"已修"字样计数，文件不存在时静默返回 (0, 0)；结果与规则 17 的源码文件存在性检查、任务与待办完成率平均，成为监控页代码指标里的"进度完整度"百分比。这个数既不是用户数据，也不真实（现行编号如 DOC-E06 根本不计入）。修复：删除台账解析（`parse_fix_ledger_progress`、`is_ledger_id`）、规则 17 打分、`CompletenessBreakdown` 与快照字段 `completeness_pct`（同步重新生成 `src/core/bindings/CodeMetricsSnapshot.ts`）；代码指标不再需要 Store，`collect_workspace_metrics`/`collect_detailed_workspace_metrics` 去掉 Store 参数，`get_code_metrics` 与 `multitask_full_e2e` 随之迁移，后者删去依赖完整度的断言。界面删除完整度卡片、`evaluateRule10Health` 的 `completenessPct` 与三种语言的 `codeMetrics.completeness` 文案（及 i18n 快照中的三行，`tests/i18n-catalog.test.mjs` 的键数随之由 1544 改为 1543）。工程统计仍只在 `scripts/metrics.mjs`。失败测试：`code_metrics` 新增 `snapshot_carries_no_completion_figure_derived_from_the_docs`，在临时目录写入全部"已修"的台账后扫描并序列化快照，修前键中含 `completenessPct` 而失败；`tests/tasks-metrics.test.mjs` 断言健康结果只有 `maxFileOk`、`maxFilePct`，修前多出 `completenessPct`。真机双形态验收未测：本卡在隔离工作树中运行，没有运行中的应用。
