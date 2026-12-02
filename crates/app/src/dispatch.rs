@@ -151,7 +151,7 @@ impl AppContext {
             {
                 if let Err(err) = self.browser.release_space(&space.space_id).await {
                     tracing::warn!(
-                        code = "BRW-038",
+                        code = "BRW-039",
                         conversation_id = %conversation_id,
                         space_id = %space.space_id,
                         error = %err,

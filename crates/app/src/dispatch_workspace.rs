@@ -607,7 +607,7 @@ impl AppContext {
             error_code: if res.exit_code == 0 {
                 None
             } else {
-                Some("TRM-001".to_string())
+                Some("TRM-006".to_string())
             },
             summary: format!("exit={} ms={} cmd={}", res.exit_code, res.duration_ms, cmd),
         }) {

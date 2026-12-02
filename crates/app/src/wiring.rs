@@ -232,7 +232,7 @@ impl AppContext {
         if !recovered_queue_items.is_empty() {
             let ids: Vec<&str> = recovered_queue_items.iter().map(|q| q.id.as_str()).collect();
             tracing::error!(
-                code = "RUN-062",
+                code = "RUN-075",
                 recovered_count = recovered_queue_items.len(),
                 queued_message_ids = ?ids,
                 "Startup invariant defect: found dispatched queued message(s) without a recorded run; recovered back to pending and paused queue"

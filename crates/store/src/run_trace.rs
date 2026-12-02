@@ -36,7 +36,7 @@ impl SqliteStore {
                 .db()?;
             if pruned > 0 {
                 tracing::debug!(
-                    code = "STO-020",
+                    code = "STO-019",
                     pruned,
                     cutoff = %cutoff,
                     "Pruned expired run_trace rows older than 30 days"
@@ -389,7 +389,7 @@ impl SqliteStore {
                 };
                 insert_run_trace(&tx, &RunTraceEvent {
                     event: "tool_interrupted".into(),
-                    error_code: Some("RUN-057".into()),
+                    error_code: Some("RUN-066".into()),
                     summary: format!("tool={tool_label} outcome=unknown (process terminated before tool completion)"),
                     ..interruption.clone()
                 })?;

@@ -317,7 +317,7 @@ impl AskGate {
                 if held != 0 {
                     tracing::error!(
                         module = "RUN",
-                        code = "RUN-062",
+                        code = "RUN-076",
                         run_id = %rid,
                         held_locks = held,
                         "AskGate entered while run still holds resource lock(s)"

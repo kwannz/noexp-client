@@ -146,7 +146,7 @@ impl HealthProbe for GatewayHealthProbe {
             let cfg = self.store.get_config_without_secret()?;
             if cfg.gateway_base_url.trim().is_empty() {
                 return Err(AppError::coded(
-                    "NET-020",
+                    "NET-022",
                     ErrorClass::UserFixable,
                     "Gateway URL is not configured",
                 ));

@@ -20,6 +20,7 @@ import {
   stripRustTestModules,
   runAllChecks,
 } from "../scripts/check.mjs";
+import { checkErrorCodeMeanings } from "../scripts/check-error-codes.mjs";
 
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/check.mjs");
@@ -415,6 +416,66 @@ test("[GOV-020] check rejects console use in src/ outside the client log interfa
       execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
       (err) => err.code === 1,
       "a reintroduced console call must fail pnpm check",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("[GOV-023] check rejects one error code defined with two meanings across production files", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-codes-"));
+  const write = async (rel, text) => {
+    await mkdir(path.dirname(path.join(tmp, rel)), { recursive: true });
+    await writeFile(path.join(tmp, rel), text);
+  };
+  try {
+    await write(
+      "crates/net/src/catalog.rs",
+      [
+        `fn status() -> AppError { AppError::coded("NET-011", ErrorClass::Transient, "directory returned HTTP 500") }`,
+        `fn retry() -> AppError { AppError::coded("NET-011", ErrorClass::Transient, "directory returned HTTP 503") }`,
+        `// "NET-900" in a comment is not a definition`,
+        `#[cfg(test)]`,
+        `mod tests {`,
+        `    fn t() { assert_eq!(super::status().code(), "NET-012"); }`,
+        `}`,
+      ].join("\n"),
+    );
+    await write("crates/net/src/catalog_tests.rs", `fn t() { assert_eq!(code(), "APP-050"); }\n`);
+    await write("crates/net/tests/catalog.rs", `fn t() { assert_eq!(code(), "NET-012"); }\n`);
+    await write("crates/app/src/event_log.rs", `fn f() { tracing::warn!(code = "APP-050", "mutex poisoned"); }\n`);
+    await write("crates/app/src/directory_view.rs", `fn f() { tracing::warn!(code = "NET-900", "unrelated"); }\n`);
+    const clean = await checkErrorCodeMeanings(tmp, stripRustTestModules);
+    assert.deepEqual(clean.findings, [], "one file per code, test modules, test files and comments are not collisions");
+    await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
+
+    await write(
+      "crates/net/src/directory.rs",
+      `fn absent() -> AppError { AppError::coded("NET-011", ErrorClass::UserFixable, "model absent") }\n`,
+    );
+    const collision = await checkErrorCodeMeanings(tmp, stripRustTestModules);
+    assert.equal(collision.severity, "error");
+    assert.deepEqual(
+      collision.findings.map((f) => `${f.file}:${f.line}`),
+      ["crates/net/src/catalog.rs:1", "crates/net/src/directory.rs:1"],
+    );
+    assert.ok(collision.findings.every((f) => f.message.includes("'NET-011'")));
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (err) => err.code === 1,
+      "a reintroduced error code collision must fail pnpm check",
+    );
+
+    const shared = new Map([["NET-011", "one meaning raised in two files"]]);
+    const allowed = await checkErrorCodeMeanings(tmp, stripRustTestModules, shared, new Map());
+    assert.deepEqual(allowed.findings, [], "an allowlisted shared code is accepted");
+
+    const pending = new Map([["APP-050", "split pending"]]);
+    const stale = await checkErrorCodeMeanings(tmp, stripRustTestModules, shared, pending);
+    assert.deepEqual(
+      stale.findings.map((f) => f.message.match(/'([A-Z]+-\d+)'/)[1]),
+      ["APP-050"],
+      "a listed code left in a single production file is reported as stale",
     );
   } finally {
     await rm(tmp, { recursive: true, force: true });

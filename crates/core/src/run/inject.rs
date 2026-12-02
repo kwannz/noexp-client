@@ -174,7 +174,7 @@ pub fn inject(
             }
             let run_id = run.run_id.clone();
             tracing::info!(
-                module = "RUN", code = "RUN-060", conversation_id = %clean_conv,
+                module = "RUN", code = "RUN-073", conversation_id = %clean_conv,
                 run_id = %run_id, source = %message.source, "Queued injected message into active run"
             );
             run.pending.push_back(message);
@@ -202,7 +202,7 @@ pub fn inject(
     start_gate.release();
     tracing::info!(
         module = "RUN",
-        code = "RUN-061",
+        code = "RUN-074",
         conversation_id = %clean_conv,
         run_id = %started.run_id,
         source = %message.source,

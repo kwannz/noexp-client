@@ -50,8 +50,8 @@ pub(crate) async fn discover(
         let (code, class) = match status.as_u16() {
             401 | 403 => ("NET-401", ErrorClass::UserFixable),
             429 => ("NET-429", ErrorClass::Transient),
-            400..=499 => ("NET-011", ErrorClass::UserFixable),
-            _status => ("NET-011", ErrorClass::Transient),
+            400..=499 => ("NET-012", ErrorClass::UserFixable),
+            _status => ("NET-012", ErrorClass::Transient),
         };
         return Err(AppError::coded(
             code,

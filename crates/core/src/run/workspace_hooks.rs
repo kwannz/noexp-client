@@ -150,7 +150,7 @@ pub(crate) async fn refresh_response_tools(
         Ok(conv) => conv,
         Err(err) => {
             tracing::warn!(
-                code = "RUN-027",
+                code = "RUN-028",
                 conversation_id = %prepared.conversation_id,
                 error = %err,
                 "Failed to reload conversation during tool refresh; retaining prior snapshot"

@@ -52,7 +52,7 @@ impl SpawnStartGate {
         if let Some(tx) = self.tx.take() {
             if tx.send(()).is_err() {
                 tracing::debug!(
-                    code = "RUN-019",
+                    code = "RUN-021",
                     "Spawned run task dropped before start gate was released"
                 );
             }
@@ -65,7 +65,7 @@ impl Drop for SpawnStartGate {
         if let Some(tx) = self.tx.take() {
             if tx.send(()).is_err() {
                 tracing::debug!(
-                    code = "RUN-019",
+                    code = "RUN-021",
                     "Spawned run task dropped before start gate auto-released"
                 );
             }

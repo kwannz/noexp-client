@@ -124,7 +124,7 @@ impl AppContext {
         let saved = self.store.save_version_milestone(&normalized)?;
         tracing::info!(
             module = "VER",
-            code = "VER-001",
+            code = "VER-002",
             version = %saved.version,
             tag = %saved.tag,
             "Saved version milestone"

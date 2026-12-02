@@ -206,7 +206,7 @@ fn enforce_log_retention_for_date(
 
     let read_dir = fs::read_dir(logs_dir).map_err(|err| {
         AppError::coded(
-            "APP-010",
+            "APP-014",
             ErrorClass::UserFixable,
             format!("Failed to inspect logs directory '{}'", logs_dir.display()),
         )
@@ -218,7 +218,7 @@ fn enforce_log_retention_for_date(
             Ok(e) => e,
             Err(err) => {
                 if emit_tracing {
-                    tracing::warn!(code = "APP-010", error = %err, "Failed to read log directory entry");
+                    tracing::warn!(code = "APP-014", error = %err, "Failed to read log directory entry");
                 }
                 continue;
             }
@@ -238,7 +238,7 @@ fn enforce_log_retention_for_date(
             Err(err) => {
                 if emit_tracing {
                     tracing::warn!(
-                        code = "APP-010",
+                        code = "APP-014",
                         file = %path.display(),
                         error = %err,
                         "Failed to stat log file during retention check"
@@ -254,7 +254,7 @@ fn enforce_log_retention_for_date(
                 Err(err) => {
                     if emit_tracing {
                         tracing::warn!(
-                            code = "APP-011",
+                            code = "APP-015",
                             file = %path.display(),
                             error = %err,
                             "Failed to remove expired log file"
@@ -286,7 +286,7 @@ fn enforce_log_retention_for_date(
             Err(err) => {
                 if emit_tracing {
                     tracing::warn!(
-                        code = "APP-011",
+                        code = "APP-015",
                         file = %path.display(),
                         error = %err,
                         "Failed to evict log file exceeding total retention cap"

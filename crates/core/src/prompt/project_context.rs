@@ -115,7 +115,7 @@ pub fn build_project_context_block_with_limit(
             Ok(Some(text)) => text,
             Ok(None) => continue,
             Err(err) => {
-                tracing::warn!(code = "WKS-024", path = %rel, error = %err, "Cannot read optional project instructions");
+                tracing::warn!(code = "WKS-038", path = %rel, error = %err, "Cannot read optional project instructions");
                 sections.push(format!("### {rel}\nDocument unavailable: {err}"));
                 continue;
             }

@@ -125,7 +125,7 @@ fn canonical_json(value: &Value) -> String {
             Ok(serialized) => serialized,
             Err(err) => {
                 tracing::warn!(
-                    code = "RUN-010",
+                    code = "RUN-020",
                     error = %err,
                     "Failed to canonicalize JSON primitive for loop guard"
                 );

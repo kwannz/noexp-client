@@ -432,7 +432,7 @@ pub async fn execute_plugin_tool(
 
     let snap_tool = snapshot.lookup(qualified_name).ok_or_else(|| {
         AppError::coded(
-            "PLG-005",
+            "PLG-009",
             ErrorClass::UserFixable,
             format!("Plugin tool '{qualified_name}' is not enabled in this run's tool snapshot"),
         )

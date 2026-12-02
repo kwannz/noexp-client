@@ -109,13 +109,13 @@ fn model_directory_exposes_only_available_terra_and_its_current_metadata() {
     assert!(unknown[0].is_estimated);
     assert_eq!(unknown[0].input_price_per_1k, None);
 
-    for response in [
-        ModelsScript::OkJson(r#"{"data":[{"id":"foreign-model"}]}"#.into()),
-        ModelsScript::Status(500, "gateway unavailable".into()),
+    for (response, code) in [
+        (ModelsScript::OkJson(r#"{"data":[{"id":"foreign-model"}]}"#.into()), "NET-011"),
+        (ModelsScript::Status(500, "gateway unavailable".into()), "NET-012"),
     ] {
         *script.lock().expect("script") = response;
         for command in [Command::ListModels, Command::SyncGatewayModels] {
-            assert_eq!(ctx.dispatch(command, sink.clone()).await.expect_err("no stale Terra fallback").code(), "NET-011");
+            assert_eq!(ctx.dispatch(command, sink.clone()).await.expect_err("no stale Terra fallback").code(), code);
         }
     }
     shutdown.send(()).expect("stop directory listener");

@@ -109,7 +109,7 @@ pub fn dispatch_next_queued_if_ready(
 
     tracing::info!(
         module = "RUN",
-        code = "RUN-063",
+        code = "RUN-077",
         conversation_id = %conversation_id,
         queued_message_id = %queued.id,
         run_id = %started.run_id,
@@ -129,7 +129,7 @@ fn pause_after_dispatch_error(
 ) {
     tracing::error!(
         module = "RUN",
-        code = "RUN-064",
+        code = "RUN-078",
         conversation_id = %conversation_id,
         queued_message_id = %queued_id,
         error = %err,

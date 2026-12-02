@@ -761,7 +761,7 @@ fn parse_gitignore_line(raw_line: &str) -> Option<GitignoreRule> {
         Ok(re) => re,
         Err(err) => {
             tracing::warn!(
-                code = "WKS-025",
+                code = "WKS-039",
                 pattern = %clean,
                 error = %err,
                 "Failed to compile .gitignore pattern"

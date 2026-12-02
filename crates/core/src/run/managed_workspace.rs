@@ -24,7 +24,7 @@ impl RunEngine {
             return Ok(root.into());
         }
         let documents = self.workspace_documents.as_deref().filter(|root| root.is_absolute()).ok_or_else(|| {
-            AppError::coded("WKS-035", ErrorClass::UserFixable, "No absolute Documents directory is available on this host")
+            AppError::coded("WKS-037", ErrorClass::UserFixable, "No absolute Documents directory is available on this host")
         })?;
         let title = name.map(str::trim).filter(|value| !value.is_empty()).map_or(conversation.title.as_str(), |value| value);
         let mut project = String::new();
@@ -79,7 +79,7 @@ impl RunEngine {
     ) -> AppResult<()> {
         let current = self.store.get_conversation(id)?;
         if current.permission_mode != mode {
-            return Err(AppError::coded("PRM-013", ErrorClass::UserFixable, "Permissions changed while this action waited. Retry the action."));
+            return Err(AppError::coded("PRM-014", ErrorClass::UserFixable, "Permissions changed while this action waited. Retry the action."));
         }
         let actual = self.provision_workspace(current, expected, sink).await?;
         let root = actual.worktree_path.as_deref().or(actual.workspace_root.as_deref()).map(Path::new);

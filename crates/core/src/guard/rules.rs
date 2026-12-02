@@ -100,7 +100,7 @@ impl GuardPolicy {
         }
         if Self::is_fixed_rule(clean_rule) {
             return Err(AppError::coded(
-                "GRD-001",
+                "GRD-006",
                 ErrorClass::UserFixable,
                 format!(
                     "Fixed guardrail rule '{clean_rule}' cannot be exempted (Section 6.10)"

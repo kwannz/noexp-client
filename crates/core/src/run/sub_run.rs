@@ -306,7 +306,7 @@ impl RunEngine {
         if held_at_exit > 0 {
             tracing::error!(
                 module = "RUN",
-                code = "RUN-061",
+                code = "RUN-079",
                 run_id = %run_id,
                 held_at_exit,
                 "Sub-run exited while still holding resource locks"

@@ -158,7 +158,7 @@ impl SshManager {
                         mgr.invalidate_probe_cache();
                         tracing::info!(
                             module = "SSH",
-                            code = "SSH-020",
+                            code = "SSH-026",
                             profile_id = %host.id,
                             alias = %host.alias,
                             attempt,
@@ -174,7 +174,7 @@ impl SshManager {
                         );
                         tracing::warn!(
                             module = "SSH",
-                            code = "SSH-022",
+                            code = "SSH-027",
                             profile_id = %host.id,
                             alias = %host.alias,
                             attempt,

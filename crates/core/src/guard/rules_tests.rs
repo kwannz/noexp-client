@@ -6,16 +6,16 @@ use super::*;
 fn r10_fixed_rules_reject_exceptions_while_default_rules_allow_scoped_exceptions() {
     let mut policy = GuardPolicy::default();
 
-    // Runtime invariant: Fixed rules MUST reject exceptions with GRD-001.
+    // Runtime invariant: Fixed rules MUST reject exceptions with GRD-006.
     let fixed_err = policy
         .add_exception("floor_payment_keyword", "shop.example.com")
         .expect_err("fixed payment rule must reject exception");
-    assert_eq!(fixed_err.code(), "GRD-001");
+    assert_eq!(fixed_err.code(), "GRD-006");
 
     let fixed_ssh_err = policy
         .add_exception("floor_ssh_destructive_fs", "prod-01")
         .expect_err("fixed SSH destructive rule must reject exception");
-    assert_eq!(fixed_ssh_err.code(), "GRD-001");
+    assert_eq!(fixed_ssh_err.code(), "GRD-006");
 
     // Default rules allow scoped host exceptions.
     policy

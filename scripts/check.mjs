@@ -20,6 +20,7 @@ import { checkGlossaryCodeTerms } from "./check-glossary.mjs";
 import { checkTestOnlyPublicExports } from "./check-exports.mjs";
 import { checkTestTruthfulness } from "./check-test-truthfulness.mjs";
 import { checkHotpathSleep } from "./check-hotpath-sleep.mjs";
+import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -880,6 +881,7 @@ export async function runAllChecks(rootDir) {
     "test-only-exports": await checkTestOnlyPublicExports(rootDir, stripRustTestModules),
     "test-truthfulness": await checkTestTruthfulness(rootDir),
     "hotpath-sleep": await checkHotpathSleep(rootDir, stripRustTestModules),
+    "error-code-meaning": await checkErrorCodeMeanings(rootDir, stripRustTestModules),
   };
 
   let totalErrors = 0;
@@ -917,6 +919,7 @@ function printReport(report) {
     "test-only-exports": "10. Unused / test-only public exports (Item 2.5 / M12 #5) [ENFORCED]",
     "test-truthfulness": "11. Test truthfulness: no source-file (.ts/.tsx/.rs) reading in tests/ (Card 2.5 #1) [ENFORCED]",
     "hotpath-sleep": "12. Zero sleep on Send -> gateway hot path (Card 3 / M13 #6) [ENFORCED]",
+    "error-code-meaning": "13. One meaning per error code across production files (GOV-023) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

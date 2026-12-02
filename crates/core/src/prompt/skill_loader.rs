@@ -171,7 +171,7 @@ pub fn parse_skill_md(
     let normalized = raw.replace("\r\n", "\n");
     let rest = normalized.strip_prefix("---\n").ok_or_else(|| {
         AppError::coded(
-            "PRM-020",
+            "PRM-028",
             ErrorClass::UserFixable,
             "SKILL.md must begin with YAML frontmatter delimited by '---'",
         )
@@ -181,7 +181,7 @@ pub fn parse_skill_md(
         .or_else(|| rest.split_once("\n---"))
         .ok_or_else(|| {
             AppError::coded(
-                "PRM-020",
+                "PRM-028",
                 ErrorClass::UserFixable,
                 "SKILL.md frontmatter is missing closing '---' delimiter",
             )
@@ -252,14 +252,14 @@ pub fn parse_skill_md(
 
     let name = name.ok_or_else(|| {
         AppError::coded(
-            "PRM-020",
+            "PRM-028",
             ErrorClass::UserFixable,
             "SKILL.md frontmatter is missing required 'name' field",
         )
     })?;
     let description = description.ok_or_else(|| {
         AppError::coded(
-            "PRM-020",
+            "PRM-028",
             ErrorClass::UserFixable,
             format!("SKILL.md '{name}' frontmatter is missing required 'description' field"),
         )
@@ -455,7 +455,7 @@ fn load_skills_from_dir(dir: &Path, source: SkillSource) -> Vec<SkillDocument> {
             Ok(doc) => docs.push(doc),
             Err(err) => {
                 tracing::warn!(
-                    code = "PRM-020",
+                    code = "PRM-028",
                     path = %skill_file.display(),
                     error = %err,
                     "Skipping invalid SKILL.md"

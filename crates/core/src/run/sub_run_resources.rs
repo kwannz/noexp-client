@@ -387,7 +387,7 @@ pub(crate) fn persist_sub_run_evidence_ref(
         Ok(_saved) => Some(ref_id),
         Err(err) => {
             tracing::warn!(
-                code = "RUN-016",
+                code = "RUN-017",
                 sub_run_id = %sub_run_id,
                 tool = %tool_name,
                 error = %err,

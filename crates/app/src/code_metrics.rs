@@ -127,7 +127,7 @@ fn collect_files_recursive(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) ->
     }
     let entries = fs::read_dir(dir).map_err(|err| {
         AppError::coded(
-            "APP-050",
+            "APP-051",
             ErrorClass::UserFixable,
             format!("Failed to read directory '{}': {err}", dir.display()),
         )

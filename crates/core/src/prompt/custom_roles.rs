@@ -33,7 +33,7 @@ pub fn validate_custom_role(
     let clean_name = role.name.trim();
     if clean_name.is_empty() {
         return Err(AppError::coded(
-            "PRM-020",
+            "PRM-030",
             ErrorClass::UserFixable,
             "Custom role name cannot be empty.",
         ));
@@ -41,7 +41,7 @@ pub fn validate_custom_role(
     let clean_id = role.id.trim().to_ascii_lowercase();
     if BUILTIN_ROLE_IDS.contains(&clean_id.as_str()) {
         return Err(AppError::coded(
-            "PRM-021",
+            "PRM-031",
             ErrorClass::UserFixable,
             format!(
                 "Built-in role '{}' is read-only; copy it under a new custom role ID.",
@@ -51,14 +51,14 @@ pub fn validate_custom_role(
     }
     if role.system_prompt.trim().is_empty() {
         return Err(AppError::coded(
-            "PRM-022",
+            "PRM-032",
             ErrorClass::UserFixable,
             "Custom role system prompt cannot be empty.",
         ));
     }
     if role.system_prompt.chars().count() > MAX_CUSTOM_ROLE_PROMPT_CHARS {
         return Err(AppError::coded(
-            "PRM-023",
+            "PRM-033",
             ErrorClass::UserFixable,
             format!(
                 "Custom role prompt exceeds maximum length of {MAX_CUSTOM_ROLE_PROMPT_CHARS} characters."
@@ -67,7 +67,7 @@ pub fn validate_custom_role(
     }
     if !(min_steps..=max_steps).contains(&role.max_tool_steps) {
         return Err(AppError::coded(
-            "PRM-024",
+            "PRM-034",
             ErrorClass::UserFixable,
             format!(
                 "Custom role maxToolSteps must be between {min_steps} and {max_steps} (got {}).",
@@ -77,7 +77,7 @@ pub fn validate_custom_role(
     }
     if !(min_duration_secs..=max_duration_secs).contains(&role.max_duration_secs) {
         return Err(AppError::coded(
-            "PRM-025",
+            "PRM-035",
             ErrorClass::UserFixable,
             format!(
                 "Custom role maxDurationSecs must be between {min_duration_secs} and {max_duration_secs} (got {}).",

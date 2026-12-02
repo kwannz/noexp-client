@@ -476,7 +476,7 @@ pub(crate) async fn execute_authorized_terminal(
             if let Err(err) = host.cancel_terminal(&exec_id).await {
                 tracing::warn!(
                     module = "WKS",
-                    code = "WKS-012",
+                    code = "WKS-047",
                     exec_id = %exec_id,
                     error = %err,
                     "Failed to signal host terminal cancellation"
@@ -542,7 +542,7 @@ pub(crate) async fn execute_authorized_terminal(
         if result.exit_code == 0 {
             None
         } else {
-            Some("TRM-001")
+            Some("TRM-006")
         },
         format!(
             "exec_id={} exit={} ms={} cmd={}",

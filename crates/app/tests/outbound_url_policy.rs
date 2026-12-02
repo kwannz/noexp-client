@@ -132,8 +132,8 @@ fn d8a_and_d8b_outbound_policy_and_upstream_error_redaction() {
         assert_eq!(gw_hits(), 2, "D8b request must reach the gateway once");
         let payload = err.to_payload();
         assert_eq!(
-            payload.code, "NET-011",
-            "D8b must return our coded gateway status error NET-011, got: {payload:?}"
+            payload.code, "NET-012",
+            "D8b must return our coded gateway status error NET-012, got: {payload:?}"
         );
         assert!(
             payload.message.contains("500") || payload.detail.contains("500"),
