@@ -62,6 +62,7 @@ export function SettingsTool({ open, onClose }: DrawerToolProps) {
         themePreset={theme.preset}
         onThemePresetChange={theme.setPreset}
         onSaveConfig={saveConfig}
+        onAccountConfigChanged={(next) => { useShellStore.getState().setConfig(next); if (next.hasApiKey) void catalog.sync(); }}
         onSyncModels={catalog.sync}
         onTestConnection={ipc.testGatewayConnection}
       />

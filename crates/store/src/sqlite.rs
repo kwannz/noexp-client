@@ -313,6 +313,35 @@ impl SqliteStore {
         self.secrets.set_sign_in(sign_in)
     }
 
+    /// This installation's persistent, per-gateway random identity in the secret entry.
+    pub fn ensure_gateway_device_id(&self) -> AppResult<String> {
+        self.secrets.ensure_device_id()
+    }
+
+    /// Replaces this slot's current key only after a successful device bootstrap.
+    pub fn save_gateway_app_key(&self, key: &kernel::Secret) -> AppResult<()> {
+        require_key_shape(key.expose())?;
+        self.secrets.set_app_key(key)?;
+        // Like a newly supplied manual key, a successful App Key replaces any key retained
+        // solely for migration. No plaintext credential is stored in the configuration row.
+        self.lock_conn()?
+            .execute(
+                "UPDATE global_config SET gateway_key_needs_replacement=0 WHERE id=1",
+                [],
+            )
+            .db()?;
+        Ok(())
+    }
+
+    pub fn gateway_key_source(&self) -> AppResult<Option<String>> {
+        self.secrets.key_source()
+    }
+
+    /// Clears the sign-in and, if chosen, only a key issued to the app. Identity remains stable.
+    pub fn clear_gateway_account(&self, clear_app_key: bool) -> AppResult<()> {
+        self.secrets.clear_account(clear_app_key)
+    }
+
     fn load_config_row(&self, stored_key: String) -> AppResult<GlobalConfig> {
         let secret = kernel::Secret::new(stored_key.clone());
         let has_api_key = !secret.is_empty();

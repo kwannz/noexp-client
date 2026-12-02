@@ -45,6 +45,11 @@ pub trait SecretBackend: Send + Sync {
     /// Saves this build's sign-in next to its key. An error means it is in neither the keychain
     /// nor the `0600` fallback file.
     fn set_sign_in(&self, sign_in: &GatewaySignIn) -> AppResult<()>;
+    fn ensure_device_id(&self) -> AppResult<String>;
+    fn set_app_key(&self, key: &Secret) -> AppResult<()>;
+    fn key_source(&self) -> AppResult<Option<String>>;
+    /// Removes OAuth and optionally the App Key atomically; never removes a manual key.
+    fn clear_account(&self, clear_app_key: bool) -> AppResult<()>;
     fn is_degraded(&self) -> bool;
     /// Returns the recorded outcome of the last real read/write/delete without extra I/O.
     fn last_op(&self) -> SecretLastOp;
@@ -143,13 +148,19 @@ enum SecretCache {
 enum SlotChange<'a> {
     Key(Option<&'a str>),
     SignIn(&'a GatewaySignIn),
+    DeviceId(&'a str),
+    AppKey(&'a str),
+    ClearAccount(bool),
 }
 
 impl SlotChange<'_> {
     fn op(self) -> &'static str {
         match self {
-            SlotChange::Key(None) => "delete",
-            SlotChange::Key(Some(_)) | SlotChange::SignIn(_) => "write",
+            SlotChange::Key(None) | SlotChange::ClearAccount(_) => "delete",
+            SlotChange::Key(Some(_))
+            | SlotChange::SignIn(_)
+            | SlotChange::DeviceId(_)
+            | SlotChange::AppKey(_) => "write",
         }
     }
 
@@ -157,6 +168,11 @@ impl SlotChange<'_> {
         match self {
             SlotChange::Key(key) => document.set_api_key(GATEWAY_ORIGIN, key),
             SlotChange::SignIn(sign_in) => document.set_sign_in(GATEWAY_ORIGIN, Some(sign_in)),
+            SlotChange::DeviceId(id) => document.ensure_device_id(GATEWAY_ORIGIN, id),
+            SlotChange::AppKey(key) => document.set_app_key(GATEWAY_ORIGIN, key),
+            SlotChange::ClearAccount(clear_key) => {
+                document.clear_account(GATEWAY_ORIGIN, clear_key)
+            }
         }
     }
 }
@@ -254,6 +270,7 @@ pub struct KeyringSecretStore {
     degraded: AtomicBool,
     real_reads: AtomicUsize,
     cache: Mutex<SecretCache>,
+    mutation: Mutex<()>,
     last_op: Mutex<SecretLastOp>,
     provider: SecretProvider,
 }
@@ -311,6 +328,7 @@ impl KeyringSecretStore {
             degraded: AtomicBool::new(true),
             real_reads: AtomicUsize::new(0),
             cache: Mutex::new(SecretCache::Unloaded),
+            mutation: Mutex::new(()),
             last_op: Mutex::new(SecretLastOp::NotYetAccessed),
             provider: SecretProvider::File,
         }
@@ -332,6 +350,7 @@ impl KeyringSecretStore {
             degraded: AtomicBool::new(false),
             real_reads: AtomicUsize::new(0),
             cache: Mutex::new(SecretCache::Unloaded),
+            mutation: Mutex::new(()),
             last_op: Mutex::new(SecretLastOp::NotYetAccessed),
             provider: SecretProvider::Keyring(provider),
         }
@@ -649,6 +668,10 @@ impl KeyringSecretStore {
 
     /// Changes this build's slot, keeping every other slot.
     fn update_slot(&self, change: SlotChange<'_>) -> AppResult<()> {
+        let _mutation = self
+            .mutation
+            .lock()
+            .map_err(|_| AppError::Storage("Secret mutation mutex poisoned".into()))?;
         let op = change.op();
         match &self.provider {
             SecretProvider::File => {
@@ -744,7 +767,7 @@ impl KeyringSecretStore {
     fn update_file(&self, change: SlotChange<'_>) -> AppResult<Option<Secret>> {
         let content = match (self.format, change) {
             (ValueFormat::Raw, SlotChange::Key(key)) => key.map(Secret::new),
-            (ValueFormat::Raw, SlotChange::SignIn(_)) => return Err(not_a_gateway_entry()),
+            (ValueFormat::Raw, _) => return Err(not_a_gateway_entry()),
             (ValueFormat::GatewayDocument, _) => {
                 let current = if self.fallback_path.is_dir() {
                     None
@@ -838,64 +861,8 @@ impl KeyringSecretStore {
     }
 }
 
-impl SecretBackend for KeyringSecretStore {
-    fn get_api_key(&self) -> AppResult<Option<String>> {
-        let content = self.read_content()?;
-        self.key_of(content.as_ref())
-    }
-
-    fn get_cached_api_key(&self) -> Option<String> {
-        let content = match &*self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-        {
-            SecretCache::Loaded(content) => content.clone(),
-            SecretCache::Unloaded | SecretCache::Unreadable { .. } => None,
-        };
-        // Cached values were already parsed once, so this cannot fail.
-        self.key_of(content.as_ref()).ok().flatten()
-    }
-
-    fn set_api_key(&self, key: &str) -> AppResult<()> {
-        let trimmed = key.trim();
-        if trimmed.is_empty() {
-            return self.delete_api_key();
-        }
-        self.update_slot(SlotChange::Key(Some(trimmed)))
-    }
-
-    fn delete_api_key(&self) -> AppResult<()> {
-        self.update_slot(SlotChange::Key(None))
-    }
-
-    fn get_sign_in(&self) -> AppResult<Option<GatewaySignIn>> {
-        if self.format == ValueFormat::Raw {
-            return Err(not_a_gateway_entry());
-        }
-        let Some(content) = self.read_content()? else {
-            return Ok(None);
-        };
-        Ok(GatewayDocument::parse(content.expose(), GATEWAY_ORIGIN)?
-            .document
-            .sign_in(GATEWAY_ORIGIN))
-    }
-
-    fn set_sign_in(&self, sign_in: &GatewaySignIn) -> AppResult<()> {
-        self.update_slot(SlotChange::SignIn(sign_in))
-    }
-
-    fn is_degraded(&self) -> bool {
-        self.degraded.load(Ordering::Relaxed)
-    }
-
-    fn last_op(&self) -> SecretLastOp {
-        self.last_op
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-}
+#[path = "secret_backend.rs"]
+mod backend;
 
 /// A sign-in asked of a store that holds one raw secret (a palace key file) is a defect.
 fn not_a_gateway_entry() -> AppError {

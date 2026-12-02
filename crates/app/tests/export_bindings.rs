@@ -207,6 +207,8 @@ fn export_all_to_dir(dir: &Path) {
     MemoryRememberedPayload::export_all_to(dir).expect("export MemoryRememberedPayload");
     RunEvent::export_all_to(dir).expect("export RunEvent");
     Command::export_all_to(dir).expect("export Command");
+    kernel::AccountSummary::export_all_to(dir).expect("export AccountSummary");
+    app::account::SignOutResult::export_all_to(dir).expect("export SignOutResult");
     AccountStatus::export_all_to(dir).expect("export AccountStatus");
     AccountPages::export_all_to(dir).expect("export AccountPages");
     GatewayPage::export_all_to(dir).expect("export GatewayPage");

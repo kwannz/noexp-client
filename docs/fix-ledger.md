@@ -20,7 +20,7 @@
 | PLAT-01 | CI-Platforms，分平台构建、安装、启动和适用流程 |
 | GOV-01 | INT-BASE-01、GOV-001 至 GOV-008，覆盖单一实现、来源、迁移范围及独立复核 |
 | DOC-01 | 五份工程文档（DOC-02 起）与 README 的范围、契约、验收、现状和历史索引对齐 |
-| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
+| ACCT-01 | ACCT-PLAN-01、ACCT-LIVE-01、[ACCT-BAL-01](#acct-bal-01)、[STO-DOC-01](#sto-doc-01)、[EXT-OPEN-01](#ext-open-01)、[NC-CL-05-CALLBACK](#nc-cl-05-callback)、[NC-CL-06](#nc-cl-06)、[NC-CL-10](#nc-cl-10)，NOEXP 账户登录、设备 Key、内测额度、余额与充值 |
 | GATE-01 | 完整静态检查、完整测试、非 quick strict 基准、双端真机与本地整合 |
 
 ### 历史主表的统计口径
@@ -1148,3 +1148,22 @@ Node 脚本、测试与 bench 仍直接读环境变量，名字与登记表一�
 1. `WorktreeCleanupNotice` 原来直接显示清理的内部步骤标识（`worktree remove`、`branch delete`、`directory remove` 等），不翻译。改动：步骤改为 kernel 中的枚举 `WorktreeCleanupStep`（`crates/kernel/src/workspace_files.rs`，drivers 的 `OrphanCleanupFailure` 与 app 的 `StartupCleanupFailure` 共用，ts-rs 导出），前端按枚举值取 `worktreeCleanup.step.*` 六个文案键，三种语言，快照同步加入。测试：`tests/startup-worktree-cleanup-real.test.mjs` 断言提示中出现 "Git could not remove the worktree:" 与 "Git could not delete the worktree's branch:"，且不出现 "worktree remove:"、"branch delete:"、"directory remove:"：修改前失败（提示显示内部标识），修改后通过。
 2. 提示让用户运行 `git branch -D <分支>`，却不显示分支名，也不显示该在哪个仓库里运行。改动：drivers 的 `OrphanCleanupFailure` 与 app 的 `StartupCleanupFailure` 新增 `repository`、`branch`（从残留目录 `.git` 文件解析出所属仓库；分支为清理尝试删除的那个，仅在仓库存在时给出），`WKS-040` 日志同时记录；提示按残留路径分组，每个残留显示路径、"所属仓库：…"、"分支：…"（新键 `worktreeCleanup.repository`、`worktreeCleanup.branch`，三种语言）和逐条失败步骤。测试：`tests/startup-worktree-cleanup-real.test.mjs` 断言提示含 "Branch: noexp/locked-leftover" 与 "Repository: " 加测试仓库路径：修改前失败，修改后通过；`crates/drivers/tests/card4_r2_worktrees.rs` "startup_orphan_cleanup_reports_steps_that_failed" 断言每条失败都带该仓库（解析符号链接后相等）与分支 `noexp/locked-orphan`。
 3. 一次重启后提示就消失，而锁定的登记与分支仍在用户仓库里：第一次启动不管 Git 是否删掉了工作树都删除目录，之后的启动只扫描 `<data_dir>/worktrees`，找不到它。改动（`cleanup_orphaned_worktrees_sync`）：`git worktree remove --force` 失败并 `prune` 之后，用 `git worktree list --porcelain` 判断该目录是否仍登记（与 `remove_worktree` 共用同一个解析函数 `porcelain_lists`）；仍登记（或列表命令失败、无法确认）时保留目录，下次启动再次找到并报告，直到用户真正删除；Git 已不列出的目录（`.git` 文件指向的登记已不存在）不再报告 `worktree remove` 失败，直接删除目录并计为已清理。Git 已删除工作树（目录随之消失）但分支删除失败时，数据目录下不再有指向它的东西：失败项新增 `checkedAgainAtNextStart = false`，提示对该残留加一句"Git 已删除该工作树的文件夹，重启后应用不会再列出这项残留"（新键 `worktreeCleanup.notCheckedAgain`，三种语言）。这是剩下的限制：只有分支残留的情况只在这一次启动报告。测试：`crates/drivers/tests/card4_r2_worktrees.rs` "startup_orphan_cleanup_reports_steps_that_failed" 追加：清理后目录仍在、再次清理报告相同步骤、`git worktree unlock` 后再清理计为已清理且登记与分支都不在（修改前目录已被删除，失败）；"startup_orphan_cleanup_deletes_a_directory_git_no_longer_lists"（修改前报告 `worktree remove` 失败，修改后删除并计为已清理）；"startup_orphan_cleanup_marks_a_branch_left_after_the_worktree_was_removed"（主工作树检出了 `noexp/<目录名>`，分支删除失败，`checked_again_at_next_start` 为 false）。`tests/startup-worktree-cleanup-real.test.mjs` 扩展为三次启动：第二次启动（登记与分支仍在）提示再次出现、`list_startup_cleanup_failures` 返回两步且 `checkedAgainAtNextStart` 为 true（修改前提示不再出现，失败）；测试中 `git worktree unlock` 后第三次启动返回 `[]`、没有提示，仓库里登记与分支都已删除。真机验收：未在运行中的桌面应用里手动走查，记为"未测"；Web 形态由上述测试在真实服务器与 Chromium 中走过。
+<a id="nc-cl-06"></a>
+### NC-CL-06：登录后为设备领取 App Key，写入当前网关槽
+
+来源：ACCT-01；共享契约仅引用 sub2api `docs/noexp-client/contract.md` §5、§9。
+
+设备 ID 在同一密钥文档的当前网关槽首次生成并保存（128 位系统随机数、无填充 base64url），退出、换 Key、重启不重建；已有非法 ID 报 STO-026，保留原文档。bootstrap 复用同一个 AccountClient、同一网关源、同一响应原因码映射，携带 App 访问令牌与设备信息；仅 `source=app`、有效 Key、`status=active` 才可覆盖本槽 Key 并标记来源。停用 Key 报 ACC-033，非法成功响应报 ACC-032；bootstrap 的余额不进入界面。存储通过 blocking 任务进行，失败报告 ACC-037。退出在一次槽更新内清 OAuth，并按用户选项只清 App 来源 Key；手填 Key、设备 ID、其他槽及未知字段保留。文件写入的本进程互斥防止首次并发初始化生成多个设备 ID。SecretBackend 的实现从存储引擎拆到 `secret_backend.rs`，每个文件仍低于 1000 行。
+
+先失败：store 集成测试因缺 `ensure_gateway_device_id` 等方法编译失败；net 集成测试因缺 `AccountClient::bootstrap` 编译失败。实现后本地针对性结果：store 4/4（真实临时 SQLite、0600 密钥文件、重启、并发、退出、手填 Key 与其他槽保留）；net 3/3（真实 socket 的 JSON、Bearer、无 Origin/cookie、停用/错误/非法 Key、错误脱敏）；app 1/1（真实 socket + 临时 SQLite 的失败保留手填 Key、成功切换 App Key、重启保持设备 ID）。完整 OAuth 状态机接线、全量门禁和桌面/Web 四态由本批集成统一记录；本条局部证据不代表真机验收。
+
+#### 2026-12-02 NC-CL-06 评审修正：Key 校验与旧网关迁移
+
+`save_gateway_app_key` 原先只检查非空，导致异常网关响应可把含换行或超长 Key 写入槽，覆盖现有可用手填 Key；现复用 `save_config` 的唯一 `require_key_shape`，任何不合规值均在写入前拒绝，不另建第三套规则。同一入口写入成功后清除 `global_config.gateway_key_needs_replacement`，使从旧网关迁移过来的用户能实际使用刚领取的 App Key，保留迁移说明；SQLite 仍不保存密钥。
+
+先失败：含换行 Key 的测试因保存返回 `Ok` 而失败；旧网关迁移标志为 1 时的测试因成功登录后 `has_api_key=false` 而失败。修后 `cargo test -p store --test account_bootstrap` 6/6 通过，新增用例用真实临时 SQLite 和密钥文件断言失败时 Key、来源及文件字节不变，成功迁移后当前与重启读取均可使用新 App Key。
+
+<a id="nc-cl-10"></a>
+### NC-CL-10：账户实现状态与验收记录归一
+
+问题：ACCT-01 当前表仍写“未开发”，与已接线的账户模块不符；发现接口历史可达记录也没有区分当前下线状态。更新现有 integration-progress、repair-plan、README 与 CHANGELOG，当前实现、完整门禁、真实验收及后续任务只在 [NC-CL-05～10](integration-progress.md#nc-cl-parallel) 汇总；历史手动 Key 基线继续保留，不充当 OAuth 成功证据。共享契约不复制。此项只改文档，不以源码字符串断言代替行为测试，也不预填尚未完成的检查结果。

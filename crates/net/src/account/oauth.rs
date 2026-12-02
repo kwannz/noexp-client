@@ -2,7 +2,8 @@
 //! gateway contract defines it (sub2api `docs/noexp-client/contract.md` §3): discovery and its
 //! validation, dynamic registration, the authorize URL and the code exchange. Requests carry no
 //! `Authorization` header, no `Origin`, no cookies, and never follow a redirect.
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -18,13 +19,14 @@ const RESOURCE_PATH: &str = "/api/v1/client";
 const PROTECTED_RESOURCE_PATH: &str = "/.well-known/oauth-protected-resource/api/v1/client";
 const AUTHORIZATION_SERVER_PATH: &str = "/.well-known/oauth-authorization-server";
 const SCOPE: &str = "app";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The NOEXP account API of this build's gateway origin.
 #[derive(Clone)]
 pub struct AccountClient {
-    client: reqwest::Client,
-    origin: GatewayOrigin,
+    pub(super) client: reqwest::Client,
+    pub(super) origin: GatewayOrigin,
+    pub(super) retry_after: Arc<Mutex<Option<Instant>>>,
 }
 
 /// The authorization server's endpoints, after validation against this build's origin.
@@ -33,6 +35,7 @@ pub struct OAuthEndpoints {
     authorization: Url,
     token: Url,
     registration: Url,
+    revocation: Url,
 }
 
 /// A PKCE pair. The verifier never leaves Rust; only the challenge goes into the authorize URL.
@@ -45,6 +48,7 @@ pub struct Pkce {
 pub struct TokenSet {
     pub access_token: Secret,
     pub refresh_token: Secret,
+    pub expires_in: u64,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +78,7 @@ struct TokenResponse {
     refresh_token: String,
     token_type: String,
     scope: String,
+    expires_in: u64,
 }
 
 /// Which request an OAuth error answered; an expired code is the user's to redo, a malformed
@@ -82,6 +87,7 @@ struct TokenResponse {
 enum Step {
     Register,
     Exchange,
+    Refresh,
 }
 
 fn discovery_invalid(detail: impl Into<String>) -> AppError {
@@ -95,7 +101,7 @@ fn discovery_invalid(detail: impl Into<String>) -> AppError {
     )
 }
 
-fn unreachable_gateway(error: &reqwest::Error) -> AppError {
+pub(super) fn unreachable_gateway(error: &reqwest::Error) -> AppError {
     tracing::warn!(
         code = "ACC-034",
         timeout = error.is_timeout(),
@@ -118,9 +124,22 @@ fn gateway_busy() -> AppError {
 
 /// Maps an OAuth error response by its `error` code only; the description is never shown.
 fn oauth_failure(status: StatusCode, body: &str, step: Step) -> AppError {
-    let code = serde_json::from_str::<Value>(body)
+    let raw_code = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
+    let code = raw_code.as_deref().filter(|value| {
+        matches!(
+            *value,
+            "server_error"
+                | "temporarily_unavailable"
+                | "invalid_grant"
+                | "invalid_client"
+                | "invalid_request"
+                | "invalid_target"
+                | "unsupported_grant_type"
+                | "invalid_scope"
+        )
+    });
     tracing::warn!(
         code = "ACC-004",
         status = status.as_u16(),
@@ -130,6 +149,9 @@ fn oauth_failure(status: StatusCode, body: &str, step: Step) -> AppError {
     match code.as_deref() {
         _ if status.is_server_error() => gateway_busy(),
         Some("server_error") | Some("temporarily_unavailable") => gateway_busy(),
+        Some("invalid_grant") | Some("invalid_client") if matches!(step, Step::Refresh) => {
+            super::client_api::sign_in_required()
+        }
         Some("invalid_grant") if matches!(step, Step::Exchange) => AppError::coded(
             "ACC-007",
             ErrorClass::UserFixable,
@@ -183,7 +205,11 @@ impl Pkce {
 
 impl AccountClient {
     pub(crate) fn new(client: reqwest::Client, origin: GatewayOrigin) -> Self {
-        Self { client, origin }
+        Self {
+            client,
+            origin,
+            retry_after: Arc::new(Mutex::new(None)),
+        }
     }
 
     fn resource(&self) -> String {
@@ -248,8 +274,8 @@ impl AccountClient {
         {
             return Err(discovery_invalid("S256 PKCE is not offered"));
         }
-        self.own_endpoint("revocation_endpoint", &server.revocation_endpoint)?;
         Ok(OAuthEndpoints {
+            revocation: self.own_endpoint("revocation_endpoint", &server.revocation_endpoint)?,
             authorization: self
                 .own_endpoint("authorization_endpoint", &server.authorization_endpoint)?,
             token: self.own_endpoint("token_endpoint", &server.token_endpoint)?,
@@ -341,23 +367,78 @@ impl AccountClient {
         if status != StatusCode::OK {
             return Err(oauth_failure(status, body.expose(), Step::Exchange));
         }
-        match serde_json::from_str::<TokenResponse>(body.expose()) {
-            Ok(tokens)
-                if tokens.token_type == "Bearer"
-                    && tokens.scope == SCOPE
-                    && tokens.access_token.starts_with("app_at_")
-                    && tokens.refresh_token.starts_with("app_rt_") =>
-            {
-                Ok(TokenSet {
-                    access_token: Secret::new(tokens.access_token),
-                    refresh_token: Secret::new(tokens.refresh_token),
-                })
-            }
-            _ => Err(AppError::coded(
-                "ACC-004",
-                ErrorClass::Bug,
-                "The NOEXP gateway answered the sign-in with tokens that are not an App sign-in",
-            )),
+        decode_tokens(body.expose())
+    }
+
+    pub async fn refresh(
+        &self,
+        endpoints: &OAuthEndpoints,
+        client_id: &str,
+        refresh_token: &Secret,
+    ) -> AppResult<TokenSet> {
+        let resource = self.resource();
+        let response = self
+            .client
+            .post(endpoints.token.clone())
+            .timeout(REQUEST_TIMEOUT)
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client_id),
+                ("refresh_token", refresh_token.expose()),
+                ("resource", resource.as_str()),
+                ("scope", SCOPE),
+            ])
+            .send()
+            .await
+            .map_err(|e| unreachable_gateway(&e))?;
+        let status = response.status();
+        let body = Secret::new(response.text().await.map_err(|e| unreachable_gateway(&e))?);
+        if status != StatusCode::OK {
+            return Err(oauth_failure(status, body.expose(), Step::Refresh));
         }
+        decode_tokens(body.expose())
+    }
+
+    pub async fn revoke(
+        &self,
+        endpoints: &OAuthEndpoints,
+        client_id: &str,
+        token: &Secret,
+    ) -> AppResult<()> {
+        let response = self
+            .client
+            .post(endpoints.revocation.clone())
+            .timeout(REQUEST_TIMEOUT)
+            .form(&[("client_id", client_id), ("token", token.expose())])
+            .send()
+            .await
+            .map_err(|e| unreachable_gateway(&e))?;
+        if response.status() != StatusCode::OK {
+            return Err(gateway_busy());
+        }
+        Ok(())
+    }
+}
+
+fn decode_tokens(body: &str) -> AppResult<TokenSet> {
+    match serde_json::from_str::<TokenResponse>(body) {
+        Ok(tokens)
+            if tokens.token_type == "Bearer"
+                && tokens.scope == SCOPE
+                && tokens.access_token.starts_with("app_at_")
+                && tokens.refresh_token.starts_with("app_rt_")
+                && (1..=86_400).contains(&tokens.expires_in) =>
+        {
+            Ok(TokenSet {
+                access_token: Secret::new(tokens.access_token),
+                refresh_token: Secret::new(tokens.refresh_token),
+                expires_in: tokens.expires_in,
+            })
+        }
+        _ => Err(AppError::coded(
+            "ACC-004",
+            ErrorClass::Bug,
+            "The NOEXP gateway answered with tokens that are not a valid App sign-in",
+        )),
     }
 }

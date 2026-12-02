@@ -4,4 +4,4 @@
  * Where a NOEXP sign-in stands (ACCT-SIGNIN-01). `Done`, `Declined`, `Cancelled`, `TimedOut`
  * and `Failed` end the sign-in; the cancel family (`Declined`, `Cancelled`) is not an error.
  */
-export type SignInPhase = "opening" | "waiting_browser" | "exchanging" | "done" | "declined" | "cancelled" | "timed_out" | "failed";
+export type SignInPhase = "opening" | "waiting_browser" | "exchanging" | "setting_up" | "done" | "declined" | "cancelled" | "timed_out" | "failed";

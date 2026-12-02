@@ -9,7 +9,7 @@
 //! `#[path = ".../tests/support/responses.rs"] mod responses;` and
 //! `#[path = ".../tests/support/noexp_account_gateway.rs"] mod noexp_account_gateway;`.
 #![allow(dead_code)]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +18,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::responses::{read, Request};
+#[path = "noexp_account_bootstrap.rs"]
+mod bootstrap;
 
 /// What the user does on the consent page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +44,11 @@ struct CodeGrant {
     challenge: String,
 }
 
+struct PausedResponse {
+    arrived: tokio::sync::oneshot::Sender<()>,
+    resume: tokio::sync::oneshot::Receiver<()>,
+}
+
 struct PeerState {
     origin: String,
     consent: Consent,
@@ -49,8 +56,15 @@ struct PeerState {
     codes: HashMap<String, CodeGrant>,
     issued: u32,
     refresh_tokens: Vec<String>,
+    active_refresh: HashMap<String, String>,
+    active_access: HashMap<String, String>,
+    consumed_refresh: HashMap<String, String>,
+    account: Value,
+    bootstrap: bootstrap::BootstrapState,
     requests: Vec<String>,
     scripted: HashMap<String, Scripted>,
+    paused: HashMap<String, PausedResponse>,
+    disconnected: HashSet<String>,
     protected_resource: Value,
     authorization_server: Value,
 }
@@ -101,14 +115,45 @@ impl AccountGatewayPeer {
             codes: HashMap::new(),
             issued: 0,
             refresh_tokens: Vec::new(),
+            bootstrap: bootstrap::BootstrapState::default(),
+            active_refresh: HashMap::new(),
+            active_access: HashMap::new(),
+            consumed_refresh: HashMap::new(),
+            account: json!({
+                "balance": 0.0, "currency": "USD", "low_balance_threshold": null,
+                "month": {"start": "2026-12-01T00:00:00+08:00", "end": "2027-01-01T00:00:00+08:00",
+                    "timezone": "Asia/Shanghai", "as_of": "2026-12-02T00:00:00+08:00",
+                    "requests": 0, "total_tokens": 0, "cost": 0.0, "actual_cost": 0.0},
+                "beta_credit": {"status": "disabled", "amount": null, "granted_at": null},
+                "app_group": null
+            }),
             requests: Vec::new(),
             scripted: HashMap::new(),
+            paused: HashMap::new(),
+            disconnected: HashSet::new(),
         }));
         let serving = Arc::clone(&state);
         let task = tokio::spawn(async move {
             loop {
                 let (socket, request) = read(&listener).await;
                 let answer = route(&serving, &request);
+                let path = request
+                    .line
+                    .split(' ')
+                    .nth(1)
+                    .unwrap_or("")
+                    .split('?')
+                    .next()
+                    .unwrap_or("");
+                if serving.lock().unwrap().disconnected.remove(path) {
+                    drop(socket);
+                    continue;
+                }
+                let paused = serving.lock().unwrap().paused.remove(path);
+                if let Some(paused) = paused {
+                    let _ = paused.arrived.send(());
+                    let _ = paused.resume.await;
+                }
                 write_answer(socket, answer).await;
             }
         });
@@ -117,6 +162,39 @@ impl AccountGatewayPeer {
 
     pub fn origin(&self) -> String {
         format!("http://{}", self.addr)
+    }
+
+    pub fn disconnect_next_response(&self, path: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .disconnected
+            .insert(path.to_string());
+    }
+
+    /// Holds one actual HTTP response after its request has been processed (including token
+    /// rotation), allowing the test to exercise disconnects and concurrent commands.
+    pub fn hold_next(
+        &self,
+        path: &str,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (arrived, receiving) = tokio::sync::oneshot::channel();
+        let (resume, waiting) = tokio::sync::oneshot::channel();
+        self.state.lock().unwrap().paused.insert(
+            path.to_string(),
+            PausedResponse {
+                arrived,
+                resume: waiting,
+            },
+        );
+        (receiving, resume)
+    }
+
+    pub fn edit_account(&self, edit: impl FnOnce(&mut Value)) {
+        edit(&mut self.state.lock().unwrap().account);
     }
 
     pub fn set_consent(&self, consent: Consent) {
@@ -399,6 +477,24 @@ fn route(state: &Arc<Mutex<PeerState>>, request: &Request) -> Answer {
             let form: HashMap<String, String> =
                 form_decode(&request.raw_body).into_iter().collect();
             let get = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
+            if get("grant_type") == "refresh_token" {
+                if get("resource") != resource || get("scope") != "app" {
+                    return oauth_error("400 Bad Request", "invalid_target");
+                }
+                let token = get("refresh_token");
+                let Some(owner) = peer.active_refresh.remove(token) else {
+                    if let Some(owner) = peer.consumed_refresh.get(token).cloned() {
+                        revoke_client(&mut peer, &owner);
+                    }
+                    return oauth_error("400 Bad Request", "invalid_grant");
+                };
+                if owner != get("client_id") {
+                    return oauth_error("400 Bad Request", "invalid_grant");
+                }
+                peer.consumed_refresh
+                    .insert(token.to_string(), owner.clone());
+                return issue_tokens(&mut peer, &owner);
+            }
             if get("grant_type") != "authorization_code" {
                 return oauth_error("400 Bad Request", "unsupported_grant_type");
             }
@@ -414,14 +510,61 @@ fn route(state: &Arc<Mutex<PeerState>>, request: &Request) -> Answer {
             {
                 return oauth_error("400 Bad Request", "invalid_grant");
             }
-            peer.issued += 1;
-            let refresh = format!("app_rt_peer_{}", peer.issued);
-            peer.refresh_tokens.push(refresh.clone());
+            issue_tokens(&mut peer, &grant.client_id)
+        }
+        ("POST", "/api/v1/mcp/oauth/revoke") => {
+            if request.authorization.is_some() {
+                return oauth_error("400 Bad Request", "invalid_client");
+            }
+            let form: HashMap<String, String> =
+                form_decode(&request.raw_body).into_iter().collect();
+            let client = form
+                .get("client_id")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let token = form.get("token").map(String::as_str).unwrap_or_default();
+            let owner = peer
+                .active_refresh
+                .get(token)
+                .or_else(|| peer.active_access.get(token))
+                .cloned();
+            if owner.as_deref() == Some(client) {
+                revoke_client(&mut peer, client);
+            }
+            json_answer("200 OK", json!({}))
+        }
+        ("POST", "/api/v1/client/bootstrap") => {
+            let token = request
+                .authorization
+                .as_deref()
+                .unwrap_or_default()
+                .strip_prefix("Bearer ")
+                .unwrap_or_default();
+            if !peer.active_access.contains_key(token) {
+                return json_answer(
+                    "401 Unauthorized",
+                    json!({"code":401,"reason":"INVALID_APP_TOKEN","message":"expired"}),
+                );
+            }
+            let (status, body) = bootstrap::route(&mut peer.bootstrap, request);
+            json_answer(status, body)
+        }
+        ("GET", "/api/v1/client/account") => {
+            let token = request
+                .authorization
+                .as_deref()
+                .unwrap_or_default()
+                .strip_prefix("Bearer ")
+                .unwrap_or_default();
+            if !peer.active_access.contains_key(token) {
+                return json_answer(
+                    "401 Unauthorized",
+                    json!({"code":401,"reason":"INVALID_APP_TOKEN","message":"expired"}),
+                );
+            }
             json_answer(
                 "200 OK",
-                json!({"access_token": format!("app_at_peer_{}", peer.issued),
-                    "refresh_token": refresh, "token_type": "Bearer",
-                    "expires_in": 600, "scope": "app"}),
+                json!({"code":0,"message":"success","data":peer.account}),
             )
         }
         _ => Answer {
@@ -430,6 +573,27 @@ fn route(state: &Arc<Mutex<PeerState>>, request: &Request) -> Answer {
             body: String::new(),
         },
     }
+}
+
+fn revoke_client(peer: &mut PeerState, client: &str) {
+    peer.active_refresh.retain(|_, owner| owner != client);
+    peer.active_access.retain(|_, owner| owner != client);
+}
+
+fn issue_tokens(peer: &mut PeerState, client: &str) -> Answer {
+    peer.issued += 1;
+    let access = format!("app_at_peer_{}", peer.issued);
+    let refresh = format!("app_rt_peer_{}", peer.issued);
+    peer.active_refresh
+        .insert(refresh.clone(), client.to_string());
+    peer.active_access
+        .insert(access.clone(), client.to_string());
+    peer.refresh_tokens.push(refresh.clone());
+    json_answer(
+        "200 OK",
+        json!({"access_token":access,"refresh_token":refresh,
+        "token_type":"Bearer","expires_in":600,"scope":"app"}),
+    )
 }
 
 /// A response as a browser received it.

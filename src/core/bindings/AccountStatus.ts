@@ -17,7 +17,7 @@ loginPending: PendingSignIn | null,
 /**
  * A gateway key is saved for this build.
  */
-hasApiKey: boolean, 
+hasApiKey: boolean, keySource: string | null, setupNeeded: boolean, 
 /**
  * This computer's host name as a device-name suggestion; `null` when there is none.
  */

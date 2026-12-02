@@ -20,6 +20,8 @@ const API_KEY: &str = "api_key";
 const KEY_SOURCE: &str = "key_source";
 /// Typed into settings by the user (every key saved so far, including pre-slot values).
 const KEY_SOURCE_MANUAL: &str = "manual";
+const KEY_SOURCE_APP: &str = "app";
+const DEVICE_ID: &str = "device_id";
 
 /// The NOEXP account sign-in of the slot's gateway (ACCT-SIGNIN-01): the OAuth public client
 /// registered for it and the refresh token. Access tokens are never stored.
@@ -68,6 +70,21 @@ fn unreadable(detail: impl Into<String>) -> AppError {
             detail.into()
         ),
     )
+}
+
+fn valid_device_id(id: &str) -> bool {
+    (16..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+pub(crate) fn new_device_id() -> AppResult<String> {
+    use base64::Engine;
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| AppError::Internal("The system random source is unavailable".into()))?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
 impl GatewayDocument {
@@ -128,6 +145,14 @@ impl GatewayDocument {
             if fields.get(KEY_SOURCE).is_some_and(|src| !src.is_string()) {
                 return Err(unreadable(format!(
                     "slot {origin} has a non-text key source"
+                )));
+            }
+            if fields
+                .get(DEVICE_ID)
+                .is_some_and(|id| !id.as_str().is_some_and(valid_device_id))
+            {
+                return Err(unreadable(format!(
+                    "slot {origin} has an invalid device identity"
                 )));
             }
             if let Some(oauth) = fields.get(OAUTH) {
@@ -196,6 +221,49 @@ impl GatewayDocument {
                     gateways.remove(origin);
                 }
             }
+        }
+    }
+
+    pub fn key_source(&self, origin: &str) -> Option<String> {
+        self.gateways()
+            .get(origin)?
+            .get(KEY_SOURCE)?
+            .as_str()
+            .map(str::to_string)
+    }
+
+    pub fn set_app_key(&mut self, origin: &str, key: &str) {
+        self.set_api_key(origin, Some(key));
+        if let Some(Value::Object(slot)) = self.gateways_mut().get_mut(origin) {
+            slot.insert(KEY_SOURCE.into(), Value::from(KEY_SOURCE_APP));
+        }
+    }
+
+    pub fn device_id(&self, origin: &str) -> Option<String> {
+        self.gateways()
+            .get(origin)?
+            .get(DEVICE_ID)?
+            .as_str()
+            .map(str::to_string)
+    }
+
+    /// Never replaces an identity that was already saved, including one written concurrently.
+    pub fn ensure_device_id(&mut self, origin: &str, candidate: &str) {
+        let slot = self
+            .gateways_mut()
+            .entry(origin.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(fields) = slot {
+            fields
+                .entry(DEVICE_ID.to_string())
+                .or_insert_with(|| Value::from(candidate));
+        }
+    }
+
+    pub fn clear_account(&mut self, origin: &str, clear_app_key: bool) {
+        self.set_sign_in(origin, None);
+        if clear_app_key && self.key_source(origin).as_deref() == Some(KEY_SOURCE_APP) {
+            self.set_api_key(origin, None);
         }
     }
 

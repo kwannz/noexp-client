@@ -37,14 +37,15 @@ async function renderer(t) {
   await mkdir(".test-cache", { recursive: true });
   const bundle = await mkdtemp(path.resolve(".test-cache/account-link-"));
   t.after(() => rm(bundle, { recursive: true, force: true }));
-  const { I18nProvider, AccountSection, SaveErrorNotice } = await bundleHarness(bundle, "account-link", [
+  const { I18nProvider, AccountSection, SaveErrorNotice, initialAccountState } = await bundleHarness(bundle, "account-link", [
     'export { I18nProvider } from "@/core/i18n";',
     'export { AccountSection } from "@/features/settings/AccountSection";',
     'export { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";',
+    'export { initialAccountState } from "@/features/settings/accountFlow";',
   ]);
   const wrap = (locale, element) => renderToStaticMarkup(
     React.createElement(I18nProvider, { initialLocale: locale }, element));
-  const render = (locale, props) => wrap(locale, React.createElement(AccountSection, props));
+  const render = (locale, props) => wrap(locale, React.createElement(AccountSection, { account: { ...initialAccountState(), status: props.status, loadError: props.loadError }, desktop: props.desktop }));
   render.notice = (locale, props) => wrap(locale, React.createElement(SaveErrorNotice, props));
   return render;
 }

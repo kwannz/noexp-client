@@ -2,7 +2,7 @@
 //! keychain entry, never persisted.
 use std::sync::Mutex;
 
-use kernel::{AppError, AppResult, GATEWAY_ORIGIN};
+use kernel::{AppError, AppResult, Secret, GATEWAY_ORIGIN};
 
 use crate::secret_document::{GatewayDocument, GatewaySignIn};
 use crate::secrets::{SecretBackend, SecretLastOp};
@@ -103,6 +103,48 @@ impl SecretBackend for MemorySecretStore {
             op: "write".to_string(),
             backend: "memory".to_string(),
         });
+        Ok(())
+    }
+
+    fn ensure_device_id(&self) -> AppResult<String> {
+        let mut guard = self
+            .document
+            .lock()
+            .map_err(|_| AppError::Storage("Secret mutex poisoned".into()))?;
+        if let Some(id) = guard.device_id(GATEWAY_ORIGIN) {
+            return Ok(id);
+        }
+        let id = crate::secret_document::new_device_id()?;
+        guard.ensure_device_id(GATEWAY_ORIGIN, &id);
+        Ok(id)
+    }
+
+    fn set_app_key(&self, key: &Secret) -> AppResult<()> {
+        if key.is_empty() {
+            return Err(AppError::Storage("The App Key is empty".into()));
+        }
+        let mut guard = self
+            .document
+            .lock()
+            .map_err(|_| AppError::Storage("Secret mutex poisoned".into()))?;
+        guard.set_app_key(GATEWAY_ORIGIN, key.expose());
+        Ok(())
+    }
+
+    fn key_source(&self) -> AppResult<Option<String>> {
+        let guard = self
+            .document
+            .lock()
+            .map_err(|_| AppError::Storage("Secret mutex poisoned".into()))?;
+        Ok(guard.key_source(GATEWAY_ORIGIN))
+    }
+
+    fn clear_account(&self, clear_app_key: bool) -> AppResult<()> {
+        let mut guard = self
+            .document
+            .lock()
+            .map_err(|_| AppError::Storage("Secret mutex poisoned".into()))?;
+        guard.clear_account(GATEWAY_ORIGIN, clear_app_key);
         Ok(())
     }
 

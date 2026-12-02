@@ -1,3 +1,4 @@
+pub mod account;
 pub mod computer;
 pub mod env;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod trace;
 pub mod types;
 pub mod workspace_files;
 
+pub use account::*;
 pub use computer::*;
 pub use env::home_dir;
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};

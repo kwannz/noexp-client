@@ -709,6 +709,15 @@ pub enum Command {
     },
     PickNativeFolder,
     NoexpAccountStatus,
+    NoexpAccountRefresh,
+    #[serde(rename_all = "camelCase")]
+    NoexpAccountSetup {
+        device_name: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    NoexpSignOut {
+        clear_app_key: bool,
+    },
     #[serde(rename_all = "camelCase")]
     NoexpSignInStart {
         device_name: String,

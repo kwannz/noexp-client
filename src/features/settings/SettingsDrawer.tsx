@@ -43,7 +43,8 @@ import { DesktopUpdateSettings, useDesktopUpdateEditor } from "./DesktopUpdates"
 import { PermissionsSection } from "@/features/settings/PermissionsSection";
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
-import { AccountSection, useAccountStatus } from "@/features/settings/AccountSection";
+import { AccountSection } from "@/features/settings/AccountSection";
+import { useNoexpAccount } from "@/features/settings/useNoexpAccount";
 
 const settingsCloseEvent = "settings:request-close";
 
@@ -66,6 +67,7 @@ interface SettingsDrawerProps {
   /** Resolves `true` once saved, or with the refusal, which the drawer shows in place. */
   onSaveConfig: (next: GlobalConfig) => Promise<true | { error: unknown }>;
   onSyncModels: () => Promise<void>;
+  onAccountConfigChanged?: (config: GlobalConfig) => void;
   onTestConnection: (draftConfig: GlobalConfig) => Promise<GatewayTestResult>;
   isSyncingModels: boolean;
   focusApiKeyNonce?: number;
@@ -109,6 +111,7 @@ export function SettingsDrawer({
   onThemePresetChange,
   onSaveConfig,
   onSyncModels,
+  onAccountConfigChanged,
   onTestConnection,
   isSyncingModels,
   focusApiKeyNonce = 0,
@@ -124,11 +127,17 @@ export function SettingsDrawer({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [saveError, setSaveError] = useState<{ error: unknown } | null>(null);
   const saveDraft = async (next: GlobalConfig) => {
+    if (!account.canSaveSettings()) return false;
+    const session = saveSession.current;
     setSaveError(null);
-    const result = await onSaveConfig(next);
-    if (result === true) return true;
-    setSaveError(result);
-    return false;
+    setSaving(true);
+    try {
+      const result = await account.saveSettings(() => onSaveConfig(next));
+      if (result === null) return false;
+      if (result === true) return true;
+      if (saveSession.current === session) setSaveError(result);
+      return false;
+    } finally { if (saveSession.current === session) setSaving(false); }
   };
   const wasOpenRef = useRef(false);
   const saveSession = useRef<symbol | null>(null);
@@ -159,7 +168,14 @@ export function SettingsDrawer({
   }, [open, focusApiKeyNonce]);
 
   const updates = useDesktopUpdateEditor(open);
-  const account = useAccountStatus(open);
+  const account = useNoexpAccount(open, (next) => {
+    onAccountConfigChanged?.(next);
+    setDraft(previous => {
+      if (!previous) return next;
+      const editedKey = !!config && (previous.apiKey !== config.apiKey || previous.hasApiKey !== config.hasApiKey);
+      return { ...previous, ...(editedKey ? {} : { apiKey: next.apiKey, hasApiKey: next.hasApiKey }), apiKeyHint: next.apiKeyHint, keychainDegraded: next.keychainDegraded };
+    });
+  });
 
   const configChanged = isSettingsDraftDirty(draft, config);
   const isDirty = configChanged || !!updates?.edited;
@@ -176,7 +192,7 @@ export function SettingsDrawer({
 
   if (!draft) return null;
 
-  const saveBlocked = saving || updates?.state.phase === "saving" || !!(updates?.edited && updates.invalid);
+  const saveBlocked = saving || account.credentialsBusy || updates?.state.phase === "saving" || !!(updates?.edited && updates.invalid);
   const isNativeTauri = isTauriRuntime();
 
   const handleCopy = async () => {
@@ -216,6 +232,7 @@ export function SettingsDrawer({
 
   // U-06: Single click saves modified gateway URL/key AND immediately syncs models
   const handleSyncClick = async () => {
+    if (!account.canSaveSettings() || saving) return;
     if (
       config &&
       (draft.apiKey !== config.apiKey ||
@@ -480,7 +497,7 @@ export function SettingsDrawer({
           </div>
         )}
 
-        <AccountSection status={account.status} loadError={account.loadError} desktop={isNativeTauri} />
+        <AccountSection account={account} desktop={isNativeTauri} settingsBusy={saving} keyDraftDirty={!!config && (draft.apiKey !== config.apiKey || draft.hasApiKey !== config.hasApiKey)} />
 
         {/* API Key with S-04 Keychain Status, Reveal & Copy */}
         <div className="space-y-1.5">
@@ -501,6 +518,7 @@ export function SettingsDrawer({
                     variant="ghost"
                     size="xs"
                     aria-label={t("common.clear")}
+                    disabled={account.credentialsBusy || saving}
                     onClick={() =>
                       setDraft({
                         ...draft,
@@ -557,6 +575,7 @@ export function SettingsDrawer({
           </div>
           <input
             ref={apiKeyInputRef}
+            disabled={account.credentialsBusy || saving}
             type={showKey ? "text" : "password"}
             value={draft.apiKey}
             onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
@@ -585,7 +604,7 @@ export function SettingsDrawer({
             <Button
               variant="outline"
               size="xs"
-              disabled={isSyncingModels || (!draft.hasApiKey && !draft.apiKey.trim())}
+              disabled={account.credentialsBusy || saving || isSyncingModels || (!draft.hasApiKey && !draft.apiKey.trim())}
               onClick={() => void handleSyncClick()}
             >
               <RefreshCw
@@ -717,6 +736,8 @@ export function SettingsDrawer({
             />
           </div>
         </details>
+
+        {account.credentialsBusy && <p role="status" className="text-xs text-ink-secondary">{t("account.settingsWaiting")}</p>}
 
         {/* Footer Save */}
         <div className="pt-2 flex items-center justify-end gap-2 border-t border-hairline">

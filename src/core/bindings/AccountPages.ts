@@ -3,4 +3,4 @@
 /**
  * Absolute URLs of the gateway pages, for the Web shell's links.
  */
-export type AccountPages = { purchase: string, };
+export type AccountPages = { purchase: string, keys: string, connections: string, };

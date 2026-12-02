@@ -146,3 +146,10 @@ mod tests {
         }
     }
 }
+
+/// Local sign-out completed; false means the gateway revocation could not be confirmed.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SignOutResult {
+    pub remote_revoked: bool,
+}

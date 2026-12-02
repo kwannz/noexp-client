@@ -172,6 +172,7 @@ pub enum SignInPhase {
     Opening,
     WaitingBrowser,
     Exchanging,
+    SettingUp,
     Done,
     Declined,
     Cancelled,

@@ -3,4 +3,4 @@
 /**
  * A page of this build's NOEXP gateway that the app links to.
  */
-export type GatewayPage = "purchase";
+export type GatewayPage = "purchase" | "keys" | "connections";
