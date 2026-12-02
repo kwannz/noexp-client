@@ -8,7 +8,6 @@ import type {
   ConversationTreeView,
   GlobalConfig,
   Skill,
-  SshHostSummary,
 } from "@/core/bindings";
 import { NOEXP_MODEL_ID } from "@/core/models";
 import type { ArtifactPreview } from "@/core/artifacts";
@@ -39,6 +38,8 @@ import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions, type MainChatSelection } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
 import { Sidebar } from "@/features/sidebar/Sidebar";
+import { useSshStore } from "@/features/ssh/store";
+import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 import { ChatWorkspace } from "@/app/ChatWorkspace";
 import { usePreviewSelection } from "@/app/usePreviewSelection";
 import { useSideChat } from "@/app/useSideChat";
@@ -141,8 +142,6 @@ export function App() {
     activeConvId, treeView?.conversation.id === activeConvId ? treeView.conversation.browserSpaceId ?? null : null,
   );
   const [pendingApprovals, setPendingApprovals] = useState<AskRequest[]>([]);
-  const [sshProfiles, setSshProfiles] = useState<SshHostSummary[]>([]);
-  const [activeSshProfileId, setActiveSshProfileId] = useState<string | null>(null);
   // A local web server shown in the preview. `owner` is the task whose terminal printed it, so it
   // stays with that task; a forwarded SSH port has no owner and shows for every task.
   const [localPreview, setLocalPreview] = useState<{ url: string; owner: string | null } | null>(null);
@@ -213,9 +212,6 @@ export function App() {
     setSplitTab,
     setSplitOpen,
     setPendingApprovals,
-    setSshProfiles,
-    activeSshProfileId,
-    setActiveSshProfileId,
     handleSyncModels,
     resetCatalog,
     onOpenSettingsForGateway: openSettingsForGateway,
@@ -241,15 +237,6 @@ export function App() {
     handleReleaseSpace,
     handleRunBrowserActions,
     handlePickBrowserElement,
-    handleListSshConfigAliases,
-    handleSaveSshProfile,
-    handleDeleteSshProfile,
-    handleConnectSshProfile,
-    handleDisconnectSshProfile,
-    handleAddSshPortForward,
-    handleCancelSshPortForward,
-    handleExecuteSshCommand,
-    handleFetchOffloadedRef,
     handleResolveApproval,
   } = actions;
 
@@ -319,7 +306,7 @@ export function App() {
     const startingSelection = selectionRef.current;
     (async () => {
       try {
-        const [cfg, , convs, , spcs, approvals, sshList] =
+        const [cfg, , convs, , spcs, approvals] =
           await Promise.all([
             ipc.getConfig(),
             useSkillsCatalog.getState().refresh(),
@@ -327,7 +314,7 @@ export function App() {
             useConversationList.getState().refresh(),
             ipc.listBrowserSpaces().catch(() => [] as BrowserSpaceState[]),
             ipc.listPendingAsks().catch(() => [] as AskRequest[]),
-            ipc.listSshProfiles().catch(() => [] as SshHostSummary[]),
+            useSshStore.getState().load(),
           ]);
         if (!mounted) return;
         setConfig(cfg);
@@ -335,8 +322,6 @@ export function App() {
         reconcilePreviews(convs);
         setSpaces(spcs);
         setPendingApprovals(approvals);
-        setSshProfiles(sshList);
-        if (sshList[0]) setActiveSshProfileId(sshList[0].id);
 
         if (isGatewayConfigured(cfg)) {
           void handleSyncModelsRef.current(true);
@@ -461,17 +446,25 @@ export function App() {
     setSplitOpen,
     setPendingApprovals,
     setSpaces,
-    setSshProfiles,
     showToast,
     approvalDeclinedText: t("toast.approvalRejected"),
     onGroundingWarnings: handleGroundingWarnings,
     onRunFinishedForConv: handleRunFinishedForConv,
   });
 
-  const activeSshProfile = useMemo(
-    () => sshProfiles.find((p) => p.id === activeSshProfileId) ?? sshProfiles[0] ?? null,
-    [sshProfiles, activeSshProfileId],
-  );
+  const remoteHost = useSshStore((s) => (activeConvId ? s.profiles.find((p) => p.id === s.bindings[activeConvId]) : undefined) ?? null);
+  const remoteEnvironment = useMemo(() => remoteHost && {
+    profileId: remoteHost.id, label: remoteHost.label, dir: remoteHost.remoteDir ?? null,
+    ready: remoteHost.state === "connected" || remoteHost.state === "direct_available",
+  }, [remoteHost]);
+  const openForwardPreview = useCallback((localPort: number) => {
+    // GOV-046: the preview frames only loopback addresses with an explicit port.
+    const url = loopbackPreviewUrl(`http://127.0.0.1:${localPort}`);
+    if (!url) { showToast(t("env.previewRefused", { port: localPort }), "error"); return; }
+    setLocalPreview({ url, owner: null });
+    setSplitTab("preview");
+    setSplitOpen(true);
+  }, [showToast, t, setSplitTab, setSplitOpen]);
   const approvalConversationIds = useMemo(
     () => new Set(pendingApprovals.map((req) => req.conversationId).filter(Boolean)),
     [pendingApprovals],
@@ -511,9 +504,6 @@ export function App() {
         onTogglePluginsDrawer={() => toggleDrawerExclusive("plugins")}
         diagnosticsOpen={activeDrawer === "diagnostics"}
         onToggleDiagnostics={toggleDiagnosticsDrawer}
-        activeSshProfile={activeSshProfile}
-        sshOpen={activeDrawer === "ssh"}
-        onToggleSshDrawer={() => toggleDrawerExclusive("ssh")}
         splitOpen={splitOpen && (!isCompactViewport || pane === "workspace")}
         hasReadyArtifact={artifact !== null}
         onToggleSplit={() => handleToggleSplit()}
@@ -543,7 +533,6 @@ export function App() {
               approvalConversationIds={approvalConversationIds}
               onOpenMemoryDrawer={() => openDrawerExclusive("memory")}
               onOpenPluginsDrawer={() => openDrawerExclusive("plugins")}
-              onOpenSshDrawer={() => openDrawerExclusive("ssh")}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onSelectConversation={(id) => void loadConversationTree(id)}
@@ -598,6 +587,7 @@ export function App() {
                 onWorkspaceChanged={(id) => { void loadConversationTree(id, false); }}
                 onOpenPane={(tab) => { setSplitTab(tab); setSplitOpen(true); }}
                 onOpenFanout={() => setFanoutLauncherOpen(true)}
+                onOpenForwardPreview={openForwardPreview}
               />
               {!splitOpen && (
                 <FanoutComparisonBar
@@ -713,6 +703,7 @@ export function App() {
               localPreviewUrl={localPreviewUrl}
               onOpenLocalPreview={(owner, url) => setLocalPreview({ url, owner })}
               onCloseLocalPreview={() => setLocalPreview(null)}
+              remote={remoteEnvironment}
               pendingApprovals={[]}
               onResolveApproval={(reqId, approved, decision) =>
                 void handleResolveApproval(reqId, approved, decision)
@@ -803,27 +794,6 @@ export function App() {
         onCompactHistory={handleCompactHistory}
         onListCompactionSegments={handleListCompactionSegments}
         onRestoreCompactedSegment={handleRestoreCompactedSegment}
-        sshProfiles={sshProfiles}
-        activeSshProfileId={activeSshProfileId}
-        onSelectSshProfile={setActiveSshProfileId}
-        onListSshConfigAliases={handleListSshConfigAliases}
-        onSaveSshProfile={handleSaveSshProfile}
-        onDeleteSshProfile={handleDeleteSshProfile}
-        onConnectSshProfile={handleConnectSshProfile}
-        onDisconnectSshProfile={handleDisconnectSshProfile}
-        onAddSshPortForward={handleAddSshPortForward}
-        onCancelSshPortForward={handleCancelSshPortForward}
-        onOpenForwardInPreview={(localPort) => {
-          if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
-            return;
-          }
-          setLocalPreview({ url: `http://127.0.0.1:${localPort}`, owner: null });
-          setSplitTab("preview");
-          setSplitOpen(true);
-          handleCloseDrawer();
-        }}
-        onExecuteSshCommand={handleExecuteSshCommand}
-        onFetchOffloadedRef={handleFetchOffloadedRef}
         settingsFocusApiKeyNonce={settingsFocusApiKeyNonce}
         showGatewaySendGuide={hasPendingGatewaySend}
         config={config}

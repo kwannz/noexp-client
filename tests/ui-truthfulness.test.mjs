@@ -110,9 +110,6 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
         hasMessages: false,
         budgetOpen: false,
         onToggleBudgetDrawer: () => {},
-        activeSshProfile: null,
-        sshOpen: false,
-        onToggleSshDrawer: () => {},
         splitOpen: false,
         splitTab: "browser",
         hasReadyArtifact: false,
@@ -140,39 +137,20 @@ test("[T-02] frontend transport does not seed any fake SSH host profiles", async
   assert.equal("sshProfiles" in transportMod.ipc, false);
 });
 
-test("[T-03] new SSH host form does not pre-fill fake host, username, label, or identity file", async () => {
-  const mod = await bundleAndImport(
-    outDir,
-    "src/features/ssh/SshDrawer.tsx",
-    "SshDrawer.mjs",
-  );
-  assert.equal(
-    typeof mod.createEmptySshProfileDraft,
-    "function",
-    "SshDrawer must export createEmptySshProfileDraft",
-  );
-  const draft = mod.createEmptySshProfileDraft("2026-01-01T00:00:00.000Z");
-  assert.equal(draft.id, "");
-  assert.equal(draft.alias, "");
-  assert.equal(draft.label, "");
-  assert.equal(draft.readOnlyMode, true);
-
+test("[T-03] connect remote server form does not pre-fill a fake host, folder or identity file", async () => {
+  const mod = await bundleHarness(outDir, "connect-server-t03", [
+    'export { ConnectServerForm } from "@/features/ssh/ConnectServerForm";',
+    'export { I18nProvider } from "@/core/i18n";',
+  ]);
   const html = renderToStaticMarkup(
-    React.createElement(mod.SshDrawer, {
-      open: true,
-      onClose: () => {},
-      profiles: [],
-      activeProfileId: null,
-      onSelectProfile: () => {},
-      onSaveProfile: async () => {},
-      onDeleteProfile: async () => {},
-      onConnectProfile: async () => {},
-      onDisconnectProfile: async () => {},
-      onExecuteCommand: async () => null,
-      onFetchOffloadedRef: async () => null,
-    }),
+    React.createElement(mod.I18nProvider, null,
+      React.createElement(mod.ConnectServerForm, { onConnected: () => {} })),
   );
-  assert.doesNotMatch(html, /staging-01|10\.0\.14\.25|prod-app-01|10\.0\.14\.22/);
+  assert.match(html, /data-testid="ssh-connect-form"/);
+  // Every input starts empty: the only text is the format hint in the placeholder.
+  for (const value of html.matchAll(/<input[^>]*value="([^"]*)"/g)) assert.equal(value[1], "");
+  assert.doesNotMatch(html, /type="password"/, "the form never asks for a password");
+  assert.doesNotMatch(html, /staging-01|10\.0\.14\.25|prod-app-01|10\.0\.14\.22|id_rsa|id_ed25519/);
 });
 
 test("[T-04] browser panel removes user-facing Test HITL debug button and i18n keys", async () => {
@@ -253,98 +231,3 @@ test("[T-05] browser panel removes hardcoded default URL and blocks running with
   assert.doesNotMatch(html, /docs\.tauri\.app/);
 });
 
-test("[D-10] SSH command input blocks repeated/concurrent Enter executions until in-flight run finishes", async () => {
-  const mod = await bundleAndImport(
-    outDir,
-    "src/features/ssh/SshDrawer.tsx",
-    "SshDrawerD10.mjs",
-  );
-
-  assert.equal(
-    typeof mod.shouldTriggerSshCommandOnKeyDown,
-    "function",
-    "SshDrawer must export shouldTriggerSshCommandOnKeyDown",
-  );
-  assert.equal(
-    typeof mod.executeWithInFlightLock,
-    "function",
-    "SshDrawer must export executeWithInFlightLock",
-  );
-
-  // Keydown guard: allows single non-IME Enter when idle, blocks repeat/busy/IME
-  assert.equal(
-    mod.shouldTriggerSshCommandOnKeyDown(
-      { key: "Enter", repeat: false, isComposing: false, keyCode: 13 },
-      false,
-    ),
-    true,
-  );
-  assert.equal(
-    mod.shouldTriggerSshCommandOnKeyDown(
-      { key: "Enter", repeat: true, isComposing: false, keyCode: 13 },
-      false,
-    ),
-    false,
-  );
-  assert.equal(
-    mod.shouldTriggerSshCommandOnKeyDown(
-      { key: "Enter", repeat: false, isComposing: false, keyCode: 13 },
-      true,
-    ),
-    false,
-  );
-  assert.equal(
-    mod.shouldTriggerSshCommandOnKeyDown(
-      { key: "Enter", repeat: false, nativeEvent: { isComposing: false, keyCode: 229 } },
-      false,
-    ),
-    false,
-  );
-
-  // Synchronous in-flight lock: rapid same-tick double/triple triggers only run once
-  const lockRef = { current: false };
-  let execCount = 0;
-  let releaseFirst;
-  const firstPromise = new Promise((resolve) => {
-    releaseFirst = resolve;
-  });
-
-  const p1 = mod.executeWithInFlightLock(lockRef, async () => {
-    execCount += 1;
-    await firstPromise;
-    return "ok-1";
-  });
-  const p2 = mod.executeWithInFlightLock(lockRef, async () => {
-    execCount += 1;
-    return "ok-2";
-  });
-  const p3 = mod.executeWithInFlightLock(lockRef, async () => {
-    execCount += 1;
-    return "ok-3";
-  });
-
-  assert.equal(execCount, 1, "concurrent triggers must not invoke remote command twice");
-  assert.deepEqual(await p2, { skipped: true });
-  assert.deepEqual(await p3, { skipped: true });
-
-  releaseFirst();
-  assert.deepEqual(await p1, { skipped: false, value: "ok-1" });
-  assert.equal(lockRef.current, false, "lock must release after completion");
-
-  // Lock must also release when the remote command rejects
-  await assert.rejects(
-    () =>
-      mod.executeWithInFlightLock(lockRef, async () => {
-        throw new Error("ssh failed");
-      }),
-    /ssh failed/,
-  );
-  assert.equal(lockRef.current, false, "lock must release after failure");
-
-  const nextRun = await mod.executeWithInFlightLock(lockRef, async () => {
-    execCount += 1;
-    return "ok-after-error";
-  });
-  assert.deepEqual(nextRun, { skipped: false, value: "ok-after-error" });
-  assert.equal(execCount, 2);
-});

@@ -716,7 +716,6 @@ export const zhTWExt: Record<keyof typeof enExt, string> = {
   "sidebar.quickSkills": "技能",
   "sidebar.quickMemory": "記憶",
   "sidebar.quickPlugins": "外掛",
-  "sidebar.quickSsh": "SSH",
   "sidebar.statusRunning": "執行中",
   "sidebar.statusApproval": "待確認",
   "ask.risk.local_terminal": "本地終端",

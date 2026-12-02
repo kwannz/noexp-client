@@ -31,6 +31,8 @@ import type {
   SshConfigAlias,
   SshExecResult,
   SshHostSummary,
+  SshRemoteFile,
+  SshRemoteListing,
   StoredChatDraft,
   TokenBudget,
   UserGuardRule,
@@ -481,6 +483,18 @@ export const ipc = {
       cmd: "execute_ssh_command",
       args: { req },
     });
+  },
+
+  async setSshRemoteDir(params: Args<"set_ssh_remote_dir">): Promise<SshHostSummary> {
+    return callCommand<SshHostSummary>({ cmd: "set_ssh_remote_dir", args: params });
+  },
+
+  async listSshRemoteDir(params: Args<"list_ssh_remote_dir">): Promise<SshRemoteListing> {
+    return callCommand<SshRemoteListing>({ cmd: "list_ssh_remote_dir", args: params });
+  },
+
+  async readSshRemoteFile(params: Args<"read_ssh_remote_file">): Promise<SshRemoteFile> {
+    return callCommand<SshRemoteFile>({ cmd: "read_ssh_remote_file", args: params });
   },
 
   async getRunTrace(params?: Partial<Args<"get_run_trace">>): Promise<RunTraceEvent[]> {

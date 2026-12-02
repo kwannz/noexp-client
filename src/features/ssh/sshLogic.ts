@@ -1,8 +1,4 @@
-import type {
-  SshConfigAlias,
-  SshExecResult,
-  SshHostState,
-} from "@/core/bindings";
+import type { SshConfigAlias, SshHostState } from "@/core/bindings";
 import type { TranslationKey } from "@/core/i18n";
 
 export interface SshStatePresentation {
@@ -101,24 +97,38 @@ export function getSshStatePresentation(
   };
 }
 
+/** Dot colour for a host state, shared by the environment switcher trigger and host rows. */
+export function sshStateDotClass(state: SshHostState): string {
+  const tone = getSshStatePresentation(state).tone;
+  if (tone === "emerald") return "bg-accent-emerald";
+  if (tone === "warm") return "bg-accent-warm";
+  if (tone === "danger") return "bg-accent-rose";
+  if (tone === "cool") return "bg-accent-cool";
+  return "bg-ink-muted";
+}
+
+export type SshDestination =
+  | { ok: true; alias: string }
+  | { ok: false; reason: "empty" | "spaces" | "port" };
+
 /**
- * Detects whether an SSH command result represents a user/run cancellation
- * so the UI can display the honest R-13 "remote command may still be running" notice.
+ * Turns what the user typed in "Connect remote server" into the destination OpenSSH receives.
+ * An `~/.ssh/config` alias or `user@host` is used as typed; a port (`user@host:2222`,
+ * `[::1]:2222`) becomes an `ssh://` destination, which OpenSSH resolves itself (also for
+ * `ssh -G`, the host key target). Nothing else is stored: keys and jump hosts stay in
+ * `~/.ssh/config`, passwords are never asked for.
  */
-export function isSshResultCancelled(
-  result: Pick<SshExecResult, "exitCode" | "stderr"> | null | undefined,
-): boolean {
-  if (!result) return false;
-  if (result.exitCode === 130 || result.exitCode === -1) {
-    return true;
+export function parseSshDestination(input: string): SshDestination {
+  const text = input.trim().replace(/^ssh:\/\//i, "");
+  if (!text) return { ok: false, reason: "empty" };
+  if (/\s/.test(text)) return { ok: false, reason: "spaces" };
+  const withPort = /^(?:([^@/:\[\]]+)@)?(\[[0-9a-fA-F:.]+\]|[^@/:\[\]]+):(\d+)$/.exec(text);
+  if (withPort) {
+    const port = Number(withPort[3]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, reason: "port" };
+    const user = withPort[1] ? `${withPort[1]}@` : "";
+    return { ok: true, alias: `ssh://${user}${withPort[2]}:${port}` };
   }
-  if (
-    result.exitCode !== 0 &&
-    /\b(?:cancel(?:led|ed)?|stopped waiting|aborted)\b|已停止等待|已取消/i.test(
-      result.stderr ?? "",
-    )
-  ) {
-    return true;
-  }
-  return false;
+  if (text.includes(":") && !/^\[[0-9a-fA-F:.]+\]$/.test(text)) return { ok: false, reason: "port" };
+  return { ok: true, alias: text };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FilePlus2, FolderOpen, FolderPlus, GitBranch, Loader2, Pencil, Quote, RefreshCw, Save, Trash2 } from "lucide-react";
+import { FilePlus2, FolderOpen, FolderPlus, GitBranch, Loader2, Pencil, Quote, RefreshCw, Save, Server, Trash2 } from "lucide-react";
 import type { PermissionMode, WorkspaceEntryOp, WorkspaceFileEntry } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
@@ -19,17 +19,23 @@ interface FilesPaneProps {
   onWorkspaceChanged?: () => void;
   sideConversationId?: string | null;
   onReference?: (reference: string, owner: string) => void;
+  /** Set when the conversation works on an SSH host: the pane browses and reads that host's folder. */
+  remote?: { profileId: string; label: string; dir: string | null; ready: boolean } | null;
 }
 
 export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visible,
-  onOpenFolder, onWorkspaceChanged, sideConversationId, onReference }: FilesPaneProps) {
+  onOpenFolder, onWorkspaceChanged, sideConversationId, onReference, remote = null }: FilesPaneProps) {
   const { t } = useI18n();
   const [committed, setCommitted] = useState(false);
-  const scope = useMemo(() => ({
+  const remoteId = remote?.profileId ?? null;
+  const remoteDir = remote?.dir ?? null;
+  const scope = useMemo(() => remoteId ? {
+    key: JSON.stringify([conversationId, "ssh", remoteId, remoteDir]), conversationId: conversationId ?? "", remoteProfileId: remoteId,
+  } : {
     key: JSON.stringify(committed ? [conversationId, cwd, "committed"] : [conversationId, cwd]),
     conversationId: conversationId ?? "", committed,
-  }), [conversationId, cwd, committed]);
-  const editable = permissionMode !== "plan" && !committed;
+  }, [conversationId, cwd, committed, remoteId, remoteDir]);
+  const editable = permissionMode !== "plan" && !committed && !remoteId;
   const session = useFilesStore((state) => state.sessions[scope.key] ?? EMPTY_FILE_SESSION);
   const { loadDirectory, toggleDirectory, openFile, edit, save, forgetPath } = useFilesStore();
   const [filter, setFilter] = useState("");
@@ -50,9 +56,10 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
   const errorView = displayedError ? describeAppError(displayedError, t) : null;
 
   useEffect(() => { setReloadConfirm(false); }, [selected]);
+  const remoteReady = remote?.ready ?? false;
   useEffect(() => {
-    if (visible && conversationId && cwd) void loadDirectory(scope, "");
-  }, [visible, conversationId, cwd, scope, loadDirectory]);
+    if (visible && conversationId && (remoteId ? remoteReady : cwd)) void loadDirectory(scope, "");
+  }, [visible, conversationId, cwd, scope, loadDirectory, remoteId, remoteReady]);
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
       const dirty = Object.values(useFilesStore.getState().sessions).some((s) =>
@@ -106,7 +113,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
     setBusy(false);
   };
 
-  if (!cwd || !conversationId) return <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center">
+  if (!conversationId || (!cwd && !remote)) return <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center">
     <FolderOpen className="h-6 w-6 text-ink-muted" />
     <p className="text-[13px] text-ink-secondary">{t("files.chooseFolder")}</p>
     <Button data-testid="files-open-folder" onClick={onOpenFolder}>{t("files.openFolder")}</Button>
@@ -114,35 +121,39 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
 
   return <section data-testid="files-pane" className="h-full min-h-0 flex flex-col text-ink-primary">
     <div className="flex flex-wrap items-center gap-1 border-b border-hairline px-2 py-1.5">
-      <Button size="xs" variant="ghost" onClick={onOpenFolder} title={cwd} className="max-w-full min-w-0">
+      {remote ? <span data-testid="files-remote-root" title={remote.dir ?? remote.label} className="flex min-w-0 max-w-full items-center gap-1.5 px-2 text-[12px]">
+        <Server className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{remote.label}{remote.dir ? ` · ${remote.dir.split("/").filter(Boolean).slice(-1)[0] || remote.dir}` : ""}</span>
+      </span> : cwd && <Button size="xs" variant="ghost" onClick={onOpenFolder} title={cwd} className="max-w-full min-w-0">
         <FolderOpen className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0] || cwd}</span>
-      </Button>
-      {([ ["create_file", FilePlus2, "files.newFile"], ["create_dir", FolderPlus, "files.newFolder"] ] as const).map(([op, Icon, key]) =>
+      </Button>}
+      {!remote && ([ ["create_file", FilePlus2, "files.newFile"], ["create_dir", FolderPlus, "files.newFolder"] ] as const).map(([op, Icon, key]) =>
         <Button key={op} variant="ghost" size="icon" aria-label={t(key)} title={t(key)} disabled={!editable || busy}
           onClick={() => { setPathDraft(target?.isDir ? `${target.relPath}/` : ""); setOperation({ op, path: "" }); setError(null); }}>
           <Icon className="h-3.5 w-3.5" />
         </Button>)}
-      <Button size="icon" variant="ghost" aria-label={t("files.rename")} title={t("files.rename")}
+      {!remote && <><Button size="icon" variant="ghost" aria-label={t("files.rename")} title={t("files.rename")}
         disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0 || dirtyPaths.some((p) => p === target.relPath || p.startsWith(`${target.relPath}/`))}
         onClick={() => { if (target) { setPathDraft(target.relPath); setOperation({ op: "rename", path: target.relPath }); setError(null); } }}><Pencil className="h-3.5 w-3.5" /></Button>
       <Button size="icon" variant="ghost" aria-label={t("files.delete")} title={t("files.delete")}
-        disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0} onClick={() => { if (target) { setOperation({ op: "delete", path: target.relPath }); setError(null); } }}><Trash2 className="h-3.5 w-3.5" /></Button>
+        disabled={!target || !editable || busy || Boolean(session.saving) || session.loading.length > 0} onClick={() => { if (target) { setOperation({ op: "delete", path: target.relPath }); setError(null); } }}><Trash2 className="h-3.5 w-3.5" /></Button></>}
       <Button size="icon" variant="ghost" aria-label={t("files.refresh")} title={t("files.refresh")} disabled={session.loading.length > 0}
         onClick={() => { void Promise.all(session.expanded.map((path) => loadDirectory(scope, path))); }}><RefreshCw className="h-3.5 w-3.5" /></Button>
-      {isGitRepo && <SegmentedControl size="xs" value={committed ? "committed" : "working"} onChange={(next) => {
+      {!remote && isGitRepo && <SegmentedControl size="xs" value={committed ? "committed" : "working"} onChange={(next) => {
         setCommitted(next === "committed"); setTarget(null); setNotice(null); setError(null);
       }} options={[
         { value: "working", label: t("files.workingTree") },
         { value: "committed", label: t("files.lastCommit") },
       ]} />}
-      {!isGitRepo && <Button size="xs" variant="outline" disabled={permissionMode === "plan" || busy} onClick={() => {
+      {!remote && !isGitRepo && <Button size="xs" variant="outline" disabled={permissionMode === "plan" || busy} onClick={() => {
         setBusy(true); setError(null);
         void ipc.initWorkspaceGit(conversationId).then(() => { setNotice(t("files.gitReady")); onWorkspaceChanged?.(); },
           (reason: unknown) => setError(extractErrorMessage(reason))).finally(() => setBusy(false));
       }}><GitBranch className="h-3 w-3" />{t("files.initGit")}</Button>}
     </div>
+    {remote && <p data-testid="files-remote-readonly" className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("env.remoteFilesReadOnly")}</p>}
+    {remote && !remote.ready && <p role="status" className="px-3 py-2 text-[12px] text-accent-warm border-b border-hairline">{t("env.remoteNotReady", { host: remote.label })}</p>}
     {committed && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.lastCommitReadOnly")}</p>}
-    {permissionMode === "plan" && !committed && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.planReadOnly")}</p>}
+    {permissionMode === "plan" && !committed && !remote && <p className="px-3 py-2 text-[12px] text-ink-secondary border-b border-hairline">{t("files.planReadOnly")}</p>}
     {errorView && <p role="alert" className="px-3 py-2 text-[12px] text-accent-rose break-words">{errorView.summary} {errorView.nextStep}</p>}
     {notice && <p role="status" className="px-3 py-1 text-[12px] text-ink-secondary">{notice}</p>}
     <div className="flex-1 min-h-0 grid grid-cols-[minmax(120px,30%)_minmax(0,1fr)]">
@@ -163,7 +174,7 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
             {dirtyPaths.includes(selected) && <span className="text-[11px] text-accent-warm">{t("files.unsaved")}</span>}
             <Button size="icon" variant="ghost" aria-label={t("files.reload")} title={t("files.reload")} disabled={Boolean(session.saving)}
               onClick={() => { if (dirtyPaths.includes(selected)) setReloadConfirm(true); else void openFile(scope, selected, true); }}><RefreshCw className="h-3.5 w-3.5" /></Button>
-            {onReference && ([
+            {onReference && !remote && ([
               [conversationId, sideConversationId ? "files.referenceMain" : "files.reference"],
               [sideConversationId, "files.referenceSide"],
             ] as const).map(([owner, label]) => owner && (
@@ -179,9 +190,10 @@ export function FilesPane({ conversationId, cwd, isGitRepo, permissionMode, visi
               </Button>
             ))}
             {committed && document.saved.revision && <code className="text-[11px] text-ink-muted" title={document.saved.revision}>{document.saved.revision.slice(0, 12)}</code>}
-            {!committed && <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
+            {!committed && !remote && <Button size="xs" variant="outline" disabled={readOnly || !dirtyPaths.includes(selected) || Boolean(session.saving) || session.loading.includes(`file:${selected}`)} onClick={() => { void saveSelected(); }}>
               {session.saving === selected ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}{t("files.save")}</Button>}
           </div>
+          {document.untrustedSource && <p data-testid="files-untrusted-source" className="border-b border-hairline px-2 py-1 text-[11px] text-accent-warm break-all">{t("env.untrustedSource", { source: document.untrustedSource })}</p>}
           {document.saved.isBinary ? <p className="p-4 text-[12px] text-ink-secondary">{t("files.binary")}</p> : <>
             {document.saved.truncated && <p className="p-2 text-[12px] text-ink-secondary">{t("files.truncated")}</p>}
             <div className="flex-1 min-h-0 flex overflow-hidden font-mono text-[12px] leading-5">

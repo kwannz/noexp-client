@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Copy, FolderOpen, X } from "lucide-react";
+import { Copy, FolderOpen, X } from "lucide-react";
 import { WorkspaceBar } from "@/features/workspace/WorkspaceBar";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 import { FolderPicker } from "@/features/files/FolderPicker";
+import { useSshStore } from "@/features/ssh/store";
+import { EnvironmentSwitcher } from "@/app/EnvironmentSwitcher";
 import { useI18n } from "@/core/i18n";
 import type { SplitPaneTab } from "@/core/layoutModel";
 import type { ConversationWorkspaceCreatedPayload } from "@/core/bindings";
@@ -11,7 +13,7 @@ import { extractErrorMessage } from "@/core/errors";
 import { Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/clipboard";
 
-export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, folderPickerOpen, onFolderPickerChange, onWorkspaceChanged, onWorkspaceCreated, onOpenPane, onOpenFanout, onRequireConversation }: {
+export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, folderPickerOpen, onFolderPickerChange, onWorkspaceChanged, onWorkspaceCreated, onOpenPane, onOpenFanout, onRequireConversation, onOpenForwardPreview }: {
   welcome?: boolean;
   conversationId: string | null;
   workspaceRoot: string | null;
@@ -22,28 +24,43 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
   onWorkspaceCreated: (event: ConversationWorkspaceCreatedPayload) => void;
   onOpenPane: (tab: SplitPaneTab) => void;
   onOpenFanout: () => void;
+  onOpenForwardPreview: (localPort: number) => void;
 }) {
   const { t } = useI18n();
   const { status, creation } = useWorkspaceSnapshot(conversationId);
+  const remote = useSshStore((state) => Boolean(conversationId && state.bindings[conversationId]));
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [releaseNotice, setReleaseNotice] = useState<string | null>(null);
   const current = useRef({ conversationId, onWorkspaceChanged, onOpenPane });
   current.current = { conversationId, onWorkspaceChanged, onOpenPane };
-  useEffect(() => { onFolderPickerChange(false); }, [conversationId, onFolderPickerChange]);
+  useEffect(() => { onFolderPickerChange(false); setSwitcherOpen(false); setReleaseNotice(null); }, [conversationId, onFolderPickerChange]);
   const boundRoot = status?.rootPath || workspaceRoot;
   const boundPath = status?.worktreePath || boundRoot;
   const activeCreated = !creation?.dismissed && creation?.path === boundRoot ? boundRoot : null;
   const toolbar = <WorkspaceBar key={`bar:${conversationId ?? ""}`} conversationId={conversationId} onWorkspaceChanged={() => {
       if (conversationId && current.current.conversationId === conversationId) current.current.onWorkspaceChanged(conversationId);
     }}
-      onOpenFolder={() => onFolderPickerChange(true)}
+      onOpenFolder={() => setSwitcherOpen(true)}
       onOpenDiffDrawer={() => onOpenPane("review")} onOpenTerminal={() => onOpenPane("terminal")}
       onOpenFanout={onOpenFanout} />;
+  const switcher = <EnvironmentSwitcher conversationId={conversationId} localPath={boundPath} open={switcherOpen}
+    onOpenChange={setSwitcherOpen} pill={welcome} localTools={welcome ? toolbar : undefined}
+    onRequireConversation={() => onRequireConversation()}
+    onBrowseLocal={() => onFolderPickerChange(true)}
+    onSelectLocalFolder={async (id, path) => {
+      if (!await useWorkspaceStore.getState().bindWorkspace(id, path)) {
+        throw new Error(useWorkspaceStore.getState().byConversation[id]?.error ?? t("files.bindFailed"));
+      }
+      if (current.current.conversationId === id) current.current.onWorkspaceChanged(id);
+    }}
+    onRemoteSelected={() => onOpenPane("files")}
+    onOpenForwardPreview={onOpenForwardPreview} />;
   return <>
-    {welcome ? <details className="workspace-home-scope">
-      <summary title={boundPath || t("home.localWorkspace")}><FolderOpen size={15} aria-hidden="true" />
-        <span>{boundPath?.split(/[/\\]/).filter(Boolean).pop() || t("home.localWorkspace")}</span>
-        <ChevronDown size={13} aria-hidden="true" /></summary>
-      <div className="workspace-home-scope-menu">{toolbar}</div>
-    </details> : toolbar}
+    {welcome ? switcher : <div className="flex min-w-0 flex-col gap-1 px-3 pt-2">
+      {switcher}
+      {!remote && toolbar}
+    </div>}
+    {releaseNotice && <p role="status" className="px-3 py-1 text-[12px] text-ink-secondary">{releaseNotice}</p>}
     {activeCreated && conversationId && <WorkspaceCreatedNotice key={conversationId + ":" + activeCreated} root={activeCreated} conversationId={conversationId} onDismiss={() => {
       useWorkspaceStore.getState().dismissCreation(conversationId);
     }} />}
@@ -54,6 +71,8 @@ export function WorkspaceEnvironment({ welcome, conversationId, workspaceRoot, f
         const store = useWorkspaceStore.getState();
         const ok = await store.bindWorkspace(id, path);
         if (!ok) throw new Error(useWorkspaceStore.getState().byConversation[id]?.error ?? t("files.bindFailed"));
+        const released = await useSshStore.getState().bind(id, null);
+        if (released) setReleaseNotice(t("env.released", { host: released.label }));
         if (current.current.conversationId === id) {
           current.current.onWorkspaceChanged(id);
           current.current.onOpenPane("files");

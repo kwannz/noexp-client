@@ -91,7 +91,7 @@ test("[B-Files-1] the workspace renders a labelled Files view and unbound-folder
 test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles workspace visibility", () => {
   for (const splitOpen of [false, true]) {
     const html = render(ui.TopNav, {
-      sidebarOpen: false, activeModel: null, budget: null, activeSshProfile: null,
+      sidebarOpen: false, activeModel: null, budget: null,
       splitOpen, splitTab: "terminal", hasReadyArtifact: false, dirtyDiffCount: 0,
       onToggleSplit: noop, config: null, resolvedTheme: "dark", pendingApprovalCount: 0,
     });
@@ -122,8 +122,8 @@ test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one li
   const html = render(ui.TopNav, {
     sidebarOpen: false, onToggleSidebar: noop, activeModel: model, modelPaletteOpen: false,
     onToggleModelPalette: noop, budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1 },
-    hasMessages: true, budgetOpen: false, onToggleBudgetDrawer: noop, activeSshProfile: null,
-    sshOpen: false, onToggleSshDrawer: noop, splitOpen: false, splitTab: "diff",
+    hasMessages: true, budgetOpen: false, onToggleBudgetDrawer: noop,
+    splitOpen: false, splitTab: "diff",
     hasReadyArtifact: false, onToggleSplit: noop, config: null, settingsOpen: false,
     onToggleSettings: noop, resolvedTheme: "dark", onToggleQuickTheme: noop, pendingApprovalCount: 0,
     gatewayConnected: false,
@@ -222,7 +222,7 @@ test("[UI-Audit-5] drawer errors use a centered toast, locking suppresses it, an
     activeConvId: null, treeView: null, config: null, theme: "system", themePreset: "warm",
     selectedPresetId: null, catalogModels: [], pinnedModelIds: [], customModelIds: [], selectedModelId: "",
     modelCatalogStatus: "idle", modelCatalogError: null, isLiveSynced: false, isSyncingModels: false,
-    sshProfiles: [], activeSshProfileId: null, toast, onCloseDrawer: noop,
+    toast, onCloseDrawer: noop,
     onDismissToast: noop, onInspectRun: noop, onWebAuthUnlocked: noop,
   };
   const unlocked = render(ui.AppDrawers, { ...props, webAuthNotice: null });

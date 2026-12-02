@@ -27,7 +27,6 @@ export type DrawerId =
   | "budget"
   | "memory"
   | "settings"
-  | "ssh"
   | "rules"
   | "roles"
   | "plugins"

@@ -115,6 +115,8 @@ interface SplitWorkspaceProps {
   ) => void;
   // R15 Prompt Fanout candidate comparison switcher bar mounted at top of workspace/review pane
   fanoutBar?: ReactNode;
+  /** The SSH host the active conversation works on; Files and Terminal use it instead of the local folder. */
+  remote?: { profileId: string; label: string; dir: string | null; ready: boolean } | null;
 }
 
 export function SplitWorkspace({
@@ -158,6 +160,7 @@ export function SplitWorkspace({
   pendingApprovals,
   onResolveApproval,
   fanoutBar,
+  remote = null,
 }: SplitWorkspaceProps) {
   const { t } = useI18n();
   const desktopAvailable = isTauriRuntime();
@@ -356,7 +359,7 @@ export function SplitWorkspace({
       <div className="relative flex-1 min-h-0 overflow-hidden">
         <div aria-hidden={tab !== "files"} {...(!open || tab !== "files" ? { inert: "" } : {})}
           className={cn("absolute inset-0 transition-opacity duration-base", tab === "files" ? "opacity-100 pointer-events-auto z-10 visible" : "opacity-0 pointer-events-none z-0 invisible")}>
-          <FilesPane key={JSON.stringify([activeConvId, workspaceCwd])} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
+          <FilesPane key={JSON.stringify([activeConvId, workspaceCwd, remote?.profileId])} remote={remote} conversationId={activeConvId} cwd={workspaceCwd} isGitRepo={workspaceStatus?.isGitRepo ?? false}
             permissionMode={permissionMode} visible={open && tab === "files"} onOpenFolder={onOpenFolder}
             sideConversationId={sideConversationId} onReference={onFileReference} onWorkspaceChanged={() => {
               if (activeConvId) void useWorkspaceStore.getState().refreshStatus(activeConvId);
@@ -427,6 +430,7 @@ export function SplitWorkspace({
             conversationId={activeConvId}
             cwd={workspaceCwd}
             branch={workspaceBranch}
+            remote={remote}
           />
         </div>
 

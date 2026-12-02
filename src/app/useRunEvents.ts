@@ -11,7 +11,6 @@ import type {
   RunErrorPayload,
   RunPhasePayload,
   RunUsagePayload,
-  SshHostSummary,
 } from "@/core/bindings";
 import { isUserApprovalDecline } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
@@ -22,6 +21,7 @@ import { createAttemptRollbackTracker } from "@/app/attemptRollback";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useConversationList } from "@/app/conversationList";
 import { useChatStore } from "@/features/chat/store";
+import { useSshStore } from "@/features/ssh/store";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
 import { logWarn } from "@/core/log";
 
@@ -46,7 +46,6 @@ interface UseRunEventsParams {
   setSplitOpen: Dispatch<SetStateAction<boolean>>;
   setPendingApprovals: Dispatch<SetStateAction<AskRequest[]>>;
   setSpaces: Dispatch<SetStateAction<BrowserSpaceState[]>>;
-  setSshProfiles: Dispatch<SetStateAction<SshHostSummary[]>>;
   showToast: (
     text: string,
     kind?: "info" | "error",
@@ -67,7 +66,6 @@ export function useRunEvents({
   setSplitOpen,
   setPendingApprovals,
   setSpaces,
-  setSshProfiles,
   showToast: showToastProp,
   approvalDeclinedText: approvalDeclinedTextProp,
   onGroundingWarnings,
@@ -310,15 +308,7 @@ export function useRunEvents({
           });
         }),
 
-        ipc.listen("ssh:status_updated", (prof) => {
-          setSshProfiles((prev) => {
-            const idx = prev.findIndex((p) => p.id === prof.id);
-            if (idx === -1) return [...prev, prof];
-            const copy = [...prev];
-            copy[idx] = prof;
-            return copy;
-          });
-        }),
+        ipc.listen("ssh:status_updated", (prof) => useSshStore.getState().upsert(prof)),
 
         ipc.listen("conversation:title_updated", (ev) => {
           useConversationList.getState().patch(ev.conversationId, { title: ev.title });
@@ -355,8 +345,7 @@ export function useRunEvents({
     setSpaces,
     setSplitOpen,
     setSplitTab,
-    setSshProfiles,
-    setTreeView,
+      setTreeView,
   ]);
   return usageByConversation;
 }

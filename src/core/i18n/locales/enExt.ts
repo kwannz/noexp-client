@@ -751,7 +751,6 @@ export const enExt = {
   "sidebar.quickSkills": "Skills",
   "sidebar.quickMemory": "Memory",
   "sidebar.quickPlugins": "Plugins",
-  "sidebar.quickSsh": "SSH",
   "sidebar.statusRunning": "Running",
   "sidebar.statusApproval": "Needs confirmation",
   "ask.risk.local_terminal": "LOCAL TERMINAL",

@@ -716,7 +716,6 @@ export const zhCNExt: Record<keyof typeof enExt, string> = {
   "sidebar.quickSkills": "技能",
   "sidebar.quickMemory": "记忆",
   "sidebar.quickPlugins": "插件",
-  "sidebar.quickSsh": "SSH",
   "sidebar.statusRunning": "运行中",
   "sidebar.statusApproval": "待确认",
   "ask.risk.local_terminal": "本地终端",

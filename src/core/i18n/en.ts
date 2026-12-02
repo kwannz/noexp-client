@@ -1,4 +1,5 @@
 import { enExt } from "./locales/enExt";
+import { envEn } from "./locales/envEn";
 
 export const en = {
   // App / Common
@@ -73,8 +74,6 @@ export const en = {
   "nav.showSidebar": "Show sidebar (⌘B)",
   "nav.toggleSidebarAria": "Toggle sidebar",
   "nav.selectModel": "Select Model",
-  "nav.sshActiveTooltip": "SSH: {label} ({status})",
-  "nav.sshIdleTooltip": "Remote SSH Terminal",
   "nav.toggleSshAria": "Toggle SSH drawer",
   "nav.contextTooltip": "Context: {used} / {total} ({pct}%)",
   "nav.contextTooltipNoSystem": "Context: {used} / {total} ({pct}%), excluding the system protocol until the next message is sent",
@@ -397,42 +396,14 @@ export const en = {
   "budget.included": "Included",
 
   // SSH Drawer
-  "ssh.title": "Remote Terminal (SSH)",
-  "ssh.subtitle": "Protected remote terminal with automatic safety checks",
-  "ssh.addHost": "Add Host",
-  "ssh.editHost": "Edit SSH Host",
-  "ssh.newHost": "New SSH Host",
-  "ssh.label": "Label",
-  "ssh.port": "Port",
-  "ssh.host": "Host",
-  "ssh.username": "Username",
-  "ssh.identityFile": "Identity File (optional)",
   "ssh.startReadOnly": "Start in Read-Only Mode",
   "ssh.startReadOnlyAria": "Start in read-only mode",
-  "ssh.saveHost": "Save Host",
   "ssh.status.connected": "connected",
-  "ssh.status.readonly": "readonly",
   "ssh.status.disconnected": "Offline",
-  "ssh.status.error": "error",
-  "ssh.confirmDeleteHost": "Confirm delete host",
-  "ssh.cancelDeleteHost": "Cancel delete host",
   "ssh.deleteHost": "Delete host",
   "ssh.toggleReadOnlyAria": "Toggle SSH read-only mode",
   "ssh.readOnly": "Read-Only",
   "ssh.readWrite": "Read-Write (asks on risky commands)",
-  "ssh.runCommand": "Run Command",
-  "ssh.approvalProtected": "Approval protected",
-  "ssh.quick.uptime": "uptime & disk",
-  "ssh.quick.memory": "top memory",
-  "ssh.quick.logs": "recent logs",
-  "ssh.exitCode": "exit {code}",
-  "ssh.noOutput": "(no output)",
-  "ssh.savedOutput": "Saved output",
-  "ssh.viewFullOutput": "View full output",
-  "ssh.fullOutputChars": "Full output ({chars} chars)",
-  "ssh.emptyTitle": "No SSH hosts configured",
-  "ssh.emptyDesc": "Connect a server for read-only diagnostics or approval-protected commands.",
-  "ssh.addSshHost": "Add SSH Host",
 
   // Toasts
   "toast.dismissAria": "Dismiss notification",
@@ -598,14 +569,6 @@ export const en = {
   "ask.approveOnce": "Approve once",
   "ask.approveForRun": "Allow for this run",
   "ask.trustHostApprove": "Trust host & continue",
-  "ssh.aliasSelectLabel": "SSH Config Alias (~/.ssh/config)",
-  "ssh.aliasSelectPlaceholder": "Select an alias from ~/.ssh/config…",
-  "ssh.aliasCustomOption": "Or enter alias manually…",
-  "ssh.aliasRefresh": "Refresh aliases",
-  "ssh.aliasEmptyHint":
-    "No aliases found in ~/.ssh/config. Add a Host block there so noexp can connect using OpenSSH.",
-  "ssh.aliasConfigNote":
-    "Host address, user, and keys are read strictly from ~/.ssh/config. If a key requires a passphrase or 2FA, pre-connect once in your terminal.",
   "ssh.status.directAvailable": "Available",
   "ssh.status.connecting": "Connecting",
   "ssh.status.reconnecting": "Reconnecting",
@@ -624,14 +587,10 @@ export const en = {
   "ssh.portForwards.cancel": "Cancel forward",
   "ssh.portForwards.forwardedToast":
     "Forwarded 127.0.0.1:{localPort} -> localhost:{remotePort}",
-  "ssh.portForwards.cancelledToast":
-    "Cancelled forward 127.0.0.1:{localPort} -> localhost:{remotePort}",
   "studio.localPreviewBadge": "Local server",
   "studio.closeLocalPreview": "Return to artifact",
   "ssh.directAvailableHint":
     "Direct per-command connection on this platform (no persistent background socket needed).",
-  "ssh.stopWaiting": "Stop waiting",
-  "ssh.cancelledTitle": "Stopped waiting",
   "ssh.cancelledRemoteNotice":
     "Stopped waiting — the remote command may still be running.",
   "nav.memoryTooltip": "Memory Palaces",
@@ -887,6 +846,7 @@ export const en = {
   "plugins.validationInvalidId": "Plugin ID must use lowercase letters, digits, hyphens, or underscores without spaces or dots.",
   "plugins.validationInvalidJson": "Invalid plugin manifest JSON.",
   ...enExt,
+  ...envEn,
 } as const;
 
 export type TranslationKey = keyof typeof en;

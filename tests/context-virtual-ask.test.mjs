@@ -426,45 +426,38 @@ test("[6.2] unified Ask card formats kind, whyAsked, ruleLayer/ruleId, fingerpri
   assert.ok(bannerHtml.includes(tEn("ask.approveForRun")));
 });
 
-test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable honestly, and displays remote-may-still-run notice on cancel", async () => {
-  const {
-    formatSshAliasOption,
-    getSshStatePresentation,
-    isSshResultCancelled,
-  } = await loadTsModule("src/features/ssh/sshLogic.ts", "sshLogic.mjs");
+test("[R-13] OpenSSH UI formats ~/.ssh/config aliases, parses typed destinations and labels every host state", async () => {
+  const { formatSshAliasOption, getSshStatePresentation, parseSshDestination } =
+    await loadTsModule("src/features/ssh/sshLogic.ts", "sshLogic.mjs");
 
-  // Alias formatting from ~/.ssh/config
   assert.equal(
-    formatSshAliasOption({
-      alias: "prod-web",
-      hostName: "10.0.0.12",
-      user: "deploy",
-      port: 2222,
-    }),
+    formatSshAliasOption({ alias: "prod-web", hostName: "10.0.0.12", user: "deploy", port: 2222 }),
     "prod-web (deploy@10.0.0.12:2222)",
   );
   assert.equal(
-    formatSshAliasOption({
-      alias: "bastion",
-      hostName: "bastion.internal",
-      user: null,
-      port: 22,
-    }),
+    formatSshAliasOption({ alias: "bastion", hostName: "bastion.internal", user: null, port: 22 }),
     "bastion (bastion.internal)",
   );
+
+  // What the user types in "Connect remote server" becomes the destination OpenSSH receives.
+  assert.deepEqual(parseSshDestination(" prod-web "), { ok: true, alias: "prod-web" });
+  assert.deepEqual(parseSshDestination("deploy@10.0.0.12"), { ok: true, alias: "deploy@10.0.0.12" });
+  assert.deepEqual(parseSshDestination("deploy@10.0.0.12:2222"), { ok: true, alias: "ssh://deploy@10.0.0.12:2222" });
+  assert.deepEqual(parseSshDestination("[::1]:2222"), { ok: true, alias: "ssh://[::1]:2222" });
+  assert.deepEqual(parseSshDestination("ssh://host:22"), { ok: true, alias: "ssh://host:22" });
+  assert.deepEqual(parseSshDestination(""), { ok: false, reason: "empty" });
+  assert.deepEqual(parseSshDestination("a b"), { ok: false, reason: "spaces" });
+  assert.deepEqual(parseSshDestination("host:99999"), { ok: false, reason: "port" });
+  assert.deepEqual(parseSshDestination("host:abc"), { ok: false, reason: "port" });
 
   // Honest state mapping: direct_available is "Available" (NOT "Read-Only") with no fake Disconnect
   const direct = getSshStatePresentation("direct_available");
   assert.equal(direct.labelKey, "ssh.status.directAvailable");
   assert.equal(direct.isDirectAvailable, true);
   assert.equal(direct.showDisconnectButton, false);
-
-  const connected = getSshStatePresentation("connected");
-  assert.equal(connected.showDisconnectButton, true);
-  assert.equal(connected.showConnectButton, false);
-
-  const disconnected = getSshStatePresentation("disconnected");
-  assert.equal(disconnected.showConnectButton, true);
+  assert.equal(getSshStatePresentation("connected").showDisconnectButton, true);
+  assert.equal(getSshStatePresentation("connected").showConnectButton, false);
+  assert.equal(getSshStatePresentation("disconnected").showConnectButton, true);
 
   // SSH-01: offline, reconnecting, failed and stopped are four distinct labels in every language.
   const stateHarness = await bundleHarness(
@@ -485,65 +478,6 @@ test("[R-13] OpenSSH UI loads ~/.ssh/config aliases, renders DirectAvailable hon
   }
   assert.equal(getSshStatePresentation("stopped").showConnectButton, true);
   assert.equal(getSshStatePresentation("failed").showConnectButton, true);
-
-  // R-13 cancellation detection on backend result
-  assert.equal(
-    isSshResultCancelled({
-      exitCode: 130,
-      stderr: "Cancelled by user; remote command may still be running",
-    }),
-    true,
-  );
-  assert.equal(
-    isSshResultCancelled({
-      exitCode: 0,
-      stderr: "",
-    }),
-    false,
-  );
-
-  // Render SshDrawer with a direct_available host and verify honest label (not Read-Only)
-  const sshHarness = await bundleHarness(
-    outDir,
-    "ssh-drawer-r13",
-    [
-      `export { SshDrawer } from "@/features/ssh/SshDrawer";`,
-      `export { I18nProvider, createTranslator } from "@/core/i18n";`,
-    ],
-    { liveZustand: true },
-  );
-  const tEn = sshHarness.createTranslator("en");
-  const sshHtml = renderToStaticMarkup(
-    React.createElement(
-      sshHarness.I18nProvider,
-      null,
-      React.createElement(sshHarness.SshDrawer, {
-        open: true,
-        onClose: () => {},
-        profiles: [
-          {
-            id: "p-direct",
-            alias: "prod-web",
-            label: "Prod Web",
-            readOnlyMode: false,
-            state: "direct_available",
-            lastError: null,
-            updatedAt: "2026-12-01T00:00:00Z",
-          },
-        ],
-        activeProfileId: "p-direct",
-        onSelectProfile: () => {},
-        onSaveProfile: async () => {},
-        onDeleteProfile: async () => {},
-        onConnectProfile: async () => {},
-        onDisconnectProfile: async () => {},
-        onExecuteCommand: async () => null,
-        onFetchOffloadedRef: async () => null,
-      }),
-    ),
-  );
-  assert.ok(sshHtml.includes(tEn("ssh.status.directAvailable")));
-  assert.equal(sshHtml.includes(tEn("ssh.status.readonly")), false);
 });
 
 test("[Stage4-i18n & Gates] Stage 4 keys are merged into en/zh-CN/zh-TW with full parity, stage4Keys.ts is removed, and all 8 ENFORCED checks pass", async () => {
