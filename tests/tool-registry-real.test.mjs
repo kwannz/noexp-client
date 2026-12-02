@@ -20,12 +20,8 @@ import { bundleHarness } from "./helpers/ssr.mjs";
 const TOOLS = '[data-workspace-region="tools"]';
 const DIALOG = 'div[role="dialog"][aria-modal="true"]';
 const MENU_TRIGGER = { "tools-menu": "topnav-tools-trigger", "system-menu": "topnav-system-trigger" };
-// The entry element of each TopNav button tool.
-const BUTTON_ENTRY = {
-  budget: '[data-tool-entry="budget"]',
-  tasks: '[data-testid="background-tasks-pill"]',
-  settings: '[data-tool-entry="settings"]',
-};
+// The entry element of a TopNav button tool.
+const buttonEntry = (id) => `header [data-tool-entry="${id}"]`;
 // Every capability the shell offered before UI-04-REG, with the place it is reached now.
 const CAPABILITIES = {
   drawers: ["skills", "memory", "plugins", "tasks", "budget", "diagnostics", "rules", "roles", "settings"],
@@ -106,8 +102,9 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
         await clickElement(page, `[role="menu"] [data-tool-entry="${tool.id}"]`);
         return trigger;
       }
-      await clickElement(page, BUTTON_ENTRY[tool.id]);
-      return BUTTON_ENTRY[tool.id];
+      assert.equal(tool.entry, "topnav-button", `${tool.id} has a known entry`);
+      await clickElement(page, buttonEntry(tool.id));
+      return buttonEntry(tool.id);
     };
 
     for (const [width, height] of [[1440, 900], [390, 844]]) {
@@ -116,7 +113,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
 
       await t.test(`${width}px: every drawer tool opens from its single entry and closing returns focus to it`, async () => {
         for (const tool of drawers) {
-          if (tool.id in BUTTON_ENTRY) assert.equal(await js(`document.querySelectorAll(${JSON.stringify(BUTTON_ENTRY[tool.id])}).length`), 1, `${tool.id} has one entry`);
+          if (tool.entry === "topnav-button") assert.equal(await entryCount(tool.id), 1, `${tool.id} has one entry`);
           else assert.equal(await entryCount(tool.id), 0, `${tool.id} has no entry outside its closed menu`);
           const trigger = await openDrawerTool(tool);
           const drawer = `${DIALOG}[aria-label=${JSON.stringify(await until(dialogOpen, `${tool.id} opens its drawer`))}]`;
@@ -167,7 +164,7 @@ test("[UI-04-REG] each registered tool opens from its single entry at 1440px and
       const sidebarButtons = await js(`[...document.querySelectorAll('aside button')].map((b) => b.textContent.trim())`);
       for (const label of ["Skills", "Memory", "Plugins", ...drawers.map((tool) => tool.label)]) assert.ok(!sidebarButtons.includes(label), `sidebar ${label}`);
       // Settings no longer launches Rules, Roles or Plugins; those open from their own menu entries.
-      await clickElement(page, BUTTON_ENTRY.settings);
+      await clickElement(page, buttonEntry("settings"));
       await until(dialogOpen, "Settings opens");
       const settingsButtons = await js(`[...document.querySelector('${DIALOG}[aria-label="Settings"]').querySelectorAll('button')].map((b) => b.textContent.trim())`);
       for (const label of ["Safety Rules", "Agent Roles", "MCP Plugins"]) assert.ok(!settingsButtons.includes(label), `settings ${label}`);

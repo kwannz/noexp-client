@@ -105,7 +105,6 @@ test("[T-01] default config does not fabricate $15 balance and UI removes fake b
         onToggleSidebar: () => {},
         activeModel: null,
         onToggleModelPalette: () => {},
-        budget: null,
         hasMessages: false,
         splitOpen: false,
         hasReadyArtifact: false,

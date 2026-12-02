@@ -16,7 +16,10 @@ test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "registry-topnav", [
   'export { TopNav } from "@/app/TopNav";',
   'export { ToolMenuItems, menuTools } from "@/app/ToolMenuItems";',
-  'export { DRAWER_TOOLS, toolAreaTabs } from "@/app/toolRegistry";',
+  'export { DRAWER_TOOLS, TOPNAV_BUTTON_TOOLS, toolAreaTabs } from "@/app/toolRegistry";',
+  'export { useShellStore } from "@/app/shellStore";',
+  'export { useChatStore } from "@/features/chat/store";',
+  'export { useWorkflowStore } from "@/features/workflows/store";',
   'export { SplitWorkspace } from "@/app/SplitWorkspace";',
   'export { useLayoutStore } from "@/core/layoutStore";',
   'export { I18nProvider, createTranslator } from "@/core/i18n";',
@@ -28,7 +31,7 @@ const render = (component, props) => renderToStaticMarkup(h(ui.I18nProvider, nul
 // The TopNav takes no per-tool props: no open flags and no onToggleX callbacks.
 const navProps = {
   sidebarOpen: false, onToggleSidebar: noop, activeModelId: null, activeModel: null, onToggleModelPalette: noop,
-  budget: null, hasMessages: false, splitOpen: false, hasReadyArtifact: false, onToggleSplit: noop, config: null,
+  hasMessages: false, splitOpen: false, hasReadyArtifact: false, onToggleSplit: noop, config: null,
   resolvedTheme: "dark", onToggleQuickTheme: noop, pendingApprovalCount: 0, gatewayConnected: false,
 };
 const entriesIn = (html) => [...html.matchAll(/data-tool-entry="([a-z]+)"/g)].map((match) => match[1]);
@@ -64,14 +67,8 @@ test("[UI-04-REG] the TopNav Tools and System menus list exactly the registry's 
 test("[UI-04-REG] every registered tool has exactly one entry: a TopNav menu item, a TopNav button, or a tool area tab", () => {
   const nav = render(ui.TopNav, navProps);
   const buttonTools = ui.DRAWER_TOOLS.filter((tool) => tool.entry === "topnav-button").map((tool) => tool.id);
-  // The task drawer's button is the background-task pill, which shows the live task count.
-  for (const id of buttonTools.filter((id) => id !== "tasks")) {
-    assert.equal(entriesIn(nav).filter((entry) => entry === id).length, 1, `${id} has one TopNav button`);
-  }
-  assert.equal((nav.match(/data-testid="background-tasks-pill"/g) ?? []).length, 1);
-  // Closed menus render no items, so nothing else in the bar opens a drawer.
-  assert.deepEqual(entriesIn(nav).sort(), buttonTools.filter((id) => id !== "tasks").sort());
-
+  // Closed menus render no items, so the bar's entries are exactly the registry's button tools, in registry order.
+  assert.deepEqual(entriesIn(nav), buttonTools, "the TopNav buttons are the registry's topnav-button tools");
   const menuIds = ["tools", "system"].flatMap((menu) => ui.menuTools(menu).map((tool) => tool.id));
   const drawerIds = ui.DRAWER_TOOLS.map((tool) => tool.id);
   assert.deepEqual([...menuIds, ...buttonTools].sort(), [...drawerIds].sort(), "each drawer tool sits in exactly one entry");
@@ -90,4 +87,37 @@ test("[UI-04-REG] every registered tool has exactly one entry: a TopNav menu ite
   assert.ok(!areaTools.some((tool) => tool.id === "desktop"), "the web shell has no Desktop tab");
   assert.ok(ui.toolAreaTabs(true).some((tool) => tool.id === "desktop"), "the desktop app adds its Desktop tab");
   for (const tool of areaTools) assert.ok(!drawerIds.includes(tool.id), `${tool.id} is not also a drawer`);
+});
+
+test("[UI-04-REG] TopNav draws each topnav-button tool with the registry entry's own button, live signals included", (ctx) => {
+  const shell = ui.useShellStore.getState().mainSelection;
+  const trees = ui.useChatStore.getState().trees;
+  const jobs = ui.useWorkflowStore.getState().backgroundJobs;
+  ctx.after(() => {
+    ui.useShellStore.setState({ mainSelection: shell });
+    ui.useChatStore.setState({ trees });
+    ui.useWorkflowStore.setState({ backgroundJobs: jobs });
+    ui.useLayoutStore.getState().closeAllOverlays();
+  });
+  // A task with context and one running background job: the budget figure and the task count are live.
+  ui.useShellStore.setState({ mainSelection: { id: "task-1", phase: "ready" } });
+  ui.useChatStore.setState({ trees: { "task-1": {
+    conversation: { id: "task-1", rollingSummary: null }, activePath: ["m1"],
+    budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1, systemProtocolTokens: 0 },
+  } } });
+  ui.useWorkflowStore.setState({ backgroundJobs: [{
+    taskId: "bg-1", kind: "workflow", title: "Build", status: "running", logSummary: "",
+    startedAt: "2026-12-02T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z", cancellable: true,
+  }] });
+  ui.useLayoutStore.getState().openDrawer("tasks");
+  const nav = render(ui.TopNav, navProps);
+  assert.deepEqual(ui.TOPNAV_BUTTON_TOOLS.map((tool) => tool.id), ["budget", "tasks", "settings"]);
+  for (const tool of ui.TOPNAV_BUTTON_TOOLS) {
+    const own = render(tool.button, { tool, active: tool.id === "tasks", onClick: noop });
+    assert.ok(nav.includes(own), `${tool.id} is drawn by its registry button`);
+  }
+  assert.match(itemFor(nav, "budget"), new RegExp(`aria-label="${en("nav.toggleBudgetAria")} 1%"`), "the budget figure comes from the active task");
+  assert.match(itemFor(nav, "tasks"), /aria-pressed="true"/, "the open drawer lights its button");
+  assert.match(itemFor(nav, "tasks"), />1<\/span>/, "the task button shows the running count");
+  assert.match(itemFor(nav, "settings"), new RegExp(`aria-label="${en("nav.toggleSettingsAria")}"`));
 });

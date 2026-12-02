@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
-  Gauge,
   Languages,
   Moon,
   PanelLeft,
   PanelRight,
-  Settings2,
   SlidersHorizontal,
   Sun,
   Wrench,
@@ -14,7 +12,6 @@ import {
 import type {
   GlobalConfig,
   ModelSpec,
-  TokenBudget,
 } from "@/core/bindings";
 import type { ResolvedTheme } from "@/core/theme";
 import {
@@ -25,9 +22,7 @@ import { useLayoutStore } from "@/core/layoutStore";
 import { NOEXP_GATEWAY_URL, type ModelCatalogStatus } from "@/core/models";
 import {
   cn,
-  formatContextWindow,
   formatShortcut,
-  formatTokens,
 } from "@/ui/utils";
 import { BrandMark } from "@/ui/BrandMark";
 import { PRESS_TRANSITION } from "@/ui/motion";
@@ -35,9 +30,7 @@ import {
   Tooltip,
   Button,
 } from "@/ui/primitives";
-import { BackgroundTasksPill } from "@/features/workflows/BackgroundTasksPill";
-import { resolveBudgetWindowDisplay } from "@/features/context/contextLogic";
-import { drawerTool, toggleDrawerTool } from "@/app/toolRegistry";
+import { TOPNAV_BUTTON_TOOLS, toggleDrawerTool } from "@/app/toolRegistry";
 import { ToolMenuItems, menuTools, type TopNavMenu } from "@/app/ToolMenuItems";
 
 interface TopNavProps {
@@ -50,7 +43,6 @@ interface TopNavProps {
   activeModel: ModelSpec | null;
   modelCatalogStatus?: ModelCatalogStatus;
   onToggleModelPalette: () => void;
-  budget: TokenBudget | null;
   hasMessages?: boolean;
   splitOpen: boolean;
   hasReadyArtifact: boolean;
@@ -76,7 +68,6 @@ export function TopNav({
   activeModel,
   modelCatalogStatus = "idle",
   onToggleModelPalette,
-  budget,
   hasMessages = false,
   splitOpen,
   hasReadyArtifact,
@@ -128,46 +119,11 @@ export function TopNav({
     };
   }, [openMenu]);
 
-  // U-03: an empty task shows the budget button without a usage figure.
-  const totalTokens = hasMessages ? budget?.totalContextTokens ?? 0 : 0;
-  const utilPct = budget?.utilizationPct ?? 0;
-  const budgetCompactLabel =
-    totalTokens > 0 ? `${Math.max(1, Math.round(utilPct))}%` : null;
-  const budgetUsageLabel =
-    totalTokens > 0
-      ? utilPct >= 50 && budget
-        ? `${formatTokens(budget.totalContextTokens)}/${formatContextWindow(budget.contextWindow)} (${Math.round(utilPct)}%)`
-        : `${Math.max(1, Math.round(utilPct))}%`
-      : null;
-  const budgetAriaLabel = budgetUsageLabel
-    ? `${t("nav.toggleBudgetAria")} ${budgetUsageLabel}`
-    : t("nav.toggleBudgetAria");
-  const utilColor =
-    utilPct >= 80
-      ? "text-accent-rose"
-      : utilPct >= 50
-        ? "text-accent-warm"
-        : "text-ink-muted";
-
   const gatewayHost = config?.gatewayBaseUrl
     ? new URL(NOEXP_GATEWAY_URL).host
     : t("common.live");
 
   const menuActive = (menu: TopNavMenu) => menuTools(menu).some((tool) => tool.id === activeDrawer);
-  const settings = drawerTool("settings");
-  const settingsShortcut = settings.shortcut ? formatShortcut(settings.shortcut.mac, settings.shortcut.other) : null;
-
-  const budgetTooltipKey = resolveBudgetWindowDisplay(budget)
-    .systemProtocolMeasured
-    ? "nav.contextTooltip"
-    : "nav.contextTooltipNoSystem";
-  const budgetTooltip = budget
-    ? t(budgetTooltipKey, {
-        used: formatTokens(budget.totalContextTokens),
-        total: formatContextWindow(budget.contextWindow),
-        pct: utilPct.toFixed(1),
-      })
-    : t("nav.contextEmptyTooltip");
 
   return (
     <header className="h-[52px] shrink-0 flex items-center justify-between px-2 sm:px-3.5 bg-sidebar/95 backdrop-blur-md border-b border-hairline z-50 select-none gap-1.5 sm:gap-2 overflow-visible">
@@ -236,7 +192,7 @@ export function TopNav({
         </button>
       </div>
 
-      {/* Right: Streamlined Tools & System Menus + Live Signals + Split Control + Gateway + Theme + Settings */}
+      {/* Right: Tools & System menus, split control, gateway, theme, then the registry tool buttons */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {/* Consolidated Tools & System Dropdown Menus */}
         <div ref={menusWrapRef} className="flex items-center gap-1 shrink-0">
@@ -378,45 +334,6 @@ export function TopNav({
           </div>
         </div>
 
-        {/* The context budget's single entry; its usage figure shows once the task has context. */}
-        <Tooltip label={budgetTooltip}>
-            <button
-              type="button"
-              data-tool-entry="budget"
-              onClick={() => toggleDrawerTool("budget")}
-              aria-label={budgetAriaLabel}
-              className={cn(
-                "flex items-center justify-center gap-1.5 h-8 rounded-[6px] border whitespace-nowrap shrink-0 duration-fast ease-spring active:scale-[0.97]",
-                PRESS_TRANSITION,
-                totalTokens > 0 ? "px-2 sm:px-2.5" : "w-8",
-                activeDrawer === "budget"
-                  ? "bg-elevated border-strong text-ink-primary"
-                  : "bg-surface hover:bg-elevated border-hairline text-ink-secondary hover:text-ink-primary",
-              )}
-            >
-              <Gauge
-                className={cn("h-3.5 w-3.5 shrink-0", utilColor)}
-                strokeWidth={1.5}
-              />
-              {budgetUsageLabel && (
-                <>
-                  <span className="hidden 2xl:inline font-mono text-[11px] tabular-nums text-ink-primary">
-                    {budgetUsageLabel}
-                  </span>
-                  <span className="hidden sm:inline 2xl:hidden font-mono text-[11px] tabular-nums text-ink-primary">
-                    {budgetCompactLabel}
-                  </span>
-                </>
-              )}
-            </button>
-        </Tooltip>
-
-        {/* The task drawer's single entry, with the live count of running background tasks. */}
-        <BackgroundTasksPill
-          onClick={() => toggleDrawerTool("tasks")}
-          active={activeDrawer === "tasks"}
-        />
-
         <Tooltip
           label={splitOpen ? t("nav.closeWorkspace") : t("nav.openWorkspace")}
           align="end"
@@ -515,19 +432,16 @@ export function TopNav({
           </Button>
         </Tooltip>
 
-        {/* Settings Drawer Toggle */}
-        <Tooltip label={settingsShortcut ? `${t(settings.labelKey)} (${settingsShortcut})` : t(settings.labelKey)} align="end">
-          <Button
-            variant="ghost"
-            size="icon"
-            data-tool-entry="settings"
-            onClick={() => toggleDrawerTool("settings")}
-            className={cn(activeDrawer === "settings" && "text-ink-primary bg-subtle")}
-            aria-label={t("nav.toggleSettingsAria")}
-          >
-            <Settings2 className="h-4 w-4" strokeWidth={1.5} />
-          </Button>
-        </Tooltip>
+        {/* The TopNav button tools of the registry, each with its own live signal; Settings,
+            the last, stays at the right edge. */}
+        {TOPNAV_BUTTON_TOOLS.map((tool) => (
+          <tool.button
+            key={tool.id}
+            tool={tool}
+            active={activeDrawer === tool.id}
+            onClick={() => toggleDrawerTool(tool.id)}
+          />
+        ))}
       </div>
     </header>
   );

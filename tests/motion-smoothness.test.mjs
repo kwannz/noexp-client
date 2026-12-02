@@ -204,7 +204,6 @@ test("[Card 3.8] Button & TopNav eliminate transition-all and use unified --dur-
         onToggleSidebar: () => {},
         activeModel: null,
         onToggleModelPalette: () => {},
-        budget: null,
         hasMessages: true,
         splitOpen: false,
         hasReadyArtifact: false,

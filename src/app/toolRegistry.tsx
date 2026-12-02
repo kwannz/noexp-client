@@ -1,8 +1,8 @@
 /**
  * UI-04 / ADR-010: the one list of tools in the app shell. Every tool has exactly one entry
  * (a TopNav menu item, a TopNav button, or a tab of the single right tool area); the TopNav
- * menus, the tool area tabs, the drawer layer and the keyboard shortcuts are all generated
- * from this list. Adding a tool means adding it here (and its words to the catalog).
+ * menus, the TopNav tool buttons, the tool area tabs, the drawer layer and the keyboard
+ * shortcuts are all generated from this list. Adding a tool means adding it here (and its words to the catalog).
  */
 import type { ComponentType } from "react";
 import {
@@ -44,9 +44,7 @@ import {
   SkillsTool,
   type DrawerToolProps,
 } from "@/app/toolDrawers";
-
-/** Where a tool's single entry lives. */
-export type ToolEntry = "tools-menu" | "system-menu" | "topnav-button" | "tool-area";
+import { BudgetButton, SettingsButton, TasksButton, type TopNavButtonProps } from "@/app/toolButtons";
 
 export interface ToolShortcut {
   /** `KeyboardEvent.key` pressed with Cmd (macOS) or Ctrl. */
@@ -61,10 +59,9 @@ interface ToolBase {
   shortcut?: ToolShortcut;
 }
 
-export interface DrawerTool extends ToolBase {
+interface DrawerToolBase extends ToolBase {
   id: DrawerId;
   opens: "drawer";
-  entry: Exclude<ToolEntry, "tool-area">;
   component: ComponentType<DrawerToolProps>;
   /** What opening it from its entry does first (for example, which run or task it shows). */
   onEntry?: () => void;
@@ -72,6 +69,18 @@ export interface DrawerTool extends ToolBase {
   requestClose?: () => void;
   afterClose?: () => void;
 }
+
+export interface MenuDrawerTool extends DrawerToolBase {
+  entry: "tools-menu" | "system-menu";
+}
+
+export interface ButtonDrawerTool extends DrawerToolBase {
+  entry: "topnav-button";
+  /** Its TopNav button, which shows the tool's own live signal. */
+  button: ComponentType<TopNavButtonProps>;
+}
+
+export type DrawerTool = MenuDrawerTool | ButtonDrawerTool;
 
 export interface ToolAreaTool extends ToolBase {
   id: SplitPaneTab;
@@ -102,8 +111,8 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
   },
   { id: "memory", opens: "drawer", entry: "tools-menu", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
   { id: "plugins", opens: "drawer", entry: "tools-menu", labelKey: "nav.pluginsTooltip", icon: Plug, component: PluginsTool },
-  { id: "tasks", opens: "drawer", entry: "topnav-button", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer },
-  { id: "budget", opens: "drawer", entry: "topnav-button", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool },
+  { id: "budget", opens: "drawer", entry: "topnav-button", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool, button: BudgetButton },
+  { id: "tasks", opens: "drawer", entry: "topnav-button", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer, button: TasksButton },
   {
     id: "diagnostics", opens: "drawer", entry: "system-menu", labelKey: "nav.diagnosticsTooltip", icon: Activity,
     component: DiagnosticsHubDrawer,
@@ -113,7 +122,7 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
   { id: "roles", opens: "drawer", entry: "system-menu", labelKey: "nav.rolesItem", icon: Bot, component: RolesTool },
   {
     id: "settings", opens: "drawer", entry: "topnav-button", labelKey: "nav.settingsTooltip", icon: Settings2,
-    component: SettingsTool, shortcut: { key: ",", mac: "⌘,", other: "Ctrl+," },
+    component: SettingsTool, button: SettingsButton, shortcut: { key: ",", mac: "⌘,", other: "Ctrl+," },
     requestClose: requestSettingsClose,
     afterClose: () => useChatStore.getState().clearPendingGatewaySends(),
   },
@@ -121,16 +130,19 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
 
 export const DRAWER_TOOLS = TOOL_REGISTRY.filter((tool): tool is DrawerTool => tool.opens === "drawer");
 
-export function toolsWithEntry(entry: Exclude<ToolEntry, "tool-area">): DrawerTool[] {
-  return DRAWER_TOOLS.filter((tool) => tool.entry === entry);
+export function toolsWithEntry(entry: MenuDrawerTool["entry"]): MenuDrawerTool[] {
+  return DRAWER_TOOLS.filter((tool): tool is MenuDrawerTool => tool.entry === entry);
 }
+
+/** The TopNav button tools, in registry order. */
+export const TOPNAV_BUTTON_TOOLS = DRAWER_TOOLS.filter((tool): tool is ButtonDrawerTool => tool.entry === "topnav-button");
 
 export function toolAreaTabs(desktopAvailable: boolean): ToolAreaTool[] {
   return TOOL_REGISTRY.filter((tool): tool is ToolAreaTool =>
     tool.opens === "tool-area" && (!tool.desktopOnly || desktopAvailable));
 }
 
-export function drawerTool(id: DrawerId): DrawerTool {
+function drawerTool(id: DrawerId): DrawerTool {
   const tool = DRAWER_TOOLS.find((candidate) => candidate.id === id);
   if (!tool) throw new Error(`Drawer ${id} is not in the tool registry`);
   return tool;

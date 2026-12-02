@@ -212,6 +212,8 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     [
       `export { TopNav } from "@/app/TopNav";`,
       `export { toggleDrawerTool } from "@/app/toolRegistry";`,
+      `export { useShellStore } from "@/app/shellStore";`,
+      `export { useChatStore } from "@/features/chat/store";`,
       `export { useLayoutStore } from "@/core/layoutStore";`,
       `export { I18nProvider, createTranslator } from "@/core/i18n";`,
     ],
@@ -245,7 +247,6 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     activeModelId: catalogModel.id,
     activeModel: catalogModel,
     onToggleModelPalette: () => {},
-    budget,
     splitOpen: false,
     hasReadyArtifact: false,
     onToggleSplit: () => {},
@@ -256,6 +257,12 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     gatewayConnected: false,
   };
 
+  // The budget button reads the active task's budget from the stores (UI-04-REG).
+  const showTask = (activePath) => {
+    navHarness.useShellStore.setState({ mainSelection: { id: "ux-task", phase: "ready" } });
+    navHarness.useChatStore.setState({ trees: { "ux-task": { conversation: { id: "ux-task" }, activePath, budget } } });
+  };
+  showTask([]);
   const emptyHtml = renderToStaticMarkup(
     React.createElement(
       navHarness.I18nProvider,
@@ -274,6 +281,7 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
   // UI-04: the budget button is the drawer's single entry, so an empty task keeps it, without a figure.
   assert.ok(emptyHtml.includes(`aria-label="${tEn("nav.toggleBudgetAria")}"`));
 
+  showTask(["m1"]);
   const activeHtml = renderToStaticMarkup(
     React.createElement(
       navHarness.I18nProvider,
@@ -303,6 +311,8 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
   assert.equal(layout.getState().activeDrawer, "diagnostics");
   assert.equal(layout.getState().diagnosticsTab, "trace");
   layout.getState().closeAllOverlays();
+  navHarness.useChatStore.setState({ trees: {} });
+  navHarness.useShellStore.setState({ mainSelection: { phase: "loading", id: null } });
 });
 
 test("[U-12] Dialog and Drawer render ARIA role=dialog and aria-modal=true", async () => {

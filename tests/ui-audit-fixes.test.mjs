@@ -24,6 +24,7 @@ const ui = await bundleHarness(outDir, "audit", [
   'export { toggleDrawerTool } from "@/app/toolRegistry";',
   'export { ToolServicesContext } from "@/app/toolServices";',
   'export { useShellStore } from "@/app/shellStore";',
+  'export { useChatStore } from "@/features/chat/store";',
   'export { SplitWorkspace } from "@/app/SplitWorkspace";',
   'export { WorkspaceBar } from "@/features/workspace/WorkspaceBar";',
   'export { WorkspaceDiffPanel } from "@/features/workspace/WorkspaceDiffPanel";',
@@ -120,7 +121,7 @@ test("[B-Files-1] the workspace renders a labelled Files view and unbound-folder
 test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles workspace visibility", () => {
   for (const splitOpen of [false, true]) {
     const html = render(ui.TopNav, {
-      sidebarOpen: false, activeModel: null, budget: null,
+      sidebarOpen: false, activeModel: null,
       splitOpen, hasReadyArtifact: false,
       onToggleSplit: noop, config: null, resolvedTheme: "dark", pendingApprovalCount: 0,
     });
@@ -141,16 +142,24 @@ test("[UI-Nav-1] workspace tabs have one owner and the global bar only toggles w
   }
 });
 
-test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one line and the budget button names its visible usage", () => {
+test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one line and the budget button names its visible usage", (ctx) => {
   for (const [size, collapse] of [[1024, true], [1200, true], [1440, false]]) {
     assert.equal(ui.shouldAutoCollapsePeerPane(size), collapse);
   }
   const layout = ui.createDefaultLayout(ui.resolveViewportTier(1024));
   const dragged = ui.resizeRegionsFromPointer(layout, 0, 1024, 0);
   assert.ok(chatPixels(dragged, 1024) >= 360, "Chat must retain 360px when dragging all the way left at 1024px");
+  // The budget button reads the active task's budget from the stores (UI-04-REG).
+  ctx.after(() => {
+    ui.useChatStore.setState({ trees: {} });
+    ui.useShellStore.setState({ mainSelection: { phase: "loading", id: null } });
+  });
+  ui.useShellStore.setState({ mainSelection: { id: "audit-task", phase: "ready" } });
+  ui.useChatStore.setState({ trees: { "audit-task": { conversation: { id: "audit-task" }, activePath: ["m1"],
+    budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1 } } } });
   const html = render(ui.TopNav, {
     sidebarOpen: false, onToggleSidebar: noop, activeModelId: model.id, activeModel: model,
-    onToggleModelPalette: noop, budget: { totalContextTokens: 2000, contextWindow: 200000, utilizationPct: 1 },
+    onToggleModelPalette: noop,
     hasMessages: true, splitOpen: false,
     hasReadyArtifact: false, onToggleSplit: noop, config: null,
     resolvedTheme: "dark", onToggleQuickTheme: noop, pendingApprovalCount: 0,

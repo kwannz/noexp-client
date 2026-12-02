@@ -499,7 +499,6 @@ export function App() {
         activeModel={activeModel}
         modelCatalogStatus={catalogStatus}
         onToggleModelPalette={toggleModelPalette}
-        budget={treeView?.budget ?? null}
         hasMessages={(treeView?.activePath.length ?? 0) > 0}
         splitOpen={splitOpen && (!isCompactViewport || pane === "workspace")}
         hasReadyArtifact={artifact !== null}
