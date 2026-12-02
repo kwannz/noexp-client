@@ -177,17 +177,13 @@ impl GatewayDocument {
         }
     }
 
-    /// Folds in the fallback file left by a run whose keychain write failed. That file was
-    /// written after the keychain value, so it decides `own_origin`'s slot (including its
-    /// absence); other slots are taken from it only where the keychain has none.
+    /// Folds in the fallback file left by a run whose keychain write failed. That file holds
+    /// only `own_origin`'s slot (a document without it is a deletion that could not reach the
+    /// keychain) and was written after the keychain value, so it decides that slot, including
+    /// its absence. Other slots in a fallback file written by an older version are ignored: they
+    /// may be copies of keys the other build has since deleted.
     pub fn absorb_fallback(&mut self, fallback: &GatewayDocument, own_origin: &str) {
         let own = fallback.gateways().get(own_origin).cloned();
-        let others: Vec<(String, Value)> = fallback
-            .gateways()
-            .iter()
-            .filter(|(origin, _)| origin.as_str() != own_origin)
-            .map(|(origin, slot)| (origin.clone(), slot.clone()))
-            .collect();
         let gateways = self.gateways_mut();
         match own {
             Some(slot) => {
@@ -197,9 +193,18 @@ impl GatewayDocument {
                 gateways.remove(own_origin);
             }
         }
-        for (origin, slot) in others {
-            gateways.entry(origin).or_insert(slot);
+    }
+
+    /// A document holding just `origin`'s slot: what a build may keep in its own fallback file,
+    /// which lives in that build's data directory and never carries another build's key.
+    pub fn only_slot(&self, origin: &str) -> GatewayDocument {
+        let mut document = Self::empty();
+        if let Some(slot) = self.gateways().get(origin) {
+            document
+                .gateways_mut()
+                .insert(origin.to_string(), slot.clone());
         }
+        document
     }
 
     /// True when nothing worth keeping is left, so the entry itself can be removed.

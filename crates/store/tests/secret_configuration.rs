@@ -71,17 +71,32 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
     struct CountingKeyring {
         entries: Mutex<HashMap<(String, String), String>>,
         get_calls: AtomicUsize,
+        reads_before_write: AtomicUsize,
+    }
+
+    impl CountingKeyring {
+        fn stored(&self, service: &str, account: &str) -> Option<String> {
+            self.entries
+                .lock()
+                .unwrap()
+                .get(&(service.to_string(), account.to_string()))
+                .cloned()
+        }
     }
 
     impl KeyringProvider for CountingKeyring {
         fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
             self.get_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(self
-                .entries
-                .lock()
-                .unwrap()
-                .get(&(service.to_string(), account.to_string()))
-                .cloned())
+            Ok(self.stored(service, account))
+        }
+
+        fn get_password_before_write(
+            &self,
+            service: &str,
+            account: &str,
+        ) -> Result<Option<String>, String> {
+            self.reads_before_write.fetch_add(1, Ordering::SeqCst);
+            Ok(self.stored(service, account))
         }
 
         fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {
@@ -131,18 +146,21 @@ fn keyring_secret_store_caches_single_read_and_updates_on_write_and_delete() {
         "KeyringSecretStore must read underlying provider at most once"
     );
 
-    // Write updates cache directly; subsequent reads must NOT hit provider again.
+    // Write reads the entry once right before replacing it (the other build may have saved
+    // since) and updates the cache; subsequent reads must NOT hit provider again.
     backend.set_api_key("sk-updated-2222").unwrap();
     assert_eq!(
         backend.get_api_key().unwrap().as_deref(),
         Some("sk-updated-2222")
     );
     assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.reads_before_write.load(Ordering::SeqCst), 1);
 
     // Delete updates cache directly; subsequent reads must NOT hit provider again.
     backend.delete_api_key().unwrap();
     assert_eq!(backend.get_api_key().unwrap(), None);
     assert_eq!(provider.get_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.reads_before_write.load(Ordering::SeqCst), 2);
 }
 
 #[test]

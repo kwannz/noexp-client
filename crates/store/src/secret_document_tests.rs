@@ -102,7 +102,7 @@ fn a_newer_or_unreadable_document_is_refused_with_its_own_code() {
 }
 
 #[test]
-fn a_fallback_file_decides_its_own_slot_and_only_fills_missing_other_slots() {
+fn a_fallback_file_decides_only_its_own_slot() {
     let mut keychain = GatewayDocument::empty();
     keychain.set_api_key(OFFICIAL, Some("sk-off-keychain"));
     keychain.set_api_key(GRAY, Some("sk-gray-stale"));
@@ -121,5 +121,20 @@ fn a_fallback_file_decides_its_own_slot_and_only_fills_missing_other_slots() {
     gray_fallback.set_api_key(OFFICIAL, Some("sk-off"));
     empty.absorb_fallback(&gray_fallback, GRAY);
     assert_eq!(empty.api_key(GRAY).as_deref(), Some("sk-gray"));
-    assert_eq!(empty.api_key(OFFICIAL).as_deref(), Some("sk-off"));
+    assert_eq!(
+        empty.api_key(OFFICIAL),
+        None,
+        "another build's slot in a fallback file may be a key that build has since deleted"
+    );
+}
+
+#[test]
+fn only_slot_keeps_just_that_origins_slot() {
+    let mut document = GatewayDocument::empty();
+    document.set_api_key(OFFICIAL, Some("sk-off"));
+    document.set_api_key(GRAY, Some("sk-gray"));
+    let own = document.only_slot(GRAY);
+    assert_eq!(own.api_key(GRAY).as_deref(), Some("sk-gray"));
+    assert_eq!(own.api_key(OFFICIAL), None);
+    assert!(GatewayDocument::empty().only_slot(GRAY).is_empty());
 }

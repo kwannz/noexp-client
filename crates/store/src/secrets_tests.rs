@@ -64,10 +64,11 @@ fn other_origin() -> &'static str {
     }
 }
 
-/// A provider whose writes can be refused, to exercise the keychain-write-failure paths.
+/// A provider whose reads or writes can be refused, to exercise the keychain-failure paths.
 #[derive(Default)]
 struct Keychain {
     inner: InMemoryProvider,
+    refuse_reads: AtomicBool,
     refuse_writes: AtomicBool,
 }
 
@@ -101,6 +102,9 @@ impl Keychain {
 
 impl KeyringProvider for Keychain {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+        if self.refuse_reads.load(Ordering::SeqCst) {
+            return Err("keychain read refused".into());
+        }
         self.inner.get_password(service, account)
     }
 
@@ -169,7 +173,11 @@ fn this_build_uses_only_its_own_slot_of_the_single_keychain_entry() {
         serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other-build"}}}),
         "signing out of this build keeps the other build's key"
     );
-    assert_eq!(keychain.inner.get_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        keychain.inner.get_calls.load(Ordering::SeqCst),
+        3,
+        "one load, then one read right before each of the two writes"
+    );
 }
 
 #[test]
@@ -235,7 +243,7 @@ fn a_fallback_file_is_folded_into_this_builds_slot_when_the_keychain_works_again
 }
 
 #[test]
-fn a_keychain_write_failure_keeps_every_slot_in_the_0600_fallback_file() {
+fn a_keychain_write_failure_puts_only_this_builds_slot_in_the_0600_fallback_file() {
     let root = tempdir().expect("tempdir");
     let other = other_origin();
     let keychain = Keychain::holding(
@@ -250,11 +258,175 @@ fn a_keychain_write_failure_keeps_every_slot_in_the_0600_fallback_file() {
         &std::fs::read_to_string(root.path().join(FALLBACK_SECRET_FILE_NAME)).unwrap(),
     )
     .unwrap();
-    assert_eq!(file["gateways"][other]["api_key"], "sk-other-build");
+    assert_eq!(
+        file,
+        serde_json::json!({"v": 1, "gateways": {
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
+        }}),
+        "the other build's key is never copied into this build's data directory"
+    );
+    assert_eq!(
+        store.get_api_key().unwrap().as_deref(),
+        Some("sk-this-build")
+    );
+}
+
+#[test]
+fn a_stale_other_slot_in_an_old_fallback_file_never_brings_back_a_deleted_key() {
+    let root = tempdir().expect("tempdir");
+    let other = other_origin();
+    // The other build deleted its key; this build's old fallback file still has a copy.
+    let keychain = Arc::new(Keychain::default());
+    std::fs::write(
+        root.path().join(FALLBACK_SECRET_FILE_NAME),
+        serde_json::json!({"v": 1, "gateways": {
+            other: {"api_key": "sk-deleted-by-other-build"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build"},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let store = store_on(&keychain, root.path());
+    assert_eq!(
+        store.get_api_key().unwrap().as_deref(),
+        Some("sk-this-build")
+    );
+    assert_eq!(
+        keychain.document(),
+        serde_json::json!({"v": 1, "gateways": {
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build"},
+        }})
+    );
+}
+
+#[test]
+fn a_write_after_a_failed_keychain_read_keeps_the_other_builds_slot() {
+    let other = other_origin();
+    let shared =
+        serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other-build"}}}).to_string();
+
+    // The keychain recovers before the save: the save merges into what the entry really holds.
+    let root = tempdir().expect("tempdir");
+    let keychain = Keychain::holding(&shared);
+    keychain.refuse_reads.store(true, Ordering::SeqCst);
+    let store = store_on(&keychain, root.path());
+    assert_eq!(store.get_api_key().unwrap(), None);
+    assert!(store.is_degraded());
+    keychain.refuse_reads.store(false, Ordering::SeqCst);
+    store.set_api_key("sk-this-build").unwrap();
+    assert_eq!(
+        keychain.document(),
+        serde_json::json!({"v": 1, "gateways": {
+            other: {"api_key": "sk-other-build"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
+        }})
+    );
+
+    // Clearing the key never deletes the entry the other build still uses.
+    let root = tempdir().expect("tempdir");
+    let keychain = Keychain::holding(&shared);
+    keychain.refuse_reads.store(true, Ordering::SeqCst);
+    let store = store_on(&keychain, root.path());
+    assert_eq!(store.get_api_key().unwrap(), None);
+    keychain.refuse_reads.store(false, Ordering::SeqCst);
+    store.delete_api_key().unwrap();
+    assert_eq!(keychain.value().as_deref(), Some(shared.as_str()));
+
+    // The keychain stays unreadable: the entry is left alone, the save goes to the own file.
+    let root = tempdir().expect("tempdir");
+    let keychain = Keychain::holding(&shared);
+    keychain.refuse_reads.store(true, Ordering::SeqCst);
+    let store = store_on(&keychain, root.path());
+    store.set_api_key("sk-this-build").unwrap();
+    assert!(store.is_degraded());
+    assert_eq!(keychain.value().as_deref(), Some(shared.as_str()));
+    let file: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.path().join(FALLBACK_SECRET_FILE_NAME)).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         file["gateways"][kernel::GATEWAY_ORIGIN]["api_key"],
         "sk-this-build"
     );
+    assert!(file["gateways"].get(other).is_none());
+    store.delete_api_key().unwrap();
+    assert_eq!(keychain.value().as_deref(), Some(shared.as_str()));
+    assert_eq!(store.get_api_key().unwrap(), None);
+}
+
+#[test]
+fn a_failed_keychain_delete_of_the_last_key_stays_deleted_after_a_restart() {
+    let root = tempdir().expect("tempdir");
+    let keychain = Keychain::holding(
+        &serde_json::json!({"v": 1, "gateways": {
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-to-delete"},
+        }})
+        .to_string(),
+    );
+    let store = store_on(&keychain, root.path());
+    assert_eq!(
+        store.get_api_key().unwrap().as_deref(),
+        Some("sk-to-delete")
+    );
+    keychain.refuse_writes.store(true, Ordering::SeqCst);
+    store.delete_api_key().unwrap();
+    assert!(store.is_degraded());
+    assert_eq!(store.get_api_key().unwrap(), None);
+
+    // Next start, keychain healthy again.
+    keychain.refuse_writes.store(false, Ordering::SeqCst);
+    let restarted = store_on(&keychain, root.path());
+    assert_eq!(
+        restarted.get_api_key().unwrap(),
+        None,
+        "the deleted key came back"
+    );
+    assert_eq!(keychain.value(), None, "the deletion reached the keychain");
+    assert!(!root.path().join(FALLBACK_SECRET_FILE_NAME).exists());
+}
+
+#[test]
+fn a_running_build_never_overwrites_a_slot_the_other_build_saved_after_it_started() {
+    let root = tempdir().expect("tempdir");
+    let other = other_origin();
+    let keychain = Keychain::holding(
+        &serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other-old"}}}).to_string(),
+    );
+    let store = store_on(&keychain, root.path());
+    assert_eq!(store.get_api_key().unwrap(), None);
+
+    // The other build, running at the same time, saves a new key.
+    keychain
+        .inner
+        .set_password(
+            KEYRING_SERVICE,
+            DEFAULT_KEYRING_ACCOUNT,
+            &serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other-new"}}})
+                .to_string(),
+        )
+        .unwrap();
+    store.set_api_key("sk-this-build").unwrap();
+    assert_eq!(
+        keychain.document(),
+        serde_json::json!({"v": 1, "gateways": {
+            other: {"api_key": "sk-other-new"},
+            kernel::GATEWAY_ORIGIN: {"api_key": "sk-this-build", "key_source": "manual"},
+        }})
+    );
+
+    // A slot the other build added while this build's cache was empty survives a clear.
+    let root = tempdir().expect("tempdir");
+    let keychain = Arc::new(Keychain::default());
+    let store = store_on(&keychain, root.path());
+    assert_eq!(store.get_api_key().unwrap(), None);
+    let added =
+        serde_json::json!({"v": 1, "gateways": {other: {"api_key": "sk-other"}}}).to_string();
+    keychain
+        .inner
+        .set_password(KEYRING_SERVICE, DEFAULT_KEYRING_ACCOUNT, &added)
+        .unwrap();
+    store.delete_api_key().unwrap();
+    assert_eq!(keychain.value().as_deref(), Some(added.as_str()));
 }
 
 #[test]
@@ -380,4 +552,66 @@ fn a_fallback_file_that_cannot_be_replaced_is_reported_as_a_write_failure() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn the_file_backend_never_overwrites_a_newer_or_unreadable_document() {
+    for (stored, code) in [
+        (r#"{"v":2,"gateways":{}}"#, "STO-025"),
+        ("{broken", "STO-026"),
+    ] {
+        let root = tempdir().expect("tempdir");
+        let db = root.path().join("state.sqlite3");
+        let fallback = root.path().join(FALLBACK_SECRET_FILE_NAME);
+        let store =
+            KeyringSecretStore::for_db_path_with_mode(&db, SecretBackendMode::File).unwrap();
+        store.set_api_key("sk-first").unwrap();
+
+        std::fs::write(&fallback, stored).unwrap();
+        assert_eq!(store.get_api_key().unwrap_err().code(), code);
+        assert_eq!(store.get_cached_api_key(), None);
+        assert_eq!(store.set_api_key("sk-second").unwrap_err().code(), code);
+        assert_eq!(store.delete_api_key().unwrap_err().code(), code);
+        assert_eq!(std::fs::read_to_string(&fallback).unwrap(), stored);
+    }
+}
+
+fn leftover_temporary_copies(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect()
+}
+
+#[test]
+fn a_temporary_copy_left_by_a_crash_is_removed_on_delete_and_on_keychain_load() {
+    // File backend: deleting the key removes the temporary copy too.
+    let root = tempdir().expect("tempdir");
+    let db = root.path().join("state.sqlite3");
+    let store = KeyringSecretStore::for_db_path_with_mode(&db, SecretBackendMode::File).unwrap();
+    store.set_api_key("sk-file").unwrap();
+    std::fs::write(root.path().join(".noexp_secret.tmp"), "sk-crashed-copy").unwrap();
+    store.delete_api_key().unwrap();
+    assert!(leftover_temporary_copies(root.path()).is_empty());
+
+    // Palace key files (ADR-017): deleting the palace's key removes its temporary copy.
+    let palaces = crate::PalaceSecretStore::new(root.path());
+    palaces.set_api_key("p", "qdrant-key").unwrap();
+    std::fs::write(
+        root.path().join(".noexp_palace_p.secret.tmp"),
+        "qdrant-copy",
+    )
+    .unwrap();
+    palaces.delete_api_key("p").unwrap();
+    assert!(leftover_temporary_copies(root.path()).is_empty());
+    assert!(!root.path().join(".noexp_palace_p.secret").exists());
+
+    // Keychain backend: the first load removes a copy left by an earlier degraded run.
+    let root = tempdir().expect("tempdir");
+    let keychain = Arc::new(Keychain::default());
+    std::fs::write(root.path().join(".noexp_secret.tmp"), "sk-crashed-copy").unwrap();
+    let store = store_on(&keychain, root.path());
+    assert_eq!(store.get_api_key().unwrap(), None);
+    assert!(leftover_temporary_copies(root.path()).is_empty());
 }

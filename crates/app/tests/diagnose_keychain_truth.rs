@@ -23,13 +23,29 @@ struct CountingKeyringProvider {
     fail_writes: AtomicBool,
 }
 
+impl CountingKeyringProvider {
+    fn stored(&self, service: &str, account: &str) -> Option<String> {
+        let guard = self.entries.lock().expect("lock entries");
+        guard
+            .get(&(service.to_string(), account.to_string()))
+            .cloned()
+    }
+}
+
 impl KeyringProvider for CountingKeyringProvider {
     fn get_password(&self, service: &str, account: &str) -> Result<Option<String>, String> {
         self.get_calls.fetch_add(1, Ordering::SeqCst);
-        let guard = self.entries.lock().expect("lock entries");
-        Ok(guard
-            .get(&(service.to_string(), account.to_string()))
-            .cloned())
+        Ok(self.stored(service, account))
+    }
+
+    /// A save reads the entry right before replacing it; that is part of the save, not a
+    /// keychain read made by `diagnose`, so it is not counted in `get_calls`.
+    fn get_password_before_write(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(self.stored(service, account))
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), String> {

@@ -431,7 +431,7 @@ BATCH-ORDER-01 之后，读工具（`workspace_read_file`、`workspace_glob`、`
 - 槽内新增 `key_source` 字段：保存 Key 一律写 `"manual"`（目前只有设置里手填和分槽前原始值两种来源），清除 Key 时与 `api_key` 一起删除；解析时非字符串的 `key_source` 报 STO-026。`device_id` 与 `oauth` 按方案在 NC-CL-05/06 有调用者时再加。
 - 降级文件改为原子替换：写入同目录的 `.noexp_secret.tmp`（`create_new` 独占创建、权限 0600，不跟随已有文件或链接）、`sync_all`、再 `rename` 覆盖；失败报 STO-013 并清理临时文件。宫殿密钥文件（ADR-017）走同一个写入函数，仍按原值存取。
 - 降级文件里的分槽前原始值在首次读取时改写为 v1 文档（键为本构建的源，`key_source` 为 `manual`）；改写失败时文件保持原值、本次仍用读到的值，记 STO-013 告警。
-- 文件模式的写入以本存储上次读写的文档为底，不再每次重读文件。
+- 文件模式的写入以本存储上次读写的文档为底，不再每次重读文件（已由下方 NC-CL-03 评审修正撤回：改回每次重读，目录按写入失败报告）。
 - `MemorySecretStore` 改为持有同一个 `GatewayDocument`，走本构建的槽；`KeyringSecretStore` 缓存的条目值用 `kernel::Secret` 包装；`GatewayDocument` 的 `Debug` 只列出槽名。
 - 与方案的差异：方案写的 `secrets/{mod.rs, entry.rs, document.rs}` 目录拆分未做。现有 `secrets.rs`（923 行）与 `secret_document.rs`（221 行）已按引擎与文档分开且都在 1000 行内，`pnpm check` 与 AGENTS.md 的 `for_file_backend` 白名单写的就是 `crates/store/src/secrets.rs` 这个路径。方案的 STO-019/STO-020 在 NC-CL-01 中已落为 STO-025/STO-026（019、020 已被占用），沿用。方案 §4 的 `gateway_slot`、`update_gateway_slot`、`ensure_device_id` 三个 trait 方法此时没有产品调用者，留给 NC-CL-05/06。
 
@@ -440,6 +440,19 @@ BATCH-ORDER-01 之后，读工具（`workspace_read_file`、`workspace_glob`、`
 #### 2026-12-02 STO-DOC-01 结果
 
 `pnpm check` 18 项 0 错误；`pnpm test` 通过（前端 337/337，Rust 工作区与灰度一轮全部通过）。`cargo test -p store` 与加 `--features kernel/gray-gateway` 一轮均通过（库内 48 项）；`cargo test -p app --test palace_key_file --test diagnose_keychain_truth` 两种构建通过。`node bench/run.mjs`：必过 54 过/0 失败/1 跳过（M14b，缺浏览器隔离环境），计分 37/1/4；ACCT-BAL-01 结果里记下的 T5 计分失败现已通过（降级文件被换成目录后诊断报 STO-013）；本次唯一计分失败为 L1 首字前延迟 warm p95 151.0 ms，目标 150 ms，本项未改运行或发送路径，判断为本机计时波动，未复跑确认。test `bench/results/integration-2026-12-02/sto-doc-01-test.log`（本地证据，未入库） · bench `bench/results/integration-2026-12-02/sto-doc-01-bench.log`（本地证据，未入库）。未测：桌面与 Web 真机四态，以及真实系统钥匙串里分槽前原始值的迁移（本批由子代理在隔离工作树执行，未读取应用已保存的网关凭据；自动化测试不碰真实钥匙串）。
+
+#### 2026-12-02 NC-CL-03 评审修正
+
+评审确认的问题：（1）钥匙串读取失败后，缓存只来自本构建的降级文件，之后的写入以它为底整条覆盖或删除共享条目，另一构建的槽丢失；（2）删除最后一个 Key 时钥匙串删除失败，只删降级文件就返回成功，下次启动旧 Key 从钥匙串回来；（3）钥匙串写入失败时降级文件存整份文档，另一构建的 Key 被复制进本构建的数据目录，之后还可能把对方已删除的 Key 并回条目；（4）文件模式以缓存为底写入，较新（STO-025）或无法解析（STO-026）的文件被旧文档覆盖；（5）原子写入的 `<文件>.tmp` 在崩溃后残留，删除与恢复路径都不清理（宫殿密钥文件同样）；（6）用户决定 a 之后官方版与灰度版可以同时运行，各自以启动时的缓存写回整条条目，互相覆盖对方的槽。
+
+修法：
+- 写入钥匙串前先重读条目（`KeyringProvider::get_password_before_write`），只改本构建的槽再写回，其他槽以条目当前内容为准；这次重读不计入每进程一次的加载读取（STO-017 只管加载）。重读失败时条目内容未知，不写也不删条目，改动只进本构建的降级文件，记 STO-010 并显示 `keychainDegraded`。
+- 降级文件只存本构建的槽；没有本构建槽的空文档就是一次没能到达钥匙串的删除，下次钥匙串可用时据此清掉条目里的本构建槽，删除不会失效。`absorb_fallback` 只取本构建的槽，旧版本降级文件里别的槽一律忽略。
+- 文件模式每次写入前重读文件，STO-025/026 照报且文件原样保留；读到这类错误后缓存记为不可读。降级文件的位置是目录时不当作文档，替换失败按写入失败 STO-013 报告（基准 T5）。
+- 删除降级文件时一并删除 `.tmp`；钥匙串模式首次加载时清掉上次崩溃留下的 `.tmp`。宫殿密钥删除走同一路径。
+- 降级文件读写搬到 `crates/store/src/secret_file.rs`（`secrets.rs` 的子模块），`secrets.rs` 保持在 1000 行内。
+
+先失败的测试：`crates/store/src/secrets_tests.rs` 新增 `a_write_after_a_failed_keychain_read_keeps_the_other_builds_slot`、`a_failed_keychain_delete_of_the_last_key_stays_deleted_after_a_restart`、`a_running_build_never_overwrites_a_slot_the_other_build_saved_after_it_started`、`a_stale_other_slot_in_an_old_fallback_file_never_brings_back_a_deleted_key`、`the_file_backend_never_overwrites_a_newer_or_unreadable_document`、`a_temporary_copy_left_by_a_crash_is_removed_on_delete_and_on_keychain_load`，`a_keychain_write_failure_keeps_every_slot_in_the_0600_fallback_file` 改为 `a_keychain_write_failure_puts_only_this_builds_slot_in_the_0600_fallback_file`；`secret_document_tests.rs` 的并入测试改为只取本构建槽，新增 `only_slot_keeps_just_that_origins_slot`。改前（文档模块先补 `only_slot` 与只取本槽的并入）`cargo test -p store --lib secret` 7 项失败、19 项通过。`crates/store/tests/secret_configuration.rs` 与 `crates/app/tests/diagnose_keychain_truth.rs` 的计数钥匙串把写入前重读与加载读取分开计数。
 
 <a id="ws-ckpt-01"></a>
 
