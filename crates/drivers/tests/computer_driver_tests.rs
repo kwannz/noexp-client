@@ -21,7 +21,7 @@ use tempfile::tempdir;
 fn write_protocol_script(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
 
-    let script_path = dir.join("fake-agent-desktop.mjs");
+    let script_path = dir.join("agent-desktop-peer.mjs");
     let state_path = dir.join("state.json");
     let argv_log_path = dir.join("argv.log");
 

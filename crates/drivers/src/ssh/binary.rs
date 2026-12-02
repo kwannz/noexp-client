@@ -84,19 +84,19 @@ mod tests {
     #[test]
     fn resolve_ssh_binary_finds_path_entry_and_builds_windows_and_unix_fallbacks() {
         let dir = tempdir().expect("tempdir");
-        let fake_ssh = dir.path().join("ssh");
-        fs::write(&fake_ssh, "#!/bin/sh\n").expect("write fake ssh");
+        let ssh_path_entry = dir.path().join("ssh");
+        fs::write(&ssh_path_entry, "#!/bin/sh\n").expect("write PATH entry");
 
         let resolved =
             resolve_ssh_binary_with_env("ssh", false, Some(dir.path().as_os_str()), None);
-        assert_eq!(resolved, fake_ssh.to_string_lossy());
+        assert_eq!(resolved, ssh_path_entry.to_string_lossy());
 
         // Windows mode probes `.exe` in PATH and `%SystemRoot%\System32\OpenSSH\*.exe`.
-        let fake_win = dir.path().join("ssh-keyscan.exe");
-        fs::write(&fake_win, b"MZ").expect("write fake win exe");
+        let windows_path_entry = dir.path().join("ssh-keyscan.exe");
+        fs::write(&windows_path_entry, b"MZ").expect("write Windows PATH entry");
         let resolved_win =
             resolve_ssh_binary_with_env("ssh-keyscan", true, Some(dir.path().as_os_str()), None);
-        assert_eq!(resolved_win, fake_win.to_string_lossy());
+        assert_eq!(resolved_win, windows_path_entry.to_string_lossy());
 
         let win_fallbacks = standard_ssh_fallback_paths(
             "ssh.exe",

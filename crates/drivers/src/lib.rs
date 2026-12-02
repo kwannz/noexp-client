@@ -31,8 +31,3 @@ pub use workspace_git::{
     cleanup_orphaned_worktrees_sync, resolve_git_binary, sanitize_worktree_dir_name,
     validate_git_branch_name, validate_snapshot_ref, LocalWorkspaceHost,
 };
-
-#[cfg(any(test, feature = "test-mocks"))]
-pub use ego::tests::mock::MockBrowserDriver;
-#[cfg(any(test, feature = "test-mocks"))]
-pub use ssh::tests::mock::MockSshExecutor;

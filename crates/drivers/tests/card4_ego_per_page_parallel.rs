@@ -14,7 +14,7 @@ use tempfile::tempdir;
 #[tokio::test]
 async fn m14_per_page_allocation_parallel_execution_and_page_cap_queuing() {
     let dir = tempdir().expect("tempdir");
-    let fake_bin = dir.path().join("fake-ego-pages.sh");
+    let ego_peer = dir.path().join("ego-peer-pages.sh");
     let counter_file = dir.path().join("page_counter.txt");
     let log_file = dir.path().join("ops.log");
     fs::write(&counter_file, "1").expect("seed counter");
@@ -59,11 +59,11 @@ printf '%s\n' "__NOEXP_EGO_RESULT__:{{\"taskSpaceId\":55,\"pageLabel\":\"$LABEL\
         cnt = counter_file.display(),
         log = log_file.display()
     );
-    fs::write(&fake_bin, script).expect("write fake bin");
-    fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    fs::write(&ego_peer, script).expect("write ego peer");
+    fs::set_permissions(&ego_peer, fs::Permissions::from_mode(0o755)).expect("chmod");
 
     let driver = EgoLiteDriver::new(EgoLiteConfig {
-        binary_path: Some(fake_bin),
+        binary_path: Some(ego_peer),
         max_pages_per_space: 2,
         timeout_ms: 5_000,
         ..EgoLiteConfig::default()

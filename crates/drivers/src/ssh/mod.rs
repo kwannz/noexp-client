@@ -3,8 +3,8 @@ pub mod client;
 pub mod config;
 pub mod forward;
 pub mod host_key;
-#[cfg(any(test, feature = "test-mocks"))]
-pub mod tests;
+#[cfg(test)]
+mod tests;
 
 pub use binary::{resolve_ssh_binary, resolve_ssh_binary_with_env, standard_ssh_fallback_paths};
 pub use client::{

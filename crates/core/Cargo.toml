@@ -20,7 +20,7 @@ ts-rs = { version = "10", features = ["no-serde-warnings"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-drivers = { path = "../drivers", features = ["test-mocks"] }
+drivers = { path = "../drivers" }
 net = { path = "../net", features = ["test-gateway"] }
 store = { path = "../store" }
 tempfile = "3"

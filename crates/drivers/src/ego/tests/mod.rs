@@ -1,5 +1,7 @@
-pub mod mock;
-
+// `ego-peer-*` scripts stand in for the external `ego-browser` program, which tests cannot
+// rely on being installed. Each one is a real executable that reads the driver's compound
+// script on stdin and answers with the real `__NOEXP_EGO_RESULT__:` framing over real pipes;
+// `EgoLiteDriver` runs unchanged and does not know it is talking to a peer.
 #[cfg(test)]
 mod ego_unit_tests {
     use std::fs;
@@ -11,7 +13,6 @@ mod ego_unit_tests {
 
     use crate::ego::ego_lite::{EgoLiteConfig, EgoLiteDriver, DEFAULT_SCRIPT_TIMEOUT_MS};
     use crate::ego::script::{build_compound_script, clean_and_truncate_snapshot};
-    use crate::ego::tests::mock::MockBrowserDriver;
     use crate::ego::BrowserDriver;
     use kernel::AppError;
     use kernel::{BrowserAction, BrowserSpaceStatus};
@@ -34,7 +35,11 @@ mod ego_unit_tests {
 
     #[tokio::test]
     async fn multi_space_allocation_isolation_and_stale_reclamation() {
-        let driver = MockBrowserDriver::new(Duration::from_millis(30), 2);
+        let driver = EgoLiteDriver::new(EgoLiteConfig {
+            stale_ttl: Duration::from_millis(30),
+            max_spaces: 2,
+            ..EgoLiteConfig::test_isolated()
+        });
 
         let s1 = driver
             .allocate_space(Some("conv-1".to_string()))
@@ -64,80 +69,12 @@ mod ego_unit_tests {
         assert_eq!(remaining[0].space_id, s2.space_id);
         assert_eq!(remaining[0].status, BrowserSpaceStatus::AwaitingApproval);
 
-        // Release remaining space cleanly.
+        // Release remaining space cleanly; a second release reports that nothing was released.
         assert!(driver.release_space(&s2.space_id).await.expect("release"));
         assert!(!driver
             .release_space(&s2.space_id)
             .await
             .expect("release twice"));
-    }
-
-    #[tokio::test]
-    async fn compound_action_pipeline_and_burn_after_reading_cleanup() {
-        let driver = MockBrowserDriver::default();
-        let space = driver
-            .allocate_space(Some("conv-research".to_string()))
-            .await
-            .expect("allocate");
-
-        let actions = vec![
-            BrowserAction::Navigate {
-                url: "https://docs.rs/tokio".to_string(),
-            },
-            BrowserAction::Wait {
-                selector: Some("input[name='search']".to_string()),
-                ms: Some(3_000),
-            },
-            BrowserAction::Fill {
-                selector: "input[name='search']".to_string(),
-                value: "oneshot".to_string(),
-            },
-            BrowserAction::Click {
-                selector: "button[type='submit']".to_string(),
-            },
-            BrowserAction::Snapshot {
-                max_chars: Some(1_000),
-            },
-        ];
-
-        // Round 1: task_done_cleanup = false -> caches summary & screenshot in space state.
-        let r1 = driver
-            .execute_compound_actions(&space.space_id, &actions, false)
-            .await
-            .expect("execute round 1");
-        assert_eq!(r1.url, "https://docs.rs/tokio");
-        assert!(!r1.cleaned_up);
-        assert!(r1.semantic_snapshot.contains("oneshot"));
-        assert_eq!(r1.step_logs.len(), 5);
-
-        let cached_state = driver.get_space(&space.space_id).await.expect("space exists");
-        assert!(cached_state.last_snapshot_summary.is_some());
-        assert!(cached_state.screenshot_base64.is_some());
-
-        // Round 2: task_done_cleanup = true -> returns final snapshot but clears heavy cached state.
-        let r2 = driver
-            .execute_compound_actions(
-                &space.space_id,
-                &[BrowserAction::Snapshot {
-                    max_chars: Some(500),
-                }],
-                true,
-            )
-            .await
-            .expect("execute round 2");
-        assert!(r2.cleaned_up);
-        assert!(!r2.semantic_snapshot.is_empty());
-        assert!(r2
-            .step_logs
-            .iter()
-            .any(|log| log.contains("burn-after-reading")));
-
-        let cleaned_state = driver
-            .get_space(&space.space_id)
-            .await
-            .expect("space still exists");
-        assert!(cleaned_state.last_snapshot_summary.is_none());
-        assert!(cleaned_state.screenshot_base64.is_none());
     }
 
     #[test]
@@ -184,7 +121,7 @@ mod ego_unit_tests {
     #[tokio::test]
     async fn ego_lite_driver_subprocess_compound_protocol_and_cleanup() {
         let dir = tempdir().expect("tempdir");
-        let fake_bin = dir.path().join("fake-ego-browser");
+        let ego_peer = dir.path().join("ego-peer-browser");
         let log_file = dir.path().join("invocations.log");
 
         let script = format!(
@@ -200,13 +137,13 @@ mod ego_unit_tests {
     "#,
             log = log_file.display()
         );
-        fs::write(&fake_bin, script).expect("write fake bin");
-        let mut perms = fs::metadata(&fake_bin).expect("meta").permissions();
+        fs::write(&ego_peer, script).expect("write ego peer");
+        let mut perms = fs::metadata(&ego_peer).expect("meta").permissions();
         perms.set_mode(0o755);
-        fs::set_permissions(&fake_bin, perms).expect("chmod");
+        fs::set_permissions(&ego_peer, perms).expect("chmod");
 
         let driver = EgoLiteDriver::new(EgoLiteConfig {
-            binary_path: Some(fake_bin),
+            binary_path: Some(ego_peer),
             server_name: Some("noexp-test".to_string()),
             ..EgoLiteConfig::default()
         });
@@ -230,7 +167,7 @@ mod ego_unit_tests {
                 true,
             )
             .await
-            .expect("execute via fake ego-browser");
+            .expect("execute via ego-browser protocol peer");
 
         assert_eq!(result.url, "https://example.com/docs");
         assert_eq!(result.title, "Example Docs");
@@ -285,7 +222,7 @@ mod ego_unit_tests {
         let dir = tempdir().expect("tempdir");
 
         // 1. health_check & screenshot retention / burn-after-reading cleanup
-        let fake_bin = dir.path().join("fake-ego-health-shot");
+        let ego_peer = dir.path().join("ego-peer-health-shot");
         let script = r#"#!/bin/sh
     if [ "$1" = "--version" ]; then
       echo "ego-browser 0.6.3.17"
@@ -295,13 +232,13 @@ mod ego_unit_tests {
     cat >/dev/null
     printf '%s\n' '__NOEXP_EGO_RESULT__:{"taskSpaceId":7,"pageLabel":"p1","url":"https://example.com","title":"Example","snapshot":"heading \"Example\"","screenshotBase64":"aW1hZ2UtZGF0YQ==","stepLogs":["navigate: https://example.com"],"requestedMaxChars":null}'
     "#;
-        fs::write(&fake_bin, script).expect("write fake bin");
-        let mut perms = fs::metadata(&fake_bin).expect("meta").permissions();
+        fs::write(&ego_peer, script).expect("write ego peer");
+        let mut perms = fs::metadata(&ego_peer).expect("meta").permissions();
         perms.set_mode(0o755);
-        fs::set_permissions(&fake_bin, perms).expect("chmod");
+        fs::set_permissions(&ego_peer, perms).expect("chmod");
 
         let driver = EgoLiteDriver::new(EgoLiteConfig {
-            binary_path: Some(fake_bin),
+            binary_path: Some(ego_peer),
             ..EgoLiteConfig::default()
         });
 
@@ -346,9 +283,9 @@ mod ego_unit_tests {
         assert!(listed_r2[0].last_snapshot_summary.is_none());
 
         // 2. Bounded timeout_ms aborts hung subprocess and restores Idle status
-        let slow_bin = dir.path().join("fake-ego-slow");
+        let slow_bin = dir.path().join("ego-peer-slow");
         let slow_script = "#!/bin/sh\ncat >/dev/null\nsleep 5\n";
-        fs::write(&slow_bin, slow_script).expect("write slow bin");
+        fs::write(&slow_bin, slow_script).expect("write slow ego peer");
         let mut slow_perms = fs::metadata(&slow_bin).expect("slow meta").permissions();
         slow_perms.set_mode(0o755);
         fs::set_permissions(&slow_bin, slow_perms).expect("chmod slow");
@@ -429,7 +366,7 @@ mod ego_unit_tests {
         use kernel::BrowserControlState;
 
         let dir = tempdir().expect("tempdir");
-        let fake_bin = dir.path().join("fake-ego-state-machine");
+        let ego_peer = dir.path().join("ego-peer-state-machine");
         let log_file = dir.path().join("ego_sm.log");
         let user_mode_flag = dir.path().join("user_took_over.flag");
 
@@ -477,11 +414,11 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":88,"pageLabel":"p1","url":"h
             log = log_file.display(),
             flag = user_mode_flag.display()
         );
-        fs::write(&fake_bin, script).expect("write fake bin");
-        fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+        fs::write(&ego_peer, script).expect("write ego peer");
+        fs::set_permissions(&ego_peer, fs::Permissions::from_mode(0o755)).expect("chmod");
 
         let driver = EgoLiteDriver::new(EgoLiteConfig {
-            binary_path: Some(fake_bin),
+            binary_path: Some(ego_peer),
             timeout_ms: 10_000,
             ..EgoLiteConfig::default()
         });

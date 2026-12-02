@@ -489,8 +489,6 @@ fn a06_removed_dead_functions_are_absent_from_core_and_drivers() {
         ("browser/script.rs", include_str!("../../../drivers/src/ego/script.rs"), "fn build_handoff_script("),
         ("ssh/client.rs", include_str!("../../../drivers/src/ssh/client.rs"), "fn with_binary("),
         ("harness/guardrails.rs", include_str!("../guard/guardrails.rs"), "fn await_request("),
-        ("browser/tests/mock.rs", include_str!("../../../drivers/src/ego/tests/mock.rs"), "fn fail_next_with("),
-        ("ssh/tests/mock.rs", include_str!("../../../drivers/src/ssh/tests/mock.rs"), "fn set_probe_error("),
     ];
     for (file, src, needle) in checks {
         assert!(
@@ -621,54 +619,46 @@ fn rag_rrf_mmr_and_utf8_offload() {
 }
 
 
+#[cfg(unix)]
 #[tokio::test]
 async fn ssh_manager_crud_connect_and_auto_offload() {
     use std::sync::Arc;
-    use kernel::{SshDriver, SshHostConfig, SshHostState, SshRawOutput, Store};
-    use drivers::MockSshExecutor;
+    use kernel::{SshDriver, SshHostState, Store};
+    use crate::tests::local_sshd::LocalSshd;
     use crate::tools::SshManager;
 
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sshd = LocalSshd::start(dir.path());
     let sqlite = Arc::new(store::SqliteStore::open_in_memory().expect("in-memory store"));
     let store: Arc<dyn Store> = sqlite.clone();
-    let mock = Arc::new(MockSshExecutor::new());
-    let mgr = SshManager::new(Arc::clone(&store), mock.clone() as Arc<dyn SshDriver>);
+    let mgr = SshManager::new(Arc::clone(&store), Arc::new(sshd.executor()) as Arc<dyn SshDriver>);
 
-    // Fresh storage must start with zero SSH hosts ([T-02]); create test fixture explicitly.
+    // Fresh storage must start with zero SSH hosts ([T-02]); create the loopback profile explicitly.
     assert!(mgr.list_profiles().await.expect("list initial profiles").is_empty());
-    mgr.save_profile(&SshHostConfig {
-        id: "prod-app-01".to_string(),
-        alias: "prod-app-01".to_string(),
-        label: "prod-app-01".to_string(),
-        read_only_mode: true,
-        updated_at: String::new(),
-    })
-    .await
-    .expect("save test ssh profile");
+    let host = sshd.host();
+    mgr.save_profile(&host).await.expect("save loopback ssh profile");
 
     let profiles = mgr.list_profiles().await.expect("list profiles");
     assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].id, "prod-app-01");
+    assert_eq!(profiles[0].id, host.id);
     assert_eq!(profiles[0].state, SshHostState::Disconnected);
 
     // Connect in readonly mode
     let connected = mgr
-        .connect_profile("prod-app-01", true)
+        .connect_profile(&host.id, true)
         .await
         .expect("connect readonly");
     assert_eq!(connected.state, SshHostState::Connected);
     assert!(connected.read_only_mode);
 
-    // Execute large output -> auto-offloaded to SQLite offloaded_refs
+    // Large real remote output -> auto-offloaded to SQLite stored outputs
     let huge_log = "2026-11-30 INFO worker healthy\n".repeat(200);
-    mock.set_next_output(SshRawOutput {
-        exit_code: 0,
-        stdout: huge_log.clone(),
-        stderr: String::new(),
-        duration_ms: 42,
-    });
+    let log_path = dir.path().join("worker.log");
+    std::fs::write(&log_path, &huge_log).expect("write remote log");
+    let command = format!("cat '{}'", log_path.to_str().expect("utf8 path").replace('\'', "'\\''"));
 
     let exec = mgr
-        .execute_command_for_conversation(None, "prod-app-01", "journalctl -n 200", 300, None)
+        .execute_command_for_conversation(None, &host.id, &command, 300, None)
         .await
         .expect("exec ssh");
     let ref_id = exec
@@ -683,7 +673,7 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
 
     // Disconnect
     let disconnected = mgr
-        .disconnect_profile("prod-app-01")
+        .disconnect_profile(&host.id)
         .await
         .expect("disconnect");
     assert_eq!(disconnected.state, SshHostState::Disconnected);

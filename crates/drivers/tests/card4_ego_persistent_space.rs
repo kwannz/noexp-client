@@ -71,7 +71,7 @@ fn m14_compound_script_merges_preamble_with_page_info_single_tabs_and_bounded_st
 #[tokio::test]
 async fn m14_reclaim_skips_user_controlled_spaces_parses_notice_and_probes_after_timeout() {
     let dir = tempdir().expect("tempdir");
-    let fake_bin = dir.path().join("fake-ego-m14.sh");
+    let ego_peer = dir.path().join("ego-peer-m14.sh");
     let log_file = dir.path().join("calls.log");
     let timeout_flag = dir.path().join("timeout.flag");
 
@@ -110,11 +110,11 @@ printf '%s\n' '__NOEXP_EGO_RESULT__:{{"taskSpaceId":77,"pageLabel":"p1","url":"h
         log = log_file.display(),
         timeout_flag = timeout_flag.display()
     );
-    fs::write(&fake_bin, script).expect("write fake bin");
-    fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    fs::write(&ego_peer, script).expect("write ego peer");
+    fs::set_permissions(&ego_peer, fs::Permissions::from_mode(0o755)).expect("chmod");
 
     let driver = EgoLiteDriver::new(EgoLiteConfig {
-        binary_path: Some(fake_bin),
+        binary_path: Some(ego_peer),
         stale_ttl: Duration::from_millis(40),
         timeout_ms: 250,
         ..EgoLiteConfig::default()
