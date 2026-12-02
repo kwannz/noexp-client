@@ -8,7 +8,7 @@ import {
   Tag,
 } from "lucide-react";
 import type { VersionMilestone } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button, InlineNotice } from "@/ui/primitives";
@@ -58,7 +58,7 @@ export function VersionTab() {
       const list = await ipc.listVersionMilestones();
       setMilestones(list);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(describeAppError(err, t3).summary);
     } finally {
       setLoading(false);
     }

@@ -25,7 +25,7 @@ import type {
 } from "@/core/bindings";
 import { useI18n, type TranslationKey, type TranslationParams } from "@/core/i18n";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { isImeComposing } from "@/ui/ime";
 import { cn } from "@/ui/utils";
 import { PRESS_TRANSITION } from "@/ui/motion";
@@ -81,7 +81,8 @@ interface BrowserPaneProps {
   onDraftChange: (draft: BrowserInputDraft) => void;
   spaces: BrowserSpaceState[];
   /** Why the open sessions could not be read; shown with a retry instead of an empty tab bar. */
-  spacesError: string | null;
+  /** The raw failure of the last browser-session read; null when it succeeded. */
+  spacesError: unknown;
   onRetrySpaces: () => Promise<void>;
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
@@ -210,7 +211,7 @@ export function BrowserPane({
       setEgoUnavailable(false);
       setEgoErrorDetail(null);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       if (isEgoUnavailableError(err)) {
         setEgoUnavailable(true);
         setEgoErrorDetail(detail);
@@ -279,7 +280,7 @@ export function BrowserPane({
     try {
       await onRunBrowserActions(activeSpace.spaceId, actions, cleanupAfterRead);
     } catch (err) {
-      const detail = extractErrorMessage(err);
+      const detail = describeAppError(err, t).summary;
       if (isEgoUnavailableError(err)) {
         setEgoUnavailable(true);
         setEgoErrorDetail(detail);
@@ -307,7 +308,7 @@ export function BrowserPane({
       }
     } catch (err) {
       logWarn("browser", "cancel_action_failed", err);
-      setActionError(extractErrorMessage(err) || t5("cancelFailed"));
+      setActionError(describeAppError(err, t).summary);
     } finally {
       setCancellingBrowser(false);
     }
@@ -325,7 +326,7 @@ export function BrowserPane({
       }
     } catch (err) {
       logWarn("browser", "revoke_site_permission_failed", err);
-      setActionError(extractErrorMessage(err));
+      setActionError(describeAppError(err, t).summary);
     }
   };
 
@@ -357,7 +358,7 @@ export function BrowserPane({
             tone="error"
             action={<Button size="xs" variant="danger" onClick={() => void onRetrySpaces()}>{t("common.retry")}</Button>}
           >
-            {t("browser.spacesLoadFailed", { error: spacesError })}
+            {t("browser.spacesLoadFailed", { error: describeAppError(spacesError, t).summary })}
           </InlineNotice>
         </div>
       )}
@@ -486,7 +487,7 @@ export function BrowserPane({
                 try {
                   await onPickElement(activeSpace.spaceId);
                 } catch (err) {
-                  setActionError(extractErrorMessage(err));
+                  setActionError(describeAppError(err, t).summary);
                 } finally {
                   setPickingElement(false);
                 }

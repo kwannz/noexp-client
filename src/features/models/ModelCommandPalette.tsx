@@ -1,4 +1,5 @@
 import type { ModelSpec } from "@/core/bindings";
+import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import type { ModelCatalogStatus } from "@/core/models";
 import { Button, Dialog } from "@/ui/primitives";
@@ -15,7 +16,8 @@ interface Props {
   canChoose: boolean;
   onSelect: (modelId: string) => void;
   catalogStatus: ModelCatalogStatus;
-  catalogError: string | null;
+  /** The raw sync failure, shown through `describeAppError`. */
+  catalogError: unknown;
   onOpenSettings: () => void;
   onSyncModels: () => Promise<void>;
 }
@@ -79,7 +81,7 @@ export function ModelCommandPalette({
         {models.length === 0 && catalogStatus !== "error" && catalogStatus !== "unconfigured" && (
           <p className="text-sm text-ink-secondary">{t("models.notSyncedHint")}</p>
         )}
-        {catalogStatus === "error" && <p role="alert" className="text-sm text-accent-rose">{catalogError}</p>}
+        {catalogStatus === "error" && <p role="alert" className="text-sm text-accent-rose">{describeAppError(catalogError, t).summary}</p>}
         {catalogStatus === "unconfigured" && <p className="text-sm text-ink-secondary">{t("models.unconfiguredDesc")}</p>}
         <div className="flex justify-end gap-2">
           <Button size="xs" onClick={() => { onClose(); onOpenSettings(); }}>{t("settings.title")}</Button>

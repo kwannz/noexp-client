@@ -1,14 +1,13 @@
 //! Production `ComputerDriver` backed by `vercel-labs/agent-desktop` (Apache-2.0 Rust CLI).
 //!
 //! Enforces:
-//! - Sole process-spawn boundary inside `crates/drivers` (`kill_on_drop(true)` + timeout + cancel)
+//! - Every agent-desktop call runs through `crate::process` (whole-tree kill on timeout and cancel)
 //! - Strict headless semantic execution by default (`--headed` only when explicitly requested)
 //! - Incremental `treeDiff` caching across snapshots to minimize LLM token consumption
 //! - Post-action verification detecting `suspected_noop` when AX reports success with 0 UI delta
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,8 +15,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
 use crate::binary_lookup::{resolve_binary, user_tool_candidates, BinarySpec};
@@ -27,6 +24,7 @@ use crate::computer::protocol::{
     parse_window_list, snapshot_scope_key, CliEnvelope,
 };
 use crate::computer::tree_diff::{compute_tree_diff, extract_opened_surfaces, CachedSnapshot};
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use kernel::{
     AppError, AppResult, ComputerActionRequest, ComputerActionResult, ComputerDriver,
     ComputerPermissions, ComputerScreenshotRequest, ComputerScreenshotResult,
@@ -145,87 +143,51 @@ impl AgentDesktopDriver {
             .unwrap_or(self.config.timeout_ms)
             .clamp(500, 120_000);
 
-        let mut cmd = Command::new(&bin);
+        let mut spec = ProcessSpec::new(&bin);
         if let Some(state_root) = &self.state_root {
-            cmd.env("AGENT_DESKTOP_HOME", state_root);
+            spec = spec.env("AGENT_DESKTOP_HOME", state_root);
         }
-        cmd.kill_on_drop(true);
         if let Some(ref sid) = self.config.session_id {
             if !sid.trim().is_empty() {
-                cmd.arg("--session").arg(sid.trim());
+                spec = spec.arg("--session").arg(sid.trim());
             }
         }
-        cmd.args(args);
-        cmd.stdin(if stdin_payload.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
+        spec = spec.args(args);
+        if let Some(payload) = stdin_payload {
+            spec = spec.stdin_bytes(payload.as_bytes());
+        }
 
         let call_id = self.next_call_id.fetch_add(1, Ordering::Relaxed);
-        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let (cancel_tx, cancel_rx) = watch::channel(false);
         {
             let mut active = self.active_cancels.write().await;
             active.insert(call_id, cancel_tx);
         }
 
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(err) => {
-                self.active_cancels.write().await.remove(&call_id);
-                return Err(AppError::coded(
-                    "CMP-053",
-                    ErrorClass::Transient,
-                    format!("Failed to spawn agent-desktop ({}): {err}", bin.display()),
-                ));
-            }
-        };
-
-        let child_stdin = child.stdin.take();
-        let owned_payload = stdin_payload.map(|s| s.as_bytes().to_vec());
-
-        // Write stdin concurrently with `wait_with_output()` inside the timeout/cancel window
-        // so large payloads (> pipe buffer) can never deadlock outside the timeout.
-        let io_future = async move {
-            let write_fut = async move {
-                if let (Some(mut stdin), Some(bytes)) = (child_stdin, owned_payload) {
-                    if let Err(err) = stdin.write_all(&bytes).await {
-                        tracing::warn!(
-                            code = "CMP-054",
-                            error = %err,
-                            "Failed writing stdin payload to agent-desktop"
-                        );
-                    }
-                    drop(stdin);
-                }
-            };
-            let (_, wait_res) = tokio::join!(write_fut, child.wait_with_output());
-            wait_res
-        };
-
-        let output_res = tokio::select! {
-            biased;
-            _changed = cancel_rx.changed() => {
-                // `child` has `kill_on_drop(true)`, so dropping `io_future` terminates it.
+        // stdin is written concurrently with reading the output inside the timeout/cancel
+        // window, so large payloads (> pipe buffer) can never deadlock outside the timeout.
+        let limits =
+            RunLimits::new(Some(Duration::from_millis(timeout_ms))).cancel_on(Some(cancel_rx));
+        let output_res = match process::output(spec, limits).await {
+            Ok(out) => Ok(out),
+            Err(err @ ProcessError::Spawn { .. }) => Err(AppError::coded(
+                "CMP-053",
+                ErrorClass::Transient,
+                format!("Failed to spawn agent-desktop ({}): {err}", bin.display()),
+            )),
+            Err(ProcessError::Cancelled { .. }) => {
                 Err(AppError::Cancelled("Computer action cancelled".to_string()))
             }
-            timed = tokio::time::timeout(Duration::from_millis(timeout_ms), io_future) => {
-                match timed {
-                    Ok(Ok(out)) => Ok(out),
-                    Ok(Err(err)) => Err(AppError::coded(
-                        "CMP-056",
-                        ErrorClass::Transient,
-                        format!("Failed waiting for agent-desktop output: {err}"),
-                    )),
-                    Err(_) => Err(AppError::coded(
-                        "CMP-057",
-                        ErrorClass::Transient,
-                        format!("agent-desktop command timed out after {timeout_ms}ms"),
-                    )),
-                }
-            }
+            Err(ProcessError::TimedOut { .. }) => Err(AppError::coded(
+                "CMP-057",
+                ErrorClass::Transient,
+                format!("agent-desktop command timed out after {timeout_ms}ms"),
+            )),
+            Err(err) => Err(AppError::coded(
+                "CMP-056",
+                ErrorClass::Transient,
+                format!("Failed waiting for agent-desktop output: {err}"),
+            )),
         };
 
         self.active_cancels.write().await.remove(&call_id);

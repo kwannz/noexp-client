@@ -20,6 +20,7 @@ use crate::account::AccountService;
 use crate::background_tracker::BackgroundTaskTracker;
 use crate::event_log::{EventReplayBatch, EventReplayLog, EventSubscription};
 use crate::memory_router::RoutedMemoryStore;
+use crate::startup_cleanup::StartupCleanupFailure;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
 /// for both `desktop` (Tauri) and `server` (HTTP) shells.
@@ -43,6 +44,8 @@ pub struct AppContext {
     /// NOEXP account sign-in (ACCT-SIGNIN-01), on the model client's gateway origin.
     pub(crate) account: Arc<AccountService>,
     event_log: Arc<EventReplayLog>,
+    /// Steps of the startup orphan worktree cleanup that failed, shown to the user (INFRA-07b).
+    pub(crate) startup_cleanup_failures: Arc<Vec<StartupCleanupFailure>>,
 }
 
 fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
@@ -81,7 +84,7 @@ impl AppContext {
         computer: Option<Arc<dyn ComputerDriver>>,
     ) -> AppResult<Self> {
         #[cfg(not(feature = "test-gateway"))]
-        if std::env::var_os("NOEXP_TEST_GATEWAY_ADDR").is_some() {
+        if kernel::env::TEST_GATEWAY_ADDR.get()?.is_some() {
             return Err(AppError::InvalidInput(
                 "A loopback test gateway requires a server built with the test-gateway feature"
                     .into(),
@@ -97,35 +100,28 @@ impl AppContext {
             &core::guard::workspace_files::create_reserved_directory,
         )?;
         let store = Arc::new(sqlite);
-        let test_mode = kernel::test_mode()?;
+        let test_mode = kernel::env::TEST_MODE.get()?;
         #[cfg(not(feature = "test-gateway"))]
         let model_client = HttpModelClient::production()?;
         #[cfg(feature = "test-gateway")]
-        let model_client = match std::env::var_os("NOEXP_TEST_GATEWAY_ADDR") {
+        let model_client = match kernel::env::TEST_GATEWAY_ADDR.get()? {
             None => HttpModelClient::production()?,
             Some(address) => {
                 if !test_mode {
-                    return Err(AppError::InvalidInput(
-                        "The test gateway requires NOEXP_TEST_MODE=1".into(),
-                    ));
+                    return Err(AppError::InvalidInput(format!(
+                        "The test gateway requires {}=1",
+                        kernel::env::TEST_MODE.name
+                    )));
                 }
-                let address = address
-                    .to_str()
-                    .ok_or_else(|| {
-                        AppError::InvalidInput("Invalid test gateway address encoding".into())
-                    })?
-                    .parse()
-                    .map_err(|_| {
-                        AppError::InvalidInput(
-                            "The test gateway requires a numeric loopback socket address".into(),
-                        )
-                    })?;
+                let address = address.parse().map_err(|_| {
+                    kernel::env::TEST_GATEWAY_ADDR.invalid("a numeric loopback socket address")
+                })?;
                 HttpModelClient::for_loopback(address)?
             }
         };
         let browser: Arc<dyn BrowserDriver> = Arc::new(EgoLiteDriver::default());
         let ssh_driver: Arc<dyn SshDriver> = Arc::new(SystemSshExecutor::default());
-        let documents = match std::env::var_os("NOEXP_WORKSPACE_DOCUMENTS_DIR") {
+        let documents = match kernel::env::WORKSPACE_DOCUMENTS_DIR.get() {
             Some(root) => Some(PathBuf::from(root)),
             None if test_mode => Some(data_dir.join("Documents")),
             None => {
@@ -305,12 +301,15 @@ impl AppContext {
                 "Cleaned orphaned sub-run worktrees during startup recovery"
             );
         }
-        // INFRA-07-WT: a failed cleanup step leaves a worktree, branch or directory behind.
+        // INFRA-07-WT: a failed cleanup step leaves a worktree, branch or directory behind. It is
+        // logged and kept for the app to show the user (INFRA-07b).
         for failure in &orphan_cleanup.failures {
             tracing::warn!(
                 code = "WKS-040",
                 worktree = %failure.path.display(),
-                step = failure.step,
+                step = ?failure.step,
+                repository = ?failure.repository,
+                branch = ?failure.branch,
                 error = %failure.detail,
                 "Startup orphan worktree cleanup incomplete; the leftover stays until removed"
             );
@@ -401,6 +400,9 @@ impl AppContext {
             background_tracker,
             account,
             event_log,
+            startup_cleanup_failures: Arc::new(
+                orphan_cleanup.failures.iter().map(Into::into).collect(),
+            ),
         })
     }
 

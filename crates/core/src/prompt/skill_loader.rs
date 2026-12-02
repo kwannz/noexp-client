@@ -30,7 +30,6 @@ use kernel::{
     RiskCategory, RuleLayer, Store,
 };
 
-pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
 const MAX_SKILL_MD_BYTES: u64 = 256 * 1024;
 const WORKSPACE_SKILL_TRUST_RULE_ID: &str = "r9.workspace_skill_trust";
 

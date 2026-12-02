@@ -10,7 +10,6 @@ import type {
   ScheduleJob,
   ScheduleRunRecord,
 } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { useSkillsCatalog } from "@/core/skillsCatalog";
 import { ipc } from "@/core/transport";
 
@@ -21,7 +20,8 @@ interface SchedulesStoreState {
   loading: boolean;
   saving: boolean;
   runningJobId: string | null;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   notice: string | null;
 
   clearFeedback: () => void;
@@ -55,7 +55,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
       ]);
       set({ jobs, customRoles, loading: false });
     } catch (err) {
-      set({ error: extractErrorMessage(err), loading: false });
+      set({ error: err, loading: false });
     }
   },
 
@@ -73,7 +73,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
       }));
       return saved;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return null;
     }
   },
@@ -88,7 +88,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
       }));
       return ok;
     } catch (err) {
-      set({ saving: false, error: extractErrorMessage(err) });
+      set({ saving: false, error: err });
       return false;
     }
   },
@@ -101,7 +101,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
         jobs: state.jobs.map((j) => (j.id === updated.id ? updated : j)),
       }));
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
     }
   },
 
@@ -114,7 +114,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
       set({ runningJobId: null, notice: `ran:${rec.status}` });
       return rec;
     } catch (err) {
-      set({ runningJobId: null, error: extractErrorMessage(err) });
+      set({ runningJobId: null, error: err });
       return null;
     }
   },
@@ -126,7 +126,7 @@ export const useSchedulesStore = create<SchedulesStoreState>((set, get) => ({
         runsByJob: { ...state.runsByJob, [jobId]: runs },
       }));
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
     }
   },
 }));

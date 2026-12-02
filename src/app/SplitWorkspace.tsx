@@ -22,6 +22,7 @@ import type { ArtifactPreview } from "@/core/artifacts";
 import type { RegionId } from "@/core/layoutModel";
 import { useI18n } from "@/core/i18n";
 import type { ResolvedTheme } from "@/core/theme";
+import type { ShowToast } from "@/core/errors";
 import { cn } from "@/ui/utils";
 import { Button, SegmentedControl, Tooltip, useReturnFocus } from "@/ui/primitives";
 import {
@@ -68,7 +69,7 @@ interface SplitWorkspaceProps {
   onClose: () => void;
   /** Receives keyboard focus on close when the control that opened the workspace is gone. */
   focusFallback?: () => HTMLElement | null;
-  onBrowserNotice: (message: string, kind: "info" | "error", meta?: { err?: unknown }) => void;
+  onBrowserNotice: ShowToast;
   // Managed Local Terminal & Review props
   activeConvId?: string | null;
   workspaceCwd?: string | null;
@@ -81,7 +82,8 @@ interface SplitWorkspaceProps {
   onReviewWorkspaceMutated?: () => void;
   // ego lite Browser View props
   spaces: BrowserSpaceState[];
-  spacesError: string | null;
+  /** The raw failure of the last browser-session read; null when it succeeded. */
+  spacesError: unknown;
   onRetrySpaces: () => Promise<void>;
   activeSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
@@ -203,7 +205,7 @@ export function SplitWorkspace({
       allocateSpace: () => onAllocateSpace(),
       selectSpace: onSelectSpace,
       runActions: onRunBrowserActions,
-      notify: (message, kind, err) => onBrowserNotice(message, kind, { err }),
+      notify: onBrowserNotice,
       busyMessage: t("terminal.browserBusy"),
     });
   };

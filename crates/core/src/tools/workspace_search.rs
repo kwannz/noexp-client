@@ -26,6 +26,7 @@ use crate::guard::workspace_sandbox::check_sensitive_path;
 use crate::guard::{
     evaluate_workspace_action, resolve_sandboxed_path, PermissionVerdict, WorkspaceAction,
 };
+use crate::tools::registry::{WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME};
 use crate::tools::workspace_tools::{
     offload_if_oversized, record_workspace_trace, WorkspaceToolContext,
 };
@@ -33,9 +34,6 @@ use kernel::{AppError, AppResult, ErrorClass, DEFAULT_STORED_OUTPUT_INLINE_CHARS
 
 mod walk;
 use walk::walk_workspace_files;
-
-pub const WORKSPACE_GLOB_TOOL_NAME: &str = "workspace_glob";
-pub const WORKSPACE_GREP_TOOL_NAME: &str = "workspace_grep";
 
 pub const DEFAULT_GLOB_MAX_RESULTS: usize = 200;
 pub const MAX_GLOB_RESULTS: usize = 500;

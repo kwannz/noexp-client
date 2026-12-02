@@ -17,7 +17,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import type { ReportContext } from "@/core/errors";
+import { describeErrorSummary, type ReportContext } from "@/core/errors";
 import { useI18n, type TranslateFn, type TranslationKey } from "@/core/i18n";
 import {
   BUILTIN_DELEGATE_ROLES,
@@ -394,7 +394,7 @@ export function DiagnosticsDrawer({
         </div>
 
         {/* Section 7.6 System Self-Check Report */}
-        {(diagnoseReport || diagnoseError) && (
+        {(diagnoseReport || diagnoseError != null) && (
           <div className="rounded-xl border border-hairline bg-subtle/40 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-semibold text-ink-primary flex items-center gap-1.5">
@@ -415,8 +415,8 @@ export function DiagnosticsDrawer({
                 </Badge>
               )}
             </div>
-            {diagnoseError && (
-              <div className="text-[11.5px] text-accent-rose">{diagnoseError}</div>
+            {diagnoseError != null && (
+              <div className="text-[11.5px] text-accent-rose">{describeErrorSummary(diagnoseError, t)}</div>
             )}
             {diagnoseReport && (
               <ul className="space-y-1">
@@ -531,8 +531,8 @@ export function DiagnosticsDrawer({
           </div>
         )}
 
-        {error && (
-          <InlineNotice tone="error">{error}</InlineNotice>
+        {error != null && (
+          <InlineNotice tone="error">{describeErrorSummary(error, t)}</InlineNotice>
         )}
 
         {tree.length === 0 && !loading ? (

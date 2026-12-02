@@ -213,7 +213,7 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
       ].join("\n")
     );
     await writeFile(
-      path.join(tmp, "crates", "drivers", "src", "ok.rs"),
+      path.join(tmp, "crates", "drivers", "src", "process.rs"),
       `pub fn ok_spawn() { let _c = tokio::process::Command::new("ssh"); }\n`
     );
 
@@ -356,7 +356,36 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
         `pub(crate) fn uses_reexport() -> usize { reexported_and_called() }`,
       ].join("\n"),
     );
+    // A private import names an item without calling it either, single-line or multi-line (CORE-07b).
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "imported.rs"),
+      [
+        `pub fn imported_never_called() -> usize { 9 }`,
+        `pub fn imported_in_block_never_called() -> usize { 10 }`,
+        `pub fn imported_and_called() -> usize { 11 }`,
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "importer.rs"),
+      [
+        `use crate::imported::{imported_never_called, imported_and_called};`,
+        `use crate::imported::{`,
+        `    imported_in_block_never_called,`,
+        `};`,
+        `pub(crate) fn uses_import() -> usize { imported_and_called() }`,
+      ].join("\n"),
+    );
     const exportsReport = await checkTestOnlyPublicExports(tmp, stripRustTestModules);
+    for (const name of ["imported_never_called", "imported_in_block_never_called"]) {
+      assert.ok(
+        exportsReport.findings.some((f) => f.message.includes(`'${name}'`)),
+        `${name}: a name only imported by a private use statement has 0 production callers`,
+      );
+    }
+    assert.ok(
+      !exportsReport.findings.some((f) => f.message.includes("'imported_and_called'")),
+      "an imported fn with a real production call after the use statement is not flagged",
+    );
     assert.ok(
       exportsReport.findings.some((f) => f.message.includes("'reexported_test_only_helper'")),
       "a name listed only inside a multi-line pub use block has 0 production callers",
@@ -571,6 +600,8 @@ test("[GOV-023] check rejects one error code defined with two meanings across pr
     const clean = await checkErrorCodeMeanings(tmp, stripRustTestModules);
     assert.deepEqual(clean.findings, [], "one file per code, test modules, test files and comments are not collisions");
     await writeKernelPortFixture(tmp);
+    // A whole tree has src/; rule 7 fails when it is missing.
+    await mkdir(path.join(tmp, "src"), { recursive: true });
     await execFileAsync(process.execPath, [scriptPath], { cwd: tmp });
 
     await write(
@@ -669,6 +700,8 @@ test("[KERNEL-CAP-02] check rule 15 caps each crates/kernel/src file at 1,500 li
     await writeFile(path.join(kernelSrc, "nested", "more.rs"), "pub const C: u8 = 3;\n".repeat(900));
 
     await writeKernelPortFixture(tmp);
+    // A whole tree has src/; rule 7 fails when it is missing.
+    await mkdir(path.join(tmp, "src"), { recursive: true });
 
     // (a) 3,600 lines in total, every file <= 1,500: no kernel finding, no 1,000-line finding.
     const within = await runAllChecks(tmp);
@@ -860,6 +893,8 @@ test("[CRATE-05] crate-deps reads the real cargo metadata: target, dev and build
     const root = path.join(tmp, name);
     await mkdir(root);
     await writeCargoWorkspace(root, { ...workspace, ...overrides });
+    // Like this repository, drivers has its process boundary module (INFRA-06).
+    await writeFile(path.join(root, "crates", "drivers", "src", "process.rs"), "");
     const result = await checkCrateDependencies(root);
     assert.equal(result.severity, "error");
     return result.findings.map((f) => `${f.file}:${f.line} ${f.message}`);

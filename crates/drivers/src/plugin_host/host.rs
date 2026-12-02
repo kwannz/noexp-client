@@ -11,14 +11,12 @@
 //! - Untrusted tool description sanitization & truncation (Section 6.4 L400)
 
 use std::collections::{HashMap, HashSet};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 
 use kernel::{
@@ -30,6 +28,7 @@ use super::hash::{stamp_manifest_hashes, verify_entry_with_stamp_blocking, Integ
 pub use super::process::{baseline_env_keys_for_platform, build_plugin_env};
 use super::process::{lock_instant, touch_instant, DefectCallback, ExitCallback, PluginProcess};
 use super::rpc::extract_tool_call_error;
+use crate::process::{self, ProcessSpec};
 
 pub const DEFAULT_PLUGIN_RPC_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_PLUGIN_IDLE_TIMEOUT_SECS: u64 = 600;
@@ -574,19 +573,15 @@ impl McpStdioPluginHost {
             stamp
         };
 
-        let mut cmd = Command::new(command_bin);
-        cmd.args(&effective_manifest.args)
+        let mut spec = ProcessSpec::new(command_bin)
+            .args(&effective_manifest.args)
             .env_clear()
-            .kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
+            .stdin_piped();
         for (key, val) in build_plugin_env(&effective_manifest, &self.env_overrides) {
-            cmd.env(key, val);
+            spec = spec.env(key, val);
         }
 
-        let mut child = cmd.spawn().map_err(|err| {
+        let mut child = process::spawn(spec).map_err(|err| {
             AppError::coded(
                 "PLG-002",
                 ErrorClass::UserFixable,
@@ -598,21 +593,21 @@ impl McpStdioPluginHost {
         })?;
 
         let pid = child.id();
-        let stdin = child.stdin.take().ok_or_else(|| {
+        let stdin = child.take_stdin().ok_or_else(|| {
             AppError::coded(
                 "PLG-002",
                 ErrorClass::Bug,
                 format!("Failed to capture stdin for plugin '{plugin_id}'"),
             )
         })?;
-        let stdout = child.stdout.take().ok_or_else(|| {
+        let stdout = child.take_stdout().ok_or_else(|| {
             AppError::coded(
                 "PLG-002",
                 ErrorClass::Bug,
                 format!("Failed to capture stdout for plugin '{plugin_id}'"),
             )
         })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
+        let stderr = child.take_stderr().ok_or_else(|| {
             AppError::coded(
                 "PLG-002",
                 ErrorClass::Bug,

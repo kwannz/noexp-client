@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::guard::computer_guard::enforce_computer_target_privacy;
 use crate::guard::mode_policy::{require_mode_capability, ModeCapability};
 use crate::guard::{AskGate, AskOutcome};
+use crate::tools::registry::COMPUTER_SCREENSHOT_TOOL_NAME;
 use kernel::{
     AppError, AppResult, AskKind, AskRequest, ComputerAction, ComputerBounds,
     ComputerControlPayload, ComputerDriver, ComputerScreenshotRequest, ComputerScreenshotResult,
@@ -857,7 +858,7 @@ pub(crate) async fn capture_screenshot(
     let mut hasher = DefaultHasher::new();
     shot.base64_png.hash(&mut hasher);
     ctx.record_trace(
-        "computer_screenshot",
+        COMPUTER_SCREENSHOT_TOOL_NAME,
         None,
         format!(
             "app={} window={} width={} height={}",

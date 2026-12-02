@@ -1,5 +1,5 @@
 import type { BrowserAction, BrowserExecResult, BrowserSpaceState } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
+import type { ShowToast } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { loopbackPreviewUrl } from "@/core/loopbackPreview";
 import { buildManualBrowserActions } from "@/features/browser/BrowserPane";
@@ -16,7 +16,7 @@ export interface TerminalAddressBrowser {
   allocateSpace: () => Promise<BrowserSpaceState | null>;
   selectSpace: (spaceId: string) => void;
   runActions: (spaceId: string, actions: BrowserAction[], taskDoneCleanup: boolean) => Promise<BrowserExecResult>;
-  notify: (message: string, kind: "info" | "error", err?: unknown) => void;
+  notify: ShowToast;
   busyMessage: string;
 }
 
@@ -60,7 +60,7 @@ export async function openTerminalAddress(
     return "opened";
   } catch (err) {
     logWarn("terminal", "open_address_failed", err);
-    if (browser.activeOwner() === owner) browser.notify(extractErrorMessage(err), "error", err);
+    if (browser.activeOwner() === owner) browser.notify(err, "error");
     return "failed";
   } finally {
     inFlight.delete(owner);

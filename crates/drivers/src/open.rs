@@ -40,7 +40,7 @@ pub(crate) async fn open_directory(directory: &str) -> AppResult<()> {
 /// start or reports failure is `ACC-116`.
 pub async fn open_https_url(url: &str) -> AppResult<()> {
     let checked = gateway_page_url(url)?;
-    if kernel::test_mode()? {
+    if kernel::env::TEST_MODE.get()? {
         return Err(refused("the launcher does not open pages in test mode"));
     }
     open_target(Target::HttpsUrl(checked))
@@ -84,25 +84,19 @@ fn gateway_page_url(raw: &str) -> AppResult<Url> {
 
 #[cfg(not(windows))]
 async fn open_target(target: Target<'_>) -> Result<(), String> {
-    use std::process::Stdio;
+    use crate::process::{self, ProcessSpec, RunLimits};
     use std::time::Duration;
-    use tokio::process::Command;
 
     #[cfg(target_os = "macos")]
     let program = "/usr/bin/open";
     #[cfg(not(target_os = "macos"))]
     let program = "xdg-open";
-    let result = tokio::time::timeout(
-        Duration::from_secs(30),
-        Command::new(program)
-            .arg(target.as_os_arg())
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output(),
+    let result = process::output(
+        ProcessSpec::new(program).arg(target.as_os_arg()),
+        RunLimits::new(Some(Duration::from_secs(30))),
     )
     .await
-    .map_err(|_| format!("{program} timed out"))?
-    .map_err(|err| format!("cannot start {program}: {err}"))?;
+    .map_err(|err| format!("cannot open with {program}: {err}"))?;
     if result.status.success() {
         return Ok(());
     }

@@ -16,6 +16,7 @@ use std::sync::{Arc, OnceLock};
 use serde::de::value::MapDeserializer;
 use serde::Deserialize;
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::Command;
 use kernel::{AppError, AppResult, EventSink};
@@ -31,6 +32,40 @@ pub(crate) struct CommandEntry {
     pub handler: CommandHandler,
     available_over_http: bool,
     loopback_peer_only: bool,
+    /// The TypeScript type of the handler's answer, derived from the handler body's Rust type.
+    #[cfg(test)]
+    result_binding: result_types::ResultBindingFn,
+}
+
+/// FE-STATE-07: a command answer whose shape the Rust code does not declare (a JSON value a
+/// driver produced or a handler built with `json!`). TypeScript sees `unknown` and must check
+/// the value before reading it; the wire JSON is the inner value unchanged.
+#[derive(serde::Serialize)]
+#[serde(transparent)]
+pub struct UntypedJson(pub Value);
+
+impl TS for UntypedJson {
+    type WithoutGenerics = Self;
+
+    fn name() -> String {
+        "unknown".to_owned()
+    }
+
+    fn inline() -> String {
+        Self::name()
+    }
+
+    fn inline_flattened() -> String {
+        panic!("an untyped command result cannot be flattened into another type")
+    }
+
+    fn decl() -> String {
+        format!("type UntypedJson = {};", Self::name())
+    }
+
+    fn decl_concrete() -> String {
+        Self::decl()
+    }
 }
 
 impl CommandEntry {
@@ -83,6 +118,20 @@ macro_rules! command_entry {
             name: $name,
             available_over_http: true,
             loopback_peer_only: false,
+            #[cfg(test)]
+            result_binding: |dir| {
+                $crate::command_registry::result_types::result_binding_of(dir, |ctx_owned, cmd, _sink| async move {
+                    let $ctx = &ctx_owned;
+                    $(let $sink = _sink; $(let $source = $crate::command_registry::CommandSource::Native;)?)?
+                    match cmd {
+                        $pat => kernel::AppResult::Ok($body),
+                        other => Err($crate::command_registry::command_variant_mismatch(
+                            $name,
+                            $crate::command_registry::command_name(&other).unwrap_or("<undeclared>"),
+                        )),
+                    }
+                })
+            },
             handler: |$ctx, cmd, _sink, _source| {
                 Box::pin(async move {
                     $(let $sink = _sink; $(let $source = _source;)?)?
@@ -102,6 +151,19 @@ macro_rules! command_entry {
             name: $name,
             available_over_http: true,
             loopback_peer_only: false,
+            #[cfg(test)]
+            result_binding: |dir| {
+                $crate::command_registry::result_types::result_binding_of(dir, |ctx_owned, cmd, _sink| async move {
+                    let $ctx = &ctx_owned;
+                    match cmd {
+                        $pat => kernel::AppResult::Ok($body),
+                        other => Err($crate::command_registry::command_variant_mismatch(
+                            $name,
+                            $crate::command_registry::command_name(&other).unwrap_or("<undeclared>"),
+                        )),
+                    }
+                })
+            },
             handler: |$ctx, cmd, _sink, _source| {
                 let ctx_owned = $ctx.clone();
                 Box::pin(async move {
@@ -171,6 +233,8 @@ mod config;
 mod group;
 mod memory;
 mod plugins;
+#[cfg(test)]
+mod result_types;
 mod schedule;
 mod skills;
 mod ssh;
@@ -405,6 +469,12 @@ mod tests {
         None
     }
 
+    fn no_result(
+        dir: &std::path::Path,
+    ) -> Result<result_types::CommandResultBinding, ts_rs::ExportError> {
+        result_types::result_binding_of(dir, |_ctx, _cmd, _sink| async { AppResult::Ok(()) })
+    }
+
     static DUP_A: CommandDomain = CommandDomain {
         name: "dup_a",
         name_of: no_names,
@@ -413,6 +483,7 @@ mod tests {
             handler: dummy_handler,
             available_over_http: true,
             loopback_peer_only: false,
+            result_binding: no_result,
         }],
     };
     static DUP_B: CommandDomain = CommandDomain {
@@ -423,6 +494,7 @@ mod tests {
             handler: dummy_handler,
             available_over_http: true,
             loopback_peer_only: false,
+            result_binding: no_result,
         }],
     };
 

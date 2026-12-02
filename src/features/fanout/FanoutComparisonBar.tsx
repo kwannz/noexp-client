@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
 import type { FanoutBranchSummary } from "@/core/bindings";
+import { describeAppError, describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
@@ -180,7 +181,7 @@ export function FanoutComparisonBar({
   const lateAlert = lateError ? (
     <div role="alert" data-testid="fanout-late-error" className="flex items-start gap-2 text-accent-rose">
       <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-      <span className="min-w-0 flex-1 break-words">{t("fanout.lateActionFailed", { reason: lateError })}</span>
+      <span className="min-w-0 flex-1 break-words">{t("fanout.lateActionFailed", { reason: describeAppError(lateError, t).summary })}</span>
     </div>
   ) : null;
   if (!session) {
@@ -190,10 +191,10 @@ export function FanoutComparisonBar({
       <section data-testid="fanout-comparison-bar"
         className={cn("flex flex-col gap-2 rounded-xl border border-hairline bg-surface/95 p-3 text-xs", className)}>
         {lateAlert}
-        {error ? (
+        {error != null ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-accent-rose">
             <XCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 break-words">{t("fanout.loadFailed", { reason: error })}</span>
+            <span className="min-w-0 flex-1 break-words">{t("fanout.loadFailed", { reason: describeAppError(error, t).summary })}</span>
             <Button type="button" variant="outline" size="xs" onClick={() => void loadForConversation(conversationId)}>
               <RefreshCw className="h-3 w-3" />
               <span>{t("fanout.retry")}</span>
@@ -425,10 +426,10 @@ export function FanoutComparisonBar({
       )}
 
       {lateAlert}
-      {error && (
+      {error != null && (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-2.5 py-1.5 text-[11.5px] text-accent-rose">
           <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-          <span>{error}</span>
+          <span>{describeErrorSummary(error, t)}</span>
         </div>
       )}
 

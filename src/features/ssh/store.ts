@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { Conversation, SshConfigAlias, SshHostConfig, SshHostSummary } from "@/core/bindings";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/core/errors";
 import { logWarn } from "@/core/log";
 
 /** Which SSH host each conversation works on, from the conversation records; absent is local. */
@@ -20,10 +19,11 @@ interface SshStore {
   profiles: SshHostSummary[];
   aliases: SshConfigAlias[];
   /** Why the saved servers could not be listed. */
-  loadError: string | null;
+  loadError: unknown;
   /** Why the conversations' server bindings could not be read; while set, a conversation's environment is unknown. */
-  bindingsError: string | null;
-  aliasError: string | null;
+  bindingsError: unknown;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  aliasError: unknown;
   /** conversation id -> SSH profile id, as stored on each conversation by the backend. */
   bindings: Record<string, string>;
   /** Loads the saved servers and every conversation's server binding, each on its own so one failure never hides the other. */
@@ -81,11 +81,11 @@ export const useSshStore = create<SshStore>((set, get) => {
       await Promise.all([
         ipc.listSshProfiles().then((profiles) => set({ profiles, loadError: null }), (err: unknown) => {
           logWarn("ssh", "list_profiles_failed", err);
-          set({ loadError: extractErrorMessage(err) });
+          set({ loadError: err });
         }),
         ipc.listConversations(null).then((conversations) => set({ bindings: bindingsOf(conversations), bindingsError: null }), (err: unknown) => {
           logWarn("ssh", "list_bindings_failed", err);
-          set({ bindingsError: extractErrorMessage(err) });
+          set({ bindingsError: err });
         }),
       ]);
     },
@@ -94,7 +94,7 @@ export const useSshStore = create<SshStore>((set, get) => {
         set({ aliases: await ipc.listSshConfigAliases(), aliasError: null });
       } catch (err) {
         logWarn("ssh", "list_config_aliases_failed", err);
-        set({ aliasError: extractErrorMessage(err) });
+        set({ aliasError: err });
       }
     },
     upsert(summary) {

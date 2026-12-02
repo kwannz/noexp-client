@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Loader2, Plug } from "lucide-react";
 import type { SshHostSummary } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
-import { extractErrorMessage } from "@/core/errors";
+import { describeAppError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { Button, Switch } from "@/ui/primitives";
 import { parseSshDestination } from "./sshLogic";
@@ -37,7 +37,7 @@ export function ConnectServerForm({ initialDestination = "", onConnected }: {
       onConnected(await connectServer({ alias: parsed.alias, label: destination.trim(), readOnlyMode, remoteDir }));
     } catch (err) {
       logWarn("ssh", "connect_server_failed", err);
-      setError(extractErrorMessage(err));
+      setError(describeAppError(err, t).summary);
     } finally {
       setBusy(false);
     }

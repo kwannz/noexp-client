@@ -22,9 +22,12 @@ pub fn format_custom_role_l3_prompt(role: &CustomRoleConfig) -> String {
 }
 
 /// Validates a custom role against read-only built-in IDs, known allowed tools, and global limits.
+/// `parent_only` names the tools that widen a run's authority and so never go to child roles; the
+/// caller asks the tool registry.
 pub fn validate_custom_role(
     role: &CustomRoleConfig,
     valid_tool_names: &[String],
+    parent_only: &dyn Fn(&str) -> bool,
     min_steps: u32,
     max_steps: u32,
     min_duration_secs: u64,
@@ -88,7 +91,7 @@ pub fn validate_custom_role(
 
     for tool in &role.allowed_tools {
         let clean_tool = tool.trim();
-        if clean_tool == "delegate" || clean_tool == "request_capability" {
+        if parent_only(clean_tool) {
             return Err(AppError::coded(
                 "PRM-026",
                 ErrorClass::UserFixable,
@@ -113,6 +116,7 @@ mod tests {
 
     use super::*;
     use crate::prompt::{compile_prompt_with_segments, PromptCompileInput, L1_PROTOCOL_TEMPLATE};
+    use crate::run::role_resolution::is_escalation_tool;
 
     #[test]
     fn stage7_custom_role_rejects_unknown_tools_and_places_template_strictly_after_l1() {
@@ -134,7 +138,10 @@ mod tests {
             max_duration_secs: 60,
             updated_at: String::new(),
         };
-        assert!(validate_custom_role(&bad_id, &valid_tools, 1, 32, 5, 600).is_err());
+        assert!(
+            validate_custom_role(&bad_id, &valid_tools, &is_escalation_tool, 1, 32, 5, 600)
+                .is_err()
+        );
 
         // 2. Non-existent tool rejected
         let bad_tool = CustomRoleConfig {
@@ -147,7 +154,7 @@ mod tests {
             max_duration_secs: 60,
             updated_at: String::new(),
         };
-        let err = validate_custom_role(&bad_tool, &valid_tools, 1, 32, 5, 600)
+        let err = validate_custom_role(&bad_tool, &valid_tools, &is_escalation_tool, 1, 32, 5, 600)
             .expect_err("unknown tool must fail");
         assert_eq!(err.code(), "PRM-027");
 
@@ -162,7 +169,10 @@ mod tests {
             max_duration_secs: 60,
             updated_at: String::new(),
         };
-        assert!(validate_custom_role(&bad_limit, &valid_tools, 1, 32, 5, 600).is_err());
+        assert!(
+            validate_custom_role(&bad_limit, &valid_tools, &is_escalation_tool, 1, 32, 5, 600)
+                .is_err()
+        );
 
         // 4. Valid custom role compiles strictly AFTER immutable Layer 1 protocol (Section 6.4 L399)
         let ok_role = CustomRoleConfig {
@@ -175,7 +185,8 @@ mod tests {
             max_duration_secs: 90,
             updated_at: String::new(),
         };
-        validate_custom_role(&ok_role, &valid_tools, 1, 32, 5, 600).expect("valid role");
+        validate_custom_role(&ok_role, &valid_tools, &is_escalation_tool, 1, 32, 5, 600)
+            .expect("valid role");
 
         let preset = kernel::Skill {
             id: format!("custom-role:{}", ok_role.id),

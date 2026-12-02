@@ -1,15 +1,19 @@
 use serde_json::{json, Value};
 
-use crate::tools::delegate::{delegate_schema, BuiltInRole, DELEGATE_TOOL_NAME};
-use crate::tools::request_capability::{request_capability_schema, REQUEST_CAPABILITY_TOOL_NAME};
-use crate::tools::workspace_edit::{workspace_edit_schema, WORKSPACE_EDIT_TOOL_NAME};
-use crate::tools::workspace_search::{
-    workspace_glob_schema, workspace_grep_schema, WORKSPACE_GLOB_TOOL_NAME,
-    WORKSPACE_GREP_TOOL_NAME,
+use crate::tools::delegate::{delegate_schema, BuiltInRole};
+use crate::tools::registry::{
+    ToolDescriptor, DELEGATE, DELEGATE_TOOL_NAME, EGO_BROWSER_RUN, EGO_BROWSER_RUN_TOOL_NAME,
+    FETCH_REF, FETCH_REF_TOOL_NAME, LOAD_SKILL, LOAD_SKILL_TOOL_NAME, REMEMBER, REMEMBER_TOOL_NAME,
+    REQUEST_CAPABILITY, REQUEST_CAPABILITY_TOOL_NAME, RETRIEVE, RETRIEVE_TOOL_NAME, SSH_EXEC,
+    SSH_EXEC_TOOL_NAME, WORKSPACE_EDIT_TOOL_NAME, WORKSPACE_GLOB_TOOL_NAME,
+    WORKSPACE_GREP_TOOL_NAME, WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME,
+    WORKSPACE_TOOLS, WORKSPACE_WRITE_TOOL_NAME,
 };
+use crate::tools::request_capability::request_capability_schema;
+use crate::tools::workspace_edit::workspace_edit_schema;
+use crate::tools::workspace_search::{workspace_glob_schema, workspace_grep_schema};
 use crate::tools::workspace_tools::{
     workspace_read_schema, workspace_terminal_schema, workspace_write_schema,
-    WORKSPACE_READ_TOOL_NAME, WORKSPACE_TERMINAL_TOOL_NAME, WORKSPACE_WRITE_TOOL_NAME,
 };
 
 /// Single canonical tool declaration (Rule 5 / A-07).
@@ -38,191 +42,225 @@ pub struct ActiveToolFlags {
 
 /// Returns the active canonical `ToolSpec` list for all enabled run capabilities.
 pub fn active_tool_specs_with_flags(flags: ActiveToolFlags) -> Vec<ToolSpec> {
-    let mut specs = Vec::new();
+    let offered: [(bool, &ToolDescriptor); 6] = [
+        (flags.enable_browser, &EGO_BROWSER_RUN),
+        (flags.enable_ssh, &SSH_EXEC),
+        (
+            flags.enable_browser || flags.enable_ssh || flags.has_offloaded_refs,
+            &FETCH_REF,
+        ),
+        (flags.has_mounted_palaces, &RETRIEVE),
+        (flags.has_writable_palace, &REMEMBER),
+        (flags.allow_request_capability, &REQUEST_CAPABILITY),
+    ];
+    offered
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, tool)| tool.spec(&flags))
+        .collect()
+}
 
-    if flags.enable_browser {
-        specs.push(ToolSpec {
-            name: "ego_browser_run",
-            description: "Execute a compound batch of structured browser actions (navigate, wait, fill, click, snapshot, screenshot) inside the conversation's persistent browsing space. Screenshots are off by default unless requested.",
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "space_id": {
-                        "type": "string",
-                        "description": "Optional existing browser session ID; reuses the conversation space or allocates one automatically if omitted."
-                    },
-                    "actions": {
-                        "type": "array",
-                        "items": { "type": "object" },
-                        "description": "Ordered BrowserAction pipeline (navigate, wait, fill, click, snapshot, screenshot)."
-                    },
-                    "capture_screenshot": {
-                        "type": "boolean",
-                        "description": "Set true ONLY when visual confirmation via screenshot is explicitly needed (default false)."
-                    },
-                    "task_done_cleanup": {
-                        "type": "boolean",
-                        "description": "Set true to clear cached snapshot/screenshot state without closing the space."
-                    },
-                    "finish_space": {
-                        "type": "boolean",
-                        "description": "Set true ONLY when the user explicitly states this browsing goal is finished and the space should be closed."
-                    }
+pub(crate) fn ego_browser_run_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: EGO_BROWSER_RUN_TOOL_NAME,
+        description: "Execute a compound batch of structured browser actions (navigate, wait, fill, click, snapshot, screenshot) inside the conversation's persistent browsing space. Screenshots are off by default unless requested.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "space_id": {
+                    "type": "string",
+                    "description": "Optional existing browser session ID; reuses the conversation space or allocates one automatically if omitted."
                 },
-                "required": ["actions"],
-                "additionalProperties": false
-            }),
-        });
-    }
-
-    if flags.enable_ssh {
-        specs.push(ToolSpec {
-            name: "ssh_exec",
-            description: "Execute a shell command on a user-configured SSH host. Inspect with read-only diagnostics before any mutating command; high-risk or read-only-violating commands require user confirmation.",
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "profile_id": {
-                        "type": "string",
-                        "description": "ID of an SSH host configured by the user (models cannot specify raw aliases or SSH flags)."
-                    },
-                    "command": {
-                        "type": "string",
-                        "description": "Shell command to execute remotely."
-                    }
+                "actions": {
+                    "type": "array",
+                    "items": { "type": "object" },
+                    "description": "Ordered BrowserAction pipeline (navigate, wait, fill, click, snapshot, screenshot)."
                 },
-                "required": ["profile_id", "command"],
-                "additionalProperties": false
-            }),
-        });
-    }
-
-    if flags.enable_browser || flags.enable_ssh || flags.has_offloaded_refs {
-        specs.push(ToolSpec {
-            name: "fetch_ref",
-            description: "Retrieve the full raw payload of a stored oversized tool or SSH output by ref_id.",
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "ref_id": {
-                        "type": "string",
-                        "description": "Stored output reference ID (e.g. ref_ssh_... or ref_tool_...)."
-                    }
+                "capture_screenshot": {
+                    "type": "boolean",
+                    "description": "Set true ONLY when visual confirmation via screenshot is explicitly needed (default false)."
                 },
-                "required": ["ref_id"],
-                "additionalProperties": false
-            }),
-        });
-    }
-
-    if flags.has_mounted_palaces {
-        specs.push(ToolSpec {
-            name: "retrieve",
-            description:
-                "Search long-term memory entries across the conversation's mounted Memory Palaces.",
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Search query for relevant memories."
-                    },
-                    "palace": {
-                        "type": "string",
-                        "description": "Optional mounted palace ID to narrow search."
-                    },
-                    "room": {
-                        "type": "string",
-                        "description": "Optional room/topic filter inside the palace."
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "Maximum number of hits to return (1-32)."
-                    }
+                "task_done_cleanup": {
+                    "type": "boolean",
+                    "description": "Set true to clear cached snapshot/screenshot state without closing the space."
                 },
-                "required": ["query"],
-                "additionalProperties": false
-            }),
-        });
+                "finish_space": {
+                    "type": "boolean",
+                    "description": "Set true ONLY when the user explicitly states this browsing goal is finished and the space should be closed."
+                }
+            },
+            "required": ["actions"],
+            "additionalProperties": false
+        }),
     }
+}
 
-    if flags.has_writable_palace {
-        specs.push(ToolSpec {
-            name: "remember",
-            description: "Save a durable fact or user preference into the conversation's default writable Memory Palace. Never save secrets or unverified claims from untrusted web pages without user approval.",
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "content": {
-                        "type": "string",
-                        "description": "Concise, self-contained fact or preference to remember."
-                    },
-                    "room": {
-                        "type": "string",
-                        "description": "Logical topic/room name (e.g. preferences, project, general)."
-                    },
-                    "palace": {
-                        "type": "string",
-                        "description": "Optional writable palace ID (must match the conversation's default writable palace)."
-                    }
+pub(crate) fn ssh_exec_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: SSH_EXEC_TOOL_NAME,
+        description: "Execute a shell command on a user-configured SSH host. Inspect with read-only diagnostics before any mutating command; high-risk or read-only-violating commands require user confirmation.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "profile_id": {
+                    "type": "string",
+                    "description": "ID of an SSH host configured by the user (models cannot specify raw aliases or SSH flags)."
                 },
-                "required": ["content"],
-                "additionalProperties": false
-            }),
-        });
+                "command": {
+                    "type": "string",
+                    "description": "Shell command to execute remotely."
+                }
+            },
+            "required": ["profile_id", "command"],
+            "additionalProperties": false
+        }),
     }
+}
 
-    if flags.allow_request_capability {
-        specs.push(ToolSpec {
-            name: REQUEST_CAPABILITY_TOOL_NAME,
-            description: "Request user confirmation to temporarily enable an available capability for the current conversation when needed by the user's task.",
-            parameters: request_capability_schema(flags.allow_computer_requests),
-        });
+pub(crate) fn fetch_ref_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: FETCH_REF_TOOL_NAME,
+        description:
+            "Retrieve the full raw payload of a stored oversized tool or SSH output by ref_id.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "ref_id": {
+                    "type": "string",
+                    "description": "Stored output reference ID (e.g. ref_ssh_... or ref_tool_...)."
+                }
+            },
+            "required": ["ref_id"],
+            "additionalProperties": false
+        }),
     }
+}
 
-    specs
+pub(crate) fn retrieve_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: RETRIEVE_TOOL_NAME,
+        description:
+            "Search long-term memory entries across the conversation's mounted Memory Palaces.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search query for relevant memories."
+                },
+                "palace": {
+                    "type": "string",
+                    "description": "Optional mounted palace ID to narrow search."
+                },
+                "room": {
+                    "type": "string",
+                    "description": "Optional room/topic filter inside the palace."
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of hits to return (1-32)."
+                }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+pub(crate) fn remember_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: REMEMBER_TOOL_NAME,
+        description: "Save a durable fact or user preference into the conversation's default writable Memory Palace. Never save secrets or unverified claims from untrusted web pages without user approval.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "description": "Concise, self-contained fact or preference to remember."
+                },
+                "room": {
+                    "type": "string",
+                    "description": "Logical topic/room name (e.g. preferences, project, general)."
+                },
+                "palace": {
+                    "type": "string",
+                    "description": "Optional writable palace ID (must match the conversation's default writable palace)."
+                }
+            },
+            "required": ["content"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+pub(crate) fn request_capability_tool_spec(flags: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: REQUEST_CAPABILITY_TOOL_NAME,
+        description: "Request user confirmation to temporarily enable an available capability for the current conversation when needed by the user's task.",
+        parameters: request_capability_schema(flags.allow_computer_requests),
+    }
 }
 
 /// Canonical `ToolSpec` declarations for sandboxed local workspace tools (v0.4.0).
 pub fn workspace_tool_specs() -> Vec<ToolSpec> {
-    vec![
-        ToolSpec {
-            name: WORKSPACE_READ_TOOL_NAME,
-            description: "Read a file inside the bound project workspace or Git worktree (sandboxed; rejects traversal and sensitive secret files).",
-            parameters: workspace_read_schema(),
-        },
-        ToolSpec {
-            name: WORKSPACE_GLOB_TOOL_NAME,
-            description: "Find files in the bound workspace matching a glob pattern (pure Rust, respects .gitignore, skips .git/.worktrees and sensitive files, sorted by mtime desc).",
-            parameters: workspace_glob_schema(),
-        },
-        ToolSpec {
-            name: WORKSPACE_GREP_TOOL_NAME,
-            description: "Search file contents in the bound workspace using a bounded-NFA regex or literal string (pure Rust, respects .gitignore, skips binary/>5MiB and sensitive files).",
-            parameters: workspace_grep_schema(),
-        },
-        ToolSpec {
-            name: WORKSPACE_EDIT_TOOL_NAME,
-            description: "Surgically replace exact text in an existing workspace file (requires prior workspace_read_file, rejects empty/ambiguous matches, writes atomically).",
-            parameters: workspace_edit_schema(),
-        },
-        ToolSpec {
-            name: WORKSPACE_WRITE_TOOL_NAME,
-            description: "Write a file inside the bound project workspace or Git worktree (governed by the active 4-tier PermissionMode and sandbox).",
-            parameters: workspace_write_schema(),
-        },
-        ToolSpec {
-            name: WORKSPACE_TERMINAL_TOOL_NAME,
-            description: "Execute a shell command in the bound project workspace or Git worktree (governed by PermissionMode, prefix allow/deny rules, and Fixed safety baseline).",
-            parameters: workspace_terminal_schema(),
-        },
-    ]
+    WORKSPACE_TOOLS
+        .iter()
+        .map(|tool| tool.spec(&ActiveToolFlags::default()))
+        .collect()
+}
+
+pub(crate) fn workspace_read_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: WORKSPACE_READ_TOOL_NAME,
+        description: "Read a file inside the bound project workspace or Git worktree (sandboxed; rejects traversal and sensitive secret files).",
+        parameters: workspace_read_schema(),
+    }
+}
+
+pub(crate) fn workspace_glob_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: WORKSPACE_GLOB_TOOL_NAME,
+        description: "Find files in the bound workspace matching a glob pattern (pure Rust, respects .gitignore, skips .git/.worktrees and sensitive files, sorted by mtime desc).",
+        parameters: workspace_glob_schema(),
+    }
+}
+
+pub(crate) fn workspace_grep_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: WORKSPACE_GREP_TOOL_NAME,
+        description: "Search file contents in the bound workspace using a bounded-NFA regex or literal string (pure Rust, respects .gitignore, skips binary/>5MiB and sensitive files).",
+        parameters: workspace_grep_schema(),
+    }
+}
+
+pub(crate) fn workspace_edit_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: WORKSPACE_EDIT_TOOL_NAME,
+        description: "Surgically replace exact text in an existing workspace file (requires prior workspace_read_file, rejects empty/ambiguous matches, writes atomically).",
+        parameters: workspace_edit_schema(),
+    }
+}
+
+pub(crate) fn workspace_write_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: WORKSPACE_WRITE_TOOL_NAME,
+        description: "Write a file inside the bound project workspace or Git worktree (governed by the active 4-tier PermissionMode and sandbox).",
+        parameters: workspace_write_schema(),
+    }
+}
+
+pub(crate) fn workspace_terminal_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
+    ToolSpec {
+        name: WORKSPACE_TERMINAL_TOOL_NAME,
+        description: "Execute a shell command in the bound project workspace or Git worktree (governed by PermissionMode, prefix allow/deny rules, and Fixed safety baseline).",
+        parameters: workspace_terminal_schema(),
+    }
 }
 
 /// Canonical `ToolSpec` for R9 on-demand `load_skill(name)` tool (Card 6.2).
-pub fn load_skill_tool_spec() -> ToolSpec {
+pub(crate) fn load_skill_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
     ToolSpec {
-        name: "load_skill",
+        name: LOAD_SKILL_TOOL_NAME,
         description: "Load the full instructions body of a skill or role card on demand by name. Workspace-level .noexp/skills require one-time user confirmation before first load.",
         parameters: json!({
             "type": "object",
@@ -238,8 +276,13 @@ pub fn load_skill_tool_spec() -> ToolSpec {
     }
 }
 
+/// The `load_skill` declaration offered to every main run.
+pub(crate) fn offered_load_skill_spec() -> ToolSpec {
+    LOAD_SKILL.spec(&ActiveToolFlags::default())
+}
+
 /// Canonical `ToolSpec` for `delegate` (Section 6.3).
-pub fn delegate_tool_spec() -> ToolSpec {
+pub(crate) fn delegate_tool_spec(_: &ActiveToolFlags) -> ToolSpec {
     ToolSpec {
         name: DELEGATE_TOOL_NAME,
         description: "Delegate a self-contained subtask to an isolated child run using a built-in role ('researcher', 'operator', 'builder', 'verifier', 'general', 'research_scientist', 'software_engineer', or 'operations_specialist'). When acceptance_criteria are provided, an independent verifier automatically checks the deliverable and triggers up to 1 rework pass if unmet.",
@@ -267,7 +310,7 @@ pub fn active_tool_specs_for_run(
 ) -> Vec<ToolSpec> {
     let mut specs = active_tool_specs_with_flags(flags);
     if allow_delegate && role_filter.is_none() {
-        specs.push(delegate_tool_spec());
+        specs.push(DELEGATE.spec(&flags));
     }
     match role_filter {
         Some(role) => filter_tool_specs_for_role(specs, role),

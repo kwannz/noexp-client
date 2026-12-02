@@ -60,8 +60,11 @@ test("the catalog reports loading, configuration, and gateway errors", () => {
   const empty = renderCatalog({ catalogStatus: "unconfigured" });
   assert.match(empty, /Add your NOEXP API key in Settings/);
   assert.match(empty, /<button[^>]*\sdisabled=""[^>]*>Sync Models<\/button>/);
-  const failed = renderCatalog({ catalogStatus: "error", catalogError: "Gateway returned HTTP 503" });
-  assert.match(failed, /role="alert"[^>]*>Gateway returned HTTP 503</);
+  // FE-STATE-05: the catalog keeps the raw sync failure and shows its coded, localized explanation.
+  const failed = renderCatalog({ catalogStatus: "error", catalogError: {
+    code: "NET-503", class: "transient", message: "Gateway returned HTTP 503", detail: "Gateway returned HTTP 503", causes: [],
+  } });
+  assert.match(failed, /role="alert"[^>]*>The model gateway could not complete this request\.</);
   const refresh = failed.match(/<button[^>]*>Sync Models<\/button>/)?.[0];
   assert.ok(refresh);
   assert.doesNotMatch(refresh, /\sdisabled=""/);

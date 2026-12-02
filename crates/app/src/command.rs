@@ -354,6 +354,7 @@ pub enum Command {
         role_id: String,
     },
     RunDiagnose,
+    ListStartupCleanupFailures,
     // Goal v0.3.0: Feedback, Monitor, Skills/Tags, Schedules, Todos/Tasks, Code Metrics, Versions
     #[serde(rename_all = "camelCase")]
     SubmitFeedback {

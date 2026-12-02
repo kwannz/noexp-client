@@ -116,6 +116,41 @@ export const errorCatalog = {
     zhCN: "本次操作未能完成。",
     zhTW: "本次操作未能完成。",
   },
+  "error.update.summary": {
+    en: "The desktop update could not be completed.",
+    zhCN: "桌面更新未能完成。",
+    zhTW: "桌面更新未能完成。",
+  },
+  "error.update.next": {
+    en: "Check the update source in Settings, then try again.",
+    zhCN: "请在设置中检查更新源，然后重试。",
+    zhTW: "請在設定中檢查更新來源，然後重試。",
+  },
+  "error.updateStale.summary": {
+    en: "This update offer has expired or changed.",
+    zhCN: "这次更新的信息已过期或已变化。",
+    zhTW: "這次更新的資訊已過期或已變更。",
+  },
+  "error.updateStale.next": {
+    en: "Check for updates again, then install.",
+    zhCN: "请重新检查更新，然后再安装。",
+    zhTW: "請重新檢查更新，然後再安裝。",
+  },
+  "error.updateInstall.summary": {
+    en: "The update could not be downloaded or installed.",
+    zhCN: "更新未能下载或安装。",
+    zhTW: "更新未能下載或安裝。",
+  },
+  "error.updateInstall.next": {
+    en: "Check your connection and try again; if the reason mentions the signature, do not install this package.",
+    zhCN: "请检查网络后重试；如果原因提到签名，请不要安装这个更新包。",
+    zhTW: "請檢查網路後重試；如果原因提到簽章，請不要安裝這個更新套件。",
+  },
+  "error.withDetail": {
+    en: "{summary} Reason: {detail}",
+    zhCN: "{summary} 原因：{detail}",
+    zhTW: "{summary} 原因：{detail}",
+  },
   "error.generic.next": {
     en: "Try again, or copy diagnostics for details.",
     zhCN: "请稍后重试，或复制诊断信息排查原因。",

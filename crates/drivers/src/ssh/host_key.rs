@@ -1,12 +1,9 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
-
+use crate::process::{self, ProcessError, ProcessSpec, RunLimits};
 use crate::ssh::binary::resolve_ssh_binary;
 use crate::ssh::config::validate_ssh_alias;
 use kernel::{AppError, AppResult, ErrorClass};
@@ -58,7 +55,7 @@ pub fn known_host_fingerprint(
     if !known_hosts_path.exists() {
         return Ok(None);
     }
-    let out = std::process::Command::new(resolve_ssh_binary("ssh-keygen"))
+    let spec = ProcessSpec::new(resolve_ssh_binary("ssh-keygen"))
         .args([
             "-l",
             "-E",
@@ -67,9 +64,9 @@ pub fn known_host_fingerprint(
             &known_hosts_pattern(host, port),
             "-f",
         ])
-        .arg(known_hosts_path)
-        .stdin(Stdio::null())
-        .output()
+        .arg(known_hosts_path);
+    let out = process::run_blocking(spec, None)
+        .and_then(process::ProcessOutput::into_output)
         .map_err(|err| {
             AppError::coded(
                 "SSH-023",
@@ -98,15 +95,15 @@ pub fn replace_trusted_host_key(
     scanned: &ScannedHostKey,
 ) -> AppResult<()> {
     if known_hosts_path.exists() {
-        let out = std::process::Command::new(resolve_ssh_binary("ssh-keygen"))
+        let spec = ProcessSpec::new(resolve_ssh_binary("ssh-keygen"))
             .args([
                 "-R",
                 &known_hosts_pattern(&scanned.host, scanned.port),
                 "-f",
             ])
-            .arg(known_hosts_path)
-            .stdin(Stdio::null())
-            .output()
+            .arg(known_hosts_path);
+        let out = process::run_blocking(spec, None)
+            .and_then(process::ProcessOutput::into_output)
             .map_err(|err| {
                 AppError::coded(
                     "SSH-031",
@@ -155,32 +152,22 @@ pub async fn scan_host_key_with_binaries(
     validate_ssh_alias(host)?;
     let port_str = port.to_string();
 
-    let scan_out = tokio::time::timeout(
-        timeout,
-        Command::new(keyscan_bin)
-            .args(["-p", &port_str, "-T", "5", "--", host])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| {
-        AppError::coded(
-            "SSH-021",
-            ErrorClass::Transient,
-            format!("Timed out scanning SSH host key for {host}:{port}"),
-        )
-    })?
-    .map_err(|err| {
-        AppError::coded(
-            "SSH-021",
-            ErrorClass::UserFixable,
-            format!("Failed to run ssh-keyscan for {host}:{port}"),
-        )
-        .with_cause(err.to_string())
-    })?;
+    let scan_spec = ProcessSpec::new(keyscan_bin).args(["-p", &port_str, "-T", "5", "--", host]);
+    let scan_out = process::output(scan_spec, RunLimits::new(Some(timeout)))
+        .await
+        .map_err(|err| match err {
+            ProcessError::TimedOut { .. } => AppError::coded(
+                "SSH-021",
+                ErrorClass::Transient,
+                format!("Timed out scanning SSH host key for {host}:{port}"),
+            ),
+            err => AppError::coded(
+                "SSH-021",
+                ErrorClass::UserFixable,
+                format!("Failed to run ssh-keyscan for {host}:{port}"),
+            )
+            .with_cause(err.to_string()),
+        })?;
 
     if !scan_out.status.success() {
         let stderr = String::from_utf8_lossy(&scan_out.stderr).trim().to_string();
@@ -211,52 +198,29 @@ pub async fn scan_host_key_with_binaries(
         .unwrap_or("unknown")
         .to_string();
 
-    let mut keygen_child = Command::new(keygen_bin)
+    let keygen_spec = ProcessSpec::new(keygen_bin)
         .args(["-lf", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|err| {
-            AppError::coded(
+        .stdin_bytes(format!("{key_line}\n"));
+    let fp_out = process::output(keygen_spec, RunLimits::new(Some(timeout)))
+        .await
+        .map_err(|err| match err {
+            ProcessError::Spawn { .. } => AppError::coded(
                 "SSH-023",
                 ErrorClass::UserFixable,
                 "Failed to spawn ssh-keygen to compute host key fingerprint",
             )
-            .with_cause(err.to_string())
-        })?;
-
-    if let Some(mut stdin) = keygen_child.stdin.take() {
-        stdin
-            .write_all(format!("{key_line}\n").as_bytes())
-            .await
-            .map_err(|err| {
-                AppError::coded(
-                    "SSH-023",
-                    ErrorClass::Transient,
-                    "Failed to pass scanned host key to ssh-keygen",
-                )
-                .with_cause(err.to_string())
-            })?;
-    }
-
-    let fp_out = tokio::time::timeout(timeout, keygen_child.wait_with_output())
-        .await
-        .map_err(|_| {
-            AppError::coded(
+            .with_cause(err.to_string()),
+            ProcessError::TimedOut { .. } => AppError::coded(
                 "SSH-023",
                 ErrorClass::Transient,
                 "Timed out computing SSH host key fingerprint",
-            )
-        })?
-        .map_err(|err| {
-            AppError::coded(
+            ),
+            err => AppError::coded(
                 "SSH-023",
                 ErrorClass::Transient,
                 "Failed waiting for ssh-keygen",
             )
-            .with_cause(err.to_string())
+            .with_cause(err.to_string()),
         })?;
 
     if !fp_out.status.success() {

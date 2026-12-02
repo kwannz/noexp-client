@@ -9,7 +9,7 @@ use app::{init_logging, DesktopProfile, SecretBackendMode, DEFAULT_SCHEDULER_POL
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let override_dir = std::env::var_os("NOEXP_DATA_DIR");
+    let override_dir = kernel::env::DATA_DIR.get();
     let mut shell = tauri::generate_context!();
     if override_dir.is_some() {
         for window in &mut shell.config_mut().app.windows {

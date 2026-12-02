@@ -1,5 +1,5 @@
 pub mod computer;
-mod env_flag;
+pub mod env;
 pub mod error;
 pub mod events;
 pub mod group;
@@ -12,7 +12,7 @@ pub mod types;
 pub mod workspace_files;
 
 pub use computer::*;
-pub use env_flag::{env_flag, home_dir, test_mode};
+pub use env::home_dir;
 pub use error::{normalize_path_separators, AppError, AppErrorPayload, AppResult, ErrorClass};
 pub use events::{
     AccountSignInPayload, AskResolvedPayload, ComputerControlPayload,
@@ -37,4 +37,4 @@ pub use text::{
 };
 pub use trace::{attempt_span, run_span, tool_span, turn_span, ClientLogEntry, RunTraceEvent};
 pub use types::*;
-pub use workspace_files::{WorkspaceEntryOp, WorkspaceFileEntry};
+pub use workspace_files::{WorkspaceEntryOp, WorkspaceFileEntry, WorktreeCleanupStep};

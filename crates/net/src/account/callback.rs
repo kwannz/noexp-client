@@ -26,14 +26,10 @@ const HEADER_DEADLINE: Duration = Duration::from_secs(5);
 /// the same.
 pub fn sign_in_wait() -> AppResult<Duration> {
     #[cfg(any(test, feature = "test-gateway"))]
-    if let Some(value) = std::env::var_os("NOEXP_TEST_SIGN_IN_WAIT_MS") {
-        let millis = value
-            .to_str()
-            .and_then(|text| text.parse::<u64>().ok())
-            .ok_or_else(|| {
-                AppError::InvalidInput("Invalid NOEXP_TEST_SIGN_IN_WAIT_MS milliseconds".into())
-            })?;
-        return Ok(Duration::from_millis(millis));
+    if kernel::env::TEST_MODE.get()? {
+        return Ok(Duration::from_millis(
+            kernel::env::TEST_SIGN_IN_WAIT_MS.get()?,
+        ));
     }
     Ok(SIGN_IN_WAIT)
 }

@@ -10,9 +10,9 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
-/// Section 7.2: Log files are retained for 14 days and capped at 200 MB total.
-pub const LOG_RETENTION_DAYS: i64 = 14;
-pub const LOG_MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
+/// Section 7.2: default log retention (14 days, 200 MiB total), declared in the env registry.
+pub const LOG_RETENTION_DAYS: i64 = kernel::env::LOG_RETENTION_DAYS.default as i64;
+pub const LOG_MAX_TOTAL_BYTES: u64 = kernel::env::LOG_MAX_BYTES.default;
 pub const LOG_DIR_NAME: &str = "logs";
 const LOG_FILE_PREFIX: &str = "noexp-";
 const LOG_FILE_SUFFIX: &str = ".log";
@@ -158,6 +158,33 @@ impl<'a> MakeWriter<'a> for DailyFileWriter {
     }
 }
 
+/// The console log writer: each record goes through `kernel::redact` before it reaches stdout,
+/// so the terminal never shows a secret the log file would have hidden (XC-07c).
+struct RedactingConsole;
+
+struct RedactingConsoleGuard;
+
+impl Write for RedactingConsoleGuard {
+    /// Returns `buf.len()`: the record was consumed whole even when redaction changed its length.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let redacted = kernel::redact(&String::from_utf8_lossy(buf));
+        io::stdout().lock().write_all(redacted.as_bytes())?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stdout().flush()
+    }
+}
+
+impl<'a> MakeWriter<'a> for RedactingConsole {
+    type Writer = RedactingConsoleGuard;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        RedactingConsoleGuard
+    }
+}
+
 fn parse_log_file_date(file_name: &str) -> Option<NaiveDate> {
     let inner = file_name
         .strip_prefix(LOG_FILE_PREFIX)?
@@ -294,29 +321,28 @@ fn enforce_log_retention_for_date(
     Ok(pruned)
 }
 
-fn resolve_log_retention_config() -> (i64, u64) {
-    let max_days = match std::env::var("NOEXP_LOG_RETENTION_DAYS") {
-        Ok(raw) => match raw.trim().parse::<i64>() {
-            Ok(days) if days >= 0 => days,
-            Ok(_) | Err(_) => LOG_RETENTION_DAYS,
-        },
-        Err(_) => LOG_RETENTION_DAYS,
-    };
-    let max_bytes = match std::env::var("NOEXP_LOG_MAX_BYTES") {
-        Ok(raw) => match raw.trim().parse::<u64>() {
-            Ok(bytes) if bytes > 0 => bytes,
-            Ok(_) | Err(_) => LOG_MAX_TOTAL_BYTES,
-        },
-        Err(_) => LOG_MAX_TOTAL_BYTES,
-    };
-    (max_days, max_bytes)
+fn resolve_log_retention_config() -> AppResult<(i64, u64)> {
+    // The registry caps the day count at 36,500, so it always fits an `i64`.
+    let max_days = kernel::env::LOG_RETENTION_DAYS.get()? as i64;
+    Ok((max_days, kernel::env::LOG_MAX_BYTES.get()?))
+}
+
+/// The `NOEXP_LOG` filter when set (an invalid one is `CFG-001`), else `RUST_LOG`, else `info`.
+fn resolve_log_filter() -> AppResult<EnvFilter> {
+    match kernel::env::LOG.get()? {
+        Some(directives) => EnvFilter::try_new(&directives).map_err(|err| {
+            kernel::env::LOG.invalid(format!("valid log filter directives ({err})"))
+        }),
+        None => Ok(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))),
+    }
 }
 
 /// Initializes process-wide `tracing` logging writing structured JSON lines to
-/// `<data_dir>/logs/noexp-YYYY-MM-DD.log` (and compact console output in debug builds).
+/// `<data_dir>/logs/noexp-YYYY-MM-DD.log` (and compact, redacted console output on stdout in debug builds or with
+/// `NOEXP_LOG_CONSOLE=1`).
 pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
-    let console_flag = kernel::env_flag("NOEXP_LOG_CONSOLE")?;
-    let enable_console = cfg!(debug_assertions) || console_flag == Some(true);
+    let enable_console = cfg!(debug_assertions) || kernel::env::LOG_CONSOLE.get()?;
+    let env_filter = resolve_log_filter()?;
     let logs_dir = data_dir.join(LOG_DIR_NAME);
     fs::create_dir_all(&logs_dir).map_err(|err| {
         AppError::coded(
@@ -327,15 +353,11 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
         .with_cause(err.to_string())
     })?;
 
-    let (max_days, max_total_bytes) = resolve_log_retention_config();
+    let (max_days, max_total_bytes) = resolve_log_retention_config()?;
     let pruned = enforce_log_retention(&logs_dir, Utc::now(), max_days, max_total_bytes)?;
 
     let logs_dir_clone = logs_dir.clone();
     LOGGING_INIT.call_once(move || {
-        let env_filter = EnvFilter::try_from_env("NOEXP_LOG")
-            .or_else(|_| EnvFilter::try_from_default_env())
-            .unwrap_or_else(|_| EnvFilter::new("info"));
-
         let file_writer =
             DailyFileWriter::with_retention(logs_dir_clone, max_days, max_total_bytes);
         let file_layer = tracing_subscriber::fmt::layer()
@@ -351,7 +373,13 @@ pub fn init_logging(data_dir: &Path) -> AppResult<PathBuf> {
             .with(file_layer);
 
         if enable_console {
-            let console_layer = tracing_subscriber::fmt::layer().compact().with_target(true);
+            // Plain text: colour codes between a field name and its value would hide the name
+            // from redaction.
+            let console_layer = tracing_subscriber::fmt::layer()
+                .compact()
+                .with_ansi(false)
+                .with_target(true)
+                .with_writer(RedactingConsole);
             if let Err(err) = registry.with(console_layer).try_init() {
                 // Global subscriber already installed by test harness or outer runtime.
                 tracing::debug!(error = %err, "tracing subscriber already initialized");

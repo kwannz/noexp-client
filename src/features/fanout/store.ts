@@ -2,13 +2,13 @@ import { create } from "zustand";
 import type { FanoutSessionView } from "@/core/bindings";
 import { ipc } from "@/core/transport";
 import { logWarn } from "@/core/log";
-import { extractErrorMessage } from "@/ui/utils";
 
 /** What the last finished action left behind when no comparison remains to show. */
 export type FanoutOutcome = "discarded";
 
 interface LateResult {
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   outcome: FanoutOutcome | null;
 }
 
@@ -21,10 +21,11 @@ interface FanoutStoreState {
   /** A start request is in flight; the server answers it only after every agent has finished. */
   starting: boolean;
   mutating: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   outcome: FanoutOutcome | null;
   /** Why a merge or discard of this task failed after the task was left; reads never replace it. */
-  lateError: string | null;
+  lateError: unknown;
   /** Merge or discard results that finished after their task was left, per task, until it is shown again. */
   late: Record<string, LateResult>;
   loadForConversation: (conversationId: string | null) => Promise<void>;
@@ -62,7 +63,7 @@ function settle(next: FanoutSessionView | null, current: string | null) {
 }
 
 /** A merge or discard whose task is no longer shown keeps its result, under that task, for when it is shown again. */
-function finishedElsewhere(owner: string | null, error: string | null, outcome: FanoutOutcome | null) {
+function finishedElsewhere(owner: string | null, error: unknown, outcome: FanoutOutcome | null) {
   return (state: { late: Record<string, LateResult> }) =>
     owner ? { mutating: false, late: { ...state.late, [owner]: { error, outcome } } } : { mutating: false };
 }
@@ -113,7 +114,7 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => {
         }));
       } catch (err) {
         if (get().owner !== conversationId) return;
-        set({ loading: false, error: extractErrorMessage(err) });
+        set({ loading: false, error: err });
       }
     },
 
@@ -125,7 +126,7 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => {
         if (get().owner !== owner || (next && next.conversationId !== owner)) return;
         set((state) => ({ ...settle(next, state.selectedBranchId), error: null }));
       } catch (err) {
-        if (get().owner === owner) set({ error: extractErrorMessage(err) });
+        if (get().owner === owner) set({ error: err });
       }
     },
 
@@ -136,7 +137,7 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => {
         if (get().owner === conversationId) set({ ...settle(created, null), starting: false, error: null });
         return created;
       } catch (err) {
-        if (get().owner === conversationId) set({ starting: false, error: extractErrorMessage(err) });
+        if (get().owner === conversationId) set({ starting: false, error: err });
         return null;
       }
     },
@@ -167,12 +168,12 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => {
       } catch (err) {
         if (get().owner !== owner) {
           logWarn("fanout", "merge_failed_after_task_switch", err);
-          set(finishedElsewhere(owner, extractErrorMessage(err), null));
+          set(finishedElsewhere(owner, err, null));
           return null;
         }
         set({
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }
@@ -200,12 +201,12 @@ export const useFanoutStore = create<FanoutStoreState>((set, get) => {
       } catch (err) {
         if (get().owner !== owner) {
           logWarn("fanout", "discard_failed_after_task_switch", err);
-          set(finishedElsewhere(owner, extractErrorMessage(err), null));
+          set(finishedElsewhere(owner, err, null));
           return null;
         }
         set({
           mutating: false,
-          error: extractErrorMessage(err),
+          error: err,
         });
         return null;
       }

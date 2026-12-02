@@ -322,21 +322,22 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
         await select(second.title);
         await until(() => js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Could not read this task's parallel comparison")`),
           "The second task's read fails for real");
-        assert.match(await js(late), /failed after you left this task: .*already 'discarded'/, "The late merge failure is still shown beside the read failure");
+        // FE-STATE-05: the server's coded refusal (APP-400) is shown through its localized explanation.
+        assert.match(await js(late), /failed after you left this task: Some required input is missing or invalid\./, "The late merge failure is still shown beside the read failure");
         database.exec("ALTER TABLE ux01_hidden_fanout_sessions RENAME TO fanout_sessions");
       } finally {
         database.close();
       }
       await click(BAR, "Retry");
       await until(async () => !(await js(`document.querySelector(${JSON.stringify(BAR)})?.textContent.includes("Could not read")`)), "The retried read succeeds");
-      assert.match(await js(late), /already 'discarded'/, "A successful read does not drop the late failure");
+      assert.match(await js(late), /Some required input is missing or invalid\./, "A successful read does not drop the late failure");
       await revealFanoutButton();
       await click("main", "Compare agent results");
       await until(() => visible('[data-testid="fanout-launcher-modal"]'), "The launcher opens");
       await key("Escape", "Escape");
       await until(async () => !(await visible('[data-testid="fanout-launcher-modal"]')), "The launcher closes without starting");
       await closeEnvironmentPopover();
-      assert.match(await js(late), /already 'discarded'/, "Opening and closing the launcher does not dismiss the late failure");
+      assert.match(await js(late), /Some required input is missing or invalid\./, "Opening and closing the launcher does not dismiss the late failure");
       await select(bound.title);
       await select(second.title);
       assert.equal(await visible(BAR), false, "Once seen and left, the late failure is not reported again");

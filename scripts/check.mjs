@@ -13,6 +13,8 @@
  *   - UI text catalog complete in en / zh-CN / zh-TW (HOTSPOT-I18N-01, scripts/check-i18n.mjs)
  *   - Rust workspace formatted: `cargo fmt --all -- --check` (LINT-FMT-01, scripts/check-rustfmt.mjs)
  *   - Kernel port traits carry no fabricating default method bodies (INFRA-01, scripts/check-port-defaults.mjs)
+ *   - `NOEXP_*` variables only in the kernel env registry, README table generated from it (XC-10, scripts/check-env-registry.mjs)
+ *   - Built-in tool-name literals only in the tool registry (CORE-02, scripts/check-tool-names.mjs)
  * Remaining checks stay in `warn` mode until their target stages land.
  * Pass `--strict` to also exit non-zero on warnings.
  * Pass `--json` to print machine-readable JSON output.
@@ -29,11 +31,15 @@ import { checkErrorCodeMeanings } from "./check-error-codes.mjs";
 import { checkMotionTransitions } from "./check-motion.mjs";
 import { checkI18nCatalog } from "./check-i18n.mjs";
 import { findLiteralCatches } from "./check-catch-literal.mjs";
+import { findErrorStringification } from "./check-error-stringify.mjs";
 import { checkKernelFileLines, isKernelSourceFile, KERNEL_MAX_FILE_LINES } from "./check-kernel-files.mjs";
 import { checkRustFormatting } from "./check-rustfmt.mjs";
 import { checkCrateManifests } from "./check-crate-deps.mjs";
+import { scanProcessCommandImports } from "./check-process-imports.mjs";
 import { checkPortDefaults } from "./check-port-defaults.mjs";
 import { checkGrayBuildIsolation } from "./check-gray.mjs";
+import { checkEnvRegistry } from "./check-env-registry.mjs";
+import { checkToolNameLiterals } from "./check-tool-names.mjs";
 
 export {
   checkGlossaryCodeTerms,
@@ -60,6 +66,9 @@ const SKIP_DIRS = new Set([
 
 /** ADR-017: the single secret store's own 0600 fallback and the per-palace key files are the only secret files. */
 const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/memory/embedded.rs"];
+
+/** INFRA-06: the one file in `drivers` that starts child processes (process group/job, tree kill, caps). */
+const PROCESS_BOUNDARY = "crates/drivers/src/process.rs";
 
 /**
  * Rule 3: `crates/core/src/` downward-only module hierarchy.
@@ -220,12 +229,13 @@ export async function checkCrateDependencies(rootDir) {
     for (const file of await walkFiles(path.join(crateDir, "src"))) {
       if (path.extname(file) !== ".rs" || rel(rootDir, file).includes("/tests/")) continue;
       const lines = stripRustTestModules(await readFile(file, "utf8"));
+      const commandImports = scanProcessCommandImports(lines).lines;
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith("//")) continue;
         const at = { rule: "crate-deps", file: rel(rootDir, file), line: i + 1 };
-        if (crateName !== "drivers" && processSpawnRe.test(line)) {
+        if (crateName !== "drivers" && (processSpawnRe.test(line) || commandImports.has(i))) {
           findings.push({ ...at, message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'` });
         }
         if (/\bfor_file_backend\s*\(/.test(line) && !SECRET_FILE_WRITERS.includes(at.file)) {
@@ -234,59 +244,81 @@ export async function checkCrateDependencies(rootDir) {
       }
     }
 
-    // Card 1 R1 invariant: inside `crates/drivers/src/terminal/`, terminal command execution
-    // must go through the single `spawn_sandboxed` spawn site in `terminal/sandbox.rs`.
     if (crateName === "drivers") {
-      const terminalDir = path.join(crateDir, "src", "terminal");
-      if (await pathExists(terminalDir)) {
-        const termFiles = await walkFiles(terminalDir);
-        const directSpawns = [];
-        for (const file of termFiles) {
-          if (path.extname(file) !== ".rs") continue;
-          const relPath = rel(rootDir, file);
-          const raw = await readFile(file, "utf8");
-          const lines = stripRustTestModules(raw);
-          for (let i = 0; i < lines.length; i += 1) {
-            const line = lines[i];
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith("//")) continue;
-            if (/\bCommand::new\s*\(/.test(line)) {
-              if (
-                relPath === "crates/drivers/src/terminal/mod.rs" &&
-                /Command::new\s*\(\s*"(?:kill|taskkill)"\s*\)/.test(line)
-              ) {
-                continue;
-              }
-              directSpawns.push({ file: relPath, line: i + 1, text: trimmed });
-            }
-          }
-        }
-        for (const s of directSpawns) {
-          if (s.file !== "crates/drivers/src/terminal/sandbox.rs") {
-            findings.push({
-              rule: "crate-deps",
-              file: s.file,
-              line: s.line,
-              message: `terminal command spawn outside sandbox.rs::spawn_sandboxed (${s.text})`,
-            });
-          }
-        }
-        const sandboxSpawns = directSpawns.filter(
-          (s) => s.file === "crates/drivers/src/terminal/sandbox.rs"
-        );
-        if (sandboxSpawns.length !== 1) {
-          findings.push({
-            rule: "crate-deps",
-            file: "crates/drivers/src/terminal/sandbox.rs",
-            line: sandboxSpawns[0]?.line ?? 1,
-            message: `expected exactly 1 terminal Command::new spawn site in sandbox.rs::spawn_sandboxed, found ${sandboxSpawns.length}`,
-          });
-        }
-      }
+      findings.push(...(await checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe)));
     }
   }
 
   return { status: "active", severity: "error", findings };
+}
+
+/**
+ * INFRA-06: inside `drivers`, `Command::new` (std or tokio) and process `Command` imports appear
+ * only in `crates/drivers/src/process.rs`, the module that gives every child a process group /
+ * job object, tree termination on timeout, cancel and drop, and capped output. Multi-line
+ * `use` lists and `Command as X` aliases count too, and a missing process.rs fails the rule
+ * instead of letting the scan pass with nothing to compare against. Test code is exempt. Card 1 R1 on top: the terminal starts its shell only via `terminal/sandbox.rs`, which
+ * holds exactly one `process::spawn(` call.
+ */
+async function checkDriverProcessBoundary(rootDir, crateDir, processSpawnRe) {
+  const findings = [];
+  if (!(await pathExists(path.join(rootDir, PROCESS_BOUNDARY)))) {
+    findings.push({
+      rule: "crate-deps",
+      file: PROCESS_BOUNDARY,
+      line: 1,
+      message: `${PROCESS_BOUNDARY} is missing: drivers must start every child process there (INFRA-06), and the boundary scan cannot pass without it`,
+    });
+  }
+  const sandboxFile = "crates/drivers/src/terminal/sandbox.rs";
+  const terminalSpawns = [];
+  for (const file of await walkFiles(path.join(crateDir, "src"))) {
+    const relPath = rel(rootDir, file);
+    if (path.extname(file) !== ".rs" || relPath === PROCESS_BOUNDARY) continue;
+    if (relPath.includes("/tests/") || path.basename(file) === "tests.rs") continue;
+    const lines = stripRustTestModules(await readFile(file, "utf8"));
+    const imports = scanProcessCommandImports(lines);
+    const aliasNew = [...imports.names].map((name) => new RegExp(`\\b${name}::new\\s*\\(`));
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed.startsWith("//")) continue;
+      if (
+        /\b(?:Std|Tokio)?Command::new\s*\(/.test(trimmed) ||
+        processSpawnRe.test(trimmed) ||
+        imports.lines.has(i) ||
+        aliasNew.some((re) => re.test(trimmed))
+      ) {
+        findings.push({
+          rule: "crate-deps",
+          file: relPath,
+          line: i + 1,
+          message: `child processes are started only in ${PROCESS_BOUNDARY} (INFRA-06): ${trimmed}`,
+        });
+      }
+      if (relPath.startsWith("crates/drivers/src/terminal/") && /\bprocess::(?:spawn|run|output|run_blocking)\s*\(/.test(trimmed)) {
+        terminalSpawns.push({ file: relPath, line: i + 1, text: trimmed });
+      }
+    }
+  }
+  if (!(await pathExists(path.join(crateDir, "src", "terminal")))) return findings;
+  for (const s of terminalSpawns.filter((s) => s.file !== sandboxFile)) {
+    findings.push({
+      rule: "crate-deps",
+      file: s.file,
+      line: s.line,
+      message: `terminal command spawn outside sandbox.rs::spawn_sandboxed (${s.text})`,
+    });
+  }
+  const sandboxSpawns = terminalSpawns.filter((s) => s.file === sandboxFile);
+  if (sandboxSpawns.length !== 1) {
+    findings.push({
+      rule: "crate-deps",
+      file: sandboxFile,
+      line: sandboxSpawns[0]?.line ?? 1,
+      message: `expected exactly 1 terminal process::spawn site in sandbox.rs::spawn_sandboxed, found ${sandboxSpawns.length}`,
+    });
+  }
+  return findings;
 }
 
 /**
@@ -620,8 +652,18 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
     }
   }
 
-  // Scan TypeScript/TSX production code
-  const tsFiles = await walkFiles(path.join(rootDir, "src"));
+  // Scan TypeScript/TSX production code. walkFiles returns nothing for a missing directory, so a
+  // missing src/ would pass every TypeScript scan below with nothing checked: say so instead.
+  const tsRoot = path.join(rootDir, "src");
+  if (!(await pathExists(tsRoot))) {
+    findings.push({
+      rule: "swallow-or-placeholder",
+      file: "src",
+      line: 0,
+      message: `src/ is missing, so rule 7's TypeScript scans (empty catch, console, literal .catch, caught errors turned into text) checked nothing; run the check from the repository root`,
+    });
+  }
+  const tsFiles = await walkFiles(tsRoot);
   for (const file of tsFiles) {
     if (![".ts", ".tsx"].includes(path.extname(file))) continue;
     const text = await readFile(file, "utf8");
@@ -678,6 +720,14 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
         file: relFile,
         line,
         message: `promise '.catch' callback only yields a literal, hiding the rejection; log it and show the error`,
+      });
+    }
+    for (const line of findErrorStringification(maskedCode)) {
+      findings.push({
+        rule: "swallow-or-placeholder",
+        file: relFile,
+        line,
+        message: `caught error turned into text by hand (String(err), \`\${err}\`, err.toString()); keep the error and present it through describeAppError`,
       });
     }
   }
@@ -838,6 +888,8 @@ export async function runAllChecks(rootDir) {
     rustfmt: await checkRustFormatting(rootDir),
     "port-defaults": await checkPortDefaults(rootDir),
     "gray-build": await checkGrayBuildIsolation(rootDir),
+    "env-registry": await checkEnvRegistry(rootDir, stripRustTestModules),
+    "tool-name-literals": await checkToolNameLiterals(rootDir, stripRustTestModules),
   };
 
   let totalErrors = 0;
@@ -881,7 +933,9 @@ function printReport(report) {
     "i18n-catalog": "16. Every UI text key in src/core/i18n/catalog has non-empty en, zhCN and zhTW text with the same placeholders, sits in its namespace's file, and is merged into the lookup (HOTSPOT-I18N-01) [ENFORCED]",
     rustfmt: "17. Rust workspace formatted with rustfmt: cargo fmt --all -- --check passes; cargo or rustfmt missing fails (LINT-FMT-01) [ENFORCED]",
     "port-defaults": "18. No kernel port trait method in any .rs file under crates/kernel/src (subdirectories included) has a default body that never uses self, or that returns a literal or literal-wrapped value (Ok(\"p1\".into()), format!(\"p1\"), vec![], false) in any return position (tail, any return, if/else and match arm tails); finding no trait at all fails; let-bound literals and argument-dropping delegation are not traced, review those by hand (INFRA-01, INFRA-01c) [ENFORCED]",
-    "gray-build": "19. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
+    "gray-build": "21. Release is always the official gateway: gray only through the kernel/app/desktop/server pass-through features, never in release.yml, the package.json scripts it runs or .cargo/config.toml, no --all-features in a release, gray bundle with its own identifier and no updater (NC-CL-01 / ADR-016) [ENFORCED]",
+    "env-registry": "19. No \"NOEXP_ literal in production Rust under crates/*/src outside crates/kernel/src/env.rs (tests/, tests.rs and #[cfg(test)] modules exempt), every registry entry readable, and the README environment variable table equal to the one generated from the registry (XC-10) [ENFORCED]",
+    "tool-name-literals": "20. Built-in tool-name string literals appear only in crates/core/src/tools/registry.rs; production Rust elsewhere uses the registry's constants or descriptors (tests and comments are not scanned; the store crate's seed skills are listed as exempt) (CORE-02) [ENFORCED]",
   };
 
   console.log(`=== noexp pnpm check (Stage ${report.stage}: ${report.mode}) ===\n`);

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use kernel::{AppError, AppResult};
 
-use crate::tools::computer_tools::COMPUTER_ACT_TOOL_NAME;
+use crate::tools::registry::COMPUTER_ACT_TOOL_NAME;
 
 /// M7: one run may deliver at most this many desktop actions.
 pub const MAX_COMPUTER_ACTIONS_PER_RUN: u32 = 30;

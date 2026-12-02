@@ -8,6 +8,7 @@ use app::account::{AccountPages, AccountStatus, GatewayPage};
 use app::code_metrics::{CodeMetricsSnapshot, ReuseMetric};
 use app::diagnose::DiagnoseReport;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
+use app::startup_cleanup::StartupCleanupFailure;
 use app::Command;
 use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
@@ -17,7 +18,6 @@ use core::run::hooks::WorkspaceHookSummary;
 use core::run::prepare::RunStartedResponse;
 use core::run::role_resolution::AgentRoleInfo;
 use core::tools::ssh_manager::{SshExecResult, SshRemoteFile, SshRemoteListing};
-use kernel::WorkspaceFileEntry;
 use kernel::{
     AppErrorPayload, AskDecision, AskKind, AskRequest, AskResolvedPayload, Attachment,
     BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
@@ -46,6 +46,7 @@ use kernel::{
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceEntryOp, WorkspaceStatus,
     WorktreeMergeOutcome,
 };
+use kernel::{WorkspaceFileEntry, WorktreeCleanupStep};
 use store::{
     ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, ScheduleRunRecord,
     VersionMilestone,
@@ -122,6 +123,7 @@ fn export_all_to_dir(dir: &Path) {
     HealthCheckStatus::export_all_to(dir).expect("export HealthCheckStatus");
     HealthCheckItem::export_all_to(dir).expect("export HealthCheckItem");
     DiagnoseReport::export_all_to(dir).expect("export DiagnoseReport");
+    StartupCleanupFailure::export_all_to(dir).expect("export StartupCleanupFailure");
 
     SkillCategory::export_all_to(dir).expect("export SkillCategory");
     FeedbackStatus::export_all_to(dir).expect("export FeedbackStatus");
@@ -156,6 +158,7 @@ fn export_all_to_dir(dir: &Path) {
     WorkspaceEntryOp::export_all_to(dir).expect("export WorkspaceEntryOp");
     WorkspaceFileContent::export_all_to(dir).expect("export WorkspaceFileContent");
     WorkspaceFileEntry::export_all_to(dir).expect("export WorkspaceFileEntry");
+    WorktreeCleanupStep::export_all_to(dir).expect("export WorktreeCleanupStep");
     TerminalExecRequest::export_all_to(dir).expect("export TerminalExecRequest");
     TerminalExecResult::export_all_to(dir).expect("export TerminalExecResult");
     WorkflowStage::export_all_to(dir).expect("export WorkflowStage");
@@ -218,7 +221,8 @@ fn read_ts_files(dir: &Path) -> BTreeMap<String, String> {
     for entry in std::fs::read_dir(dir).expect("read bindings dir") {
         let entry = entry.expect("dir entry");
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with(".ts") && name != "index.ts" {
+        // `CommandResultMap.ts` is written and checked by the command registry's own test.
+        if name.ends_with(".ts") && name != "index.ts" && name != "CommandResultMap.ts" {
             let content = std::fs::read_to_string(entry.path()).expect("read ts file");
             map.insert(name, content);
         }

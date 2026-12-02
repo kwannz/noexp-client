@@ -296,9 +296,4 @@ export const chatCatalog = {
     zhCN: "页面关闭前，这份草稿的最后改动未能保存。",
     zhTW: "頁面關閉前，這份草稿的最後變更未能儲存。",
   },
-  "chat.draftSaveFailed": {
-    en: "Couldn't save this draft. It stays in the input box until you send it or close the app.",
-    zhCN: "草稿未能保存。在发送或关闭应用前，它仍会留在输入框中。",
-    zhTW: "草稿未能儲存。在傳送或關閉應用程式前，它仍會留在輸入框中。",
-  },
 } satisfies Catalog;

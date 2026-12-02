@@ -3,9 +3,11 @@
 use std::fs;
 use std::process::Command as StdCommand;
 
-use drivers::{probe_sandbox_availability, LocalWorkspaceHost, ENV_SANDBOX_EXEC_BIN};
+use drivers::{probe_sandbox_availability, LocalWorkspaceHost};
 use kernel::{SandboxAvailability, TerminalExecRequest, TerminalSandboxPolicy, WorkspaceHost};
 use tempfile::tempdir;
+
+const ENV_SANDBOX_EXEC_BIN: &str = kernel::env::SANDBOX_EXEC_BIN.name;
 
 #[cfg(target_os = "macos")]
 #[tokio::test]

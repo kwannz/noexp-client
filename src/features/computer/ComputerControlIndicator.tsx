@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Monitor, Square } from "lucide-react";
 import type { ComputerControlPayload } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { logError } from "@/core/log";
 import { ipc } from "@/core/transport";
@@ -15,7 +15,8 @@ import {
 export interface ComputerControlBannerProps {
   current: ComputerControlPayload;
   stopping: boolean;
-  error: string | null;
+  /** The raw failure of the last stop request, shown through `describeAppError`. */
+  error: unknown;
   onStop: () => void;
 }
 
@@ -40,7 +41,7 @@ export function ComputerControlBanner({ current, stopping, error, onStop }: Comp
         {t("computer.controlStop")}
       </Button>
       <span className="text-ink-secondary">{t("computer.controlStopShortcut", { keys: STOP_SHORTCUT_LABEL })}</span>
-      {error && <span className="text-accent-rose">{error}</span>}
+      {error != null && <span className="text-accent-rose">{describeErrorSummary(error, t)}</span>}
     </div>
   );
 }
@@ -49,7 +50,7 @@ export function ComputerControlBanner({ current, stopping, error, onStop }: Comp
 export function ComputerControlIndicator() {
   const [state, setState] = useState(IDLE_COMPUTER_CONTROL);
   const [stopping, setStopping] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -85,7 +86,7 @@ export function ComputerControlIndicator() {
       await ipc.stopComputerControl();
     } catch (err) {
       logError("computer", "control_stop_failed", err);
-      setError(extractErrorMessage(err));
+      setError(err);
       setStopping(false);
     }
   }, []);

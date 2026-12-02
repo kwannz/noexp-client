@@ -4,13 +4,13 @@
  */
 import { create } from "zustand";
 import type { AgentRoleInfo, CustomRoleConfig } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 
 interface RolesState {
   roles: AgentRoleInfo[];
   loading: boolean;
-  error: string | null;
+  /** The raw failure, shown through `describeAppError`; null when there is none. */
+  error: unknown;
   load: () => Promise<void>;
   saveCustomRole: (role: CustomRoleConfig) => Promise<boolean>;
   deleteCustomRole: (roleId: string) => Promise<boolean>;
@@ -27,7 +27,7 @@ export const useRolesStore = create<RolesState>((set) => ({
       const roles = await ipc.listAgentRoles();
       set({ roles, loading: false });
     } catch (err) {
-      set({ error: extractErrorMessage(err), loading: false });
+      set({ error: err, loading: false });
     }
   },
 
@@ -39,7 +39,7 @@ export const useRolesStore = create<RolesState>((set) => ({
       set({ roles });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },
@@ -52,7 +52,7 @@ export const useRolesStore = create<RolesState>((set) => ({
       set({ roles });
       return true;
     } catch (err) {
-      set({ error: extractErrorMessage(err) });
+      set({ error: err });
       return false;
     }
   },

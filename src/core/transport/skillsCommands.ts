@@ -7,14 +7,14 @@ import type {
 export function createSkillsTransport(callCommand: CommandInvoker) {
   return {
     async saveSkill(skill: Args<"save_skill">["skill"]): Promise<Skill> {
-      return callCommand<Skill>({
+      return callCommand({
         cmd: "save_skill",
         args: { skill },
       });
     },
 
     async deleteSkill(skillId: Args<"delete_skill">["skillId"]): Promise<boolean> {
-      return callCommand<boolean>({
+      return callCommand({
         cmd: "delete_skill",
         args: { skillId },
       });
@@ -23,7 +23,7 @@ export function createSkillsTransport(callCommand: CommandInvoker) {
     async importSkills(
       skills: Args<"import_skills">["skills"],
     ): Promise<Skill[]> {
-      return callCommand<Skill[]>({
+      return callCommand({
         cmd: "import_skills",
         args: { skills },
       });
@@ -33,7 +33,7 @@ export function createSkillsTransport(callCommand: CommandInvoker) {
       conversationId: Args<"update_conversation_tags">["conversationId"],
       tags: Args<"update_conversation_tags">["tags"],
     ): Promise<Conversation> {
-      return callCommand<Conversation>({
+      return callCommand({
         cmd: "update_conversation_tags",
         args: { conversationId, tags },
       });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Bot, Copy, Plus, Save, Trash2 } from "lucide-react";
 import type { AgentRoleInfo } from "@/core/bindings";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Badge, Button, Drawer } from "@/ui/primitives";
 import { useRolesStore } from "@/features/roles/store";
@@ -127,10 +128,10 @@ export function RolesDrawer({ open, onClose, onNotice }: RolesDrawerProps) {
       widthClass="w-full sm:w-[560px]"
     >
       <div className="space-y-5">
-        {error && (
+        {error != null && (
           <div className="rounded-xl border border-accent-rose/40 bg-[var(--accent-rose-soft)] px-3 py-2 text-[12px] text-accent-rose flex items-start gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span className="break-words">{error}</span>
+            <span className="break-words">{describeErrorSummary(error, t)}</span>
           </div>
         )}
 

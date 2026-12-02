@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronDown, FolderOpen, Laptop, Plus, RotateCw, Server 
 import type { SshHostSummary } from "@/core/bindings";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage } from "@/core/errors";
+import { describeErrorSummary, LocalizedError } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { cn } from "@/ui/utils";
 import { ConnectServerForm } from "@/features/ssh/ConnectServerForm";
@@ -44,7 +44,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
     ? ssh.profiles.find((p) => p.id === ssh.bindings[conversationId]) ?? null : null;
   const [recent, setRecent] = useState<string[]>([]);
   const [connecting, setConnecting] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const loadAliases = ssh.loadAliases;
@@ -55,7 +55,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
     void loadAliases();
     void ipc.browseLocalDirectories(null).then((result) => setRecent(result.recentFolders), (err: unknown) => {
       logWarn("environment", "recent_folders_failed", err);
-      setError(extractErrorMessage(err));
+      setError(err);
     });
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node;
@@ -74,11 +74,11 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
     setError(null); setNotice(null);
     try {
       const id = conversationId || await props.onRequireConversation();
-      if (!id) throw new Error(t("files.createConversation"));
+      if (!id) throw new LocalizedError(t("files.createConversation"));
       await action(id);
     } catch (err) {
       logWarn("environment", event, err);
-      setError(extractErrorMessage(err));
+      setError(err);
     }
   };
   const bind = async (id: string, profileId: string | null) => {
@@ -97,7 +97,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
 
   // A binding to a server that is not listed, or bindings that could not be read: the environment is unknown, not local.
   const unknown = Boolean(ssh.bindingsError) || Boolean(conversationId && ssh.bindings[conversationId] && !host);
-  const loadProblem = ssh.bindingsError ?? ssh.loadError;
+  const loadProblem = describeErrorSummary(ssh.bindingsError ?? ssh.loadError, t);
   const current = unknown
     ? { icon: <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-rose" />, name: t("env.loadFailed"), dir: null, dot: null, status: null }
     : host
@@ -154,8 +154,8 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
 
       <section aria-label={t("env.remote")}>
         <h3 className="px-2 py-1 text-[11px] text-ink-muted">{t("env.remote")}</h3>
-        {ssh.bindingsError && <p role="alert" className="px-2 text-[12px] text-accent-rose">{ssh.bindingsError}</p>}
-        {ssh.loadError && <p role="alert" className="px-2 text-[12px] text-accent-rose">{ssh.loadError}</p>}
+        {ssh.bindingsError != null && <p role="alert" className="px-2 text-[12px] text-accent-rose">{describeErrorSummary(ssh.bindingsError, t)}</p>}
+        {ssh.loadError != null && <p role="alert" className="px-2 text-[12px] text-accent-rose">{describeErrorSummary(ssh.loadError, t)}</p>}
         {ssh.profiles.map((profile) => <button key={profile.id} type="button" className={ROW} disabled={connecting !== null}
           aria-current={profile.id === host?.id || undefined} onClick={() => void chooseHost(profile)}>
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", sshStateDotClass(profile.state))} />
@@ -175,7 +175,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
           <span className="min-w-0 flex-1 truncate font-mono">{formatSshAliasOption(entry)}</span>
           {connecting === entry.alias && <span className="shrink-0 text-ink-muted">{t("env.connecting")}</span>}
         </button>)}
-        {ssh.aliasError && <p role="alert" className="px-2 text-[12px] text-accent-rose">{ssh.aliasError}</p>}
+        {ssh.aliasError != null && <p role="alert" className="px-2 text-[12px] text-accent-rose">{describeErrorSummary(ssh.aliasError, t)}</p>}
         <details className="mt-1 rounded-lg px-2">
           <summary className="flex cursor-pointer items-center gap-2 py-1.5 text-[12px] text-ink-secondary"><Plus className="h-3.5 w-3.5" />{t("env.connectServer")}</summary>
           <div className="pb-2">
@@ -187,7 +187,7 @@ export function EnvironmentSwitcher(props: EnvironmentSwitcherProps) {
         </details>
       </section>
       {notice && <p role="status" className="px-2 text-[12px] text-ink-secondary">{notice}</p>}
-      {error && <p role="alert" className="break-words px-2 text-[12px] text-accent-rose">{error}</p>}
+      {error != null && <p role="alert" className="break-words px-2 text-[12px] text-accent-rose">{describeErrorSummary(error, t)}</p>}
     </div>}
   </div>;
 }

@@ -4,6 +4,7 @@ mod device_name;
 pub mod ego;
 mod open;
 pub mod plugin_host;
+mod process;
 pub mod ssh;
 pub mod terminal;
 pub mod workspace_git;
@@ -28,7 +29,7 @@ pub use ssh::{resolve_ssh_binary, SystemSshExecutor, DEFAULT_SSH_TIMEOUT_SECS};
 pub use terminal::{
     build_macos_sandbox_profile, probe_sandbox_availability, resolve_shell_invocation,
     spawn_sandboxed, strip_verbatim_prefix, ManagedTerminal, DEFAULT_MAX_CAPTURE_BYTES,
-    DEFAULT_TERMINAL_TIMEOUT_SECS, ENV_SANDBOX_EXEC_BIN, MAX_TERMINAL_TIMEOUT_SECS,
+    DEFAULT_TERMINAL_TIMEOUT_SECS, MAX_TERMINAL_TIMEOUT_SECS,
 };
 pub use workspace_git::{
     cleanup_orphaned_worktrees_sync, resolve_git_binary, sanitize_worktree_dir_name,

@@ -22,6 +22,16 @@ export interface ParsedAppError {
   sourceLocation: string | null;
 }
 
+/**
+ * Shows a toast (the app shell's `useShowToast`). An info toast takes its text; an error toast
+ * takes the raw error and shows the three-part explanation `describeAppError` gives it in the
+ * current language (FE-STATE-05).
+ */
+export interface ShowToast {
+  (text: string, kind?: "info"): void;
+  (err: unknown, kind: "error", meta?: { runId?: string | null }): void;
+}
+
 export interface ResolvedErrorDisplay {
   summary: string;
   nextStep: string;
@@ -30,6 +40,12 @@ export interface ResolvedErrorDisplay {
 
 export interface ThreePartErrorView {
   summary: string;
+  /**
+   * The backend's own reason when `summary` is the app's general copy for the error's code (for
+   * example APP-400's "input is invalid" with the detail "Missing workspace parent"); null when
+   * the summary already is the backend's message or the error carries no backend code.
+   */
+  detail: string | null;
   nextStep: string;
   code: string;
   class: ErrorClass;
@@ -299,15 +315,67 @@ export function parseAppError(err: unknown): ParsedAppError {
   };
 }
 
-export function extractErrorMessage(err: unknown): string {
-  if (err && typeof err === "object") {
-    const rec = err as Record<string, unknown>;
-    const keys = Object.keys(rec);
-    if (keys.length === 1 && typeof rec[keys[0]] === "string") {
-      return `${keys[0]}: ${rec[keys[0]] as string}`;
-    }
+/**
+ * FE-STATE-05: the one shape a failed command rejects with, on both shells. The desktop shell's
+ * Tauri `invoke` rejects with the backend's plain serialized `AppErrorPayload`, the Web shell's
+ * HTTP client reads the same payload from the response body; `callCommand` turns either (and any
+ * transport failure) into this class, so stores keep it as is and the UI presents it through
+ * `describeAppError`. Being an `Error`, it never stringifies to `[object Object]`.
+ */
+export class CommandError extends Error implements AppErrorPayload {
+  readonly code: string;
+  readonly class: ErrorClass;
+  readonly detail: string;
+  readonly causes: string[];
+  readonly runId: string | null;
+  readonly sourceFile: string | null;
+  readonly sourceLine: number | null;
+  readonly modulePath: string | null;
+  /** The HTTP status of the Web shell's response; null on the desktop shell. */
+  readonly httpStatus: number | null;
+
+  constructor(payload: AppErrorPayload, httpStatus: number | null = null) {
+    super(payload.message);
+    this.name = "CommandError";
+    this.code = payload.code;
+    this.class = payload.class;
+    this.detail = payload.detail;
+    this.causes = payload.causes;
+    this.runId = payload.runId ?? null;
+    this.sourceFile = payload.sourceFile ?? null;
+    this.sourceLine = payload.sourceLine ?? null;
+    this.modulePath = payload.modulePath ?? null;
+    this.httpStatus = httpStatus;
   }
-  return parseAppError(err).message;
+}
+
+/**
+ * A failure the frontend explains itself, its message already in the current language (for
+ * example "create a conversation first"). `describeAppError` shows the message as the summary
+ * instead of the generic copy it gives an unexpected exception.
+ */
+export class LocalizedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LocalizedError";
+  }
+}
+
+/** Converts whatever a command rejected with into a `CommandError`, keeping every field it carried. */
+export function toCommandError(rejection: unknown): CommandError {
+  if (rejection instanceof CommandError) return rejection;
+  const parsed = parseAppError(rejection);
+  return new CommandError({
+    code: parsed.code,
+    class: parsed.class,
+    message: parsed.message,
+    detail: parsed.detail,
+    causes: parsed.causes,
+    runId: parsed.runId,
+    sourceFile: parsed.sourceFile,
+    sourceLine: parsed.sourceLine,
+    modulePath: parsed.modulePath,
+  });
 }
 
 function formatDiagnosticText(parsed: ParsedAppError): string {
@@ -567,6 +635,24 @@ export function resolveErrorDisplay(
       nextStep: t("error.sshRemoteMayRun.next"),
     };
   }
+  if (code === "UPD-012") {
+    return {
+      summary: t("error.updateStale.summary"),
+      nextStep: t("error.updateStale.next"),
+    };
+  }
+  if (code === "UPD-013") {
+    return {
+      summary: t("error.updateInstall.summary"),
+      nextStep: t("error.updateInstall.next"),
+    };
+  }
+  if (code.startsWith("UPD-")) {
+    return {
+      summary: t("error.update.summary"),
+      nextStep: t("error.update.next"),
+    };
+  }
   if (code.startsWith("SSH-")) {
     return {
       summary: t("error.ssh.summary"),
@@ -664,10 +750,14 @@ export function describeAppError(
   const parsed = parseAppError(err);
   const runId = overrideRunId ?? parsed.runId;
   const normalized: ParsedAppError = { ...parsed, runId };
-  const resolved = resolveErrorDisplay(normalized, t, err);
+  const resolved = err instanceof LocalizedError
+    ? { summary: err.message, nextStep: t("error.generic.next"), action: undefined }
+    : resolveErrorDisplay(normalized, t, err);
+  const backendDetail = normalized.hasBackendCode ? sanitizePolicySummary(normalized.detail, "") : "";
 
   return {
     summary: resolved.summary,
+    detail: backendDetail && backendDetail !== resolved.summary ? backendDetail : null,
     nextStep: resolved.nextStep,
     action: resolved.action,
     code: normalized.code,
@@ -680,4 +770,15 @@ export function describeAppError(
     diagnosticText: formatDiagnosticText(normalized),
     diagnosticJson: formatDiagnosticJson(normalized),
   };
+}
+
+/**
+ * The inline text for a stored failure, or null when there is none, so stores keep the raw error
+ * and views stay null-safe: the summary `describeAppError` gives it, followed by the backend's own
+ * reason whenever the summary is only the app's general copy for the error's code.
+ */
+export function describeErrorSummary(err: unknown, t: TranslateFn): string | null {
+  if (err === null || err === undefined) return null;
+  const view = describeAppError(err, t);
+  return view.detail ? t("error.withDetail", { summary: view.summary, detail: view.detail }) : view.summary;
 }

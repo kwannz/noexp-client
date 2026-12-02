@@ -11,7 +11,14 @@ use crate::tools::delegate::{
     MIN_DELEGATE_TOOL_STEPS,
 };
 use crate::tools::plugin_tool::format_plugin_tool_name;
+use crate::tools::registry::{self, ToolPermission};
 use crate::tools::spec::all_canonical_tool_specs;
+
+/// True for tools that widen a run's own authority (`delegate`, `request_capability`): child
+/// roles may never be given them.
+pub(crate) fn is_escalation_tool(name: &str) -> bool {
+    registry::lookup(name).is_some_and(|tool| tool.permission == ToolPermission::Escalation)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +70,7 @@ pub fn valid_child_role_tool_names(store: &dyn Store) -> AppResult<Vec<String>> 
     let mut names: Vec<String> = all_canonical_tool_specs()
         .into_iter()
         .map(|s| s.name.to_string())
-        .filter(|name| name != "delegate" && name != "request_capability")
+        .filter(|name| !is_escalation_tool(name))
         .collect();
     let snap = freeze_run_plugin_snapshot(store)?;
     for qname in snap.qualified_names() {
@@ -119,6 +126,7 @@ pub fn validate_and_save_custom_role(
     validate_custom_role(
         role,
         &valid_tools,
+        &is_escalation_tool,
         MIN_DELEGATE_TOOL_STEPS,
         MAX_DELEGATE_TOOL_STEPS,
         MIN_DELEGATE_DURATION_SECS,

@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { describeAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
-import { extractErrorMessage } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
@@ -77,7 +76,7 @@ export function WorkspaceBar({
     if (bound) {
       if (bound.cleanupError) {
         logWarn("workspace", "receipt_cleanup_pending", bound.cleanupError);
-        setBarWarning(tr("files.cleanupPending", { error: extractErrorMessage(bound.cleanupError) }));
+        setBarWarning(tr("files.cleanupPending", { error: describeAppError(bound.cleanupError, tr).summary }));
       }
       setWorktreeOpen(false);
       onWorkspaceChanged?.();

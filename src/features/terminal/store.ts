@@ -10,7 +10,6 @@ import type {
   TerminalStreamChunkPayload,
 } from "@/core/bindings";
 import { parseRoutedTaskId } from "@/core/backgroundTaskId";
-import { extractErrorMessage } from "@/core/errors";
 import { ipc } from "@/core/transport";
 import { logWarn } from "@/core/log";
 
@@ -28,7 +27,10 @@ export interface TerminalEntry {
   exitCode: number | null;
   durationMs: number | null;
   storedOutputId: string | null;
+  /** The background task's own failure summary, as the backend logged it. */
   errorMessage: string | null;
+  /** The raw failure of the run or stop request, shown through `describeAppError`. */
+  failure?: unknown;
   startedAt: string;
   /** Set when the command ran on an SSH host through the guarded SSH command path. */
   remoteProfileId?: string;
@@ -40,7 +42,8 @@ export interface ExpandedOutputState {
   open: boolean;
   loading: boolean;
   content: string | null;
-  error: string | null;
+  /** The raw failure of the full-output read, shown through `describeAppError`. */
+  error: unknown;
 }
 
 export interface RunTerminalCommandInput {
@@ -253,7 +256,8 @@ export function selectConversationTerminalEntries(
 
 interface TerminalStoreState {
   entries: TerminalEntry[];
-  streamError: string | null;
+  /** The raw failure of the terminal event stream, shown through `describeAppError`. */
+  streamError: unknown;
   expandedOutputs: Record<string, ExpandedOutputState>;
 
   runCommand: (input: RunTerminalCommandInput) => Promise<TerminalExecResult | null>;
@@ -318,7 +322,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
         ...entry,
         status: entry.manualControl === "cancelling" ? "cancelled" : "error",
         // A stopped SSH command says whether the remote process is gone or may still run: keep that.
-        errorMessage: entry.manualControl === "cancelling" && !entry.remoteProfileId ? null : extractErrorMessage(err),
+        failure: entry.manualControl === "cancelling" && !entry.remoteProfileId ? null : err,
         manualControl: undefined,
       }));
       return null;
@@ -328,14 +332,14 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
   async cancelActive(execId) {
     const active = get().entries.find((entry) => entry.execId === execId);
     if (active?.manualControl !== "running") return false;
-    updateEntry(execId, (entry) => ({ ...entry, manualControl: "cancelling", errorMessage: null, stopFoundNothing: undefined }));
+    updateEntry(execId, (entry) => ({ ...entry, manualControl: "cancelling", errorMessage: null, failure: null, stopFoundNothing: undefined }));
     try {
       // Local and remote commands are both stopped by their exec id, also while awaiting approval.
       if (await ipc.cancelTerminalCommand(execId)) return true;
       logWarn("terminal", "stop_found_nothing", execId);
       updateEntry(execId, (entry) => ({ ...entry, stopFoundNothing: true }));
     } catch (err) {
-      updateEntry(execId, (entry) => ({ ...entry, errorMessage: extractErrorMessage(err) }));
+      updateEntry(execId, (entry) => ({ ...entry, failure: err }));
     }
     updateEntry(execId, (entry) => entry.manualControl === "cancelling" ? { ...entry, manualControl: "running" } : entry);
     return false;
@@ -395,7 +399,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
             open: true,
             loading: false,
             content: null,
-            error: extractErrorMessage(err),
+            error: err,
           },
         },
       }));
@@ -440,7 +444,7 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => {
         unlistenTask();
       };
     } catch (err) {
-      set({ streamError: extractErrorMessage(err) });
+      set({ streamError: err });
       return () => {};
     }
   },

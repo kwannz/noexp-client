@@ -1,3 +1,4 @@
+import { parseAppError } from "@/core/errors";
 import type { Skill, SkillCategory } from "@/core/bindings";
 import { normalizeEntityTag } from "@/core/skillHelpers";
 
@@ -318,7 +319,7 @@ export function parseImportedSkills(
     } catch (err) {
       return {
         ok: false,
-        error: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        error: `Invalid JSON: ${parseAppError(err).message}`,
       };
     }
   }

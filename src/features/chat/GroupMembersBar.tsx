@@ -5,7 +5,8 @@ import { M6_ROLE_CARDS } from "@/core/atMentions";
 import { useI18n } from "@/core/i18n";
 import { REASONING_EFFORTS } from "@/core/models";
 import { ipc } from "@/core/transport";
-import { extractErrorMessage, cn } from "@/ui/utils";
+import { describeAppError } from "@/core/errors";
+import { cn } from "@/ui/utils";
 import { type GroupModeChoice, useGroupStore } from "@/features/chat/groupStore";
 
 interface GroupMembersBarProps {
@@ -57,7 +58,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
     let live = true;
     ipc.listGroupBots(conversationId).then(
       (bots) => { if (live) patch(conversationId, { bots, loaded: true }); },
-      (err: unknown) => { if (live) setError(extractErrorMessage(err)); },
+      (err: unknown) => { if (live) setError(describeAppError(err, t).summary); },
     );
     return () => { live = false; };
   }, [conversationId, group?.loaded, patch]);
@@ -71,7 +72,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
     setPalaces(null);
     ipc.listPalaces().then(
       (found) => { if (live) setPalaces(found); },
-      (err: unknown) => { if (live) setError(extractErrorMessage(err)); },
+      (err: unknown) => { if (live) setError(describeAppError(err, t).summary); },
     );
     return () => { live = false; };
   }, [editing]);
@@ -94,7 +95,7 @@ export function GroupMembersBar({ conversationId, models, className }: GroupMemb
       const saved = await ipc.saveGroupBots(conversationId, rows.map((bot) => (isStale(bot) ? { ...bot, palaceId: null } : bot)));
       patch(conversationId, { bots: saved, loaded: true, editing: false });
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(describeAppError(err, t).summary);
     } finally {
       setSaving(false);
     }

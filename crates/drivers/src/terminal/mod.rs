@@ -3,29 +3,25 @@
 //! Enforces Rule 2 (subprocess spawning confined to `crates/drivers`), binds execution to
 //! the requested project/worktree `cwd`, streams stdout/stderr chunks in real time, bounds
 //! captured output against runaway commands, and guarantees `< 1s` forced cancellation via
-//! `exec_id` registry + Unix process-group termination + `kill_on_drop(true)`.
+//! `exec_id` registry + whole-tree termination in `crate::process`.
 
 pub mod sandbox;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use kernel::{
     AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy,
 };
 
-pub use sandbox::{
-    build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed, ENV_SANDBOX_EXEC_BIN,
-};
+use crate::process::{CapturedStream, ChunkSink, ProcessError, RunLimits};
+
+pub use sandbox::{build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed};
 
 type StreamChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 
@@ -35,8 +31,6 @@ pub const DEFAULT_TERMINAL_TIMEOUT_SECS: u64 = 120;
 pub const MAX_TERMINAL_TIMEOUT_SECS: u64 = 1_800;
 /// Hard per-stream in-memory capture limit to protect the host against runaway output.
 pub const DEFAULT_MAX_CAPTURE_BYTES: usize = 512 * 1024;
-/// Chunk size for incremental streaming reads.
-const STREAM_READ_BUF_BYTES: usize = 4096;
 
 /// Cross-platform shell launcher resolution (Unix `sh -c`, Windows `cmd.exe /C`).
 pub fn resolve_shell_invocation(command: &str, is_windows: bool) -> (String, Vec<String>) {
@@ -189,7 +183,7 @@ impl ManagedTerminal {
             None => self.default_timeout,
         };
 
-        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        let (cancel_tx, cancel_rx) = watch::channel(false);
         {
             let mut map = match self.active.lock() {
                 Ok(g) => g,
@@ -213,27 +207,19 @@ impl ManagedTerminal {
             self.data_dir.as_deref(),
         )?;
         let sandboxed = spawned.sandboxed;
-        let child = &mut spawned.child;
+        let sink: Option<ChunkSink> = on_chunk.map(|cb| -> ChunkSink {
+            Arc::new(move |stream: &'static str, bytes: &[u8]| {
+                cb(stream, &String::from_utf8_lossy(bytes));
+            })
+        });
+        let limits = RunLimits::new(Some(timeout))
+            .cancel_on(Some(cancel_rx))
+            .max_output_bytes(self.max_capture_bytes)
+            .on_chunk(sink);
 
-        let child_pid = child.id();
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
-
-        let max_bytes = self.max_capture_bytes;
-        let stdout_task = spawn_stream_reader(
-            stdout_pipe,
-            "stdout",
-            max_bytes,
-            on_chunk.as_ref().map(Arc::clone),
-        );
-        let stderr_task = spawn_stream_reader(stderr_pipe, "stderr", max_bytes, on_chunk);
-
-        let status = tokio::select! {
-            biased;
-            _ = wait_for_cancel(&mut cancel_rx) => {
-                terminate_child_tree(child, child_pid).await;
-                stdout_task.abort();
-                stderr_task.abort();
+        let output = match spawned.child.collect(limits).await {
+            Ok(output) => output,
+            Err(ProcessError::Cancelled { .. }) => {
                 tracing::info!(
                     module = "TRM",
                     code = "TRM-003",
@@ -245,10 +231,7 @@ impl ManagedTerminal {
                     "Terminal command cancelled (exec_id={exec_id})"
                 )));
             }
-            _ = tokio::time::sleep(timeout) => {
-                terminate_child_tree(child, child_pid).await;
-                stdout_task.abort();
-                stderr_task.abort();
+            Err(ProcessError::TimedOut { .. }) => {
                 tracing::warn!(
                     module = "TRM",
                     code = "TRM-002",
@@ -265,19 +248,17 @@ impl ManagedTerminal {
                     ),
                 ));
             }
-            wait_res = child.wait() => {
-                wait_res.map_err(|err| {
-                    AppError::coded(
-                        "TRM-004",
-                        ErrorClass::Transient,
-                        format!("Failed waiting for terminal command (exec_id={exec_id}): {err}"),
-                    )
-                })?
+            Err(err) => {
+                return Err(AppError::coded(
+                    "TRM-004",
+                    ErrorClass::Transient,
+                    format!("Failed waiting for terminal command (exec_id={exec_id}): {err}"),
+                ));
             }
         };
-
-        let stdout = collect_stream_with_cap(stdout_task).await;
-        let raw_stderr = collect_stream_with_cap(stderr_task).await;
+        let status = output.status;
+        let stdout = captured_text(&output.stdout, self.max_capture_bytes);
+        let raw_stderr = captured_text(&output.stderr, self.max_capture_bytes);
         let duration_ms = match u32::try_from(started.elapsed().as_millis()) {
             Ok(ms) => ms,
             Err(_) => u32::MAX,
@@ -327,117 +308,16 @@ fn resolve_working_dir(raw_cwd: Option<&str>) -> AppResult<PathBuf> {
     Ok(path)
 }
 
-async fn wait_for_cancel(rx: &mut watch::Receiver<bool>) {
-    while !*rx.borrow() {
-        if rx.changed().await.is_err() {
-            std::future::pending::<()>().await;
-        }
+/// Captured text with a visible marker when the stream went over the capture cap.
+fn captured_text(stream: &CapturedStream, max_capture_bytes: usize) -> String {
+    let mut text = String::from_utf8_lossy(&stream.bytes).into_owned();
+    if stream.truncated {
+        text.push_str(&format!(
+            "\n...[output truncated at {} bytes; total_bytes={}]",
+            max_capture_bytes, stream.total_bytes
+        ));
     }
-}
-
-fn spawn_stream_reader<R>(
-    pipe: Option<R>,
-    stream_name: &'static str,
-    max_capture_bytes: usize,
-    on_chunk: Option<StreamChunkCallback>,
-) -> JoinHandle<String>
-where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let Some(mut reader) = pipe else {
-            return String::new();
-        };
-        let mut buf = [0u8; STREAM_READ_BUF_BYTES];
-        let mut captured = Vec::new();
-        let mut total_bytes: usize = 0;
-        let mut truncated = false;
-
-        loop {
-            match reader.read(&mut buf).await {
-                Ok(0) => break,
-                Ok(n) => {
-                    total_bytes = total_bytes.saturating_add(n);
-                    let slice = &buf[..n];
-                    if let Some(ref cb) = on_chunk {
-                        let text = String::from_utf8_lossy(slice);
-                        cb(stream_name, &text);
-                    }
-                    if captured.len() < max_capture_bytes {
-                        let remaining = max_capture_bytes - captured.len();
-                        let take = remaining.min(n);
-                        captured.extend_from_slice(&slice[..take]);
-                        if take < n {
-                            truncated = true;
-                        }
-                    } else {
-                        truncated = true;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-
-        let mut text = String::from_utf8_lossy(&captured).into_owned();
-        if truncated {
-            text.push_str(&format!(
-                "\n...[output truncated at {} bytes; total_bytes={}]",
-                max_capture_bytes, total_bytes
-            ));
-        }
-        text
-    })
-}
-
-async fn collect_stream_with_cap(mut handle: JoinHandle<String>) -> String {
-    match tokio::time::timeout(Duration::from_millis(500), &mut handle).await {
-        Ok(Ok(text)) => text,
-        Ok(Err(_)) => String::new(),
-        Err(_) => {
-            handle.abort();
-            String::new()
-        }
-    }
-}
-
-async fn terminate_child_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
-    #[cfg(unix)]
-    if let Some(pgid) = pid.filter(|&p| p > 1) {
-        // Send SIGKILL to the isolated child process group (-pgid) with mandatory `--`
-        // end-of-options separator so Linux procps-ng `kill` never misparses `-<pgid>`
-        // as an option flag or PID -1 (which would terminate the user's entire session).
-        let group_target = format!("-{pgid}");
-        if let Ok(mut killer) = Command::new("kill")
-            .args(["-s", "KILL", "--", &group_target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            let _waited = tokio::time::timeout(Duration::from_millis(200), killer.wait()).await;
-        }
-    }
-    #[cfg(windows)]
-    if let Some(root_pid) = pid {
-        if let Ok(mut killer) = Command::new("taskkill")
-            .args(["/PID", &root_pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            let _waited = tokio::time::timeout(Duration::from_millis(300), killer.wait()).await;
-        }
-    }
-
-    if let Err(err) = child.kill().await {
-        tracing::debug!(
-            module = "TRM",
-            error = %err,
-            "child.kill() returned after process-group termination (process likely already exited)"
-        );
-    }
-    let _reaped = tokio::time::timeout(Duration::from_millis(200), child.wait()).await;
+    text
 }
 
 #[cfg(test)]

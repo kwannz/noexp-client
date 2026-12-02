@@ -24,6 +24,8 @@ test.after(async () => {
 // Keys added with a feature are added the same way (NC-CL-01: nav.grayBadge, nav.grayAria;
 // EXT-OPEN-01: account.title, account.purchase, account.copyLink, account.linkCopied and
 // account.error.ACC-116.summary/next).
+// INFRA-07b added worktreeCleanup.notice, worktreeCleanup.hint and worktreeCleanup.unknown;
+// INFRA-07c added the six worktreeCleanup.step.* labels, worktreeCleanup.repository, worktreeCleanup.branch and worktreeCleanup.notCheckedAgain.
 test("[HOTSPOT-I18N-01] the split catalog keeps every key and every text the translator produced before the split", async () => {
   const snapshot = JSON.parse(
     await readFile(path.resolve("tests/data/i18n-catalog-snapshot.json"), "utf8"),

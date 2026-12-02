@@ -87,28 +87,11 @@ impl SecretBackendMode {
     /// (`desktop` and `server`). Defaults to `OsKeychain` unless `NOEXP_SECRET_BACKEND=file`
     /// or `NOEXP_TEST_MODE=1` is set.
     pub fn from_entrypoint_env() -> AppResult<Self> {
-        let test_mode = kernel::test_mode()? || cfg!(test);
-        match std::env::var("NOEXP_SECRET_BACKEND") {
-            Ok(value) if value == "file" => Ok(Self::File),
-            Ok(value) if value == "os" => {
-                if test_mode {
-                    Ok(Self::TestBlockedOsKeychain)
-                } else {
-                    Ok(Self::OsKeychain)
-                }
-            }
-            Err(std::env::VarError::NotPresent) => {
-                if test_mode {
-                    Ok(Self::TestBlockedOsKeychain)
-                } else {
-                    Ok(Self::OsKeychain)
-                }
-            }
-            Ok(_) | Err(std::env::VarError::NotUnicode(_)) => Err(AppError::coded(
-                "STO-016",
-                ErrorClass::UserFixable,
-                "NOEXP_SECRET_BACKEND must be os or file",
-            )),
+        let test_mode = kernel::env::TEST_MODE.get()? || cfg!(test);
+        match kernel::env::SECRET_BACKEND.get()? {
+            Some("file") => Ok(Self::File),
+            _ if test_mode => Ok(Self::TestBlockedOsKeychain),
+            _ => Ok(Self::OsKeychain),
         }
     }
 
@@ -117,16 +100,10 @@ impl SecretBackendMode {
     /// under plain `cargo test` with no environment variables, and maps explicit
     /// `NOEXP_SECRET_BACKEND=os` to `TestBlockedOsKeychain` so any attempt panics.
     pub fn from_non_entrypoint_env() -> AppResult<Self> {
-        kernel::test_mode()?;
-        match std::env::var("NOEXP_SECRET_BACKEND") {
-            Ok(value) if value == "file" => Ok(Self::File),
-            Err(std::env::VarError::NotPresent) => Ok(Self::File),
-            Ok(value) if value == "os" => Ok(Self::TestBlockedOsKeychain),
-            Ok(_) | Err(std::env::VarError::NotUnicode(_)) => Err(AppError::coded(
-                "STO-016",
-                ErrorClass::UserFixable,
-                "NOEXP_SECRET_BACKEND must be os or file",
-            )),
+        kernel::env::TEST_MODE.get()?;
+        match kernel::env::SECRET_BACKEND.get()? {
+            Some("os") => Ok(Self::TestBlockedOsKeychain),
+            _ => Ok(Self::File),
         }
     }
 }

@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useReducer, useState, type SetStateAction } from "react";
 import type { BrowserExecResult, BrowserSpaceState } from "@/core/bindings";
-import { extractErrorMessage } from "@/core/errors";
 import { logWarn } from "@/core/log";
 import { ipc } from "@/core/transport";
 
@@ -36,7 +35,7 @@ export function useBrowserWorkspaceState(conversationId: string | null, savedSpa
     dispatchBrowser({ type: "spaces", update });
   }, []);
   // Why the open browser sessions could not be read; while set, the list shown may be stale.
-  const [spacesError, setSpacesError] = useState<string | null>(null);
+  const [spacesError, setSpacesError] = useState<unknown>(null);
   /** The one read of the open browser sessions; never rejects, a failure lands in `spacesError`. */
   const loadSpaces = useCallback(async () => {
     try {
@@ -45,7 +44,7 @@ export function useBrowserWorkspaceState(conversationId: string | null, savedSpa
       setSpacesError(null);
     } catch (err) {
       logWarn("browser", "list_browser_spaces_failed", err);
-      setSpacesError(extractErrorMessage(err));
+      setSpacesError(err);
     }
   }, []);
   const setLastExecResult = useCallback((result: BrowserExecResult) => {

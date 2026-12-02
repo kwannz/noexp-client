@@ -161,7 +161,7 @@ noexp separates pure domain logic from external side effects across **8 Rust cra
 - Open **Settings → Gateway** to save the NOEXP API key and select Responses HTTP/SSE or WebSocket. Each build talks to exactly one gateway, chosen at compile time (ADR-016): the official build uses `https://ai.noexp.net/v1` (HTTP `https://ai.noexp.net/v1/responses`, WebSocket `wss://ai.noexp.net/v1/responses`); a gray build, made with `pnpm tauri:build:gray` or `pnpm server:build:gray`, uses `https://pro.noexp.net/v1` and shows a Gray marker in the top bar and in Settings. There is no runtime switch. A gray build keeps its own data directory and instance lock (`ai.noexp.workspace.gray`) and never updates itself. Both builds share the single keychain entry, which holds one slot per gateway origin; each build uses only its own slot, so neither build sees or overwrites the other's key. Releases are always official: `pnpm check` rule 18 and the release smoke tests of the server and the desktop enforce it. Models come from the last successful sync of the NOEXP model directory (text models only; `gpt-6.1-terra` is the default and the only model accepted before the first sync). Group chat members each use a chat model from the same synced directory (GC-01, ADR-015). Main, delegated, group member, compaction, enhancement, title and commit-generation requests use the same model entry point; the auxiliary tasks always run on the default model.
 - Explicit reasoning levels are `low`, `medium`, `high`, `xhigh` and `max`, sent without remapping. Default omits the entire `reasoning` object; a rejected level is surfaced as an error. No other provider, protocol or model is supported.
 - API keys are stored in your **OS keychain** (macOS Keychain / Windows Credential Manager / Linux Secret Service). If no keychain is available, noexp explicitly uses a local key file and flags it in Settings. The file mode is restricted to `0600` on Unix; Windows file ACL protection still requires PLAT-01 verification.
-  `pnpm test`, `pnpm test:rust`, and the CI Rust test step set `NOEXP_TEST_MODE=1` and `NOEXP_SECRET_BACKEND=file`. The file backend stores credentials beside the temporary database, uses `0600` permissions on Unix, and reports `keychainDegraded`. Set both variables explicitly when invoking Cargo or the benchmark directly. With neither variable set, store unit tests that reach the OS keychain stop at `STO-016` before access. Tests in other crates can still access the OS keychain through the store dependency. Invalid backend settings fail at storage initialization.
+  `pnpm test`, `pnpm test:rust`, and the CI Rust test step set `NOEXP_TEST_MODE=1` and `NOEXP_SECRET_BACKEND=file`. The file backend stores credentials beside the temporary database, uses `0600` permissions on Unix, and reports `keychainDegraded`. Set both variables explicitly when invoking Cargo or the benchmark directly. With neither variable set, store unit tests that reach the OS keychain stop at `STO-016` before access. Tests in other crates can still access the OS keychain through the store dependency. An invalid backend value fails startup and storage initialization with `CFG-001`.
 - A stalled model stream terminates when its idle budget expires, preserving the partial reply instead of restarting the timeout through automatic retries (card 1.1, B8).
 - First-byte waiting is capped at 60 seconds regardless of prompt size. Compatibility requests share this deadline, and a first-byte timeout ends the turn (card 1.1, B9).
 - Production gateway configuration rejects other endpoints and requires the saved key. Isolated protocol tests explicitly inject a loopback socket peer; that does not add a user-configurable gateway.
@@ -256,6 +256,32 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
 - **3 Light/Dark Theme Presets**: Choose **Warm Paper / Carbon** (default), **Crisp / Midnight Slate**, or **Mist Orchid / Velvet** in **Settings → Appearance**, paired with instant Light/Dark switching and pre-paint CSP-hashed theme persistence.
 
 ---
+
+### Environment variables
+
+Every `NOEXP_*` variable the app reads is declared once in `crates/kernel/src/env.rs`. A value that does not follow its rule stops the app with `CFG-001` naming the variable; it is never replaced by the default. The table below is generated from that file (`node scripts/check-env-registry.mjs --write`), and `pnpm check` fails when they differ.
+
+<!-- env-registry:start -->
+| Variable | Value | Default | Meaning |
+|---|---|---|---|
+| `NOEXP_TEST_MODE` | `1`/`true` or `0`/`false` | off | Marks a test run: the OS keychain is blocked, tool binaries are not auto-discovered and the loopback test gateway is allowed. |
+| `NOEXP_SECRET_BACKEND` | `os` or `file` | os (the desktop app and server); file for everything else | Where the API key is stored: the OS keychain or an owner-only file beside the database. |
+| `NOEXP_DATA_DIR` | path | the system app data directory | Absolute directory for an isolated desktop run: database, lock, logs, file credentials and a private WebView. |
+| `NOEXP_DIST_DIR` | path | ./dist, then dist next to the server executable | Frontend build the HTTP server serves; empty means unset. |
+| `NOEXP_ALLOWED_HOSTS` | comma-separated list | none | Extra Host headers the HTTP server accepts; it never changes the bind address. |
+| `NOEXP_WORKSPACE_DOCUMENTS_DIR` | path | the user's Documents folder (Documents in the data directory in test mode) | Folder under which new managed workspaces are created. |
+| `NOEXP_LOG` | text | RUST_LOG, then info | Log filter directives (tracing EnvFilter syntax) for the log file and console. |
+| `NOEXP_LOG_CONSOLE` | `1`/`true` or `0`/`false` | off | Also print logs to the console in a release build (debug builds always do). |
+| `NOEXP_LOG_RETENTION_DAYS` | whole number, 0 to 36,500 | 14 | Days a daily log file is kept. |
+| `NOEXP_LOG_MAX_BYTES` | whole number, at least 1 | 209,715,200 | Total size of the log directory, in bytes, above which the oldest log files are deleted. |
+| `NOEXP_HOOK_ACTIVE` | `1`/`true` or `0`/`false` | off | Set to 1 by noexp on the lifecycle hook commands it runs; while on, no further hooks fire. |
+| `NOEXP_SANDBOX_EXEC_BIN` | path | /usr/bin/sandbox-exec | macOS sandbox-exec binary that confines terminal commands. |
+| `NOEXP_TEST_GATEWAY_ADDR` | text | the real model gateway | Numeric loopback socket address of a local test gateway; needs NOEXP_TEST_MODE=1 and a build with the test-gateway feature. |
+| `NOEXP_TEST_GATEWAY_FIRST_BYTE_MS` | whole number, at least 0 | 60,000 | First-byte timeout, in milliseconds, for the loopback test gateway. |
+| `NOEXP_TEST_SIGN_IN_WAIT_MS` | whole number, 1 to 300,000 | 300,000 | OAuth callback timeout in milliseconds; only used in test mode with test-gateway enabled. |
+| `NOEXP_UPDATE_PUBLIC_KEY` | text, read when the app is compiled | none | Build time: updater signature public key; without it the desktop build has no updater. |
+| `NOEXP_UPDATE_ENDPOINT` | text, read when the app is compiled | none | Build time: default update feed URL offered in Settings. |
+<!-- env-registry:end -->
 
 ## Troubleshooting (Symptom → Module)
 

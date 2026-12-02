@@ -4,6 +4,7 @@ import type {
   ErrorClass,
   RunEvent,
 } from "@/core/bindings";
+import { CommandError } from "@/core/errors";
 import { logError, logWarn } from "@/core/log";
 import type { CommandOptions } from "@/core/transport/types";
 import { commandBody } from "@/core/transport/keepalive";
@@ -27,32 +28,6 @@ const PAGE_BUILD: string | null =
 export interface StaleBuild {
   pageBuild: string;
   serverBuild: string;
-}
-
-export class HttpShellAppError extends Error implements AppErrorPayload {
-  readonly code: string;
-  readonly class: ErrorClass;
-  readonly detail: string;
-  readonly causes: string[];
-  readonly runId: string | null;
-  readonly sourceFile: string | null;
-  readonly sourceLine: number | null;
-  readonly modulePath: string | null;
-  readonly httpStatus: number;
-
-  constructor(payload: AppErrorPayload, httpStatus: number) {
-    super(payload.message);
-    this.name = "HttpShellAppError";
-    this.code = payload.code;
-    this.class = payload.class;
-    this.detail = payload.detail;
-    this.causes = payload.causes;
-    this.runId = payload.runId ?? null;
-    this.sourceFile = payload.sourceFile ?? null;
-    this.sourceLine = payload.sourceLine ?? null;
-    this.modulePath = payload.modulePath ?? null;
-    this.httpStatus = httpStatus;
-  }
 }
 
 export interface HttpShellClientOptions {
@@ -174,11 +149,11 @@ function parseAppErrorRecord(
 async function readStructuredHttpError(
   resp: Response,
   fallback: string,
-): Promise<HttpShellAppError> {
+): Promise<CommandError> {
   const status = resp.status;
   const raw = await resp.text();
   if (!raw.trim()) {
-    return new HttpShellAppError(
+    return new CommandError(
       {
         code: status === 401 ? "SRV-401" : `SRV-${status}`,
         class: status >= 400 && status < 500 ? "user_fixable" : "transient",
@@ -201,13 +176,13 @@ async function readStructuredHttpError(
       typeof parsed === "object" &&
       (typeof parsed.code === "string" || typeof parsed.message === "string")
     ) {
-      return new HttpShellAppError(
+      return new CommandError(
         parseAppErrorRecord(parsed, fallback, status),
         status,
       );
     }
     if (parsed && typeof parsed.error === "object" && parsed.error !== null) {
-      return new HttpShellAppError(
+      return new CommandError(
         parseAppErrorRecord(
           parsed.error as Record<string, unknown>,
           fallback,
@@ -218,7 +193,7 @@ async function readStructuredHttpError(
     }
     if (typeof parsed?.error === "string" && parsed.error.trim()) {
       const msg = parsed.error.trim();
-      return new HttpShellAppError(
+      return new CommandError(
         {
           code: status === 401 ? "SRV-401" : `SRV-${status}`,
           class: status >= 400 && status < 500 ? "user_fixable" : "transient",
@@ -235,7 +210,7 @@ async function readStructuredHttpError(
     }
   } catch {
     const text = raw.trim();
-    return new HttpShellAppError(
+    return new CommandError(
       {
         code: status === 401 ? "SRV-401" : `SRV-${status}`,
         class: status >= 400 && status < 500 ? "user_fixable" : "transient",
@@ -252,7 +227,7 @@ async function readStructuredHttpError(
   }
 
   const text = raw.trim();
-  return new HttpShellAppError(
+  return new CommandError(
     {
       code: status === 401 ? "SRV-401" : `SRV-${status}`,
       class: status >= 400 && status < 500 ? "user_fixable" : "transient",
@@ -407,7 +382,7 @@ export function createHttpShellClient(
       if (csrf === null || lan === null) {
         const missing = csrf === null ? "csrfToken" : "lanMode";
         csrfToken = null;
-        throw new HttpShellAppError(
+        throw new CommandError(
           {
             code: "SRV-500",
             class: "bug",

@@ -19,9 +19,10 @@ impl DesktopProfile {
             Some(raw) => {
                 let path = PathBuf::from(raw);
                 if !path.is_absolute() {
-                    return Err(AppError::InvalidInput(
-                        "NOEXP_DATA_DIR must be an absolute directory".into(),
-                    ));
+                    return Err(AppError::InvalidInput(format!(
+                        "{} must be an absolute directory",
+                        kernel::env::DATA_DIR.name
+                    )));
                 }
                 Ok(Self {
                     root: path,

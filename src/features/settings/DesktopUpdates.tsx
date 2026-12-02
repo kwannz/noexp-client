@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Download } from "lucide-react";
 import { useStore } from "zustand";
+import { describeErrorSummary } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { Button } from "@/ui/primitives";
 import { canCheckUpdate, desktopUpdaterForRuntime, isUpdateEndpoint, pendingSourceChange, updateEndpoint } from "./desktopUpdateFlow";
@@ -57,7 +58,7 @@ function ReleaseActions({ updater }: { updater: Updater }) {
         </div>
       )}
       {busy && <p role="status">{t(state.phase === "restarting" ? "update.restarting" : "update.installing")}</p>}
-      {state.reviewing && state.error && <p role="alert" className="break-words text-accent-rose">{state.error}</p>}
+      {state.reviewing && state.error != null && <p role="alert" className="break-words text-accent-rose">{describeErrorSummary(state.error, t)}</p>}
       {!busy && (
         <div className="flex flex-wrap items-center gap-2">
           {state.release && <Button ref={review} type="button" size="sm" disabled={state.reviewing} onClick={() => updater.dispatch({ type: "review" })}>{t("update.review")}</Button>}
@@ -137,7 +138,7 @@ function UpdateSettings({ editor, savingSettings }: { editor: Editor; savingSett
           {state.phase === "current" && <span role="status">{t("update.current")}</span>}
         </div>
       )}
-      {!state.reviewing && state.error && <p role="alert" className="break-words text-accent-rose">{state.error}</p>}
+      {!state.reviewing && state.error != null && <p role="alert" className="break-words text-accent-rose">{describeErrorSummary(state.error, t)}</p>}
       {!sourceChange && <ReleaseActions updater={updater} />}
     </section>
   );
