@@ -16,9 +16,7 @@ mod tests;
 const VALID_FOR: Duration = Duration::from_secs(30 * 60);
 
 pub(crate) fn public_key() -> Option<&'static str> {
-    option_env!("NOEXP_UPDATE_PUBLIC_KEY")
-        .map(str::trim)
-        .filter(|key| !key.is_empty())
+    kernel::env::UPDATE_PUBLIC_KEY.get()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -85,9 +83,8 @@ fn local_window(window: &WebviewWindow) -> Result<(), String> {
 pub(crate) fn desktop_update_info(window: WebviewWindow) -> Result<UpdateInfo, String> {
     local_window(&window)?;
     let package_kind = package_kind(tauri::utils::platform::bundle_type());
-    let default_endpoint = option_env!("NOEXP_UPDATE_ENDPOINT")
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
+    let default_endpoint = kernel::env::UPDATE_ENDPOINT
+        .get()
         .map(endpoint_url)
         .transpose()?
         .map(|url| url.to_string());

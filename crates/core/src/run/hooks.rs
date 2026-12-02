@@ -49,7 +49,6 @@ pub struct WorkspaceHookSummary {
 }
 
 pub use crate::run::hooks_config::{DEFAULT_HOOK_TIMEOUT_SECS, MAX_HOOK_TIMEOUT_SECS};
-pub const HOOK_ACTIVE_ENV: &str = "NOEXP_HOOK_ACTIVE";
 pub const MAX_HOOKS_PER_EVENT: usize = 3;
 const MAX_HOOK_OUTPUT_CHARS: usize = 2_400;
 const HOOK_OUTPUT_TRUNCATED_MARKER: &str = "\n...[hook output truncated]";
@@ -151,7 +150,10 @@ pub async fn run_pre_tool_hooks(ctx: &HookExecutionContext<'_>, tool_name: &str)
             ctx,
             "pre_tool",
             None,
-            format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard (tool={tool_name})"),
+            format!(
+                "skipped: {}=1 recursion guard (tool={tool_name})",
+                kernel::env::HOOK_ACTIVE.name
+            ),
         );
         return Ok(());
     }
@@ -208,7 +210,8 @@ pub async fn run_pre_commit_hooks(
             "pre_commit",
             None,
             format!(
-                "skipped: {HOOK_ACTIVE_ENV}=1 recursion guard (files={})",
+                "skipped: {}=1 recursion guard (files={})",
+                kernel::env::HOOK_ACTIVE.name,
                 files.len()
             ),
         );
@@ -282,7 +285,10 @@ pub async fn run_post_edit_hooks(
                 ctx,
                 "post_edit",
                 None,
-                format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard (path={edited_rel_path})"),
+                format!(
+                    "skipped: {}=1 recursion guard (path={edited_rel_path})",
+                    kernel::env::HOOK_ACTIVE.name
+                ),
             );
             return None;
         }
@@ -411,7 +417,10 @@ pub async fn run_post_turn_hooks(ctx: &HookExecutionContext<'_>) {
                 ctx,
                 "post_turn",
                 None,
-                format!("skipped: {HOOK_ACTIVE_ENV}=1 recursion guard"),
+                format!(
+                    "skipped: {}=1 recursion guard",
+                    kernel::env::HOOK_ACTIVE.name
+                ),
             );
             return;
         }
@@ -489,7 +498,7 @@ enum HookRunOutcome {
 }
 
 fn recursion_guard_active() -> AppResult<bool> {
-    Ok(kernel::env_flag(HOOK_ACTIVE_ENV)?.unwrap_or(false))
+    kernel::env::HOOK_ACTIVE.get()
 }
 
 fn emit_hook_non_terminal_error(ctx: &HookExecutionContext<'_>, code: &str, message: String) {

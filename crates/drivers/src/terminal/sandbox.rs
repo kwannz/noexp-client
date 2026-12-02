@@ -18,8 +18,6 @@ use uuid::Uuid;
 
 use kernel::{AppError, AppResult, ErrorClass, SandboxAvailability, TerminalSandboxPolicy};
 
-/// Optional override path for the macOS `sandbox-exec` binary (default: `/usr/bin/sandbox-exec`).
-pub const ENV_SANDBOX_EXEC_BIN: &str = "NOEXP_SANDBOX_EXEC_BIN";
 #[cfg(target_os = "macos")]
 const DEFAULT_MACOS_SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
@@ -86,7 +84,7 @@ fn resolve_sandbox_exec_binary() -> Result<PathBuf, String> {
         crate::binary_lookup::resolve_binary(&crate::binary_lookup::BinarySpec {
             tool: "sandbox-exec",
             explicit: None,
-            env_var: ENV_SANDBOX_EXEC_BIN,
+            env_var: kernel::env::SANDBOX_EXEC_BIN.name,
             discovery_disabled: false,
             test_mode_block_code: None,
             invalid_code: "TRM-024",
@@ -274,7 +272,7 @@ fn spawn_child_process(
         cmd.env("TMPDIR", tmp);
     }
     if hook_active {
-        cmd.env("NOEXP_HOOK_ACTIVE", "1");
+        cmd.env(kernel::env::HOOK_ACTIVE.name, "1");
     }
 
     #[cfg(unix)]

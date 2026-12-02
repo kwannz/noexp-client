@@ -23,9 +23,7 @@ use kernel::{
     AppError, AppResult, ErrorClass, TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy,
 };
 
-pub use sandbox::{
-    build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed, ENV_SANDBOX_EXEC_BIN,
-};
+pub use sandbox::{build_macos_sandbox_profile, probe_sandbox_availability, spawn_sandboxed};
 
 type StreamChunkCallback = Arc<dyn for<'a, 'b> Fn(&'a str, &'b str) + Send + Sync>;
 

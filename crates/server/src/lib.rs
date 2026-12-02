@@ -22,8 +22,6 @@ use crate::middleware::{detect_local_lan_ipv4s, HostOriginPolicy};
 use crate::routes::{build_router, ServerState};
 
 pub const DEFAULT_SERVER_PORT: u16 = 1421;
-pub const ENV_NOEXP_DIST_DIR: &str = "NOEXP_DIST_DIR";
-pub const ENV_NOEXP_ALLOWED_HOSTS: &str = "NOEXP_ALLOWED_HOSTS";
 
 /// Resolves the frontend `dist` directory in priority order:
 /// 1. `NOEXP_DIST_DIR` environment variable (if set and non-empty);
@@ -31,7 +29,7 @@ pub const ENV_NOEXP_ALLOWED_HOSTS: &str = "NOEXP_ALLOWED_HOSTS";
 /// 3. Relative to the running server executable (`dist`, `../dist`, `../../dist`, `../../../dist`);
 /// 4. Fallback `PathBuf::from("dist")`.
 pub fn resolve_default_dist_dir() -> PathBuf {
-    let env_dir = std::env::var_os(ENV_NOEXP_DIST_DIR);
+    let env_dir = kernel::env::DIST_DIR.get();
     let exe_path = std::env::current_exe().ok();
     resolve_dist_dir_with(env_dir.as_deref(), exe_path.as_deref())
 }
@@ -103,30 +101,19 @@ impl Default for ServerConfig {
 }
 
 impl ServerConfig {
-    /// Applies the `NOEXP_ALLOWED_HOSTS` environment override (extra allowed `Host` headers; it
-    /// never changes the bind address). Keeps `secret_backend = SecretBackendMode::File` so
-    /// library/test callers never touch OS keychain.
-    pub fn from_env() -> Self {
-        let mut cfg = Self::default();
-        if let Ok(raw_hosts) = std::env::var(ENV_NOEXP_ALLOWED_HOSTS) {
-            for host in raw_hosts
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                cfg.allowed_hosts.push(host.to_string());
-            }
-        }
-        cfg
-    }
-
-    /// Production `server` binary entrypoint configuration: selects OS keychain unless
-    /// `NOEXP_SECRET_BACKEND=file` or `NOEXP_TEST_MODE=1` is explicitly configured.
+    /// Production `server` binary entrypoint configuration: adds the `NOEXP_ALLOWED_HOSTS`
+    /// Host headers (they never change the bind address) and selects the OS keychain unless
+    /// `NOEXP_SECRET_BACKEND=file` or `NOEXP_TEST_MODE=1` is explicitly configured. An invalid
+    /// value of either variable stops startup with `CFG-001`.
     pub fn from_entrypoint_env() -> Result<Self, String> {
-        let mut cfg = Self::from_env();
-        cfg.secret_backend =
-            SecretBackendMode::from_entrypoint_env().map_err(|err| err.to_string())?;
-        Ok(cfg)
+        Ok(Self {
+            allowed_hosts: kernel::env::ALLOWED_HOSTS
+                .get()
+                .map_err(|err| err.to_string())?,
+            secret_backend: SecretBackendMode::from_entrypoint_env()
+                .map_err(|err| err.to_string())?,
+            ..Self::default()
+        })
     }
 
     pub fn enable_lan(mut self) -> Self {

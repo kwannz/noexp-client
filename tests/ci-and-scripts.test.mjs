@@ -26,9 +26,9 @@ test("[A-02] the Rust test entry point runs cargo without a shell and reports it
   const launch = (...args) => spawnSync(process.execPath, ["scripts/test-rust.mjs", ...args], {
     cwd: rootDir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   });
-  const passed = launch("-p", "kernel", "--test", "env_flag");
+  const passed = launch("-p", "kernel", "--test", "env_registry");
   assert.equal(passed.status, 0, passed.stderr);
-  assert.match(passed.stdout, /test env_flag_accepts_one_vocabulary_and_rejects_everything_else \.\.\. ok/);
+  assert.match(passed.stdout, /test flag_accepts_one_vocabulary_and_rejects_everything_else \.\.\. ok/);
   const missing = launch("-p", "kernel", "--test", "a02_no_such_test_target");
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /a02_no_such_test_target/);
