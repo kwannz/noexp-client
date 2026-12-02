@@ -101,11 +101,19 @@ export async function startServer(opts) {
     if (status !== 200) await new Promise((r) => setTimeout(r, 5));
   }
   if (!info || status !== 200) {
+    const exitedByItself = exited !== null;
     if (!exited) child.kill("SIGKILL");
     await closed;
     if (spawnError) throw spawnError;
-    const reason = info ? "readiness request returned " + status : "bootstrap banner was incomplete";
-    throw new Error("Server startup failed: " + reason + "; output: " + outPath);
+    const waited = Math.round(performance.now() - tSpawn);
+    const reason = info
+      ? `readiness request returned ${status}`
+      : exitedByItself
+        ? `the process exited (code ${exited.code}, signal ${exited.signal}) after ${waited} ms without printing its address`
+        : `no address was printed within ${waited} ms`;
+    // Callers usually delete the data directory on failure, so the output travels with the error.
+    const tail = fs.readFileSync(outPath, "utf8").trim().split("\n").slice(-20).join("\n");
+    throw new Error(`Server startup failed: ${reason}; output: ${outPath}\n${tail}`);
   }
   const tReady = performance.now();
 

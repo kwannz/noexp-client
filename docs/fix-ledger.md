@@ -1300,6 +1300,20 @@ ADR-018 F。依赖 CTX-SUM-01。按 pi `AgentSession.compact`、`compaction_star
 
 <a id="flaky-load-01"></a>
 
-### FLAKY-LOAD-01：负载相关偶发失败（只登记，待补证据）
+### FLAKY-LOAD-01：并行测试文件共用的服务端二进制被 cargo 反复替换
 
-编号随 ADR-018 P1 任务分配登记；分配时没有附具体失败用例、运行次数或提交。复现者补记这些证据后再查是测试等待条件依赖时序还是产品竞态；查清前不计为回归，不放宽超时。
+**登记时的现象。** P1 期间整套 `node --test` 下偶发失败过一次、单独运行通过的用例：`tests/motion-app-real.test.mjs` 的 [MOTION-01] answered approval exits inert，`tests/folder-picker-race-real.test.mjs` 的两项 [PICKER-RACE-01]（报 `Server startup failed: bootstrap banner was incomplete`），`tests/group-chat-real.test.mjs` 的 members answer over HTTP。当时的服务端输出日志在测试的临时目录里，随 `finally` 删除，失败原因没有留下。
+
+**排查与证据（2026-12-03，本机 16 核）。**
+- 整套 `node --test "tests/*.test.mjs"`：单独跑 1 次、与 `cargo test -p core` 同跑 1 次、三套同时跑 1 次、与 60 个并发启动探针同跑 1 次，上述四项全部通过，未复现。三套同时跑时出现的其他失败是同一工作树里同名 `.test-cache-*` 目录互相删除，属于实验本身（一棵工作树只能有一个写入方），不是本项。
+- 启动耗时不是原因：同时启动 15 个服务端，打印地址用时 53–61 ms；整套测试同跑时 60 个并发启动中位 184 ms、最长 251 ms，离 `startServer` 的 30 秒上限很远。所以“没打印地址”只能是进程自己退出了，不是等不及。
+- **真正的共享资源竞态。** 每个测试文件都调用 `serverBinary()`，它运行真实的 `cargo build`。即使什么都不用编译，cargo 每次也会删掉 `target/debug/server` 再复制回来（实测连续三次无改动构建，inode 依次为 232061750、232061751、232061752，链接数 1）。`node --test` 让这些文件并行，一个文件正要启动服务端时，另一个文件的构建可能正好删掉了这个路径。探针（8–15 个循环启动服务端，同时另一进程循环调用 `serverBinary()`）：60 秒 284 次构建、5,278 次启动中 3 次 `spawn … ENOENT`；120 秒 522 次构建、18,000 次启动中 7 次；40 秒 168 次构建中 7 次。另外，`CARGO_TARGET_DIR` 由几棵工作树共用（`.worktrees/governance/target`），别的工作树构建后，这个路径上就是用别的源码编出来的服务端，测试会在不知情的情况下运行它。
+- 登记时的 `bootstrap banner was incomplete` 在本次运行中没有复现，这条竞态也解释不了它：路径被删时报的是 `spawn ENOENT`，不是这条。原因仍然不明：当时的输出已随临时目录删除。下面第二项修复让下次再出现时，原因会写进错误本身。
+
+**修复。**
+1. `scripts/lib/server-binary.mjs`：构建或定位之后，把 cargo 的输出复制成 `<target>/noexp-server-snapshots/<profile>-server-<修改时间>-<大小>`。cargo 保留产物的修改时间，只有重新链接时才会变，所以这个名字对应一次链接。返回的是这份副本，之后的构建不会再动它。构建加复制在 `<target>/noexp-server-snapshots.lock` 锁内完成，锁文件里写持有者的 pid，持有者已退出的锁会被接管并在 stderr 说明。一天没被取用的副本会被删除。APFS 上用克隆复制，不额外占空间。`NOEXP_SERVER_BIN` 覆盖时行为不变。
+2. `bench/lib/server.mjs`：启动失败的错误现在分三种写明：进程自己退出（带退出码、信号和用时）、等满上限仍未打印地址、就绪请求返回非 200。错误里附带服务端输出的最后 20 行，调用方删掉临时目录后原因也不会丢。没有加重试，也没有放宽超时。
+
+**先红后绿。** 新增 `tests/server-binary-real.test.mjs`：先调 `serverBinary()` 拿到路径，在另一个进程里再调一次（与并行的测试文件相同），然后断言拿到的文件 inode 没变。改动前失败（232066502 → 232066503），改动后通过。同一个探针改动后跑 90 秒：327 次构建、19,778 次启动，0 次失败，最长 134 ms。占用锁的进程已退出时，锁会被接管；用一个不存在的 pid 手工验证过。服务端以未知参数启动时，错误为 “the process exited (code 2, signal null) after 7 ms without printing its address”，后面附上服务端自己的报错。
+
+**未测与限制。** 登记的四项在本次各轮整套运行中都通过，但改动前也没有复现，所以不能声称“已修好那四次失败”。能说的只有：已知的共享路径竞态消除了，下次若再出现启动失败，错误里会带上原因。同一个目标目录下，不经本辅助脚本的 cargo 调用（例如别的工作树里的 `cargo test -p server`）仍会替换 `target/debug/server`，但测试已不再运行那个路径。真机验收不适用（只改测试与基准的辅助脚本）。

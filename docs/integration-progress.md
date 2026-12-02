@@ -534,7 +534,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | 8 | [CTX-SUM-01](fix-ledger.md#ctx-sum-01) | #2、#3 | pi 切点与摘要模板，在旧摘要上更新，文件清单，标题校验与 nudge | — |
 | 9 | [CTX-UX-01](fix-ledger.md#ctx-ux-01) | — | 压缩开始/结束与超窗重试通知，`/compact [说明]` | — |
 | 10 | [CTX-BENCH-01](fix-ledger.md#ctx-bench-01) | #8 | G1/G3/F5 真实触发，新增两项基准（G4、G5），已完成 | — |
-| 旁 | [FLAKY-LOAD-01](fix-ledger.md#flaky-load-01) | — | P1 期间登记的负载相关偶发失败，待补证据 | — |
+| 旁 | [FLAKY-LOAD-01](fix-ledger.md#flaky-load-01) | — | 并行测试文件共用的服务端二进制被 cargo 每次构建替换：改为锁内快照；启动失败带上原因与输出 | — |
 
 原提案的 CTX-PRUNE-01 撤销，不登记。
 
@@ -617,7 +617,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 | CTX-SUM-01 | ADR-018 缺陷 #2、#3：摘要叠加多段，切点可能落在工具结果上 | pi `cut_point.rs`（保留 20k，按消息边界，跨回合切分）与 `summary_prompt.rs`（六栏加文件清单，`<previous-summary>` 更新），opencode 标题校验与一次 nudge；工具结果序列化截到 2,000 字；旧段可恢复 | 代码完成，待真机验收（`claude/ctx-p1-20261202`）：pi 切点（用户/助手边界，跨回合切分单独摘要）与摘要模板、`<previous-summary>` 更新、读写文件清单、工具结果截到 2,000 字；opencode 模板校验加一次 NUDGE；停在输出上限或调用工具即失败（`CTX-024`）；新段覆盖旧段范围，旧段并入后不再单独发送，恢复新段即重新生效（`TokenBudget.superseded_compaction_ids`，抽屉徽标）；无迁移。真机未测，见[台账](fix-ledger.md#ctx-sum-01) |
 | CTX-UX-01 | ADR-018 F：压缩与超窗重试对用户不可见；只有按钮没有 `/compact` | compaction start/end 与超窗重试事件、三语通知；Composer `/compact [说明]` 与按钮同一命令；四态真机验收 | 代码完成：`compaction:start` / `compaction:end`（原因 manual/threshold/overflow，结果四态，`willRetry`），`/compact [说明]` 与按钮同一命令、两处都可附说明（pi `Additional focus`），`cancel_compaction`；按 pi 手动压缩先停止正在进行的回复与压缩，压缩中的输入排队、压缩结束后发送；`CTX-025` 停不下来、`CTX-026` 无可压缩、手动压缩中其他入口的回复以 `CTX-029` 拒绝，Composer 上方横幅；真机未测，见[台账](fix-ledger.md#ctx-ux-01) |
 | CTX-BENCH-01 | ADR-018 缺陷 #8：G1/G3/F5 从未触发压缩一直跳过，注释写 gpt-4.1/128k | 经设置项调高预留真实触发；改正注释；新增“工具循环内压缩”“超窗重试”两项；验收在 TRIG、OVF 之后 | 已完成：`compactAbove` 经 `save_config` 写按模型预留（阈值 80,000），G1/G3/F5 不再跳过；新增 G4（工具循环内压缩）、G5（超窗压缩一次、重试一次），`--only=G,F` 必过 5/0/0、计分 5/0/0；关闭自动压缩时 G4/G5 失败，见[台账](fix-ledger.md#ctx-bench-01) |
-| FLAKY-LOAD-01 | P1 任务分配时登记的负载相关偶发失败编号；分配时未附具体用例与运行记录 | 复现后补记失败用例、运行次数与提交；查明是测试等待条件还是产品竞态，修复前不计为回归，不放宽超时 | 未开始，待补证据 |
+| FLAKY-LOAD-01 | P1 任务分配时登记的负载相关偶发失败编号；分配时未附具体用例与运行记录 | 复现后补记失败用例、运行次数与提交；查明是测试等待条件还是产品竞态，修复前不计为回归，不放宽超时 | 已完成（测试基础设施）：四项在 5 轮整套运行中未复现；启动耗时最长 251 ms，排除超时；查实 `serverBinary()` 每次构建都替换 `target/debug/server`，并发启动出现 `spawn ENOENT`，共用目标目录时还会运行别的工作树的二进制；改为锁内快照，探针 0 失败；启动失败的错误带退出码与输出。`bootstrap banner was incomplete` 那一次的原因因日志已删无法追查，见[台账](fix-ledger.md#flaky-load-01) |
 
 ### 可执行检查与证据范围
 
