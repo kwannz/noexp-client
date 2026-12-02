@@ -24,7 +24,7 @@ use crate::prompt::skill_loader::{
 use crate::prompt::compiler::{build_base_system_prompt_with_skills, BaseSystemPrompt};
 use crate::prompt::templates::format_runtime_info;
 use crate::prompt::{compile_prompt_with_segments, CompiledPrompt, PromptCompileInput};
-use crate::run::events::{emit_attempt_reset, emit_phase, RunTraceRecorder};
+use crate::run::events::{emit_app_error, emit_attempt_reset, emit_phase, RunTraceRecorder};
 use crate::run::finalize::PartialOutputBuffer;
 use crate::run::grounding_gate::audit_completion_claims_with_mode;
 use crate::run::hooks::{
@@ -677,6 +677,7 @@ pub(crate) async fn maybe_create_turn_checkpoint(
     prepared: &PreparedRun,
     has_bound_workspace: bool,
     trace: &RunTraceRecorder<'_>,
+    sink: &dyn EventSink,
 ) {
     if !prepared.is_root_run() || !has_bound_workspace {
         return;
@@ -697,13 +698,30 @@ pub(crate) async fn maybe_create_turn_checkpoint(
     {
         Ok(st) => st,
         Err(err) => {
+            // WS-01: the turn still runs, but without a checkpoint. Same trace event as a plain
+            // folder with its own reason, and the user sees the error instead of a silent skip.
             tracing::warn!(
                 module = "GIT",
                 code = %err.code(),
                 conversation_id = %prepared.conversation_id,
                 error = %err,
-                "Failed to inspect workspace before auto turn checkpoint"
+                "Per-turn checkpoint unavailable: could not inspect the bound folder"
             );
+            trace.record(
+                RunPhase::CompilingPrompt,
+                0,
+                0,
+                0,
+                "turn_checkpoint_unavailable",
+                Some(err.code()),
+                format!("could not inspect the bound folder: {err}"),
+            );
+            let notice = AppError::coded(
+                err.code(),
+                err.class(),
+                format!("This turn has no checkpoint and cannot be rolled back: could not inspect the bound folder ({err})"),
+            );
+            emit_app_error(sink, prepared, &notice, notice.class(), None, false);
             return;
         }
     };
