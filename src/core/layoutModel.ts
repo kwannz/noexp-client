@@ -54,7 +54,7 @@ export const MAX_REGION_PCT = 72;
 export const MIN_CHAT_WIDTH_PX = 360;
 const MIN_SIDEBAR_PX = 200;
 const MAX_SIDEBAR_PX = 420;
-const DEFAULT_SIDEBAR_WIDTH = 264;
+const DEFAULT_SIDEBAR_WIDTH = 232;
 
 export function resolveViewportTier(viewportWidth: number): ViewportTier {
   if (!Number.isFinite(viewportWidth) || viewportWidth < 1024) {

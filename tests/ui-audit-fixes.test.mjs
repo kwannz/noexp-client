@@ -166,10 +166,9 @@ test("[UI-Audit-1] medium viewport preserves chat on drag, Tools stays on one li
     gatewayConnected: false,
   });
   assert.ok(!html.includes(en("computer.tabTitle")), "HTTP navigation excludes Desktop");
-  assert.match(buttonWith(html, 'data-testid="topnav-tools-trigger"'), /whitespace-nowrap/);
   assert.match(buttonWith(html, 'aria-label="' + en("nav.toggleBudgetAria") + ' 1%"'), /<button/);
   assert.match(html, />1%<\/span>/);
-  assert.match(html, /class="hidden xl:flex[^"]*"/);
+  assert.match(html, /data-testid="topnav-status-pill" class="hidden md:inline-flex[^"]*"/, "the gateway pill hides on narrow screens");
 });
 
 test("[UI-Audit-2] a bound Git workspace renders wrapping actions and a refresh button at least 24px square", async (ctx) => {

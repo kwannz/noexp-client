@@ -1,5 +1,6 @@
-// UI-04-REG: the TopNav menus, its tool buttons and the right tool area tabs are generated from
-// the one tool registry, rendered through the real components with the real layout store.
+// UI-04-REG, CREAO-UI-01: the sidebar's tool rows, its More menu and bottom row, the TopNav tool
+// buttons and the right tool area tabs are generated from the one tool registry, rendered through
+// the real components with the real layout store.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
@@ -15,8 +16,8 @@ const outDir = await mkdtemp(path.join(cacheDir, "tool-registry-topnav-"));
 test.after(() => rm(outDir, { recursive: true, force: true }));
 const ui = await bundleHarness(outDir, "registry-topnav", [
   'export { TopNav } from "@/app/TopNav";',
-  'export { ToolMenuItems, menuTools } from "@/app/ToolMenuItems";',
-  'export { DRAWER_TOOLS, TOPNAV_BUTTON_TOOLS, toolAreaTabs } from "@/app/toolRegistry";',
+  'export { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";',
+  'export { DRAWER_TOOLS, SIDEBAR_FOOTER_TOOLS, TOPNAV_BUTTON_TOOLS, toolAreaTabs, toolsWithEntry } from "@/app/toolRegistry";',
   'export { useShellStore } from "@/app/shellStore";',
   'export { useChatStore } from "@/features/chat/store";',
   'export { useWorkflowStore } from "@/features/workflows/store";',
@@ -37,41 +38,41 @@ const navProps = {
 const entriesIn = (html) => [...html.matchAll(/data-tool-entry="([a-z]+)"/g)].map((match) => match[1]);
 const itemFor = (html, id) => html.match(new RegExp(`<button[^>]*data-tool-entry="${id}"[^>]*>[\\s\\S]*?</button>`))?.[0];
 
-test("[UI-04-REG] the TopNav Tools and System menus list exactly the registry's menu tools, with their registry labels", (ctx) => {
+test("[CREAO-UI-01] the sidebar rows and its More menu list exactly the registry's sidebar tools, with their registry labels", (ctx) => {
   ctx.after(() => ui.useLayoutStore.getState().closeAllOverlays());
-  const listed = {};
-  for (const menu of ["tools", "system"]) {
-    const html = render(ui.ToolMenuItems, { menu, onPick: noop });
-    const expected = ui.DRAWER_TOOLS.filter((tool) => tool.entry === `${menu}-menu`);
-    assert.ok(expected.length > 0, menu);
-    assert.deepEqual(entriesIn(html), expected.map((tool) => tool.id), `${menu} menu items come from the registry`);
-    for (const tool of expected) {
-      assert.match(itemFor(html, tool.id), /role="menuitem"/);
-      assert.ok(itemFor(html, tool.id).includes(`>${en(tool.labelKey)}<`), `${tool.id} shows its registry label`);
-    }
-    listed[menu] = expected.map((tool) => tool.id);
+  const rows = () => render(ui.SidebarToolRows, { beforeOpen: noop });
+  const expected = ui.toolsWithEntry("sidebar");
+  assert.deepEqual(expected.map((tool) => tool.id), ["skills", "memory", "plugins"]);
+  assert.deepEqual(entriesIn(rows()), expected.map((tool) => tool.id), "the sidebar rows come from the registry");
+  for (const tool of expected) {
+    assert.ok(itemFor(rows(), tool.id).includes(`>${en(tool.labelKey)}<`), `${tool.id} shows its registry label`);
+    assert.match(itemFor(rows(), tool.id), /aria-pressed="false"/);
   }
+  // The open drawer is read from the layout store and lights its row.
+  ui.useLayoutStore.getState().openDrawer(expected[0].id);
+  assert.match(itemFor(rows(), expected[0].id), /aria-pressed="true"/);
+  assert.match(itemFor(rows(), expected[0].id), /bg-sidebar-active/);
+  assert.match(itemFor(rows(), expected[1].id), /aria-pressed="false"/);
 
-  // The open drawer is read from the layout store: its item is checked and its menu trigger lit.
-  const nav = () => render(ui.TopNav, navProps);
-  const toolsTrigger = () => nav().match(/<button[^>]*data-testid="topnav-tools-trigger"[^>]*>/)[0];
-  assert.doesNotMatch(toolsTrigger(), /border-strong/);
-  ui.useLayoutStore.getState().openDrawer(listed.tools[0]);
-  assert.match(itemFor(render(ui.ToolMenuItems, { menu: "tools", onPick: noop }), listed.tools[0]), /lucide-check/);
-  assert.match(toolsTrigger(), /border-strong/, "the Tools trigger shows that one of its tools is open");
-  ui.useLayoutStore.getState().openDrawer(listed.system[0]);
-  assert.doesNotMatch(itemFor(render(ui.ToolMenuItems, { menu: "tools", onPick: noop }), listed.tools[0]), /lucide-check/);
-  assert.doesNotMatch(toolsTrigger(), /border-strong/);
+  // The More menu is closed until its row is used: no item renders, its trigger says so.
+  const more = render(ui.SidebarMoreMenu, { beforeOpen: noop, side: "left" });
+  assert.deepEqual(entriesIn(more), []);
+  const trigger = more.match(/<button\b[^>]*data-testid="sidebar-more-trigger"[^>]*>/)?.[0];
+  assert.match(trigger, /aria-haspopup="menu"/);
+  assert.match(trigger, /aria-expanded="false"/);
+  assert.deepEqual(ui.toolsWithEntry("sidebar-more").map((tool) => tool.id), ["diagnostics", "rules", "roles"]);
 });
 
-test("[UI-04-REG] every registered tool has exactly one entry: a TopNav menu item, a TopNav button, or a tool area tab", () => {
+test("[UI-04-REG] every registered tool has exactly one entry: a sidebar row, a More item, a TopNav button, the sidebar's bottom row, or a tool area tab", () => {
   const nav = render(ui.TopNav, navProps);
   const buttonTools = ui.DRAWER_TOOLS.filter((tool) => tool.entry === "topnav-button").map((tool) => tool.id);
-  // Closed menus render no items, so the bar's entries are exactly the registry's button tools, in registry order.
   assert.deepEqual(entriesIn(nav), buttonTools, "the TopNav buttons are the registry's topnav-button tools");
-  const menuIds = ["tools", "system"].flatMap((menu) => ui.menuTools(menu).map((tool) => tool.id));
+  const footer = render(ui.SidebarFooter, { beforeOpen: noop });
+  assert.deepEqual(entriesIn(footer), ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id), "the bottom row holds the registry's sidebar-footer tools");
+  const navIds = ["sidebar", "sidebar-more"].flatMap((entry) => ui.toolsWithEntry(entry).map((tool) => tool.id));
+  const footerIds = ui.SIDEBAR_FOOTER_TOOLS.map((tool) => tool.id);
   const drawerIds = ui.DRAWER_TOOLS.map((tool) => tool.id);
-  assert.deepEqual([...menuIds, ...buttonTools].sort(), [...drawerIds].sort(), "each drawer tool sits in exactly one entry");
+  assert.deepEqual([...navIds, ...buttonTools, ...footerIds].sort(), [...drawerIds].sort(), "each drawer tool sits in exactly one entry");
   assert.equal(new Set(drawerIds).size, drawerIds.length);
 
   const split = render(ui.SplitWorkspace, {
@@ -111,7 +112,7 @@ test("[UI-04-REG] TopNav draws each topnav-button tool with the registry entry's
   }] });
   ui.useLayoutStore.getState().openDrawer("tasks");
   const nav = render(ui.TopNav, navProps);
-  assert.deepEqual(ui.TOPNAV_BUTTON_TOOLS.map((tool) => tool.id), ["budget", "tasks", "settings"]);
+  assert.deepEqual(ui.TOPNAV_BUTTON_TOOLS.map((tool) => tool.id), ["budget", "tasks"]);
   for (const tool of ui.TOPNAV_BUTTON_TOOLS) {
     const own = render(tool.button, { tool, active: tool.id === "tasks", onClick: noop });
     assert.ok(nav.includes(own), `${tool.id} is drawn by its registry button`);
@@ -119,5 +120,6 @@ test("[UI-04-REG] TopNav draws each topnav-button tool with the registry entry's
   assert.match(itemFor(nav, "budget"), new RegExp(`aria-label="${en("nav.toggleBudgetAria")} 1%"`), "the budget figure comes from the active task");
   assert.match(itemFor(nav, "tasks"), /aria-pressed="true"/, "the open drawer lights its button");
   assert.match(itemFor(nav, "tasks"), />1<\/span>/, "the task button shows the running count");
-  assert.match(itemFor(nav, "settings"), new RegExp(`aria-label="${en("nav.toggleSettingsAria")}"`));
+  const footer = render(ui.SidebarFooter, { beforeOpen: noop });
+  assert.match(itemFor(footer, "settings"), new RegExp(`aria-label="${en("nav.toggleSettingsAria")}"`), "Settings is drawn by its registry button in the sidebar's bottom row");
 });

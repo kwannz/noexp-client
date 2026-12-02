@@ -106,11 +106,13 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await until(() => visible(TOOLS), "The workspace should open");
       await click(TOOLS, "Close right workspace");
       await until(() => focusedOn("Toggle right workspace"), "Focus must return to the workspace toggle", 2000);
-      await click("header", "Tools");
-      await click("header", "Skills Library");
+      // CREAO-UI-01: Skills is a row of the left sidebar, generated from the tool registry. At
+      // 1024px the sidebar starts hidden; the top bar's toggle shows it.
+      if (await js(`!!document.querySelector('aside[aria-hidden="true"]')`)) await click("header", "Toggle sidebar");
+      await click("aside", "Skills Library");
       await until(() => js(`document.querySelector('div[role="dialog"]')?.contains(document.activeElement)`), "Keyboard focus enters the Skills drawer", 2000);
       await key("Escape", "Escape");
-      await until(() => focusedOn("topnav-tools-trigger"), "Closing the Skills drawer returns focus to the Tools menu button", 2000);
+      await until(() => focusedOn("sidebar-tool-skills"), "Closing the Skills drawer returns focus to its sidebar row", 2000);
     });
 
     await page.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -254,8 +256,9 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await until(() => js(`(() => { const el = document.activeElement;
         return el !== document.body && el.checkVisibility() && (document.querySelector(${JSON.stringify(SWITCHER)}).contains(el) || el === document.querySelector("main textarea")); })()`),
       "Closing the tools at 390px leaves keyboard focus on a visible control", 2000);
-      await click("header", "Tools");
-      await click("header", "Skills Library");
+      // At 390px the sidebar is a drawer: open it from the top bar, then pick the Skills row.
+      await click("header", "Toggle sidebar");
+      await click("aside", "Skills Library");
       const drawer = 'div[role="dialog"]';
       await until(() => js(`(() => { const d = document.querySelector(${JSON.stringify(drawer)}); if (!d?.checkVisibility()) return false;
         const r = d.getBoundingClientRect(); return r.left >= -0.5 && r.right <= innerWidth + 0.5 && document.documentElement.scrollWidth <= innerWidth; })()`),
@@ -263,8 +266,8 @@ test("[UX-01] tool panes: unbound empty state, focus after close and cancel, 390
       await until(() => js(`document.querySelector(${JSON.stringify(drawer)}).contains(document.activeElement)`), "Keyboard focus enters the Skills drawer", 2000);
       await key("Escape", "Escape");
       // The narrow layout hands focus to the visible main composer when an overlay closes.
-      await until(async () => (await focusedOn("topnav-tools-trigger")) || js('document.activeElement === document.querySelector("main textarea")'),
-        "Closing the Skills drawer returns focus to the Tools button or the visible composer", 2000);
+      await until(async () => (await focusedOn("topnav-sidebar-toggle")) || js('document.activeElement === document.querySelector("main textarea")'),
+        "Closing the Skills drawer returns focus to the sidebar toggle or the visible composer", 2000);
     });
     await page.call("Emulation.clearDeviceMetricsOverride");
 

@@ -1,8 +1,10 @@
 /**
  * UI-04 / ADR-010: the one list of tools in the app shell. Every tool has exactly one entry
- * (a TopNav menu item, a TopNav button, or a tab of the single right tool area); the TopNav
- * menus, the TopNav tool buttons, the tool area tabs, the drawer layer and the keyboard
- * shortcuts are all generated from this list. Adding a tool means adding it here (and its words to the catalog).
+ * (a row of the left sidebar or of its More menu, a TopNav button, the sidebar's bottom row, or
+ * a tab of the single right tool area; CREAO-UI-01 / ADR-019 moved the former TopNav Tools and
+ * System menus into the sidebar); the sidebar rows, the TopNav tool buttons, the tool area tabs,
+ * the drawer layer and the keyboard shortcuts are all generated from this list. Adding a tool
+ * means adding it here (and its words to the catalog).
  */
 import type { ComponentType } from "react";
 import {
@@ -70,17 +72,19 @@ interface DrawerToolBase extends ToolBase {
   afterClose?: () => void;
 }
 
-export interface MenuDrawerTool extends DrawerToolBase {
-  entry: "tools-menu" | "system-menu";
+export interface NavDrawerTool extends DrawerToolBase {
+  /** A row of the left sidebar, or an item of the sidebar's More menu. */
+  entry: "sidebar" | "sidebar-more";
 }
 
 export interface ButtonDrawerTool extends DrawerToolBase {
-  entry: "topnav-button";
-  /** Its TopNav button, which shows the tool's own live signal. */
+  /** A button of the TopNav, or of the sidebar's bottom row. */
+  entry: "topnav-button" | "sidebar-footer";
+  /** Its button, which shows the tool's own live signal. */
   button: ComponentType<TopNavButtonProps>;
 }
 
-export type DrawerTool = MenuDrawerTool | ButtonDrawerTool;
+export type DrawerTool = NavDrawerTool | ButtonDrawerTool;
 
 export interface ToolAreaTool extends ToolBase {
   id: SplitPaneTab;
@@ -106,22 +110,22 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
   { id: "review", opens: "tool-area", entry: "tool-area", labelKey: "review.tabTitle", icon: GitPullRequest },
   // Drawers.
   {
-    id: "skills", opens: "drawer", entry: "tools-menu", labelKey: "nav.skillsTooltip", icon: BookOpen,
+    id: "skills", opens: "drawer", entry: "sidebar", labelKey: "nav.skillsTooltip", icon: BookOpen,
     component: SkillsTool, onEntry: () => useShellStore.getState().setSkillsOwner(activeConversationId()),
   },
-  { id: "memory", opens: "drawer", entry: "tools-menu", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
-  { id: "plugins", opens: "drawer", entry: "tools-menu", labelKey: "nav.pluginsTooltip", icon: Plug, component: PluginsTool },
+  { id: "memory", opens: "drawer", entry: "sidebar", labelKey: "nav.memoryTooltip", icon: Brain, component: MemoryTool },
+  { id: "plugins", opens: "drawer", entry: "sidebar", labelKey: "nav.pluginsTooltip", icon: Plug, component: PluginsTool },
   { id: "budget", opens: "drawer", entry: "topnav-button", labelKey: "nav.contextEmptyTooltip", icon: Gauge, component: BudgetTool, button: BudgetButton },
   { id: "tasks", opens: "drawer", entry: "topnav-button", labelKey: "nav.tasksTooltip", icon: ListTodo, component: TasksHubDrawer, button: TasksButton },
   {
-    id: "diagnostics", opens: "drawer", entry: "system-menu", labelKey: "nav.diagnosticsTooltip", icon: Activity,
+    id: "diagnostics", opens: "drawer", entry: "sidebar-more", labelKey: "nav.diagnosticsTooltip", icon: Activity,
     component: DiagnosticsHubDrawer,
     onEntry: () => inspectRun(getActiveRunIdForConversation(activeConversationId())),
   },
-  { id: "rules", opens: "drawer", entry: "system-menu", labelKey: "nav.rulesItem", icon: Shield, component: RulesTool },
-  { id: "roles", opens: "drawer", entry: "system-menu", labelKey: "nav.rolesItem", icon: Bot, component: RolesTool },
+  { id: "rules", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rulesItem", icon: Shield, component: RulesTool },
+  { id: "roles", opens: "drawer", entry: "sidebar-more", labelKey: "nav.rolesItem", icon: Bot, component: RolesTool },
   {
-    id: "settings", opens: "drawer", entry: "topnav-button", labelKey: "nav.settingsTooltip", icon: Settings2,
+    id: "settings", opens: "drawer", entry: "sidebar-footer", labelKey: "nav.settingsTooltip", icon: Settings2,
     component: SettingsTool, button: SettingsButton, shortcut: { key: ",", mac: "⌘,", other: "Ctrl+," },
     requestClose: requestSettingsClose,
     afterClose: () => useChatStore.getState().clearPendingGatewaySends(),
@@ -130,12 +134,19 @@ const TOOL_REGISTRY: readonly ToolDefinition[] = [
 
 export const DRAWER_TOOLS = TOOL_REGISTRY.filter((tool): tool is DrawerTool => tool.opens === "drawer");
 
-export function toolsWithEntry(entry: MenuDrawerTool["entry"]): MenuDrawerTool[] {
-  return DRAWER_TOOLS.filter((tool): tool is MenuDrawerTool => tool.entry === entry);
+export function toolsWithEntry(entry: NavDrawerTool["entry"]): NavDrawerTool[] {
+  return DRAWER_TOOLS.filter((tool): tool is NavDrawerTool => tool.entry === entry);
+}
+
+function buttonTools(entry: ButtonDrawerTool["entry"]): ButtonDrawerTool[] {
+  return DRAWER_TOOLS.filter((tool): tool is ButtonDrawerTool => tool.entry === entry);
 }
 
 /** The TopNav button tools, in registry order. */
-export const TOPNAV_BUTTON_TOOLS = DRAWER_TOOLS.filter((tool): tool is ButtonDrawerTool => tool.entry === "topnav-button");
+export const TOPNAV_BUTTON_TOOLS = buttonTools("topnav-button");
+
+/** The tools of the sidebar's bottom row (Settings), in registry order. */
+export const SIDEBAR_FOOTER_TOOLS = buttonTools("sidebar-footer");
 
 export function toolAreaTabs(desktopAvailable: boolean): ToolAreaTool[] {
   return TOOL_REGISTRY.filter((tool): tool is ToolAreaTool =>

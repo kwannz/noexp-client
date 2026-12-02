@@ -211,6 +211,7 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     "topnav-ux-harness",
     [
       `export { TopNav } from "@/app/TopNav";`,
+      `export { SidebarMoreMenu } from "@/app/SidebarNav";`,
       `export { toggleDrawerTool } from "@/app/toolRegistry";`,
       `export { useShellStore } from "@/app/shellStore";`,
       `export { useChatStore } from "@/features/chat/store";`,
@@ -297,13 +298,16 @@ test("[U-03][U-04][U-08][U-13] TopNav hides the empty context figure, drops gate
     React.createElement(navHarness.TopNav, { ...baseProps, activeModelId: "gpt-6-luna", activeModel: null })));
   assert.match(unverifiedHtml, /data-testid="topnav-model-name"[^>]*>gpt-6-luna<\/span>/);
   assert.ok(unverifiedHtml.includes(`title="${tEn("models.unverified")}"`));
-  const systemTrigger = activeHtml.match(/<button\b[^>]*data-testid="topnav-system-trigger"[^>]*>/)?.[0];
-  assert.ok(systemTrigger, "TopNav exposes its System menu to keyboard and pointer users");
+  // CREAO-UI-01: the former System menu is the sidebar's More menu.
+  const moreHtml = renderToStaticMarkup(React.createElement(navHarness.I18nProvider, null,
+    React.createElement(navHarness.SidebarMoreMenu, { beforeOpen: () => {}, side: "left" })));
+  const systemTrigger = moreHtml.match(/<button\b[^>]*data-testid="sidebar-more-trigger"[^>]*>/)?.[0];
+  assert.ok(systemTrigger, "The sidebar exposes its More menu to keyboard and pointer users");
   assert.match(systemTrigger, /aria-haspopup="menu"/);
   assert.match(systemTrigger, /aria-expanded="false"/);
-  assert.ok(systemTrigger.includes(`aria-label="${tEn("nav.systemMenu")}"`));
+  assert.ok(moreHtml.includes(`>${tEn("nav.more")}</span>`));
 
-  // The System menu's Diagnostics entry opens the trace, whichever tab was left open.
+  // The More menu's Diagnostics entry opens the trace, whichever tab was left open.
   const layout = navHarness.useLayoutStore;
   layout.getState().setDiagnosticsTab("monitor");
   assert.equal(layout.getState().activeDrawer, null);

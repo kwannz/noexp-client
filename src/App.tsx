@@ -36,6 +36,7 @@ import { useWebSessionBridge } from "@/app/useWebSessionBridge";
 import { useCodeWorkspaceActions } from "@/app/useCodeWorkspaceActions";
 import { useWorkspaceActions } from "@/app/useWorkspaceActions";
 import { TopNav } from "@/app/TopNav";
+import { SidebarFooter, SidebarMoreMenu, SidebarToolRows } from "@/app/SidebarNav";
 import { LanModeNotice } from "@/app/LanModeNotice";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { useSshStore } from "@/features/ssh/store";
@@ -158,6 +159,12 @@ export function App() {
   }, []);
 
   const showToast = useShowToast();
+  // On a narrow screen the sidebar is a drawer that closes when a tool opens; the tool's dialog then
+  // returns focus to the TopNav control that opened the sidebar (CREAO-UI-01).
+  const handOffSidebarFocus = useCallback(() => {
+    if (!isCompactViewport) return;
+    document.querySelector<HTMLElement>('[data-testid="topnav-sidebar-toggle"]')?.focus({ preventScroll: true });
+  }, [isCompactViewport]);
 
   const { models, isSyncingModels, catalogStatus, catalogError, handleSyncModels, resetCatalog } =
     useModelCatalog(showToast);
@@ -484,31 +491,13 @@ export function App() {
   return (
     <ToolServicesContext.Provider value={toolServices}>
     <div className="h-dvh w-screen flex flex-col bg-canvas text-ink-primary overflow-hidden">
-      {/* 52px Frosted-Glass Top Navbar */}
+      {/* App-wide notices; the top bar sits in the center column (CREAO-UI-01) */}
       <LanModeNotice />
       <StaleBuildBanner />
       {config?.gatewayMigrationNotice && <div role="status" className="flex items-center justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
         <span>{t("settings.gatewayMigrated")}</span>
         <button type="button" onClick={() => openTool("settings")} className="text-accent-warm">{t("settings.title")}</button>
       </div>}
-      <TopNav
-        sidebarOpen={sidebarOpen}
-        sidebarSide={sidebarSide}
-        onToggleSidebar={toggleSidebar}
-        activeModelId={activeModelId}
-        activeModel={activeModel}
-        modelCatalogStatus={catalogStatus}
-        onToggleModelPalette={toggleModelPalette}
-        hasMessages={(treeView?.activePath.length ?? 0) > 0}
-        splitOpen={splitOpen && (!isCompactViewport || pane === "workspace")}
-        hasReadyArtifact={artifact !== null}
-        onToggleSplit={() => handleToggleSplit()}
-        config={config}
-        gatewayConnected={gatewayConnected}
-        resolvedTheme={resolvedTheme}
-        onToggleQuickTheme={toggleQuickTheme}
-        pendingApprovalCount={pendingApprovals.length}
-      />
 
       {/* Main Dual-Region Responsive Workspace (M17: zero fixed-left chat assumptions) */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
@@ -519,8 +508,14 @@ export function App() {
               side={sidebarSide}
               isOverlay={isCompactViewport}
               onCloseOverlay={() => setSidebarOpen(false)}
-              onFlipSide={flipSidebarSide}
-              onResetLayout={resetLayout}
+              onCollapse={toggleSidebar}
+              nav={<>
+                <SidebarToolRows beforeOpen={handOffSidebarFocus} />
+                <SidebarMoreMenu beforeOpen={handOffSidebarFocus} side={sidebarSide}
+                  onFlipSide={isCompactViewport ? undefined : flipSidebarSide}
+                  onResetLayout={isCompactViewport ? undefined : resetLayout} />
+              </>}
+              footer={<SidebarFooter beforeOpen={handOffSidebarFocus} />}
               conversations={conversations}
               activeConversationId={activeConvId}
               runningConversationIds={runningConversationIds}
@@ -718,6 +713,28 @@ export function App() {
           return (
             <>
               {sidebarSide === "left" && sidebarNode}
+              <div className="flex-1 min-w-0 flex flex-col">
+            <TopNav
+              sidebarOpen={sidebarOpen}
+              sidebarSide={sidebarSide}
+              compactViewport={isCompactViewport}
+              onToggleSidebar={toggleSidebar}
+              activeModelId={activeModelId}
+              activeModel={activeModel}
+              modelCatalogStatus={catalogStatus}
+              modelCount={models.length}
+              onToggleModelPalette={toggleModelPalette}
+              hasMessages={(treeView?.activePath.length ?? 0) > 0}
+              splitOpen={splitOpen && (!isCompactViewport || pane === "workspace")}
+              hasReadyArtifact={artifact !== null}
+              onToggleSplit={() => handleToggleSplit()}
+              config={config}
+              gatewayConnected={gatewayConnected}
+              resolvedTheme={resolvedTheme}
+              onToggleQuickTheme={toggleQuickTheme}
+              pendingApprovalCount={pendingApprovals.length}
+            />
+              <div className="flex-1 min-h-0 flex overflow-hidden relative">
               <DualRegionContainer
                 layout={layout}
                 splitOpen={splitOpen}
@@ -758,6 +775,8 @@ export function App() {
                       onReturnToParent={(text) => void actions.handleSend(text, { conversationId: activeConvId, returnToParent: true })} />
                   </section> : side.isOpening && <div role="status" className="m-auto p-4 text-xs text-ink-secondary">{t("common.loading")}</div>}
               />
+              </div>
+              </div>
               {sidebarSide === "right" && sidebarNode}
             </>
           );

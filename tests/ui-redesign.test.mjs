@@ -125,7 +125,8 @@ test("[UI-Sidebar-1] the sidebar leaves conversation space free of skill preset 
     activePresetId: null,
   });
   assert.doesNotMatch(sidebar, /Sidebar preset regression|Card detail/);
-  // UI-04 / ADR-010: the left area lists projects; Skills, Memory and Plugins open from the TopNav Tools menu only.
+  // UI-04 / ADR-010, CREAO-UI-01: the sidebar component itself renders no tool entries; the app
+  // passes in the rows it generates from the tool registry (src/app/SidebarNav.tsx).
   const buttons = [...sidebar.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((match) => match[1].replace(/<[^>]+>/g, "").trim());
   for (const label of ["Skills", "Memory", "Plugins"]) assert.ok(!buttons.includes(label), label);
 });
@@ -147,7 +148,7 @@ test("[UI-Redesign-4] every drawer tool opens from the registry and its words ex
     for (const key of [
       "settings.themePreset", "settings.themePresetDesc", "settings.preset.paper", "settings.preset.paperDesc", "settings.preset.warm", "settings.preset.warmDesc",
       "settings.preset.codex", "settings.preset.codexDesc", "settings.preset.orchid", "settings.preset.orchidDesc",
-      "nav.toolsMenu", "nav.systemMenu", "nav.languageLabel", ...ui.DRAWER_TOOLS.map((tool) => tool.labelKey),
+      "nav.toolsMenu", "nav.more", "nav.languageLabel", ...ui.DRAWER_TOOLS.map((tool) => tool.labelKey),
     ]) {
       assert.ok(Object.hasOwn(dictionary, key), locale + " " + key);
       assert.equal(t(key), dictionary[key]);

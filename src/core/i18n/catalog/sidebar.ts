@@ -13,11 +13,11 @@ export const sidebarCatalog = {
   },
   "sidebar.newChat": {
     en: "New Chat",
-    zhCN: "新建对话",
-    zhTW: "新增對話",
+    zhCN: "新对话",
+    zhTW: "新對話",
   },
   "sidebar.searchPlaceholder": {
-    en: "Search threads…",
+    en: "Search chats…",
     zhCN: "搜索对话…",
     zhTW: "搜尋對話…",
   },
@@ -27,19 +27,29 @@ export const sidebarCatalog = {
     zhTW: "清除搜尋",
   },
   "sidebar.threads": {
-    en: "Threads",
-    zhCN: "对话列表",
-    zhTW: "對話清單",
+    en: "Chats",
+    zhCN: "对话",
+    zhTW: "對話",
+  },
+  "sidebar.searchAria": {
+    en: "Search chats",
+    zhCN: "搜索对话",
+    zhTW: "搜尋對話",
+  },
+  "sidebar.navAria": {
+    en: "Main",
+    zhCN: "主导航",
+    zhTW: "主導覽",
   },
   "sidebar.noMatchingThreads": {
-    en: "No matching threads",
+    en: "No matching chats",
     zhCN: "未找到匹配的对话",
     zhTW: "找不到符合條件的對話",
   },
   "sidebar.noThreadsYet": {
-    en: "No threads yet",
-    zhCN: "暂无对话记录",
-    zhTW: "尚無對話紀錄",
+    en: "No chats yet",
+    zhCN: "暂无对话",
+    zhTW: "尚無對話",
   },
   "sidebar.newChatInWorkspace": {
     en: "New chat in {name}",
