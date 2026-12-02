@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { AccountStatus } from "@/core/bindings";
-import { describeAppError, parseAppError } from "@/core/errors";
+import { parseAppError } from "@/core/errors";
 import { useI18n } from "@/core/i18n";
 import { ipc } from "@/core/transport";
 import { Button } from "@/ui/primitives";
 import { copyToClipboard } from "@/ui/utils";
+import { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";
 
 interface AccountStatusState {
   status: AccountStatus | null;
@@ -26,24 +27,6 @@ export function useAccountStatus(open: boolean): AccountStatusState {
     return () => { current = false; };
   }, [open]);
   return state;
-}
-
-function ErrorNotice({ error, testId }: { error: unknown; testId: string }) {
-  const { t } = useI18n();
-  const view = describeAppError(error, t);
-  return (
-    <div
-      role="alert"
-      data-testid={testId}
-      className="rounded-lg border border-accent-rose/35 bg-[var(--accent-rose-soft)] px-2.5 py-1.5 text-[11px] text-accent-rose flex items-start gap-1.5"
-    >
-      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-      <span className="break-words">
-        {view.summary} {view.nextStep}
-        <span className="ml-1 font-mono text-ink-muted">{view.code}</span>
-      </span>
-    </div>
-  );
 }
 
 interface AccountSectionProps extends AccountStatusState {
@@ -99,10 +82,10 @@ export function AccountSection({ status, loadError, desktop }: AccountSectionPro
           </a>
         ))}
       </div>
-      {loadError != null && <ErrorNotice error={loadError} testId="account-status-error" />}
+      {loadError != null && <SaveErrorNotice error={loadError} testId="account-status-error" />}
       {openError != null && (
         <div className="space-y-1.5">
-          <ErrorNotice error={openError} testId="account-open-error" />
+          <SaveErrorNotice error={openError} testId="account-open-error" />
           {status && parseAppError(openError).code === "ACC-116" && (
             <div className="flex items-center gap-2 text-[11px]">
               <span className="min-w-0 truncate font-mono text-ink-secondary select-all">

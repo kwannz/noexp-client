@@ -37,12 +37,16 @@ async function renderer(t) {
   await mkdir(".test-cache", { recursive: true });
   const bundle = await mkdtemp(path.resolve(".test-cache/account-link-"));
   t.after(() => rm(bundle, { recursive: true, force: true }));
-  const { I18nProvider, AccountSection } = await bundleHarness(bundle, "account-link", [
+  const { I18nProvider, AccountSection, SaveErrorNotice } = await bundleHarness(bundle, "account-link", [
     'export { I18nProvider } from "@/core/i18n";',
     'export { AccountSection } from "@/features/settings/AccountSection";',
+    'export { SaveErrorNotice } from "@/features/settings/SaveErrorNotice";',
   ]);
-  return (locale, props) => renderToStaticMarkup(
-    React.createElement(I18nProvider, { initialLocale: locale }, React.createElement(AccountSection, props)));
+  const wrap = (locale, element) => renderToStaticMarkup(
+    React.createElement(I18nProvider, { initialLocale: locale }, element));
+  const render = (locale, props) => wrap(locale, React.createElement(AccountSection, props));
+  render.notice = (locale, props) => wrap(locale, React.createElement(SaveErrorNotice, props));
+  return render;
 }
 
 test("[EXT-OPEN-01] the Web shell links to the gateway's purchase page from the real account status", async (t) => {
@@ -78,12 +82,17 @@ test("[EXT-OPEN-01] the account section says when the status could not be read a
   const loading = render("en", { status: null, loadError: null, desktop: false });
   assert.ok(loading.includes('aria-busy="true"'), loading);
   assert.ok(!loading.includes("<a "), loading);
-  const failed = render("en", {
-    status: null,
-    loadError: { code: "SRV-500", class: "transient", message: "server unavailable" },
-    desktop: false,
-  });
+  const loadError = { code: "SRV-500", class: "transient", message: "server unavailable" };
+  const failed = render("en", { status: null, loadError, desktop: false });
   assert.ok(failed.includes('role="alert"'), failed);
+  // NC-CL-04: the section reuses the Settings error notice rather than keeping its own copy.
+  const notice = render.notice("en", { error: loadError, testId: "account-status-error" });
+  assert.ok(notice.includes('data-testid="account-status-error"'), notice);
+  assert.ok(failed.includes(notice), `${failed}\n---\n${notice}`);
+  assert.ok(
+    render.notice("en", { error: loadError }).includes('data-testid="settings-save-error"'),
+    "the drawer's save notice keeps its own test id",
+  );
   assert.ok(failed.includes("SRV-500"), failed);
   assert.ok(!failed.includes("<a "), failed);
 });
