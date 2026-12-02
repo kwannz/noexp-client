@@ -8,7 +8,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 use uuid::Uuid;
 
-use crate::secrets::{KeyringProvider, KeyringSecretStore, SecretBackend, KEYRING_SERVICE};
+use crate::secrets::{KeyringSecretStore, SecretBackend};
 use crate::DbResultExt;
 use super::palace_files::PalaceFiles;
 use kernel::{
@@ -771,45 +771,20 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
     }
 }
 
-/// Keychain-backed credential manager for external memory backends (Qdrant, Section 6.6).
-/// Reuses `KeyringSecretStore` so API keys are never persisted in SQLite.
+/// Credential manager for external memory backends (Qdrant, Section 6.6). Each palace's API key
+/// lives in its own restricted secret file under `secrets_dir`, never in SQLite.
 pub struct PalaceSecretStore {
     secrets_dir: PathBuf,
-    provider: Option<Arc<dyn KeyringProvider>>,
 }
 
 impl PalaceSecretStore {
     pub fn new(secrets_dir: impl AsRef<Path>) -> Self {
-        Self {
-            secrets_dir: secrets_dir.as_ref().to_path_buf(),
-            provider: None,
-        }
-    }
-
-    pub fn with_provider(
-        secrets_dir: impl AsRef<Path>,
-        provider: Arc<dyn KeyringProvider>,
-    ) -> Self {
-        Self {
-            secrets_dir: secrets_dir.as_ref().to_path_buf(),
-            provider: Some(provider),
-        }
+        Self { secrets_dir: secrets_dir.as_ref().to_path_buf() }
     }
 
     fn backend_for_palace(&self, palace_id: &str) -> AppResult<KeyringSecretStore> {
         let stem = sanitize_palace_file_stem(palace_id)?;
-        let account = format!("palace_api_key_{stem}");
-        let fallback_path = self.secrets_dir.join(format!(".noexp_palace_{stem}.secret"));
-        if let Some(ref provider) = self.provider {
-            Ok(KeyringSecretStore::with_provider(
-                KEYRING_SERVICE,
-                account,
-                fallback_path,
-                Arc::clone(provider),
-            ))
-        } else {
-            Ok(KeyringSecretStore::for_file_backend(fallback_path))
-        }
+        Ok(KeyringSecretStore::for_file_backend(self.secrets_dir.join(format!(".noexp_palace_{stem}.secret"))))
     }
 
     pub fn get_api_key(&self, palace_id: &str) -> AppResult<Option<Secret>> {
