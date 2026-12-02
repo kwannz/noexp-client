@@ -356,7 +356,36 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
         `pub(crate) fn uses_reexport() -> usize { reexported_and_called() }`,
       ].join("\n"),
     );
+    // A private import names an item without calling it either, single-line or multi-line (CORE-07b).
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "imported.rs"),
+      [
+        `pub fn imported_never_called() -> usize { 9 }`,
+        `pub fn imported_in_block_never_called() -> usize { 10 }`,
+        `pub fn imported_and_called() -> usize { 11 }`,
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(tmp, "crates", "core", "src", "importer.rs"),
+      [
+        `use crate::imported::{imported_never_called, imported_and_called};`,
+        `use crate::imported::{`,
+        `    imported_in_block_never_called,`,
+        `};`,
+        `pub(crate) fn uses_import() -> usize { imported_and_called() }`,
+      ].join("\n"),
+    );
     const exportsReport = await checkTestOnlyPublicExports(tmp, stripRustTestModules);
+    for (const name of ["imported_never_called", "imported_in_block_never_called"]) {
+      assert.ok(
+        exportsReport.findings.some((f) => f.message.includes(`'${name}'`)),
+        `${name}: a name only imported by a private use statement has 0 production callers`,
+      );
+    }
+    assert.ok(
+      !exportsReport.findings.some((f) => f.message.includes("'imported_and_called'")),
+      "an imported fn with a real production call after the use statement is not flagged",
+    );
     assert.ok(
       exportsReport.findings.some((f) => f.message.includes("'reexported_test_only_helper'")),
       "a name listed only inside a multi-line pub use block has 0 production callers",

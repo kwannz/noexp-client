@@ -961,3 +961,9 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 `crates/net/src/qdrant.rs` 的 `search` 只对第一页 500 个点打分，`list` 只在第一页 `max(limit, 200)` 个点里过滤、排序，超出部分静默漏掉。改动：INFRA-01d 导出用的翻页循环提成 `scroll_all(palace_id, room, purpose)`，按 `offset` / `next_page_offset` 每页 1,000 条（`SCROLL_PAGE_SIZE`，原 `EXPORT_PAGE_SIZE` 改名）翻到最后一页；`export_entries`、`search`、`list` 都改用它，只读第一页的 `scroll_entries` 删除。`search` 对整个宫殿（或指定房间）打分，`list` 对整个范围做 `query` 过滤并按 `created_at` 倒序截取。翻页途中集合消失或偏移不前进时报 `AppError::Gateway`，错误里写明是导出、搜索还是列表以及已读条数，不返回部分结果；第一页就 404 仍视为空宫殿。没有保留上限，因此不需要"只搜了部分"的提示。代价：大宫殿的关键词搜索与列表要读完整个集合，耗时随条数线性增长。另为让 `qdrant.rs` 留在 1,000 行以内，其测试模块移到 `crates/net/src/qdrant/tests.rs`（内容不变，播种代码提成 `seed_points` 共用）。
 
 测试（仓库内的本地 Qdrant 协议对端，真实 HTTP 套接字，按点 id 排序并支持 `offset`/`next_page_offset`；被测代码不改）：`qdrant::tests::keyword_search_and_list_reach_entries_scrolled_after_the_first_page` 预置 1,200 条，把唯一含 "zebra" 且最新的条目放在滚动顺序的最后一位，断言 `search("zebra")` 只命中它、`list(None, None, 3)` 第一条是它、`list(Some("notes"), Some("zebra"), 10)` 只返回它。修改前失败（搜索结果为空），修改后通过；INFRA-01d 的导出用例照旧通过。真实 Qdrant 实例本机没有，未做真机验收（缺：可连的 Qdrant 服务与配置了它的宫殿），记为"未测"。
+
+<a id="core-07b-fix"></a>
+
+### CORE-07b 处理（CORE-07）：规则 10 不再把私有 `use` 导入算作调用者
+
+`scripts/check-exports.mjs` 统计 Rust 公开函数的产品调用者时，原来只跳过 `pub use`/`pub(...) use` 语句，私有导入 `use crate::x::{foo}` 那一行仍算 `foo` 的调用者。改动：跳过所有 `use` 语句（私有、`pub`、`pub(...)`，单行或多行，直到语句的 `;`），只有导入之外的出现才计为调用者。失败测试：`tests/check-script.test.mjs` 的规则 10 夹具新增 `imported.rs` 与 `importer.rs`：一个函数只出现在单行私有导入里，一个只出现在多行私有导入块里（修改前均未被报告，断言失败），另一个导入后有真实调用（修改前后都不报告）；修改后通过。修改后在当前仓库运行 `node scripts/check.mjs`，规则 10 没有新报告的函数（0 错误），因此没有需要删除或收窄的公开项。

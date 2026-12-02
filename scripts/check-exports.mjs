@@ -137,15 +137,16 @@ export async function checkTestOnlyPublicExports(rootDir, stripRustTestModules) 
       let prodCount = 0;
       for (const [relPath, prodText] of prodRs) {
         const lines = prodText.split("\n");
-        // A `pub use` re-export names an item without calling it. The statement may span
-        // several lines (`pub use a::{\n  x,\n  y,\n};`), so skip every line up to its `;`.
-        let inReexport = false;
+        // A `use` statement, private import or `pub use` re-export, names an item without
+        // calling it (CORE-07, CORE-07b). It may span several lines (`use a::{\n  x,\n  y,\n};`),
+        // so skip every line up to its `;`.
+        let inUse = false;
         for (let i = 0; i < lines.length; i += 1) {
           if (relPath === item.file && i + 1 === item.line) continue;
           const trimmed = lines[i].trim();
           const code = lines[i].replace(/\/\/.*$/, "");
-          if (inReexport || /^pub(?:\([^)]*\))?\s+use\b/.test(trimmed)) {
-            inReexport = !code.includes(";");
+          if (inUse || /^(?:pub(?:\([^)]*\))?\s+)?use\b/.test(trimmed)) {
+            inUse = !code.includes(";");
             continue;
           }
           if (!trimmed || trimmed.startsWith("//")) continue;
