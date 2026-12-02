@@ -239,6 +239,9 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       const done = useTerminalStore.getState().entries.find((e) => e.execId === entry.execId);
       assert.equal(done.status, "cancelled");
       assert.match(done.failure?.message ?? "", /stopped|still be running|已停止|仍在运行/i, "the outcome of the remote process is said");
+      const stoppedPane = render(ui.TerminalPane, { conversationId: conversation.id, remote: { profileId: host().id, label: "Loopback", dir: canonical } });
+      assert.match(stoppedPane, /the remote command was stopped|the remote command may still be running/, "the pane says whether the remote process is gone");
+      assert.ok(!stoppedPane.includes("Generation was stopped"), "a stopped command is not described as a stopped model reply");
       assert.ok(Date.now() - stopped < 10_000);
       const ps = await store.runCommand(input("ps -axo command | grep -c '[s]leep 30; echo never' || true"));
       assert.equal(ps.stdout.trim(), "0", "the remote process group is gone");
@@ -256,6 +259,7 @@ test("[SSH-01-UI] environment switcher connects, browses, runs, forwards and rel
       const done = useTerminalStore.getState().entries.find((e) => e.execId === entry.execId);
       assert.equal(done.status, "cancelled");
       assert.match(done.failure?.message ?? "", /did not run/);
+      assert.match(render(ui.TerminalPane, { conversationId: conversation.id, remote: { profileId: host().id, label: "Loopback", dir: canonical } }), /did not run/, "the pane says the withdrawn command did not run");
       assert.deepEqual(await ipc.listPendingAsks(), [], "the confirmation is withdrawn");
       assert.equal(await ipc.resolveAsk({ requestId: ask.requestId, approved: true }).catch(() => false), false, "approving afterwards runs nothing");
       await delay(300);

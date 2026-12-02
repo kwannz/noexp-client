@@ -12,8 +12,8 @@ import {
   Terminal as TerminalIcon,
   Trash2,
 } from "lucide-react";
-import { describeErrorSummary } from "@/core/errors";
-import { useI18n } from "@/core/i18n";
+import { describeAppError, describeErrorSummary } from "@/core/errors";
+import { useI18n, type TranslateFn } from "@/core/i18n";
 import { isImeComposing } from "@/ui/ime";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
@@ -282,6 +282,17 @@ export function TerminalPane({
   );
 }
 
+/**
+ * A stopped command already carries the Cancelled badge, so its failure line gives what the
+ * backend said about the stop: for an SSH command, whether the remote process is gone or may
+ * still be running. The general copy for a cancellation describes a stopped model reply.
+ */
+function describeEntryFailure(entry: TerminalEntry, tr: TranslateFn): string | null {
+  if (entry.status !== "cancelled") return describeErrorSummary(entry.failure, tr);
+  const view = describeAppError(entry.failure, tr);
+  return view.detail ?? view.summary;
+}
+
 function TerminalEntryCard({
   entry,
   activeOwner,
@@ -370,7 +381,7 @@ function TerminalEntryCard({
       {entry.failure != null && (
         <div className="flex items-center gap-1.5 font-sans text-[11.5px] text-accent-rose">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          <span className="break-all">{describeErrorSummary(entry.failure, tr)}</span>
+          <span className="break-all">{describeEntryFailure(entry, tr)}</span>
         </div>
       )}
 
