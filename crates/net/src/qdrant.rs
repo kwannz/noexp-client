@@ -16,7 +16,7 @@ use kernel::{
 const QDRANT_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_ROOM: &str = "general";
 
-/// Per-palace Qdrant connection settings resolved dynamically (typically via `Store` + OS keychain in `app/wiring`).
+/// Per-palace Qdrant connection settings resolved dynamically (via `Store` + the per-palace 0600 key file of `PalaceSecretStore` in `app::memory_router`, ADR-017).
 #[derive(Debug, Clone)]
 pub struct QdrantPalaceEndpoint {
     pub base_url: String,

@@ -1,6 +1,7 @@
 //! Composition-root Memory Palace router (`crates/app`, Section 6.6):
 //! - Routes each palace to `EmbeddedSqliteMemoryStore` or `QdrantMemoryStore` by `PalaceConfig.backend`.
-//! - Manages external Qdrant API keys exclusively via `PalaceSecretStore` (keychain / 0600 fallback),
+//! - Manages external Qdrant API keys exclusively via `PalaceSecretStore`: one 0600 file per palace in the
+//!   data directory, never the keychain (ADR-017, the one exception to the single keychain entry),
 //!   never writing plaintext keys into SQLite or returning them to frontend shells.
 //! - Uses keyword search for every palace.
 

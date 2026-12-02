@@ -71,6 +71,9 @@ export const CRATE_CAPABILITY_RULES = [
   { capability: "tauri-shell", crates: ["tauri"], allowedIn: ["desktop"] },
 ];
 
+/** ADR-017: the single secret store's own 0600 fallback and the per-palace key files are the only secret files. */
+const SECRET_FILE_WRITERS = ["crates/store/src/secrets.rs", "crates/store/src/memory/embedded.rs"];
+
 /**
  * Rule 3: `crates/core/src/` downward-only module hierarchy.
  * A module may only import modules with strictly lower rank (or itself).
@@ -252,25 +255,20 @@ export async function checkCrateDependencies(rootDir) {
     }
 
     // Rule 2: process spawning (std::process::Command / tokio::process::Command) is allowed only in `drivers`.
-    if (crateName !== "drivers") {
-      const srcFiles = await walkFiles(path.join(crateDir, "src"));
-      for (const file of srcFiles) {
-        if (path.extname(file) !== ".rs") continue;
-        if (rel(rootDir, file).includes("/tests/")) continue;
-        const raw = await readFile(file, "utf8");
-        const lines = stripRustTestModules(raw);
-        for (let i = 0; i < lines.length; i += 1) {
-          const line = lines[i];
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith("//")) continue;
-          if (processSpawnRe.test(line)) {
-            findings.push({
-              rule: "crate-deps",
-              file: rel(rootDir, file),
-              line: i + 1,
-              message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'`,
-            });
-          }
+    // Keychain capability (ADR-017): a secret file (`for_file_backend`) may only be built by SECRET_FILE_WRITERS.
+    for (const file of await walkFiles(path.join(crateDir, "src"))) {
+      if (path.extname(file) !== ".rs" || rel(rootDir, file).includes("/tests/")) continue;
+      const lines = stripRustTestModules(await readFile(file, "utf8"));
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("//")) continue;
+        const at = { rule: "crate-deps", file: rel(rootDir, file), line: i + 1 };
+        if (crateName !== "drivers" && processSpawnRe.test(line)) {
+          findings.push({ ...at, message: `process spawning is only allowed in crate 'drivers', found in '${crateName}'` });
+        }
+        if (/\bfor_file_backend\s*\(/.test(line) && !SECRET_FILE_WRITERS.includes(at.file)) {
+          findings.push({ ...at, message: `secret files may only be written by ${SECRET_FILE_WRITERS.join(" and ")} (ADR-017); store other keys in the single keychain entry` });
         }
       }
     }

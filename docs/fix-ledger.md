@@ -566,3 +566,9 @@ AUTH-OPEN-01 删除 Web 解锁后，几处测试名与变量仍写着一次性�
 
 FLAKY-FANOUT-01 验证时，全量 Node 三次中一次（316/318）失败于 `tests/side-chat-real.test.mjs` 的 "an explicit side return enters its parent's queue before the original send acknowledgement arrives"，单独运行 20/20 通过。待查是否为测试等待条件依赖时序，或回传排队与发送确认之间存在产品竞态；修复前不计为回归，不放宽超时。
 
+<a id="palace-key-01"></a>
+
+### PALACE-KEY-01：记忆宫殿密钥按宫殿存 0600 文件，记为 AGENTS 唯一例外（ADR-017）
+
+AGENTS.md 要求整个应用在系统钥匙串里只占一个条目、存全部密钥，而 `PalaceSecretStore`（`crates/store/src/memory/embedded.rs`）把每个宫殿的外部（Qdrant）密钥写成数据目录下的 `.noexp_palace_<宫殿 ID>.secret`（`0600`，复用 `KeyringSecretStore::for_file_backend`），从不进钥匙串。2026-12-02 用户决定（D5 选 B）保持现状并作为例外记录。改动：AGENTS.md 钥匙串条目下加一句例外（存什么、存在哪、为何接受、`0600`、其他密钥不得用文件）；`docs/integration-progress.md` 新增 ADR-017（ADR-016 留给发布/灰度网关会话，未写）；更正声称宫殿密钥在钥匙串里的注释与文档：`crates/app/src/memory_router.rs` 模块注释（原为“keychain / 0600 fallback”）、`crates/net/src/qdrant.rs` 的 `QdrantPalaceEndpoint` 注释、README 的外部 Qdrant 一行，`PalaceSecretStore` 注释注明例外。`pnpm check` 的 `crate-deps`（钥匙串能力检查所在处）扩展：产品代码中只有 `crates/store/src/secrets.rs`（唯一条目自身的 `0600` 降级文件）与 `crates/store/src/memory/embedded.rs` 可以调用 `for_file_backend`，其余位置报错；为不超过 1,000 行，进程派生规则与新规则共用同一遍源码扫描，进程派生的判定不变。测试：`tests/check-script.test.mjs` 新增“[PALACE-KEY-01] crate-deps lets only the single secret store and the palace key store build secret files (ADR-017)”，在临时目录构造两个获准文件、注释与 `#[cfg(test)]` 模块中的调用（不报）以及 store 与 app 中的两处越界调用（各报一条，CLI 退出码 1）；用改动前的 `scripts/check.mjs` 运行时该测试失败（越界调用零报告），改动后通过。`crates/app/tests/palace_key_file.rs` 按组合根的接线（`RoutedMemoryStore::open(store, 数据目录/palaces, 数据目录)`）创建 Qdrant 宫殿，断言密钥文件存在、内容为密钥、权限 `0600`，唯一条目（以计数的钥匙串提供者代替真实钥匙串，测试不得触碰用户钥匙串）未被读写且只含网关密钥，数据目录中其他文件（SQLite、WAL、`.noexp_secret`、宫殿库）都不含该密钥，删除宫殿后文件消失；该测试改动前即通过，记录的是现有行为，保留为回归防护。产品行为无变化，真机验收不适用。
+

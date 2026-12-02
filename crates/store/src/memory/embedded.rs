@@ -772,7 +772,8 @@ impl MemoryStore for EmbeddedSqliteMemoryStore {
 }
 
 /// Credential manager for external memory backends (Qdrant, Section 6.6). Each palace's API key
-/// lives in its own restricted secret file under `secrets_dir`, never in SQLite.
+/// lives in its own `0600` secret file under `secrets_dir`, never in SQLite or the keychain: the one
+/// approved exception to the single keychain entry (ADR-017; `pnpm check` limits `for_file_backend` callers).
 pub struct PalaceSecretStore {
     secrets_dir: PathBuf,
 }
