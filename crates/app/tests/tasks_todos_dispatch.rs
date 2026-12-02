@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    Command, RunEvent, TodoItem, TodoPriority, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    Command, RunEvent, TodoItem, TodoPriority, WorkTaskItem, WorkTaskStatus,
 };
+use store::VersionMilestone;
 
 fn blank_task(title: &str) -> WorkTaskItem {
     WorkTaskItem {

@@ -677,9 +677,9 @@ async fn ssh_manager_crud_connect_and_auto_offload() {
         .expect("oversized stdout offloaded");
     assert!(exec.stdout.contains(&format!("fetch_ref(\"{ref_id}\")")));
 
-    let fetched = store.get_stored_output(ref_id).expect("fetch offloaded ref");
+    let fetched = sqlite.get_stored_output(ref_id).expect("fetch offloaded ref");
     assert!(fetched.content.contains(&huge_log));
-    assert_eq!(store.count_stored_outputs().expect("count refs"), 1);
+    assert_eq!(sqlite.count_stored_outputs().expect("count refs"), 1);
 
     // Disconnect
     let disconnected = mgr

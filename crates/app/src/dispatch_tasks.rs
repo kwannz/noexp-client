@@ -4,8 +4,9 @@
 use chrono::Utc;
 
 use kernel::{
-    AppError, AppResult, TodoItem, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    AppError, AppResult, TodoItem, WorkTaskItem, WorkTaskStatus,
 };
+use store::VersionMilestone;
 
 use crate::wiring::AppContext;
 

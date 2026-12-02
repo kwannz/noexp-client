@@ -732,8 +732,9 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_gather_emits_explicit_omission_notices_on_timeout() {
-        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().expect("store"));
-        let conv = store
+        let sqlite = Arc::new(SqliteStore::open_in_memory().expect("store"));
+        let store: Arc<dyn Store> = sqlite.clone();
+        let conv = sqlite
             .create_conversation(Some("timeout test".to_string()), Some(kernel::DEFAULT_MODEL_ID.to_string()), None)
             .expect("conv");
         // A real repository inspected by the real host; a zero workspace budget makes the
@@ -749,7 +750,7 @@ mod tests {
             assert!(status.success(), "git {args:?} failed");
         }
         let tmp_dir_str = repo.path().to_string_lossy().into_owned();
-        let conv = store
+        let conv = sqlite
             .update_conversation_workspace(&conv.id, Some(&tmp_dir_str), None, None)
             .expect("bind ws");
         let config = store.get_config().expect("cfg");

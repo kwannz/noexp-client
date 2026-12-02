@@ -9,10 +9,10 @@ use crate::events::{ModelStreamRequest, SshRawOutput, StreamAttemptError, Stream
 use crate::trace::RunTraceEvent;
 use crate::types::{
     Attachment, BrowserAction, BrowserControlState, BrowserExecResult, BrowserHandOffInfo, BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, CompactionSegment,
-    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, FeedbackReport, FeedbackStatus, GitCheckpoint, GlobalConfig, GuardRuleException,
-    HealthCheckItem, InterruptedRunInfo, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
-    PermissionMode, PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage, ReasoningEffort, RunPhase, ScheduleJob, ScheduleRunRecord, SitePermission, Skill, SshConfigAlias, SshHostConfig,
-    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult, TodoItem, TokenBudget, TokenUsage, UserGuardRule, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    Conversation, ConversationCapability, ConversationPalaceMount, ConversationTreeView, CustomRoleConfig, GitCheckpoint, GlobalConfig, GuardRuleException,
+    HealthCheckItem, MemoryEntry, MemorySearchHit, MessageNode, MessageQueueSnapshot, MessageRole, ModelCalibration, ModelSpec, PalaceConfig,
+    PluginManifest, PluginRecord, PluginToolInfo, QueuedMessage, ReasoningEffort, RunPhase, SitePermission, Skill, SshConfigAlias, SshHostConfig,
+    SshHostState, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest, TerminalExecResult, TokenBudget, TokenUsage, UserGuardRule,
     FanoutSessionView, WorkflowState, WorkspaceStatus,
 };
 
@@ -22,15 +22,6 @@ pub enum WorkspaceProvisionStep {
     Publish([u8; 16]),
     RemoveReceipt([u8; 16]),
     Discard([u8; 16]),
-}
-
-/// Outcome of the most recent real secret/keychain operation (read, write, or delete).
-/// Reported by `diagnose` without re-reading a config flag or performing an extra keychain read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SecretLastOp {
-    NotYetAccessed,
-    Succeeded { op: String, backend: String },
-    Failed { op: String, error_code: String, detail: String },
 }
 
 /// Output buffered by a running assistant at the instant a side chat is opened.
@@ -43,38 +34,22 @@ pub struct StreamingMessageSnapshot {
     pub token_usage: Option<TokenUsage>,
 }
 
-/// 1. Persistent storage & message tree port (`crates/store`).
+/// 1. Storage port for crates that see only `kernel` (`crates/store`); `app` calls `SqliteStore` directly for the rest.
 pub trait Store: Send + Sync {
     fn get_config(&self) -> AppResult<GlobalConfig>;
     fn get_config_without_secret(&self) -> AppResult<GlobalConfig>;
-    fn last_secret_op(&self) -> SecretLastOp;
-    fn save_config(&self, config: &GlobalConfig) -> AppResult<GlobalConfig>;
-    fn deduct_balance(&self, amount_usd: f64) -> AppResult<f64>;
-    fn list_skills(&self) -> AppResult<Vec<Skill>>;
     fn get_skill(&self, skill_id: &str) -> AppResult<Option<Skill>>;
-    fn create_conversation(&self, title: Option<String>, active_model: Option<String>, skill_id: Option<String>) -> AppResult<Conversation>;
-    fn create_conversation_in_workspace(&self, title: Option<String>, active_model: Option<String>, skill_id: Option<String>, workspace_root: &str) -> AppResult<Conversation>;
-    fn list_conversations(&self, query: Option<&str>) -> AppResult<Vec<Conversation>>;
     fn get_conversation(&self, conversation_id: &str) -> AppResult<Conversation>;
     fn update_conversation_meta(&self, conversation_id: &str, title: Option<&str>, active_model: Option<&str>, skill_id: Option<Option<&str>>, rolling_summary: Option<Option<&str>>) -> AppResult<Conversation>;
-    fn rename_conversation(&self, conversation_id: &str, title: &str) -> AppResult<Conversation>;
-    fn update_conversation_model(&self, conversation_id: &str, model: &str) -> AppResult<Conversation>;
-    fn update_conversation_skill(&self, conversation_id: &str, skill_id: Option<&str>) -> AppResult<Conversation>;
-    fn delete_conversation(&self, conversation_id: &str) -> AppResult<bool>;
-    fn insert_message_node(&self, node: &MessageNode) -> AppResult<MessageNode>;
     fn update_message_content_and_usage(&self, message_id: &str, content: &str, reasoning: Option<&str>, token_usage: Option<&TokenUsage>) -> AppResult<MessageNode>;
     fn update_message_reasoning_duration(&self, message_id: &str, duration_ms: Option<u64>) -> AppResult<MessageNode>;
     fn get_message_node(&self, message_id: &str) -> AppResult<MessageNode>;
     fn get_conversation_nodes(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
-    fn set_active_child(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<()>;
     fn delete_message_node(&self, message_id: &str) -> AppResult<bool>;
-    fn set_message_muted(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<MessageNode>;
-    fn save_conversation_draft(&self, conversation_id: &str, text: &str, expected_revision: u32) -> AppResult<crate::StoredChatDraft>;
     fn get_tree_view(&self, conversation_id: &str) -> AppResult<ConversationTreeView>;
     fn get_active_path(&self, conversation_id: &str) -> AppResult<Vec<MessageNode>>;
     #[allow(clippy::too_many_arguments)]
     fn add_message_branch(&self, conversation_id: &str, parent_id: Option<String>, role: MessageRole, model: Option<String>, content: String, reasoning: Option<String>, attachments: Vec<Attachment>, token_usage: Option<TokenUsage>) -> AppResult<MessageNode>;
-    fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView>;
     /// Reads in-memory output inside the fork transaction. The callback must not access storage.
     fn fork_conversation(
         &self,
@@ -82,12 +57,9 @@ pub trait Store: Send + Sync {
         from_message_id: Option<&str>,
         live_messages: &dyn Fn() -> Vec<StreamingMessageSnapshot>,
     ) -> AppResult<Conversation>;
-    fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget>;
     fn get_token_budget(&self, conversation_id: &str) -> AppResult<TokenBudget>;
     fn save_stored_output_for_conversation(&self, conversation_id: Option<&str>, entry: &StoredOutput) -> AppResult<StoredOutput>;
-    fn get_stored_output(&self, ref_id: &str) -> AppResult<StoredOutput>;
     fn get_stored_output_for_conversation(&self, conversation_id: &str, ref_id: &str) -> AppResult<StoredOutput>;
-    fn count_stored_outputs(&self) -> AppResult<usize>;
     fn count_stored_outputs_for_conversation(&self, conversation_id: &str) -> AppResult<usize>;
     fn list_ssh_profiles(&self) -> AppResult<Vec<SshHostConfig>>;
     fn get_ssh_profile(&self, profile_id: &str) -> AppResult<SshHostConfig>;
@@ -95,7 +67,6 @@ pub trait Store: Send + Sync {
     fn delete_ssh_profile(&self, profile_id: &str) -> AppResult<bool>;
     fn list_compaction_segments(&self, conversation_id: &str) -> AppResult<Vec<CompactionSegment>>;
     fn save_compaction_segment(&self, segment: &CompactionSegment) -> AppResult<CompactionSegment>;
-    fn set_compaction_segment_restored(&self, conversation_id: &str, segment_id: &str, restored: bool) -> AppResult<CompactionSegment>;
     fn get_model_calibration(&self, model_id: &str) -> AppResult<Option<ModelCalibration>>;
     fn upsert_model_calibration(&self, calibration: &ModelCalibration) -> AppResult<ModelCalibration>;
     /// Assigns the next per-run sequence in the same write as the append. The input sequence is ignored.
@@ -104,30 +75,16 @@ pub trait Store: Send + Sync {
     #[allow(clippy::too_many_arguments)]
     fn upsert_run_state(&self, run_id: &str, parent_run_id: Option<&str>, conversation_id: &str, assistant_message_id: &str, model_id: &str, phase: RunPhase) -> AppResult<()>;
     fn update_run_tool_state(&self, run_id: &str, tool_name: &str, status: &str) -> AppResult<()>;
-    fn recover_interrupted_runs(&self) -> AppResult<Vec<InterruptedRunInfo>>;
-    fn count_in_progress_runs(&self) -> AppResult<usize>;
-    fn list_interrupted_runs(&self, conversation_id: &str) -> AppResult<Vec<InterruptedRunInfo>>;
-    fn list_palaces(&self) -> AppResult<Vec<PalaceConfig>>;
     fn get_palace(&self, palace_id: &str) -> AppResult<PalaceConfig>;
-    fn save_palace(&self, palace: &PalaceConfig) -> AppResult<PalaceConfig>;
-    fn delete_palace(&self, palace_id: &str) -> AppResult<bool>;
     fn list_conversation_palaces(&self, conversation_id: &str) -> AppResult<Vec<ConversationPalaceMount>>;
-    fn set_conversation_palaces(&self, conversation_id: &str, palace_ids: &[String]) -> AppResult<Vec<ConversationPalaceMount>>;
     fn list_site_permissions(&self, conversation_id: &str) -> AppResult<Vec<SitePermission>>;
     fn grant_site_permission(&self, conversation_id: &str, origin: &str) -> AppResult<SitePermission>;
-    fn revoke_site_permission(&self, conversation_id: &str, origin: &str) -> AppResult<bool>;
     fn list_conversation_capabilities(&self, conversation_id: &str) -> AppResult<Vec<ConversationCapability>>;
     fn grant_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<ConversationCapability>;
-    fn revoke_conversation_capability(&self, conversation_id: &str, capability: CapabilityKind) -> AppResult<bool>;
     fn update_conversation_browser_state(&self, conversation_id: &str, profile_id: Option<Option<&str>>, state: Option<BrowserControlState>, space_id: Option<Option<&str>>) -> AppResult<Conversation>;
-    /// Rebind only if the closed space is still the persisted active one.
-    fn rebind_after_browser_space_release(&self, conversation_id: &str, released: &str, replacement: Option<&str>) -> AppResult<()>;
     // Stage 7 persistence ports
     fn list_plugins(&self) -> AppResult<Vec<PluginRecord>>;
-    fn get_plugin(&self, plugin_id: &str) -> AppResult<PluginRecord>;
     fn upsert_plugin(&self, record: &PluginRecord) -> AppResult<PluginRecord>;
-    fn delete_plugin(&self, plugin_id: &str) -> AppResult<bool>;
-    fn set_plugin_tool_auto_approve(&self, plugin_id: &str, tool_name: &str, auto_approve: bool) -> AppResult<PluginRecord>;
     fn list_user_guard_rules(&self) -> AppResult<Vec<UserGuardRule>>;
     fn save_user_guard_rule(&self, rule: &UserGuardRule) -> AppResult<UserGuardRule>;
     fn delete_user_guard_rule(&self, rule_id: &str) -> AppResult<bool>;
@@ -137,36 +94,9 @@ pub trait Store: Send + Sync {
     fn reset_user_guard_rules_and_exceptions(&self) -> AppResult<()>;
     fn list_custom_roles(&self) -> AppResult<Vec<CustomRoleConfig>>;
     fn save_custom_role(&self, role: &CustomRoleConfig) -> AppResult<CustomRoleConfig>;
-    fn delete_custom_role(&self, role_id: &str) -> AppResult<bool>;
-    // Skills, feedback, monitor, schedules & tasks persistence ports
-    fn save_skill(&self, skill: &Skill) -> AppResult<Skill>;
-    fn delete_skill(&self, skill_id: &str) -> AppResult<bool>;
-    fn increment_skill_usage(&self, skill_id: &str) -> AppResult<()>;
-    fn update_conversation_tags(&self, conversation_id: &str, tags: &[String]) -> AppResult<Conversation>;
-    fn save_feedback(&self, report: &FeedbackReport) -> AppResult<FeedbackReport>;
-    fn list_feedback(&self, status: Option<FeedbackStatus>, tag: Option<&str>, limit: usize) -> AppResult<Vec<FeedbackReport>>;
-    fn update_feedback_status(&self, feedback_id: &str, status: FeedbackStatus) -> AppResult<FeedbackReport>;
     #[allow(clippy::too_many_arguments)]
     fn record_telemetry_metric(&self, event: &str, error_code: Option<&str>, source_file: Option<&str>, source_line: Option<u32>, module_path: Option<&str>, duration_ms: u32, tokens: u32) -> AppResult<()>;
-    fn query_monitor_dashboard(&self, window_hours: u32) -> AppResult<MonitorDashboardSnapshot>;
-    fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>>;
-    fn get_schedule_job(&self, job_id: &str) -> AppResult<ScheduleJob>;
-    fn save_schedule_job(&self, job: &ScheduleJob) -> AppResult<ScheduleJob>;
-    fn delete_schedule_job(&self, job_id: &str) -> AppResult<bool>;
-    fn save_schedule_run(&self, record: &ScheduleRunRecord) -> AppResult<ScheduleRunRecord>;
-    fn list_schedule_runs(&self, job_id: Option<&str>, limit: usize) -> AppResult<Vec<ScheduleRunRecord>>;
-    fn list_todos(&self, include_done: bool, tag: Option<&str>) -> AppResult<Vec<TodoItem>>;
-    fn save_todo(&self, todo: &TodoItem) -> AppResult<TodoItem>;
-    fn delete_todo(&self, todo_id: &str) -> AppResult<bool>;
-    fn list_work_tasks(&self, status: Option<WorkTaskStatus>, assigned_role: Option<&str>, tag: Option<&str>) -> AppResult<Vec<WorkTaskItem>>;
-    fn get_work_task(&self, task_id: &str) -> AppResult<WorkTaskItem>;
-    fn save_work_task(&self, task: &WorkTaskItem) -> AppResult<WorkTaskItem>;
-    fn delete_work_task(&self, task_id: &str) -> AppResult<bool>;
-    fn list_version_milestones(&self) -> AppResult<Vec<VersionMilestone>>;
-    fn save_version_milestone(&self, milestone: &VersionMilestone) -> AppResult<VersionMilestone>;
     // Round 3 v0.4.0 persistence ports: Workspace, Permissions, Checkpoints, Workflow, Terminal history
-    fn update_conversation_workspace(&self, conversation_id: &str, workspace_root: Option<&str>, worktree_path: Option<&str>, worktree_branch: Option<&str>) -> AppResult<Conversation>;
-    fn update_conversation_permission(&self, conversation_id: &str, mode: PermissionMode) -> AppResult<Conversation>;
     fn update_conversation_reasoning_effort(&self, conversation_id: &str, effort: ReasoningEffort) -> AppResult<Conversation>;
     fn pending_workspace_root(&self, conversation_id: &str) -> AppResult<Option<String>>;
     fn provision_workspace(
@@ -175,25 +105,16 @@ pub trait Store: Send + Sync {
         proposed: &str,
         create: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
     ) -> AppResult<Option<String>>;
-    fn discard_workspace_receipts(
-        &self, report_path: Option<&str>, apply: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
-    ) -> AppResult<()>;
-    fn recent_workspace_roots(&self, limit: u32) -> AppResult<Vec<String>>;
-    fn list_git_checkpoints(&self, conversation_id: &str) -> AppResult<Vec<GitCheckpoint>>;
     fn save_git_checkpoint(&self, cp: &GitCheckpoint) -> AppResult<GitCheckpoint>;
     fn get_workflow_state(&self, conversation_id: &str) -> AppResult<Option<WorkflowState>>;
     fn save_workflow_state(&self, state: &WorkflowState) -> AppResult<WorkflowState>;
     fn save_terminal_history(&self, conversation_id: Option<&str>, res: &TerminalExecResult) -> AppResult<()>;
-    fn list_terminal_history(&self, conversation_id: Option<&str>, limit: usize) -> AppResult<Vec<TerminalExecResult>>;
     fn get_hook_approval(&self, workspace_root: &str) -> AppResult<Option<String>>;
     fn save_hook_approval(&self, workspace_root: &str, config_sha256: &str) -> AppResult<()>;
     fn save_fanout_session(&self, session: &FanoutSessionView) -> AppResult<FanoutSessionView>;
     fn get_fanout_session(&self, session_id: Option<&str>, conversation_id: Option<&str>) -> AppResult<Option<FanoutSessionView>>;
-    fn recover_interrupted_fanouts(&self) -> AppResult<Vec<FanoutSessionView>>;
     fn list_message_queue(&self, conversation_id: &str) -> AppResult<MessageQueueSnapshot>;
     fn enqueue_message(&self, conversation_id: &str, content: &str, attachments: &[Attachment]) -> AppResult<QueuedMessage>;
-    fn update_queued_message(&self, message_id: &str, content: &str) -> AppResult<QueuedMessage>;
-    fn delete_queued_message(&self, message_id: &str) -> AppResult<Option<String>>;
     fn claim_queued_message(&self, conversation_id: &str, dispatched_run_id: &str, message_id: Option<&str>) -> AppResult<Option<QueuedMessage>>;
     fn confirm_run_inputs(&self, run_id: &str, assistant_message_id: &str, queued_ids: &[String]) -> AppResult<bool>;
     fn set_message_queue_paused(&self, conversation_id: &str, paused: bool, reason: Option<&str>) -> AppResult<MessageQueueSnapshot>;

@@ -12,6 +12,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
+ts-rs = { version = "10", features = ["no-serde-warnings"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

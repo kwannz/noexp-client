@@ -12,8 +12,9 @@ mod responses;
 use chrono::{Duration as ChronoDuration, Utc};
 use kernel::{
     Command, Conversation, GlobalConfig, RunEvent, Skill, ScheduleJob,
-    ScheduleRunRecord, ScheduleTrigger, SkillCategory,
+    ScheduleTrigger, SkillCategory,
 };
+use store::ScheduleRunRecord;
 use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

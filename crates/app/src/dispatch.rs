@@ -15,7 +15,7 @@ use kernel::{
     AppError, AppResult, AskDecision, AskRequest, BrowserExecRequest, BrowserExecResult,
     BrowserSpaceState, ClientLogEntry, Command, CompactionSegment, Conversation,
     ConversationTreeView, EventSink, GlobalConfig, RunEvent, AskResolvedPayload,
-    MemoryStore, ModelSpec, StoredOutput, RetryMessageRequest,
+    MemoryStore, ModelSpec, StoredOutput, Store, RetryMessageRequest,
     RunTraceEvent, Skill, SendMessageRequest, SshConfigAlias,
     SshExecRequest, SshHostConfig, SshHostSummary, TokenBudget,
     DEFAULT_STORED_OUTPUT_INLINE_CHARS,

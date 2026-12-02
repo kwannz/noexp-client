@@ -16,7 +16,7 @@ use app::AppContext;
 use drivers::EgoLiteDriver;
 use kernel::{
     AppError, BackgroundTaskKind, BackgroundTaskStatus, EventSink, SshDriver, SshExecRequest,
-    SshHostState, Store,
+    SshHostState,
 };
 use local_sshd::LocalSshd;
 use net::HttpModelClient;
@@ -67,7 +67,7 @@ fn cancelling_manual_ssh_stops_the_local_client_and_records_that_remote_work_may
     rt.block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let server = LocalSshd::start(dir.path());
-        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_with_secret_mode(
+        let store = Arc::new(SqliteStore::open_with_secret_mode(
             dir.path().join("ssh_cancel.db"), SecretBackendMode::File,
         ).unwrap());
         let ssh_driver = Arc::new(server.executor());

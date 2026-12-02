@@ -8,10 +8,41 @@ use crate::json_column::decode_or;
 use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{
-    AppError, AppResult, ErrorHotspot, FeedbackReport, FeedbackStatus, MetricBucket,
-    MonitorDashboardSnapshot, VersionMilestone,
-};
+use kernel::{AppError, AppResult, FeedbackStatus};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct FeedbackReport {
+    pub id: String, pub title: String, pub description: String,
+    #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
+    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
+    #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub status: FeedbackStatus,
+    #[serde(default)] pub platform: String, #[serde(default)] pub app_version: String,
+    #[serde(default)] pub diagnostics_json: String, pub created_at: String, pub updated_at: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct ErrorHotspot {
+    pub error_code: String, #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
+    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
+    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
+    pub count: u32, pub last_seen_at: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct MetricBucket { pub label: String, pub run_count: u32, pub error_count: u32, pub total_tokens: u32, pub avg_duration_ms: u32 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct MonitorDashboardSnapshot {
+    pub total_runs: u32, pub failed_runs: u32, pub open_feedback: u32, pub total_tokens: u32, pub avg_run_ms: u32,
+    pub hotspots: Vec<ErrorHotspot>, pub buckets: Vec<MetricBucket>, pub recent_feedback: Vec<FeedbackReport>, pub generated_at: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct VersionMilestone {
+    pub version: String, pub tag: String, pub title: String, pub summary: String, pub released_at: String, #[serde(default)] pub changes: Vec<String>,
+}
 
 fn feedback_status_str(st: FeedbackStatus) -> &'static str {
     match st {

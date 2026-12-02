@@ -17,8 +17,9 @@ use core::SshManager;
 use kernel::{
     AppError, AppResult, BrowserDriver, ErrorClass, HealthCheckItem,
     HealthCheckStatus, HealthProbe, MemoryBackendKind, MemoryStore, ModelClient, PluginHost,
-    PluginStatus, SecretLastOp, Store,
+    PluginStatus,
 };
+use store::{SecretLastOp, SqliteStore};
 
 use crate::wiring::AppContext;
 
@@ -26,7 +27,7 @@ use crate::wiring::AppContext;
 pub struct DiagnoseReport { pub checked_at: String, pub overall: HealthCheckStatus, pub items: Vec<HealthCheckItem> }
 
 struct StoreHealthProbe {
-    store: Arc<dyn Store>,
+    store: Arc<SqliteStore>,
 }
 
 impl HealthProbe for StoreHealthProbe {
@@ -70,7 +71,7 @@ impl HealthProbe for StoreHealthProbe {
 }
 
 struct KeychainHealthProbe {
-    store: Arc<dyn Store>,
+    store: Arc<SqliteStore>,
 }
 
 impl HealthProbe for KeychainHealthProbe {
@@ -129,7 +130,7 @@ impl HealthProbe for KeychainHealthProbe {
 }
 
 struct GatewayHealthProbe {
-    store: Arc<dyn Store>,
+    store: Arc<SqliteStore>,
     model_client: Arc<dyn ModelClient>,
 }
 
@@ -176,7 +177,7 @@ impl HealthProbe for GatewayHealthProbe {
 }
 
 struct MemoryPalacesHealthProbe {
-    store: Arc<dyn Store>,
+    store: Arc<SqliteStore>,
     memory: Arc<dyn MemoryStore>,
 }
 
@@ -289,7 +290,7 @@ impl HealthProbe for SshHealthProbe {
 }
 
 struct PluginsHealthProbe {
-    store: Arc<dyn Store>,
+    store: Arc<SqliteStore>,
     mcp_plugin_host: Arc<drivers::McpStdioPluginHost>,
     plugin_host: Option<Arc<dyn PluginHost>>,
 }

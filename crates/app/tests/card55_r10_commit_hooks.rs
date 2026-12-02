@@ -13,8 +13,9 @@ use tempfile::tempdir;
 use tokio::net::TcpListener;
 
 use app::AppContext;
+use core::prompt::text_gen::CommitMessageDraft;
 use kernel::{
-    AskDecision, Command, CommitMessageDraft, Conversation, EventSink, GlobalConfig, RuleLayer,
+    AskDecision, Command, Conversation, EventSink, GlobalConfig, RuleLayer,
     RunEvent,
 };
 

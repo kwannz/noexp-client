@@ -235,12 +235,12 @@ impl SqliteStore {
             }
         }
         drop(conn);
-        self.discard_abandoned_workspace_receipts(None, create)
+        self.discard_workspace_receipts(None, create)
     }
 
     /// Rows have no conversation foreign key: deletion and release of the filesystem receipt
     /// are separate commits. Delete each row transactionally with its own idempotent cleanup.
-    pub(crate) fn discard_abandoned_workspace_receipts(
+    pub fn discard_workspace_receipts(
         &self, report_path: Option<&str>, apply: &dyn Fn(&str, WorkspaceProvisionStep) -> AppResult<()>,
     ) -> AppResult<()> {
         let mut conn = self.lock_conn()?;
@@ -405,6 +405,7 @@ impl SqliteStore {
         Ok(())
     }
 
+    // integration-test-hook: crates/core/tests/permissions_terminal.rs
     pub fn list_terminal_history(
         &self,
         conversation_id: Option<&str>,

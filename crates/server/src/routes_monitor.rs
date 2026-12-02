@@ -9,7 +9,8 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use kernel::{AppError, FeedbackReport, FeedbackStatus};
+use app::FeedbackReport;
+use kernel::{AppError, FeedbackStatus};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

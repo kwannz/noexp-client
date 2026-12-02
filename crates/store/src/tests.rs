@@ -45,12 +45,6 @@ fn schema_init_config_balance_and_presets() {
         .expect_err("non-http gateway URL should fail");
     assert!(matches!(bad_err, AppError::InvalidInput(_)));
 
-    let after_deduct = store.deduct_balance(1.25).expect("deduct balance");
-    assert!((after_deduct - 8.75).abs() < 1e-9);
-
-    let clamped = store.deduct_balance(100.0).expect("clamp balance at zero");
-    assert!((clamped - 0.0).abs() < 1e-9);
-
     // Re-open from disk to confirm persistence.
     drop(store);
     let reopened = SqliteStore::open_with_secret_mode(&db_path, crate::SecretBackendMode::File).expect("reopen sqlite store");
@@ -59,7 +53,7 @@ fn schema_init_config_balance_and_presets() {
     assert_eq!(persisted.api_key, "sk-test-12345");
     assert!(persisted.has_api_key);
     assert_eq!(persisted.api_key_hint.as_deref(), Some("sk-...2345"));
-    assert!((persisted.balance_usd - 0.0).abs() < 1e-9);
+    assert!((persisted.balance_usd - 10.0).abs() < 1e-9);
 
     // Clean up test credential from host keychain/fallback.
     let mut cleared = persisted;

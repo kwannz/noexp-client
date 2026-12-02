@@ -9,7 +9,7 @@ mod responses;
 use core::compile_prompt;
 use kernel::{
     EventSink, GlobalConfig, RunEvent, RunPhase, MessageNode, MessageRole,
-    SendMessageRequest, DEFAULT_MODEL_ID,
+    SendMessageRequest, Store, DEFAULT_MODEL_ID,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

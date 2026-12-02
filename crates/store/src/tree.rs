@@ -16,6 +16,16 @@ const DEFAULT_SYSTEM_PROTOCOL: &str = "You are noexp, a precise, helpful AI assi
 Follow user instructions carefully, respect context constraints, keep responses clear and well-structured, \
 and use fenced code blocks with explicit language tags when outputting code or previewable artifacts.";
 
+impl SqliteStore {
+    pub fn switch_branch(&self, conversation_id: &str, parent_id: &str, child_id: &str) -> AppResult<ConversationTreeView> {
+        TreeEngine::new(self.clone()).switch_branch(conversation_id, parent_id, child_id)
+    }
+
+    pub fn set_message_muted_and_budget(&self, conversation_id: &str, message_id: &str, muted: bool) -> AppResult<TokenBudget> {
+        TreeEngine::new(self.clone()).set_message_muted(conversation_id, message_id, muted)
+    }
+}
+
 #[derive(Clone)]
 pub struct TreeEngine {
     store: SqliteStore,

@@ -8,7 +8,16 @@ use crate::json_column::decode_or;
 use crate::skills::normalize_tags;
 use crate::sqlite::SqliteStore;
 use crate::DbResultExt;
-use kernel::{AppError, AppResult, ScheduleJob, ScheduleRunRecord, ScheduleTrigger};
+use kernel::{AppError, AppResult, ScheduleJob, ScheduleTrigger};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
+pub struct ScheduleRunRecord {
+    pub id: String, pub job_id: String, #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
+    pub status: String, #[serde(default)] pub summary: String, #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
+    pub started_at: String, #[serde(default)] #[ts(optional = nullable)] pub finished_at: Option<String>, #[serde(default)] pub duration_ms: u32,
+}
 
 impl SqliteStore {
     pub fn list_schedule_jobs(&self) -> AppResult<Vec<ScheduleJob>> {

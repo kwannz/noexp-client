@@ -11,7 +11,7 @@ use drivers::{
 };
 use kernel::{
     AppError, AppResult, BrowserDriver, ComputerDriver, EventSink, RunEvent, MemoryStore, ModelClient,
-    PluginHost, SshDriver, Store, WorkspaceHost,
+    PluginHost, SshDriver, WorkspaceHost,
 };
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
@@ -24,7 +24,8 @@ use crate::memory_router::RoutedMemoryStore;
 /// for both `desktop` (Tauri) and `server` (HTTP) shells.
 #[derive(Clone)]
 pub struct AppContext {
-    pub store: Arc<dyn Store>,
+    /// The one store; it coerces to `Arc<dyn Store>` wherever `core` takes the port.
+    pub store: Arc<SqliteStore>,
     pub model_client: Arc<dyn ModelClient>,
     pub browser: Arc<dyn BrowserDriver>,
     pub approval_gate: Arc<AskGate>,
@@ -82,7 +83,7 @@ impl AppContext {
         };
         let sqlite = SqliteStore::open_with_secret_mode(db_path_ref, secret_mode)?;
         sqlite.recover_published_workspaces(&core::guard::workspace_files::create_reserved_directory)?;
-        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let store = Arc::new(sqlite);
         let test_mode = kernel::test_mode()?;
         #[cfg(not(feature = "test-gateway"))]
         let model_client = HttpModelClient::production()?;
@@ -132,8 +133,7 @@ impl AppContext {
     }
 
     pub fn open_in_memory() -> AppResult<Self> {
-        let sqlite = SqliteStore::open_in_memory()?;
-        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let store = Arc::new(SqliteStore::open_in_memory()?);
         let model_client: Arc<dyn ModelClient> = Arc::new(HttpModelClient::production()?);
         let browser: Arc<dyn BrowserDriver> =
             Arc::new(EgoLiteDriver::new(EgoLiteConfig::test_isolated()));
@@ -142,7 +142,7 @@ impl AppContext {
     }
 
     pub fn with_ports(
-        store: Arc<dyn Store>,
+        store: Arc<SqliteStore>,
         model_client: Arc<dyn ModelClient>,
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
@@ -160,7 +160,7 @@ impl AppContext {
     }
 
     pub fn with_ports_and_dirs(
-        store: Arc<dyn Store>,
+        store: Arc<SqliteStore>,
         model_client: Arc<dyn ModelClient>,
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
@@ -172,7 +172,7 @@ impl AppContext {
     }
 
     fn compose(
-        store: Arc<dyn Store>,
+        store: Arc<SqliteStore>,
         model_client: Arc<dyn ModelClient>,
         browser: Arc<dyn BrowserDriver>,
         ssh_driver: Arc<dyn SshDriver>,
@@ -247,7 +247,7 @@ impl AppContext {
             let _sequenced = ssh_log.publish(event);
         });
         let ssh = Arc::new(
-            SshManager::new(Arc::clone(&store), ssh_driver).with_status_sink(ssh_status_sink),
+            SshManager::new(store.clone(), ssh_driver).with_status_sink(ssh_status_sink),
         );
         let data_dir = secrets_dir.as_ref().to_path_buf();
         // R2 + R5 Startup Orphan Worktree Cleanup: remove any lingering `<data_dir>/worktrees/*`
@@ -283,7 +283,7 @@ impl AppContext {
         });
         let runner = RunEngine::new(
             Arc::clone(&model_client),
-            Arc::clone(&store),
+            store.clone(),
             Arc::clone(&browser),
             Arc::clone(&approval_gate),
             Arc::clone(&ssh),

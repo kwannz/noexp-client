@@ -19,7 +19,7 @@ impl SqliteStore {
         read_draft(&conn, conversation_id)
     }
 
-    pub(crate) fn save_draft(&self, conversation_id: &str, text: &str, expected_revision: u32) -> AppResult<StoredChatDraft> {
+    pub fn save_conversation_draft(&self, conversation_id: &str, text: &str, expected_revision: u32) -> AppResult<StoredChatDraft> {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).db()?;
         let current = read_draft(&tx, conversation_id)?;

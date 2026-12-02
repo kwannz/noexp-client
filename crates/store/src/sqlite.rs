@@ -295,7 +295,7 @@ impl SqliteStore {
 
     /// Returns the recorded outcome of the most recent real secret/keychain operation
     /// without touching the OS keychain or reading a stale config flag.
-    pub fn last_secret_op(&self) -> kernel::SecretLastOp {
+    pub fn last_secret_op(&self) -> crate::SecretLastOp {
         self.secrets.last_op()
     }
 
@@ -460,28 +460,6 @@ impl SqliteStore {
         .db()?;
         drop(conn);
         self.get_config()
-    }
-
-    pub fn deduct_balance(&self, amount_usd: f64) -> AppResult<f64> {
-        if !amount_usd.is_finite() || amount_usd < 0.0 {
-            return Err(AppError::InvalidInput(
-                "deduction amount must be a non-negative finite number".to_string(),
-            ));
-        }
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction().db()?;
-        let current: f64 = tx.query_row(
-            "SELECT balance_usd FROM global_config WHERE id = 1",
-            [],
-            |row| row.get(0),
-        ).db()?;
-        let updated = (current - amount_usd).max(0.0);
-        tx.execute(
-            "UPDATE global_config SET balance_usd = ?1 WHERE id = 1",
-            params![updated],
-        ).db()?;
-        tx.commit().db()?;
-        Ok(updated)
     }
 
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {

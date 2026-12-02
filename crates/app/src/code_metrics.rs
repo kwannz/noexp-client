@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernel::{
-    AppError, AppResult, ErrorClass, Store, WorkTaskStatus,
+    AppError, AppResult, ErrorClass, WorkTaskStatus,
 };
+use store::SqliteStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
 pub struct ReuseMetric { pub module_path: String, pub import_count: u32, pub lines: u32 }
@@ -382,7 +383,7 @@ fn compute_rule17_score(root: &Path, max_file_loc: u32, test_loc: u32) -> u8 {
 /// `DetailedWorkspaceMetrics` breakdown alongside the frozen kernel `CodeMetricsSnapshot`.
 pub fn collect_detailed_workspace_metrics(
     root: &Path,
-    store: Option<&dyn Store>,
+    store: Option<&SqliteStore>,
 ) -> AppResult<DetailedWorkspaceMetrics> {
     let mut rust_files = Vec::new();
     let mut ts_files = Vec::new();
@@ -584,7 +585,7 @@ pub fn collect_detailed_workspace_metrics(
 }
 
 /// Canonical entry point for `AppContext::get_code_metrics` (wired in Phase 3B).
-pub fn collect_workspace_metrics(root: &Path, store: &dyn Store) -> AppResult<CodeMetricsSnapshot> {
+pub fn collect_workspace_metrics(root: &Path, store: &SqliteStore) -> AppResult<CodeMetricsSnapshot> {
     Ok(collect_detailed_workspace_metrics(root, Some(store))?.snapshot)
 }
 

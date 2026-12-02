@@ -6,11 +6,10 @@ use serde::Deserialize;
 use tokio::sync::watch;
 
 use kernel::{
-    AppError, AppResult, CommitMessageDraft,
+    AppError, AppResult,
     ErrorClass, GlobalConfig, MessageNode, MessageRole, ModelClient, ModelStreamRequest,
     Skill,
 };
-
 
 use crate::context::stored_output::clip_chars;
 use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_block};
@@ -18,6 +17,9 @@ use crate::prompt::templates::{sanitize_single_line_metadata, wrap_untrusted_blo
 pub const MAX_COMMIT_STAT_CHARS: usize = 6_000;
 pub const MAX_COMMIT_PATCH_CHARS: usize = 40_000;
 const AUX_TEXT_GEN_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize, ts_rs::TS)] #[serde(rename_all = "camelCase")]
+pub struct CommitMessageDraft { pub subject: String, pub body: String, pub model: String }
 
 /// Maximum total character budget for `format_title_context` including `<untrusted_history>` tags (M8 / R14d).
 pub const MAX_TITLE_CONTEXT_CHARS: usize = 8_000;

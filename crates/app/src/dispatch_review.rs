@@ -14,13 +14,13 @@ use uuid::Uuid;
 use core::guard::mode_policy::{require_mode_capability, ModeCapability};
 use core::guard::AskOutcome;
 use core::prompt::text_gen::{
-    generate_branch_name_via_gateway, generate_commit_message_via_gateway,
+    generate_branch_name_via_gateway, generate_commit_message_via_gateway, CommitMessageDraft,
 };
 use core::run::hooks::{run_pre_commit_hooks, HookExecutionContext};
 use kernel::{
-    AppError, AppResult, AskKind, AskRequest, CommitMessageDraft, Conversation, ErrorClass,
+    AppError, AppResult, AskKind, AskRequest, Conversation, ErrorClass,
     EventSink, MessageNode, MessageRole, RiskCategory, RuleLayer, RunErrorPayload,
-    RunEvent, StructuredDiff,
+    RunEvent, Store, StructuredDiff,
 };
 
 use crate::wiring::AppContext;

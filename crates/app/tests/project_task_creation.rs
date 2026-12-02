@@ -3,7 +3,7 @@
 //! command and leaves no conversation behind.
 
 use app::{AppContext, SecretBackendMode};
-use kernel::AppResult;
+use kernel::{AppResult, Store};
 use serde_json::{json, Value};
 
 async fn create(ctx: &AppContext, root: Option<&std::path::Path>) -> AppResult<Value> {

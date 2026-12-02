@@ -436,4 +436,14 @@ impl SqliteStore {
         ).db()?;
         self.get_conversation(conversation_id)
     }
+
+    /// Rebind only if the closed space is still the persisted active one.
+    pub fn rebind_after_browser_space_release(&self, conversation_id: &str, released: &str, replacement: Option<&str>) -> AppResult<()> {
+        self.lock_conn()?.execute(
+            "UPDATE conversations SET browser_space_id = ?1, browser_control_state = 'idle', updated_at = ?2
+             WHERE id = ?3 AND browser_space_id = ?4",
+            params![replacement, Utc::now().to_rfc3339(), conversation_id, released],
+        ).db()?;
+        Ok(())
+    }
 }

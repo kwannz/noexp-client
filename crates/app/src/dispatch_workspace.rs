@@ -18,7 +18,7 @@ use core::guard::mode_policy::{mode_allows, ModeCapability};
 use core::run::hooks::{approve_workspace_hooks_for_dir, list_workspace_hooks_for_dir, WorkspaceHookSummary};
 use kernel::{
     AppError, AppResult, AskRequest, AskKind, BackgroundTaskKind, BackgroundTaskStatus,
-    Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent,
+    Conversation, ErrorClass, EventSink, GitCheckpoint, RunEvent, Store,
     StoredOutput, PermissionMode, RiskCategory, RuleLayer, RunTraceEvent, SandboxAvailability,
     TerminalExecRequest, TerminalExecResult, TerminalSandboxPolicy, TerminalStreamChunkPayload,
     WorkflowStage, WorkflowState, WorkspaceHost, WorkspaceStatus,

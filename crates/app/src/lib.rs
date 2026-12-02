@@ -39,5 +39,5 @@ pub use logging::{
 pub use net::update_transport;
 pub use preview::{PREVIEW_SANDBOX_CSP, PREVIEW_SANDBOX_HTML};
 pub use scheduler::{spawn_scheduler_loop, SchedulerHandle, DEFAULT_SCHEDULER_POLL_SECS};
-pub use store::{InstanceLock, SecretBackendMode, DEFAULT_DB_FILE_NAME};
+pub use store::{FeedbackReport, InstanceLock, SecretBackendMode, DEFAULT_DB_FILE_NAME};
 pub use wiring::AppContext;

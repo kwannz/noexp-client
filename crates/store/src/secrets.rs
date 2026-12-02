@@ -4,9 +4,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kernel::{AppError, AppResult, ErrorClass, SecretLastOp};
+use kernel::{AppError, AppResult, ErrorClass};
 
 use crate::instance_lock::InstanceLock;
+
+/// Outcome of the most recent real secret/keychain operation (read, write, or delete).
+/// Reported by `diagnose` without re-reading a config flag or performing an extra keychain read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretLastOp {
+    NotYetAccessed,
+    Succeeded { op: String, backend: String },
+    Failed { op: String, error_code: String, detail: String },
+}
 
 pub const KEYRING_SERVICE: &str = "ai.noexp.workspace";
 pub const DEFAULT_KEYRING_ACCOUNT: &str = "gateway_api_key";

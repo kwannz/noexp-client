@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use app::AppContext;
 use kernel::{
-    Command, Conversation, FeedbackReport, FeedbackStatus, RunEvent, MonitorDashboardSnapshot,
-    Skill, ScheduleJob, ScheduleRunRecord, ScheduleTrigger, SkillCategory, TodoItem,
-    TodoPriority, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    Command, Conversation, FeedbackStatus, RunEvent,
+    Skill, ScheduleJob, ScheduleTrigger, SkillCategory, TodoItem,
+    TodoPriority, WorkTaskItem, WorkTaskStatus,
 };
+use store::{FeedbackReport, MonitorDashboardSnapshot, ScheduleRunRecord, VersionMilestone};
 
 #[test]
 fn goal_phase1a_split_dispatchers_cover_feedback_monitor_skills_schedules_todos_tasks_and_versions() {

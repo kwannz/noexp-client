@@ -14,15 +14,14 @@ use core::context::recall::{sanitize_memory_content, DEFAULT_MEMORY_ROOM};
 use kernel::{
     AppError, AppResult, EventSink, RunEvent, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MemoryStore, PalaceConfig,
-    Store,
 };
 use net::{QdrantMemoryStore, QdrantPalaceEndpoint};
-use store::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
+use store::{EmbeddedSqliteMemoryStore, PalaceSecretStore, SqliteStore};
 
 /// Dual-backend Memory Palace router coordinating `EmbeddedSqliteMemoryStore`, `QdrantMemoryStore`,
 /// and `PalaceSecretStore`.
 pub struct RoutedMemoryStore {
-    store: Arc<dyn Store>,
+    store: Arc<SqliteStore>,
     embedded: Arc<EmbeddedSqliteMemoryStore>,
     qdrant: Arc<QdrantMemoryStore>,
     secrets: Arc<PalaceSecretStore>,
@@ -30,7 +29,7 @@ pub struct RoutedMemoryStore {
 
 impl RoutedMemoryStore {
     pub fn open(
-        store: Arc<dyn Store>,
+        store: Arc<SqliteStore>,
         palaces_dir: impl AsRef<Path>,
         secrets_dir: impl AsRef<Path>,
     ) -> AppResult<Self> {

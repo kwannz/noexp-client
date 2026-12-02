@@ -16,9 +16,10 @@ use core::orchestrate::cron::compute_next_trigger_rfc3339;
 use core::prompt::skill_and_role::compose_skill_and_role_prompt;
 use kernel::{
     AppError, AppResult, BackgroundTaskKind, BackgroundTaskStatus, ErrorClass, EventSink, RunEvent,
-    RunPhase, RunTraceEvent, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    RunPhase, RunTraceEvent, ScheduleJob, ScheduleTrigger,
     SendMessageRequest,
 };
+use store::ScheduleRunRecord;
 
 use crate::wiring::AppContext;
 

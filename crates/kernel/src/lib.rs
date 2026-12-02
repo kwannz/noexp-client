@@ -20,7 +20,7 @@ pub use events::{
 };
 pub use ports::{
     BrowserDriver, HealthProbe, LogSink, MemoryStore, ModelClient, PluginHost,
-    SandboxAvailability, SecretLastOp, SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost, WorkspaceProvisionStep, WorktreeMergeOutcome,
+    SandboxAvailability, SshDriver, Store, StreamingMessageSnapshot, TerminalSandboxPolicy, WorkspaceHost, WorkspaceProvisionStep, WorktreeMergeOutcome,
 };
 pub use secret::Secret;
 pub use text::{

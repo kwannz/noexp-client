@@ -2,7 +2,8 @@
 
 use chrono::Utc;
 
-use kernel::{AppResult, ScheduleJob, ScheduleRunRecord};
+use kernel::{AppResult, ScheduleJob};
+use store::ScheduleRunRecord;
 
 use crate::scheduler::{compute_next_run_at, execute_schedule_job};
 use crate::wiring::AppContext;

@@ -435,37 +435,6 @@ pub struct HealthCheckItem {
 // --- Goal v0.3.0 Contracts: Feedback, Monitor, Schedules, Todos, Tasks, Code Metrics, Versions ---
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum FeedbackStatus { #[default] Open, Triaged, Resolved }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct FeedbackReport {
-    pub id: String, pub title: String, pub description: String,
-    #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
-    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub conversation_id: Option<String>,
-    #[serde(default)] pub tags: Vec<String>, #[serde(default)] pub status: FeedbackStatus,
-    #[serde(default)] pub platform: String, #[serde(default)] pub app_version: String,
-    #[serde(default)] pub diagnostics_json: String, pub created_at: String, pub updated_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct ErrorHotspot {
-    pub error_code: String, #[serde(default)] #[ts(optional = nullable)] pub source_file: Option<String>,
-    #[serde(default)] #[ts(optional = nullable)] pub source_line: Option<u32>,
-    #[serde(default)] #[ts(optional = nullable)] pub module_path: Option<String>,
-    pub count: u32, pub last_seen_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct MetricBucket { pub label: String, pub run_count: u32, pub error_count: u32, pub total_tokens: u32, pub avg_duration_ms: u32 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct MonitorDashboardSnapshot {
-    pub total_runs: u32, pub failed_runs: u32, pub open_feedback: u32, pub total_tokens: u32, pub avg_run_ms: u32,
-    pub hotspots: Vec<ErrorHotspot>, pub buckets: Vec<MetricBucket>, pub recent_feedback: Vec<FeedbackReport>, pub generated_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct VersionMilestone {
-    pub version: String, pub tag: String, pub title: String, pub summary: String, pub released_at: String, #[serde(default)] pub changes: Vec<String>,
-}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScheduleTrigger { Interval { secs: u32 }, Cron { expr: String }, Once { #[serde(rename = "runAt")] run_at: String } }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
@@ -481,12 +450,6 @@ pub struct ScheduleJob {
     #[serde(default)] #[ts(optional = nullable)] pub last_run_at: Option<String>,
     #[serde(default)] #[ts(optional = nullable)] pub last_status: Option<String>,
     #[serde(default)] pub run_count: u32, #[serde(default)] pub updated_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")]
-pub struct ScheduleRunRecord {
-    pub id: String, pub job_id: String, #[serde(default)] #[ts(optional = nullable)] pub run_id: Option<String>,
-    pub status: String, #[serde(default)] pub summary: String, #[serde(default)] #[ts(optional = nullable)] pub error_code: Option<String>,
-    pub started_at: String, #[serde(default)] #[ts(optional = nullable)] pub finished_at: Option<String>, #[serde(default)] pub duration_ms: u32,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")]
 pub enum TodoPriority { Low, #[default] Medium, High, Urgent }
@@ -571,7 +534,6 @@ pub struct BackgroundTaskInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffHunk { pub header: String, pub lines: Vec<DiffLine> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct DiffFile { pub path: String, pub status: String, pub additions: u32, pub deletions: u32, pub hunks: Vec<DiffHunk> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct StructuredDiff { pub scope: String, pub is_git_repo: bool, #[ts(optional = nullable)] pub base_ref: Option<String>, #[ts(optional = nullable)] pub head_ref: Option<String>, #[ts(optional = nullable)] pub notice: Option<String>, pub files: Vec<DiffFile> }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct CommitMessageDraft { pub subject: String, pub body: String, pub model: String }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct FanoutBranchSummary { pub branch_id: String, pub model_id: String, pub branch_name: String, pub worktree_path: String, pub status: String, pub reply: String, #[serde(default)] #[ts(optional = nullable)] pub error: Option<String>, #[serde(default)] pub verification_status: String, #[serde(default)] pub diff: String, #[serde(default)] pub changed_files: Vec<String>, #[serde(default)] #[ts(optional = nullable)] pub prompt_tokens: Option<u32>, #[serde(default)] #[ts(optional = nullable)] pub completion_tokens: Option<u32>, #[serde(default)] #[ts(optional = nullable)] pub total_tokens: Option<u32>, #[serde(default)] #[ts(type = "number")] pub duration_ms: u64 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct FanoutSessionView { pub session_id: String, pub conversation_id: String, pub workspace_root: String, pub prompt: String, pub base_checkpoint_id: String, pub base_sha: String, pub status: String, #[serde(default)] #[ts(optional = nullable)] pub merged_branch_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub pre_merge_checkpoint_id: Option<String>, #[serde(default)] #[ts(optional = nullable)] pub merge_outcome: Option<crate::ports::WorktreeMergeOutcome>, #[serde(default)] pub branches: Vec<FanoutBranchSummary>, pub created_at: String, pub updated_at: String }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "snake_case")] pub enum QueuedMessageStatus { #[default] Pending, AwaitingConfirmation, Dispatched, Completed, Cancelled }

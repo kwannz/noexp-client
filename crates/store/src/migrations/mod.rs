@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(tagged.tags, vec!["research".to_string(), "p0".to_string()]);
 
         let fb = reopened
-            .save_feedback(&kernel::FeedbackReport {
+            .save_feedback(&crate::FeedbackReport {
                 id: String::new(),
                 title: "Gateway timeout".to_string(),
                 description: "Hit timeout on stream".to_string(),
@@ -592,7 +592,7 @@ mod tests {
             .expect("save schedule job");
         assert_eq!(reopened.list_schedule_jobs().expect("list jobs").len(), 1);
         reopened
-            .save_schedule_run(&kernel::ScheduleRunRecord {
+            .save_schedule_run(&crate::ScheduleRunRecord {
                 id: String::new(),
                 job_id: job.id.clone(),
                 run_id: Some("run-s1".to_string()),

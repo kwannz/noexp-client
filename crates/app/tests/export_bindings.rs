@@ -1,5 +1,5 @@
 //! The one TypeScript binding export for every `#[derive(TS)]` type: kernel's shared contracts
-//! plus the types owned by `core` and `app` (`pnpm gen:bindings` runs this test).
+//! plus the types owned by `core`, `store` and `app` (`pnpm gen:bindings` runs this test).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
 use kernel::WorkspaceFileEntry;
 use core::prompt::compiler::PromptEnhanceResult;
+use core::prompt::text_gen::CommitMessageDraft;
 use core::run::hooks::WorkspaceHookSummary;
 use core::run::prepare::RunStartedResponse;
 use core::run::role_resolution::AgentRoleInfo;
@@ -20,9 +21,9 @@ use kernel::{
     Attachment, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskStatus, BrowserAction,
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
-    Command, CommitMessageDraft, CompactionLevel, CompactionSegment, Conversation,
+    Command, CompactionLevel, CompactionSegment, Conversation,
     ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
-    DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, ErrorHotspot, FeedbackReport, FeedbackStatus,
+    DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, FeedbackStatus,
     ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,
     ComputerPermissionState, ComputerPermissions, ComputerScreenshotRequest,
     ComputerScreenshotResult, ComputerSnapshotRequest, ComputerSnapshotResult, ComputerStatus,
@@ -30,18 +31,19 @@ use kernel::{
     GitCheckpoint, GlobalConfig, GuardRuleException,
     HealthCheckItem, HealthCheckStatus, InterruptedRunInfo, MemoryBackendKind, MemoryEntry,
     MemoryRememberedPayload, MemorySearchHit, MemorySource, MessageNode, MessageQueueSnapshot,
-    MessageRole, MetricBucket, ModelCalibration, ModelSpec, MonitorDashboardSnapshot, PalaceConfig,
+    MessageRole, ModelCalibration, ModelSpec, PalaceConfig,
     PermissionMode, PluginManifest, PluginRecord, PluginStatus, PluginToolInfo,
     QueuedMessage, QueuedMessageStatus, ReasoningEffort, RetryMessageRequest, RiskCategory, RuleLayer, RunAttemptResetPayload,
     RunDeltaPayload, RunDonePayload, RunErrorPayload, RunEvent, RunPhase, RunPhasePayload,
-    RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleRunRecord, ScheduleTrigger,
+    RunTraceEvent, RunUsagePayload, ScheduleJob, ScheduleTrigger,
     SendMessageRequest, SitePermission, Skill, SkillCategory, SshConfigAlias, SshExecRequest,
     SshHostConfig, SshHostState, SshHostSummary, SshPortForward, StoredOutput, StructuredDiff, TerminalExecRequest,
     TerminalExecResult, TerminalStreamChunkPayload, TodoItem, TodoPriority, TokenBudget,
-    TokenUsage, UserGuardRule, UserRuleAction, VersionMilestone, WorkTaskItem, WorkTaskStatus,
+    TokenUsage, UserGuardRule, UserRuleAction, WorkTaskItem, WorkTaskStatus,
     WorkflowPlanStep, WorkflowStage, WorkflowState, WorkspaceStatus,
     WorktreeMergeOutcome, FanoutBranchSummary, FanoutSessionView, WorkspaceEntryOp,
 };
+use store::{ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, ScheduleRunRecord, VersionMilestone};
 use ts_rs::TS;
 
 fn export_all_to_dir(dir: &Path) {

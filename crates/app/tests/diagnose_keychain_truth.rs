@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use app::diagnose::DiagnoseReport;
-use kernel::{Command, HealthCheckStatus, RunEvent, Store};
+use kernel::{Command, HealthCheckStatus, RunEvent};
 use store::{KeyringProvider, KeyringSecretStore, SecretBackend, SqliteStore};
 use tempfile::tempdir;
 
@@ -65,7 +65,7 @@ fn diagnose_keychain_reports_last_real_op_without_extra_keychain_reads() {
         ));
         let sqlite = SqliteStore::open_with_secret_backend(&db_path, secret_store)
             .expect("open sqlite with counting keyring");
-        let store: Arc<dyn Store> = Arc::new(sqlite);
+        let store = Arc::new(sqlite);
 
         // The gateway probe must never reach the real NOEXP gateway: the shared fixture points the
         // real HTTP client at a closed loopback port and keeps the SSH probe isolated; only the

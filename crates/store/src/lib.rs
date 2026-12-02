@@ -29,8 +29,10 @@ mod workspace;
 pub use instance_lock::{InstanceLock, DEFAULT_DB_FILE_NAME};
 pub use memory::{EmbeddedSqliteMemoryStore, PalaceSecretStore};
 pub use builtin_skills::default_skills;
+pub use feedback_monitor::{ErrorHotspot, FeedbackReport, MetricBucket, MonitorDashboardSnapshot, VersionMilestone};
+pub use schedules::ScheduleRunRecord;
 pub use secrets::{
-    KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode,
+    KeyringProvider, KeyringSecretStore, MemorySecretStore, SecretBackend, SecretBackendMode, SecretLastOp,
 };
 pub use sqlite::SqliteStore;
 pub use tree::TreeEngine;

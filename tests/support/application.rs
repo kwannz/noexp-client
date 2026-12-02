@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, path::Path, sync::Arc};
 use app::AppContext;
 use drivers::{EgoLiteConfig, EgoLiteDriver, SystemSshExecutor};
-use kernel::{BrowserDriver, GatewayTransport, GlobalConfig, Store};
+use kernel::{BrowserDriver, GatewayTransport, GlobalConfig};
 use net::HttpModelClient;
 use store::{SecretBackendMode, SqliteStore};
 
@@ -9,7 +9,7 @@ use store::{SecretBackendMode, SqliteStore};
 #[derive(Default)]
 pub struct Ports {
     /// Default: a temporary SQLite file with the file credential backend.
-    pub store: Option<Arc<dyn Store>>,
+    pub store: Option<Arc<SqliteStore>>,
     /// Default: an isolated ego-lite driver.
     pub browser: Option<Arc<dyn BrowserDriver>>,
 }

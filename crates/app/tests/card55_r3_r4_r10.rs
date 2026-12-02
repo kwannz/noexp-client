@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tempfile::tempdir;
 
 use app::AppContext;
-use kernel::{sha256_hex, Command, Conversation, EventSink, GitCheckpoint, StructuredDiff};
+use kernel::{sha256_hex, Command, Conversation, EventSink, GitCheckpoint, Store, StructuredDiff};
 
 fn run_git_sync(dir: &Path, args: &[&str]) -> String {
     let out = StdCommand::new("git")
