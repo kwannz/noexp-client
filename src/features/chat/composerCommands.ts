@@ -1,5 +1,5 @@
-// CREAO-03: the composer's local commands. A command opens a surface of this app; it is never sent
-// to the model. Its `run` is present only when the parent supplied that surface for this chat.
+// CREAO-03: the composer's local commands. A command opens a surface of this app; a command at the
+// start of the caret's line is not sent to the model (a `/word` on another line is sent as text). Its `run` is present only when the parent supplied that surface for this chat.
 import type { TranslationKey } from "@/core/i18n";
 
 export interface ComposerCommand {
