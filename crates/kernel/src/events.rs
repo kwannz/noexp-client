@@ -53,6 +53,8 @@ pub struct TerminalStreamChunkPayload {
     pub stream: String, pub chunk: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct RunUsagePayload { pub run_id: String, pub conversation_id: String, pub message_id: String, pub turn: u32, #[ts(optional = nullable, type = "number | null")] pub input_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub output_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub context_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub context_window: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub conversation_input_tokens: Option<u64>, #[ts(optional = nullable, type = "number | null")] pub conversation_output_tokens: Option<u64>, #[serde(default)] #[ts(optional = nullable, type = "number | null")] pub seq: Option<u64> }
+/// A desktop (computer use) operation started (`active`) or ended; drives the visible indicator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct ComputerControlPayload { #[ts(optional = nullable)] pub run_id: Option<String>, pub conversation_id: String, pub active: bool, pub action: String, #[ts(optional = nullable)] pub app: Option<String> }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)] #[serde(rename_all = "camelCase")] pub struct ConversationTitleUpdatedPayload { pub conversation_id: String, pub title: String, pub needs_refinement: bool }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -92,6 +94,7 @@ run_events! {
     "run:usage" => UsageUpdate(RunUsagePayload),
     "conversation:title_updated" => ConversationTitleUpdated(ConversationTitleUpdatedPayload),
     "conversation:workspace_created" => ConversationWorkspaceCreated(ConversationWorkspaceCreatedPayload),
+    "computer:control" => ComputerControl(ComputerControlPayload),
 }
 
 impl RunEvent {
@@ -101,7 +104,7 @@ impl RunEvent {
             Self::AttemptReset(p) => Some(p.run_id.as_str()), Self::Done(p) => Some(p.run_id.as_str()), Self::Error(p) => Some(p.run_id.as_str()), Self::UsageUpdate(p) => Some(p.run_id.as_str()),
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
             | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_) => None,
+            | Self::ConversationWorkspaceCreated(_) | Self::ComputerControl(_) => None,
         }
     }
     pub fn seq(&self) -> Option<u64> {
@@ -110,7 +113,7 @@ impl RunEvent {
             Self::AttemptReset(p) => p.seq, Self::Done(p) => p.seq, Self::Error(p) => p.seq, Self::UsageUpdate(p) => p.seq,
             Self::AskRequired(_) | Self::AskResolved(_) | Self::BrowserSpaceUpdated(_) | Self::SshStatusUpdated(_)
             | Self::MemoryRemembered(_) | Self::BackgroundTaskUpdated(_) | Self::TerminalStreamChunk(_) | Self::QueueUpdated(_) | Self::ConversationTitleUpdated(_)
-            | Self::ConversationWorkspaceCreated(_) => None,
+            | Self::ConversationWorkspaceCreated(_) | Self::ComputerControl(_) => None,
         }
     }
 }

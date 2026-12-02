@@ -52,6 +52,7 @@ fn wire_samples() -> Vec<(&'static str, Value)> {
         ("run:usage", with(run_ids(), json!({"turn": 1}))),
         ("conversation:title_updated", json!({"conversationId": "c1", "title": "t", "needsRefinement": false})),
         ("conversation:workspace_created", json!({"conversationId": "c1", "workspaceRoot": "/w"})),
+        ("computer:control", json!({"runId": null, "conversationId": "c1", "active": true, "action": "click", "app": "Calculator"})),
     ]
 }
 

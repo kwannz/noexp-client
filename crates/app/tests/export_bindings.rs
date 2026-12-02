@@ -23,7 +23,7 @@ use kernel::{
     BrowserControlState, BrowserExecRequest, BrowserExecResult, BrowserHandOffInfo,
     BrowserProfileInfo, BrowserSpaceState, BrowserSpaceStatus, CapabilityKind, ClientLogEntry,
     CompactionLevel, CompactionSegment, Conversation,
-    ConversationCapability, ConversationPalaceMount, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
+    ConversationCapability, ConversationPalaceMount, ComputerControlPayload, ConversationTitleUpdatedPayload, ConversationWorkspaceCreatedPayload, ConversationTreeView, CustomRoleConfig,
     DiffFile, DiffHunk, DiffLine, DirectDelegation, ErrorClass, FeedbackStatus,
     ComputerAction, ComputerActionRequest, ComputerActionResult, ComputerBounds,
     ComputerPermissionState, ComputerPermissions, ComputerScreenshotRequest,
@@ -166,6 +166,7 @@ fn export_all_to_dir(dir: &Path) {
     MessageQueueSnapshot::export_all_to(dir).expect("export MessageQueueSnapshot");
     TerminalStreamChunkPayload::export_all_to(dir).expect("export TerminalStreamChunkPayload");
     ConversationWorkspaceCreatedPayload::export_all_to(dir).expect("export ConversationWorkspaceCreatedPayload");
+    ComputerControlPayload::export_all_to(dir).expect("export ComputerControlPayload");
     ConversationTitleUpdatedPayload::export_all_to(dir).expect("export ConversationTitleUpdatedPayload");
 
     RunPhasePayload::export_all_to(dir).expect("export RunPhasePayload");

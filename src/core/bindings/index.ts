@@ -30,6 +30,7 @@ export type { ComputerAction } from "./ComputerAction";
 export type { ComputerActionRequest } from "./ComputerActionRequest";
 export type { ComputerActionResult } from "./ComputerActionResult";
 export type { ComputerBounds } from "./ComputerBounds";
+export type { ComputerControlPayload } from "./ComputerControlPayload";
 export type { ComputerPermissions } from "./ComputerPermissions";
 export type { ComputerPermissionState } from "./ComputerPermissionState";
 export type { ComputerScreenshotRequest } from "./ComputerScreenshotRequest";

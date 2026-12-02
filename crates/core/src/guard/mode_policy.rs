@@ -23,6 +23,7 @@ use crate::guard::workspace_sandbox::{
 pub const RULE_PLAN_READONLY: &str = "perm.plan_readonly";
 pub const RULE_PLAN_READONLY_CMD: &str = "perm.plan_readonly_cmd";
 pub const RULE_PLAN_READONLY_SUBSYSTEM: &str = "perm.plan_readonly_subsystem";
+pub const RULE_PLAN_COMPUTER: &str = "perm.plan_computer";
 pub const RULE_COLLABORATE_WRITE: &str = "perm.collaborate_write";
 pub const RULE_COMMAND_CONFIRM: &str = "perm.command_confirm";
 pub const RULE_ARBITRARY_CODE: &str = "perm.arbitrary_code";
@@ -313,6 +314,9 @@ pub enum ModeCapability {
     FileWrite,
     /// Create a Git commit and run its `pre_commit` hooks (`PRM-012`).
     GitCommit,
+    /// Desktop input, accessibility-tree observation or a whole-display capture (`PRM-015`).
+    /// Plan keeps only a screenshot of one authorised window.
+    ComputerInput,
 }
 
 impl ModeCapability {
@@ -329,6 +333,11 @@ impl ModeCapability {
                 "Git commit and pre_commit hooks are disabled in Plan mode.",
                 RULE_PLAN_READONLY_CMD,
             ),
+            Self::ComputerInput => (
+                "PRM-015",
+                "Plan mode only allows a screenshot of one authorised desktop window. Switch to Collaborate or YOLO to operate or inspect desktop apps.",
+                RULE_PLAN_COMPUTER,
+            ),
         }
     }
 }
@@ -336,7 +345,10 @@ impl ModeCapability {
 /// Whether `mode` may exercise `capability`.
 pub fn mode_allows(mode: PermissionMode, capability: ModeCapability) -> bool {
     match (mode, capability) {
-        (PermissionMode::Plan, ModeCapability::FileWrite | ModeCapability::GitCommit) => false,
+        (
+            PermissionMode::Plan,
+            ModeCapability::FileWrite | ModeCapability::GitCommit | ModeCapability::ComputerInput,
+        ) => false,
         (PermissionMode::Collaborate | PermissionMode::Yolo, _) => true,
     }
 }

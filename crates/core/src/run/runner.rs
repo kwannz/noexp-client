@@ -39,6 +39,7 @@ use crate::run::limits::{
     DEFAULT_RUN_MAX_DURATION, MAX_SELF_HEAL_RETRIES,
 };
 use crate::run::loop_guard::LoopGuard;
+use crate::tools::computer_control::ComputerControl;
 use crate::context::{history_before_reply, RunHistory};
 use crate::run::protocol_helpers::response_input;
 use crate::run::background_cmd::BackgroundCommandManager;
@@ -129,6 +130,7 @@ pub struct RunEngine {
     pub(crate) workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub(crate) data_dir: Option<std::path::PathBuf>,
     pub(crate) computer: Option<Arc<dyn ComputerDriver>>,
+    pub(crate) computer_control: Arc<ComputerControl>,
     pub(crate) concurrency: Arc<AdaptiveConcurrency>,
     pub(crate) sub_run_slots: Arc<tokio::sync::Semaphore>,
     pub(crate) resource_locks: Arc<KeyedResourceLocks>,
@@ -169,6 +171,7 @@ impl RunEngine {
             workspace_host: None,
             data_dir: None,
             computer: None,
+            computer_control: Arc::new(ComputerControl::default()),
             concurrency: Arc::new(AdaptiveConcurrency::default()),
             sub_run_slots: Arc::new(tokio::sync::Semaphore::new(DEFAULT_SUB_RUN_CONCURRENCY)),
             resource_locks,
@@ -209,6 +212,24 @@ impl RunEngine {
 
     pub fn computer_driver(&self) -> Option<&dyn ComputerDriver> {
         self.computer.as_deref()
+    }
+
+    /// Window grants and in-flight desktop operations shared by model tools and desktop IPC.
+    pub fn computer_control(&self) -> &ComputerControl {
+        &self.computer_control
+    }
+
+    /// Global stop (M7): cancels every run that used desktop control, every in-flight desktop
+    /// operation (including approval waits) and the driver's active process.
+    /// Returns how many runs or operations were stopped.
+    pub async fn stop_computer_control(&self) -> AppResult<usize> {
+        let runs = self.computer_control.stop_all();
+        let cancelled_runs = runs.iter().filter(|run_id| self.cancel_run(run_id)).count();
+        let driver_stopped = match self.computer.as_deref() {
+            Some(driver) => driver.cancel_active().await?,
+            None => false,
+        };
+        Ok(cancelled_runs + usize::from(driver_stopped))
     }
 
     pub fn with_wakeup_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
@@ -654,6 +675,8 @@ impl RunEngine {
         let grounding_ledger = Arc::new(Mutex::new(RunGroundingLedger::new()));
         let _ledger_guard = register_run_ledger(&self.run_ledgers, &prepared.run_id, &grounding_ledger);
         let mut strict_grounding_retried = false;
+        // Desktop screenshots are single-use model input: replaced after the turn that saw them.
+        let mut shown_images: Vec<usize> = Vec::new();
 
         maybe_create_turn_checkpoint(
             self,
@@ -687,6 +710,10 @@ impl RunEngine {
                 .instrument(t_span.clone())
                 .await;
             t_span.record("duration_ms", turn_started_at.elapsed().as_millis() as u64);
+            for idx in shown_images.drain(..) {
+                input[idx] = json!({"role": "user", "content": [{"type": "input_text",
+                    "text": "[A desktop screenshot was shown for one turn here and then discarded.]"}]});
+            }
 
             let output = match turn_output {
                 Ok(out) => out,
@@ -801,7 +828,7 @@ impl RunEngine {
                 )
                 .await;
 
-            let (executed_calls, loop_limit_tail) = match batch {
+            let (executed_calls, mut loop_limit_tail) = match batch {
                 TurnBatchSchedule::Executed {
                     results,
                     batch_tainted,
@@ -819,6 +846,7 @@ impl RunEngine {
             };
 
             let mut need_tool_refresh = false;
+            let mut screenshots: Vec<String> = Vec::new();
             for executed in executed_calls {
                 let tc = executed.tc;
                 let step = executed.step;
@@ -868,6 +896,15 @@ impl RunEngine {
                         need_tool_refresh = true;
                         payload
                     }
+                    Ok(ToolExecOutcome::Screenshot { output: shot_output, image_data_url, digest }) => {
+                        record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
+                        trace.record(RunPhase::ExecutingTool, turn, 0, step, "tool_done", None, format!("tool={} duration_ms={tool_elapsed_ms}", tc.name));
+                        if let Err(limit) = loop_guard.record_screenshot(digest) {
+                            loop_limit_tail.get_or_insert((limit, output.tool_calls.len()));
+                        }
+                        screenshots.push(image_data_url);
+                        shot_output
+                    }
                     Ok(ToolExecOutcome::Output(raw)) => {
                         record_run_tool_state(self.store.as_ref(), &prepared.run_id, &tc.name, "completed");
                         record_tool_untrusted_if_needed(&self.untrusted_corpus, &prepared.conversation_id, &tc.name, &raw, &mut untrusted_sources);
@@ -890,6 +927,10 @@ impl RunEngine {
                 };
 
                 input.push(json!({ "type": "function_call_output", "call_id": tc.id, "output": tool_text }));
+            }
+            for image in screenshots {
+                shown_images.push(input.len());
+                input.push(json!({"role": "user", "content": [{"type": "input_image", "image_url": image}]}));
             }
 
             if let Some((loop_err, exceeded_idx)) = loop_limit_tail {

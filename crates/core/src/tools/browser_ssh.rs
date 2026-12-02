@@ -648,6 +648,9 @@ pub(crate) enum ToolExecOutcome {
     Cancelled(Option<String>),
     HandedOff(BrowserHandOffInfo),
     PlanSubmitted(String),
+    /// A desktop screenshot: text output for the call plus the image, attached to the next model
+    /// turn only. `digest` lets the run notice a screen that stopped changing.
+    Screenshot { output: String, image_data_url: String, digest: u64 },
     CapabilityGranted {
         capability: CapabilityKind,
         reason: String,
@@ -945,6 +948,7 @@ mod tests {
             ToolExecOutcome::Cancelled(_)
             | ToolExecOutcome::HandedOff(_)
             | ToolExecOutcome::PlanSubmitted(_)
+            | ToolExecOutcome::Screenshot { .. }
             | ToolExecOutcome::CapabilityGranted { .. } => {
                 panic!("expected ToolExecOutcome::Output for owner fetch_ref")
             }

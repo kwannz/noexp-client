@@ -197,6 +197,7 @@ fn authenticated_http_omits_native_desktop_commands() {
             json!({"cmd": "list_computer_windows", "args": {"app": protected_app}}),
             json!({"cmd": "snapshot_computer", "args": {"req": {"app": protected_app}}}),
             json!({"cmd": "capture_computer_screenshot", "args": {"req": {"app": protected_app}}}),
+            json!({"cmd": "stop_computer_control"}),
             json!({"cmd": "execute_computer_action", "args": {
                 "conversationId": "http-boundary-test",
                 "req": {"app": protected_app, "action": {"type": "focus", "targetRef": "@test:e1"}}

@@ -5,6 +5,13 @@ use serde_json::Value;
 
 use kernel::{AppError, AppResult};
 
+use crate::tools::computer_tools::COMPUTER_ACT_TOOL_NAME;
+
+/// M7: one run may deliver at most this many desktop actions.
+pub const MAX_COMPUTER_ACTIONS_PER_RUN: u32 = 30;
+/// M7: this many identical consecutive screenshots mean the screen stopped changing.
+pub const MAX_IDENTICAL_SCREENSHOTS: u32 = 3;
+
 pub use crate::run::limits::{
     DEFAULT_LOOP_MAX_REPEAT_SIGNATURE, DEFAULT_LOOP_MAX_STEPS, DEFAULT_RUN_MAX_DURATION,
 };
@@ -21,6 +28,8 @@ pub struct LoopGuard {
     pub started_at: Instant,
     pub step: u32,
     pub repeat_counts: HashMap<String, usize>,
+    computer_actions: u32,
+    last_screenshot: Option<(u64, u32)>,
 }
 
 impl Default for LoopGuard {
@@ -46,6 +55,8 @@ impl LoopGuard {
             started_at: Instant::now(),
             step: 0,
             repeat_counts: HashMap::new(),
+            computer_actions: 0,
+            last_screenshot: None,
         }
     }
 
@@ -77,6 +88,15 @@ impl LoopGuard {
             )));
         }
 
+        if tool_name.trim() == COMPUTER_ACT_TOOL_NAME {
+            self.computer_actions = self.computer_actions.saturating_add(1);
+            if self.computer_actions > MAX_COMPUTER_ACTIONS_PER_RUN {
+                return Err(AppError::LoopBroken(format!(
+                    "Desktop control stopped: this run reached its limit of {MAX_COMPUTER_ACTIONS_PER_RUN} desktop actions"
+                )));
+            }
+        }
+
         let normalized = normalize_tool_args(raw_args);
         let signature = format!("{}::{normalized}", tool_name.trim());
         let count = self.repeat_counts.entry(signature).or_insert(0);
@@ -87,6 +107,21 @@ impl LoopGuard {
                 tool_name.trim(),
                 *count,
                 self.max_repeat_signature
+            )));
+        }
+        Ok(())
+    }
+
+    /// Records a delivered desktop screenshot; the third identical one in a row stops the run.
+    pub fn record_screenshot(&mut self, digest: u64) -> AppResult<()> {
+        let repeats = match self.last_screenshot {
+            Some((last, count)) if last == digest => count.saturating_add(1),
+            _ => 1,
+        };
+        self.last_screenshot = Some((digest, repeats));
+        if repeats >= MAX_IDENTICAL_SCREENSHOTS {
+            return Err(AppError::LoopBroken(format!(
+                "Desktop control stopped: the last {MAX_IDENTICAL_SCREENSHOTS} screenshots were identical, so the screen is not changing"
             )));
         }
         Ok(())
@@ -132,5 +167,33 @@ fn canonical_json(value: &Value) -> String {
                 other.to_string()
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_delivers_at_most_thirty_desktop_actions() {
+        let mut guard = LoopGuard::new(500, 500);
+        for n in 0..MAX_COMPUTER_ACTIONS_PER_RUN {
+            guard.record_step(COMPUTER_ACT_TOOL_NAME, &format!("{{\"n\":{n}}}")).expect("within the cap");
+            guard.record_step("computer_screenshot", &format!("{{\"n\":{n}}}")).expect("screenshots are not actions");
+        }
+        let err = guard.record_step(COMPUTER_ACT_TOOL_NAME, "{\"n\":31}").expect_err("31st action");
+        assert!(matches!(err, AppError::LoopBroken(_)));
+        assert!(err.to_string().contains("30 desktop actions"), "{err}");
+    }
+
+    #[test]
+    fn three_identical_screenshots_in_a_row_stop_the_run() {
+        let mut guard = LoopGuard::default();
+        guard.record_screenshot(1).expect("first");
+        guard.record_screenshot(1).expect("second");
+        guard.record_screenshot(2).expect("changed screen resets the count");
+        guard.record_screenshot(2).expect("second of the new screen");
+        let err = guard.record_screenshot(2).expect_err("third identical");
+        assert!(err.to_string().contains("3 screenshots were identical"), "{err}");
     }
 }

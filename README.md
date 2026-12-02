@@ -183,7 +183,7 @@ The existing conversation store owns the directory binding. Renaming a chat, con
 
 ### Computer Use (`agent-desktop`, acceptance incomplete)
 
-The desktop integration exists, and HTTP rejection has executable coverage. Per-application approval, verified input targets, screenshot lifetime, Plan restrictions and the global stop shortcut still need completion and controlled native acceptance. The implementation details below do not constitute the M7 safety sign-off; see the current status table before using this capability.
+The desktop integration exists, and HTTP rejection has executable coverage. Per-window approval, verified input targets, screenshot lifetime, Plan restrictions, the action limits and the global stop shortcut are implemented and covered by automated tests against a local agent-desktop protocol program; controlled native acceptance on a real desktop session (two test apps, OS permissions, physical stop-key latency, macOS/Windows/Linux) is still open. The implementation details below do not constitute the M7 safety sign-off; see the current status table before using this capability.
 
 - Install `agent-desktop` (`vercel-labs/agent-desktop`) on your `PATH` (e.g. `/opt/homebrew/bin/agent-desktop`) or set `AGENT_DESKTOP_BIN`. In the native Tauri app, open the **Desktop** panel (`ComputerPane`) to inspect runtime availability, OS accessibility/screen-recording permissions, open windows, incremental accessibility-tree snapshots (`@ref` + `treeDiff`), and screenshots. HTTP sessions do not expose desktop controls or computer capability requests.
 - Agents obtain `computer_observe`, `computer_act`, and `computer_screenshot` only after you approve `request_capability(computer)` for the conversation.
@@ -191,6 +191,12 @@ The desktop integration exists, and HTTP rejection has executable coverage. Per-
   - **Incremental `treeDiff`**: caches per-window baselines so repeat snapshots return structural diffs rather than full trees.
   - **Post-action `suspectedNoop` detection**: verifies post-action accessibility deltas and reports `suspectedNoop` if the UI did not change.
   - **Desktop privacy rules** block recognized terminal, password-manager, keychain, system-settings and payment applications, as well as windows with protected payment or credential titles (`CMP-040`). The window list omits protected entries. System quit, lock and wipe shortcuts (`CMP-041`) and forced close (`CMP-042`) have separate fixed rules.
+  - **Per-window approval**: the first access to an app window asks through the **Ask** card, even in YOLO. Approval names the app, its process and the window; another app, or the same app's window after it is closed and reopened, asks again. The window is checked again after the approval wait (`CMP-046`), and a click whose receiving window cannot be proven is refused (`CMP-045`). A whole-display screenshot needs every visible window approved (`CMP-047`).
+  - **Plan mode** offers only `computer_screenshot` of one approved window; input, accessibility observation and whole-display capture are refused (`PRM-015`).
+  - **Screenshots** are downscaled to a long edge of at most 1568 px, attached to the next model turn only as untrusted image input, and never written to stored outputs, the run trace or logs.
+  - **Limits and trajectory**: a run stops at its 31st desktop action and after 3 identical screenshots in a row; each action is written to the run trace (action, app, window, coordinates), never screenshot bytes.
+  - **Visible indicator and global stop**: while noexp operates a desktop app a banner names the app and action with a Stop button; **Ctrl+Alt+Shift+Esc** stops desktop control from anywhere, including while an approval is pending.
+  - **Malformed driver data** (a window list that is not a list of well-formed windows, an unknown permission state, a snapshot without an id or tree, a non-PNG screenshot) fails with `CMP-068` instead of reading as empty.
   - **Foreground escalation confirmation**: runs strictly headless in the background by default; escalating to foreground physical input (`--headed`, pointer/focus actions, or untargeted key presses), opening background context menus/dialogs, or clicking high-risk labels requires explicit confirmation through the unified **Ask** card.
 
 ### OpenSSH Remote Execution

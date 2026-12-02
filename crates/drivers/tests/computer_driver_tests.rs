@@ -498,9 +498,71 @@ async fn driver_verifies_tree_diff_token_reduction_suspected_noop_and_headless_f
         .await
         .expect("screenshot");
     assert_eq!(shot.mime_type, "image/png");
-    assert_eq!(shot.width, Some(320));
-    assert_eq!(shot.height, Some(480));
+    // The size is read from the delivered PNG itself, not from the envelope's claim.
+    assert_eq!(shot.width, Some(1));
+    assert_eq!(shot.height, Some(1));
     assert!(!shot.base64_png.is_empty());
+}
+
+#[cfg(unix)]
+#[path = "../../../tests/support/agent_desktop_peer.rs"]
+mod peer;
+
+/// INT-M7-07: malformed external data fails at the protocol boundary instead of reading as an
+/// empty or unknown state.
+#[cfg(unix)]
+#[tokio::test]
+async fn malformed_desktop_payloads_fail_explicitly_at_the_protocol_boundary() {
+    let dir = tempdir().expect("tempdir");
+    let desktop = peer::DesktopPeer::start(dir.path(), vec![peer::window("w-1", "Calculator", "Calculator", 10, true)]);
+    let driver = desktop.driver();
+    assert_eq!(driver.list_windows(None).await.expect("well-formed list").len(), 1);
+
+    for (label, raw) in [
+        ("windows object instead of array", serde_json::json!({"windows": []})),
+        ("window without app_name", serde_json::json!([{"id": "w-1", "title": "x"}])),
+        ("non-string app", serde_json::json!([{"id": "w-1", "app_name": 42}])),
+        ("empty window id", serde_json::json!([{"id": " ", "app_name": "Calculator"}])),
+        ("boolean field as string", serde_json::json!([{"id": "w-1", "app_name": "A", "visible": "yes"}])),
+        ("bounds without width", serde_json::json!([{"id": "w-1", "app_name": "A", "bounds": {"x": 0, "y": 0, "height": 1}}])),
+    ] {
+        desktop.update(|state| state["rawListWindows"] = raw);
+        let err = driver.list_windows(None).await.expect_err(label);
+        assert_eq!(err.code(), "CMP-068", "{label}: {err}");
+    }
+
+    desktop.update(|state| {
+        state.as_object_mut().expect("state").remove("rawListWindows");
+        state["permissions"] = serde_json::json!({"accessibility": {"state": "sorta"}});
+    });
+    let err = driver.status().await.expect_err("unrecognised permission state");
+    assert_eq!(err.code(), "CMP-068", "{err}");
+    desktop.update(|state| state["permissions"] = serde_json::json!({"accessibility": {"state": "granted"}}));
+    let status = driver.status().await.expect("absent states read as unknown");
+    assert_eq!(status.permissions.accessibility, ComputerPermissionState::Granted);
+    assert_eq!(status.permissions.automation, ComputerPermissionState::Unknown);
+}
+
+/// M7 image rule: the delivered screenshot's long edge is at most 1568 px, and the reported
+/// scale maps delivered pixels back to screen points.
+#[cfg(unix)]
+#[tokio::test]
+async fn oversized_screenshots_are_downscaled_to_the_long_edge_limit() {
+    use base64::Engine;
+    let dir = tempdir().expect("tempdir");
+    let desktop = peer::DesktopPeer::start(dir.path(), vec![peer::window("w-1", "Calculator", "Calculator", 10, true)]);
+    desktop.update(|state| state["screenshot"] = serde_json::json!({"width": 3136, "height": 1960}));
+    let shot = desktop
+        .driver()
+        .screenshot(&ComputerScreenshotRequest { window_id: Some("w-1".into()), ..Default::default() })
+        .await
+        .expect("screenshot");
+    assert_eq!((shot.width, shot.height), (Some(1568), Some(980)));
+    assert_eq!(shot.scale_factor, Some(1.0), "a 2x capture halved to fit is one pixel per point");
+    let png = base64::engine::general_purpose::STANDARD.decode(&shot.base64_png).expect("base64");
+    assert_eq!(&png[1..4], b"PNG");
+    let dims = (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()));
+    assert_eq!(dims, (1568, 980), "the PNG header itself must carry the bounded size");
 }
 
 /// Run explicitly with the display name and window ID of a dedicated, already-open test app.

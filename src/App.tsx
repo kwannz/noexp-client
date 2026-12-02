@@ -27,6 +27,7 @@ import { extractErrorMessage } from "@/ui/utils";
 import { type ToastMessage } from "@/app/ErrorToast";
 import { requestSettingsClose } from "@/features/settings/SettingsDrawer";
 import { AppDrawers } from "@/app/AppDrawers";
+import { ComputerControlIndicator } from "@/features/computer/ComputerControlIndicator";
 import { DualRegionContainer } from "@/app/DualRegionContainer";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { useRunEvents } from "@/app/useRunEvents";
@@ -804,6 +805,8 @@ export function App() {
         approvals={floatingApprovals}
         onResolve={handleResolveApproval}
       />
+
+      <ComputerControlIndicator />
 
       <AppDrawers
         onCloseDrawer={handleCloseDrawer}

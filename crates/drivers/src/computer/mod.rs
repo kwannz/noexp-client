@@ -1,4 +1,5 @@
 pub mod driver;
+mod image;
 mod protocol;
 pub mod tree_diff;
 

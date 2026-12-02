@@ -29,6 +29,7 @@ use crate::run::workspace_hooks::{
     is_workspace_tool_name,
 };
 use crate::tools::browser_ssh::{ToolExecContext, ToolExecOutcome};
+use crate::tools::computer_control::ComputerCallContext;
 use crate::tools::computer_tools::{execute_computer_agent_tool, is_computer_tool_name};
 use crate::tools::plugin_tool::PluginToolSnapshot;
 
@@ -74,11 +75,11 @@ impl RunEngine {
             Vec::with_capacity(tool_calls.len());
         let mut exceeded: Option<(AppError, usize)> = None;
 
-        let conv_space_id = match self.store.get_conversation(&prepared.conversation_id) {
-            Ok(conv) => conv.browser_space_id,
+        let (conv_space_id, conv_mode) = match self.store.get_conversation(&prepared.conversation_id) {
+            Ok(conv) => (conv.browser_space_id, Some(conv.permission_mode)),
             Err(err) => {
                 tracing::warn!(code = "RUN-027", error = %err, "Could not read the current browser space for tool scheduling");
-                None
+                (None, None)
             }
         };
         let default_palace_id = mounted_palace_ids.first().map(String::as_str);
@@ -257,19 +258,35 @@ impl RunEngine {
                             )
                         }
                     } else if is_computer_tool_name(&tc.name) {
-                        execute_computer_agent_tool(
-                            &tc,
-                            Some(runner.store.as_ref()),
-                            runner.computer.as_deref(),
-                            runner.approvals.as_ref(),
-                            &run_id,
-                            &conv_id,
-                            &msg_id,
-                            &mut cancel_rx,
-                            sink_ref.as_ref(),
-                        )
-                        .instrument(tl_span.clone())
-                        .await
+                        match (runner.computer.as_deref(), conv_mode) {
+                            (None, _) => Err(AppError::coded(
+                                "CMP-052",
+                                kernel::ErrorClass::UserFixable,
+                                "Computer Use driver is not configured in this runtime",
+                            )),
+                            // Without the conversation's mode the Plan rule cannot be applied.
+                            (Some(_), None) => Err(AppError::coded(
+                                "RUN-027",
+                                kernel::ErrorClass::Transient,
+                                "Could not read the conversation's permission mode for desktop control",
+                            )),
+                            (Some(driver), Some(permission_mode)) => {
+                                let ctx = ComputerCallContext {
+                                    driver,
+                                    approvals: runner.approvals.as_ref(),
+                                    control: runner.computer_control.as_ref(),
+                                    store: Some(runner.store.as_ref()),
+                                    run_id: Some(&run_id),
+                                    conversation_id: &conv_id,
+                                    message_id: Some(&msg_id),
+                                    mode: permission_mode,
+                                    sink: sink_ref.as_ref(),
+                                };
+                                execute_computer_agent_tool(&tc, &ctx, &mut cancel_rx)
+                                    .instrument(tl_span.clone())
+                                    .await
+                            }
+                        }
                     } else if is_workspace_tool_name(&tc.name) {
                         execute_workspace_agent_tool_in(
                             &tc,

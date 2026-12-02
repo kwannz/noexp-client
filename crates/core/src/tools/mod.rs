@@ -1,5 +1,6 @@
 pub mod backoff;
 pub mod browser_ssh;
+pub mod computer_control;
 pub mod computer_tools;
 pub mod delegate;
 pub mod plan_tools;
@@ -72,9 +73,11 @@ pub use workspace_search::{
     WorkspaceGrepOutput, DEFAULT_GLOB_MAX_RESULTS, DEFAULT_GREP_MAX_MATCHES, MAX_GLOB_RESULTS,
     MAX_GREP_CONTEXT_LINES, MAX_GREP_MATCHES, WORKSPACE_GLOB_TOOL_NAME, WORKSPACE_GREP_TOOL_NAME,
 };
+pub use computer_control::{capture_authorized_screenshot, ComputerCallContext, ComputerControl};
 pub use computer_tools::{
     computer_act_schema, computer_observe_schema, computer_screenshot_schema, computer_tool_specs,
     execute_guarded_computer_action, is_computer_tool_name, list_permitted_computer_windows,
+    snapshot_authorized_window,
     verify_computer_snapshot_after_capture, verify_computer_snapshot_result_privacy,
     verify_computer_target_privacy, COMPUTER_ACT_TOOL_NAME, COMPUTER_OBSERVE_TOOL_NAME,
     COMPUTER_SCREENSHOT_TOOL_NAME,
