@@ -175,3 +175,27 @@ test("[GWA-ERR-01] each gateway refusal code shows its own explanation and next 
   }
   assert.equal(seen.size, cases.length * locales.length, "every code has its own text in every language");
 });
+
+test("[GWA-ERR-01] the model refusal reads right for both gateway emitters and names none of the gateway's own accounts", async () => {
+  const { describeAppError } = await loadTsModule("src/core/errors/index.ts", "gateway-model-errors.mjs");
+  const locales = await Promise.all([
+    loadTsModule("src/core/i18n/en.ts", "gateway-model-en.mjs").then((m) => m.en),
+    loadTsModule("src/core/i18n/zh-CN.ts", "gateway-model-zh-cn.mjs").then((m) => m.zhCN),
+    loadTsModule("src/core/i18n/zh-TW.ts", "gateway-model-zh-tw.mjs").then((m) => m.zhTW),
+  ]);
+  // sub2api handler/no_account_error.go:132 and server/middleware/group_model_allowlist.go:86.
+  const details = [
+    "Gateway returned HTTP 404: Model \"x\" is not supported by any configured account in this group",
+    "Gateway returned HTTP 404: Model \"x\" is not available for this group",
+  ];
+  for (const dict of locales) {
+    const t = (key) => dict[key] ?? key;
+    for (const detail of details) {
+      const view = describeAppError({ code: "NET-061", class: "user_fixable", message: `[NET-061] ${detail}`, detail, causes: [] }, t);
+      // The gateway's upstream accounts are internal; the user's only account is their NOEXP account.
+      assert.doesNotMatch(view.summary, /account|账号|帳號/i, view.summary);
+      assert.doesNotMatch(view.nextStep, /account|账号|帳號/i, view.nextStep);
+      assert.equal(view.detail, detail);
+    }
+  }
+});

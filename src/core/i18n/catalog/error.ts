@@ -507,9 +507,9 @@ export const errorCatalog = {
     zhTW: "上限會在週期結束後恢復，閘道原文說明了是哪一項。要現在繼續，請打開設定，在「NOEXP 帳戶」中開啟「API 金鑰」查看它的限額，或更換 API 金鑰。",
   },
   "error.gatewayModel.summary": {
-    en: "The gateway has no account that serves this model for your key.",
-    zhCN: "网关没有可为你的密钥提供这个模型的账号。",
-    zhTW: "閘道沒有可為你的金鑰提供這個模型的帳號。",
+    en: "The gateway does not offer this model to your API key.",
+    zhCN: "网关不向你的 API 密钥提供这个模型。",
+    zhTW: "閘道不向你的 API 金鑰提供這個模型。",
   },
   "error.gatewayModel.next": {
     en: "Choose another model and send again.",

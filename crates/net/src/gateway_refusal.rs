@@ -65,6 +65,8 @@ pub(crate) fn recognise(body: &Value, retry_after: Option<Duration>) -> Option<R
                 _ => refusal("NET-062", UserFixable),
             },
             // handler/no_account_error.go:132 via handler/openai_gateway_handler.go:733-738, 749-753
+            // (no upstream in the key's group serves it), and the group's model allowlist
+            // server/middleware/group_model_allowlist.go:86 via middleware.go:131-137 (`code`).
             "model_not_found" => refusal("NET-061", UserFixable),
             _ => None,
         })

@@ -95,7 +95,7 @@ async fn an_upgrade_refused_with_408_429_or_5xx_is_retryable_and_keeps_retry_aft
 /// quotas, sub2api handler/gateway_handler.go:2544-2569) it is a used-up limit, not retried.
 #[tokio::test]
 async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transports() {
-    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 14] = [
+    let cases: [(&str, &str, &str, &str, ErrorClass, bool); 15] = [
         (
             "401 Unauthorized",
             "",
@@ -204,6 +204,14 @@ async fn gateway_refusals_reach_the_caller_as_their_own_codes_over_both_transpor
             "404 Not Found",
             "",
             r#"{"error":{"type":"model_not_found","message":"Model \"gpt-6.1-terra\" is not supported by any configured account in this group"}}"#,
+            "NET-061",
+            ErrorClass::UserFixable,
+            false,
+        ),
+        (
+            "404 Not Found",
+            "",
+            r#"{"error":{"message":"Model \"gpt-6.1-terra\" is not available for this group","type":"invalid_request_error","code":"model_not_found"}}"#,
             "NET-061",
             ErrorClass::UserFixable,
             false,
