@@ -131,6 +131,7 @@ export type { SshHostSummary } from "./SshHostSummary";
 export type { SshPortForward } from "./SshPortForward";
 export type { SshRemoteFile } from "./SshRemoteFile";
 export type { SshRemoteListing } from "./SshRemoteListing";
+export type { StartupCleanupFailure } from "./StartupCleanupFailure";
 export type { StoredChatDraft } from "./StoredChatDraft";
 export type { StoredOutput } from "./StoredOutput";
 export type { StructuredDiff } from "./StructuredDiff";

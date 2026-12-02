@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use app::code_metrics::{CodeMetricsSnapshot, ReuseMetric};
 use app::diagnose::DiagnoseReport;
 use app::local_folders::{BrowseLocalDirsResult, LocalDirEntry, WorkspaceBinding};
+use app::startup_cleanup::StartupCleanupFailure;
 use app::Command;
 use core::guard::user_rules::{GuardRuleSummary, GuardRulesSnapshot};
 use core::guard::workspace_files::WorkspaceFileContent;
@@ -121,6 +122,7 @@ fn export_all_to_dir(dir: &Path) {
     HealthCheckStatus::export_all_to(dir).expect("export HealthCheckStatus");
     HealthCheckItem::export_all_to(dir).expect("export HealthCheckItem");
     DiagnoseReport::export_all_to(dir).expect("export DiagnoseReport");
+    StartupCleanupFailure::export_all_to(dir).expect("export StartupCleanupFailure");
 
     SkillCategory::export_all_to(dir).expect("export SkillCategory");
     FeedbackStatus::export_all_to(dir).expect("export FeedbackStatus");

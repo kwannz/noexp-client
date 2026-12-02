@@ -361,3 +361,67 @@ fn startup_orphan_cleanup_reports_steps_that_failed() {
         git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("locked-orphan")
     );
 }
+
+/// INFRA-07b: when the worktree directory is already gone, the "still registered" check used to
+/// read the directory's `.git` file, found nothing and reported success while Git still had the
+/// (locked) worktree registered. The check now asks `git worktree list --porcelain`.
+#[tokio::test]
+async fn remove_worktree_reports_a_registration_left_after_the_directory_was_already_gone() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+    let wt_parent = data_dir
+        .path()
+        .join("worktrees")
+        .to_string_lossy()
+        .into_owned();
+    let (wt, _branch) = host
+        .create_worktree_in(&repo_str, "noexp/gone-locked", Some(&wt_parent), None)
+        .await
+        .expect("create");
+    git_out(repo_dir.path(), &["worktree", "lock", "--", &wt]);
+    fs::remove_dir_all(&wt).expect("remove the worktree directory first");
+
+    let err = host
+        .remove_worktree(&repo_str, &wt, None)
+        .await
+        .expect_err("a worktree Git still lists must not be reported as removed");
+    assert_eq!(err.code(), "GIT-026", "{err:?}");
+    assert!(
+        git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("gone-locked"),
+        "precondition: the locked worktree really is still registered"
+    );
+}
+
+/// INFRA-07b: removing a worktree whose directory is already gone and that Git no longer keeps
+/// after `prune` succeeds.
+#[tokio::test]
+async fn remove_worktree_succeeds_when_the_directory_was_gone_and_prune_drops_it() {
+    let repo_dir = tempdir().expect("repo");
+    let data_dir = tempdir().expect("data");
+    init_git_repo(repo_dir.path());
+    let host = LocalWorkspaceHost::with_data_dir(data_dir.path().to_path_buf());
+    let repo_str = repo_dir.path().to_string_lossy().into_owned();
+    let wt_parent = data_dir
+        .path()
+        .join("worktrees")
+        .to_string_lossy()
+        .into_owned();
+    let (wt, branch) = host
+        .create_worktree_in(&repo_str, "noexp/gone-unlocked", Some(&wt_parent), None)
+        .await
+        .expect("create");
+    fs::remove_dir_all(&wt).expect("remove the worktree directory first");
+
+    host.remove_worktree(&repo_str, &wt, Some(&branch))
+        .await
+        .expect("a worktree prune drops is removed");
+    assert!(
+        !git_out(repo_dir.path(), &["worktree", "list", "--porcelain"]).contains("gone-unlocked")
+    );
+    assert!(git_out(repo_dir.path(), &["branch", "--list", &branch])
+        .trim()
+        .is_empty());
+}

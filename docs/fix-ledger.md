@@ -967,3 +967,12 @@ UI-04-REG 删除了无调用的 `nav.schedulesTooltip`（计划任务改由工�
 ### CORE-07b 处理（CORE-07）：规则 10 不再把私有 `use` 导入算作调用者
 
 `scripts/check-exports.mjs` 统计 Rust 公开函数的产品调用者时，原来只跳过 `pub use`/`pub(...) use` 语句，私有导入 `use crate::x::{foo}` 那一行仍算 `foo` 的调用者。改动：跳过所有 `use` 语句（私有、`pub`、`pub(...)`，单行或多行，直到语句的 `;`），只有导入之外的出现才计为调用者。失败测试：`tests/check-script.test.mjs` 的规则 10 夹具新增 `imported.rs` 与 `importer.rs`：一个函数只出现在单行私有导入里，一个只出现在多行私有导入块里（修改前均未被报告，断言失败），另一个导入后有真实调用（修改前后都不报告）；修改后通过。修改后在当前仓库运行 `node scripts/check.mjs`，规则 10 没有新报告的函数（0 错误），因此没有需要删除或收窄的公开项。
+
+<a id="infra-07b-fix"></a>
+
+### INFRA-07b 处理（INFRA-07-WT）：启动清理失败显示给用户；"仍登记"按 `git worktree list --porcelain` 判断
+
+1. 启动时孤儿工作树清理失败原来只记 `WKS-040` 日志。改动：`AppContext` 保存本进程启动清理的失败步骤（新文件 `crates/app/src/startup_cleanup.rs`，类型 `StartupCleanupFailure { path, step, detail }`，ts-rs 导出），新命令 `list_startup_cleanup_failures` 经命令注册表（桌面 `invoke_command` 与 Web `/api/command` 同一入口）返回它们；前端 `src/app/WorktreeCleanupNotice.tsx` 在应用顶部与局域网提示、过期构建提示同一位置显示一条提示：残留的工作树个数、逐条"路径 — 步骤: Git 的错误"、以及处理方式（`git worktree unlock`、`git worktree remove --force`、`git worktree prune`、`git branch -D`），可用"关闭"收起；读不到清理结果时显示"无法读取"并记客户端日志，不假定成功。文案在新命名空间 `src/core/i18n/catalog/worktreeCleanup.ts`，三种语言，`tests/data/i18n-catalog-snapshot.json` 同步加入三个键。日志照旧。
+2. `crates/drivers/src/workspace_git/worktree_ops.rs` 的 `remove_worktree` 在 `worktree remove --force` 失败、`prune` 之后，原来读工作树目录里 `.git` 的 `gitdir:` 找管理目录判断是否仍登记，目录事先不在时跳过检查并返回成功。改动：改为运行 `git worktree list --porcelain`，按路径（两边都解析符号链接到仍存在的那一级，`/var` 与 `/private/var` 视为同一处）判断是否仍列出；仍列出则报 `GIT-026`，列出命令本身失败也报 `GIT-026`（无法确认已删除）。
+
+测试：`crates/drivers/tests/card4_r2_worktrees.rs` "remove_worktree_reports_a_registration_left_after_the_directory_was_already_gone"（真实仓库，锁定的工作树，先删除其目录再调用 `remove_worktree`）：修改前返回成功（失败），修改后 `GIT-026`；"remove_worktree_succeeds_when_the_directory_was_gone_and_prune_drops_it"（未锁定、目录已删）修改前后都成功，守住正常路径。`tests/startup-worktree-cleanup-real.test.mjs` "[INFRA-07b] …"：真实 Git 仓库里在数据目录 `worktrees/` 下建一个锁定的工作树，启动真实服务器（清理的 `worktree remove` 与 `branch delete` 两步失败），在测试 Chromium 中打开应用：修改前没有提示（失败）；修改后提示出现，含 "1 temporary Git worktree"、该路径、两个失败步骤与 `git worktree unlock`，点"Close"后消失；同一数据目录再启动一次（目录已被第一次删除，没有可清理的），`list_startup_cleanup_failures` 返回 `[]`，页面没有提示。真机验收：未在运行中的桌面应用里手动走查（自动化修复任务，未启动桌面应用），记为"未测"；Web 形态由上述测试在真实服务器与 Chromium 中走过。

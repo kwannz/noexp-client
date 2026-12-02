@@ -598,7 +598,6 @@ pub async fn remove_worktree(
         .await?;
         if rm_code != 0 {
             let wt_p = Path::new(&clean_wt);
-            let admin_dir = worktree_admin_dir(wt_p);
             if wt_p.exists() {
                 if let Err(fs_err) = fs::remove_dir_all(wt_p) {
                     return Err(AppError::coded(
@@ -624,15 +623,15 @@ pub async fn remove_worktree(
                     ),
                 ));
             }
-            // INFRA-07-WT: prune skips locked worktrees, so the registration can survive.
-            if let Some(admin) = admin_dir.filter(|dir| dir.exists()) {
+            // INFRA-07-WT: prune skips locked worktrees, so the registration can survive. Ask Git
+            // itself: the directory may have been gone before this call (INFRA-07b).
+            if registered_worktree(&root_dir, wt_p).await? {
                 return Err(AppError::coded(
                     "GIT-026",
                     ErrorClass::Transient,
                     format!(
-                        "Worktree '{}' is still registered in Git ({}) after removal: {}",
+                        "Worktree '{}' is still registered in Git after removal: {}",
                         clean_wt,
-                        admin.display(),
                         rm_err.trim()
                     ),
                 ));
@@ -661,6 +660,40 @@ pub async fn remove_worktree(
         }
     }
     Ok(())
+}
+
+/// Whether `git worktree list --porcelain` in `root_dir` still lists `wt_dir`. A failed listing
+/// is an error: removal cannot be confirmed.
+async fn registered_worktree(root_dir: &Path, wt_dir: &Path) -> AppResult<bool> {
+    let (code, stdout, stderr) = run_git(root_dir, &["worktree", "list", "--porcelain"]).await?;
+    if code != 0 {
+        return Err(AppError::coded(
+            "GIT-026",
+            ErrorClass::Transient,
+            format!(
+                "Could not confirm that worktree '{}' was removed: git worktree list failed: {}",
+                wt_dir.display(),
+                stderr.trim()
+            ),
+        ));
+    }
+    let wanted = comparable_path(wt_dir);
+    Ok(stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|listed| comparable_path(Path::new(&strip_verbatim_prefix(listed.trim()))) == wanted))
+}
+
+/// `path` with symlinks resolved as far as it exists (`/var` is `/private/var` on macOS), so a
+/// directory that is already gone still compares equal to Git's listing of it.
+fn comparable_path(path: &Path) -> PathBuf {
+    if let Ok(resolved) = path.canonicalize() {
+        return resolved;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => comparable_path(parent).join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// The worktree's administrative directory (`<repo>/.git/worktrees/<name>`), read from the

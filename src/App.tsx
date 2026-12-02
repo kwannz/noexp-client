@@ -21,6 +21,7 @@ import { canSwapPanels } from "@/core/layoutModel";
 import { useTheme } from "@/core/theme";
 import { extractErrorMessage } from "@/ui/utils";
 import { StaleBuildBanner } from "@/app/StaleBuildBanner";
+import { WorktreeCleanupNotice } from "@/app/WorktreeCleanupNotice";
 import { AppDrawers } from "@/app/AppDrawers";
 import { useShellStore, useShowToast } from "@/app/shellStore";
 import { closeTool, openTool } from "@/app/toolRegistry";
@@ -487,6 +488,7 @@ export function App() {
       {/* 52px Frosted-Glass Top Navbar */}
       <LanModeNotice />
       <StaleBuildBanner />
+      <WorktreeCleanupNotice />
       {config?.gatewayMigrationNotice && <div role="status" className="flex items-center justify-between gap-2 bg-subtle px-4 py-2 text-xs text-ink-secondary">
         <span>{t("settings.gatewayMigrated")}</span>
         <button type="button" onClick={() => openTool("settings")} className="text-accent-warm">{t("settings.title")}</button>

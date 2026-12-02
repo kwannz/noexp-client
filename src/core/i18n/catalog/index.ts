@@ -68,6 +68,7 @@ import { usageCatalog } from "./usage";
 import { versionsCatalog } from "./versions";
 import { wfCatalog } from "./wf";
 import { workspaceCatalog } from "./workspace";
+import { worktreeCleanupCatalog } from "./worktreeCleanup";
 
 const CATALOG = {
   ...appCatalog,
@@ -135,6 +136,7 @@ const CATALOG = {
   ...versionsCatalog,
   ...wfCatalog,
   ...workspaceCatalog,
+  ...worktreeCleanupCatalog,
 };
 
 export type TranslationKey = keyof typeof CATALOG;

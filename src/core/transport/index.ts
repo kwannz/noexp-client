@@ -32,6 +32,7 @@ import type {
   SshHostSummary,
   SshRemoteFile,
   SshRemoteListing,
+  StartupCleanupFailure,
   StoredChatDraft,
   TokenBudget,
   UserGuardRule,
@@ -734,6 +735,11 @@ export const ipc = {
 
   async runDiagnose(): Promise<DiagnoseReport> {
     return callCommand<DiagnoseReport>({ cmd: "run_diagnose" });
+  },
+
+  /** INFRA-07b: steps of this server's startup worktree cleanup that failed. */
+  async listStartupCleanupFailures(): Promise<StartupCleanupFailure[]> {
+    return callCommand<StartupCleanupFailure[]>({ cmd: "list_startup_cleanup_failures" });
   },
 
   ...createDiagnosticsTransport(callCommand),

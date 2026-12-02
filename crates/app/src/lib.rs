@@ -29,6 +29,7 @@ pub mod logging;
 pub mod memory_router;
 pub mod preview;
 pub mod scheduler;
+pub mod startup_cleanup;
 pub mod wiring;
 
 #[cfg(test)]

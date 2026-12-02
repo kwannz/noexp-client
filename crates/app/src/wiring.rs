@@ -19,6 +19,7 @@ use store::{SecretBackendMode, SqliteStore};
 use crate::background_tracker::BackgroundTaskTracker;
 use crate::event_log::{EventReplayBatch, EventReplayLog, EventSubscription};
 use crate::memory_router::RoutedMemoryStore;
+use crate::startup_cleanup::StartupCleanupFailure;
 
 /// Single composition root wiring all backend crates (`store`, `net`, `drivers`, `core`)
 /// for both `desktop` (Tauri) and `server` (HTTP) shells.
@@ -40,6 +41,8 @@ pub struct AppContext {
     pub workspace_host: Option<Arc<dyn WorkspaceHost>>,
     pub background_tracker: Arc<BackgroundTaskTracker>,
     event_log: Arc<EventReplayLog>,
+    /// Steps of the startup orphan worktree cleanup that failed, shown to the user (INFRA-07b).
+    pub(crate) startup_cleanup_failures: Arc<Vec<StartupCleanupFailure>>,
 }
 
 fn default_ephemeral_memory_dirs() -> (PathBuf, PathBuf) {
@@ -299,7 +302,8 @@ impl AppContext {
                 "Cleaned orphaned sub-run worktrees during startup recovery"
             );
         }
-        // INFRA-07-WT: a failed cleanup step leaves a worktree, branch or directory behind.
+        // INFRA-07-WT: a failed cleanup step leaves a worktree, branch or directory behind. It is
+        // logged and kept for the app to show the user (INFRA-07b).
         for failure in &orphan_cleanup.failures {
             tracing::warn!(
                 code = "WKS-040",
@@ -394,6 +398,9 @@ impl AppContext {
             workspace_host: Some(workspace_host_dyn),
             background_tracker,
             event_log,
+            startup_cleanup_failures: Arc::new(
+                orphan_cleanup.failures.iter().map(Into::into).collect(),
+            ),
         })
     }
 

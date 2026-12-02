@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { build } from "vite";
+import { startServer } from "../bench/lib/server.mjs";
+import { serverBinary } from "../scripts/lib/server-binary.mjs";
+import { chromiumExecutable, startTestChromium, until } from "./helpers/chromium.mjs";
+
+const NOTICE = "[data-testid=worktree-cleanup-notice]";
+
+function git(cwd, ...args) {
+  return execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@noexp.local", ...args], { cwd, encoding: "utf8" });
+}
+
+// INFRA-07b: a leftover sub-run worktree the startup cleanup could not remove (here a locked one,
+// which `git worktree remove --force` refuses and whose branch `git branch -D` keeps) used to be
+// reported only in the log. The app now tells the user which one is left and how to remove it.
+test("[INFRA-07b] startup worktree cleanup failures are shown in the app until dismissed, and a clean start shows nothing", { timeout: 180_000 }, async (t) => {
+  const chromium = chromiumExecutable();
+  if (!chromium) return t.skip("Requires Chromium; set NOEXP_TEST_CHROMIUM_BIN");
+  const dir = await mkdtemp(path.join(tmpdir(), "noexp-wt-cleanup-"));
+  let server, browser;
+  try {
+    const repo = path.join(dir, "repo");
+    await mkdir(repo);
+    git(repo, "init", "-q");
+    await writeFile(path.join(repo, "a.txt"), "a\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "initial");
+    const dataDir = path.join(dir, "appdata");
+    const leftover = path.join(dataDir, "worktrees", "locked-leftover");
+    await mkdir(path.dirname(leftover), { recursive: true });
+    git(repo, "worktree", "add", "-q", "-b", "noexp/locked-leftover", "--", leftover);
+    git(repo, "worktree", "lock", "--", leftover);
+
+    const distDir = path.join(dir, "dist");
+    await build({ logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    const binary = serverBinary().path;
+    server = await startServer({ binary, distDir, dataDir });
+    assert.match(git(repo, "worktree", "list", "--porcelain"), /locked-leftover/, "precondition: the cleanup really left the worktree registered");
+    browser = await startTestChromium(chromium, path.join(dir, "chromium"));
+    const page = await browser.open("about:blank");
+    await page.call("Page.enable");
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("noexp-locale","en")' });
+    await page.call("Page.navigate", { url: server.baseUrl });
+
+    const notice = await until(() => page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)})?.innerText ?? null`),
+      "a failed startup worktree cleanup must be shown in the app");
+    assert.match(notice, /1 temporary Git worktree/);
+    assert.ok(notice.includes("locked-leftover"), notice);
+    assert.match(notice, /worktree remove/, "each failed step is named");
+    assert.match(notice, /branch delete/, "each failed step is named");
+    assert.match(notice, /git worktree unlock/, "the notice says how to remove the leftover");
+
+    await page.evaluate(`[...document.querySelectorAll(${JSON.stringify(NOTICE + " button")})].find((b) => b.textContent.trim() === "Close").click()`);
+    await until(() => page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)}) === null`), "Close must dismiss the notice");
+
+    // The directory is gone after the first start, so a restart has nothing to clean and no notice.
+    await server.stop();
+    server = await startServer({ binary, distDir, dataDir });
+    await page.call("Page.navigate", { url: server.baseUrl });
+    await until(() => page.evaluate(`[...document.querySelectorAll("button")].some((b) => /New Chat/i.test(b.textContent))`), "the app must load");
+    const reply = await page.evaluate(`(async () => {
+      const { csrfToken } = await (await fetch("/api/auth/session")).json();
+      const r = await fetch("/api/command", { method: "POST", headers: { "content-type": "application/json", "x-noexp-csrf": csrfToken },
+        body: JSON.stringify({ cmd: "list_startup_cleanup_failures" }) });
+      return [r.status, await r.json()];
+    })()`);
+    assert.deepEqual(reply, [200, []], "a start with nothing left to clean reports no failures");
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(NOTICE)}) === null`), true);
+  } finally {
+    await browser?.stop();
+    await server?.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
