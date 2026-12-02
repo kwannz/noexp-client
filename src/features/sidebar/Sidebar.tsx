@@ -31,6 +31,7 @@ import { formatShortcut } from "@/ui/platform";
 import { cn } from "@/ui/utils";
 import { createRenameGuard } from "@/features/sidebar/renameGuard";
 import { useSidebarStore } from "@/features/sidebar/store";
+import { logWarn } from "@/core/log";
 
 interface SidebarProps {
   open: boolean;
@@ -135,7 +136,7 @@ export function Sidebar({
       try {
         await ipc.updateConversationTags(convId, nextTags);
       } catch (err) {
-        console.warn("[sidebar] failed to update conversation tags:", err);
+        logWarn("sidebar", "update_conversation_tags_failed", err);
       }
     }
   };

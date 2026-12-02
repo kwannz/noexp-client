@@ -6,6 +6,7 @@ import type {
 } from "@/core/bindings";
 import { ipc } from "@/core/transport";
 import { extractErrorMessage } from "@/ui/utils";
+import { logWarn } from "@/core/log";
 
 interface UseQueueStateOptions {
   activeConvId: string | null;
@@ -36,7 +37,7 @@ export function useQueueState({
         if (!cancelled) setQueue(snap);
       })
       .catch((err) => {
-        console.warn("[noexp/queue] failed to load queued messages:", err);
+        logWarn("queue", "load_queued_messages_failed", err);
       });
     return () => {
       cancelled = true;
@@ -60,7 +61,7 @@ export function useQueueState({
         }
       })
       .catch((err) => {
-        console.warn("[noexp/queue] failed to subscribe queue:updated:", err);
+        logWarn("queue", "subscribe_queue_updated_failed", err);
       });
     return () => {
       cancelled = true;

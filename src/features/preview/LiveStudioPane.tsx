@@ -25,6 +25,7 @@ import {
   SegmentedControl,
   Tooltip,
 } from "@/ui/primitives";
+import { logError } from "@/core/log";
 
 export function createPreviewRenderMessage(html: string) {
   return { type: "noexp-preview-render" as const, html };
@@ -138,7 +139,7 @@ export function LiveStudioPane({
       try {
         win.postMessage(createPreviewRenderMessage(html), "*");
       } catch (err) {
-        console.error("[noexp/preview] failed to deliver HTML to sandbox:", err);
+        logError("preview", "deliver_html_to_sandbox_failed", err);
       }
     },
     [artifact?.id, reloadNonce],
@@ -158,7 +159,7 @@ export function LiveStudioPane({
     try {
       win.postMessage({ type: "prism:theme", theme: resolvedTheme }, "*");
     } catch (err) {
-      console.error("[noexp/preview] failed to sync theme to sandbox:", err);
+      logError("preview", "sync_theme_to_sandbox_failed", err);
     }
   }, [resolvedTheme]);
 
@@ -172,7 +173,7 @@ export function LiveStudioPane({
           "*",
         );
       } catch (err) {
-        console.error("[noexp/preview] failed to notify sandbox resize:", err);
+        logError("preview", "notify_sandbox_resize_failed", err);
       }
     };
     const raf = requestAnimationFrame(notifyResize);
@@ -231,7 +232,7 @@ export function LiveStudioPane({
             "*",
           );
         } catch (err) {
-          console.error("[noexp/preview] failed to reply with theme:", err);
+          logError("preview", "reply_with_theme_failed", err);
         }
       }
     };

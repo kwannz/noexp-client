@@ -1,3 +1,5 @@
+import { logWarn } from "@/core/log";
+
 export type SplitPaneTab = "files" | "browser" | "preview" | "terminal" | "review" | "diff" | "desktop";
 
 export function isCenterApprovalCovered(
@@ -127,7 +129,7 @@ function isSidebarSide(value: unknown): value is SidebarSide {
 export function parseStoredLayout(
   raw: string | null,
   tier: PersistableTier,
-  warn: (msg: string) => void = (msg) => console.warn(msg),
+  warn: (msg: string) => void = (msg) => logWarn("layout", "invalid_stored_layout", msg),
 ): WorkspaceLayout {
   const fallback = createDefaultLayout(tier);
   if (raw === null) {
@@ -229,7 +231,7 @@ export function readPersistedLayout(tier: ViewportTier): WorkspaceLayout {
     const raw = localStorage.getItem(layoutStorageKey(tier));
     return parseStoredLayout(raw, tier);
   } catch (err) {
-    console.warn(`[noexp/layout] failed to read ${tier} layout from localStorage:`, err);
+    logWarn("layout", `read_${tier}_layout_failed`, err);
     return createDefaultLayout(tier);
   }
 }
@@ -244,7 +246,7 @@ export function writePersistedLayout(
   try {
     localStorage.setItem(layoutStorageKey(tier), JSON.stringify(layout));
   } catch (err) {
-    console.warn(`[noexp/layout] failed to persist ${tier} layout:`, err);
+    logWarn("layout", `persist_${tier}_layout_failed`, err);
   }
 }
 

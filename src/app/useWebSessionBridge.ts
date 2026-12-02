@@ -33,6 +33,7 @@ import { useDiagnosticsStore } from "@/features/diagnostics/store";
 import { useFeedbackStore } from "@/features/feedback/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 import { useWorkspaceStore } from "@/features/workspace/store";
+import { logWarn } from "@/core/log";
 
 export interface HashUnlockParams {
   href: string;
@@ -104,7 +105,7 @@ export function useWebSessionBridge({
       const convId = activeConvIdRef.current;
       for (const id of Object.keys(useChatStore.getState().trees)) {
         void refreshOpenChatTree(id).catch((err) => {
-          console.warn("[noexp/resync] failed to refresh conversation tree:", err);
+          logWarn("resync", "refresh_conversation_tree_failed", err);
         });
       }
       if (convId) {
@@ -112,35 +113,32 @@ export function useWebSessionBridge({
           .getState()
           .refreshWorkflow(convId)
           .catch((err) => {
-            console.warn("[noexp/resync] failed to refresh workflow state:", err);
+            logWarn("resync", "refresh_workflow_state_failed", err);
           });
         void useWorkspaceStore
           .getState()
           .refreshStatus(convId)
           .catch((err) => {
-            console.warn("[noexp/resync] failed to refresh workspace status:", err);
+            logWarn("resync", "refresh_workspace_status_failed", err);
           });
       }
       void useWorkflowStore
         .getState()
         .refreshBackgroundJobs()
         .catch((err) => {
-          console.warn("[noexp/resync] failed to refresh background jobs:", err);
+          logWarn("resync", "refresh_background_jobs_failed", err);
         });
       void ipc
         .listPendingAsks()
         .then((approvals) => setPendingApprovals(approvals))
         .catch((err) => {
-          console.warn(
-            "[noexp/resync] failed to refresh pending approvals:",
-            err,
-          );
+          logWarn("resync", "refresh_pending_approvals_failed", err);
         });
       void ipc
         .listBrowserSpaces()
         .then((spcs) => setSpaces(spcs))
         .catch((err) => {
-          console.warn("[noexp/resync] failed to refresh browser spaces:", err);
+          logWarn("resync", "refresh_browser_spaces_failed", err);
         });
     });
 

@@ -16,6 +16,7 @@ import { useChatStore } from "@/features/chat/store";
 import { useWorkspaceStore, useWorkspaceSnapshot } from "@/features/workspace/store";
 import { useWorkflowStore } from "@/features/workflows/store";
 import { shouldAutoCollapsePeerPane, type SplitPaneTab } from "@/core/layoutModel";
+import { logWarn } from "@/core/log";
 
 
 export const GROUNDING_WARNINGS_STORAGE_KEY = "noexp-grounding-warnings-v1";
@@ -32,7 +33,7 @@ function getDefaultStorage(): StorageLike | null {
       ? window.localStorage
       : null;
   } catch (err) {
-    console.warn("[noexp/grounding] localStorage unavailable:", err);
+    logWarn("grounding", "local_storage_unavailable", err);
     return null;
   }
 }
@@ -62,7 +63,7 @@ export function loadPersistedGroundingWarnings(
     }
     return out;
   } catch (err) {
-    console.warn("[noexp/grounding] failed to load persisted warnings:", err);
+    logWarn("grounding", "load_persisted_warnings_failed", err);
     return {};
   }
 }
@@ -83,7 +84,7 @@ export function savePersistedGroundingWarnings(
     try {
       storage.setItem(GROUNDING_WARNINGS_STORAGE_KEY, JSON.stringify(bounded));
     } catch (err) {
-      console.warn("[noexp/grounding] failed to persist warnings:", err);
+      logWarn("grounding", "persist_warnings_failed", err);
     }
   }
   return bounded;

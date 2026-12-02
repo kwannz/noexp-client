@@ -14,6 +14,7 @@ import type {
   RunPhase,
   RunPhasePayload,
 } from "@/core/bindings";
+import { logError } from "@/core/log";
 
 export interface RunSequenceGap {
   runId: string;
@@ -146,8 +147,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     }
     const incomingTerminal = Boolean(ev.terminal) || isTerminalRunPhase(ev.phase);
     if (existing?.terminal && !incomingTerminal) {
-      console.error(
+      logError(
+        "run-store",
+        "non_terminal_phase_after_terminal_rejected",
         `[RUN-050] Rejected non-terminal phase '${ev.phase}' after terminal phase '${existing.phase}' for run ${ev.runId}`,
+        ev.runId,
       );
       return { applied: false, gap: null };
     }

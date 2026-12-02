@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { logWarn } from "@/core/log";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
@@ -41,7 +42,7 @@ export function readStoredPreference(): ThemePreference {
       return legacy;
     }
   } catch (err) {
-    console.warn("[noexp/theme] failed to read theme preference:", err);
+    logWarn("theme", "read_preference_failed", err);
   }
   return "system";
 }
@@ -53,7 +54,7 @@ function readStoredPreset(): ThemePreset {
   try {
     return normalizeThemePreset(localStorage.getItem(PRESET_STORAGE_KEY));
   } catch (err) {
-    console.warn("[noexp/theme] failed to read theme preset:", err);
+    logWarn("theme", "read_preset_failed", err);
   }
   return "warm";
 }
@@ -127,7 +128,7 @@ export function useTheme() {
       localStorage.setItem(STORAGE_KEY, next);
       localStorage.setItem(LEGACY_STORAGE_KEY, next);
     } catch (err) {
-      console.warn("[noexp/theme] failed to persist theme preference:", err);
+      logWarn("theme", "persist_preference_failed", err);
     }
   }, []);
 
@@ -138,7 +139,7 @@ export function useTheme() {
     try {
       localStorage.setItem(PRESET_STORAGE_KEY, clean);
     } catch (err) {
-      console.warn("[noexp/theme] failed to persist theme preset:", err);
+      logWarn("theme", "persist_preset_failed", err);
     }
   }, []);
 

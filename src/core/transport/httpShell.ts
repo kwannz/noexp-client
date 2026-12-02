@@ -4,6 +4,7 @@ import type {
   ErrorClass,
   RunEvent,
 } from "@/core/bindings";
+import { logError } from "@/core/log";
 
 export type HarnessEventName = RunEvent["event"];
 export type HarnessEventPayload<K extends HarnessEventName> = Extract<
@@ -704,7 +705,7 @@ export function createHttpShellClient(
               }
             })
             .catch((err) => {
-              console.error("[noexp/transport] event replay request failed:", err);
+              logError("transport", "event_replay_request_failed", err, runId);
               emitResync({ kind: "lagged", skipped: seq - lastSeq - 1 });
             })
             .finally(() => {
@@ -738,7 +739,7 @@ export function createHttpShellClient(
     try {
       parsed = JSON.parse(frame.data) as { event?: string; payload?: unknown };
     } catch (err) {
-      console.error("[noexp/transport] invalid event frame JSON:", err);
+      logError("transport", "invalid_event_frame_json", err);
       return;
     }
 
@@ -849,7 +850,7 @@ export function createHttpShellClient(
           if (controller.signal.aborted || totalListeners() === 0 || authBlocked) {
             break;
           }
-          console.error("[noexp/transport] event stream interrupted:", err);
+          logError("transport", "event_stream_interrupted", err);
         } finally {
           if (streamAbort === controller) {
             streamAbort = null;

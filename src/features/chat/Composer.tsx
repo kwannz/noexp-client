@@ -25,6 +25,7 @@ import {
   createVoiceMergeState, mergeVoiceRecognitionResults,
   type SpeechResultItemLike, type VoiceMergeState,
 } from "@/features/chat/voiceMerge";
+import { logWarn } from "@/core/log";
 
 export const nextPermissionMode = cyclePermissionMode;
 
@@ -188,7 +189,7 @@ export function Composer({
       try {
         recognitionRef.current?.stop();
       } catch (err) {
-        console.warn("[voice] failed to stop speech recognition on unmount:", err);
+        logWarn("voice", "stop_recognition_on_unmount_failed", err);
       }
     };
   }, []);
@@ -311,7 +312,7 @@ export function Composer({
       try {
         recognitionRef.current?.stop();
       } catch (err) {
-        console.warn("[voice] failed to stop speech recognition:", err);
+        logWarn("voice", "stop_recognition_failed", err);
       }
       setIsListening(false);
       return;
@@ -346,7 +347,7 @@ export function Composer({
       rec.start();
       setIsListening(true);
     } catch (err) {
-      console.warn("[voice] failed to start speech recognition:", err);
+      logWarn("voice", "start_recognition_failed", err);
       setIsListening(false);
     }
   };

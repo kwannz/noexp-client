@@ -48,6 +48,7 @@ import {
   estimateMessageHeight,
 } from "@/features/chat/virtualList";
 import { createAutoFollowScrollController } from "@/features/chat/autoFollowScroll";
+import { logWarn } from "@/core/log";
 
 interface ChatStreamProps {
   emptyView: "examples" | "main" | "side" | null;
@@ -280,7 +281,7 @@ export function ChatStream({
         setTraceDelegateCards(extractDelegateCardsFromTraceEvents(events));
       })
       .catch((err) => {
-        console.warn("[chat] failed to load delegated sub-run trace:", err);
+        logWarn("chat", "load_delegated_sub_run_trace_failed", err);
       });
     return () => {
       active = false;
@@ -409,7 +410,7 @@ export function ChatStream({
         }
       })
       .catch((err) => {
-        console.warn("[chat] failed to subscribe to memory:remembered:", err);
+        logWarn("chat", "subscribe_memory_remembered_failed", err);
       });
     return () => {
       active = false;
@@ -426,7 +427,7 @@ export function ChatStream({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setUndoMemoryError(msg);
-      console.warn("[chat] failed to undo remembered memory entry:", err);
+      logWarn("chat", "undo_remembered_memory_failed", err);
     } finally {
       setUndoingMemoryId((curr) => (curr === entry.id ? null : curr));
     }

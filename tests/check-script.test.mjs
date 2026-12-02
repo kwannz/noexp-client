@@ -361,3 +361,62 @@ test("check scanners accurately detect synthetic violations across all 8 rule gr
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("[GOV-020] check rejects console use in src/ outside the client log interface", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "noexp-check-console-"));
+  try {
+    await mkdir(path.join(tmp, "src", "features", "demo"), { recursive: true });
+    await mkdir(path.join(tmp, "src", "core", "log"), { recursive: true });
+    await writeFile(
+      path.join(tmp, "src", "core", "log", "index.ts"),
+      [
+        `export function logWarn(m: string, err: unknown) {`,
+        `  console.warn(m, err);`,
+        `}`,
+        `console.log("debug output stays forbidden here");`,
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "text.ts"),
+      [
+        "// console.warn in a comment is not a call",
+        "/* console.error(x) */",
+        `export const s = "console.warn('in a string')";`,
+        "export const re = /console\\.(warn|error)/;",
+        "export const sandbox = `<script>",
+        "  console.error(err);",
+        "</script>`;",
+        `export const key = t("studio.console");`,
+      ].join("\n"),
+    );
+    const swallowClean = await checkErrorSwallowingAndPlaceholders(tmp);
+    assert.deepEqual(
+      swallowClean.findings.map((f) => `${f.file}:${f.line}`),
+      ["src/core/log/index.ts:4"],
+      "only console.log inside src/core/log is flagged; comments, strings, regexes and template text are not code",
+    );
+
+    await writeFile(
+      path.join(tmp, "src", "features", "demo", "calls.ts"),
+      [
+        `export function f(err: unknown) {`,
+        `  console.warn("[demo] failed:", err);`,
+        "  return `${console.error(err)}`;",
+        `}`,
+        `export const c = console;`,
+      ].join("\n"),
+    );
+    const swallow = await checkErrorSwallowingAndPlaceholders(tmp);
+    const consoleFindings = swallow.findings.filter((f) => f.file === "src/features/demo/calls.ts");
+    assert.deepEqual(consoleFindings.map((f) => f.line), [2, 3, 5]);
+    assert.ok(consoleFindings.every((f) => f.message.includes("logWarn/logError")));
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [scriptPath], { cwd: tmp }),
+      (err) => err.code === 1,
+      "a reintroduced console call must fail pnpm check",
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

@@ -17,6 +17,7 @@ import { ipc } from "@/core/transport";
 import { Badge, Button } from "@/ui/primitives";
 import { cn } from "@/ui/utils";
 import { useFanoutStore } from "@/features/fanout/store";
+import { logWarn } from "@/core/log";
 
 export interface FanoutComparisonBarProps {
   conversationId: string | null;
@@ -144,7 +145,7 @@ export function FanoutComparisonBar({
         }
       })
       .catch((err) => {
-        console.warn("[fanout] failed subscribing to task updates:", err);
+        logWarn("fanout", "subscribe_task_updates_failed", err);
       });
 
     return () => {

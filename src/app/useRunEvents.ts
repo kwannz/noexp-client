@@ -23,6 +23,7 @@ import { createAttemptRollbackTracker } from "@/app/attemptRollback";
 import { refreshOpenChatTree } from "@/app/refreshChatTree";
 import { useChatStore } from "@/features/chat/store";
 import { createRunStreamCoordinator, type RunStreamCoordinatorOptions } from "@/app/runStreamBuffer";
+import { logWarn } from "@/core/log";
 
 const PREVIEW_AUTO_OPEN_MIN_WIDTH = 1024;
 
@@ -107,7 +108,7 @@ export function useRunEvents({
       if (!useChatStore.getState().trees[conversationId]) return;
       void refreshOpenChatTree(conversationId)
         .catch((treeErr) => {
-          console.warn(`[noexp/runStore] tree resync failed (${reason}):`, treeErr);
+          logWarn("run-events", `tree_resync_failed (${reason})`, treeErr);
         });
     };
 
@@ -165,10 +166,7 @@ export function useRunEvents({
               }
             })
             .catch((err) => {
-              console.warn(
-                "[noexp/chat] failed to hydrate conversation tree on run:done:",
-                err,
-              );
+              logWarn("run-events", "hydrate_tree_on_run_done_failed", err, ev.runId);
             });
         }
       }
@@ -179,7 +177,7 @@ export function useRunEvents({
         .listConversations(activeQuery ? activeQuery : null)
         .then(setConversations)
         .catch((err) => {
-          console.warn("[noexp/chat] failed to refresh conversation list:", err);
+          logWarn("run-events", "refresh_conversation_list_failed", err);
         });
     };
 
@@ -241,8 +239,11 @@ export function useRunEvents({
     };
 
     const handleSequenceGap = (gap: RunSequenceGap, conversationId: string) => {
-      console.warn(
-        `[noexp/runStore] Sequence gap detected for run ${gap.runId}: expected seq ${gap.expectedSeq}, received ${gap.receivedSeq}; requesting replay`,
+      logWarn(
+        "run-events",
+        "sequence_gap_detected",
+        `Sequence gap detected for run ${gap.runId}: expected seq ${gap.expectedSeq}, received ${gap.receivedSeq}; requesting replay`,
+        gap.runId,
       );
       if (replayInFlight.has(gap.runId)) return;
       replayInFlight.add(gap.runId);
@@ -260,7 +261,7 @@ export function useRunEvents({
           coordinatorRef?.flushNow();
         })
         .catch((err) => {
-          console.warn("[noexp/runStore] replay request failed, resyncing tree:", err);
+          logWarn("run-events", "replay_request_failed_resyncing_tree", err, gap.runId);
           resyncTreeForConversation(conversationId, "replay request error");
         })
         .finally(() => {

@@ -42,6 +42,7 @@ import {
   removeRevokedOrigin,
   resolveBrowserActionControl,
 } from "./browserLogic";
+import { logWarn } from "@/core/log";
 
 export function normalizeBrowserUrlInput(url?: string | null): string {
   const trimmed = url?.trim() ?? "";
@@ -184,7 +185,7 @@ export function BrowserPane({
         setEgoUnavailable(false);
         setEgoErrorDetail(null);
         setActionError(detail);
-        console.warn("[noexp/browser] failed to load ego lite profiles:", err);
+        logWarn("browser", "load_ego_lite_profiles_failed", err);
       }
     } finally {
       setCheckingEgo(false);
@@ -210,7 +211,7 @@ export function BrowserPane({
         if (!cancelled) setSitePermissions(list);
       })
       .catch((err) => {
-        console.warn("[noexp/browser] failed to load site permissions:", err);
+        logWarn("browser", "load_site_permissions_failed", err);
       });
     return () => {
       cancelled = true;
@@ -241,7 +242,7 @@ export function BrowserPane({
       } else {
         setActionError(detail);
       }
-      console.warn("[noexp/browser] manual run failed:", err);
+      logWarn("browser", "manual_run_failed", err);
     } finally {
       setRunningBrowser(false);
       setCancellingBrowser(false);
@@ -261,7 +262,7 @@ export function BrowserPane({
         setActionError(t5("cancelFailed"));
       }
     } catch (err) {
-      console.warn("[noexp/browser] failed to cancel browser action:", err);
+      logWarn("browser", "cancel_action_failed", err);
       setActionError(extractErrorMessage(err) || t5("cancelFailed"));
     } finally {
       setCancellingBrowser(false);
@@ -279,7 +280,7 @@ export function BrowserPane({
         setSitePermissions((prev) => removeRevokedOrigin(prev, origin));
       }
     } catch (err) {
-      console.warn("[noexp/browser] failed to revoke site permission:", err);
+      logWarn("browser", "revoke_site_permission_failed", err);
       setActionError(extractErrorMessage(err));
     }
   };

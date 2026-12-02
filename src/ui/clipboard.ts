@@ -1,3 +1,5 @@
+import { logWarn } from "@/core/log";
+
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (
     typeof navigator !== "undefined" &&
@@ -9,7 +11,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch (err) {
-      console.warn("[clipboard] navigator.clipboard failed; using fallback:", err);
+      logWarn("clipboard", "navigator_clipboard_failed_using_fallback", err);
     }
   }
   if (typeof document === "undefined" || !document.body) {
@@ -34,7 +36,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     ta.setSelectionRange(0, text.length);
     return document.execCommand("copy");
   } catch (err) {
-    console.warn("[clipboard] execCommand copy failed:", err);
+    logWarn("clipboard", "exec_command_copy_failed", err);
     return false;
   } finally {
     if (ta.parentNode) {
@@ -43,7 +45,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     try {
       prevActive?.focus({ preventScroll: true });
     } catch (err) {
-      console.warn("[clipboard] focus restore failed:", err);
+      logWarn("clipboard", "focus_restore_failed", err);
     }
   }
 }

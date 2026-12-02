@@ -1,4 +1,5 @@
 import type { Attachment } from "@/core/bindings";
+import { logWarn } from "@/core/log";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB per file
 export const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB per message
@@ -92,7 +93,7 @@ export async function processAttachmentFiles<T extends FileLike>(
         result.reason instanceof Error
           ? result.reason.message
           : String(result.reason ?? "Failed to read file");
-      console.warn(`[attachments] failed to read "${displayName}":`, result.reason);
+      logWarn("attachments", `read_failed "${displayName}"`, result.reason);
       errors.push(
         reason.includes(displayName)
           ? reason

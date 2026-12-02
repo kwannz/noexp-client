@@ -3,6 +3,7 @@ import type {
   PluginRecord,
   PluginStatus,
 } from "@/core/bindings";
+import { logWarn } from "@/core/log";
 
 export interface PluginManifestDraft {
   id: string;
@@ -115,7 +116,7 @@ export function parseManifestJsonToDraft(
       },
     };
   } catch (err) {
-    console.warn("[noexp/plugins] failed to parse manifest JSON draft:", err);
+    logWarn("plugins", "parse_manifest_json_draft_failed", err);
     return { ok: false };
   }
 }

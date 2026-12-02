@@ -28,6 +28,7 @@ import {
   validateAndBuildManifest,
   type PluginManifestDraft,
 } from "./pluginLogic";
+import { logWarn } from "@/core/log";
 
 export interface PluginsDrawerProps {
   open: boolean;
@@ -81,7 +82,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       setPlugins(list);
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] failed to list plugins:", err);
+      logWarn("plugins", "list_plugins_failed", err);
       setErrorBanner(detail);
     } finally {
       setLoading(false);
@@ -133,7 +134,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       setShowRegister(false);
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] registerPluginManifest failed:", err);
+      logWarn("plugins", "register_manifest_failed", err);
       setErrorBanner(detail);
       onNotice?.(detail, "error");
     } finally {
@@ -149,7 +150,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       upsertLocalRecord(updated);
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] approvePluginStart failed:", err);
+      logWarn("plugins", "approve_start_failed", err);
       setErrorBanner(detail);
       onNotice?.(detail, "error");
     } finally {
@@ -165,7 +166,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       upsertLocalRecord(updated);
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] enablePluginTools failed:", err);
+      logWarn("plugins", "enable_tools_failed", err);
       setErrorBanner(detail);
       onNotice?.(detail, "error");
     } finally {
@@ -181,7 +182,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       upsertLocalRecord(updated);
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] disablePlugin failed:", err);
+      logWarn("plugins", "disable_failed", err);
       setErrorBanner(detail);
       onNotice?.(detail, "error");
     } finally {
@@ -199,7 +200,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       }
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] deletePlugin failed:", err);
+      logWarn("plugins", "delete_failed", err);
       setErrorBanner(detail);
       onNotice?.(detail, "error");
     } finally {
@@ -223,7 +224,7 @@ export function PluginsDrawer({ open, onClose, onNotice }: PluginsDrawerProps) {
       upsertLocalRecord(updated);
     } catch (err) {
       const detail = extractErrorMessage(err);
-      console.warn("[noexp/plugins] setPluginToolAutoApprove failed:", err);
+      logWarn("plugins", "set_tool_auto_approve_failed", err);
       setErrorBanner(detail);
       onNotice?.(detail, "error");
     } finally {

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Skill, SshHostState } from "@/core/bindings";
+import { logWarn } from "@/core/log";
 
 export type Locale = "en" | "zh-CN" | "zh-TW";
 
@@ -77,7 +78,7 @@ export function detectInitialLocale(): Locale {
         return legacy;
       }
     } catch (err) {
-      console.warn("[noexp/i18n] failed to read stored locale:", err);
+      logWarn("i18n", "read_stored_locale_failed", err);
     }
     if (typeof navigator !== "undefined") {
       const primary = navigator.language || navigator.languages?.[0];
@@ -127,7 +128,7 @@ export function I18nProvider({ children, initialLocale = "en" }: { children: Rea
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch (err) {
-      console.warn("[noexp/i18n] failed to persist locale:", err);
+      logWarn("i18n", "persist_locale_failed", err);
     }
   }, []);
 

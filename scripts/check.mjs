@@ -471,6 +471,149 @@ function resolveImportedFeature(fromFile, specifier, featuresDir) {
   return null;
 }
 
+const REGEX_PRECEDING_CHARS = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
+const REGEX_PRECEDING_WORDS = /\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw|new)$/;
+
+/**
+ * Blanks out comments, string literals, the literal parts of template strings and
+ * regex literals in TS/TSX source, keeping `${...}` expressions and every newline,
+ * so line-based scans see only executable code (e.g. a sandbox script embedded as
+ * a template string is text, not a call made by this program).
+ */
+function maskTsNonCode(text) {
+  const out = text.split("");
+  const blank = (i) => {
+    if (out[i] !== "\n") out[i] = " ";
+  };
+  const templateDepths = [];
+  let mode = "code";
+  let lastSignificant = "";
+  let lastWordEnd = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (mode === "line-comment") {
+      if (ch === "\n") mode = "code";
+      else blank(i);
+      continue;
+    }
+    if (mode === "block-comment") {
+      if (ch === "*" && next === "/") {
+        blank(i);
+        blank(i + 1);
+        i += 1;
+        mode = "code";
+      } else {
+        blank(i);
+      }
+      continue;
+    }
+    if (mode === "'" || mode === '"') {
+      if (ch === "\n") {
+        mode = "code";
+      } else if (ch === "\\") {
+        blank(i);
+        blank(i + 1);
+        i += 1;
+      } else if (ch === mode) {
+        mode = "code";
+        lastSignificant = ch;
+        lastWordEnd = "";
+      } else {
+        blank(i);
+      }
+      continue;
+    }
+    if (mode === "regex" || mode === "regex-class") {
+      if (ch === "\n") {
+        mode = "code";
+      } else if (ch === "\\") {
+        blank(i);
+        blank(i + 1);
+        i += 1;
+      } else if (mode === "regex" && ch === "/") {
+        mode = "code";
+        lastSignificant = ch;
+        lastWordEnd = "";
+      } else {
+        if (ch === "[") mode = "regex-class";
+        else if (ch === "]" && mode === "regex-class") mode = "regex";
+        blank(i);
+      }
+      continue;
+    }
+    if (mode === "template") {
+      if (ch === "\\") {
+        blank(i);
+        blank(i + 1);
+        i += 1;
+      } else if (ch === "`") {
+        mode = "code";
+        lastSignificant = ch;
+        lastWordEnd = "";
+      } else if (ch === "$" && next === "{") {
+        templateDepths.push(0);
+        i += 1;
+        mode = "code";
+        lastSignificant = "{";
+        lastWordEnd = "";
+      } else {
+        blank(i);
+      }
+      continue;
+    }
+    // mode === "code"
+    if (ch === "/" && next === "/") {
+      mode = "line-comment";
+      blank(i);
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      mode = "block-comment";
+      blank(i);
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      mode = ch;
+      continue;
+    }
+    if (ch === "`") {
+      mode = "template";
+      continue;
+    }
+    if (ch === "/") {
+      const startsRegex =
+        lastSignificant === "" ||
+        REGEX_PRECEDING_CHARS.has(lastSignificant) ||
+        REGEX_PRECEDING_WORDS.test(lastWordEnd);
+      if (startsRegex) {
+        mode = "regex";
+        continue;
+      }
+    }
+    if (templateDepths.length > 0) {
+      if (ch === "{") {
+        templateDepths[templateDepths.length - 1] += 1;
+      } else if (ch === "}") {
+        if (templateDepths[templateDepths.length - 1] === 0) {
+          templateDepths.pop();
+          mode = "template";
+          continue;
+        }
+        templateDepths[templateDepths.length - 1] -= 1;
+      }
+    }
+    if (!/\s/.test(ch)) {
+      lastSignificant = ch;
+      lastWordEnd = /[A-Za-z0-9_$]/.test(ch) ? lastWordEnd + ch : "";
+    }
+  }
+  return out.join("");
+}
+
+/** The client log interface; the only frontend module allowed to use `console` directly. */
+const CLIENT_LOG_DIR = "src/core/log/";
+
 /**
  * 4. Error swallowing, placeholder implementations, mocks in prod, debug output (Rules 13, 14, 18).
  */
@@ -547,19 +690,28 @@ export async function checkErrorSwallowingAndPlaceholders(rootDir) {
       });
     }
 
+    const relFile = rel(rootDir, file);
+    const inClientLog = relFile.startsWith(CLIENT_LOG_DIR);
+    const codeLines = maskTsNonCode(text).split("\n");
+    for (let i = 0; i < codeLines.length; i += 1) {
+      const code = codeLines[i];
+      if (inClientLog ? /\bconsole\.(log|debug)\s*\(/.test(code) : /(?<![.\w$])console\b/.test(code)) {
+        findings.push({
+          rule: "swallow-or-placeholder",
+          file: relFile,
+          line: i + 1,
+          message: inClientLog
+            ? `debug console output ('console.log' / 'console.debug')`
+            : `direct console use; log through logWarn/logError from ${CLIENT_LOG_DIR}`,
+        });
+      }
+    }
+
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
 
-      if (/\bconsole\.(log|debug)\s*\(/.test(line)) {
-        findings.push({
-          rule: "swallow-or-placeholder",
-          file: rel(rootDir, file),
-          line: i + 1,
-          message: `debug console output ('console.log' / 'console.debug')`,
-        });
-      }
       if (/\bdebugger\b/.test(line)) {
         findings.push({
           rule: "swallow-or-placeholder",

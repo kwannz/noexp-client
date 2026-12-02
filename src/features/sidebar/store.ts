@@ -4,6 +4,7 @@
  * and optimistic conversation title hints (`titleHints`).
  */
 import { create } from "zustand";
+import { logWarn } from "@/core/log";
 
 const UNDO_DELETE_DELAY_MS = 5000;
 
@@ -103,7 +104,7 @@ export const useSidebarStore = create<SidebarStoreState>((set, get) => ({
       clearActiveTimer();
       activePending = null;
       Promise.resolve(previous.onCommit()).catch((err) => {
-        console.warn("[sidebar] failed to commit prior pending delete:", err);
+        logWarn("sidebar", "commit_prior_pending_delete_failed", err);
       });
     } else if (activePending && activePending.info.id === options.id) {
       clearActiveTimer();

@@ -3,6 +3,7 @@ import type {
   MemorySource,
   PalaceConfig,
 } from "@/core/bindings";
+import { logWarn } from "@/core/log";
 
 export function createEmptyPalaceDraft(): PalaceConfig {
   return {
@@ -118,7 +119,7 @@ export function parsePalaceImportJson(
   try {
     parsed = JSON.parse(rawJson);
   } catch (err) {
-    console.warn("[memory] failed to parse import JSON:", err);
+    logWarn("memory", "parse_import_json_failed", err);
     return null;
   }
 
