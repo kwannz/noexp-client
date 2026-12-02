@@ -3,19 +3,28 @@
 <a id="nc-cl-parallel"></a>
 ## NC-CL-05～10 并行集成（2026-12-02）
 
-本批账户状态以此节为准，替代下方 ACCT-01 行的旧“未开发”判断。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`。原账户树的未提交候选只读快照为 `afef498a`，原树未修改；主线 `a2754304` 合入本集成树为 `90fcc89e`。没有修改本仓库 main、推送或创建 tag。
+账户客户端已接线，整体验收未完成。本节为当前状态的唯一记录。集成树为 `/Users/leon/.codex/worktrees/nc-client-parallel/client`，分支 `codex/nc-client-parallel-20261202`；原账户 WIP 以 `afef498a` 隔离，原树未修改。没有修改本仓库 main、推送或创建 tag。共享契约仍只在 sub2api 的 `docs/noexp-client/contract.md`，客户端不复制。
 
-| 项目 | 状态 | 验证与剩余项 |
+| 项目 | 实现状态 | 当前行为 |
 | --- | --- | --- |
-| NC-CL-05 OAuth | 实现候选与独立复核 | 发现、注册、PKCE、回调 8 项真实 TCP 测试通过；超长请求头回归先失败后通过。生命周期待与账户服务统一。 |
-| NC-CL-06 App Key | 独立树开发 | 固定设备号、bootstrap、同槽 App Key 保存，与生命周期接线。 |
-| NC-CL-07+08 账户与退出 | 独立树开发 | 摘要、刷新轮换、401 单次重试、退出与取消竞态。 |
-| NC-CL-09 双壳设置 | 独立树开发 | 三语账户页、余额四态、本机与 LAN 边界。 |
-| NC-CL-10 文档与总检 | 进行中 | 集成后重跑 check/test/bench 与真实应用走查。 |
+| NC-CL-05 OAuth | 已接线，待最终验收 | 发现、动态注册、PKCE、单次本机回调；浏览器打开失败可使用授权链接；提交设备设置前可取消。 |
+| NC-CL-06 App Key | 已接线，待最终验收 | 同槽持久设备号；bootstrap 成功后切换到 App Key，失败保留手填 Key；停用 Key 明确报错并可在处理后重试。 |
+| NC-CL-07+08 账户与退出 | 已接线，待最终验收 | 真实账户摘要、单次 401 刷新重试、令牌轮换；退出清本地授权，可选只清本地 App Key；远端撤销失败明确提示。 |
+| NC-CL-09 双壳设置 | 已接线，待最终验收 | 三语 NOEXP 账户页共用生命周期；余额、实际扣费、用量及额度来自账户接口；本机可登录，LAN 其他设备沿用手动 Key。 |
+| NC-CL-10 文档与总检 | 进行中 | 旧状态已归一；同版全量门禁和真实账户四态尚未收口。 |
 
-架构所有权：`net/account` 只负责协议；`app/account` 负责双壳共用生命周期；`store` 持有唯一凭据文档；前端只收无凭据 DTO 和事件。各开发树只有一个写入者，集成树统一生成绑定。主线集成保留本机命令边界与生成的命令结果类型；系统启动器复用主线进程管理入口，回调测试超时进入唯一环境变量登记表。
+架构所有权：`net/account` 负责协议；`app/account` 持有双壳共用的登录与令牌生命周期；`store` 持有唯一凭据文档；前端只收无凭据 DTO 和事件。账户操作串行提交，刷新前消费本地旧令牌，结果不确定时要求重新登录，不重放旧令牌；中断 HTTP 请求不放弃正在提交的凭据写入。账户变化只同步设置中的凭据状态，保留其他未保存草稿。
 
-网关只读发现（无凭据）：正式站资源发现 HTTP 200 但为 HTML，授权服务器发现 HTTP 503；灰度 `pro.noexp.net` 与本地 `127.0.0.1:8181` 的两种发现均 HTTP 200 且为契约 JSON。这只证明发现可达，不证明授权、余额或模型调用可用。真实远端 SSH 未测：当前环境未设置 `NOEXP_ACCEPT_SSH_HOST`。双壳真机四态尚未完成，后续证据在本节更新。
+验证边界：局部真实 socket、临时 SQLite 与隔离密钥文件回归见 [台账](fix-ledger.md#nc-cl-06)；它们不等于真实 OAuth 授权验收。当前集成快照的 `pnpm check`、`pnpm test`、`pnpm build` 与 `node bench/run.mjs` 完整结果尚待记录，不宣称总检通过。
+
+真实环境（2026-12-02）：正式 `ai.noexp.net` 的资源发现为 HTTP 200 HTML，授权服务器发现为 HTTP 503，客户端报 ACC-030；灰度 `pro.noexp.net` 曾返回契约 JSON，仅证明当时发现可达。本地 `127.0.0.1:8181` 曾可达，现已下线。尚未获得真实账户登录授权，登录成功、设备 Key 领取、余额与真实消费后的变动均未测；双壳成功、失败、取消、空状态未全部验收。真实远端 SSH 未测，缺 `NOEXP_ACCEPT_SSH_HOST`。
+
+后续任务池（NC-CL-10）：
+
+- 在同一最终快照记录全量 check/test/build/bench 的结果与日志，逐项保留失败和跳过原因。
+- 由网关侧恢复正式发现 JSON 与授权服务；灰度发现通过不替代正式部署验收。
+- 获得真实登录授权后，在桌面与本机 Web 完成登录、重复 bootstrap、摘要刷新、消费到账、退出/重新登录四态；另走查关闭重开设置、并发刷新与保存草稿，确认凭据不会被旧请求覆盖。
+- 远端 SSH 验收等 `NOEXP_ACCEPT_SSH_HOST` 提供后执行；缺环境时继续标记未测。
 
 <a id="current-status"></a>
 ## 当前交付与验收状态
@@ -39,7 +48,7 @@
 | GOV-01 架构治理 | 开发中 | `pnpm check` 现为 17 项（LINT-FMT-01 新增规则 17：`cargo fmt --all -- --check`，cargo 或 rustfmt 缺失也判失败；格式化后按职责拆分 12 个超限文件，见 [LINT-FMT-02](fix-ledger.md#lint-fmt-02)）、0 错误、0 警告，其中规则 15 阻断超过 1,500 行的 kernel 文件；2026-12-02 用户明确上限按单个文件计、不设合计上限（ADR-012），rustfmt 格式化后 `crates/kernel/src` 最大文件 `types.rs` 1,438 行（格式化前 534 行，原先一行多语句），合计 3,602 行（仅为测量）。此前已生成 142 个类型。模型目录统一校验和缓存已接入。检查记录 `bench/results/integration-2026-12-02/noexp-side-current-check.log`（本地证据，未入库） · 绑定 `bench/results/integration-2026-12-02/noexp-side-bindings.log`（本地证据，未入库） | 收敛 kernel 职责和重复实现；ADR-007 装配依赖差异仍待确认；继续真实路径替换旧 Mock 测试。 | 最终同一快照检查、总行数、绑定及 12 维独立复审。 |
 | PLAT-01 平台 | 开发完成待统一验收 | 原生/打包 r2 和唯一设置 r4 已接入。单一底部保存、源持久化、旧回执保护、默认“稍后”、重复 Enter 和 dirty 关闭入口已收口。根状态 6/6，当前全 Node 232/232、check 12/12 与构建通过；Chrome/真实 HTTP 的关闭保护红绿已复验。集成记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/settings-r4-integration.json`） | 独立平台功能快照已有真实 AppImage / Deb 升级证据；待所有功能与 UI 汇合后给平台统一不可变源码重新构建，避免重复打包漂移版本。 | 三平台编译/包/安装/升级分项；最新两项键盘/关闭修复仍待同版原生复验。Windows 实机、Intel Mac、Linux 物理机和正式 HTTPS 更新源缺环境，未测。 |
 | GATE-01 自动化与严格基准 | 未通过 | 当前完整 Node 232 PASS/0 FAIL（前次 230/2 为旧图标标题断言，已按批准的可见文字契约运行修复）；完整 Rust 审计 368 PASS/94 FAIL/3 ignored、30 目标失败。其后 app lib 15/15、手动压缩 5/5、目录动态响应 1/1 等定向修复已过；完整测试尚未重跑。最新完整 strict 仍为必过 47 PASS/5 FAIL/4 SKIP。单子 Agent 栈溢出已修，稳定默认栈副本 H/R14c 六项通过，H2 两子连接 1.2/1.3ms 取消。Rust 审计 `bench/results/integration-2026-12-02/noexp-side-full-rust-audit.log`（本地证据，未入库） · app `bench/results/integration-2026-12-02/noexp-app-dispatch-noexp-green.log`（本地证据，未入库） · 目录 `bench/results/integration-2026-12-02/noexp-catalog-contract-green.log`（本地证据，未入库） · H/R14c（存档 `client@bd7762a:bench/results/integration-2026-12-02/delegation-default-stack.json`） · 完整严格旧快照（存档 `client@bd7762a:bench/results/2026-12-01T19-36-16-terra-integration.json`） | 继续迁移旧测试契约并保留实际行为覆盖；C7 完整输入估算已修订，根 C/D 严格（存档 `client@bd7762a:bench/results/2026-12-01T20-49-55-responses-input-complete.json`）必过 11/11、计分 7/7，C4 p95 16.4ms。之前 C4 68.7ms 失败及不完整 C7 证据仍保留。本地整合索引已登记并提交；禁止恢复其他模型或降低阈值。 | 同一最终快照全量 check/test/build/bindings 和非 quick strict，以及两端真机。本次 main 合入是用户另行授权的开发检查点，不关闭本门禁。 |
-| ACCT-01 NOEXP 账户 | 设计已定，未开发；基线已实测 | 网关为 sub2api 定制版；账户契约只在 sub2api 仓库的 `docs/noexp-client/contract.md` 维护，本仓库入口见 [ACCT-01](repair-plan.md#acct-01)。`/api/v1/client/*` 与桌面授权在网关仓库尚未实现。用已保存 Key 的 Web 流程已对真实网关实测：空状态、WS 回复、HTTP 回复、`max` 档、读文件续接、停止、无效 Key 的 NET-401 均通过；桌面原生记为未测。Web 记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/acct-live-web.json`） · 桌面未测记录（存档 `client@bd7762a:bench/results/integration-2026-12-02/acct-live-desktop.json`） · [台账](fix-ledger.md#acct-live-01) | 网关：授权（`app` 范围）、bootstrap、account（以 sub2api `docs/noexp-client/PLAN.md` 为准）。客户端：账户模块、钥匙串多密钥结构、设置页、余额与充值入口。 | 依赖网关接口上线；在此之前用手动保存的 Key 跑通现有流程，见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)。 |
+| ACCT-01 NOEXP 账户 | 客户端已接线；整体验收未完成 | OAuth、设备 App Key、摘要、刷新、退出和三语双壳设置已集成，当前证据见 [NC-CL-05～10](#nc-cl-parallel)。共享契约只在 sub2api 维护。历史手动 Key 的 Web 基线见 [ACCT-LIVE-01](fix-ledger.md#acct-live-01)，不作为 OAuth 成功证据。 | 网关正式发现/授权服务可用性与客户端最终门禁，见本批任务池。 | 尚无真实登录授权；成功登录、余额消费和两端四态未全部验收。 |
 
 **执行顺序（用户最新决定）：** 先补齐未开发完的既定功能，与批准 UI/平台并行。根负责集成和浏览器修复；电脑操作线负责 M7；协议线先收口任务模型再核对 Git/SSH；身份线先 M9 再 M10；界面线沿既有 SQLite/chat store 补草稿。每批保留必要回归与复审，功能/UI/平台汇合后固定同一源码与构建进行最终验收。缺环境记未测，不能阻塞其他可开发项。
 
@@ -480,7 +489,7 @@ SIDE-01 的旧分叉入口复制祖先链和整份滚动摘要后跳转主聊天
 - 构建命令：`pnpm tauri:build:gray`、`pnpm server:build:gray`（灰度 server 产物放在 cargo 目标目录的 `gray/` 子目录，不覆盖官方产物）。
 
 保留不变：
-- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。条目的值是按网关源分槽的文档 `{"v":1,"gateways":{"<源>":{"api_key":…,"key_source":"manual"}}}`（`crates/store/src/secret_document.rs`），每个构建只读写键名等于 `kernel::GATEWAY_ORIGIN` 的槽，官方 Key 不会发到灰度网关，反之亦然；保存、删除只改本构建的槽，其他槽和不认识的字段原样保留。分槽前存的原始 Key 只可能是官方的（GW-01），首次读取时放进官方槽并写回一次；写回失败时原值不动、本次用读到的值、设置显示 `keychainDegraded`。两种构建可以同时运行，所以每次写入前先重读条目，只改本构建的槽；重读失败时不写也不删条目。钥匙串可用时不写任何密钥文件；只在钥匙串不可用时用该条目自身的 0600 降级文件（AGENTS 允许的那一个），文件里只存本构建的槽（没有该槽的空文档表示一次未到达钥匙串的删除），每次写入都是写临时文件、同步后改名覆盖，删除文件时连同临时文件一起删（[STO-DOC-01](fix-ledger.md#sto-doc-01) 及其 NC-CL-03 评审修正）；钥匙串恢复后把文件里本构建的槽（含其缺失）并入条目再删文件，文件里的其他槽不采用。版本号高于 1 的文档报 STO-025、无法解析的报 STO-026，都不覆盖。
+- 系统钥匙串只有一个条目 `ai.noexp.workspace` / `gateway_api_key`，不按构建新建条目。条目的值是按网关源分槽的 v1 文档（`crates/store/src/secret_document.rs`）；同槽保存 Key 及其 `manual`/`app` 来源、持久设备号和 OAuth 刷新凭据（NC-CL-05/06），每个构建只读写键名等于 `kernel::GATEWAY_ORIGIN` 的槽，官方 Key 不会发到灰度网关，反之亦然；保存、删除只改本构建的槽，其他槽和不认识的字段原样保留。分槽前存的原始 Key 只可能是官方的（GW-01），首次读取时放进官方槽并写回一次；写回失败时原值不动、本次用读到的值、设置显示 `keychainDegraded`。两种构建可以同时运行，所以每次写入前先重读条目，只改本构建的槽；重读失败时不写也不删条目。钥匙串可用时不写任何密钥文件；只在钥匙串不可用时用该条目自身的 0600 降级文件（AGENTS 允许的那一个），文件里只存本构建的槽（没有该槽的空文档表示一次未到达钥匙串的删除），每次写入都是写临时文件、同步后改名覆盖，删除文件时连同临时文件一起删（[STO-DOC-01](fix-ledger.md#sto-doc-01) 及其 NC-CL-03 评审修正）；钥匙串恢复后把文件里本构建的槽（含其缺失）并入条目再删文件，文件里的其他槽不采用。版本号高于 1 的文档报 STO-025、无法解析的报 STO-026，都不覆盖。
 - 带凭据的请求不跟随重定向。
 - 配置字段不变：Key、传输方式、默认模型、默认推理强度。
 
